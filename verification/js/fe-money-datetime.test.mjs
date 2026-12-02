@@ -118,3 +118,160 @@ test("datetime-local inputs use local fields and caller-selected precision", () 
     assert.equal(formatDateTimeInput(invalid), "");
   }
 });
+
+test("Issue #134: Asia/Shanghai conversion fixes 8-hour UTC truncation and cross-midnight date shifts", async () => {
+  // Reported merchant after-sales timeline & appointment counterexamples
+  assert.equal(formatShanghaiDateTime("2026-12-06T02:18:52Z", true), "2026-12-06 10:18:52");
+  assert.equal(formatShanghaiDateTime("2026-12-06T02:18:52Z", false), "2026-12-06 10:18");
+  assert.equal(formatShanghaiDateTime("2026-12-02T07:00:00Z"), "2026-12-02 15:00");
+  // Cross-midnight UTC -> Asia/Shanghai shifts date forward by 1 day
+  assert.equal(formatShanghaiDateTime("2026-12-01T18:00:00Z"), "2026-12-02 02:00");
+  assert.equal(formatShanghaiDateTime("2026-12-01T18:00:00Z", true), "2026-12-02 02:00:00");
+  assert.equal(formatShanghaiDate("2026-12-01T18:00:00Z"), "2026-12-02");
+  // Space-separated UTC timestamp and plain Shanghai wall time (no false +8h shift under UTC TZ)
+  assert.equal(formatShanghaiDateTime("2026-12-06 02:18:52Z", true), "2026-12-06 10:18:52");
+  assert.equal(formatShanghaiDate("2026-12-01 23:30"), "2026-12-01");
+  assert.equal(formatShanghaiDate(""), "");
+  assert.equal(formatShanghaiDateTime("今天 10:15"), "今天 10:15");
+
+  // Storefront clearance deadline uses Shanghai calendar day across UTC midnight
+  const sfSource = new URL("../../clients/admin-web/src/pages/storefront/storefrontFormat.ts", import.meta.url);
+  const { formatClearanceDeadline } = (await runnerImport(fileURLToPath(sfSource), { configFile: false })).module;
+  assert.equal(formatClearanceDeadline("2026-12-01T18:00:00Z")?.dateText, "2026-12-02");
+  assert.equal(formatClearanceDeadline("2026-12-01 23:30")?.dateText, "2026-12-01");
+  assert.equal(formatClearanceDeadline("2026-12-02T07:00:00Z")?.dateText, "2026-12-02");
+  assert.equal(formatClearanceDeadline("待定")?.dateText, "待定");
+
+  // Mini-program shared formatter aligns with Asia/Shanghai conversion
+  const mpFormat = createRequire(import.meta.url)("../../clients/mini-program/utils/format.js");
+  assert.equal(mpFormat.timeText("2026-12-06T02:18:52Z"), "2026-12-06 10:18");
+  assert.equal(mpFormat.timeText("2026-12-06T02:18:52Z", true), "2026-12-06 10:18:52");
+  assert.equal(mpFormat.timeText("2026-12-02T07:00:00Z"), "2026-12-02 15:00");
+  assert.equal(mpFormat.timeText("2026-12-01T18:00:00Z"), "2026-12-02 02:00");
+  assert.equal(mpFormat.timeText("2026-12-06 02:18:52Z"), "2026-12-06 10:18");
+});
+
+test("Issue #134: merchant wholesale catalog and merchant joinedAt map UTC timestamps to Asia/Shanghai", async t => {
+  const originalLive = process.env.VITE_LIVE_MODE;
+  process.env.VITE_LIVE_MODE = "true";
+  const storage = new Map();
+  const globalDescriptors = ["sessionStorage", "window"].map(key => [
+    key,
+    Object.getOwnPropertyDescriptor(globalThis, key),
+  ]);
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: key => storage.delete(key),
+    },
+  });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { location: { hash: "" }, dispatchEvent: () => true },
+  });
+  t.after(() => {
+    if (originalLive === undefined) delete process.env.VITE_LIVE_MODE;
+    else process.env.VITE_LIVE_MODE = originalLive;
+    for (const [key, descriptor] of globalDescriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+
+  const apiSource = new URL("../../clients/admin-web/src/services/api.ts", import.meta.url);
+  const merchantApiSource = new URL("../../clients/admin-web/src/pages/merchant/merchantApi.ts", import.meta.url);
+  const { api } = (await runnerImport(fileURLToPath(apiSource), { configFile: false })).module;
+  const { loadMerchantWholesaleCatalog } = (await runnerImport(fileURLToPath(merchantApiSource), { configFile: false })).module;
+
+  const fetchMock = t.mock.method(globalThis, "fetch", async url => {
+    const href = String(url);
+    if (href.includes("view=merchants")) {
+      return Response.json({
+        data: {
+          items: [
+            {
+              id: "mer_tz_1",
+              legalName: "时区测试商户",
+              _shopName: "时区测试店",
+              state: "ACTIVE",
+              createdAt: "2026-12-01T18:00:00Z",
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    }
+    if (href.includes("view=listings")) {
+      return Response.json({
+        data: {
+          items: [
+            {
+              id: "lst_tz_1",
+              targetId: "off_tz_1",
+              stockId: "stk_tz_1",
+              merchantId: "mer_tz_1",
+              scene: "WHOLESALE",
+              state: "PUBLISHED",
+              publishedAt: "2026-12-02T07:00:00Z",
+              _detail: {
+                id: "off_tz_1",
+                title: "标准批发测试件",
+                category: "GENERAL",
+                unit: "件",
+                minOrderQty: 1,
+                purchaseStep: 1,
+                tiers: [{ threshold: 1, unitPriceCents: 1200 }],
+                specs: {},
+                images: [],
+                deliveryMethods: ["SHIP"],
+                deliveryFeeCents: 0,
+                fulfillmentMode: "COMPANY_WAREHOUSE",
+                version: 1,
+              },
+              _inventory: { onHand: 10, reserved: 0, sold: 0, version: 1 },
+            },
+            {
+              id: "lst_tz_2",
+              targetId: "off_tz_2",
+              stockId: "stk_tz_2",
+              merchantId: "mer_tz_1",
+              scene: "WHOLESALE",
+              state: "PUBLISHED",
+              publishedAt: "2026-12-01T18:00:00Z",
+              _detail: {
+                id: "off_tz_2",
+                title: "跨午夜批发测试件",
+                category: "GENERAL",
+                unit: "件",
+                minOrderQty: 1,
+                purchaseStep: 1,
+                tiers: [{ threshold: 1, unitPriceCents: 2500 }],
+                specs: {},
+                images: [],
+                deliveryMethods: ["SHIP"],
+                deliveryFeeCents: 0,
+                fulfillmentMode: "COMPANY_WAREHOUSE",
+                version: 1,
+              },
+              _inventory: { onHand: 5, reserved: 0, sold: 0, version: 1 },
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    }
+    throw new Error(`Unexpected fetch: ${href}`);
+  });
+
+  const merchantsPage = await api.loadMerchantsPage("platform");
+  assert.equal(merchantsPage.items.length, 1);
+  assert.equal(merchantsPage.items[0].joinedAt, "2026-12-02");
+
+  const catalogPage = await loadMerchantWholesaleCatalog("mer_tz_1");
+  assert.equal(catalogPage.items.length, 2);
+  assert.equal(catalogPage.items[0].updatedAt, "2026-12-02 15:00");
+  assert.equal(catalogPage.items[1].updatedAt, "2026-12-02 02:00");
+  assert.ok(fetchMock.mock.callCount() >= 2);
+});

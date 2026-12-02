@@ -1,4 +1,5 @@
 import { formatMoneyFromCents } from "../../domain/money";
+import { formatShanghaiDate } from "../../domain/dateTime";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, canSeeSection } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
@@ -530,7 +531,7 @@ export function ClearanceLotsPage({
                     <span>
                       <b>{conditionLabel(lot.disclosure.condition)}</b>
                       <small>
-                        截止 {lot.expiresAt.replace("T", " ").slice(0, 10)}
+                        截止 {formatShanghaiDate(lot.expiresAt) || "—"}
                       </small>
                     </span>
                     <span>

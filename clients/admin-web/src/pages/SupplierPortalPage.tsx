@@ -7,6 +7,7 @@ import {
   type FormEvent,
 } from "react";
 import { useOverlayLayer } from "../components/Overlays";
+import { formatShanghaiDate, formatShanghaiDateTime } from "../domain/dateTime";
 import {
   CopyId,
   EmptyState,
@@ -131,15 +132,13 @@ const exportPortalStatementCsv = (
         d.shippableQty?.[line.lineId] ?? 0,
         shippedQty,
         linkedTracking,
-        (d.createdAt ?? "").replace("T", " ").slice(0, 19),
+        formatShanghaiDateTime(d.createdAt, true),
       ]);
     }
   }
 
   downloadCsvFile(
-    `${supplierName || "供应商"}-发货对账单-${new Date()
-      .toISOString()
-      .slice(0, 10)}.csv`,
+    `${supplierName || "供应商"}-发货对账单-${formatShanghaiDate()}.csv`,
     headers,
     rows,
   );
