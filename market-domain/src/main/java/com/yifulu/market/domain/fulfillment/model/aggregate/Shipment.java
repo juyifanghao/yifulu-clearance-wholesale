@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.fulfillment.model.aggregate;
+import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
@@ -69,6 +70,34 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         require(trackingCorrectionCount >= 0 && trackingCorrectionCount <= 1, "INVALID_CORRECTION_COUNT");
         previousCarrier = previousCarrier == null ? "" : previousCarrier.strip();
         previousTrackingNo = previousTrackingNo == null ? "" : previousTrackingNo.strip();
+        state = ShipmentState.parse(state).name();
+    }
+    public ShipmentState stateEnum() {
+        return ShipmentState.parse(state);
+    }
+    public boolean isShipped() {
+        return stateEnum().isShipped();
+    }
+    public boolean isReady() {
+        return stateEnum().isReady();
+    }
+    public boolean isPartiallyReceived() {
+        return stateEnum().isPartiallyReceived();
+    }
+    public boolean isReceived() {
+        return stateEnum().isReceived();
+    }
+    public boolean isRefunded() {
+        return stateEnum().isRefunded();
+    }
+    public boolean isCancelled() {
+        return stateEnum().isCancelled();
+    }
+    public boolean isTerminal() {
+        return stateEnum().isTerminal();
+    }
+    public boolean isReadyForPickup() {
+        return method == DeliveryMethod.PICKUP && isReady();
     }
     public Shipment(String id, long version, String ownerId, String merchantId, String orderId, DeliveryMethod method,
             Map<String, Integer> quantities, Map<String, Integer> received, String carrier, String trackingNo,
@@ -104,7 +133,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                         .getValue());
         return new Receipt(new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, next,
                 carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupHash,
-                done ? "RECEIVED" : "PARTIALLY_RECEIVED",
+                (done ? ShipmentState.RECEIVED : ShipmentState.PARTIALLY_RECEIVED).name(),
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
                 refundCasesBeforeDispatch), delta);
@@ -115,11 +144,13 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         delta.forEach((line, qty) -> refunds.merge(line, Checks.qty(qty), Math::addExact));
         boolean settled = quantities.entrySet().stream().allMatch(line -> received.getOrDefault(line.getKey(), 0)
                 + refunds.getOrDefault(line.getKey(), 0) == line.getValue());
-        String nextState = settled
-                ? (received.values().stream().anyMatch(qty -> qty > 0) ? "RECEIVED" : "REFUNDED")
-                : state;
+        ShipmentState nextState = settled
+                ? (received.values().stream().anyMatch(qty -> qty > 0)
+                        ? ShipmentState.RECEIVED
+                        : ShipmentState.REFUNDED)
+                : stateEnum();
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received, carrier,
-                trackingNo, pickupLocation, pickupExpiresAt, pickupHash, nextState, fulfillmentMode, supplierId,
+                trackingNo, pickupLocation, pickupExpiresAt, pickupHash, nextState.name(), fulfillmentMode, supplierId,
                 dispatchId, trackingSource, carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier,
                 previousTrackingNo, refunds, refundCasesBeforeDispatch);
     }
@@ -134,7 +165,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         return outstanding;
     }
     public Shipment handover(Map<String, Integer> delta, Instant now) {
-        require(method == DeliveryMethod.PICKUP && state.equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+        require(isReadyForPickup(), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
         require(now.isBefore(pickupExpiresAt), "PICKUP_CODE_EXPIRED");
         require(!delta.isEmpty(), "OVER_RECEIPT");
         var next = new TreeMap<>(received);
@@ -144,13 +175,14 @@ public record Shipment(String id, long version, String ownerId, String merchantI
             next.put(line, prior + count);
         });
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, next, carrier,
-                trackingNo, pickupLocation, pickupExpiresAt, pickupHash, next.equals(quantities) ? "RECEIVED" : "READY",
+                trackingNo, pickupLocation, pickupExpiresAt, pickupHash,
+                (next.equals(quantities) ? ShipmentState.RECEIVED : ShipmentState.READY).name(),
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
                 refundCasesBeforeDispatch);
     }
     public Shipment extendPickup(Instant expiresAt, Instant now) {
-        require(method == DeliveryMethod.PICKUP && state.equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+        require(isReadyForPickup(), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
         require(expiresAt != null && expiresAt.isAfter(now) && expiresAt.isAfter(pickupExpiresAt),
                 "INVALID_PICKUP_EXPIRY");
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
@@ -160,7 +192,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
     }
     /** 退款只扣未交接数量。已有核销的包裹在剩余件数退完时保留实际交接记录。 */
     public Shipment reduceOrCancelReadyPickup(Map<String, Integer> cancelledQty) {
-        require(method == DeliveryMethod.PICKUP && state.equals("READY"), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+        require(isReadyForPickup(), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
         var nextQty = new TreeMap<>(quantities);
         boolean changed = false;
         if (cancelledQty != null) {
@@ -182,14 +214,14 @@ public record Shipment(String id, long version, String ownerId, String merchantI
             return this;
         if (nextQty.isEmpty()) {
             return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
-                    carrier, trackingNo, pickupLocation, pickupExpiresAt, "", "CANCELLED",
+                    carrier, trackingNo, pickupLocation, pickupExpiresAt, "", ShipmentState.CANCELLED.name(),
                     fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                     trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
                     refundCasesBeforeDispatch);
         }
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, nextQty, received,
                 carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupHash,
-                nextQty.equals(received) ? "RECEIVED" : "READY",
+                (nextQty.equals(received) ? ShipmentState.RECEIVED : ShipmentState.READY).name(),
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
                 refundCasesBeforeDispatch);
@@ -197,7 +229,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
     /** 买家签收前最多允许更正一次物流单号并保留原单号快照。 */
     public Shipment correctTracking(String newCarrier, String newCarrierCode, String newTrackingNo) {
         require(method == DeliveryMethod.SHIP, "PICKUP_NO_TRACKING");
-        require(state.equals("SHIPPED"), "SHIPMENT_TRACKING_LOCKED");
+        require(stateEnum().isTrackingEditable(), "SHIPMENT_TRACKING_LOCKED");
         require(trackingCorrectionCount < 1, "TRACKING_CORRECTION_LIMIT_REACHED");
         String resolvedCarrier = Checks.text(newCarrier, "CARRIER", 80);
         String resolvedTracking = Checks.text(newTrackingNo, "TRACKING", 100);

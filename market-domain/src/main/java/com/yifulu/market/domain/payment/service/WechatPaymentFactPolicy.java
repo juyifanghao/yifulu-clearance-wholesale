@@ -9,7 +9,7 @@ public final class WechatPaymentFactPolicy {
     }
 
     public static void requireMatchingOrder(PaymentOrder payment, PaymentFact fact, String expectedTradeNo) {
-        require(payment.channel().equals("WECHAT") && payment.merchantId().equals(fact.merchantId())
+        require(payment.isWechat() && payment.merchantId().equals(fact.merchantId())
                 && payment.payeeRef().equals(fact.payeeRef()) && expectedTradeNo.equals(fact.outTradeNo())
                 && fact.tradeState() != null && !fact.tradeState().isBlank(), "PAYMENT_FACT_MISMATCH");
         if ("SUCCESS".equals(fact.tradeState())) {

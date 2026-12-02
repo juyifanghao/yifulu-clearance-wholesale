@@ -4,6 +4,7 @@ import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
+import com.yifulu.market.domain.fulfillment.model.valobj.WechatShippingSyncState;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.operations.model.aggregate.Records.OutboxEvent;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -66,6 +67,7 @@ public final class WechatShippingSyncCases {
             return;
         }
 
+        // 1. 解析关联支付单、交易流水号与买家 openId 快照
         var paymentOpt = tx.find(PaymentOrder.class, "pay_" + shipment.orderId());
         int logisticsType = shipment.method() == DeliveryMethod.PICKUP ? 4 : 1;
         String paymentId = paymentOpt.map(PaymentOrder::id).orElse("");
@@ -82,27 +84,28 @@ public final class WechatShippingSyncCases {
             snapshottedOpenId = "sim_openid_" + shipment.ownerId();
         }
 
-        String initialState;
+        // 2. 按支付渠道实收事实与通道开关决定初始同步状态并落库
+        WechatShippingSyncState initialState;
         String note = "";
         boolean simTx = txId.startsWith("SIMULATED_");
         if (paymentOpt.isEmpty()
-                || !paymentOpt.get().channel().equals("WECHAT")
-                || !paymentOpt.get().state().equals("SUCCEEDED")
+                || !paymentOpt.get().isWechat()
+                || !paymentOpt.get().isPaid()
                 || txId.isBlank()
                 || (simTx && !simulator())) {
-            initialState = "SKIPPED_NON_WECHAT";
+            initialState = WechatShippingSyncState.SKIPPED_NON_WECHAT;
             note = "非真实微信支付订单，无需上报微信发货信息";
         } else if (!configured()) {
-            initialState = "SKIPPED_NOT_CONFIGURED";
+            initialState = WechatShippingSyncState.SKIPPED_NOT_CONFIGURED;
             note = "未配置小程序发货上报凭证（WECHAT_SHIPPING_UPLOAD_ENABLED）";
         } else {
-            initialState = "PENDING";
+            initialState = WechatShippingSyncState.PENDING;
         }
 
         var sync = new WechatShippingSync(
                 syncId, 0, shipment.ownerId(), shipment.merchantId(), shipment.orderId(), shipment.id(),
                 paymentId, txId, logisticsType, expressCompany, shipment.trackingNo(),
-                initialState, 0, note, "", caseSupport.now(), null, caseSupport.now(), snapshottedOpenId);
+                initialState.name(), 0, note, "", caseSupport.now(), null, caseSupport.now(), snapshottedOpenId);
         tx.save(sync, -1);
     }
 
@@ -111,12 +114,12 @@ public final class WechatShippingSyncCases {
         int synced = 0, failed = 0, skipped = 0;
         if (!configured())
             return Map.of("synced", 0, "failed", 0, "skipped", 0);
-        for (String state : List.of("PENDING", "FAILED")) {
-            var candidates = JobScan.due(caseSupport.uow, WechatShippingSync.class, state, caseSupport.now(),
+        for (WechatShippingSyncState state : List.of(WechatShippingSyncState.PENDING, WechatShippingSyncState.FAILED)) {
+            var candidates = JobScan.due(caseSupport.uow, WechatShippingSync.class, state.name(), caseSupport.now(),
                     WechatShippingSync::nextAttemptAt, 50, 500);
             for (var item : candidates) {
                 JobProgress.advanced();
-                String outcome;
+                WechatShippingSyncState outcome;
                 try {
                     outcome = deliver(item);
                 } catch (RuntimeException error) {
@@ -125,21 +128,23 @@ public final class WechatShippingSyncCases {
                     failed++;
                     continue;
                 }
-                switch (outcome) {
-                    case "SYNCED" -> synced++;
-                    case "FAILED", "DEAD" -> failed++;
-                    default -> skipped++;
+                if (outcome == WechatShippingSyncState.SYNCED) {
+                    synced++;
+                } else if (outcome == WechatShippingSyncState.FAILED || outcome == WechatShippingSyncState.DEAD) {
+                    failed++;
+                } else {
+                    skipped++;
                 }
             }
         }
         return Map.of("synced", synced, "failed", failed, "skipped", skipped);
     }
 
-    private String deliver(WechatShippingSync candidate) {
+    private WechatShippingSyncState deliver(WechatShippingSync candidate) {
         String syncId = candidate.id();
         var prepared = caseSupport.uow.transact(tx -> prepareUpload(tx, candidate));
         if (prepared == null)
-            return "SKIPPED";
+            return null;
         WechatShippingPort.UploadResult result;
         try {
             result = port.upload(prepared.command());
@@ -151,29 +156,31 @@ public final class WechatShippingSyncCases {
         return caseSupport.uow.transact(tx -> finish(tx, syncId, prepared, reply));
     }
 
-    private String finish(Repository tx, String syncId, PreparedUpload prepared,
+    private WechatShippingSyncState finish(Repository tx, String syncId, PreparedUpload prepared,
             WechatShippingPort.UploadResult reply) {
         var sent = prepared.command();
         var order = tx.getForUpdate(TradeOrder.class, sent.orderId());
         var current = tx.getForUpdate(WechatShippingSync.class, syncId);
+        // 1. 校验本次外呼仍对应当前预约版本；过期或未知回执按需触发修复重排
         boolean unknown = reply == null || !reply.accepted() && reply.errCode() == -1 && !simulator();
         if (!current.isCurrentUpload(prepared.attempt())) {
             if (unknown || reply.accepted())
                 requeueStaleReport(tx, order, current, sent);
-            return "SKIPPED";
+            return null;
         }
 
+        // 2. 按未知、失败、成功三类渠道结果落库状态并补发终态刷新
         var now = caseSupport.now();
         if (unknown) {
             recordUnknown(tx, order, current);
-            return "DEAD";
+            return WechatShippingSyncState.DEAD;
         }
         if (!reply.accepted()) {
             var next = current.markFailed("WECHAT_ERR_" + reply.errCode() + ":" + reply.errMsg(), now);
             tx.save(next, current.version());
-            if (next.state().equals("DEAD"))
+            if (next.isDead())
                 caseSupport.emit(tx, SYSTEM, "WechatShippingSyncDead", next);
-            return next.state();
+            return next.stateEnum();
         }
         var next = current.markSynced(reply.providerTraceId(), now, sent.splitDelivery());
         tx.save(next, current.version());
@@ -183,7 +190,7 @@ public final class WechatShippingSyncCases {
         } else if (!sent.allDelivered() && goodsDispatched(order)) {
             refreshFinalReport(tx, order, next, now);
         }
-        return next.state();
+        return next.stateEnum();
     }
 
     public WechatShippingSync retry(Actor financeOperator, String key, ScalarRequests.WechatShippingRetry command) {
@@ -208,7 +215,7 @@ public final class WechatShippingSyncCases {
         if (syncOpt.isEmpty())
             return null;
         var sync = syncOpt.get();
-        if (!Set.of("PENDING", "FAILED").contains(sync.state()) || sync.nextAttemptAt().isAfter(caseSupport.now()))
+        if (!sync.isDeliverable() || sync.nextAttemptAt().isAfter(caseSupport.now()))
             return null;
         if (sync.uploadInProgress()) {
             recordUnknown(tx, order, sync);
@@ -269,12 +276,12 @@ public final class WechatShippingSyncCases {
     private static boolean siblingsSynced(ReadRepository tx, List<Shipment> shipments, String shipmentId) {
         return shipments.stream().filter(shipment -> !shipment.id().equals(shipmentId))
                 .allMatch(shipment -> tx.find(WechatShippingSync.class, WechatShippingSync.idForShipment(shipment.id()))
-                        .map(other -> other.state().equals("SYNCED")).orElse(false));
+                        .map(WechatShippingSync::isSynced).orElse(false));
     }
 
     private void requeueStaleReport(Repository tx, TradeOrder order, WechatShippingSync current,
             WechatShippingPort.UploadCommand sent) {
-        if (!Set.of("PENDING", "FAILED", "SYNCED").contains(current.state()))
+        if (!current.stateEnum().canRefreshReport())
             return;
         if (!current.trackingNo().equals(sent.trackingNo()) || !current.expressCompany().equals(sent.expressCompany())
                 || !sent.allDelivered() && goodsDispatched(order)
@@ -312,7 +319,7 @@ public final class WechatShippingSyncCases {
                 if (sync.hasUnclassifiedAttempt())
                     tx.save(sync.recordPartialAttempt(), sync.version());
             }
-            if (sync == null || !sync.state().equals("SYNCED")) {
+            if (sync == null || !sync.isSynced()) {
                 outstandingCount++;
                 outstanding = syncId;
             }
@@ -333,7 +340,7 @@ public final class WechatShippingSyncCases {
             // An active partial will recheck its siblings when its own acknowledgement arrives.
             if (current.uploadInProgress() && acknowledgedPartial != null)
                 return;
-        } else if (!Set.of("PENDING", "FAILED", "SYNCED").contains(current.state())) {
+        } else if (!current.stateEnum().canRefreshReport()) {
             return;
         } else if (outstanding != null && acknowledgedPartial != null) {
             // A normal pending/rejected report will recompute its final flag when already scheduled.

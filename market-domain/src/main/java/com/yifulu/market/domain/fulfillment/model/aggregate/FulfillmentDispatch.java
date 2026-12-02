@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.fulfillment.model.aggregate;
 
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentDispatchState;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
@@ -72,14 +73,25 @@ public record FulfillmentDispatch(
         Checks.text(address, "ADDRESS", 500);
         shipped = shipped == null ? Map.of() : Map.copyOf(shipped);
         refunded = refunded == null ? Map.of() : Map.copyOf(refunded);
-        require(Set.of("PENDING", "PARTIALLY_SHIPPED", "SHIPPED", "CANCELLED").contains(state),
-                "INVALID_DISPATCH_STATE");
+        state = FulfillmentDispatchState.parse(state).name();
         for (var line : lines) {
             int s = shipped.getOrDefault(line.lineId(), 0);
             int cancelled = refunded.getOrDefault(line.lineId(), 0);
             require(s >= 0 && cancelled >= 0 && s <= line.quantity() - cancelled, "DISPATCH_FULFILLMENT_INVARIANT");
         }
         Checks.notNull(createdAt, "CREATED_AT");
+    }
+
+    public FulfillmentDispatchState stateEnum() {
+        return FulfillmentDispatchState.parse(state);
+    }
+
+    public boolean isShippable() {
+        return stateEnum().isShippable();
+    }
+
+    public boolean isTerminal() {
+        return stateEnum().isTerminal();
     }
 
     @Override
@@ -97,7 +109,7 @@ public record FulfillmentDispatch(
     }
 
     public FulfillmentDispatch recordShipped(Map<String, Integer> delta, Map<String, Integer> refundedQty) {
-        require(state.equals("PENDING") || state.equals("PARTIALLY_SHIPPED"), "DISPATCH_NOT_SHIPPABLE");
+        require(isShippable(), "DISPATCH_NOT_SHIPPABLE");
         require(delta != null && !delta.isEmpty(), "EMPTY_SHIPMENT");
         var lineRefunds = refundsForDispatch(refundedQty);
         var next = new TreeMap<>(shipped);
@@ -111,13 +123,16 @@ public record FulfillmentDispatch(
         boolean done = lines.stream()
                 .allMatch(l -> next.getOrDefault(l.lineId(), 0) + lineRefunds.getOrDefault(l.lineId(), 0) >= l
                         .quantity());
+        FulfillmentDispatchState nextState = done
+                ? FulfillmentDispatchState.SHIPPED
+                : FulfillmentDispatchState.PARTIALLY_SHIPPED;
         return new FulfillmentDispatch(id, version + 1, merchantId, orderId, supplierId, scene,
-                lines, receiver, phone, address, next, done ? "SHIPPED" : "PARTIALLY_SHIPPED", createdAt, lineRefunds);
+                lines, receiver, phone, address, next, nextState.name(), createdAt, lineRefunds);
     }
 
     /** 当订单退款确认导致该派单剩余待发数量归零时，未发货派单转为 CANCELLED，已部分发货派单转为 SHIPPED。 */
     public FulfillmentDispatch syncWithRefunded(Map<String, Integer> refundedQty) {
-        if (!state.equals("PENDING") && !state.equals("PARTIALLY_SHIPPED"))
+        if (!isShippable())
             return this;
         var lineRefunds = refundsForDispatch(refundedQty);
         boolean noRemaining = lines.stream()
@@ -126,9 +141,11 @@ public record FulfillmentDispatch(
         if (!noRemaining && refunded.equals(lineRefunds))
             return this;
         boolean anyShipped = shipped.values().stream().anyMatch(q -> q > 0);
+        FulfillmentDispatchState nextState = noRemaining
+                ? (anyShipped ? FulfillmentDispatchState.SHIPPED : FulfillmentDispatchState.CANCELLED)
+                : stateEnum();
         return new FulfillmentDispatch(id, version + 1, merchantId, orderId, supplierId, scene,
-                lines, receiver, phone, address, shipped, noRemaining ? (anyShipped ? "SHIPPED" : "CANCELLED") : state,
-                createdAt, lineRefunds);
+                lines, receiver, phone, address, shipped, nextState.name(), createdAt, lineRefunds);
     }
     private Map<String, Integer> refundsForDispatch(Map<String, Integer> orderRefunds) {
         var quantities = new TreeMap<>(refunded);
