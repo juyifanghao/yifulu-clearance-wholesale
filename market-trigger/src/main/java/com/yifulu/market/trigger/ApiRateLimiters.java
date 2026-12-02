@@ -1,0 +1,182 @@
+package com.yifulu.market.trigger;
+
+import com.yifulu.market.types.BusinessException;
+import java.time.Clock;
+import java.util.Locale;
+import java.util.function.Supplier;
+
+/**
+ * 路由入口限流与防暴力破解协作者：统一持有认证、供应商发货、证据上传、财务对账与自提核销 14 个有界限流/失败桶。
+ */
+final class ApiRateLimiters {
+    static final int AUTH_IP_LIMIT_PER_MIN = 60;
+    static final int AUTH_ACCOUNT_LIMIT_PER_MIN = 15;
+    static final int MAX_AUTH_ACCOUNT_FAILURES = 20;
+    static final int SUPPLIER_ID_LIMIT_PER_MIN = 120;
+    static final int SUPPLIER_IP_CEILING_PER_MIN = 180;
+    static final int SUPPLIER_BLANK_IP_LIMIT_PER_MIN = 30;
+    static final int MAX_SUPPLIER_AUTH_PAIR_FAILURES = 15;
+    static final int MAX_SUPPLIER_AUTH_IP_FAILURES = 30;
+    static final int UPLOAD_LIMIT_PER_MIN = 60;
+    static final int UPLOAD_IP_LIMIT_PER_MIN = 180;
+    static final int RECONCILE_LIMIT_PER_MIN = 30;
+    static final int RECONCILE_IP_LIMIT_PER_MIN = 60;
+    static final long FAILURE_WINDOW_MS = 5 * 60 * 1000L;
+    static final int MAX_PICKUP_ACTOR_FAILURES = 8;
+    static final int MAX_PICKUP_IP_FAILURES = 20;
+
+    private final LruRateLimiter authIpLimits;
+    private final LruRateLimiter authAccountLimits;
+    private final LruRateLimiter.SlidingFailureBucket authAccountFailureLimiter;
+    private final LruRateLimiter supplierShipLimits;
+    private final LruRateLimiter supplierShipIpLimits;
+    private final LruRateLimiter supplierShipBlankIpLimits;
+    private final LruRateLimiter.SlidingFailureBucket supplierAuthPairFailures;
+    private final LruRateLimiter.SlidingFailureBucket supplierAuthIpFailures;
+    private final LruRateLimiter uploadLimits;
+    private final LruRateLimiter uploadIpLimits;
+    private final LruRateLimiter reconcileLimits;
+    private final LruRateLimiter reconcileIpLimits;
+    private final LruRateLimiter.SlidingFailureBucket pickupActorFailures;
+    private final LruRateLimiter.SlidingFailureBucket pickupIpFailures;
+
+    ApiRateLimiters(Clock clock) {
+        this.authIpLimits = new LruRateLimiter(clock);
+        this.authAccountLimits = new LruRateLimiter(clock);
+        this.authAccountFailureLimiter = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
+        this.supplierShipLimits = new LruRateLimiter(clock);
+        this.supplierShipIpLimits = new LruRateLimiter(clock);
+        this.supplierShipBlankIpLimits = new LruRateLimiter(clock);
+        this.supplierAuthPairFailures = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
+        this.supplierAuthIpFailures = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
+        this.uploadLimits = new LruRateLimiter(clock);
+        this.uploadIpLimits = new LruRateLimiter(clock);
+        this.reconcileLimits = new LruRateLimiter(clock);
+        this.reconcileIpLimits = new LruRateLimiter(clock);
+        this.pickupActorFailures = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
+        this.pickupIpFailures = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
+    }
+
+    void acquireUpload(String userId, String clientIp) {
+        uploadLimits.acquire(userId, UPLOAD_LIMIT_PER_MIN);
+        uploadIpLimits.acquire(normalizeIpKey(clientIp), UPLOAD_IP_LIMIT_PER_MIN);
+    }
+
+    void acquireReconcile(String userId, String clientIp) {
+        reconcileLimits.acquire(userId, RECONCILE_LIMIT_PER_MIN);
+        reconcileIpLimits.acquire(normalizeIpKey(clientIp), RECONCILE_IP_LIMIT_PER_MIN);
+    }
+
+    String acquireAuthIp(String remoteAddress) {
+        String ipKey = normalizeIpKey(remoteAddress);
+        authIpLimits.acquire(ipKey, AUTH_IP_LIMIT_PER_MIN);
+        return ipKey;
+    }
+
+    void acquireAuthAccount(String ipKey, String normalizedLogin) {
+        authAccountLimits.acquire(ipKey + "|" + normalizedLogin, AUTH_ACCOUNT_LIMIT_PER_MIN);
+    }
+
+    String acquireSupplierShipIngress(String remoteAddress, String supplierId) {
+        String ipKey = normalizeIpKey(remoteAddress);
+        supplierShipIpLimits.acquire(ipKey, SUPPLIER_IP_CEILING_PER_MIN);
+        if (supplierId == null || supplierId.isBlank()) {
+            supplierShipBlankIpLimits.acquire(ipKey, SUPPLIER_BLANK_IP_LIMIT_PER_MIN);
+        }
+        return ipKey;
+    }
+
+    void acquireSupplierShipVerified(String verifiedSupplierId) {
+        supplierShipLimits.acquire("sup:" + verifiedSupplierId, SUPPLIER_ID_LIMIT_PER_MIN);
+    }
+
+    <T> T executeAuthLoginProtected(String normalizedLogin, Supplier<T> loginAction) {
+        if (normalizedLogin == null || normalizedLogin.isEmpty()) {
+            return loginAction.get();
+        }
+        var permit = authAccountFailureLimiter.reserve("acct:" + normalizedLogin, MAX_AUTH_ACCOUNT_FAILURES);
+        boolean authFailed = false;
+        try {
+            return loginAction.get();
+        } catch (BusinessException failure) {
+            if ("INVALID_CREDENTIALS".equals(failure.code()) || "ACCOUNT_DISABLED".equals(failure.code())) {
+                authFailed = true;
+            }
+            throw failure;
+        } finally {
+            if (!authFailed) {
+                permit.release();
+            }
+        }
+    }
+
+    String executeSupplierAuthProtected(String ipKey, String rawSupplierId, Supplier<String> authAction) {
+        String pairKey = ipKey + "|" + normalizeSupplierKey(rawSupplierId);
+        var pairPermit = supplierAuthPairFailures.reserve(pairKey, MAX_SUPPLIER_AUTH_PAIR_FAILURES);
+        LruRateLimiter.SlidingFailureBucket.Permit ipPermit = null;
+        boolean authFailed = false;
+        try {
+            ipPermit = supplierAuthIpFailures.reserve(ipKey, MAX_SUPPLIER_AUTH_IP_FAILURES);
+            return authAction.get();
+        } catch (BusinessException failure) {
+            if ("UNAUTHORIZED".equals(failure.code())) {
+                authFailed = true;
+            }
+            throw failure;
+        } finally {
+            if (!authFailed) {
+                pairPermit.release();
+                if (ipPermit != null) {
+                    ipPermit.release();
+                }
+            }
+        }
+    }
+
+    <T> T executePickupProtected(String userId, String remoteAddress, String merchantId, Supplier<T> pickupAction) {
+        String actorKey = userId + "|" + merchantId;
+        String ipKey = normalizeIpKey(remoteAddress) + "|" + merchantId;
+        var actorPermit = pickupActorFailures.reserve(actorKey, MAX_PICKUP_ACTOR_FAILURES);
+        LruRateLimiter.SlidingFailureBucket.Permit ipPermit = null;
+        boolean invalidCode = false;
+        try {
+            ipPermit = pickupIpFailures.reserve(ipKey, MAX_PICKUP_IP_FAILURES);
+            return pickupAction.get();
+        } catch (BusinessException failure) {
+            if ("INVALID_PICKUP_CODE".equals(failure.code())) {
+                invalidCode = true;
+            }
+            throw failure;
+        } finally {
+            if (!invalidCode) {
+                actorPermit.release();
+                if (ipPermit != null) {
+                    ipPermit.release();
+                }
+            }
+        }
+    }
+
+    static String normalizeIpKey(String remoteAddress) {
+        if (remoteAddress == null || remoteAddress.isBlank()) {
+            return "unknown";
+        }
+        return LruRateLimiter.boundedKey(remoteAddress.strip());
+    }
+
+    static String normalizeLoginKey(String login) {
+        if (login == null) {
+            return "";
+        }
+        String normalized = login.strip().toLowerCase(Locale.ROOT);
+        return normalized.length() <= 96 ? normalized : LruRateLimiter.boundedKey(normalized);
+    }
+
+    static String normalizeSupplierKey(String supplierId) {
+        if (supplierId == null || supplierId.isBlank()) {
+            return "missing";
+        }
+        String normalized = supplierId.strip();
+        return normalized.length() <= 96 ? normalized : LruRateLimiter.boundedKey(normalized);
+    }
+}
