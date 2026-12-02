@@ -542,8 +542,9 @@ public final class ApiSchemaExporter {
         }
 
         applyOperationDocs(paths);
+        Map<String, Object> orderedPaths = orderPathsByBusinessDomain(paths);
 
-        paths.forEach((path, methods) -> ((Map<?, ?>) methods).forEach((method, operation) -> {
+        orderedPaths.forEach((path, methods) -> ((Map<?, ?>) methods).forEach((method, operation) -> {
             var op = (Map<?, ?>) operation;
             if (!(op.get("x-access") instanceof String access) || access.isBlank())
                 throw new IllegalStateException("Missing access contract for " + method + " " + path);
@@ -571,14 +572,14 @@ public final class ApiSchemaExporter {
                         + "- **写操作幂等**：所有 `/api/commands/*` 均强制校验 `Idempotency-Key` 请求头。\n"
                         + "- **验收边界**：本契约代表真实服务端路由与数据模型，不代表微信实付或外部物流网关生产验收已签收。");
 
-        var doc = new LinkedHashMap<String, Object>();
+        var doc = new OrderedObject();
         doc.put("openapi", "3.0.3");
         doc.put("info", info);
         doc.put("servers",
                 List.of(Map.of("url", "http://127.0.0.1:8080", "description", "本地开发与验收宿主；生产环境请替换为受控 HTTPS 网关域名")));
         doc.put("security", List.of(Map.of("bearerAuth", List.of())));
         doc.put("tags", ApiDocumentationCatalog.openApiTags());
-        doc.put("paths", paths);
+        doc.put("paths", orderedPaths);
         var securitySchemes = new LinkedHashMap<String, Object>();
         securitySchemes.put("bearerAuth", Map.of(
                 "type", "http",
@@ -601,9 +602,114 @@ public final class ApiSchemaExporter {
 
         Files.createDirectories(out.toAbsolutePath().getParent());
         var json = new RecordJsonCodec();
-        Files.writeString(out, json.encode(doc));
+        Files.writeString(out, encodeOrderedJson(doc, json));
         Files.writeString(out.resolveSibling("command-registry.json"), json.encode(commands));
-        System.out.println("OpenAPI generated: " + commands.size() + " commands, " + paths.size() + " paths, "
+        System.out.println("OpenAPI generated: " + commands.size() + " commands, " + orderedPaths.size() + " paths, "
                 + definitions.size() + " schemas");
+    }
+
+    private static final class OrderedObject extends LinkedHashMap<String, Object> {
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> orderPathsByBusinessDomain(Map<String, Object> paths) {
+        record PathRank(String path, int folderOrder, int opOrder, Map<String, Object> methods) {}
+        var ranked = new ArrayList<PathRank>(paths.size());
+        for (var entry : paths.entrySet()) {
+            String path = entry.getKey();
+            var methods = (Map<String, Object>) entry.getValue();
+            var orderedMethods = new OrderedObject();
+            var methodEntries = new ArrayList<>(methods.entrySet());
+            methodEntries.sort(Comparator
+                    .comparingInt(
+                            (Map.Entry<String, Object> e) -> ApiDocumentationCatalog.operationOrder(e.getKey(), path))
+                    .thenComparing(Map.Entry::getKey));
+            int minFolderOrder = Integer.MAX_VALUE;
+            int minOpOrder = Integer.MAX_VALUE;
+            for (var m : methodEntries) {
+                orderedMethods.put(m.getKey(), m.getValue());
+                var opMap = (Map<?, ?>) m.getValue();
+                String folder = opMap.get("x-apifox-folder") instanceof String s ? s : "";
+                minFolderOrder = Math.min(minFolderOrder, ApiDocumentationCatalog.folderOrder(folder));
+                minOpOrder = Math.min(minOpOrder, ApiDocumentationCatalog.operationOrder(m.getKey(), path));
+            }
+            ranked.add(new PathRank(path, minFolderOrder, minOpOrder, orderedMethods));
+        }
+        ranked.sort(Comparator.comparingInt(PathRank::folderOrder)
+                .thenComparingInt(PathRank::opOrder)
+                .thenComparing(PathRank::path));
+        var orderedPaths = new OrderedObject();
+        for (var item : ranked) {
+            orderedPaths.put(item.path(), item.methods());
+        }
+        return orderedPaths;
+    }
+
+    private static String encodeOrderedJson(Object value, RecordJsonCodec scalarEncoder) {
+        var out = new StringBuilder();
+        writeOrderedJson(value, out, scalarEncoder, 0);
+        return out.toString();
+    }
+
+    private static void writeOrderedJson(Object value, StringBuilder out, RecordJsonCodec scalarEncoder, int depth) {
+        if (depth > 64) {
+            throw new IllegalStateException("JSON nesting exceeds depth 64");
+        }
+        if (value instanceof OrderedObject ordered) {
+            out.append('{');
+            boolean first = true;
+            for (var e : ordered.entrySet()) {
+                if (!first) {
+                    out.append(',');
+                }
+                first = false;
+                out.append(scalarEncoder.encode(e.getKey()));
+                out.append(':');
+                writeOrderedJson(e.getValue(), out, scalarEncoder, depth + 1);
+            }
+            out.append('}');
+            return;
+        }
+        if (value instanceof Map<?, ?> map) {
+            out.append('{');
+            boolean first = true;
+            var sorted = new TreeMap<String, Object>();
+            map.forEach((k, v) -> {
+                if (!(k instanceof String key)) {
+                    throw new IllegalStateException("Non-string JSON map key: " + k);
+                }
+                sorted.put(key, v);
+            });
+            for (var e : sorted.entrySet()) {
+                if (!first) {
+                    out.append(',');
+                }
+                first = false;
+                out.append(scalarEncoder.encode(e.getKey()));
+                out.append(':');
+                writeOrderedJson(e.getValue(), out, scalarEncoder, depth + 1);
+            }
+            out.append('}');
+            return;
+        }
+        if (value instanceof Iterable<?> values) {
+            out.append('[');
+            boolean first = true;
+            var list = new ArrayList<Object>();
+            values.forEach(list::add);
+            if (value instanceof Set<?>) {
+                list.sort(Comparator.comparing(item -> encodeOrderedJson(item, scalarEncoder)));
+            }
+            for (Object item : list) {
+                if (!first) {
+                    out.append(',');
+                }
+                first = false;
+                writeOrderedJson(item, out, scalarEncoder, depth + 1);
+            }
+            out.append(']');
+            return;
+        }
+        out.append(scalarEncoder.encode(value));
     }
 }
