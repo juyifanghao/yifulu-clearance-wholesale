@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -133,20 +134,22 @@ public final class DashboardQueryService {
             if (platform && (clearance || wholesale)) {
                 var listings = scanAll(tx, Listing.class, null, null).stream()
                         .filter(row -> row.scene().equals("CLEARANCE") ? clearance : wholesale).toList();
+                var clearanceLots = clearance ? clearanceLotsById(tx, listings) : Map.<String, ClearanceLot>of();
                 result.put("pendingListingReviews", listingCount(listings, "PENDING_REVIEW"));
                 result.put("suspendedListings", listingCount(listings, "SUSPENDED"));
                 if (clearance)
-                    listingMetrics(result, listings, "CLEARANCE", "pendingClearanceReviews",
+                    listingMetrics(result, listings, clearanceLots, now, "CLEARANCE", "pendingClearanceReviews",
                             "publishedClearanceListings");
                 if (wholesale)
-                    listingMetrics(result, listings, "WHOLESALE", "pendingWholesaleReviews",
+                    listingMetrics(result, listings, Map.of(), now, "WHOLESALE", "pendingWholesaleReviews",
                             "publishedWholesaleListings");
             }
             if (!platform
                     && !Collections.disjoint(permissions, Set.of("merchant.inventory.read", "merchant.clearance.create",
                             "merchant.clearance.edit", "merchant.wholesale.create", "merchant.wholesale.edit"))) {
                 var listings = scanAll(tx, Listing.class, merchant, null);
-                result.put("publishedListings", listingCount(listings, "PUBLISHED"));
+                var clearanceLots = clearanceLotsById(tx, listings);
+                result.put("publishedListings", activePublishedCount(listings, clearanceLots, now));
                 result.put("pendingListings", listingCount(listings, "PENDING_REVIEW"));
             }
             if (!platform && !Collections.disjoint(permissions,
@@ -155,7 +158,8 @@ public final class DashboardQueryService {
                         .filter(item -> item.available() <= 5).count());
             if (!platform
                     && !Collections.disjoint(permissions, Set.of("merchant.quote.read", "merchant.quote.reply"))) {
-                result.put("pendingQuotes", scanAll(tx, Quotation.class, merchant, "REQUESTED").size());
+                var requestedQuotes = scanAll(tx, Quotation.class, merchant, "REQUESTED");
+                result.put("pendingQuotes", actionablePendingQuoteCount(tx, requestedQuotes, now));
                 result.put("pendingAppointments",
                         scanAll(tx, com.yifulu.market.domain.operations.model.aggregate.Records.Appointment.class,
                                 merchant, "REQUESTED").size());
@@ -201,11 +205,51 @@ public final class DashboardQueryService {
         return listings.stream().filter(row -> row.state().equals(state)).count();
     }
 
-    private static void listingMetrics(Map<String, Object> result, List<Listing> listings, String scene,
+    private static Map<String, ClearanceLot> clearanceLotsById(ReadRepository tx, List<Listing> listings) {
+        var ids = listings.stream()
+                .filter(row -> row.scene().equals("CLEARANCE") && row.state().equals("PUBLISHED"))
+                .map(Listing::targetId)
+                .distinct()
+                .toList();
+        return ids.isEmpty() ? Map.of() : tx.findAll(ClearanceLot.class, ids);
+    }
+
+    private static long activePublishedCount(List<Listing> listings, Map<String, ClearanceLot> clearanceLots,
+            Instant now) {
+        return listings.stream().filter(row -> {
+            if (!row.state().equals("PUBLISHED"))
+                return false;
+            if (!row.scene().equals("CLEARANCE"))
+                return true;
+            var lot = clearanceLots.get(row.targetId());
+            return lot == null || !lot.isExpired(now);
+        }).count();
+    }
+
+    private static long actionablePendingQuoteCount(ReadRepository tx, List<Quotation> quotes, Instant now) {
+        if (quotes.isEmpty())
+            return 0L;
+        var lotIds = quotes.stream().map(Quotation::lotId).distinct().toList();
+        var lots = tx.findAll(ClearanceLot.class, lotIds);
+        var listings = tx.findAll(Listing.class, lotIds);
+        return quotes.stream().filter(q -> {
+            var lot = lots.get(q.lotId());
+            var listing = listings.get(q.lotId());
+            return q.validity(
+                    lot != null,
+                    lot != null ? lot.version() : -1L,
+                    lot != null ? lot.expiresAt() : null,
+                    listing != null && "PUBLISHED".equals(listing.state()),
+                    now).actionable();
+        }).count();
+    }
+
+    private static void listingMetrics(Map<String, Object> result, List<Listing> listings,
+            Map<String, ClearanceLot> clearanceLots, Instant now, String scene,
             String pendingKey, String publishedKey) {
         var scoped = listings.stream().filter(row -> row.scene().equals(scene)).toList();
         result.put(pendingKey, listingCount(scoped, "PENDING_REVIEW"));
-        result.put(publishedKey, listingCount(scoped, "PUBLISHED"));
+        result.put(publishedKey, activePublishedCount(scoped, clearanceLots, now));
     }
 
     private void financialMetrics(ReadRepository tx, String merchant, List<TradeOrder> orders,

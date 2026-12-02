@@ -1,4 +1,5 @@
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
+import { formatShanghaiDateTime } from "../../domain/dateTime";
 import {
   isOrderAwaitingShipment,
   isOrderCompleted,
@@ -692,9 +693,7 @@ export function ShippingPage({
                 <small>
                   自提点：{stationPreview.pickupLocation || "门店自提处"}
                   {stationPreview.pickupExpiresAt
-                    ? ` · 有效期至 ${stationPreview.pickupExpiresAt
-                        .replace("T", " ")
-                        .slice(0, 16)}`
+                    ? ` · 有效期至 ${formatShanghaiDateTime(stationPreview.pickupExpiresAt)}`
                     : ""}
                 </small>
               </div>

@@ -1,5 +1,10 @@
 import { multiplyYuanQtyToCents } from "../../domain/money";
-import { formatShanghaiDate } from "../../domain/dateTime";
+import { formatShanghaiDate, formatShanghaiDateTime } from "../../domain/dateTime";
+import {
+  nextExpiryDelayMs,
+  parseIsoTimestampMs,
+  resolveQuoteValidity,
+} from "../../domain/clearanceValidity";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
@@ -74,10 +79,36 @@ const APPOINTMENT_STATE_META: Record<
   CANCELLED: { label: "已取消", tone: "gray", tab: "DECLINED" },
 };
 
-const tabForQuote = (quote: Quote): InquiryTab => {
-  if (quote.status === "待回复") return "WAIT";
-  if (quote.status === "已报价") return "QUOTED";
-  if (quote.status === "已接受") return "DEAL";
+const liveQuoteStatus = (quote: Quote, nowMs: number): Quote["status"] => {
+  if (
+    quote.rawState ||
+    quote.effectiveState ||
+    quote.invalidReason !== undefined ||
+    quote.expiresAtIso ||
+    quote.lotExpiresAtIso
+  ) {
+    return resolveQuoteValidity(
+      {
+        rawState: quote.rawState,
+        effectiveState: quote.effectiveState,
+        invalidReason: quote.invalidReason,
+        expired: quote.expired,
+        actionable: quote.actionable,
+        expiresAtIso: quote.expiresAtIso,
+        lotVersion: quote.lotVersion,
+        currentLotVersion: quote.currentLotVersion,
+        lotExpiresAtIso: quote.lotExpiresAtIso,
+      },
+      nowMs,
+    ).merchantStatus;
+  }
+  return quote.status;
+};
+
+const tabForQuoteStatus = (status: Quote["status"]): InquiryTab => {
+  if (status === "待回复") return "WAIT";
+  if (status === "已报价") return "QUOTED";
+  if (status === "已接受") return "DEAL";
   return "CLOSED";
 };
 
@@ -117,10 +148,8 @@ const quoteVisualProduct = (
   };
 };
 
-const formatAppointmentTime = (iso: string): string => {
-  if (!iso) return "—";
-  return iso.replace("T", " ").slice(0, 16);
-};
+const formatAppointmentTime = (iso: string): string =>
+  formatShanghaiDateTime(iso) || "—";
 
 const exportQuotesCsv = (quotes: Quote[]) => {
   const headers = [
@@ -333,11 +362,47 @@ export function InquiriesPage({
   const canReplyAppointment =
     hasAnyPermission(access, ["merchant.quote.reply", "merchant.clearance.edit"]);
 
+  const [quoteNowMs, setQuoteNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    setQuoteNowMs(Date.now());
+  }, [quotes]);
+
+  useEffect(() => {
+    const delay = nextExpiryDelayMs(
+      quotes.flatMap((q) => {
+        const s = liveQuoteStatus(q, quoteNowMs);
+        return s === "待回复" || s === "已报价" || s === "已接受"
+          ? [q.expiresAtIso, q.lotExpiresAtIso]
+          : [];
+      }),
+      quoteNowMs,
+    );
+    if (delay === null) return;
+    const timer = window.setTimeout(() => setQuoteNowMs(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [quotes, quoteNowMs]);
+
+  const resolvedQuotes = useMemo(
+    () =>
+      quotes.map((quote) => ({
+        ...quote,
+        status: liveQuoteStatus(quote, quoteNowMs),
+      })),
+    [quotes, quoteNowMs],
+  );
+
   const counts = {
-    WAIT: quotes.filter((quote) => quote.status === "待回复").length,
-    QUOTED: quotes.filter((quote) => quote.status === "已报价").length,
-    DEAL: quotes.filter((quote) => quote.status === "已接受").length,
-    CLOSED: quotes.filter((quote) => quote.status === "已过期").length,
+    WAIT: resolvedQuotes.filter((q) => tabForQuoteStatus(q.status) === "WAIT")
+      .length,
+    QUOTED: resolvedQuotes.filter(
+      (q) => tabForQuoteStatus(q.status) === "QUOTED",
+    ).length,
+    DEAL: resolvedQuotes.filter((q) => tabForQuoteStatus(q.status) === "DEAL")
+      .length,
+    CLOSED: resolvedQuotes.filter(
+      (q) => tabForQuoteStatus(q.status) === "CLOSED",
+    ).length,
   };
 
   const aptCounts = useMemo(() => {
@@ -355,8 +420,8 @@ export function InquiriesPage({
     return res;
   }, [appointments]);
 
-  const filtered = quotes.filter((quote) => {
-    if (tabForQuote(quote) !== tab) return false;
+  const filtered = resolvedQuotes.filter((quote) => {
+    if (tabForQuoteStatus(quote.status) !== tab) return false;
     if (
       query &&
       !`${quote.id}${quote.buyer}${quote.product}${quote.message ?? ""}`
@@ -380,7 +445,7 @@ export function InquiriesPage({
   });
 
   const selected = selectedId
-    ? (quotes.find((quote) => quote.id === selectedId) ?? null)
+    ? (resolvedQuotes.find((quote) => quote.id === selectedId) ?? null)
     : null;
   const quoteProduct = useMemo(
     () =>
@@ -392,11 +457,12 @@ export function InquiriesPage({
     ? (appointments.find((item) => item.id === selectedAppointmentId) ?? null)
     : null;
 
-  const expiringSoon = quotes.filter((quote) => {
+  const expiringSoon = resolvedQuotes.filter((quote) => {
     if (quote.status !== "已报价" && quote.status !== "待回复") return false;
-    const end = new Date(quote.expires.replace(" ", "T")).getTime();
-    const now = Date.now();
-    return end > now && end - now <= 48 * 3600_000;
+    const end =
+      parseIsoTimestampMs(quote.expiresAtIso) ??
+      parseIsoTimestampMs(quote.expires.replace(" ", "T"));
+    return end !== null && end > quoteNowMs && end - quoteNowMs <= 48 * 3600_000;
   }).length;
 
   const csvDisabled =

@@ -1,4 +1,6 @@
 import { formatMoneyFromCents } from "../../domain/money";
+import { formatShanghaiDate } from "../../domain/dateTime";
+import { nextExpiryDelayMs } from "../../domain/clearanceValidity";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, canSeeSection } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
@@ -40,7 +42,9 @@ import {
 } from "./shared";
 import {
   conditionLabel,
+  effectiveLotState,
   fallbackMockLots,
+  isLotExpired,
   lotVisualProduct,
   statusLabel,
   statusTone,
@@ -205,12 +209,36 @@ export function ClearanceLotsPage({
     [suppliers],
   );
 
+  const [lotNowMs, setLotNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    setLotNowMs(Date.now());
+  }, [lots]);
+
+  useEffect(() => {
+    const delay = nextExpiryDelayMs(
+      lots
+        .filter((l) => effectiveLotState(l, lotNowMs) === "PUBLISHED")
+        .map((l) => l.expiresAt),
+      lotNowMs,
+    );
+    if (delay === null) return;
+    const timer = window.setTimeout(() => setLotNowMs(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [lots, lotNowMs]);
+
   const counts = {
     all: lots.length,
-    published: lots.filter((l) => l.listingState === "PUBLISHED").length,
-    pending: lots.filter((l) => l.listingState === "PENDING_REVIEW").length,
-    suspended: lots.filter((l) => l.listingState === "SUSPENDED").length,
-    rejected: lots.filter((l) => l.listingState === "REJECTED").length,
+    published: lots.filter((l) => effectiveLotState(l, lotNowMs) === "PUBLISHED")
+      .length,
+    expired: lots.filter((l) => effectiveLotState(l, lotNowMs) === "EXPIRED")
+      .length,
+    pending: lots.filter((l) => effectiveLotState(l, lotNowMs) === "PENDING_REVIEW")
+      .length,
+    suspended: lots.filter((l) => effectiveLotState(l, lotNowMs) === "SUSPENDED")
+      .length,
+    rejected: lots.filter((l) => effectiveLotState(l, lotNowMs) === "REJECTED")
+      .length,
   };
 
   const anyInventoryKnown =
@@ -222,10 +250,12 @@ export function ClearanceLotsPage({
   );
 
   const filtered = lots.filter((lot) => {
-    if (tab === "published" && lot.listingState !== "PUBLISHED") return false;
-    if (tab === "pending" && lot.listingState !== "PENDING_REVIEW") return false;
-    if (tab === "suspended" && lot.listingState !== "SUSPENDED") return false;
-    if (tab === "rejected" && lot.listingState !== "REJECTED") return false;
+    const eff = effectiveLotState(lot, lotNowMs);
+    if (tab === "published" && eff !== "PUBLISHED") return false;
+    if (tab === "expired" && eff !== "EXPIRED") return false;
+    if (tab === "pending" && eff !== "PENDING_REVIEW") return false;
+    if (tab === "suspended" && eff !== "SUSPENDED") return false;
+    if (tab === "rejected" && eff !== "REJECTED") return false;
     if (saleModeFilter !== "ALL" && lot.saleMode !== saleModeFilter) {
       return false;
     }
@@ -257,6 +287,7 @@ export function ClearanceLotsPage({
       const nextLot: ClearanceLotRecord = {
         ...lot,
         listingState: "SUSPENDED",
+        effectiveState: "SUSPENDED",
         listingVersion: lot.listingVersion + 1,
         reviewReason: "商家下架调整清仓信息",
       };
@@ -294,6 +325,7 @@ export function ClearanceLotsPage({
             ? {
                 ...item,
                 listingState: "PENDING_REVIEW",
+                effectiveState: "PENDING_REVIEW",
                 listingVersion: item.listingVersion + 1,
                 reviewReason: "",
               }
@@ -370,12 +402,21 @@ export function ClearanceLotsPage({
             onClick: () => setTab("pending"),
           },
           {
-            label: "已下架 / 已驳回",
-            value: loadError ? "—" : counts.suspended + counts.rejected,
+            label: "已过期 / 下架 / 驳回",
+            value: loadError
+              ? "—"
+              : counts.expired + counts.suspended + counts.rejected,
             dot: "red",
-            active: tab === "suspended" || tab === "rejected",
+            active:
+              tab === "expired" || tab === "suspended" || tab === "rejected",
             onClick: () =>
-              setTab(counts.rejected > 0 ? "rejected" : "suspended"),
+              setTab(
+                counts.expired > 0
+                  ? "expired"
+                  : counts.rejected > 0
+                    ? "rejected"
+                    : "suspended",
+              ),
           },
           {
             label: "当前可售库存",
@@ -425,6 +466,7 @@ export function ClearanceLotsPage({
           items={[
             { value: "all", label: "全部", count: counts.all },
             { value: "published", label: "在售", count: counts.published },
+            { value: "expired", label: "已过期", count: counts.expired },
             { value: "pending", label: "待审核", count: counts.pending },
             { value: "suspended", label: "已下架", count: counts.suspended },
             { value: "rejected", label: "已驳回", count: counts.rejected },
@@ -530,16 +572,20 @@ export function ClearanceLotsPage({
                     <span>
                       <b>{conditionLabel(lot.disclosure.condition)}</b>
                       <small>
-                        截止 {lot.expiresAt.replace("T", " ").slice(0, 10)}
+                        截止 {formatShanghaiDate(lot.expiresAt) || "—"}
+                        {isLotExpired(lot, lotNowMs) &&
+                        effectiveLotState(lot, lotNowMs) !== "EXPIRED"
+                          ? " · 已过截止日"
+                          : ""}
                       </small>
                     </span>
                     <span>
                       <i
                         className={`supplier-status-pill tone-${statusTone(
-                          lot.listingState,
+                          effectiveLotState(lot, lotNowMs),
                         )}`}
                       >
-                        {statusLabel(lot.listingState)}
+                        {statusLabel(effectiveLotState(lot, lotNowMs))}
                       </i>
                       {lot.reviewReason && <small>{lot.reviewReason}</small>}
                     </span>

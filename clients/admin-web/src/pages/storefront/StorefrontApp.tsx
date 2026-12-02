@@ -31,6 +31,7 @@ import {
   orderStatusInfo,
   supportsPickup,
 } from "./storefrontFormat";
+import { resolveQuoteValidity } from "../../domain/clearanceValidity";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { executeCheckoutSubmit } from "./checkoutTxController";
 import {
@@ -576,14 +577,10 @@ export function StorefrontApp({
           }
         }
       }
+      const nowMs = Date.now();
       const activeInquiries =
-        quos.filter(
-          (q) =>
-            q.state === "REQUESTED" ||
-            q.state === "ISSUED" ||
-            q.state === "QUOTED" ||
-            q.state === "ACCEPTED",
-        ).length +
+        quos.filter((q) => resolveQuoteValidity(q, nowMs).countsAsPendingInquiry)
+          .length +
         apts.filter((a) => a.state === "REQUESTED" || a.state === "ACCEPTED")
           .length;
 

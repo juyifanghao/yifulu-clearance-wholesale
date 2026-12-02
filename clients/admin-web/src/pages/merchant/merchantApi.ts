@@ -4,6 +4,7 @@ import {
   handleUnauthorizedForSnapshot,
 } from "../../services/sessionGuard";
 import { centsToYuan } from "../../domain/money";
+import { formatShanghaiDateTime } from "../../domain/dateTime";
 import { buildSurfaceErrorDictionary, formatSurfaceError } from "../../domain/errorCatalog";
 import { type RawTradeOrder, mapTradeOrder, shipmentStatusFields } from "../../domain/orderModel";
 import type {
@@ -428,6 +429,8 @@ export interface ClearanceLotRecord {
   supplierCostCents: number | null;
   lotVersion: number;
   listingState: ProductStatus;
+  effectiveState?: ProductStatus | "EXPIRED";
+  expired?: boolean;
   listingVersion: number;
   reviewReason: string;
   publishedAt?: string | null;
@@ -712,9 +715,7 @@ export async function loadMerchantWholesaleCatalog(
       price: priceYuan,
       stock: availableStock,
       sold,
-      updatedAt: rawUpdated
-        ? rawUpdated.replace("T", " ").slice(0, 16)
-        : "刚刚更新",
+      updatedAt: formatShanghaiDateTime(rawUpdated) || "刚刚更新",
       cover: (detail.title || "品").trim().slice(0, 1) || "品",
       accent: WHOLESALE_ACCENTS[index % WHOLESALE_ACCENTS.length],
       imageUrl,
@@ -1056,6 +1057,11 @@ export async function loadMerchantClearanceLotsPage(
         lot.supplierCostCents == null ? null : Number(lot.supplierCostCents),
       lotVersion: Number(lot.version ?? 0),
       listingState: mapListingStatus(listing.state),
+      effectiveState:
+        listing._effectiveState === "EXPIRED"
+          ? "EXPIRED"
+          : mapListingStatus(listing._effectiveState ?? listing.state),
+      expired: listing._expired === true,
       listingVersion: Number(listing.version ?? 0),
       reviewReason: String(listing.reviewReason ?? ""),
       publishedAt: listing.publishedAt ? String(listing.publishedAt) : null,

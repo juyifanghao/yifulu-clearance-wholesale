@@ -9,6 +9,7 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch.
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort.TrackingEvent;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort.TrackingResult;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort.WaybillResult;
+import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.Records.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.Records.OutboxEvent;
@@ -50,8 +51,12 @@ final class ReadModelMapper {
                 value.createdAt(),
                 value.updatedAt(),
                 value.requiresRedAmountVerification(),
-                value.history().stream().map(doc -> new ReadResponses.InvoiceDocument(doc.number(), doc.blueInvoiceNo(),
-                        doc.evidenceId(), doc.amountCents(), doc.registeredAt(), doc.verifiedAt())).toList());
+                value.history().stream().map(ReadModelMapper::from).toList());
+    }
+
+    static ReadResponses.InvoiceDocument from(TaxInvoiceDocument doc) {
+        return new ReadResponses.InvoiceDocument(doc.number(), doc.blueInvoiceNo(), doc.evidenceId(),
+                doc.amountCents(), doc.registeredAt(), doc.verifiedAt());
     }
 
     static ReadResponses.FulfillmentDispatch from(SupplierDispatchView view) {

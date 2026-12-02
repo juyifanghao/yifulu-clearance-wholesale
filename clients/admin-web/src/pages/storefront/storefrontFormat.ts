@@ -141,14 +141,12 @@ export function formatClearanceDeadline(expiresAt: string | undefined | null): {
   const endMs = new Date(expiresAt).getTime();
   if (!Number.isFinite(endMs)) {
     return {
-      dateText: String(expiresAt).slice(0, 10),
+      dateText: String(expiresAt).trim(),
       remainText: "",
       urgent: false,
     };
   }
-  const dateText =
-    formatShanghaiDateTime(expiresAt).slice(0, 10) ||
-    formatShanghaiDate(endMs);
+  const dateText = formatShanghaiDate(expiresAt) || formatShanghaiDate(endMs);
   const diffMs = endMs - Date.now();
   if (diffMs <= 0) {
     return { dateText, remainText: "即将截止", urgent: true };

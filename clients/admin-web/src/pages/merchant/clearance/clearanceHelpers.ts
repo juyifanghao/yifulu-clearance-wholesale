@@ -1,8 +1,18 @@
 import { centsToYuan, parseYuanToCents } from "../../../domain/money";
-import type { Product, ProductStatus } from "../../../types";
+import {
+  resolveClearanceLotState,
+  type ClearanceLotEffectiveState,
+} from "../../../domain/clearanceValidity";
+import type { Product } from "../../../types";
 import type { ClearanceLotRecord } from "../merchantApi";
 
-export type LotTab = "all" | "published" | "pending" | "suspended" | "rejected";
+export type LotTab =
+  | "all"
+  | "published"
+  | "expired"
+  | "pending"
+  | "suspended"
+  | "rejected";
 
 export const CONDITION_OPTIONS: Array<{
   code: string;
@@ -70,15 +80,33 @@ export const lotVisualProduct = (lot: ClearanceLotRecord): Product => ({
   imageUrl: lot.imageUrl,
 });
 
-export const statusTone = (state: ProductStatus) => {
+export const effectiveLotState = (
+  lot: Pick<
+    ClearanceLotRecord,
+    "listingState" | "effectiveState" | "expired" | "expiresAt"
+  >,
+  nowMs: number = Date.now(),
+): ClearanceLotEffectiveState =>
+  resolveClearanceLotState(lot, nowMs).effectiveState;
+
+export const isLotExpired = (
+  lot: Pick<
+    ClearanceLotRecord,
+    "listingState" | "effectiveState" | "expired" | "expiresAt"
+  >,
+  nowMs: number = Date.now(),
+): boolean => resolveClearanceLotState(lot, nowMs).expired;
+
+export const statusTone = (state: ClearanceLotEffectiveState) => {
   if (state === "PUBLISHED") return "green";
   if (state === "PENDING_REVIEW") return "orange";
   if (state === "REJECTED") return "red";
   return "gray";
 };
 
-export const statusLabel = (state: ProductStatus) => {
+export const statusLabel = (state: ClearanceLotEffectiveState) => {
   if (state === "PUBLISHED") return "在售";
+  if (state === "EXPIRED") return "已过期";
   if (state === "PENDING_REVIEW") return "待审核";
   if (state === "REJECTED") return "已驳回";
   return "已下架";

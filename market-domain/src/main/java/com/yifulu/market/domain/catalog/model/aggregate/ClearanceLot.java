@@ -95,6 +95,12 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
     public int sellableUnits() {
         return saleMode.equals("TAKE_ALL") ? 1 : assets.get(0).quantity();
     }
+
+    public boolean isExpired(Instant now) {
+        Checks.notNull(now, "NOW");
+        return !now.isBefore(expiresAt);
+    }
+
     public long total(int units) {
         Checks.qty(units);
         require(!saleMode.equals("TAKE_ALL") || units == 1, "TAKE_ALL_REQUIRES_ONE_LOT");

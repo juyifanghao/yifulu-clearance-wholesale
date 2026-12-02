@@ -90,7 +90,8 @@
           <view wx:if="{{item.specSummary}}" class="muted" style="margin-top:4rpx">{{item.specSummary}}</view>
           <view wx:if="{{item.unitPriceText}}" class="muted" style="margin-top:4rpx">单价 ¥{{item.unitPriceText}}{{item.explain ? ' · ' + item.explain : ''}}</view>
           <view class="row-between" style="margin-top:6rpx">
-            <text wx:if="{{item.negotiated}}" class="tag tag-orange">议价锁价</text>
+            <text wx:if="{{item.negotiated && quote}}" class="tag tag-orange">议价锁价</text>
+            <text wx:elif="{{item.negotiated && negotiatedQuoteFailed}}" class="muted">原议价已失效（挂牌参考价）</text>
             <text wx:else=""></text>
             <text wx:if="{{item.lineEstText}}" class="price" style="font-size:28rpx">¥{{item.lineEstText}}</text>
           </view>
@@ -147,8 +148,13 @@
           </view>
           <view class="text-link" style="margin-top:10rpx" bindtap="backCart">返回进货车调整</view>
         </view>
+        <view wx:if="{{negotiatedQuoteFailed}}" class="price-diff-box">
+          <view class="price-diff-title">原议价单已失效</view>
+          <view class="price-diff-desc">当前议价单已过期或被撤回，如需继续购买可改按商品挂牌原价重新核价。</view>
+          <view class="text-link" style="margin-top:10rpx" bindtap="fallbackToListingPrice">改按挂牌原价重新结算</view>
+        </view>
         <view wx:if="{{estGoodsText}}" class="summary-row">
-          <text class="muted">商品金额</text>
+          <text class="muted">{{negotiatedQuoteFailed ? '挂牌参考金额' : '商品金额'}}</text>
           <text style="font-weight:700">¥{{estGoodsText}}</text>
         </view>
         <view class="summary-row">
@@ -199,7 +205,8 @@
           <view class="muted">{{method === 'PICKUP' ? '门店自提' : '快递物流'}}</view>
         </block>
       </view>
-      <button class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || pendingTx}}">{{pendingTx ? '请先核对原订单' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单'))}}</button>
+      <button wx:if="{{negotiatedQuoteFailed && !quote}}" class="primary checkout-submit-btn" bindtap="fallbackToListingPrice" loading="{{busy}}" disabled="{{busy}}">改按挂牌原价</button>
+      <button wx:else="" class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || pendingTx}}">{{pendingTx ? '请先核对原订单' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单'))}}</button>
     </view>
   </block>
 </view>
