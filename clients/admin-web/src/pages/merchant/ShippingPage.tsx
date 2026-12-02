@@ -55,6 +55,7 @@ import {
   orderStatusTone,
   orderVisualProduct,
   quantityToShip,
+  shouldApplyAutoTabAfterRefresh,
   tabForOrder,
   warehouseLines,
   type DrawerMode,
@@ -80,6 +81,11 @@ export function ShippingPage({
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [tab, setTab] = useState<ShippingTab>("WAIT");
+  const manualTabEpochRef = useRef(0);
+  const selectTabManually = useCallback((nextTab: ShippingTab) => {
+    manualTabEpochRef.current += 1;
+    setTab(nextTab);
+  }, []);
   const [query, setQuery] = useState("");
   const [warehouse, setWarehouse] = useState("全部仓库");
   const [delivery, setDelivery] = useState("全部方式");
@@ -123,6 +129,7 @@ export function ShippingPage({
   const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
 
   useEffect(() => {
+    manualTabEpochRef.current += 1;
     setShipments([]);
     setShipmentsNextCursor(null);
     setPagedOrders([]);
@@ -343,6 +350,7 @@ export function ShippingPage({
       verifiedShipment: MerchantShipment,
       deltaByLine: Record<string, number>,
       fallbackOrder?: Order,
+      capturedTabEpoch = manualTabEpochRef.current,
     ) => {
       if (api.isLive()) {
         const [authoritativeOrder, freshShipments] = await Promise.all([
@@ -369,7 +377,14 @@ export function ShippingPage({
         const completedWhole =
           authoritativeOrder.state === "COMPLETED" ||
           isOrderCompleted(authoritativeOrder);
-        setTab(completedWhole ? "DONE" : tabForOrder(authoritativeOrder));
+        if (
+          shouldApplyAutoTabAfterRefresh(
+            capturedTabEpoch,
+            manualTabEpochRef.current,
+          )
+        ) {
+          setTab(completedWhole ? "DONE" : tabForOrder(authoritativeOrder));
+        }
         onNotify(
           completedWhole
             ? "核销成功 · 整单已完成"
@@ -386,7 +401,14 @@ export function ShippingPage({
         const nextOrder = applyMockPickupDelta(fallbackOrder, deltaByLine);
         syncUpdatedOrder(nextOrder);
         const completedWhole = nextOrder.state === "COMPLETED";
-        setTab(completedWhole ? "DONE" : tabForOrder(nextOrder));
+        if (
+          shouldApplyAutoTabAfterRefresh(
+            capturedTabEpoch,
+            manualTabEpochRef.current,
+          )
+        ) {
+          setTab(completedWhole ? "DONE" : tabForOrder(nextOrder));
+        }
         onNotify(
           completedWhole
             ? "核销成功 · 整单已完成"
@@ -420,6 +442,7 @@ export function ShippingPage({
         ? order.deliveryInfo.address
         : "门店自提处";
     const expiresIso = new Date(Date.now() + 7 * 86400_000).toISOString();
+    const tabEpochAtAction = manualTabEpochRef.current;
     setQuickBusyOrderId(order.id);
     try {
       const updated = await shipMerchantOrder(order, {
@@ -458,7 +481,14 @@ export function ShippingPage({
         };
         setShipments((prev) => [mockShipment, ...prev]);
       }
-      setTab("PICKUP_WAIT");
+      if (
+        shouldApplyAutoTabAfterRefresh(
+          tabEpochAtAction,
+          manualTabEpochRef.current,
+        )
+      ) {
+        setTab("PICKUP_WAIT");
+      }
       onNotify("已备妥并通知买家到店自提（7天内有效）", "success");
     } catch (cause) {
       onNotify(formatMerchantError(cause, "自提备货提交失败"), "warning");
@@ -511,6 +541,7 @@ export function ShippingPage({
     }
     setStationError("");
     setStationVerifyBusy(true);
+    const tabEpochAtHandover = manualTabEpochRef.current;
     try {
       const existingShipment = shipments.find(
         (s) => s.id === stationPreview.shipmentId,
@@ -537,6 +568,7 @@ export function ShippingPage({
         verified,
         delta,
         fallbackOrder,
+        tabEpochAtHandover,
       );
     } catch (cause) {
       const msg = formatMerchantError(cause, "确认当面交付核销失败");
@@ -585,35 +617,35 @@ export function ShippingPage({
             value: counts.WAIT,
             dot: counts.WAIT > 0 ? "orange" : "gray",
             active: tab === "WAIT",
-            onClick: () => setTab("WAIT"),
+            onClick: () => selectTabManually("WAIT"),
           },
           {
             label: "部分发货",
             value: counts.PARTIAL,
             dot: "blue",
             active: tab === "PARTIAL",
-            onClick: () => setTab("PARTIAL"),
+            onClick: () => selectTabManually("PARTIAL"),
           },
           {
             label: "待自提核销",
             value: loadError ? "—" : counts.PICKUP_WAIT,
             dot: counts.PICKUP_WAIT > 0 ? "orange" : "gray",
             active: tab === "PICKUP_WAIT",
-            onClick: () => setTab("PICKUP_WAIT"),
+            onClick: () => selectTabManually("PICKUP_WAIT"),
           },
           {
             label: "已发 / 运输中",
             value: counts.SHIPPED,
             dot: "green",
             active: tab === "SHIPPED",
-            onClick: () => setTab("SHIPPED"),
+            onClick: () => selectTabManually("SHIPPED"),
           },
           {
             label: "已完成",
             value: counts.DONE,
             dot: "gray",
             active: tab === "DONE",
-            onClick: () => setTab("DONE"),
+            onClick: () => selectTabManually("DONE"),
           },
         ]}
       />
@@ -751,7 +783,7 @@ export function ShippingPage({
         <section className="supplier-table-card shipping-table-card">
           <SupplierTabs
             value={tab}
-            onChange={setTab}
+            onChange={selectTabManually}
             items={[
               { value: "WAIT", label: "待发货", count: counts.WAIT },
               { value: "PARTIAL", label: "部分发货", count: counts.PARTIAL },
@@ -1048,17 +1080,25 @@ export function ShippingPage({
             health={health}
             onModeChange={setDrawerMode}
             onShipmentCreated={async (updated, createdMockPickup) => {
+              const tabEpochAtAction = manualTabEpochRef.current;
               syncUpdatedOrder(updated);
               if (api.isLive()) {
                 await reloadFulfillment();
               } else if (createdMockPickup) {
                 setShipments((prev) => [createdMockPickup, ...prev]);
               }
-              setTab(
-                updated.delivery === "自提"
-                  ? "PICKUP_WAIT"
-                  : tabForOrder(updated),
-              );
+              if (
+                shouldApplyAutoTabAfterRefresh(
+                  tabEpochAtAction,
+                  manualTabEpochRef.current,
+                )
+              ) {
+                setTab(
+                  updated.delivery === "自提"
+                    ? "PICKUP_WAIT"
+                    : tabForOrder(updated),
+                );
+              }
               setDrawerMode("detail");
             }}
             onShipmentUpdated={async (corrected) => {

@@ -1839,7 +1839,10 @@ async function main() {
         );
 
         // Verify UI DONE tab does NOT falsely contain this partial order!
-        await page.getByText("已完成").first().click();
+        await page
+          .locator(".shipping-table-card .supplier-tabs button")
+          .filter({ hasText: "已完成" })
+          .click();
         await page
           .locator(".shipping-table-card .supplier-tabs button.is-active")
           .filter({ hasText: "已完成" })
