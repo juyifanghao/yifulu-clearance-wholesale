@@ -5,7 +5,7 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceProfileState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;

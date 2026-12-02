@@ -8,7 +8,8 @@ import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.operations.model.aggregate.Records.*;
+import com.yifulu.market.domain.operations.model.aggregate.*;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
 import com.yifulu.market.types.*;
 import java.time.*;
 import java.util.*;
@@ -418,7 +419,7 @@ public final class CaseSupport implements CommandKernel, ActorAuthorization, Eve
         tx.save(new OutboxEvent(id("evt"), 0, aggregate.merchantId(), eventType,
                 Aggregate.typeCode(aggregate.getClass()),
                 aggregate.id(), aggregate.version(), actor.userId(), now(), Map.of("ownerId", aggregate.ownerId()),
-                "NEW", 0, now()), -1);
+                OutboxEventState.NEW.name(), 0, now()), -1);
     }
     @Override
     public void recordReview(Repository tx, Actor reviewer, String merchantId, String targetType, String targetId,

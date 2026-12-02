@@ -4,7 +4,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 
-import com.yifulu.market.domain.operations.model.aggregate.Records.*;
+import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;

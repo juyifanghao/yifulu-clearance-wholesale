@@ -14,7 +14,7 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
+import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.trigger.ApiRouter;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;

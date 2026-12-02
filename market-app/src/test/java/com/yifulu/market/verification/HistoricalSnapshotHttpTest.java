@@ -2,7 +2,7 @@ package com.yifulu.market.verification;
 
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
-import com.yifulu.market.domain.operations.model.aggregate.Records.ReviewRecord;
+import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;

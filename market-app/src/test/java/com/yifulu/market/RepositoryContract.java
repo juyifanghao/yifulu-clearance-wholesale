@@ -1,8 +1,8 @@
 package com.yifulu.market;
 
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
-import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
-import com.yifulu.market.domain.operations.model.aggregate.Records.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
+import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.types.BusinessException;

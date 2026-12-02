@@ -10,7 +10,9 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
-import com.yifulu.market.domain.operations.model.aggregate.Records;
+import com.yifulu.market.domain.operations.model.aggregate.Appointment;
+import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
@@ -583,7 +585,7 @@ public final class Round4TradeAuthVerification {
                         List.of(img.id()), 10, Map.of(), "SUPPLIER_DROPSHIP", sup.id(), "SEC-01", 777777L));
                 f.listings.reviewListing(revTempActor, f.key(),
                         new ScalarRequests.ListingReview(drop.id(), drop.version(), true, "审核通过"));
-                var reviewRecords = f.db.readOnly(tx -> tx.query(Records.ReviewRecord.class, Repository.Query.all()));
+                var reviewRecords = f.db.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all()));
                 var secretReview = reviewRecords.stream()
                         .filter(r -> r.ownerId().equals(revTempReg.userId()) && r.targetId().equals(drop.id()))
                         .findFirst().orElseThrow();
@@ -611,7 +613,7 @@ public final class Round4TradeAuthVerification {
                         new ScalarRequests.Reconcile(f.merchant.id(), "R4-RECON-1", List.of()));
                 eq(recon.ownerId(), finTemp.userId());
                 eq(f.query.resource(finTempActor, "reconciliation", recon.id()).id(), recon.id());
-                var auditOwned = f.db.readOnly(tx -> tx.query(Records.AuditEntry.class,
+                var auditOwned = f.db.readOnly(tx -> tx.query(AuditEntry.class,
                         new Repository.Query(finTemp.userId(), null, null, null, 10))).get(0);
                 f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(finTemp.userId(), Set.of()));
                 reject("NOT_FOUND", () -> f.query.resource(finTempActor, "reconciliation", recon.id()));
@@ -821,7 +823,7 @@ public final class Round4TradeAuthVerification {
                         new ScalarRequests.AccountDelete("DELETE"));
                 yes(!b2Del.enabled());
                 eq(f.get(Quotation.class, qReq2.id()).state(), "WITHDRAWN");
-                eq(f.get(Records.Appointment.class, apt2.id()).state(), "CANCELLED");
+                eq(f.get(Appointment.class, apt2.id()).state(), "CANCELLED");
             }
         });
 

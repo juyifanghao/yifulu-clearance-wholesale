@@ -5,7 +5,7 @@ import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
-import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
+import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.ApiRouter;
 import java.nio.charset.StandardCharsets;

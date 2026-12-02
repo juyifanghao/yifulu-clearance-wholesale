@@ -1,6 +1,6 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.domain.operations.model.aggregate.Records.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort.WaybillResult;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import java.time.Instant;

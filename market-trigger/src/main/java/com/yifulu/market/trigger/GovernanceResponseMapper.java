@@ -8,9 +8,9 @@ import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
-import com.yifulu.market.domain.operations.model.aggregate.Records.Appointment;
-import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
-import com.yifulu.market.domain.operations.model.aggregate.Records.Reconciliation;
+import com.yifulu.market.domain.operations.model.aggregate.Appointment;
+import com.yifulu.market.domain.operations.model.aggregate.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 
 /** 身份权限、商家资料、供应商与运营治理响应映射。 */
 final class GovernanceResponseMapper {

@@ -6,7 +6,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.operations.model.aggregate.Records.Reconciliation;
+import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -161,7 +161,7 @@ public final class DashboardQueryService {
                 var requestedQuotes = scanAll(tx, Quotation.class, merchant, "REQUESTED");
                 result.put("pendingQuotes", actionablePendingQuoteCount(tx, requestedQuotes, now));
                 result.put("pendingAppointments",
-                        scanAll(tx, com.yifulu.market.domain.operations.model.aggregate.Records.Appointment.class,
+                        scanAll(tx, com.yifulu.market.domain.operations.model.aggregate.Appointment.class,
                                 merchant, "REQUESTED").size());
             }
             if (platform && permissions.contains("platform.aftersales.decide"))

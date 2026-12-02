@@ -7,7 +7,7 @@ import com.yifulu.market.app.spring.MarketConfiguration;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
-import com.yifulu.market.domain.operations.model.aggregate.Records.*;
+import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.payment.model.aggregate.*;
 
 import java.time.Instant;

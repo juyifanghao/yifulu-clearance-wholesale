@@ -7,7 +7,8 @@ import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.service.StatementMatching;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.operations.model.aggregate.Records.*;
+import com.yifulu.market.domain.operations.model.aggregate.*;
+import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
 import com.yifulu.market.types.*;
 import java.time.Duration;
 import java.time.Instant;
@@ -44,7 +45,7 @@ public final class ReconciliationCases {
         return caseSupport.write(actor, "ReconcilePaymentStatement", idempotencyKey, command, Reconciliation.class,
                 tx -> caseSupport.platform(tx, actor, "platform.reconciliation.read"), tx -> {
                     ReconSnapshot snapshot = readSnapshot != null ? readSnapshot : computeReconciliation(tx, command);
-                    String status = snapshot.problems().isEmpty() ? "MATCHED" : "MISMATCH_DETECTED";
+                    String status = ReconciliationStatus.fromMismatches(snapshot.problems()).name();
                     var result = new Reconciliation(
                             caseSupport.id("recon"),
                             0,

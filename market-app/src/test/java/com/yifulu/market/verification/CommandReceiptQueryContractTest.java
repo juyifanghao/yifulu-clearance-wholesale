@@ -4,7 +4,7 @@ import com.yifulu.market.api.Transport.*;
 import com.yifulu.market.api.dto.DedicatedRequests;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.*;
-import com.yifulu.market.domain.operations.model.aggregate.Records.*;
+import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;

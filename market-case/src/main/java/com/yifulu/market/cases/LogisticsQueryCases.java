@@ -15,7 +15,7 @@ import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.domain.shared.Repository;
-import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
+import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import java.time.Instant;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
