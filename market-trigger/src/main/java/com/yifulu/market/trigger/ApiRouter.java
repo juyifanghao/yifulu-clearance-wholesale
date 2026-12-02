@@ -530,6 +530,12 @@ public final class ApiRouter {
                 if (request.method().equals("GET") && request.path().equals("/api/cart"))
                     return completeSuccess(request, actorId, requestId, startNanos,
                             ok(SpecialContract.CART, queries.cartView(actor), requestId));
+                if (request.method().equals("GET") && request.path().equals("/api/command-receipts"))
+                    return completeSuccess(request, actorId, requestId, startNanos,
+                            ok(SpecialContract.COMMAND_RECEIPT,
+                                    queries.commandReceipt(actor, request.query().get("command"),
+                                            request.query().get("key"), request.query().get("quoteId")),
+                                    requestId));
                 if (request.method().equals("GET") && request.path().equals("/api/query")) {
                     String scope = request.query().getOrDefault("scope", "buyer");
                     var view = ReadView.of(request.query().getOrDefault("view", "orders"));

@@ -552,6 +552,14 @@ public final class ApiDocumentationCatalog {
         PARAMETERS.put("query:supplierId", new ParamDoc("按指定合作代发供应商 ID 筛选派单、包裹或对账明细。", "sup_001"));
         PARAMETERS.put("query:to", new ParamDoc("对账截止时间（ISO-8601 时间戳或上海时区日期，右开或闭区间终点）。", "2026-11-30T23:59:59Z"));
         PARAMETERS.put("query:view", new ParamDoc("通用查询目标视图名（必填，对应 `ReadView` 注册的 29 类业务视图之一）。", "orders"));
+        PARAMETERS.put("query:command",
+                new ParamDoc("目标写命令名称（对应 `POST /api/commands/{command}`，如 `order.place`、`payment.create`）。",
+                        "order.place"));
+        PARAMETERS.put("query:key",
+                new ParamDoc("原写命令请求所使用的 `Idempotency-Key`（1～100 字符），用于按当前登录账号与命令精确只读检索已提交回执。",
+                        "7c9e6679-7425-40de-944b-e07fc1f90ae7"));
+        PARAMETERS.put("query:quoteId",
+                new ParamDoc("可选结算预览单 ID（仅在查询 `order.place` 且回执 `NOT_FOUND` 时返回 `quoteStatus` 辅助恢复决策）。", "qt_001"));
         PARAMETERS.put("query:window",
                 new ParamDoc("看板统计时间窗口：`24h`（近 24 小时）、`7d`（近 7 天）、`30d`（近 30 天）或 `all`（全量累计）。", "7d"));
     }
@@ -593,6 +601,10 @@ public final class ApiDocumentationCatalog {
         err("ADMIN_CANNOT_BE_CHANGED_HERE", "目标账号持有 `ADMIN` 超级管理员身份，禁止通过普通角色授予或启停接口直接变更",
                 "请先通过受保底约束的角色绑定治理流程交接管理员权限");
         err("SELF_DISABLE_FORBIDDEN", "禁止操作人直接停用当前登录的本人账号", "交由其他平台超级管理员执行账号状态治理");
+        err("IDEMPOTENCY_TYPE_CONFLICT", 409, "同一幂等键已落库的结果聚合类型与当前请求命令声明的结果类型不一致",
+                "核对命令名称与幂等键绑定关系，禁止跨命令复用同一幂等键");
+        err("UNKNOWN_COMMAND", 422, "请求的写命令名称未在受控命令目录中注册",
+                "对照 OpenAPI 命令目录核对 `command` 参数拼写");
         err("INVALID_IDEMPOTENCY_KEY", "写命令请求头缺少必填 `Idempotency-Key`，或长度超出 1～100 字符有效范围",
                 "生成合法的唯一 UUID 作为 `Idempotency-Key` 后发起请求");
         err("INVALID_REQUEST", "HTTP 请求报文格式非法（如非法 `Content-Length`、重复查询参数或底层请求解码参数异常，返回 400）",
