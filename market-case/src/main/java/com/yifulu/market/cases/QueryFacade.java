@@ -15,6 +15,7 @@ public final class QueryFacade {
     private final DashboardQueryService dashboard;
     private final ResourceQueryService resources;
     private final SupplierReconciliationQueryService supplierReconciliation;
+    private final CommandReceiptQueryService commandReceipts;
 
     public QueryFacade(CaseSupport support, CatalogUnitOfWork catalogReads) {
         this.identity = new IdentityQueryService(support);
@@ -23,6 +24,7 @@ public final class QueryFacade {
         this.dashboard = new DashboardQueryService(support);
         this.resources = new ResourceQueryService(support, access);
         this.supplierReconciliation = new SupplierReconciliationQueryService(support);
+        this.commandReceipts = new CommandReceiptQueryService(support);
     }
 
     public Map<String, Object> me(Actor actor) {
@@ -133,5 +135,9 @@ public final class QueryFacade {
 
     public String supplierReconciliationCsv(Map<String, Object> report) {
         return supplierReconciliation.toCsv(report);
+    }
+
+    public Map<String, Object> commandReceipt(Actor actor, String command, String key, String quoteId) {
+        return commandReceipts.query(actor, command, key, quoteId);
     }
 }

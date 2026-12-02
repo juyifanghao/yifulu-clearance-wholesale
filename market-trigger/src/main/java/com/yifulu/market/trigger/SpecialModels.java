@@ -194,6 +194,14 @@ final class SpecialModels {
             .add(TEXT, "activeKeyId")
             .build();
 
+    static final ResponseShape COMMAND_RECEIPT = fields()
+            .add(TEXT, "status command idempotencyKey")
+            .add(TEXT.nullable(), "resultId resultType resultState quoteStatus")
+            .add(TIME.nullable(), "committedAt")
+            .add(TIME, "serverNow")
+            .require("status command idempotencyKey serverNow")
+            .build();
+
     private static final ResponseShape BUYER_CLOSE = dto(TradeOrderResponseDTO.class);
     private static final ResponseShape FINANCE_CLOSE = dto(FinanceOrderResponseDTO.class);
     static final ResponseShape CLOSED_ORDER = alternatives(

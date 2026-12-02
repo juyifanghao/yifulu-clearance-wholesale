@@ -982,6 +982,91 @@ public final class MySqlVerification {
                 eq(empty.nextCursor(), null);
             }
         });
+        check("M015_tx00_dual_quote_from_cart_and_readonly_receipt_replay_conservation", () -> {
+            try (var f = new Fixture(db)) {
+                var buyerReg = f.identity.register("tx00_buyer_" + prefix, "Tx00Mysql#1234");
+                var buyer = new Actor(buyerReg.userId());
+                var offer = f.offer(1, 1, 5);
+                f.cart.cart(buyer, f.key(), new ScalarRequests.CartChange(offer.id(), 1, -1));
+                var quote1 = f.checkout.preview(buyer, f.key(), new Commands.Preview(
+                        List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP"), null, true));
+                var quote2 = f.checkout.preview(buyer, f.key(), new Commands.Preview(
+                        List.of(new Commands.Selection(offer.id(), 1, "")), delivery("SHIP"), null, true));
+                String key1 = "k-tx00-1-" + prefix;
+                String key2 = "k-tx00-2-" + prefix;
+
+                var barrier = new CyclicBarrier(2);
+                var pool = Executors.newFixedThreadPool(2);
+                try {
+                    Future<Object> f1 = pool.submit(() -> {
+                        barrier.await(5, TimeUnit.SECONDS);
+                        try {
+                            return f.checkout.place(buyer, key1, new ScalarRequests.PlaceOrder(quote1.id()));
+                        } catch (BusinessException ex) {
+                            return ex.code();
+                        }
+                    });
+                    Future<Object> f2 = pool.submit(() -> {
+                        barrier.await(5, TimeUnit.SECONDS);
+                        try {
+                            return f.checkout.place(buyer, key2, new ScalarRequests.PlaceOrder(quote2.id()));
+                        } catch (BusinessException ex) {
+                            return ex.code();
+                        }
+                    });
+                    Object r1;
+                    Object r2;
+                    try {
+                        r1 = f1.get(15, TimeUnit.SECONDS);
+                        r2 = f2.get(15, TimeUnit.SECONDS);
+                    } catch (Exception ex) {
+                        throw new RuntimeException(ex);
+                    }
+                    boolean firstWon = r1 instanceof TradeOrder;
+                    boolean secondWon = r2 instanceof TradeOrder;
+                    yes(firstWon ^ secondWon);
+                    TradeOrder winner = firstWon ? (TradeOrder) r1 : (TradeOrder) r2;
+                    String loserCode = firstWon ? String.valueOf(r2) : String.valueOf(r1);
+                    String winnerKey = firstWon ? key1 : key2;
+                    String winnerQuoteId = firstWon ? quote1.id() : quote2.id();
+                    String loserKey = firstWon ? key2 : key1;
+                    String loserQuoteId = firstWon ? quote2.id() : quote1.id();
+                    eq(loserCode, "CHECKOUT_CHANGED_REPREVIEW");
+
+                    // Conservation in real MySQL: 1 order, 1 reserved, 4 available, cart empty
+                    var buyerOrders = db.readOnly(tx -> tx.query(TradeOrder.class,
+                            new Repository.Query(buyer.userId(), null, null, null, 20)));
+                    eq(buyerOrders.size(), 1);
+                    eq(buyerOrders.get(0).id(), winner.id());
+                    var stock = db.readOnly(tx -> tx.get(InventoryItem.class, winner.lines().get(0).stockId()));
+                    eq(stock.reserved(), 1);
+                    eq(stock.available(), 4);
+                    yes(f.query.cart(buyer).items().isEmpty());
+
+                    // Read-only receipt lookup recovers committed order without extra writes/audits
+                    var auditsBefore = db.readOnly(tx -> tx.query(AuditEntry.class,
+                            new Repository.Query(buyer.userId(), null, null, null, 200))).size();
+                    var committedReceipt = f.query.commandReceipt(buyer, "order.place", winnerKey, winnerQuoteId);
+                    eq(committedReceipt.get("status"), "COMMITTED");
+                    eq(committedReceipt.get("resultId"), winner.id());
+                    eq(committedReceipt.get("resultType"), "TradeOrder");
+                    var auditsAfter = db.readOnly(tx -> tx.query(AuditEntry.class,
+                            new Repository.Query(buyer.userId(), null, null, null, 200))).size();
+                    eq(auditsBefore, auditsAfter);
+
+                    // Losing key reports NOT_FOUND + ACTIVE before expiry, EXPIRED_UNCLAIMED after expiry
+                    var loserActive = f.query.commandReceipt(buyer, "order.place", loserKey, loserQuoteId);
+                    eq(loserActive.get("status"), "NOT_FOUND");
+                    eq(loserActive.get("quoteStatus"), "ACTIVE");
+                    f.time.add(2_000);
+                    var loserExpired = f.query.commandReceipt(buyer, "order.place", loserKey, loserQuoteId);
+                    eq(loserExpired.get("status"), "NOT_FOUND");
+                    eq(loserExpired.get("quoteStatus"), "EXPIRED_UNCLAIMED");
+                } finally {
+                    pool.shutdownNow();
+                }
+            }
+        });
         System.out.println("RESULT passed=" + passed + " failed=" + failed + " storage=MySQL");
         if (failed > 0)
             throw new AssertionError(failures.toString());

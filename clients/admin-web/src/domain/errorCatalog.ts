@@ -66,6 +66,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   HISTORICAL_SHIPMENT_REVIEW_REQUIRED: "该商品的历史退款包裹待运营核实",
   IDEMPOTENCY_CONFLICT: "检测到重复请求且内容不一致，请核对后重新提交",
   IDEMPOTENCY_TYPE_CONFLICT: "幂等请求与历史操作类型不一致，请刷新页面后重试",
+  UNKNOWN_COMMAND: "请求的业务操作不受支持，请刷新页面后重试",
   IMAGES_REQUIRED: "请至少上传 1 张（最多 8 张）清晰商品实拍图",
   INCONSISTENT_HISTORICAL_REFUND: "历史退款履约归属数据不一致，请联系平台运营核查",
   INCONSISTENT_SHIPMENT_REFUND: "包裹在途退款数量与订单记录不一致，请刷新核实",
