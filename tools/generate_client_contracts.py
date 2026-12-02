@@ -24,6 +24,8 @@ def schema_name(ref: str) -> str:
 def type_expr(schema: dict) -> str:
     if "$ref" in schema:
         base = schema_name(schema["$ref"])
+    elif "allOf" in schema:
+        base = " & ".join(dict.fromkeys(type_expr(variant) for variant in schema["allOf"]))
     elif "anyOf" in schema or "oneOf" in schema:
         variants = schema.get("anyOf", schema.get("oneOf", []))
         base = " | ".join(dict.fromkeys(type_expr(variant) for variant in variants))

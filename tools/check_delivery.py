@@ -415,6 +415,10 @@ def main() -> int:
     )
     check('HTTP route, actor and response coverage', lambda: check_http_contract_coverage(args.require_results))
     check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
+    check(
+        'OpenAPI Chinese documentation & anti-slop quality gate',
+        lambda: subprocess.run([sys.executable, str(R / 'tools/check_api_docs.py')], cwd=R, check=True),
+    )
     check('Dockerfile jar matches POM version', check_dockerfile_version)
     check('Git and Docker secret .env.* ignore rules', check_secret_ignore_hygiene)
     check('Production compose.prod.yaml security & secret gates', check_prod_compose_hygiene)
