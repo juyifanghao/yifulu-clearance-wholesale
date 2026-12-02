@@ -1,0 +1,189 @@
+package com.yifulu.market.cases;
+
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+
+/** 订单与代发派单的读侧脱敏与权限可见性策略。 */
+final class ResourceMaskingPolicy {
+    private static final Set<String> MERCHANT_ORDER_READ_PERMISSIONS = Set.of(
+            "merchant.order.read", "merchant.order.ship", "merchant.pickup.verify");
+    private static final Set<String> MERCHANT_DISPATCH_READ_PERMISSIONS = Set.of(
+            "merchant.order.read", "merchant.order.ship");
+    private static final Set<String> PLATFORM_ORDER_OPS_PERMISSIONS = Set.of(
+            "platform.order.read", "platform.aftersales.decide");
+
+    private final CaseSupport caseSupport;
+
+    ResourceMaskingPolicy(CaseSupport caseSupport) {
+        this.caseSupport = Objects.requireNonNull(caseSupport);
+    }
+
+    boolean isMerchantOrderReader(ReadRepository tx, Actor actor, String merchantId) {
+        return caseSupport.hasMerchantAny(tx, actor, merchantId, MERCHANT_ORDER_READ_PERMISSIONS);
+    }
+
+    boolean isPlatformAdminOrReconciler(ReadRepository tx, Actor actor) {
+        return caseSupport.platformRoles(tx, actor).contains("ADMIN")
+                || caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
+    }
+
+    boolean canReadOrderOperations(ReadRepository tx, Actor actor) {
+        return caseSupport.hasPlatformAny(tx, actor, PLATFORM_ORDER_OPS_PERMISSIONS);
+    }
+
+    boolean shouldMaskBuyerOrderCost(ReadRepository tx, Actor actor, String view, String scope) {
+        return view.equals("orders")
+                && !"merchant".equals(scope)
+                && !isPlatformAdminOrReconciler(tx, actor);
+    }
+
+    boolean shouldMaskPlatformDispatchCost(ReadRepository tx, Actor actor, String view, String scope) {
+        return view.equals("dispatches")
+                && "platform".equals(scope)
+                && !isPlatformAdminOrReconciler(tx, actor);
+    }
+
+    Function<Aggregate, Aggregate> listRowMasker(ReadRepository tx, Actor actor, String view, String scope) {
+        boolean maskPlatformOrder = view.equals("orders") && "platform".equals(scope);
+        boolean orderOperations = maskPlatformOrder && canReadOrderOperations(tx, actor);
+        boolean maskDispatchCost = shouldMaskPlatformDispatchCost(tx, actor, view, scope);
+        boolean maskBuyerCost = shouldMaskBuyerOrderCost(tx, actor, view, scope);
+        return row -> {
+            if (maskPlatformOrder) {
+                return maskOrder((TradeOrder) row, maskBuyerCost, orderOperations);
+            }
+            if (maskDispatchCost) {
+                return ((FulfillmentDispatch) row).forSupplierView();
+            }
+            return maskBuyerCost ? maskOrderSupplierCost((TradeOrder) row) : row;
+        };
+    }
+
+    <T> T projectOrderResource(
+            ReadRepository tx,
+            Actor actor,
+            TradeOrder order,
+            Function<Aggregate, T> visible,
+            Function<TradeOrder, T> restrictedOrder) {
+        boolean merchantReader = isMerchantOrderReader(tx, actor, order.merchantId());
+        boolean canSeeSupplierCost = merchantReader || isPlatformAdminOrReconciler(tx, actor);
+        if (!order.ownerId().equals(actor.userId()) && !merchantReader) {
+            return visible.apply(maskOrder(order, !canSeeSupplierCost, canReadOrderOperations(tx, actor)));
+        }
+        if (!canSeeSupplierCost) {
+            return restrictedOrder.apply(order);
+        }
+        return visible.apply(order);
+    }
+
+    FulfillmentDispatch projectDispatchResource(ReadRepository tx, Actor actor, FulfillmentDispatch dispatch) {
+        boolean canSeeCost = isPlatformAdminOrReconciler(tx, actor)
+                || caseSupport.hasMerchantAny(tx, actor, dispatch.merchantId(), MERCHANT_DISPATCH_READ_PERMISSIONS);
+        return canSeeCost ? dispatch : dispatch.forSupplierView();
+    }
+
+    TradeOrder maskOrderForAfterSales(TradeOrder order, Actor actor, boolean merchantReader) {
+        if (order == null || merchantReader) {
+            return order;
+        }
+        if (order.ownerId().equals(actor.userId())) {
+            return maskOrderSupplierCost(order);
+        }
+        return maskOrder(order);
+    }
+
+    TradeOrder maskOrder(TradeOrder order) {
+        return maskOrder(order, true, true);
+    }
+
+    TradeOrder maskOrder(TradeOrder order, boolean hideSupplierCost, boolean orderOperations) {
+        var delivery = order.delivery();
+        var maskedLines = hideSupplierCost
+                ? order.lines().stream().map(line -> orderOperations
+                        ? line.withoutSupplierCost()
+                        : maskSupplierReference(line)).toList()
+                : order.lines();
+        var maskedDelivery = new Delivery(
+                delivery.method(),
+                orderOperations ? delivery.receiver() : "***",
+                maskPhone(delivery.phone()),
+                orderOperations ? delivery.address() : "***",
+                delivery.pickupPointId(),
+                delivery.pickupPointName(),
+                delivery.pickupPointPhone(),
+                delivery.pickupPointHours());
+        return rebuildOrder(order, maskedLines, maskedDelivery);
+    }
+
+    TradeOrder maskOrderSupplierCost(TradeOrder order) {
+        boolean anyCost = order.lines().stream().anyMatch(line -> line.supplierCostCents() != null);
+        if (!anyCost) {
+            return order;
+        }
+        return rebuildOrder(
+                order,
+                order.lines().stream().map(OrderLine::withoutSupplierCost).toList(),
+                order.delivery());
+    }
+
+    static OrderLine maskSupplierReference(OrderLine line) {
+        if (line.fulfillmentMode() != FulfillmentMode.SUPPLIER_DROPSHIP) {
+            return line.withoutSupplierCost();
+        }
+        return new OrderLine(
+                line.lineId(),
+                line.listingId(),
+                line.stockId(),
+                line.contentVersion(),
+                line.title(),
+                line.quantity(),
+                line.goodsCents(),
+                line.priceBasis(),
+                line.disclosureSnapshot(),
+                line.quotationId(),
+                line.fulfillmentMode(),
+                "***",
+                "",
+                null);
+    }
+
+    static TradeOrder rebuildOrder(TradeOrder order, List<OrderLine> lines, Delivery delivery) {
+        return new TradeOrder(
+                order.id(),
+                order.version(),
+                order.ownerId(),
+                order.merchantId(),
+                order.scene(),
+                lines,
+                order.goodsCents(),
+                order.freightCents(),
+                order.totalCents(),
+                delivery,
+                order.payeeRef(),
+                order.state(),
+                order.paymentState(),
+                order.shipped(),
+                order.received(),
+                order.refundBudget(),
+                order.createdAt(),
+                order.expiresAt(),
+                order.sellerType());
+    }
+
+    static String maskPhone(String phone) {
+        if (phone == null || phone.length() <= 7) {
+            return "***";
+        }
+        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+    }
+}
