@@ -290,6 +290,8 @@ final class ApiSchemaDocs {
                 "在开票申请记录基础上单事务批量附带非敏感所属商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），不暴露商家审核或 PII 字段。",
                 "state",
                 "发票状态：`REQUESTED`、`ISSUED`、`REJECTED`、`RED_FLUSH_REQUIRED`、`RED_FLUSH_PENDING_VERIFICATION` 或 `RED_FLUSHED`。");
+        s("EnrichedROLE_BINDINGSStaff", "平台/商家角色绑定列表聚合增强视图（enrich=true）",
+                "在角色绑定记录基础上单事务按页去重批量附带非 PII 成员登录账号名（`_ownerLogin`）与账号状态编码（`_ownerStatus`），仅覆盖当前已授权作用域下的绑定行且绝不暴露密码哈希、微信 OpenID、手机号或跨作用域平台角色。");
     }
 
     private static void f(String name, String description) {
@@ -712,6 +714,10 @@ final class ApiSchemaDocs {
         f("_merchantName", "列表 `enrich=true` 时批量附带的所属商家名称。");
         f("_merchantActive", "列表 `enrich=true` 时附带的所属商家当前是否处于 `ACTIVE` 状态。");
         f("_sellerType", "列表 `enrich=true` 时附带的所属商家卖家身份类型编码。");
+        f("_ownerLogin",
+                "角色绑定列表 `enrich=true` 时单事务批量附带的被授权成员登录账号名（用户档案缺失或已自主注销时为 `null`，绝不含密码哈希、手机号或微信 OpenID 等 PII）。");
+        f("_ownerStatus",
+                "角色绑定列表 `enrich=true` 时附带的被授权成员账号状态编码（`ACTIVE` 正常启用、`DISABLED` 管理员停用、`DELETED` 已自主注销，历史用户档案缺失时为 `null`）。");
         f("_conditionReviewRequired", "清仓挂牌是否存在盘点找回件等待审核员人工复核成色披露（为 `true` 时禁止批量一键过审）。");
         f("_storefront", "商家管理列表 `enrich=true` 时附带的店铺主页配置对象。");
         f("_shopName", "商家列表 `enrich=true` 时附带的店铺名称。");

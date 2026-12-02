@@ -7,6 +7,8 @@ import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -241,6 +243,8 @@ public final class ResourceQueryService {
                 case "aftersales" -> enrichAfterSales(tx, actor, page, "platform".equals(scope));
                 case "payments", "vouchers", "refunds", "reconciliation", "invoices" ->
                     staffScope ? enrichFinanceMerchants(tx, page) : page;
+                case "roleBindings" ->
+                    staffScope ? enrichRoleBindings(tx, page) : page;
                 default -> page;
             };
         });
@@ -433,6 +437,33 @@ public final class ResourceQueryService {
             return storefront.shopName();
         }
         return merchant != null ? merchant.legalName() : "";
+    }
+
+    private ReadPage enrichRoleBindings(ReadRepository tx, ReadPage page) {
+        var ownerIds = new LinkedHashSet<String>();
+        for (Object raw : page.items()) {
+            if (raw instanceof RoleBinding binding && binding.ownerId() != null && !binding.ownerId().isBlank()) {
+                ownerIds.add(binding.ownerId());
+            }
+        }
+        var users = ownerIds.isEmpty() ? Map.<String, UserAccount>of() : tx.findAll(UserAccount.class, ownerIds);
+        var enriched = new ArrayList<Object>(page.items().size());
+        for (Object raw : page.items()) {
+            var binding = (RoleBinding) raw;
+            var row = recordToMap(binding);
+            var user = users.get(binding.ownerId());
+            boolean deleted = user != null && user.login() != null && user.login().startsWith("deleted_");
+            String ownerLogin = (user != null && !deleted && user.login() != null && !user.login().isBlank())
+                    ? user.login()
+                    : null;
+            String ownerStatus = user == null
+                    ? null
+                    : (deleted ? "DELETED" : (user.enabled() ? "ACTIVE" : "DISABLED"));
+            row.put("_ownerLogin", ownerLogin);
+            row.put("_ownerStatus", ownerStatus);
+            enriched.add(row);
+        }
+        return new ReadPage(enriched, page.nextCursor());
     }
 
     private ReadPage enrichMerchants(ReadRepository tx, ReadPage page) {
