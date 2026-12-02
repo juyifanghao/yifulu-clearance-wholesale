@@ -138,6 +138,9 @@ GENERATED_OR_EXCLUDED_BUDGET_PREFIXES = (
 MANUAL_SOURCE_LINE_BUDGET = 600
 RECOMMENDED_HEADER_MAX = 72
 HARD_HEADER_MAX = 100
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
+MIN_PR_BODY_CJK_CHARS = 10
 
 
 def run_git(args: Sequence[str], cwd: pathlib.Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -200,7 +203,9 @@ def validate_branch_name(branch: str, allow_main: bool = False) -> list[str]:
     return errors
 
 
-def validate_commit_subject(subject: str, *, allow_git_generated: bool = True) -> tuple[list[str], list[str]]:
+def validate_commit_subject(
+    subject: str, *, allow_git_generated: bool = True, require_chinese: bool = False
+) -> tuple[list[str], list[str]]:
     """Return (errors, warnings) for a commit or PR subject line."""
     errors: list[str] = []
     warnings: list[str] = []
@@ -229,6 +234,10 @@ def validate_commit_subject(subject: str, *, allow_git_generated: bool = True) -
         errors.append(
             f"summary `{summary}` is too vague or banned; describe the concrete change intent"
         )
+    elif require_chinese and not CJK_RE.search(summary):
+        errors.append(
+            f"PR title summary `{summary}` must use Chinese (e.g. `fix(order): 修复购物车数量同步 (#126)`)"
+        )
 
     if len(line) > HARD_HEADER_MAX:
         errors.append(f"subject length {len(line)} exceeds hard limit of {HARD_HEADER_MAX} chars")
@@ -236,6 +245,20 @@ def validate_commit_subject(subject: str, *, allow_git_generated: bool = True) -
         warnings.append(f"subject length {len(line)} exceeds recommended {RECOMMENDED_HEADER_MAX} chars")
 
     return (errors, warnings)
+
+
+def validate_pr_body(body: str) -> list[str]:
+    """Validate that a PR description is non-empty and written in Chinese."""
+    cleaned = HTML_COMMENT_RE.sub("", body or "").strip()
+    if not cleaned:
+        return ["PR description body must not be empty; fill out `.github/pull_request_template.md` in Chinese"]
+    cjk_count = len(CJK_RE.findall(cleaned))
+    if cjk_count < MIN_PR_BODY_CJK_CHARS:
+        return [
+            f"PR description body must be written in Chinese (>= {MIN_PR_BODY_CJK_CHARS} Chinese chars, got {cjk_count}); "
+            "follow `.github/pull_request_template.md`"
+        ]
+    return []
 
 
 def validate_paths(paths: Iterable[str]) -> list[str]:
@@ -401,9 +424,22 @@ def cmd_check_pr(args: argparse.Namespace) -> int:
     errors: list[str] = []
     warnings: list[str] = []
 
-    title_errors, title_warnings = validate_commit_subject(args.title, allow_git_generated=False)
+    title_errors, title_warnings = validate_commit_subject(
+        args.title, allow_git_generated=False, require_chinese=not args.allow_non_chinese_title
+    )
     errors.extend(title_errors)
     warnings.extend(title_warnings)
+
+    body_checked = False
+    body_errors: list[str] = []
+    if args.body_env or args.body_file:
+        body_checked = True
+        if args.body_file:
+            body_text = pathlib.Path(args.body_file).read_text(encoding="utf-8", errors="replace")
+        else:
+            body_text = os.environ.get(args.body_env, "")
+        body_errors = validate_pr_body(body_text)
+        errors.extend(body_errors)
 
     if args.head_ref:
         errors.extend(validate_branch_name(args.head_ref, allow_main=False))
@@ -431,9 +467,13 @@ def cmd_check_pr(args: argparse.Namespace) -> int:
         "### PR Governance Summary",
         "",
         f"- **PR Title**: `{args.title}` ({'PASS' if not title_errors else 'FAIL'})",
+    ]
+    if body_checked:
+        summary_lines.append(f"- **PR Body (Chinese)**: {'PASS' if not body_errors else 'FAIL'}")
+    summary_lines.extend([
         f"- **Head Branch**: `{args.head_ref or '(unspecified)'}`",
         f"- **Changed Files**: {len(files)} (manual lines: **{manual_lines}**, total lines: {total_lines})",
-    ]
+    ])
     if classified["high_risk"]:
         summary_lines.append(f"- **High-Risk Areas ({len(classified['high_risk'])})**: " + ", ".join(f"`{p}`" for p in classified["high_risk"][:12]))
     if classified["hotspots"]:
@@ -489,8 +529,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_push.add_argument("--stdin-lines", default=None, help="Explicit ref lines for testing")
     p_push.set_defaults(func=cmd_pre_push)
 
-    p_pr = sub.add_parser("check-pr", help="Validate PR title, branch name, and changed files")
+    p_pr = sub.add_parser("check-pr", help="Validate PR title, body, branch name, and changed files")
     p_pr.add_argument("--title", required=True, help="Pull request title")
+    p_pr.add_argument("--body-env", default="", help="Environment variable name holding PR body text to validate")
+    p_pr.add_argument("--body-file", default="", help="Optional file path holding PR body text to validate")
+    p_pr.add_argument("--allow-non-chinese-title", action="store_true", help="Disable Chinese PR title requirement (testing only)")
     p_pr.add_argument("--head-ref", default="", help="PR head branch name")
     p_pr.add_argument("--base-sha", default="", help="Base commit SHA")
     p_pr.add_argument("--head-sha", default="", help="Head commit SHA")

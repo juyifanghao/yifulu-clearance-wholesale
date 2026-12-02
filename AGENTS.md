@@ -28,7 +28,7 @@ Use its six-step method: **understand -> falsify -> bound -> implement -> verify
 ## Code and evidence
 
 - Keep the existing Java 17 / Spring Boot seven-module monolith with Domain/Case/Port boundaries. Reuse the real call path and mature platform features; no speculative factories, general rule engines or new microservices.
-- Follow `docs/engineering/git-workflow.md` for branches, commits, generated files, PR gates and squash merges.
+- Follow `docs/engineering/git-workflow.md` for branches, commits, generated files, PR gates and squash merges. All PR titles must follow `type(scope): 中文简明摘要` and PR descriptions must be written in Chinese per `.github/pull_request_template.md` (enforced by `pr-governance`).
 - Keep the primary repository checkout clean on `main`; always create an isolated Git worktree from latest `origin/main` via `python tools/worktree.py new <type>/<slug>` before editing so parallel human or AI sessions never collide.
 - Before touching shared hotspot files (`package.json`, `storefront.css`, `BuyerCenterView.tsx`, `openapi.json`, `verify-fe-architecture.mjs`), check `python tools/worktree.py overlap` and prefer placing new logic in dedicated domain modules.
 - Do not manually edit generated `clients/*/generated`, `clients/admin-web/dist`, `docs/api/openapi.json`, `docs/api/command-registry.json`, or `market-app/.../static/console`; use the generators listed in `docs/HANDOFF.md`.

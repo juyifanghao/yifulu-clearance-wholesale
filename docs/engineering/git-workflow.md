@@ -139,6 +139,7 @@ Refs: PRD/SDD/issue
 - 说明永久业务事实、版本、权限和数据兼容方式。
 - 手工源码变更建议控制在约 600 行以内；生成物、图片和迁移不计入。超限时拆成独立 PR，除非拆分会导致业务状态不一致。
 - Draft 状态只在实现或验证尚未完成时使用；进入 Ready 前必须同步最新 `main`。
+- **中文 PR 标题与正文（`pr-governance` 强制校验）**：PR 标题采用 `type(scope): 中文简明摘要 (#issue)`（前缀保持英文小写兼容 Conventional Commits，摘要必须使用中文，Squash Merge 后作为主干提交标题）；PR 正文按 `.github/pull_request_template.md` 全中文填写。
 
 PR 必须包含：
 
