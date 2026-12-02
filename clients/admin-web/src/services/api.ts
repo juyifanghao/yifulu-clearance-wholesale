@@ -14,6 +14,10 @@ import {
 import { formatShanghaiDate, formatShanghaiDateTime } from "../domain/dateTime";
 import { centsToYuan, parseYuanToCents, multiplyYuanQtyToCents } from "../domain/money";
 import { type RawTradeOrder, mapTradeOrder, shipmentStatusFields } from "../domain/orderModel";
+import {
+  resolveClearanceLotState,
+  resolveQuoteValidity,
+} from "../domain/clearanceValidity";
 import type {
   AfterSalesItem,
   AuditLogItem,
@@ -568,6 +572,26 @@ const mapProduct = (
       mode === "clearance" && lot?.expiresAt
         ? formatShanghaiDateTime(text(lot.expiresAt))
         : undefined,
+    expiresAtIso:
+      mode === "clearance" && lot?.expiresAt ? text(lot.expiresAt) : undefined,
+    expired:
+      mode === "clearance"
+        ? resolveClearanceLotState({
+            listingState: statusOf(text(listing.state)),
+            effectiveState: listing._effectiveState,
+            expired: listing._expired,
+            expiresAt: lot?.expiresAt,
+          }).expired
+        : false,
+    effectiveState:
+      mode === "clearance"
+        ? resolveClearanceLotState({
+            listingState: statusOf(text(listing.state)),
+            effectiveState: listing._effectiveState,
+            expired: listing._expired,
+            expiresAt: lot?.expiresAt,
+          }).effectiveState
+        : statusOf(text(listing.state)),
     reason: text(listing.reviewReason, "") || undefined,
     conditionReviewRequired: listing._conditionReviewRequired === true,
   };
@@ -585,6 +609,25 @@ const mapQuote = (raw: EnrichedQUOTESStaff & { createdAt?: string }, lot?: Comma
   const ownerId = text(raw.ownerId);
   const enrichedTitle = text(raw?._lotTitle).trim();
   const enrichedUnit = text(raw?._lotUnit).trim();
+  const rawState = text(raw.state);
+  const expiresAtIso = raw.expiresAt ? text(raw.expiresAt) : undefined;
+  const lotVersion = typeof raw.lotVersion === "number" ? raw.lotVersion : undefined;
+  const currentLotVersion =
+    typeof resolvedLot?.version === "number" ? resolvedLot.version : undefined;
+  const lotExpiresAtIso = resolvedLot?.expiresAt
+    ? text(resolvedLot.expiresAt)
+    : undefined;
+  const validity = resolveQuoteValidity({
+    state: rawState,
+    expiresAt: expiresAtIso,
+    lotVersion,
+    currentLotVersion,
+    lotExpiresAtIso,
+    _effectiveState: raw._effectiveState,
+    _expired: raw._expired,
+    _invalidReason: raw._invalidReason,
+    _actionable: raw._actionable,
+  });
   return {
     id: text(raw.id),
     buyer: ownerId ? `采购商 #${shortCode(ownerId, 6)}` : "采购客户",
@@ -594,15 +637,17 @@ const mapQuote = (raw: EnrichedQUOTESStaff & { createdAt?: string }, lot?: Comma
     quantity,
     target:
       quantity > 0 ? centsToYuan(raw.goodsTotalCents) / quantity : 0,
-    status:
-      raw.state === "REQUESTED"
-        ? "待回复"
-        : raw.state === "ISSUED"
-          ? "已报价"
-          : raw.state === "ACCEPTED" || raw.state === "CONSUMED"
-            ? "已接受"
-            : "已过期",
-    expires: raw.expiresAt ? formatShanghaiDateTime(text(raw.expiresAt)) : "—",
+    status: validity.merchantStatus,
+    expires: expiresAtIso ? formatShanghaiDateTime(expiresAtIso) : "—",
+    expiresAtIso,
+    rawState,
+    effectiveState: validity.effectiveState,
+    invalidReason: validity.invalidReason,
+    expired: validity.expired,
+    actionable: validity.actionable,
+    lotVersion,
+    currentLotVersion,
+    lotExpiresAtIso,
     lotId: text(raw.lotId),
     merchantId: text(raw.merchantId),
     version: Number(raw.version ?? 0),
@@ -1291,6 +1336,12 @@ export const api = {
         ...quote,
         target: Number(payload.unitPrice),
         expires: formatShanghaiDateTime(payload.expiresAt),
+        expiresAtIso: payload.expiresAt,
+        rawState: "ISSUED",
+        effectiveState: "ISSUED",
+        invalidReason: null,
+        expired: false,
+        actionable: true,
         status: "已报价",
         version: (quote.version ?? 0) + 1,
       };
@@ -1305,6 +1356,12 @@ export const api = {
       ...quote,
       target: Number(payload.unitPrice),
       expires: formatShanghaiDateTime(payload.expiresAt),
+      expiresAtIso: payload.expiresAt,
+      rawState: "ISSUED",
+      effectiveState: "ISSUED",
+      invalidReason: null,
+      expired: false,
+      actionable: true,
       status: "已报价",
       version: (quote.version ?? 0) + 1,
     };

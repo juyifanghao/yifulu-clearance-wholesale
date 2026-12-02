@@ -3,6 +3,9 @@ const {
   formatCartCheckoutDiffEntry,
   reconcileCheckoutSelectionsWithCart,
 } = require("../../utils/checkoutCartSync");
+const {
+  isNegotiatedQuoteInvalidCode,
+} = require("../../utils/clearanceValidity");
 const { api, run, money, form } = ui;
 
 function normalizePickupPoints(rawList, activeId) {
@@ -102,6 +105,7 @@ Page({
     previewItems: [],
     estGoodsText: "",
     hasNegotiated: false,
+    negotiatedQuoteFailed: false,
     canChooseAddress: typeof wx.chooseAddress === "function",
     shopName: "",
     shopLegalName: "",
@@ -568,7 +572,16 @@ Page({
           cartChanged = true;
           return;
         }
+        const hasQuotedSel = (this.data.selections || []).some((s) =>
+          Boolean(s && s.quotationId),
+        );
+        if (hasQuotedSel && isNegotiatedQuoteInvalidCode(e && e.code)) {
+          this.setData({ quote: null, negotiatedQuoteFailed: true });
+        }
         throw e;
+      }
+      if (this.data.negotiatedQuoteFailed) {
+        this.setData({ negotiatedQuoteFailed: false });
       }
       const pricingMap = {};
       for (const p of q.pricingBreakdown || []) {
@@ -1064,6 +1077,26 @@ Page({
         });
       }
     }
+  },
+  fallbackToListingPrice() {
+    const plainSelections = (this.data.selections || []).map((s) =>
+      Object.assign({}, s, { quotationId: "" }),
+    );
+    const nextPreviewItems = (this.data.previewItems || []).map((item) =>
+      Object.assign({}, item, { negotiated: false }),
+    );
+    this.setData({
+      selections: plainSelections,
+      previewItems: nextPreviewItems,
+      hasNegotiated: false,
+      negotiatedQuoteFailed: false,
+      quote: null,
+      lastShownQuote: null,
+      priceDiffNotice: null,
+      error: "",
+      errorRef: "",
+    });
+    return this.preview();
   },
   backCart() {
     ui.go("/pages/cart/index");

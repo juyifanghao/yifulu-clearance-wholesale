@@ -33,7 +33,7 @@
           <text class="tag tag-red">清仓议价</text>
           <text class="ref-no">单号 {{item.shortNo}}</text>
         </view>
-        <text class="state-pill {{item.state === 'CONSUMED' ? 'state-pill-done' : (item.state === 'EXPIRED' || item.state === 'WITHDRAWN' ? 'state-pill-muted' : '')}}">
+        <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">
           {{item.stateText}}
         </text>
       </view>
@@ -61,17 +61,21 @@
         <text class="v">{{item.message}}</text>
       </view>
 
-      <view wx:if="{{item.state === 'ISSUED' || item.state === 'QUOTED'}}" class="card-actions">
-        <view class="btn btn-sm btn-ghost" data-id="{{item.id}}" bindtap="withdraw">撤回议价</view>
+      <view wx:if="{{item.invalidHint}}" class="muted" style="margin-top:8rpx">
+        {{item.invalidHint}}
+      </view>
+
+      <view wx:if="{{item.canAcceptAndBuy}}" class="card-actions">
+        <view wx:if="{{item.canWithdraw}}" class="btn btn-sm btn-ghost" data-id="{{item.id}}" bindtap="withdraw">撤回议价</view>
         <view class="btn btn-sm btn-primary" data-id="{{item.id}}" bindtap="acceptAndBuy">接受并下单</view>
       </view>
-      <view wx:elif="{{item.state === 'REQUESTED'}}" class="card-actions">
+      <view wx:elif="{{item.canWithdraw}}" class="card-actions">
         <view class="btn btn-sm btn-ghost" data-id="{{item.id}}" bindtap="withdraw">撤回议价</view>
       </view>
-      <view wx:elif="{{item.state === 'ACCEPTED'}}" class="card-actions">
+      <view wx:elif="{{item.canBuy}}" class="card-actions">
         <view class="btn btn-sm btn-primary" data-id="{{item.id}}" bindtap="buy">去下单</view>
       </view>
-      <view wx:elif="{{item.state === 'CONSUMED' && item.orderId}}" class="card-actions">
+      <view wx:elif="{{item.effectiveState === 'CONSUMED' && item.orderId}}" class="card-actions">
         <view class="btn btn-sm btn-outline" data-order-id="{{item.orderId}}" bindtap="openOrder">查看订单 ›</view>
       </view>
     </view>
