@@ -63,6 +63,26 @@ class GitPolicyUnitTests(unittest.TestCase):
             errs, _ = git_policy.validate_commit_subject(bad, allow_git_generated=False)
             self.assertTrue(errs, f"Expected rejection for {bad}")
 
+    def test_chinese_pr_title_and_body_validation(self) -> None:
+        errs_ok, _ = git_policy.validate_commit_subject(
+            "fix(timezone): 统一商家端时间显示为北京时间 (#134)", allow_git_generated=False, require_chinese=True
+        )
+        self.assertEqual(errs_ok, [])
+
+        errs_en, _ = git_policy.validate_commit_subject(
+            "fix(timezone): format timestamps in Shanghai timezone", allow_git_generated=False, require_chinese=True
+        )
+        self.assertTrue(errs_en)
+        self.assertIn("must use Chinese", errs_en[0])
+
+        self.assertEqual(
+            git_policy.validate_pr_body("## 需求与改动范围\n- 关联 Issue：Closes #134\n- 统一商家与供应商端时间戳显示"),
+            [],
+        )
+        self.assertTrue(git_policy.validate_pr_body(""))
+        self.assertTrue(git_policy.validate_pr_body("<!-- 仅注释不应通过 -->\n   "))
+        self.assertTrue(git_policy.validate_pr_body("Fixes timezone slicing bug across merchant pages. Closes #134."))
+
     def test_forbidden_paths_and_budget(self) -> None:
         for forbidden in (
             "runtime-data/demo/state.json",
@@ -259,7 +279,9 @@ class RealGitHooksAndWorktreeTests(unittest.TestCase):
                 str(wt),
                 "check-pr",
                 "--title",
-                "feat(web): touch package manifest",
+                "feat(web): 更新管理端依赖清单并补齐门禁",
+                "--body-env",
+                "PR_BODY",
                 "--head-ref",
                 "feat/pr-check",
                 "--base-sha",
@@ -269,10 +291,61 @@ class RealGitHooksAndWorktreeTests(unittest.TestCase):
                 "--json",
             ],
             wt,
+            env={"PR_BODY": "## 需求与改动范围\n- 更新管理端依赖清单并验证热点文件识别。"},
         )
         res = json.loads(proc.stdout)
         self.assertTrue(res["ok"])
         self.assertIn("clients/admin-web/package.json", res["classified"]["hotspots"])
+
+        # Pure English PR title fails
+        bad_en = run(
+            [
+                sys.executable,
+                str(self.repo / "tools" / "git_policy.py"),
+                "--cwd",
+                str(wt),
+                "check-pr",
+                "--title",
+                "feat(web): touch package manifest",
+                "--body-env",
+                "PR_BODY",
+                "--head-ref",
+                "feat/pr-check",
+                "--base-sha",
+                base_sha,
+                "--head-sha",
+                head_sha,
+            ],
+            wt,
+            env={"PR_BODY": "## 需求与改动范围\n- 正常中文正文描述用于单独检验英文标题拦截。"},
+            check=False,
+        )
+        self.assertNotEqual(bad_en.returncode, 0)
+
+        # English-only PR body fails
+        bad_body = run(
+            [
+                sys.executable,
+                str(self.repo / "tools" / "git_policy.py"),
+                "--cwd",
+                str(wt),
+                "check-pr",
+                "--title",
+                "feat(web): 更新管理端依赖清单",
+                "--body-env",
+                "PR_BODY",
+                "--head-ref",
+                "feat/pr-check",
+                "--base-sha",
+                base_sha,
+                "--head-sha",
+                head_sha,
+            ],
+            wt,
+            env={"PR_BODY": "Only English PR body without Chinese description."},
+            check=False,
+        )
+        self.assertNotEqual(bad_body.returncode, 0)
 
         # Bad PR title fails
         bad = run(

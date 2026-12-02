@@ -26,15 +26,17 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Check PR title, branch naming, forbidden paths, and hotspot budget
+      - name: Check PR title, Chinese body, branch naming, forbidden paths, and hotspot budget
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python tools/git_policy.py check-pr \
             --title "$PR_TITLE" \
+            --body-env PR_BODY \
             --head-ref "$PR_HEAD_REF" \
             --base-sha "$PR_BASE_SHA" \
             --head-sha "$PR_HEAD_SHA" \
