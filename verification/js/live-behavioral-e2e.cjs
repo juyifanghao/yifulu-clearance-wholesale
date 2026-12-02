@@ -23,10 +23,25 @@ const http = require("node:http");
 const net = require("node:net");
 const { BrowserRun, describeFailure } = require("./browser-run.cjs");
 const path = require("node:path");
-const { spawn, spawnSync } = require("node:child_process");
+const { execSync, spawn, spawnSync } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "../..");
 const RESULTS_DIR = path.join(ROOT, "verification/results");
+const STARTED_AT = new Date().toISOString();
+function gitHead() {
+  try {
+    return execSync("git rev-parse HEAD", { cwd: ROOT, encoding: "utf8" }).trim();
+  } catch {
+    return "";
+  }
+}
+function gitDirty() {
+  try {
+    return execSync("git status --porcelain", { cwd: ROOT, encoding: "utf8" }).trim() !== "";
+  } catch {
+    return false;
+  }
+}
 const SPAWN_SUMMARY_FILE = path.join(RESULTS_DIR, "browser-e2e-summary.json");
 const SPRING_MYSQL_SUMMARY_FILE = path.join(
   RESULTS_DIR,
@@ -2745,6 +2760,10 @@ async function main() {
     failed,
     exit_code: failed === 0 ? 0 : 1,
     mode: useSpringMysql ? "spring-mysql" : "spawn",
+    commit: gitHead(),
+    dirty: gitDirty(),
+    startedAt: STARTED_AT,
+    finishedAt: new Date().toISOString(),
     environment: useSpringMysql
       ? `Real Headless Chrome Browser (Playwright) against live Spring Boot fat-jar (${server.fatJar}) + HikariCP + Flyway + MySQL 8 (JdbcUnitOfWork with AES-256-GCM PII encryption, PII_ALLOW_PLAINTEXT_READ=false). Covers Buyer Storefront, Merchant Workbench, Dropship Supplier Portal, and Platform/Finance Console.`
       : "Real Headless Chrome Browser (Playwright) against live spawned LocalServer + FileUnitOfWork. Covers Buyer Storefront, Merchant Workbench, Dropship Supplier Portal, and Platform/Finance Console.",

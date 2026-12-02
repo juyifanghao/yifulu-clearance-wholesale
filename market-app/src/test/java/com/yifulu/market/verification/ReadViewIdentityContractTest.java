@@ -5,6 +5,8 @@ import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
@@ -235,6 +237,296 @@ class ReadViewIdentityContractTest {
             deny(member, Map.of("view", view, "scope", "supplier", "supplierId", a.supplier), 403);
             denyDetail(member, view, a.rows.get(view));
         }
+    }
+
+    @Test
+    void everySinglePermissionMatchesPreRefactorBehaviorAcrossListDetailCrossMerchantAndRevocation() {
+        var platformPerms = PermissionCatalog.ALL.stream().filter(p -> p.startsWith("platform.")).sorted().toList();
+        var merchantPerms = PermissionCatalog.ALL.stream().filter(p -> p.startsWith("merchant.")).sorted().toList();
+        assertEquals(10, platformPerms.size());
+        assertEquals(16, merchantPerms.size());
+
+        // 1. Exhaustive platform single-permission equivalence (all 29 views, list vs detail, scene/scope hooks, revocation)
+        for (String perm : platformPerms) {
+            var user = f.identity.register("eq_plat_" + perm.replace('.', '_'), "ContractPass#1234");
+            var role = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate(
+                    "PLATFORM", "", "EQ_P_" + perm.replace('.', '_').toUpperCase(Locale.ROOT), perm, Set.of(perm)));
+            platformBinding(user, role.id(), true);
+
+            for (var viewEnum : ReadView.values()) {
+                String view = viewEnum.view();
+                var listQuery = Map.of("view", view, "scope", "platform");
+                if ("inbox".equals(view)) {
+                    assertTrue(rows(user, listQuery).isEmpty(), "inbox platform scope stays personal");
+                } else if (legacyPlatformListAllows(view, perm)) {
+                    var items = rows(user, listQuery);
+                    if ("listings".equals(view)) {
+                        var aClearance = new ReadTenantFixture.Row(a.rows.get("lots").id(), "targetId",
+                                a.rows.get("lots").id());
+                        var bClearance = new ReadTenantFixture.Row(b.rows.get("lots").id(), "targetId",
+                                b.rows.get("lots").id());
+                        if (Set.of("platform.wholesale.review", "platform.catalog.manage").contains(perm)) {
+                            checkRow(items, a.rows.get("listings"));
+                            checkRow(items, b.rows.get("listings"));
+                        } else {
+                            assertFalse(items.stream().anyMatch(m -> a.rows.get("listings").id().equals(m.get("id"))));
+                            assertFalse(items.stream().anyMatch(m -> b.rows.get("listings").id().equals(m.get("id"))));
+                        }
+                        if (Set.of("platform.clearance.review", "platform.catalog.manage").contains(perm)) {
+                            checkRow(items, aClearance);
+                            checkRow(items, bClearance);
+                        } else {
+                            assertFalse(items.stream().anyMatch(m -> aClearance.id().equals(m.get("id"))));
+                            assertFalse(items.stream().anyMatch(m -> bClearance.id().equals(m.get("id"))));
+                        }
+                    } else if ("roles".equals(view)) {
+                        checkRow(items, new ReadTenantFixture.Row(adminRole, "code", "ADMIN"));
+                        assertFalse(items.stream().anyMatch(m -> a.rows.get("roles").id().equals(m.get("id"))));
+                        assertFalse(items.stream().anyMatch(m -> b.rows.get("roles").id().equals(m.get("id"))));
+                    } else if ("roleBindings".equals(view)) {
+                        assertTrue(items.stream().anyMatch(m -> role.id().equals(m.get("roleId"))
+                                && user.userId().equals(m.get("ownerId"))));
+                        assertFalse(items.stream().anyMatch(m -> a.rows.get("roleBindings").id().equals(m.get("id"))));
+                        assertFalse(items.stream().anyMatch(m -> b.rows.get("roleBindings").id().equals(m.get("id"))));
+                    } else {
+                        checkRow(items, a.rows.get(view));
+                        checkRow(items, b.rows.get(view));
+                    }
+                } else {
+                    deny(user, listQuery, 403);
+                }
+
+                // Detail checks, including scene-specific listings and scope-specific roles/roleBindings
+                if ("listings".equals(view)) {
+                    var wholesaleRow = a.rows.get("listings");
+                    var clearanceRow = new ReadTenantFixture.Row(a.rows.get("lots").id(), "targetId",
+                            a.rows.get("lots").id());
+                    if (Set.of("platform.wholesale.review", "platform.catalog.manage").contains(perm))
+                        checkDetail(user, "listings", wholesaleRow);
+                    else
+                        denyDetail(user, "listings", wholesaleRow);
+                    if (Set.of("platform.clearance.review", "platform.catalog.manage").contains(perm))
+                        checkDetail(user, "listings", clearanceRow);
+                    else
+                        denyDetail(user, "listings", clearanceRow);
+                } else if (Set.of("roles", "roleBindings").contains(view)) {
+                    denyDetail(user, view, a.rows.get(view));
+                    if ("roles".equals(view)) {
+                        var adminRow = new ReadTenantFixture.Row(adminRole, "code", "ADMIN");
+                        if ("platform.role.manage".equals(perm))
+                            checkDetail(user, "roles", adminRow);
+                        else
+                            denyDetail(user, "roles", adminRow);
+                    }
+                } else if (legacyPlatformListAllows(view, perm)) {
+                    checkDetail(user, view, a.rows.get(view));
+                    checkDetail(user, view, b.rows.get(view));
+                } else {
+                    denyDetail(user, view, a.rows.get(view));
+                }
+            }
+
+            platformBinding(user, role.id(), false);
+            live(user);
+            for (var viewEnum : ReadView.values()) {
+                String view = viewEnum.view();
+                if (!"inbox".equals(view)) {
+                    deny(user, Map.of("view", view, "scope", "platform"), 403);
+                }
+                denyDetail(user, view, a.rows.get(view));
+            }
+        }
+
+        // 2. Exhaustive merchant single-permission equivalence (all 29 views, list vs detail, cross-merchant b denial, revocation)
+        for (String perm : merchantPerms) {
+            var user = f.identity.register("eq_mer_" + perm.replace('.', '_'), "ContractPass#1234");
+            var role = f.authorization.create(a.seller, f.key(), new ScalarRequests.RoleCreate(
+                    "MERCHANT", a.merchant, "EQ_M_" + perm.replace('.', '_').toUpperCase(Locale.ROOT), perm,
+                    Set.of(perm)));
+            f.authorization.bind(a.seller, f.key(),
+                    new ScalarRequests.RoleBindingChange(user.userId(), role.id(), "MERCHANT", a.merchant, true));
+
+            for (var viewEnum : ReadView.values()) {
+                String view = viewEnum.view();
+                var ownList = merchant(view, a);
+                var foreignList = merchant(view, b);
+                if ("inbox".equals(view)) {
+                    assertTrue(rows(user, ownList).isEmpty());
+                    assertTrue(rows(user, foreignList).isEmpty());
+                } else {
+                    if (legacyMerchantListAllows(view, perm)) {
+                        checkRow(rows(user, ownList), a.rows.get(view));
+                    } else {
+                        deny(user, ownList, 403);
+                    }
+                    deny(user, foreignList, 403);
+                    deny(user, Map.of("view", view, "scope", "platform"), 403);
+                }
+
+                // Target merchant a detail vs cross-merchant b detail
+                if ("merchants".equals(view)) {
+                    checkDetail(user, "merchants", a.rows.get("merchants"));
+                    denyDetail(user, "merchants", b.rows.get("merchants"));
+                } else if ("listings".equals(view)) {
+                    var wholesaleRow = a.rows.get("listings");
+                    var clearanceRow = new ReadTenantFixture.Row(a.rows.get("lots").id(), "targetId",
+                            a.rows.get("lots").id());
+                    if (Set.of("merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read")
+                            .contains(perm))
+                        checkDetail(user, "listings", wholesaleRow);
+                    else
+                        denyDetail(user, "listings", wholesaleRow);
+                    if (Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.inventory.read")
+                            .contains(perm))
+                        checkDetail(user, "listings", clearanceRow);
+                    else
+                        denyDetail(user, "listings", clearanceRow);
+                    denyDetail(user, "listings", b.rows.get("listings"));
+                } else if (legacyMerchantListAllows(view, perm)) {
+                    checkDetail(user, view, a.rows.get(view));
+                    denyDetail(user, view, b.rows.get(view));
+                } else {
+                    denyDetail(user, view, a.rows.get(view));
+                    denyDetail(user, view, b.rows.get(view));
+                }
+            }
+
+            f.authorization.bind(a.seller, f.key(),
+                    new ScalarRequests.RoleBindingChange(user.userId(), role.id(), "MERCHANT", a.merchant, false));
+            live(user);
+            for (var viewEnum : ReadView.values()) {
+                String view = viewEnum.view();
+                if (!"inbox".equals(view)) {
+                    deny(user, merchant(view, a), 403);
+                }
+                denyDetail(user, view, a.rows.get(view));
+            }
+        }
+    }
+
+    @Test
+    void sensitiveFinancialResourcesEnforceOwnerFastPathBlockCostMaskingAndEvidenceIsolation() {
+        // 1. Reconciliation author (ownerId == actor.userId()) MUST NOT bypass revocation via owner fast-path
+        var finAuthor = f.identity.register("eq_fin_author", "ContractPass#1234");
+        var finRole = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate(
+                "PLATFORM", "", "EQ_FIN_RECON", "Finance recon",
+                Set.of("platform.payment.verify", "platform.reconciliation.read")));
+        platformBinding(finAuthor, finRole.id(), true);
+        var authoredRecon = f.reconciliation.reconcile(new Actor(finAuthor.userId()), f.key(),
+                new ScalarRequests.Reconcile(a.merchant, "author-owned-statement", List.of()));
+        assertEquals(finAuthor.userId(), authoredRecon.ownerId());
+        var reconRow = new ReadTenantFixture.Row(authoredRecon.id(), "sourceReference", "author-owned-statement");
+        checkDetail(finAuthor, "reconciliation", reconRow);
+
+        platformBinding(finAuthor, finRole.id(), false);
+        live(finAuthor);
+        deny(finAuthor, Map.of("view", "reconciliation", "scope", "platform"), 403);
+        deny(finAuthor, Map.of("view", "reconciliation"), 403);
+        denyDetail(finAuthor, "reconciliation", reconRow);
+
+        // 2. Payment voucher evidence & supplier reconciliation report isolation across roles/merchants
+        String voucherId = a.rows.get("vouchers").id();
+        String paymentEvidenceId = f.get(PaymentVoucher.class, voucherId).evidenceIds().get(0);
+        assertEquals(200, router.handle(new Request("GET", "/api/evidence/" + paymentEvidenceId, Map.of(),
+                Map.of("authorization", "Bearer " + a.buyer.token()), "", "local")).status());
+        assertEquals(404, router.handle(new Request("GET", "/api/evidence/" + paymentEvidenceId, Map.of(),
+                Map.of("authorization", "Bearer " + b.staff.token()), "", "local")).status());
+        assertEquals(404, router.handle(new Request("GET", "/api/evidence/" + paymentEvidenceId, Map.of(),
+                Map.of("authorization", "Bearer " + b.buyer.token()), "", "local")).status());
+
+        platformBinding(finAuthor, finRole.id(), true);
+        assertEquals(200, router.handle(new Request("GET", "/api/evidence/" + paymentEvidenceId, Map.of(),
+                Map.of("authorization", "Bearer " + finAuthor.token()), "", "local")).status());
+        platformBinding(finAuthor, finRole.id(), false);
+        assertEquals(404, router.handle(new Request("GET", "/api/evidence/" + paymentEvidenceId, Map.of(),
+                Map.of("authorization", "Bearer " + finAuthor.token()), "", "local")).status());
+
+        // 3. Supplier cost masking on orders & dispatches: platform.order.read masks cost; platform.reconciliation.read exposes cost
+        var orderReader = f.identity.register("eq_order_only", "ContractPass#1234");
+        var orderReadRole = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate(
+                "PLATFORM", "", "EQ_ORDER_ONLY", "Order read only", Set.of("platform.order.read")));
+        platformBinding(orderReader, orderReadRole.id(), true);
+        var orderDetailWithoutRecon = checkDetail(orderReader, "orders", a.rows.get("orders"));
+        assertNull(onlyLine(orderDetailWithoutRecon, a).get("supplierCostCents"));
+        var dispatchDetailWithoutRecon = checkDetail(orderReader, "dispatches", a.rows.get("dispatches"));
+        dispatchLine(dispatchDetailWithoutRecon, a, null);
+        assertEquals(403, router.handle(new Request("GET", "/api/reports/supplier-reconciliation",
+                Map.of("merchantId", a.merchant), Map.of("authorization", "Bearer " + orderReader.token()), "",
+                "local")).status());
+
+        platformBinding(finAuthor, finRole.id(), true);
+        var orderDetailWithRecon = checkDetail(finAuthor, "orders", a.rows.get("orders"));
+        assertEquals(BigDecimal.valueOf(300), onlyLine(orderDetailWithRecon, a).get("supplierCostCents"));
+        var dispatchDetailWithRecon = checkDetail(finAuthor, "dispatches", a.rows.get("dispatches"));
+        dispatchLine(dispatchDetailWithRecon, a, 300L);
+        assertEquals(200, router.handle(new Request("GET", "/api/reports/supplier-reconciliation",
+                Map.of("merchantId", a.merchant), Map.of("authorization", "Bearer " + finAuthor.token()), "",
+                "local")).status());
+        platformBinding(finAuthor, finRole.id(), false);
+        platformBinding(orderReader, orderReadRole.id(), false);
+    }
+
+    private static boolean legacyPlatformListAllows(String view, String perm) {
+        return switch (view) {
+            case "merchants", "storefronts" -> "platform.merchant.review".equals(perm);
+            case "pickupPoints" ->
+                Set.of("platform.merchant.review", "platform.order.read", "platform.catalog.manage").contains(perm);
+            case "reviews" -> Set.of("platform.merchant.review", "platform.clearance.review",
+                    "platform.wholesale.review", "platform.audit.read").contains(perm);
+            case "lots" -> Set.of("platform.clearance.review", "platform.catalog.manage").contains(perm);
+            case "offers", "mixed" -> Set.of("platform.wholesale.review", "platform.catalog.manage").contains(perm);
+            case "listings" -> Set.of("platform.clearance.review", "platform.wholesale.review",
+                    "platform.catalog.manage").contains(perm);
+            case "wechatShipping" -> Set.of("platform.payment.verify", "platform.order.read").contains(perm);
+            case "payments", "vouchers", "refunds", "invoices" ->
+                Set.of("platform.payment.verify", "platform.reconciliation.read").contains(perm);
+            case "reconciliation" -> "platform.reconciliation.read".equals(perm);
+            case "aftersales" -> "platform.aftersales.decide".equals(perm);
+            case "orders" ->
+                Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify").contains(perm);
+            case "shipments" -> Set.of("platform.order.read", "platform.aftersales.decide").contains(perm);
+            case "suppliers" -> Set.of("platform.merchant.review", "platform.order.read",
+                    "platform.reconciliation.read").contains(perm);
+            case "dispatches" -> Set.of("platform.order.read", "platform.reconciliation.read").contains(perm);
+            case "roles", "roleBindings" -> "platform.role.manage".equals(perm);
+            case "audit" -> "platform.audit.read".equals(perm);
+            case "categories" -> "platform.catalog.manage".equals(perm);
+            default -> false;
+        };
+    }
+
+    private static boolean legacyMerchantListAllows(String view, String perm) {
+        return switch (view) {
+            case "lots" ->
+                Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.inventory.read")
+                        .contains(perm);
+            case "offers", "mixed" ->
+                Set.of("merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read")
+                        .contains(perm);
+            case "listings" -> Set.of("merchant.clearance.create", "merchant.clearance.edit",
+                    "merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read").contains(perm);
+            case "inventory" -> Set.of("merchant.inventory.read", "merchant.inventory.adjust").contains(perm);
+            case "quotes", "appointments" -> Set.of("merchant.quote.read", "merchant.quote.reply").contains(perm);
+            case "roles", "roleBindings" -> "merchant.staff.manage".equals(perm);
+            case "storefronts" -> Set.of("merchant.shop.edit", "merchant.staff.manage").contains(perm);
+            case "pickupPoints" -> Set.of("merchant.shop.edit", "merchant.order.read", "merchant.order.ship",
+                    "merchant.pickup.verify", "merchant.staff.manage").contains(perm);
+            case "reviews" -> Set.of("merchant.clearance.create", "merchant.clearance.edit",
+                    "merchant.wholesale.create", "merchant.wholesale.edit", "merchant.shop.edit",
+                    "merchant.staff.manage").contains(perm);
+            case "aftersales", "payments", "refunds" ->
+                Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")
+                        .contains(perm);
+            case "invoices" -> "merchant.order.read".equals(perm);
+            case "wechatShipping" -> Set.of("merchant.order.read", "merchant.order.ship").contains(perm);
+            case "orders", "shipments" ->
+                Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify").contains(perm);
+            case "suppliers" -> Set.of("merchant.staff.manage", "merchant.order.read", "merchant.order.ship",
+                    "merchant.wholesale.create", "merchant.wholesale.edit", "merchant.clearance.create",
+                    "merchant.clearance.edit").contains(perm);
+            case "dispatches" -> Set.of("merchant.order.read", "merchant.order.ship").contains(perm);
+            default -> false;
+        };
     }
 
     private static Map<?, ?> onlyLine(Map<?, ?> record, ReadTenantFixture tenant) {

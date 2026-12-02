@@ -146,7 +146,7 @@ Idempotency-Key: <uuid>
 
 查询视图使用 `/api/query?view=...`（支持 `enrich=true` 批量聚合读取与 `cursor` 游标分页）和 `/api/resources/{kind}/{id}`；门店 8 位提货码单步核查使用 `POST /api/pickup-code/lookup`（内置防爆破限流）；电子面单取号使用 `POST /api/waybills/issue`（支持商家订单与代发派单）。
 新增视图时必须在 `ReadView`、对应查询服务、OpenAPI 生成和客户端类型中同步声明。
-命令路由由 `CommandCatalog` 组合 `Merchant/Listing/Commerce/Payment/Fulfillment/AfterSales/Governance` 注册表；不要在 `ApiRouter` 中重新堆叠路由。
+命令路由由 `CommandCatalog` 组合 `Merchant/Supplier/Listing/Commerce/Payment/Fulfillment/AfterSales/Governance/Invoice` 共 9 个注册表；不要在 `ApiRouter` 中重新堆叠路由。
 
 ## 7. 验证顺序
 
@@ -157,11 +157,15 @@ node verification/js/client-verification.cjs
 python tools/http_acceptance.py --spawn
 node verification/js/live-behavioral-e2e.cjs --spawn
 mvn -B -ntp clean verify
+# 有隔离 *_test 数据库时追加：
+mvn -B -ntp -Pmysql-it verify
 python tools/check_delivery.py --require-results
 ```
 
 MySQL 和多实例验证需要单独提供 `*_test` 数据库。Mock 微信只验证密码协议和状态机，不代表实付。
-`ArchitectureTest` 会阻止 domain 依赖框架、case 反向依赖 trigger/infrastructure、trigger 直接持有持久化实现。
+验证 summary 会写入 `commit`/`startedAt`/`finishedAt`；`check_delivery.py` 默认要求其与当前 `HEAD` 一致，旧结果需重新生成（仅本地调试可加 `--allow-stale`）。
+`LIVE_MODE=true` 且未设置 `PII_ALLOW_PLAINTEXT_READ` 时按 `false` 处理（fail-closed）；显式 `true` 仅用于受控迁移。
+`ArchitectureTest` 会阻止 domain 依赖框架、case 反向依赖 trigger/infrastructure、trigger 直接持有持久化实现；并校验 domain 确定性（无墙钟/随机）、domain/case 无 SQL/网络/文件 IO、聚合必须带 `@AggregateCode` 且登记在 `AggregateTypes.ALL`。
 
 ### 浏览器失败取证
 

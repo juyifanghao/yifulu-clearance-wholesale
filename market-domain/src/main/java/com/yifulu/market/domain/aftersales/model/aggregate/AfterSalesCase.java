@@ -94,6 +94,10 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         this(id, version, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds, state, decisionReason,
                 returnCarrier, returnTracking, createdAt, reviewDeadline, timeline, refundTarget, false);
     }
+    /** Terminal states: no further transition is allowed. */
+    public static boolean isTerminal(String state) {
+        return "CLOSED".equals(state) || "REFUNDED".equals(state);
+    }
     public record RefundTarget(Map<String, Integer> unshipped, Map<String, Integer> postReceipt,
             Map<String, Integer> inTransit, Map<String, String> shipmentByLine) {
         public RefundTarget {

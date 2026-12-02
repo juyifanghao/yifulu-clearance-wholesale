@@ -3,7 +3,22 @@ const fs = require("fs"),
   path = require("path"),
   vm = require("vm"),
   assert = require("assert");
+const { execSync } = require("node:child_process");
 const root = path.resolve(__dirname, "../../..");
+function gitHead() {
+  try {
+    return execSync("git rev-parse HEAD", { cwd: root, encoding: "utf8" }).trim();
+  } catch {
+    return "";
+  }
+}
+function gitDirty() {
+  try {
+    return execSync("git status --porcelain", { cwd: root, encoding: "utf8" }).trim() !== "";
+  } catch {
+    return false;
+  }
+}
 const mini = path.join(root, "clients/mini-program");
 const webSrcRoot = path.join(root, "clients/admin-web/src");
 function assertWebErrorMapping(apiSource, surface, code) {
@@ -43,6 +58,7 @@ function readWebBundle(entryRel, subDirRel) {
   return parts.join("\n");
 }
 function createRunner() {
+  const startedAt = new Date().toISOString();
   let pass = 0,
     fail = 0;
   const rows = [];
@@ -62,6 +78,10 @@ function createRunner() {
     return {
       passed: pass,
       failed: fail,
+      commit: gitHead(),
+      dirty: gitDirty(),
+      startedAt,
+      finishedAt: new Date().toISOString(),
       environment:
         "Node VM with actual client JS and Mock wx/API. NOT WeChat Developer Tools, NOT browser UI acceptance.",
       checks: rows.slice(),
