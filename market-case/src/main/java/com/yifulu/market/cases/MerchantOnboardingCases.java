@@ -6,6 +6,7 @@ import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -58,7 +59,7 @@ public final class MerchantOnboardingCases {
                             command.qualificationRef(),
                             command.categories(),
                             Map.of(),
-                            "APPLIED",
+                            MerchantState.APPLIED.name(),
                             "",
                             "",
                             false);
@@ -75,6 +76,7 @@ public final class MerchantOnboardingCases {
             var merchant = tx.get(Merchant.class, command.merchantId());
             require(!caseSupport.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
         }, tx -> {
+            // 1. 锁定商家聚合；审核通过时校验并独占收款账户引用与核定卖家类型
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
             String normalizedPayee = "";
             if (command.approve()) {
@@ -85,6 +87,7 @@ public final class MerchantOnboardingCases {
                         caseSupport.security.hash(normalizedPayee.toUpperCase(java.util.Locale.ROOT)),
                         merchant.id());
             }
+            // 2. 推进商家准入状态、按需初始化默认店铺档案并留存审核快照
             var next = merchant.review(
                     command.approve(),
                     command.reason(),
@@ -236,7 +239,7 @@ public final class MerchantOnboardingCases {
                 tx -> caseSupport.merchant(tx, actor, command.merchantId(), "merchant.shop.edit"),
                 tx -> {
                     var merchant = tx.get(Merchant.class, command.merchantId());
-                    require(Set.of("ACTIVE", "SUSPENDED").contains(merchant.state()), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.stateEnum().allowsStorefrontEdit(), "MERCHANT_NOT_ACTIVE");
                     var existing = tx.find(Storefront.class, merchant.id());
                     if (command.logoRef() != null
                             && !command.logoRef().isBlank()
@@ -282,7 +285,7 @@ public final class MerchantOnboardingCases {
                         PICKUP_POINT_PERMISSIONS),
                 tx -> {
                     var merchant = tx.get(Merchant.class, command.merchantId());
-                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
                     var point = new PickupPoint(
                             caseSupport.id("pp"),
                             0,
@@ -315,7 +318,7 @@ public final class MerchantOnboardingCases {
                 tx -> {
                     var existing = tx.get(PickupPoint.class, command.pickupPointId());
                     var merchant = tx.get(Merchant.class, existing.merchantId());
-                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
                     boolean nextEnabled = command.enabled() == null ? existing.enabled() : command.enabled();
                     var next = existing.update(
                             command.name(),
@@ -339,6 +342,7 @@ public final class MerchantOnboardingCases {
                 Category.class,
                 tx -> caseSupport.platform(tx, actor, "platform.catalog.manage"),
                 tx -> {
+                    // 1. 沿父级链做环路检测并校验上级类目启用状态
                     String normalizedParent = command.parentCode() == null ? "" : command.parentCode().strip();
                     if (!normalizedParent.isEmpty()) {
                         var visitedCodes = new HashSet<String>();
@@ -360,6 +364,7 @@ public final class MerchantOnboardingCases {
                             }
                         }
                     }
+                    // 2. 新增或更新受控商品类目字典
                     var existing = tx.find(Category.class, command.code());
                     Category next = existing.isPresent()
                             ? existing.get().update(
@@ -394,11 +399,12 @@ public final class MerchantOnboardingCases {
                     var merchant = caseSupport.merchant(tx, actor, command.merchantId(), "merchant.staff.manage");
                     Set<String> desiredRoles = command.roles() == null ? Set.of() : Set.copyOf(command.roles());
                     if (!desiredRoles.isEmpty()) {
-                        require(!Set.of("REJECTED", "SUSPENDED").contains(merchant.state()), "MERCHANT_NOT_ACTIVE");
+                        require(merchant.stateEnum().allowsMemberGrant(), "MERCHANT_NOT_ACTIVE");
                     }
                     validateMemberSubsetGrant(tx, actor, merchant, command.userId(), desiredRoles);
                 },
                 tx -> {
+                    // 1. 先锁目标用户防并发停用，再校验商家可授权状态与店主保护
                     Set<String> desiredRoles = command.roles() == null ? Set.of() : Set.copyOf(command.roles());
                     var targetUser = tx.getForUpdate(
                             com.yifulu.market.domain.identity.model.aggregate.UserAccount.class, command.userId());
@@ -407,9 +413,10 @@ public final class MerchantOnboardingCases {
                     }
                     var merchant = tx.get(Merchant.class, command.merchantId());
                     if (!desiredRoles.isEmpty()) {
-                        require(!Set.of("REJECTED", "SUSPENDED").contains(merchant.state()), "MERCHANT_NOT_ACTIVE");
+                        require(merchant.stateEnum().allowsMemberGrant(), "MERCHANT_NOT_ACTIVE");
                     }
                     require(!merchant.ownerId().equals(command.userId()), "CANNOT_CHANGE_MERCHANT_OWNER");
+                    // 2. 校验子集授权无越权后替换商家预设岗位绑定
                     validateMemberSubsetGrant(tx, actor, merchant, command.userId(), desiredRoles);
                     authorization.replacePresetRoles(
                             tx,
