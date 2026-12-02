@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 随 CI `mvn -B -ntp -Pmysql-it verify` 强制执行的真实 Spring Boot fat-jar + HikariCP + Flyway
- * + MySQL 8 + 无头 Chrome (Playwright) 多角色全链路 E2E 门禁（B001-B009），
+ * + MySQL 8 + 无头 Chrome (Playwright) 多角色全链路 E2E 门禁（B001-B011），
  * 输出独立证据文件 `verification/results/browser-spring-mysql-e2e-summary.json`，不覆盖 `--spawn` 摘要。
  */
 class SpringMySqlBrowserE2EIT {
@@ -74,8 +74,8 @@ class SpringMySqlBrowserE2EIT {
         String summaryJson = Files.readString(summaryFile, StandardCharsets.UTF_8);
         assertTrue(summaryJson.contains("\"mode\": \"spring-mysql\""), "Summary must record mode=spring-mysql");
         assertTrue(summaryJson.contains("\"failed\": 0"), "Summary must record failed=0");
-        assertTrue(summaryJson.matches("(?s).*\"passed\"\\s*:\\s*(?:9|[1-9]\\d+).*"),
-                "Summary must record passed >= 9");
+        assertTrue(summaryJson.matches("(?s).*\"passed\"\\s*:\\s*(?:1[1-9]|[2-9]\\d+).*"),
+                "Summary must record passed >= 11");
         try {
             Files.deleteIfExists(diagnostics);
         } catch (IOException ignored) {
@@ -126,7 +126,9 @@ class SpringMySqlBrowserE2EIT {
 
     private static final Set<String> FAILURE_EVENTS = Set.of("case-failed", "runner-failed", "supervisor-closed",
             "browser-close-failed", "java-stop-failed", "log-close-failed", "schema-drop-failed", "temp-remove-failed");
-    private static final Set<String> FAULT_MARKERS = Set.of("Timeout", "ERR_CONNECTION_REFUSED", "ECONNREFUSED");
+    private static final Set<String> FAULT_MARKERS = Set.of("Timeout", "ERR_CONNECTION_REFUSED", "ECONNREFUSED",
+            "B010_NO_TOKEN", "B010_NO_HANDLE", "B010_NOT_STOREFRONT", "B010_NO_USER", "B010_BANNER_HIDDEN",
+            "B010_ME_ERROR", "B010_HEALTH_ERROR", "B010_PAGE_ERROR");
     private static final Set<String> CLEANUP_SAMPLES = Set.of("before-cleanup", "before-temp-remove",
             "resources-retained");
     private static final Set<String> LISTENERS = Set.of("accepted", "refused", "timeout", "error", "not-assigned");
@@ -192,7 +194,7 @@ class SpringMySqlBrowserE2EIT {
 
     private static String caseId(JsonNode sample) {
         String id = sample.path("caseId").asText();
-        return id.matches("B00[1-9]") ? id : "unknown";
+        return id.matches("B\\d{3}") ? id : "unknown";
     }
 
     private static String connected(JsonNode sample) {

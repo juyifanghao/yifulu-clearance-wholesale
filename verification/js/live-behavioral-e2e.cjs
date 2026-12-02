@@ -2821,15 +2821,61 @@ async function main() {
         await page.unroute("**/api/commands/order.place");
         const postReloadPlaces = [];
         const postReloadReceipts = [];
+        let postReloadMeError = false;
+        let postReloadHealthError = false;
+        let postReloadPageError = false;
         page.on("request", (req) => {
           const u = new URL(req.url());
           if (u.pathname === "/api/commands/order.place") postReloadPlaces.push(u.pathname);
           if (u.pathname === "/api/command-receipts") postReloadReceipts.push(u.search);
         });
+        page.on("response", (resp) => {
+          const u = new URL(resp.url());
+          if (u.pathname === "/api/me" && resp.status() >= 400) postReloadMeError = true;
+          if (u.pathname === "/api/health" && resp.status() >= 400) postReloadHealthError = true;
+        });
+        page.on("pageerror", () => {
+          postReloadPageError = true;
+        });
 
         await page.reload({ waitUntil: "networkidle" });
         const banner = page.locator('[data-testid="storefront-tx-recovery-banner"]');
-        await banner.waitFor({ timeout: 8000 });
+        try {
+          await banner.waitFor({ timeout: 10000 });
+        } catch (waitErr) {
+          const diag = await page
+            .evaluate(() => {
+              let handles = 0;
+              for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith("yifulu.market.txHandle.v2.")) handles++;
+              }
+              return {
+                hasToken: Boolean(sessionStorage.getItem("yifulu.market.console.token")),
+                handles,
+                hasStorefront: Boolean(document.querySelector(".sf-root")),
+                hasBannerNode: Boolean(document.querySelector('[data-testid="storefront-tx-recovery-banner"]')),
+                hasUserMenu: Boolean(document.querySelector(".sf-topbar")) && document.body.innerText.includes("退出"),
+              };
+            })
+            .catch(() => null);
+          const tags = [];
+          if (postReloadMeError) tags.push("B010_ME_ERROR");
+          if (postReloadHealthError) tags.push("B010_HEALTH_ERROR");
+          if (postReloadPageError) tags.push("B010_PAGE_ERROR");
+          if (diag) {
+            if (!diag.hasToken) tags.push("B010_NO_TOKEN");
+            if (diag.handles === 0) tags.push("B010_NO_HANDLE");
+            if (!diag.hasStorefront) tags.push("B010_NOT_STOREFRONT");
+            if (diag.hasStorefront && !diag.hasUserMenu) tags.push("B010_NO_USER");
+            if (diag.hasBannerNode) tags.push("B010_BANNER_HIDDEN");
+          }
+          if (tags.length > 0 && waitErr instanceof Error) {
+            waitErr.message = `${waitErr.message} [${tags.join(",")}]`;
+            if (waitErr.stack) waitErr.stack = `${waitErr.stack}\n[${tags.join(",")}]`;
+          }
+          throw waitErr;
+        }
 
         // Collapsing banner MUST keep handle persisted and render persistent pill
         await page.locator('[data-testid="storefront-tx-collapse-btn"]').click();
@@ -2936,12 +2982,27 @@ async function main() {
 
         await Promise.all([r1.btn.click(), r2.btn.click()]);
 
-        // Wait until one tab lands on Cashier
+        // Wait until one tab lands on Cashier AND both concurrent order.place responses settle
         await Promise.race([
           tab1.getByRole("dialog", { name: "订单收银台" }).waitFor({ timeout: 10000 }),
           tab2.getByRole("dialog", { name: "订单收银台" }).waitFor({ timeout: 10000 }),
         ]);
-        await tab1.waitForTimeout(600);
+        const settleDeadline = Date.now() + 10000;
+        while (placeResponses.length < 2 && Date.now() < settleDeadline) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        assert.strictEqual(placeResponses.length, 2, `并发提交应收到 2 次 order.place 响应，实际 ${placeResponses.length}`);
+        await tab1.waitForFunction(
+          () => {
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              if (k && k.startsWith("yifulu.market.txHandle.v2.")) return false;
+            }
+            return true;
+          },
+          undefined,
+          { timeout: 5000 },
+        );
 
         const orders = (
           await apiReq(server.baseUrl, "GET", "/api/query?view=orders&scope=buyer", undefined, txBuyer11.token)

@@ -65,7 +65,9 @@ function readLogEvidence(file) {
 function describeFailure(err) {
   const stack = String(err?.stack || err);
   const known = ["Timeout", "ERR_CONNECTION_REFUSED", "ECONNREFUSED", "ECONNRESET",
-    "ERR_ASSERTION", "Target page, context or browser has been closed", "ENOENT"];
+    "ERR_ASSERTION", "Target page, context or browser has been closed", "ENOENT",
+    "B010_NO_TOKEN", "B010_NO_HANDLE", "B010_NOT_STOREFRONT", "B010_NO_USER",
+    "B010_BANNER_HIDDEN", "B010_ME_ERROR", "B010_HEALTH_ERROR", "B010_PAGE_ERROR"];
   const locations = [...stack.matchAll(/live-behavioral-e2e\.cjs:(\d{1,6}:\d{1,5})/g)]
     .slice(0, 3).map(match => match[1]);
   return { markers: known.filter(term => stack.includes(term)), runnerLocations: locations };
