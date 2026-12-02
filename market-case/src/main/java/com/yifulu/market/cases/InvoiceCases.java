@@ -3,9 +3,11 @@ import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceProfileState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.types.Checks;
 import java.util.LinkedHashMap;
@@ -32,7 +34,7 @@ public final class InvoiceCases {
                         caseSupport.id("invp"), 0, profileOwner.userId(),
                         command.invoiceType(), command.buyerKind(), command.title(), command.taxId(), command.email(),
                         command.bankName(), command.bankAccount(), command.registerAddress(), command.registerPhone(),
-                        "ACTIVE", caseSupport.now());
+                        InvoiceProfileState.ACTIVE.name(), caseSupport.now());
                 tx.save(created, -1);
                 return created;
             }
@@ -63,12 +65,13 @@ public final class InvoiceCases {
     public InvoiceRequest request(Actor buyer, String key, ScalarRequests.InvoiceRequestCreate command) {
         return caseSupport.write(buyer, "RequestInvoice", key, command, InvoiceRequest.class, tx -> {
         }, tx -> {
+            // 1. 锁定买家与订单，校验自营归属、已付款、无冻结退款及净可开票金额
             caseSupport.lockActiveUser(tx, buyer);
             var order = tx.getForUpdate(TradeOrder.class, Checks.text(command.orderId(), "ORDER", 80));
             caseSupport.owner(buyer, order);
             var merchant = tx.get(Merchant.class, order.merchantId());
             boolean isSelfOperatedOrder = !order.sellerType().isBlank()
-                    ? order.sellerType().equals("SELF_OPERATED")
+                    ? SellerType.SELF_OPERATED.name().equals(order.sellerType())
                     : merchant.selfOperated();
             require(isSelfOperatedOrder, "INVOICE_SELF_OPERATED_ONLY");
             require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
@@ -78,6 +81,7 @@ public final class InvoiceCases {
             long invoicableCents = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
             require(invoicableCents > 0, "INVOICE_AMOUNT_INVALID");
 
+            // 2. 固化抬头快照（引用本人有效抬头档案或本次直填字段）
             String invoiceType;
             String buyerKind;
             String title;
@@ -90,7 +94,7 @@ public final class InvoiceCases {
             if (command.profileId() != null && !command.profileId().isBlank()) {
                 var profile = tx.get(InvoiceProfile.class, command.profileId().strip());
                 caseSupport.owner(buyer, profile);
-                require(profile.state().equals("ACTIVE"), "INVOICE_PROFILE_DELETED");
+                require(profile.isActive(), "INVOICE_PROFILE_DELETED");
                 invoiceType = profile.invoiceType();
                 buyerKind = profile.buyerKind();
                 title = profile.title();
@@ -112,6 +116,7 @@ public final class InvoiceCases {
                 registerPhone = command.registerPhone();
             }
 
+            // 3. 首次创建开票申请或在驳回/全额核验红冲后发起新一轮重提
             String invoiceId = invoiceIdForOrder(order.id());
             var existing = tx.findForUpdate(InvoiceRequest.class, invoiceId);
             InvoiceRequest saved;
@@ -139,18 +144,20 @@ public final class InvoiceCases {
     public InvoiceRequest issue(Actor invoiceIssuer, String key, ScalarRequests.InvoiceIssue command) {
         return caseSupport.write(invoiceIssuer, "IssueInvoice", key, command, InvoiceRequest.class,
                 tx -> caseSupport.platform(tx, invoiceIssuer, "platform.payment.verify"), tx -> {
+                    // 1. 按 TradeOrder -> InvoiceRequest 顺序加锁，校验双人复核、待开票状态及净额一致
                     var peek = tx.get(InvoiceRequest.class, Checks.text(command.invoiceId(), "INVOICE", 80));
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var current = tx.getForUpdate(InvoiceRequest.class, peek.id());
                     require(!current.ownerId().equals(invoiceIssuer.userId())
                             && !caseSupport.isMerchantMember(tx, invoiceIssuer, current.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
-                    require(current.state().equals("REQUESTED"), "INVOICE_NOT_REQUESTED");
+                    require(current.stateEnum().isRequested(), "INVOICE_NOT_REQUESTED");
                     require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
                     require(order.refundBudget().held() == 0, "REFUND_IN_PROGRESS_BLOCKS_INVOICE");
                     long currentNet = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
                     require(currentNet == current.amountCents(), "INVOICE_AMOUNT_STALE");
 
+                    // 2. 校验电子发票 PDF 凭证归属，占用票号与附件并落库
                     String invoiceNo = Checks.text(command.invoiceNo(), "INVOICE_NO", 80);
                     var file = tx.get(Evidence.class, Checks.text(command.evidenceId(), "INVOICE_EVIDENCE", 80));
                     caseSupport.owner(invoiceIssuer, file);
@@ -199,29 +206,31 @@ public final class InvoiceCases {
                     require(!current.ownerId().equals(invoiceOperator.userId())
                             && !caseSupport.isMerchantMember(tx, invoiceOperator, current.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
+                    // 1. 校验红票附件用途及归属（首次登记或更换附件时要求财务本人上传）
                     String redNo = Checks.text(command.redFlushInvoiceNo(), "RED_FLUSH_INVOICE_NO", 80);
                     String redEvidenceId = "";
                     Evidence document = null;
                     if (command.redFlushEvidenceId() != null && !command.redFlushEvidenceId().isBlank()) {
                         var file = tx.get(Evidence.class, command.redFlushEvidenceId().strip());
-                        if (current.state().equals("RED_FLUSH_REQUIRED")
+                        if (current.stateEnum().isRedFlushRequired()
                                 || !file.id().equals(current.redFlushEvidenceId()))
                             caseSupport.owner(invoiceOperator, file);
                         require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
                         redEvidenceId = file.id();
                         document = file;
                     }
+                    // 2. 推进红冲状态；首次从待红冲进入时声明红票号与附件唯一占用
                     var flushed = current.markRedFlushed(redNo, redEvidenceId, command.actualRedAmountCents(),
                             invoiceOperator.userId(),
                             caseSupport.now());
-                    if (current.state().equals("RED_FLUSH_REQUIRED")) {
+                    if (current.stateEnum().isRedFlushRequired()) {
                         InvoiceDocumentBindings.claimNumber(tx, redNo, current);
                         if (document != null)
                             InvoiceDocumentBindings.bind(tx, caseSupport.codec, document, current);
                     }
                     tx.save(flushed, current.version());
                     caseSupport.emit(tx, invoiceOperator,
-                            flushed.state().equals("RED_FLUSHED") ? "InvoiceRedFlushed" : "InvoiceRedFlushRegistered",
+                            flushed.stateEnum().isRedFlushed() ? "InvoiceRedFlushed" : "InvoiceRedFlushRegistered",
                             flushed);
                     return flushed;
                 }, (tx, committed) -> {

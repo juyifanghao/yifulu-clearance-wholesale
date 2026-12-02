@@ -1,7 +1,8 @@
 package com.yifulu.market.domain.identity.model.aggregate;
+import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
-import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.types.*;
 import java.util.*;
 /** platformRoles 仅保留旧快照兼容；运行时授权统一来自 RoleBinding。 */
@@ -13,13 +14,23 @@ public record UserAccount(String id, long version, String login, String password
         Checks.text(login, "LOGIN", 100);
         platformRoles = Set.copyOf(platformRoles);
     }
+
+    public AccountLifecycleState stateEnum() {
+        return AccountLifecycleState.fromEnabled(enabled);
+    }
+
+    public boolean isAnonymizedDeleted() {
+        return login.startsWith("deleted_");
+    }
+
     @Override
     public String ownerId() {
         return id;
     }
+
     @Override
     public String state() {
-        return enabled ? "ACTIVE" : "DISABLED";
+        return stateEnum().name();
     }
     @Deprecated
     public boolean has(String role) {

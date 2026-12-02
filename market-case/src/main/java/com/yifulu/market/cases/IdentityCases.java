@@ -6,8 +6,11 @@ import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceProfileState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.model.aggregate.Records;
@@ -16,6 +19,7 @@ import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.types.*;
 import java.util.*;
@@ -23,7 +27,6 @@ import static com.yifulu.market.types.BusinessException.require;
 public final class IdentityCases {
     private static final Set<String> UNFINISHED_ORDER_STATES = Set.of(
             "PENDING_PAYMENT", "CLOSING", "ACTIVE", "PAYMENT_EXCEPTION");
-    private static final Set<String> ACTIVE_INVOICE_STATES = Set.of("REQUESTED", "RED_FLUSH_REQUIRED");
     private static final Set<String> NON_REJECTED_MERCHANT_STATES = Set.of("ACTIVE", "APPLIED", "SUSPENDED");
     public record LoginResult(String token, String userId, Set<String> platformRoles) {}
     private final CaseSupport caseSupport;
@@ -53,13 +56,13 @@ public final class IdentityCases {
                     throw new IllegalStateException(
                             "Refusing to grant ADMIN to pre-existing non-admin account with mismatched password: "
                                     + normalized);
-                authorization.replacePresetRoles(tx, existing.id(), "PLATFORM", "", Set.of("ADMIN"));
+                authorization.replacePresetRoles(tx, existing.id(), RoleScopeType.PLATFORM, "", Set.of("ADMIN"));
                 return existing;
             }
             var user = new UserAccount(caseSupport.id("usr"), 0, normalized, hash, "", Set.of(), true);
             tx.claim("login", normalized, user.id());
             tx.save(user, -1);
-            authorization.replacePresetRoles(tx, user.id(), "PLATFORM", "", Set.of("ADMIN"));
+            authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "", Set.of("ADMIN"));
             return user;
         });
     }
@@ -178,7 +181,7 @@ public final class IdentityCases {
                     }
                     require(!caseSupport.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"),
                             "ADMIN_CANNOT_BE_CHANGED_HERE");
-                    authorization.replacePresetRoles(tx, user.id(), "PLATFORM", "", cmd.roles());
+                    authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "", cmd.roles());
                     caseSupport.emit(tx, actor, "PlatformRolesChanged", user);
                     return user;
                 });
@@ -189,12 +192,12 @@ public final class IdentityCases {
                     Checks.text(cmd.reason(), "REASON", 500);
                     require(!actor.userId().equals(cmd.userId()), "SELF_DISABLE_FORBIDDEN");
                     var user = tx.getForUpdate(UserAccount.class, cmd.userId());
-                    require(!user.login().startsWith("deleted_"), "ACCOUNT_DISABLED");
+                    require(!user.isAnonymizedDeleted(), "ACCOUNT_DISABLED");
                     require(!caseSupport.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"),
                             "ADMIN_CANNOT_BE_CHANGED_HERE");
                     var updated = user.setEnabled(cmd.enabled());
                     tx.save(updated, user.version());
-                    caseSupport.bumpPermissionRevision(tx, "PLATFORM", "");
+                    caseSupport.bumpPermissionRevision(tx, RoleScopeType.PLATFORM.name(), "");
                     caseSupport.emit(tx, actor, cmd.enabled() ? "UserEnabled" : "UserDisabled", updated);
                     return updated;
                 });
@@ -202,6 +205,7 @@ public final class IdentityCases {
     public UserAccount deleteAccount(Actor actor, String key, ScalarRequests.AccountDelete cmd) {
         return caseSupport.write(actor, "DeleteAccount", key, cmd, UserAccount.class, tx -> {
         }, tx -> {
+            // 1. 锁定账号并校验注销前置约束（末位管理员保底、店铺/供应商解绑与买家未完结义务）
             require(cmd != null && "DELETE".equals(cmd.confirmation()), "INVALID_CONFIRMATION");
             var user = caseSupport.lockActiveUser(tx, actor);
             if (caseSupport.platformRolesForUser(tx, user.id()).contains("ADMIN")
@@ -212,6 +216,7 @@ public final class IdentityCases {
                     "MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE");
             require(!hasActiveBuyerObligations(tx, user.id()), "ACCOUNT_HAS_ACTIVE_OBLIGATIONS");
 
+            // 2. 停用角色绑定、吊销会话、软删发票抬头并释放登录名与微信占用
             disableAllUserRoleBindings(tx, user.id());
             revokeAllUserSessions(tx, user.id());
             softDeleteUserInvoiceProfiles(tx, user.id());
@@ -243,10 +248,11 @@ public final class IdentityCases {
         } while (cursor != null);
         cursor = null;
         do {
-            var page = tx.query(RoleBinding.class, new Repository.Query(userId, null, "ACTIVE", cursor, 100));
-            for (var b : page) {
-                if (b.scopeType().equals("MERCHANT")
-                        && tx.find(Merchant.class, b.scopeId())
+            var page = tx.query(RoleBinding.class,
+                    new Repository.Query(userId, null, AccountLifecycleState.ACTIVE.name(), cursor, 100));
+            for (var binding : page) {
+                if (binding.scopeTypeEnum().isMerchant()
+                        && tx.find(Merchant.class, binding.scopeId())
                                 .map(merchant -> NON_REJECTED_MERCHANT_STATES.contains(merchant.state()))
                                 .orElse(false)) {
                     return true;
@@ -297,13 +303,13 @@ public final class IdentityCases {
         cursor = null;
         do {
             var page = tx.query(InvoiceRequest.class, new Repository.Query(userId, null, null, cursor, 100));
-            for (var inv : page) {
-                if (ACTIVE_INVOICE_STATES.contains(inv.state()) || inv.requiresRedAmountVerification())
+            for (var invoice : page) {
+                if (invoice.hasPendingObligation())
                     return true;
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
-        if (caseSupport.settings.isSceneEnabled("CLEARANCE")) {
+        if (caseSupport.settings.isSceneEnabled(MarketScene.CLEARANCE.name())) {
             cursor = null;
             do {
                 var page = tx.query(Quotation.class, new Repository.Query(userId, null, null, cursor, 100));
@@ -389,10 +395,11 @@ public final class IdentityCases {
         var now = caseSupport.now();
         String cursor = null;
         do {
-            var page = tx.query(InvoiceProfile.class, new Repository.Query(userId, null, "ACTIVE", cursor, 100));
-            for (var prof : page) {
-                if (prof.state().equals("ACTIVE")) {
-                    tx.save(prof.delete(now), prof.version());
+            var page = tx.query(InvoiceProfile.class,
+                    new Repository.Query(userId, null, InvoiceProfileState.ACTIVE.name(), cursor, 100));
+            for (var profile : page) {
+                if (profile.isActive()) {
+                    tx.save(profile.delete(now), profile.version());
                 }
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -402,12 +409,13 @@ public final class IdentityCases {
         var touchedScopes = new TreeMap<String, String[]>();
         String cursor = null;
         do {
-            var page = tx.query(RoleBinding.class, new Repository.Query(userId, null, "ACTIVE", cursor, 100));
-            for (var b : page) {
-                if (b.enabled()) {
-                    tx.save(b.enable(false), b.version());
-                    touchedScopes.put(PermissionRevision.keyOf(b.scopeType(), b.scopeId()),
-                            new String[]{b.scopeType(), b.scopeId()});
+            var page = tx.query(RoleBinding.class,
+                    new Repository.Query(userId, null, AccountLifecycleState.ACTIVE.name(), cursor, 100));
+            for (var binding : page) {
+                if (binding.enabled()) {
+                    tx.save(binding.enable(false), binding.version());
+                    touchedScopes.put(PermissionRevision.keyOf(binding.scopeTypeEnum(), binding.scopeId()),
+                            new String[]{binding.scopeType(), binding.scopeId()});
                 }
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;

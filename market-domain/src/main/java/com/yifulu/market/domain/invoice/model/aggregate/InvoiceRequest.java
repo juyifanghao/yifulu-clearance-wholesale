@@ -1,13 +1,15 @@
 package com.yifulu.market.domain.invoice.model.aggregate;
 
-import com.yifulu.market.domain.shared.AggregateCode;
-import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceBuyerKind;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceType;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 
 /**
@@ -45,9 +47,6 @@ public record InvoiceRequest(
         Instant createdAt,
         Instant updatedAt,
         List<TaxInvoiceDocument> history, boolean tracksDocumentsFromCreation) implements Aggregate {
-    public static final Set<String> STATES = Set.of("REQUESTED", "ISSUED", "REJECTED", "RED_FLUSH_REQUIRED",
-            "RED_FLUSHED", "RED_FLUSH_PENDING_VERIFICATION");
-
     public InvoiceRequest {
         history = history == null ? List.of() : List.copyOf(history);
         Checks.text(id, "ID", 80);
@@ -66,7 +65,8 @@ public record InvoiceRequest(
         registerPhone = InvoiceProfile.norm(registerPhone);
         InvoiceProfile.validateHeader(invoiceType, buyerKind, title, taxId, email, bankName, bankAccount,
                 registerAddress, registerPhone);
-        require(STATES.contains(state), "INVALID_INVOICE_STATE");
+        InvoiceRequestState parsedState = InvoiceRequestState.parse(state);
+        state = parsedState.name();
         invoiceNo = InvoiceProfile.norm(invoiceNo);
         evidenceId = InvoiceProfile.norm(evidenceId);
         issuedBy = InvoiceProfile.norm(issuedBy);
@@ -77,21 +77,38 @@ public record InvoiceRequest(
         redFlushedBy = InvoiceProfile.norm(redFlushedBy);
         Checks.notNull(createdAt, "CREATED_AT");
         Checks.notNull(updatedAt, "UPDATED_AT");
-        if (Set.of("ISSUED", "RED_FLUSH_REQUIRED", "RED_FLUSH_PENDING_VERIFICATION", "RED_FLUSHED").contains(state)) {
+        if (parsedState.hasIssuedBlueInvoice()) {
             Checks.text(invoiceNo, "INVOICE_NO", 80);
             Checks.text(evidenceId, "INVOICE_EVIDENCE", 80);
             Checks.text(issuedBy, "ISSUED_BY", 80);
             Checks.notNull(issuedAt, "ISSUED_AT");
         }
-        if (state.startsWith("RED_FLUSH")) {
+        if (parsedState.isRedFlushPhase()) {
             Checks.text(redFlushReason, "RED_FLUSH_REASON", 500);
         }
-        if (state.equals("RED_FLUSHED") || state.equals("RED_FLUSH_PENDING_VERIFICATION")) {
+        if (parsedState.hasRedFlushDocument()) {
             Checks.text(redFlushInvoiceNo, "RED_FLUSH_INVOICE_NO", 80);
             require(!redFlushInvoiceNo.equals(invoiceNo), "RED_FLUSH_INVOICE_NO_DUPLICATE");
             Checks.text(redFlushedBy, "RED_FLUSHED_BY", 80);
             Checks.notNull(redFlushedAt, "RED_FLUSHED_AT");
         }
+    }
+
+    public InvoiceRequestState stateEnum() {
+        return InvoiceRequestState.parse(state);
+    }
+
+    public InvoiceType invoiceTypeEnum() {
+        return InvoiceType.parse(invoiceType);
+    }
+
+    public InvoiceBuyerKind buyerKindEnum() {
+        return InvoiceBuyerKind.parse(buyerKind);
+    }
+
+    /** 账号注销前检查：存在待开票、待红冲或未完成红冲金额核验记录时阻止注销。 */
+    public boolean hasPendingObligation() {
+        return !stateEnum().isTerminal() || requiresRedAmountVerification();
     }
 
     public static InvoiceRequest create(
@@ -113,7 +130,8 @@ public record InvoiceRequest(
         return new InvoiceRequest(
                 id, 0, ownerId, merchantId, orderId, amountCents,
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
-                "REQUESTED", "", "", "", null, "", "", "", "", "", null, now, now, List.of(), true);
+                InvoiceRequestState.REQUESTED.name(), "", "", "", null, "", "", "", "", "", null, now, now, List.of(),
+                true);
     }
 
     public InvoiceRequest resubmit(
@@ -128,16 +146,18 @@ public record InvoiceRequest(
             String nextRegisterAddress,
             String nextRegisterPhone,
             Instant now) {
-        require(state.equals("REJECTED") || (state.equals("RED_FLUSHED") && nextAmountCents > 0),
+        InvoiceRequestState currentState = stateEnum();
+        require(currentState.isRejected() || (currentState.isRedFlushed() && nextAmountCents > 0),
                 "INVOICE_ALREADY_EXISTS");
-        boolean fromRedFlushed = state.equals("RED_FLUSHED");
-        if (fromRedFlushed)
+        boolean fromRedFlushed = currentState.isRedFlushed();
+        if (fromRedFlushed) {
             require(verifiedFullRed(), "RED_FLUSH_AMOUNT_VERIFICATION_REQUIRED");
+        }
         return new InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, nextAmountCents,
                 nextType, nextBuyerKind, nextTitle, nextTaxId, nextEmail, nextBankName, nextBankAccount,
                 nextRegisterAddress, nextRegisterPhone,
-                "REQUESTED", "", "", "", null, "",
+                InvoiceRequestState.REQUESTED.name(), "", "", "", null, "",
                 fromRedFlushed ? redFlushReason : "",
                 fromRedFlushed ? redFlushInvoiceNo : "",
                 fromRedFlushed ? redFlushEvidenceId : "",
@@ -147,7 +167,7 @@ public record InvoiceRequest(
     }
 
     public InvoiceRequest issue(String number, String fileId, String financeUserId, Instant now) {
-        require(state.equals("REQUESTED"), "INVOICE_NOT_REQUESTED");
+        require(stateEnum().isRequested(), "INVOICE_NOT_REQUESTED");
         Checks.text(number, "INVOICE_NO", 80);
         Checks.text(fileId, "INVOICE_EVIDENCE", 80);
         Checks.text(financeUserId, "ISSUED_BY", 80);
@@ -156,7 +176,7 @@ public record InvoiceRequest(
         return new InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, amountCents,
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
-                "ISSUED", number.strip(), fileId.strip(), financeUserId, now, "",
+                InvoiceRequestState.ISSUED.name(), number.strip(), fileId.strip(), financeUserId, now, "",
                 redFlushReason, redFlushInvoiceNo, redFlushEvidenceId, redFlushedBy, redFlushedAt, createdAt, now,
                 recordDocument(new TaxInvoiceDocument(number.strip(), number.strip(), fileId.strip(), amountCents,
                         financeUserId, now, null, null)),
@@ -164,20 +184,21 @@ public record InvoiceRequest(
     }
 
     public InvoiceRequest reject(String reason, Instant now) {
-        require(state.equals("REQUESTED"), "INVOICE_NOT_REQUESTED");
+        require(stateEnum().isRequested(), "INVOICE_NOT_REQUESTED");
         Checks.text(reason, "REJECT_REASON", 500);
         return new InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, amountCents,
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
-                "REJECTED", "", "", "", null, reason.strip(),
+                InvoiceRequestState.REJECTED.name(), "", "", "", null, reason.strip(),
                 redFlushReason, redFlushInvoiceNo, redFlushEvidenceId, redFlushedBy, redFlushedAt, createdAt, now,
                 history, tracksDocumentsFromCreation);
     }
 
     public InvoiceRequest requireRedFlush(String reason, Instant now) {
-        require(state.equals("ISSUED") || state.equals("RED_FLUSH_REQUIRED"), "INVOICE_NOT_ISSUED");
+        InvoiceRequestState currentState = stateEnum();
+        require(currentState.canRequireRedFlush(), "INVOICE_NOT_ISSUED");
         Checks.text(reason, "RED_FLUSH_REASON", 500);
-        String nextReason = state.equals("ISSUED") || redFlushReason.isEmpty()
+        String nextReason = currentState.isIssued() || redFlushReason.isEmpty()
                 ? reason.strip()
                 : (redFlushReason.contains(reason.strip()) ? redFlushReason : (redFlushReason + "; " + reason.strip()));
         if (nextReason.length() > 500) {
@@ -186,8 +207,8 @@ public record InvoiceRequest(
         return new InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, amountCents,
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
-                "RED_FLUSH_REQUIRED", invoiceNo, evidenceId, issuedBy, issuedAt, rejectReason, nextReason, "", "", "",
-                null, createdAt, now, history, tracksDocumentsFromCreation);
+                InvoiceRequestState.RED_FLUSH_REQUIRED.name(), invoiceNo, evidenceId, issuedBy, issuedAt, rejectReason,
+                nextReason, "", "", "", null, createdAt, now, history, tracksDocumentsFromCreation);
     }
 
     public InvoiceRequest withHistoricalDocuments(List<TaxInvoiceDocument> documents) {
@@ -198,7 +219,8 @@ public record InvoiceRequest(
     }
 
     public boolean requiresRedAmountVerification() {
-        return state.equals("RED_FLUSH_PENDING_VERIFICATION") || (state.equals("RED_FLUSHED") && !verifiedFullRed());
+        InvoiceRequestState currentState = stateEnum();
+        return currentState.isRedFlushPendingVerification() || (currentState.isRedFlushed() && !verifiedFullRed());
     }
 
     private boolean verifiedFullRed() {
@@ -219,7 +241,7 @@ public record InvoiceRequest(
     public InvoiceRequest markRedFlushed(String redNo, String redFileId, Long actualRedAmountCents,
             String financeUserId, Instant now) {
         boolean confirming = requiresRedAmountVerification();
-        require(state.equals("RED_FLUSH_REQUIRED") || confirming, "INVOICE_NOT_RED_FLUSH_REQUIRED");
+        require(stateEnum().isRedFlushRequired() || confirming, "INVOICE_NOT_RED_FLUSH_REQUIRED");
         Checks.text(redNo, "RED_FLUSH_INVOICE_NO", 80);
         Checks.text(financeUserId, "RED_FLUSHED_BY", 80);
         String normalizedFile = redFileId == null ? "" : redFileId.strip();
@@ -236,15 +258,17 @@ public record InvoiceRequest(
         require(actualRedAmountCents == null || actualRedAmountCents == amountCents, "RED_FLUSH_AMOUNT_MISMATCH");
         String registeredBy = confirming ? redFlushedBy : financeUserId;
         Instant registeredAt = confirming ? redFlushedAt : now;
-        String nextState = actualRedAmountCents == null ? "RED_FLUSH_PENDING_VERIFICATION" : "RED_FLUSHED";
+        InvoiceRequestState nextState = actualRedAmountCents == null
+                ? InvoiceRequestState.RED_FLUSH_PENDING_VERIFICATION
+                : InvoiceRequestState.RED_FLUSHED;
         var document = new TaxInvoiceDocument(redNo.strip(), invoiceNo, normalizedFile, actualRedAmountCents,
                 registeredBy, registeredAt, actualRedAmountCents == null ? null : financeUserId,
                 actualRedAmountCents == null ? null : now);
         return new InvoiceRequest(
                 id, version + 1, ownerId, merchantId, orderId, amountCents,
                 invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress, registerPhone,
-                nextState, invoiceNo, evidenceId, issuedBy, issuedAt, rejectReason, redFlushReason, redNo.strip(),
-                normalizedFile, registeredBy, registeredAt, createdAt, now, recordDocument(document),
+                nextState.name(), invoiceNo, evidenceId, issuedBy, issuedAt, rejectReason, redFlushReason,
+                redNo.strip(), normalizedFile, registeredBy, registeredAt, createdAt, now, recordDocument(document),
                 tracksDocumentsFromCreation);
     }
 }

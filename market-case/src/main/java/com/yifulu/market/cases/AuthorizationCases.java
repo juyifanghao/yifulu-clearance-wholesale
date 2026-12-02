@@ -4,11 +4,12 @@ import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.types.Checks;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 
@@ -22,37 +23,38 @@ public final class AuthorizationCases {
     public RoleDefinition create(Actor actor, String key, ScalarRequests.RoleCreate command) {
         return caseSupport.write(actor, "CreateRole", key, command, RoleDefinition.class,
                 tx -> {
-                    authorizeScope(tx, actor, command.scopeType(), command.scopeId(), true);
-                    validatePermissions(command.scopeType(), command.permissions());
-                    if (command.scopeType().equals("MERCHANT")) {
+                    RoleScopeType scope = authorizeScope(tx, actor, command.scopeType(), command.scopeId(), true);
+                    validatePermissions(scope, command.permissions());
+                    if (scope.isMerchant()) {
                         requireSubsetGrant(
                                 tx,
                                 actor,
-                                Checks.text(command.scopeId(), "ROLE_SCOPE_ID", 80),
+                                scope.normalizeScopeId(command.scopeId()),
                                 command.permissions());
                     }
                 },
                 tx -> {
-                    validatePermissions(command.scopeType(), command.permissions());
-                    String scopeId = command.scopeType().equals("MERCHANT")
-                            ? Checks.text(command.scopeId(), "ROLE_SCOPE_ID", 80)
-                            : "";
-                    if (command.scopeType().equals("MERCHANT")) {
+                    // 1. 解析作用域并校验权限前缀与子集授权边界
+                    RoleScopeType scope = RoleScopeType.parse(command.scopeType());
+                    validatePermissions(scope, command.permissions());
+                    String scopeId = scope.normalizeScopeId(command.scopeId());
+                    if (scope.isMerchant()) {
                         requireSubsetGrant(tx, actor, scopeId, command.permissions());
                     }
+                    // 2. 同作用域角色编码判重并占用唯一声明，落库并递增权限修订号
                     String cursor = null;
                     do {
                         var page = tx.query(RoleDefinition.class,
                                 new Repository.Query(null, scopeId, null, cursor, 100));
                         for (var role : page) {
                             require(!role.code().equals(command.code())
-                                    || !role.scopeType().equals(command.scopeType()), "ROLE_CODE_CONFLICT");
+                                    || role.scopeTypeEnum() != scope, "ROLE_CODE_CONFLICT");
                         }
                         cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
                     } while (cursor != null);
                     String roleId = caseSupport.id("role");
                     String claimKey = caseSupport.security
-                            .hash(command.scopeType() + "|" + scopeId + "|" + command.code());
+                            .hash(scope.name() + "|" + scopeId + "|" + command.code());
                     require(tx.claimOwner("roleCode", claimKey).isEmpty(), "ROLE_CODE_CONFLICT");
                     try {
                         tx.claim("roleCode", claimKey, roleId);
@@ -62,10 +64,10 @@ public final class AuthorizationCases {
                         }
                         throw ex;
                     }
-                    var role = new RoleDefinition(roleId, 0, command.scopeType(), scopeId, command.code(),
+                    var role = new RoleDefinition(roleId, 0, scope.name(), scopeId, command.code(),
                             command.name(), command.permissions(), true);
                     tx.save(role, -1);
-                    caseSupport.bumpPermissionRevision(tx, command.scopeType(), scopeId);
+                    caseSupport.bumpPermissionRevision(tx, scope.name(), scopeId);
                     caseSupport.emit(tx, actor, "RoleCreated", role);
                     return role;
                 });
@@ -80,8 +82,9 @@ public final class AuthorizationCases {
                 RoleDefinition.class,
                 tx -> {
                     var existingRole = tx.get(RoleDefinition.class, command.roleId());
-                    authorizeScope(tx, actor, existingRole.scopeType(), existingRole.scopeId(), true);
-                    if (existingRole.scopeType().equals("MERCHANT")) {
+                    RoleScopeType scope = existingRole.scopeTypeEnum();
+                    authorizeScope(tx, actor, scope, existingRole.scopeId(), true);
+                    if (scope.isMerchant()) {
                         requireSubsetGrant(tx, actor, existingRole.scopeId(), existingRole.permissions());
                         if (command.permissions() != null && PermissionCatalog.ALL.containsAll(command.permissions())) {
                             requireSubsetGrant(tx, actor, existingRole.scopeId(), command.permissions());
@@ -90,21 +93,23 @@ public final class AuthorizationCases {
                 },
                 tx -> {
                     var old = tx.get(RoleDefinition.class, command.roleId());
-                    require(!PermissionCatalog.isPreset(old.scopeType(), old.code()), "PRESET_ROLE_IMMUTABLE");
-                    validatePermissions(old.scopeType(), command.permissions());
-                    if (old.scopeType().equals("MERCHANT")) {
+                    RoleScopeType scope = old.scopeTypeEnum();
+                    require(!PermissionCatalog.isPreset(scope, old.code()), "PRESET_ROLE_IMMUTABLE");
+                    validatePermissions(scope, command.permissions());
+                    if (scope.isMerchant()) {
                         requireSubsetGrant(tx, actor, old.scopeId(), old.permissions());
                         requireSubsetGrant(tx, actor, old.scopeId(), command.permissions());
                     }
                     var next = old.update(command.name(), command.permissions(), command.enabled());
                     tx.save(next, old.version());
-                    caseSupport.bumpPermissionRevision(tx, old.scopeType(), old.scopeId());
+                    caseSupport.bumpPermissionRevision(tx, scope.name(), old.scopeId());
                     caseSupport.emit(tx, actor, "RoleUpdated", next);
                     return next;
                 },
                 (tx, updatedRole) -> {
-                    authorizeScope(tx, actor, updatedRole.scopeType(), updatedRole.scopeId(), true);
-                    if (updatedRole.scopeType().equals("MERCHANT")) {
+                    RoleScopeType scope = updatedRole.scopeTypeEnum();
+                    authorizeScope(tx, actor, scope, updatedRole.scopeId(), true);
+                    if (scope.isMerchant()) {
                         requireSubsetGrant(tx, actor, updatedRole.scopeId(), updatedRole.permissions());
                         tx.find(RoleDefinition.class, updatedRole.id())
                                 .ifPresent(currentRole -> requireSubsetGrant(
@@ -116,30 +121,31 @@ public final class AuthorizationCases {
     public RoleBinding bind(Actor actor, String key, ScalarRequests.RoleBindingChange command) {
         return caseSupport.write(actor, "ChangeRoleBinding", key, command, RoleBinding.class,
                 tx -> {
-                    authorizeScope(tx, actor, command.scopeType(), command.scopeId(), command.enabled());
-                    if (command.scopeType().equals("MERCHANT")) {
-                        String targetScope = Checks.text(command.scopeId(), "ROLE_SCOPE_ID", 80);
+                    RoleScopeType scope = authorizeScope(tx, actor, command.scopeType(), command.scopeId(),
+                            command.enabled());
+                    if (scope.isMerchant()) {
+                        String targetScope = scope.normalizeScopeId(command.scopeId());
                         var roleOpt = tx.find(RoleDefinition.class, command.roleId());
                         if (roleOpt.isPresent()
-                                && roleOpt.get().scopeType().equals("MERCHANT")
+                                && roleOpt.get().scopeTypeEnum().isMerchant()
                                 && roleOpt.get().scopeId().equals(targetScope)) {
                             requireSubsetGrant(tx, actor, targetScope, roleOpt.get().permissions());
                         }
                     }
                 },
                 tx -> {
+                    // 1. 先锁目标账号，再校验角色作用域、启用状态及商家子集授权 / 末位管理员保底
+                    RoleScopeType scope = RoleScopeType.parse(command.scopeType());
                     var lockedUser = tx.getForUpdate(UserAccount.class, command.userId());
                     if (command.enabled()) {
                         require(lockedUser.enabled(), "ACCOUNT_DISABLED");
                     }
                     var role = tx.get(RoleDefinition.class, command.roleId());
-                    require(role.scopeType().equals(command.scopeType()), "ROLE_SCOPE_MISMATCH");
-                    String scopeId = command.scopeType().equals("MERCHANT")
-                            ? Checks.text(command.scopeId(), "ROLE_SCOPE_ID", 80)
-                            : "";
+                    require(role.scopeTypeEnum() == scope, "ROLE_SCOPE_MISMATCH");
+                    String scopeId = scope.normalizeScopeId(command.scopeId());
                     require(role.scopeId().equals(scopeId), "ROLE_SCOPE_MISMATCH");
                     require(role.enabled() || !command.enabled(), "ROLE_DISABLED");
-                    if (command.scopeType().equals("MERCHANT")) {
+                    if (scope.isMerchant()) {
                         var merchant = tx.get(Merchant.class, scopeId);
                         if (!merchant.ownerId().equals(actor.userId())) {
                             if (command.enabled()) {
@@ -151,24 +157,25 @@ public final class AuthorizationCases {
                         tx.getForUpdate(RoleDefinition.class, role.id());
                         require(hasOtherActiveAdmin(tx, role.id(), command.userId()), "LAST_ADMIN_CANNOT_BE_REMOVED");
                     }
+                    // 2. 合并历史重复绑定并按确定性绑定 ID 幂等落库、递增权限修订号
                     var matching = new ArrayList<RoleBinding>();
                     String cursor = null;
                     do {
                         var page = tx.query(RoleBinding.class,
                                 new Repository.Query(command.userId(), scopeId, null, cursor, 100));
-                        for (var x : page) {
-                            if (x.roleId().equals(role.id())
-                                    && x.scopeType().equals(command.scopeType())
-                                    && x.scopeId().equals(scopeId)) {
-                                matching.add(x);
+                        for (var binding : page) {
+                            if (binding.roleId().equals(role.id())
+                                    && binding.scopeTypeEnum() == scope
+                                    && binding.scopeId().equals(scopeId)) {
+                                matching.add(binding);
                             }
                         }
                         cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
                     } while (cursor != null);
-                    String detBindingId = PermissionCatalog.isPreset(role.scopeType(), role.code())
-                            && role.id().equals(presetRoleId(role.scopeType(), scopeId, role.code()))
-                                    ? presetBindingId(command.userId(), role.scopeType(), scopeId, role.code())
-                                    : roleBindingId(command.userId(), command.scopeType(), scopeId, role.id());
+                    String detBindingId = PermissionCatalog.isPreset(role.scopeTypeEnum(), role.code())
+                            && role.id().equals(presetRoleId(role.scopeTypeEnum(), scopeId, role.code()))
+                                    ? presetBindingId(command.userId(), role.scopeTypeEnum(), scopeId, role.code())
+                                    : roleBindingId(command.userId(), scope, scopeId, role.id());
                     RoleBinding next;
                     if (!matching.isEmpty()) {
                         var primary = matching.get(0);
@@ -182,22 +189,23 @@ public final class AuthorizationCases {
                                 tx.save(dup.enable(false), dup.version());
                             }
                         }
-                        caseSupport.bumpPermissionRevision(tx, command.scopeType(), scopeId);
+                        caseSupport.bumpPermissionRevision(tx, scope.name(), scopeId);
                     } else if (command.enabled()) {
-                        next = new RoleBinding(detBindingId, 0, command.userId(), command.scopeType(), scopeId,
+                        next = new RoleBinding(detBindingId, 0, command.userId(), scope.name(), scopeId,
                                 role.id(), true);
                         tx.save(next, -1);
-                        caseSupport.bumpPermissionRevision(tx, command.scopeType(), scopeId);
+                        caseSupport.bumpPermissionRevision(tx, scope.name(), scopeId);
                     } else {
-                        next = new RoleBinding(detBindingId, 0, command.userId(), command.scopeType(), scopeId,
+                        next = new RoleBinding(detBindingId, 0, command.userId(), scope.name(), scopeId,
                                 role.id(), false);
                     }
                     caseSupport.emit(tx, actor, command.enabled() ? "RoleBound" : "RoleUnbound", next);
                     return next;
                 },
                 (tx, binding) -> {
-                    authorizeScope(tx, actor, binding.scopeType(), binding.scopeId(), binding.enabled());
-                    if (binding.scopeType().equals("MERCHANT")) {
+                    RoleScopeType scope = binding.scopeTypeEnum();
+                    authorizeScope(tx, actor, scope, binding.scopeId(), binding.enabled());
+                    if (scope.isMerchant()) {
                         var boundRole = tx.get(RoleDefinition.class, binding.roleId());
                         requireSubsetGrant(tx, actor, binding.scopeId(), boundRole.permissions());
                     }
@@ -219,7 +227,7 @@ public final class AuthorizationCases {
                 var page = tx.query(UserAccount.class, new Repository.Query(null, null, null, userCursor, 200));
                 for (var user : page) {
                     if (!user.platformRoles().isEmpty()
-                            && needsPresetSync(tx, user.id(), "PLATFORM", "", user.platformRoles())) {
+                            && needsPresetSync(tx, user.id(), RoleScopeType.PLATFORM, "", user.platformRoles())) {
                         pendingUsers.add(new PendingUser(user.id(), user.platformRoles()));
                     }
                 }
@@ -231,8 +239,8 @@ public final class AuthorizationCases {
                 var page = tx.query(Merchant.class, new Repository.Query(null, null, null, merchantCursor, 200));
                 for (var merchant : page) {
                     for (var member : merchant.members().entrySet()) {
-                        if (!member.getValue().isEmpty() && needsPresetSync(tx, member.getKey(), "MERCHANT",
-                                merchant.id(), member.getValue())) {
+                        if (!member.getValue().isEmpty() && needsPresetSync(tx, member.getKey(),
+                                RoleScopeType.MERCHANT, merchant.id(), member.getValue())) {
                             pendingMembers.add(new PendingMember(merchant.id(), member.getKey(), member.getValue()));
                         }
                     }
@@ -241,15 +249,15 @@ public final class AuthorizationCases {
             } while (merchantCursor != null);
             return null;
         });
-        for (var u : pendingUsers) {
+        for (var pendingUser : pendingUsers) {
             caseSupport.uow.transact(tx -> {
-                replacePresetRoles(tx, u.userId(), "PLATFORM", "", u.roles());
+                replacePresetRoles(tx, pendingUser.userId(), RoleScopeType.PLATFORM, "", pendingUser.roles());
                 return null;
             });
         }
         for (var pendingMember : pendingMembers) {
             caseSupport.uow.transact(tx -> {
-                replacePresetRoles(tx, pendingMember.userId(), "MERCHANT", pendingMember.merchantId(),
+                replacePresetRoles(tx, pendingMember.userId(), RoleScopeType.MERCHANT, pendingMember.merchantId(),
                         pendingMember.roles());
                 return null;
             });
@@ -259,17 +267,17 @@ public final class AuthorizationCases {
     private boolean needsPresetSync(
             ReadRepository tx,
             String userId,
-            String scopeType,
+            RoleScopeType scopeType,
             String scopeId,
             Set<String> desired) {
-        String target = scopeType.equals("MERCHANT") ? Checks.text(scopeId, "ROLE_SCOPE_ID", 80) : "";
+        String target = scopeType.normalizeScopeId(scopeId);
         Set<String> seen = new HashSet<>();
         String cursor = null;
         do {
             var page = tx.query(RoleBinding.class, new Repository.Query(userId, target, null, cursor, 200));
             for (var binding : page) {
                 var role = tx.find(RoleDefinition.class, binding.roleId());
-                if (role.isEmpty() || !role.get().scopeType().equals(scopeType))
+                if (role.isEmpty() || role.get().scopeTypeEnum() != scopeType)
                     continue;
                 String code = role.get().code();
                 if (!PermissionCatalog.isPreset(scopeType, code))
@@ -299,13 +307,24 @@ public final class AuthorizationCases {
             String scopeType,
             String scopeId,
             Set<String> roleCodes) {
-        String target = scopeType.equals("MERCHANT") ? Checks.text(scopeId, "ROLE_SCOPE_ID", 80) : "";
+        return replacePresetRoles(tx, userId, RoleScopeType.parse(scopeType), scopeId, roleCodes);
+    }
+
+    /** 将某作用域内的预设角色替换为目标集合，自定义角色不受影响。 */
+    public int replacePresetRoles(
+            Repository tx,
+            String userId,
+            RoleScopeType scopeType,
+            String scopeId,
+            Set<String> roleCodes) {
+        require(scopeType != null, "INVALID_ROLE_SCOPE");
+        String target = scopeType.normalizeScopeId(scopeId);
         Set<String> desired = roleCodes == null ? Set.of() : Set.copyOf(roleCodes);
         for (String code : desired) {
             require(PermissionCatalog.isPreset(scopeType, code), "INVALID_ROLE_CODE");
         }
         // Bootstrap and legacy migration also replace bindings. Serialize them with invoice publication.
-        if (scopeType.equals("PLATFORM"))
+        if (scopeType.isPlatform())
             tx.getForUpdate(UserAccount.class, userId);
         int changed = 0;
         Set<String> seen = new HashSet<>();
@@ -314,7 +333,7 @@ public final class AuthorizationCases {
             var page = tx.query(RoleBinding.class, new Repository.Query(userId, target, null, cursor, 200));
             for (var binding : page) {
                 var role = tx.find(RoleDefinition.class, binding.roleId());
-                if (role.isEmpty() || !role.get().scopeType().equals(scopeType)) {
+                if (role.isEmpty() || role.get().scopeTypeEnum() != scopeType) {
                     continue;
                 }
                 String code = role.get().code();
@@ -336,11 +355,11 @@ public final class AuthorizationCases {
         for (String code : missingRoles) {
             var role = ensurePresetRole(tx, scopeType, target, code);
             String bindingId = presetBindingId(userId, scopeType, target, code);
-            tx.save(new RoleBinding(bindingId, 0, userId, scopeType, target, role.id(), true), -1);
+            tx.save(new RoleBinding(bindingId, 0, userId, scopeType.name(), target, role.id(), true), -1);
             changed++;
         }
         if (changed > 0) {
-            caseSupport.bumpPermissionRevision(tx, scopeType, target);
+            caseSupport.bumpPermissionRevision(tx, scopeType.name(), target);
         }
         return changed;
     }
@@ -350,7 +369,16 @@ public final class AuthorizationCases {
             String scopeType,
             String scopeId,
             String code) {
-        String target = scopeType.equals("MERCHANT") ? Checks.text(scopeId, "ROLE_SCOPE_ID", 80) : "";
+        return ensurePresetRole(tx, RoleScopeType.parse(scopeType), scopeId, code);
+    }
+
+    public RoleDefinition ensurePresetRole(
+            Repository tx,
+            RoleScopeType scopeType,
+            String scopeId,
+            String code) {
+        require(scopeType != null, "INVALID_ROLE_SCOPE");
+        String target = scopeType.normalizeScopeId(scopeId);
         Set<String> permissions = PermissionCatalog.preset(scopeType, code);
         String roleId = presetRoleId(scopeType, target, code);
         var existing = tx.find(RoleDefinition.class, roleId);
@@ -363,37 +391,46 @@ public final class AuthorizationCases {
             }
             return role;
         }
-        var role = new RoleDefinition(roleId, 0, scopeType, target, code, code, permissions, true);
+        var role = new RoleDefinition(roleId, 0, scopeType.name(), target, code, code, permissions, true);
         tx.save(role, -1);
         return role;
     }
 
-    private String presetRoleId(String scopeType, String scopeId, String code) {
-        return "role_" + caseSupport.security.hash(scopeType + "|" + scopeId + "|PRESET|" + code).substring(0, 40);
+    private String presetRoleId(RoleScopeType scopeType, String scopeId, String code) {
+        return "role_" + caseSupport.security.hash(scopeType.name() + "|" + scopeId + "|PRESET|" + code)
+                .substring(0, 40);
     }
 
-    private String presetBindingId(String userId, String scopeType, String scopeId, String code) {
-        return "bind_"
-                + caseSupport.security.hash(userId + "|" + scopeType + "|" + scopeId + "|" + code).substring(0, 40);
+    private String presetBindingId(String userId, RoleScopeType scopeType, String scopeId, String code) {
+        return "bind_" + caseSupport.security.hash(userId + "|" + scopeType.name() + "|" + scopeId + "|" + code)
+                .substring(0, 40);
     }
 
-    private String roleBindingId(String userId, String scopeType, String scopeId, String roleId) {
-        return "bind_" + caseSupport.security.hash(userId + "|" + scopeType + "|" + scopeId + "|ROLE|" + roleId)
+    private String roleBindingId(String userId, RoleScopeType scopeType, String scopeId, String roleId) {
+        return "bind_" + caseSupport.security
+                .hash(userId + "|" + scopeType.name() + "|" + scopeId + "|ROLE|" + roleId)
                 .substring(0, 40);
     }
 
     private void authorizeRole(ReadRepository tx, Actor actor, String roleId) {
         var role = tx.get(RoleDefinition.class, roleId);
-        authorizeScope(tx, actor, role.scopeType(), role.scopeId(), true);
+        authorizeScope(tx, actor, role.scopeTypeEnum(), role.scopeId(), true);
+    }
+
+    private RoleScopeType authorizeScope(
+            ReadRepository tx, Actor actor, String scopeType, String scopeId, boolean requireActiveMerchant) {
+        RoleScopeType scope = RoleScopeType.parse(scopeType);
+        authorizeScope(tx, actor, scope, scopeId, requireActiveMerchant);
+        return scope;
     }
 
     private void authorizeScope(
-            ReadRepository tx, Actor actor, String scopeType, String scopeId, boolean requireActiveMerchant) {
-        require(Set.of("PLATFORM", "MERCHANT").contains(scopeType), "INVALID_ROLE_SCOPE");
-        if (scopeType.equals("PLATFORM"))
+            ReadRepository tx, Actor actor, RoleScopeType scope, String scopeId, boolean requireActiveMerchant) {
+        require(scope != null, "INVALID_ROLE_SCOPE");
+        if (scope.isPlatform()) {
             caseSupport.role(tx, actor, "ADMIN");
-        else {
-            String normalizedId = Checks.text(scopeId, "ROLE_SCOPE_ID", 80);
+        } else {
+            String normalizedId = scope.normalizeScopeId(scopeId);
             var merchant = caseSupport.merchant(tx, actor, normalizedId, "merchant.staff.manage");
             if (requireActiveMerchant) {
                 require(!Set.of("REJECTED", "SUSPENDED").contains(merchant.state()), "MERCHANT_NOT_ACTIVE");
@@ -410,7 +447,7 @@ public final class AuthorizationCases {
     }
 
     public boolean hasOtherActiveAdmin(Repository tx, String excludedUserId) {
-        String adminRoleId = presetRoleId("PLATFORM", "", "ADMIN");
+        String adminRoleId = presetRoleId(RoleScopeType.PLATFORM, "", "ADMIN");
         tx.findForUpdate(RoleDefinition.class, adminRoleId);
         return hasOtherActiveAdmin(tx, adminRoleId, excludedUserId);
     }
@@ -418,12 +455,13 @@ public final class AuthorizationCases {
     private boolean hasOtherActiveAdmin(Repository tx, String adminRoleId, String excludedUserId) {
         String cursor = null;
         do {
-            var page = tx.query(RoleBinding.class, new Repository.Query(null, "", "ACTIVE", cursor, 100));
-            for (var b : page) {
-                if (b.scopeType().equals("PLATFORM")
-                        && b.roleId().equals(adminRoleId)
-                        && !b.ownerId().equals(excludedUserId)
-                        && tx.find(UserAccount.class, b.ownerId()).map(UserAccount::enabled).orElse(false)) {
+            var page = tx.query(RoleBinding.class,
+                    new Repository.Query(null, "", AccountLifecycleState.ACTIVE.name(), cursor, 100));
+            for (var binding : page) {
+                if (binding.scopeTypeEnum().isPlatform()
+                        && binding.roleId().equals(adminRoleId)
+                        && !binding.ownerId().equals(excludedUserId)
+                        && tx.find(UserAccount.class, binding.ownerId()).map(UserAccount::enabled).orElse(false)) {
                     return true;
                 }
             }
@@ -432,9 +470,10 @@ public final class AuthorizationCases {
         return false;
     }
 
-    private static void validatePermissions(String scopeType, Set<String> permissions) {
+    private static void validatePermissions(RoleScopeType scope, Set<String> permissions) {
         require(permissions != null && PermissionCatalog.ALL.containsAll(permissions), "UNKNOWN_PERMISSION_CODE");
-        String prefix = scopeType.equals("PLATFORM") ? "platform." : "merchant.";
-        require(permissions.stream().allMatch(x -> x.startsWith(prefix)), "ROLE_PERMISSION_SCOPE_MISMATCH");
+        String prefix = scope.permissionPrefix();
+        require(permissions.stream().allMatch(permission -> permission.startsWith(prefix)),
+                "ROLE_PERMISSION_SCOPE_MISMATCH");
     }
 }
