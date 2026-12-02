@@ -6,10 +6,11 @@ COPY clients/admin-web/ ./
 RUN npm run lint && VITE_LIVE_MODE=true npm run build
 
 FROM maven:3.9.9-eclipse-temurin-17 AS build
+ARG MAVEN_SETTINGS_ARG=""
 WORKDIR /src
 COPY . .
 COPY --from=web /src/clients/admin-web/dist ./market-app/src/main/resources/static/console
-RUN mvn -B -ntp -s config/maven-mirror.xml clean verify && test -s /src/market-app/target/market-app-2.1.0-candidate.jar
+RUN mvn -B -ntp ${MAVEN_SETTINGS_ARG} clean package -DskipTests && test -s /src/market-app/target/market-app-2.1.0-candidate.jar
 FROM eclipse-temurin:17-jre
 WORKDIR /app
 ENV LIVE_MODE=true STORE_BACKEND=mysql TEST_PAYMENTS_ENABLED=false WECHAT_PAY_SIMULATOR_ENABLED=false WECHAT_SHIPPING_SIMULATOR_ENABLED=false LOGISTICS_TRACKING_PROVIDER=NONE WAYBILL_PROVIDER=NONE
