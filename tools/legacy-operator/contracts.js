@@ -6481,6 +6481,154 @@ window.MARKET_CONTRACTS = {
       "title": "商家/平台售后列表聚合增强视图（enrich=true）",
       "type": "object"
     },
+    "EnrichedINVOICESStaff": {
+      "additionalProperties": false,
+      "description": "在开票申请记录基础上单事务批量附带非敏感所属商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），不暴露商家审核或 PII 字段。",
+      "properties": {
+        "_merchantName": {
+          "description": "列表 `enrich=true` 时批量附带的所属商家名称。",
+          "type": "string"
+        },
+        "_sellerType": {
+          "description": "列表 `enrich=true` 时附带的所属商家卖家身份类型编码。",
+          "nullable": true,
+          "type": "string"
+        },
+        "amountCents": {
+          "description": "业务发生金额（单位：人民币整数分，大于 0）。",
+          "format": "int64",
+          "type": "integer"
+        },
+        "bankAccount": {
+          "description": "购方企业银行账号（申请增值税专用发票时必填）。",
+          "type": "string"
+        },
+        "bankName": {
+          "description": "购方企业开户银行名称（申请增值税专用发票时必填）。",
+          "type": "string"
+        },
+        "buyerKind": {
+          "description": "购方抬头主体类型：`ENTERPRISE`（企业/单位，必填税号）或 `PERSONAL`（个人）。",
+          "type": "string"
+        },
+        "createdAt": {
+          "description": "业务单据创建时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "type": "string"
+        },
+        "email": {
+          "description": "接收电子发票 PDF 交付通知的电子邮箱地址。",
+          "type": "string"
+        },
+        "evidenceId": {
+          "description": "通过 `evidence.upload` 上传生成的受控业务凭证文件唯一 ID。",
+          "type": "string"
+        },
+        "history": {
+          "description": "该发票申请单下历次归档的蓝票与红字冲销发票文档记录列表。",
+          "items": {
+            "$ref": "#/components/schemas/ReadResponsesInvoiceDocument"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "当前业务聚合或资源的全局唯一主键 ID。",
+          "type": "string"
+        },
+        "invoiceNo": {
+          "description": "已开具的正式数电蓝字发票号码（全局唯一）。",
+          "type": "string"
+        },
+        "invoiceType": {
+          "description": "发票种类：`NORMAL`（增值税电子普通发票）或 `SPECIAL`（增值税电子专用发票）。",
+          "type": "string"
+        },
+        "issuedAt": {
+          "description": "财务上传并开具蓝字电子发票的时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "issuedBy": {
+          "description": "上传并确认开具蓝字电子发票的平台财务人员账号 ID。",
+          "type": "string"
+        },
+        "merchantId": {
+          "description": "所属入驻商家唯一作用域 ID（所有多租户商家数据均强制校验该归属）。",
+          "type": "string"
+        },
+        "orderId": {
+          "description": "关联交易订单唯一 ID（`TradeOrder.id`）。",
+          "type": "string"
+        },
+        "ownerId": {
+          "description": "资源归属用户账号 ID（交易单据中即为下单买家本人用户 ID）。",
+          "type": "string"
+        },
+        "redAmountVerificationRequired": {
+          "description": "历史无金额格式红冲记录是否仍需财务补录核实实际红冲金额是否足额。",
+          "type": "boolean"
+        },
+        "redFlushEvidenceId": {
+          "description": "财务上传的红字冲销电子发票 PDF 凭证 ID（可选）。",
+          "type": "string"
+        },
+        "redFlushInvoiceNo": {
+          "description": "因订单退款冲销登记的正式红字发票号码。",
+          "type": "string"
+        },
+        "redFlushReason": {
+          "description": "触发发票待红冲的系统或业务原因说明（如关联订单发生退款成功）。",
+          "type": "string"
+        },
+        "redFlushedAt": {
+          "description": "财务完成红字发票冲销登记的时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "redFlushedBy": {
+          "description": "完成红字发票冲销登记的平台财务人员账号 ID。",
+          "type": "string"
+        },
+        "registerAddress": {
+          "description": "购方企业税务登记注册地址（申请增值税专用发票时必填）。",
+          "type": "string"
+        },
+        "registerPhone": {
+          "description": "购方企业税务登记联系电话（申请增值税专用发票时必填）。",
+          "type": "string"
+        },
+        "rejectReason": {
+          "description": "财务驳回开票申请时填写的具体原因说明。",
+          "type": "string"
+        },
+        "state": {
+          "description": "发票状态：`REQUESTED`、`ISSUED`、`REJECTED`、`RED_FLUSH_REQUIRED`、`RED_FLUSH_PENDING_VERIFICATION` 或 `RED_FLUSHED`。",
+          "type": "string"
+        },
+        "taxId": {
+          "description": "购方纳税人识别号（统一社会信用代码，企业开票必填）。",
+          "type": "string"
+        },
+        "title": {
+          "description": "商品销售标题、订单行成交商品标题，或增值税发票购方抬头全称。",
+          "type": "string"
+        },
+        "updatedAt": {
+          "description": "业务单据最后更新时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "type": "string"
+        },
+        "version": {
+          "description": "聚合当前乐观锁版本号（从 0 递增，并发写入靠 CAS 防覆盖）。",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "title": "平台/商家自营开票列表聚合增强视图（enrich=true）",
+      "type": "object"
+    },
     "EnrichedLISTINGSBuyer": {
       "additionalProperties": false,
       "description": "在挂牌记录基础上附带公开商品详情、商家名称与卖家身份标签。",
@@ -6897,6 +7045,95 @@ window.MARKET_CONTRACTS = {
       "title": "平台商家治理聚合增强视图（enrich=true）",
       "type": "object"
     },
+    "EnrichedPAYMENTSStaff": {
+      "additionalProperties": false,
+      "description": "在支付指令单基础上单事务批量附带非敏感所属商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），覆盖自营及停用历史商家且不暴露商家审核或 PII 字段。",
+      "properties": {
+        "_merchantName": {
+          "description": "列表 `enrich=true` 时批量附带的所属商家名称。",
+          "type": "string"
+        },
+        "_sellerType": {
+          "description": "列表 `enrich=true` 时附带的所属商家卖家身份类型编码。",
+          "nullable": true,
+          "type": "string"
+        },
+        "amountCents": {
+          "description": "业务发生金额（单位：人民币整数分，大于 0）。",
+          "format": "int64",
+          "type": "integer"
+        },
+        "channel": {
+          "description": "资金支付或对账渠道：`WECHAT`（微信支付）、`BANK`（对公银行转账）或仅限非生产验证的 `TEST`。",
+          "type": "string"
+        },
+        "id": {
+          "description": "当前业务聚合或资源的全局唯一主键 ID。",
+          "type": "string"
+        },
+        "merchantId": {
+          "description": "所属入驻商家唯一作用域 ID（所有多租户商家数据均强制校验该归属）。",
+          "type": "string"
+        },
+        "orderId": {
+          "description": "关联交易订单唯一 ID（`TradeOrder.id`）。",
+          "type": "string"
+        },
+        "ownerId": {
+          "description": "资源归属用户账号 ID（交易单据中即为下单买家本人用户 ID）。",
+          "type": "string"
+        },
+        "paidAt": {
+          "description": "渠道确认买家实际完成付款的时间（ISO-8601 UTC 时间戳；未付款时为 `null`）。",
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "payeeRef": {
+          "description": "平台准入核定的订单合法收款主体或银行专户路由标识（严禁跨收款主体混单支付）。",
+          "type": "string"
+        },
+        "prepayRequestedAt": {
+          "description": "最近一次发起微信预支付请求的时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "providerTradeNo": {
+          "description": "支付渠道（微信支付 `transaction_id` 或银行/测试通道）返回的唯一外部实收交易流水号。",
+          "nullable": true,
+          "type": "string"
+        },
+        "refundedCents": {
+          "description": "累计已确认退回买家的金额（单位：人民币整数分）。",
+          "format": "int64",
+          "type": "integer"
+        },
+        "state": {
+          "description": "支付单状态：`PENDING`（待支付/待核验）、`SUCCEEDED`（确认实收成功）或 `CLOSED`（确认未付关闭或关单后迟到收款留痕）。",
+          "type": "string"
+        },
+        "verificationDeadlineAt": {
+          "description": "买家上传水单后保留订单库存等待财务核验的保护截止时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "version": {
+          "description": "聚合当前乐观锁版本号（从 0 递增，并发写入靠 CAS 防覆盖）。",
+          "format": "int64",
+          "type": "integer"
+        },
+        "voucherDeadlineAt": {
+          "description": "对公银行支付单允许买家上传水单的最晚截止时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "title": "平台/商家收款单列表聚合增强视图（enrich=true）",
+      "type": "object"
+    },
     "EnrichedQUOTESBuyer": {
       "additionalProperties": false,
       "description": "在议价单基础上附带对应清仓批次标题、计量单位及公开披露摘要。",
@@ -7144,6 +7381,262 @@ window.MARKET_CONTRACTS = {
         "expiresAt"
       ],
       "title": "商家清仓议价管理聚合增强视图（enrich=true）",
+      "type": "object"
+    },
+    "EnrichedRECONCILIATIONStaff": {
+      "additionalProperties": false,
+      "description": "在对账报告基础上单事务批量附带非敏感对账商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），覆盖自营及停用历史商家且不暴露商家审核或 PII 字段。",
+      "properties": {
+        "_merchantName": {
+          "description": "列表 `enrich=true` 时批量附带的所属商家名称。",
+          "type": "string"
+        },
+        "_sellerType": {
+          "description": "列表 `enrich=true` 时附带的所属商家卖家身份类型编码。",
+          "nullable": true,
+          "type": "string"
+        },
+        "channel": {
+          "description": "资金支付或对账渠道：`WECHAT`（微信支付）、`BANK`（对公银行转账）或仅限非生产验证的 `TEST`。",
+          "nullable": true,
+          "type": "string"
+        },
+        "comparedPayments": {
+          "description": "本次对账窗口内纳入核对的系统已确认收款笔数。",
+          "format": "int64",
+          "type": "integer"
+        },
+        "comparedRefunds": {
+          "description": "本次对账窗口内纳入核对的系统已确认退款笔数。",
+          "format": "int64",
+          "type": "integer"
+        },
+        "comparedRows": {
+          "description": "本次对账实际读取比对的外部账单总行数。",
+          "format": "int64",
+          "type": "integer"
+        },
+        "createdAt": {
+          "description": "业务单据创建时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "description": "当前业务聚合或资源的全局唯一主键 ID。",
+          "type": "string"
+        },
+        "merchantId": {
+          "description": "所属入驻商家唯一作用域 ID（所有多租户商家数据均强制校验该归属）。",
+          "type": "string"
+        },
+        "mismatches": {
+          "description": "对账发现的金额不符、系统多账、渠道多账或状态不一致的逐条差异描述列表（平账时为空数组）。",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ownerId": {
+          "description": "资源归属用户账号 ID（交易单据中即为下单买家本人用户 ID）。",
+          "type": "string"
+        },
+        "payeeRef": {
+          "description": "平台准入核定的订单合法收款主体或银行专户路由标识（严禁跨收款主体混单支付）。",
+          "nullable": true,
+          "type": "string"
+        },
+        "periodEnd": {
+          "description": "资金对账窗口截止时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "periodStart": {
+          "description": "资金对账窗口起始时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "sourceReference": {
+          "description": "导入外部银行或微信对账单时的批次文件名或来源流水单号引用。",
+          "type": "string"
+        },
+        "status": {
+          "description": "对账结果状态：`MATCHED`（账实完全一致）或 `MISMATCH_DETECTED`（存在金额、笔数或状态差异）。",
+          "type": "string"
+        },
+        "version": {
+          "description": "聚合当前乐观锁版本号（从 0 递增，并发写入靠 CAS 防覆盖）。",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "title": "平台渠道对账记录聚合增强视图（enrich=true）",
+      "type": "object"
+    },
+    "EnrichedREFUNDSStaff": {
+      "additionalProperties": false,
+      "description": "在退款单基础上单事务批量附带非敏感所属商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），覆盖自营及停用历史商家且不暴露商家审核或 PII 字段。",
+      "properties": {
+        "_merchantName": {
+          "description": "列表 `enrich=true` 时批量附带的所属商家名称。",
+          "type": "string"
+        },
+        "_sellerType": {
+          "description": "列表 `enrich=true` 时附带的所属商家卖家身份类型编码。",
+          "nullable": true,
+          "type": "string"
+        },
+        "afterSalesId": {
+          "description": "关联售后与争议单唯一 ID（`AfterSalesCase.id`）。",
+          "nullable": true,
+          "type": "string"
+        },
+        "amountCents": {
+          "description": "业务发生金额（单位：人民币整数分，大于 0）。",
+          "format": "int64",
+          "type": "integer"
+        },
+        "authorizedAt": {
+          "description": "独立财务人员复核授权执行退款的时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "authorizedBy": {
+          "description": "独立复核并执行该笔退款打款的第二名平台财务人员账号 ID。",
+          "nullable": true,
+          "type": "string"
+        },
+        "confirmedAt": {
+          "description": "系统最终确认退款单完结的时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "id": {
+          "description": "当前业务聚合或资源的全局唯一主键 ID。",
+          "type": "string"
+        },
+        "merchantId": {
+          "description": "所属入驻商家唯一作用域 ID（所有多租户商家数据均强制校验该归属）。",
+          "type": "string"
+        },
+        "orderId": {
+          "description": "关联交易订单唯一 ID（`TradeOrder.id`）。",
+          "type": "string"
+        },
+        "ownerId": {
+          "description": "资源归属用户账号 ID（交易单据中即为下单买家本人用户 ID）。",
+          "type": "string"
+        },
+        "paymentId": {
+          "description": "关联支付指令单唯一 ID（`PaymentOrder.id`）。",
+          "type": "string"
+        },
+        "providerRefundNo": {
+          "description": "微信支付或银行返回的唯一外部退款流水号。",
+          "nullable": true,
+          "type": "string"
+        },
+        "providerRefundedAt": {
+          "description": "外部支付渠道确认退款成功到账的时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "nullable": true,
+          "type": "string"
+        },
+        "providerStatus": {
+          "description": "外部支付渠道最近一次返回或回调的原始退款状态标识（如 `PROCESSING`、`SUCCESS`、`ABNORMAL`、`CLOSED`）。",
+          "type": "string"
+        },
+        "requestedBy": {
+          "description": "发起该笔退款单的商家人员或财务人员账号 ID（双人复核时禁止同一人执行确认）。",
+          "type": "string"
+        },
+        "settlementChannel": {
+          "description": "退款单实际执行的资金结算通道（`WECHAT` 原路退回、`BANK` 银行转账/异常线下收口或仅测试环境的 `TEST`）。",
+          "type": "string"
+        },
+        "state": {
+          "description": "退款单状态：`REQUESTED`（待独立财务复核执行）、`EXECUTING`（渠道退款受理处理中）、`UNKNOWN`（渠道网络异常待查单核实）、`ABNORMAL`（原路退款异常待线下收口）、`SUCCEEDED`（退款确认到账）或 `CANCELLED`（未执行已取消）。",
+          "type": "string"
+        },
+        "version": {
+          "description": "聚合当前乐观锁版本号（从 0 递增，并发写入靠 CAS 防覆盖）。",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "title": "平台/商家退款执行台账聚合增强视图（enrich=true）",
+      "type": "object"
+    },
+    "EnrichedVOUCHERSStaff": {
+      "additionalProperties": false,
+      "description": "在对公银行转账水单基础上单事务批量附带非敏感所属商家显示名称（`_merchantName`）与卖家身份编码（`_sellerType`），不暴露商家审核或 PII 字段。",
+      "properties": {
+        "_merchantName": {
+          "description": "列表 `enrich=true` 时批量附带的所属商家名称。",
+          "type": "string"
+        },
+        "_sellerType": {
+          "description": "列表 `enrich=true` 时附带的所属商家卖家身份类型编码。",
+          "nullable": true,
+          "type": "string"
+        },
+        "bankReference": {
+          "description": "平台财务核验确认的对公银行进账唯一流水号。",
+          "nullable": true,
+          "type": "string"
+        },
+        "evidenceIds": {
+          "description": "关联的受控业务凭证文件 ID 列表（如实拍图、水单回单或售后举证图片）。",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "当前业务聚合或资源的全局唯一主键 ID。",
+          "type": "string"
+        },
+        "merchantId": {
+          "description": "所属入驻商家唯一作用域 ID（所有多租户商家数据均强制校验该归属）。",
+          "type": "string"
+        },
+        "ownerId": {
+          "description": "资源归属用户账号 ID（交易单据中即为下单买家本人用户 ID）。",
+          "type": "string"
+        },
+        "payerNote": {
+          "description": "买家上传对公转账银行水单时填写的汇款户名、尾号或附言说明。",
+          "nullable": true,
+          "type": "string"
+        },
+        "paymentId": {
+          "description": "关联支付指令单唯一 ID（`PaymentOrder.id`）。",
+          "type": "string"
+        },
+        "reviewedBy": {
+          "description": "执行对公银行水单核验的平台财务人员账号 ID。",
+          "nullable": true,
+          "type": "string"
+        },
+        "state": {
+          "description": "银行水单状态：`SUBMITTED`（待财务核验）、`VERIFIED`（核验实收通过）、`REJECTED`（核实未到账驳回）或 `CLOSED`（随支付单关闭）。",
+          "type": "string"
+        },
+        "submittedAt": {
+          "description": "买家提交对公银行转账水单的时间（ISO-8601 UTC 时间戳）。",
+          "format": "date-time",
+          "type": "string"
+        },
+        "version": {
+          "description": "聚合当前乐观锁版本号（从 0 递增，并发写入靠 CAS 防覆盖）。",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "title": "平台对公银行水单列表聚合增强视图（enrich=true）",
       "type": "object"
     },
     "FinanceOrderLineResponseDTO": {

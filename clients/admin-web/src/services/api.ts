@@ -79,6 +79,13 @@ interface FinanceViewRowMap {
   wechatShipping: WechatShippingSyncItem;
 }
 type FinanceViewKey = keyof FinanceViewRowMap;
+const FINANCE_ENRICHED_VIEWS: ReadonlySet<FinanceViewKey> = new Set([
+  "payments",
+  "vouchers",
+  "refunds",
+  "reconciliation",
+  "invoices",
+]);
 
 export interface QueryOptions {
   cursor?: string;
@@ -1642,7 +1649,11 @@ export const api = {
       undefined,
       options?.state,
       undefined,
-      { cursor: options?.cursor, orderId: options?.orderId },
+      {
+        cursor: options?.cursor,
+        orderId: options?.orderId,
+        enrich: FINANCE_ENRICHED_VIEWS.has(view),
+      },
     );
     return { items: page.items, nextCursor: page.nextCursor ?? null };
   },

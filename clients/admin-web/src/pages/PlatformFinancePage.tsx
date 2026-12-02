@@ -1,4 +1,5 @@
 import type { FinanceOrderResponseDTO } from "../generated/contracts";
+import { buildFinanceMerchantNameMap, collectKnownFinanceMerchantIds, resolveFinanceMerchantSearchName } from "../domain/financeMerchant";
 import { formatMoneyFromCents } from "../domain/money";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission, getAccessEpochKey } from "../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -83,7 +84,7 @@ export function PlatformFinancePage({
   const canReadWechatShipping =
     hasAnyPermission(access, ["platform.payment.verify", "platform.order.read"]);
 
-  const merchantNames = useMemo(() => new Map(merchants.map((m) => [m.id, m.name])), [merchants]);
+  const merchantNames = useMemo(() => buildFinanceMerchantNameMap(merchants, payments, vouchers, refunds, reconciliations, invoices), [merchants, payments, vouchers, refunds, reconciliations, invoices]);
 
   const isMakerCheckerBlocked = useCallback(
     (ownerId: string, merchantId: string) =>
@@ -107,13 +108,13 @@ export function PlatformFinancePage({
         closingRes, exceptionRes, overviewRes,
       ] = await Promise.allSettled([
         api.health(),
-        canReadPayments ? api.query<PlatformPaymentItem>("payments", "platform") : empty<PlatformPaymentItem>(),
-        canReadPayments ? api.query<PlatformVoucherItem>("vouchers", "platform") : empty<PlatformVoucherItem>(),
-        canReadPayments ? api.query<PlatformVoucherItem>("vouchers", "platform", undefined, "SUBMITTED") : empty<PlatformVoucherItem>(),
-        canReadPayments ? api.query<PlatformRefundItem>("refunds", "platform") : empty<PlatformRefundItem>(),
-        canReconcile ? api.query<PlatformReconciliationItem>("reconciliation", "platform") : empty<PlatformReconciliationItem>(),
-        canReadPayments ? api.query<PlatformInvoiceItem>("invoices", "platform") : empty<PlatformInvoiceItem>(),
-        canReadWechatShipping ? api.query<WechatShippingSyncItem>("wechatShipping", "platform") : empty<WechatShippingSyncItem>(),
+        canReadPayments ? api.loadFinanceViewPage("payments") : empty<PlatformPaymentItem>(),
+        canReadPayments ? api.loadFinanceViewPage("vouchers") : empty<PlatformVoucherItem>(),
+        canReadPayments ? api.loadFinanceViewPage("vouchers", { state: "SUBMITTED" }) : empty<PlatformVoucherItem>(),
+        canReadPayments ? api.loadFinanceViewPage("refunds") : empty<PlatformRefundItem>(),
+        canReconcile ? api.loadFinanceViewPage("reconciliation") : empty<PlatformReconciliationItem>(),
+        canReadPayments ? api.loadFinanceViewPage("invoices") : empty<PlatformInvoiceItem>(),
+        canReadWechatShipping ? api.loadFinanceViewPage("wechatShipping") : empty<WechatShippingSyncItem>(),
         canReadPlatformOrders ? api.query<OrderStateRow>("orders", "platform", undefined, "CLOSING") : empty<OrderStateRow>(),
         canReadPlatformOrders ? api.query<OrderStateRow>("orders", "platform", undefined, "PAYMENT_EXCEPTION") : empty<OrderStateRow>(),
         canReadPayments ? api.loadDashboard("platform", undefined, "all") : Promise.resolve(null),
@@ -288,7 +289,7 @@ export function PlatformFinancePage({
   const visiblePayments = payments.filter((p) => {
     if (channelFilter !== "全部渠道" && p.channel !== channelFilter) return false;
     if (!qLower) return true;
-    const mName = merchantNames.get(p.merchantId) ?? "";
+    const mName = resolveFinanceMerchantSearchName(p, merchantNames);
     return `${p.id}${p.orderId}${p.merchantId}${mName}${p.payeeRef}${p.providerTradeNo ?? ""}`
       .toLowerCase()
       .includes(qLower);
@@ -298,20 +299,16 @@ export function PlatformFinancePage({
     const ch = paymentById.get(r.paymentId)?.channel ?? "";
     if (channelFilter !== "全部渠道" && ch !== channelFilter) return false;
     if (!qLower) return true;
-    const mName = merchantNames.get(r.merchantId) ?? "";
+    const mName = resolveFinanceMerchantSearchName(r, merchantNames);
     return `${r.id}${r.orderId}${r.paymentId}${r.afterSalesId ?? ""}${r.merchantId}${mName}${r.providerRefundNo ?? ""}${r.requestedBy ?? ""}${r.authorizedBy ?? ""}`
       .toLowerCase()
       .includes(qLower);
   });
 
-  const knownMerchantIds = useMemo(() => {
-    const ids = new Set<string>();
-    merchants.forEach((m) => ids.add(m.id));
-    payments.forEach((p) => {
-      if (p.merchantId) ids.add(p.merchantId);
-    });
-    return Array.from(ids);
-  }, [merchants, payments]);
+  const knownMerchantIds = useMemo(() => collectKnownFinanceMerchantIds(merchants, payments, refunds, reconciliations, invoices), [merchants, payments, refunds, reconciliations, invoices]);
+  const visibleReconciliations = useMemo(() => (!qLower ? reconciliations : reconciliations.filter((rec) =>
+    [rec.id, rec.merchantId, resolveFinanceMerchantSearchName(rec, merchantNames), rec.sourceReference, rec.payeeRef ?? ""].join(" ").toLowerCase().includes(qLower),
+  )), [reconciliations, merchantNames, qLower]);
 
   const visibleInvoices = useMemo(() => {
     if (!qLower) return invoices;
@@ -319,7 +316,7 @@ export function PlatformFinancePage({
       [
         item.id, item.orderId, item.title, item.taxId ?? "",
         item.invoiceNo ?? "", item.redFlushInvoiceNo ?? "",
-        merchantNames.get(item.merchantId) ?? item.merchantId,
+        resolveFinanceMerchantSearchName(item, merchantNames) || item.merchantId,
       ]
         .join(" ")
         .toLowerCase()
@@ -533,7 +530,7 @@ export function PlatformFinancePage({
 
         {tab === "reconciliation" && (
           <ReconciliationSection
-            reconciliations={reconciliations}
+            reconciliations={visibleReconciliations}
             merchantNames={merchantNames}
             canReconcile={canReconcile}
           />

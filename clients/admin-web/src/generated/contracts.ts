@@ -1227,6 +1227,41 @@ export interface EnrichedAFTER_SALESStaff {
   version?: number;
 }
 
+export interface EnrichedINVOICESStaff {
+  _merchantName?: string;
+  _sellerType?: string | null;
+  amountCents?: number;
+  bankAccount?: string;
+  bankName?: string;
+  buyerKind?: string;
+  createdAt?: string;
+  email?: string;
+  evidenceId?: string;
+  history?: Array<ReadResponsesInvoiceDocument>;
+  id?: string;
+  invoiceNo?: string;
+  invoiceType?: string;
+  issuedAt?: string | null;
+  issuedBy?: string;
+  merchantId?: string;
+  orderId?: string;
+  ownerId?: string;
+  redAmountVerificationRequired?: boolean;
+  redFlushEvidenceId?: string;
+  redFlushInvoiceNo?: string;
+  redFlushReason?: string;
+  redFlushedAt?: string | null;
+  redFlushedBy?: string;
+  registerAddress?: string;
+  registerPhone?: string;
+  rejectReason?: string;
+  state?: string;
+  taxId?: string;
+  title?: string;
+  updatedAt?: string;
+  version?: number;
+}
+
 export interface EnrichedLISTINGSBuyer {
   _conditionReviewRequired?: boolean;
   _detail?: CommandResponsesWholesaleOffer | CommandResponsesClearanceLot | null;
@@ -1307,6 +1342,26 @@ export interface EnrichedMERCHANTSStaff {
   version?: number;
 }
 
+export interface EnrichedPAYMENTSStaff {
+  _merchantName?: string;
+  _sellerType?: string | null;
+  amountCents?: number;
+  channel?: string;
+  id?: string;
+  merchantId?: string;
+  orderId?: string;
+  ownerId?: string;
+  paidAt?: string | null;
+  payeeRef?: string;
+  prepayRequestedAt?: string | null;
+  providerTradeNo?: string | null;
+  refundedCents?: number;
+  state?: string;
+  verificationDeadlineAt?: string | null;
+  version?: number;
+  voucherDeadlineAt?: string | null;
+}
+
 export interface EnrichedQUOTESBuyer {
   _lot?: { "assets"?: Array<CommandResponsesAssetLine>; "category"?: string; "deliveryFeeCents"?: number; "deliveryMethods"?: Array<string>; "disclosure"?: CommandResponsesDisclosure; "expiresAt"?: string; "fulfillmentMode"?: string; "id"?: string; "merchantId"?: string; "negotiable"?: boolean; "saleMode"?: string; "title"?: string; "unitOrLotPriceCents"?: number; "version"?: number } | null;
   _lotTitle?: string;
@@ -1342,6 +1397,64 @@ export interface EnrichedQUOTESStaff {
   quantity?: number;
   saleMode?: string;
   state?: string;
+  version?: number;
+}
+
+export interface EnrichedRECONCILIATIONStaff {
+  _merchantName?: string;
+  _sellerType?: string | null;
+  channel?: string | null;
+  comparedPayments?: number;
+  comparedRefunds?: number;
+  comparedRows?: number;
+  createdAt?: string;
+  id?: string;
+  merchantId?: string;
+  mismatches?: Array<string>;
+  ownerId?: string;
+  payeeRef?: string | null;
+  periodEnd?: string | null;
+  periodStart?: string | null;
+  sourceReference?: string;
+  status?: string;
+  version?: number;
+}
+
+export interface EnrichedREFUNDSStaff {
+  _merchantName?: string;
+  _sellerType?: string | null;
+  afterSalesId?: string | null;
+  amountCents?: number;
+  authorizedAt?: string | null;
+  authorizedBy?: string | null;
+  confirmedAt?: string | null;
+  id?: string;
+  merchantId?: string;
+  orderId?: string;
+  ownerId?: string;
+  paymentId?: string;
+  providerRefundNo?: string | null;
+  providerRefundedAt?: string | null;
+  providerStatus?: string;
+  requestedBy?: string;
+  settlementChannel?: string;
+  state?: string;
+  version?: number;
+}
+
+export interface EnrichedVOUCHERSStaff {
+  _merchantName?: string;
+  _sellerType?: string | null;
+  bankReference?: string | null;
+  evidenceIds?: Array<string>;
+  id?: string;
+  merchantId?: string;
+  ownerId?: string;
+  payerNote?: string | null;
+  paymentId?: string;
+  reviewedBy?: string | null;
+  state?: string;
+  submittedAt?: string;
   version?: number;
 }
 

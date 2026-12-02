@@ -1,4 +1,5 @@
 import { toLocalDateTimeInputValue } from "../../domain/dateTime";
+import { resolveFinanceMerchantName } from "../../domain/financeMerchant";
 import { centsToYuanInput, formatMoneyFromCents, parseYuanToCents } from "../../domain/money";
 import { useState, type FormEvent } from "react";
 import { api } from "../../services/api";
@@ -326,7 +327,7 @@ export function RefundsSection({
                 )}
               </span>
               <span>
-                <b>{merchantNames.get(refund.merchantId) ?? "入驻商家"}</b>
+                <b>{resolveFinanceMerchantName(refund, merchantNames)}</b>
                 <small>
                   收款单 <CopyId id={refund.paymentId} />
                 </small>
@@ -473,7 +474,7 @@ export function RefundsSection({
         }
         subtitle={
           refundModal
-            ? `所属商家：${merchantNames.get(refundModal.refund.merchantId) ?? "入驻商家"}`
+            ? `所属商家：${resolveFinanceMerchantName(refundModal.refund, merchantNames)}`
             : undefined
         }
         onClose={() => !actionBusy && setRefundModal(null)}
@@ -619,7 +620,7 @@ export function RefundsSection({
         title="微信异常退款线下打款收口"
         subtitle={
           abnormalModal
-            ? `所属商家：${merchantNames.get(abnormalModal.refund.merchantId) ?? "入驻商家"} · 须独立财务复核`
+            ? `所属商家：${resolveFinanceMerchantName(abnormalModal.refund, merchantNames)} · 须独立财务复核`
             : undefined
         }
         onClose={() => !actionBusy && setAbnormalModal(null)}
