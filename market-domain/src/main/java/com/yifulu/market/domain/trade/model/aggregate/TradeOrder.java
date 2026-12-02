@@ -1,7 +1,9 @@
 package com.yifulu.market.domain.trade.model.aggregate;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
+import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.types.*;
@@ -26,6 +28,8 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 "ORDER_AMOUNT_MISMATCH");
         require(Checks.addAmount(goodsCents, freightCents) == totalCents, "ORDER_AMOUNT_MISMATCH");
         MarketScene.parse(scene);
+        state = TradeOrderState.parse(state).name();
+        paymentState = OrderPaymentState.parse(paymentState).name();
         sellerType = sellerType == null ? "" : sellerType.strip();
         shipped = Map.copyOf(shipped);
         received = Map.copyOf(received);
@@ -50,25 +54,47 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
     public MarketScene sceneEnum() {
         return MarketScene.parse(scene);
     }
+    public TradeOrderState stateEnum() {
+        return TradeOrderState.parse(state);
+    }
+    public OrderPaymentState paymentStateEnum() {
+        return OrderPaymentState.parse(paymentState);
+    }
+    public boolean isPaid() {
+        return paymentStateEnum().isPaid();
+    }
+    public void requirePaid() {
+        require(isPaid(), "ORDER_NOT_PAID");
+    }
+    /** 仅整单未发货且申请全量剩余未发件数退款时，才允许一并退还运费。 */
+    public void requireEligibleForFreightRefund(Map<String, Integer> requestedQuantities) {
+        boolean allLinesUnshipped = shipped.values().stream().allMatch(shippedQty -> shippedQty == 0);
+        boolean fullRemainingRequested = requestedQuantities != null && lines.stream()
+                .allMatch(orderLine -> Objects.equals(
+                        requestedQuantities.getOrDefault(orderLine.lineId(), 0),
+                        orderLine.quantity()
+                                - refundBudget.unshippedRefundedQty().getOrDefault(orderLine.lineId(), 0)));
+        require(allLinesUnshipped && fullRemainingRequested, "FREIGHT_REFUND_REQUIRES_FULL_UNSHIPPED_ORDER");
+    }
     public OrderLine line(String id) {
         return lines.stream().filter(x -> x.lineId().equals(id)).findFirst()
                 .orElseThrow(() -> new BusinessException("INVALID_ORDER_LINE"));
     }
-    private TradeOrder copy(String st, String pay, Map<String, Integer> s, Map<String, Integer> r,
-            RefundBudget budget) {
+    private TradeOrder copy(TradeOrderState nextState, OrderPaymentState nextPaymentState,
+            Map<String, Integer> nextShipped, Map<String, Integer> nextReceived, RefundBudget budget) {
         return new TradeOrder(id, version + 1, ownerId, merchantId, scene, lines, goodsCents, freightCents, totalCents,
-                delivery, payeeRef, st, pay, s, r, budget, createdAt, expiresAt, sellerType);
+                delivery, payeeRef, nextState.name(), nextPaymentState.name(), nextShipped, nextReceived, budget,
+                createdAt, expiresAt, sellerType);
     }
     public boolean acceptsPaymentAt(Instant paidAt) {
-        return (state.equals("PENDING_PAYMENT") || state.equals("CLOSING")) && !paidAt.isAfter(expiresAt);
+        return stateEnum().isPayableWindow() && !paidAt.isAfter(expiresAt);
     }
     public TradeOrder paid() {
-        require((state.equals("PENDING_PAYMENT") || state.equals("CLOSING")) && paymentState.equals("UNPAID"),
-                "ORDER_NOT_PAYABLE");
-        return copy("ACTIVE", "PAID", shipped, received, refundBudget);
+        require(stateEnum().isPayableWindow() && paymentStateEnum().isUnpaid(), "ORDER_NOT_PAYABLE");
+        return copy(TradeOrderState.ACTIVE, OrderPaymentState.PAID, shipped, received, refundBudget);
     }
     public TradeOrder extendDeadline(Instant candidateExpiresAt) {
-        require(state.equals("PENDING_PAYMENT") && paymentState.equals("UNPAID"), "ORDER_NOT_PAYABLE");
+        require(stateEnum() == TradeOrderState.PENDING_PAYMENT && paymentStateEnum().isUnpaid(), "ORDER_NOT_PAYABLE");
         Checks.notNull(candidateExpiresAt, "EXPIRES_AT");
         if (!candidateExpiresAt.isAfter(expiresAt))
             return this;
@@ -77,17 +103,17 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 candidateExpiresAt, sellerType);
     }
     public TradeOrder paymentException() {
-        require(!paymentState.equals("PAID"), "ORDER_ALREADY_PAID");
-        return copy("PAYMENT_EXCEPTION", "CAPTURED_EXCEPTION", shipped, received, refundBudget);
+        require(!isPaid(), "ORDER_ALREADY_PAID");
+        return copy(TradeOrderState.PAYMENT_EXCEPTION, OrderPaymentState.CAPTURED_EXCEPTION, shipped, received,
+                refundBudget);
     }
     public TradeOrder closing() {
-        require(state.equals("PENDING_PAYMENT"), "ORDER_NOT_CANCELLABLE");
-        return copy("CLOSING", paymentState, shipped, received, refundBudget);
+        require(stateEnum() == TradeOrderState.PENDING_PAYMENT, "ORDER_NOT_CANCELLABLE");
+        return copy(TradeOrderState.CLOSING, paymentStateEnum(), shipped, received, refundBudget);
     }
     public TradeOrder cancel() {
-        require((state.equals("PENDING_PAYMENT") || state.equals("CLOSING")) && paymentState.equals("UNPAID"),
-                "ORDER_NOT_CANCELLABLE");
-        return copy("CANCELLED", paymentState, shipped, received, refundBudget);
+        require(stateEnum().isPayableWindow() && paymentStateEnum().isUnpaid(), "ORDER_NOT_CANCELLABLE");
+        return copy(TradeOrderState.CANCELLED, paymentStateEnum(), shipped, received, refundBudget);
     }
     public int shippableQuantity(String lineId) {
         return Math.max(0, line(lineId).quantity() - shipped.getOrDefault(lineId, 0)
@@ -101,7 +127,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         return Math.max(0, Math.min(outstanding, parcelOutstanding - refundBudget.frozenAt(lineId, shipmentId)));
     }
     public TradeOrder ship(Map<String, Integer> quantities) {
-        require(state.equals("ACTIVE") && paymentState.equals("PAID"), "ORDER_NOT_FULFILLABLE");
+        require(stateEnum().isActive() && isPaid(), "ORDER_NOT_FULFILLABLE");
         require(refundBudget.held() == 0, "AFTERSALES_BLOCKS_NEW_SHIPMENT");
         require(!quantities.isEmpty(), "EMPTY_SHIPMENT");
         var next = new TreeMap<>(shipped);
@@ -111,7 +137,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
             int total = Math.addExact(next.getOrDefault(id, 0), qty);
             next.put(id, total);
         });
-        return copy(state, paymentState, next, received, refundBudget);
+        return copy(stateEnum(), paymentStateEnum(), next, received, refundBudget);
     }
     public TradeOrder receiveDelta(Map<String, Integer> delta) {
         require(refundBudget.pendingAttribution().isEmpty() || delta.entrySet().stream()
@@ -130,8 +156,8 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         return receiveChecked(delta);
     }
     private TradeOrder receiveChecked(Map<String, Integer> delta) {
-        require(state.equals("ACTIVE"), "ORDER_NOT_ACTIVE");
-        require(paymentState.equals("PAID"), "ORDER_NOT_PAID");
+        require(stateEnum().isActive(), "ORDER_NOT_ACTIVE");
+        requirePaid();
         require(refundBudget.held() == 0, "AFTERSALES_BLOCKS_RECEIPT");
         var next = new TreeMap<>(received);
         delta.forEach((id, qty) -> {
@@ -146,7 +172,8 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 .allMatch(l -> next.getOrDefault(l.lineId(), 0)
                         + refundBudget.unshippedRefundedQty().getOrDefault(l.lineId(), 0)
                         + refundBudget.inTransitRefundedQty().getOrDefault(l.lineId(), 0) >= l.quantity());
-        return copy(complete ? "COMPLETED" : state, paymentState, shipped, next, refundBudget);
+        return copy(complete ? TradeOrderState.COMPLETED : stateEnum(), paymentStateEnum(), shipped, next,
+                refundBudget);
     }
     public TradeOrder budget(RefundBudget budget) {
         return applyRefund(budget, Map.of());
@@ -171,15 +198,15 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 && lines.stream().allMatch(l -> received.getOrDefault(l.lineId(), 0)
                         + budget.unshippedRefundedQty().getOrDefault(l.lineId(), 0)
                         + budget.inTransitRefundedQty().getOrDefault(l.lineId(), 0) >= l.quantity());
-        String nextState = budget.pendingAttribution().isEmpty() && budget.refunded() == totalCents
-                ? "CLOSED"
-                : (settled && state.equals("ACTIVE") ? "COMPLETED" : state);
-        return copy(nextState, paymentState, nextShipped, received, budget);
+        TradeOrderState nextState = budget.pendingAttribution().isEmpty() && budget.refunded() == totalCents
+                ? TradeOrderState.CLOSED
+                : (settled && stateEnum().isActive() ? TradeOrderState.COMPLETED : stateEnum());
+        return copy(nextState, paymentStateEnum(), nextShipped, received, budget);
     }
     public TradeOrder exceptionRefunded(RefundBudget budget) {
-        require(state.equals("PAYMENT_EXCEPTION") && budget.refunded() == totalCents && budget.held() == 0,
+        require(stateEnum().isPaymentException() && budget.refunded() == totalCents && budget.held() == 0,
                 "EXCEPTION_REFUND_INCOMPLETE");
-        return copy("CANCELLED", "REFUNDED_EXCEPTION", shipped, received, budget);
+        return copy(TradeOrderState.CANCELLED, OrderPaymentState.REFUNDED_EXCEPTION, shipped, received, budget);
     }
     public String fulfillmentState() {
         long shippedQuantity = shipped.values().stream().mapToLong(Integer::longValue).sum();
