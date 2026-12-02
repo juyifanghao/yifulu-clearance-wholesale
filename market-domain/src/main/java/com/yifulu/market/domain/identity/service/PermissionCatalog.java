@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.identity.service;
 
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import java.util.*;
 
 /**
@@ -51,16 +52,27 @@ public final class PermissionCatalog {
         return MERCHANT.get(code);
     }
 
-    public static boolean isPreset(String scopeType, String code) {
-        return scopeType.equals("PLATFORM") ? platformPreset(code) != null : merchantPreset(code) != null;
+    public static boolean isPreset(RoleScopeType scopeType, String code) {
+        if (scopeType == null) {
+            return false;
+        }
+        return scopeType.isPlatform() ? platformPreset(code) != null : merchantPreset(code) != null;
     }
 
-    public static Set<String> preset(String scopeType, String code) {
-        var permissions = scopeType.equals("PLATFORM") ? platformPreset(code) : merchantPreset(code);
-        if (permissions == null) {
+    public static boolean isPreset(String scopeType, String code) {
+        return isPreset(RoleScopeType.parse(scopeType), code);
+    }
+
+    public static Set<String> preset(RoleScopeType scopeType, String code) {
+        var permissions = scopeType != null && scopeType.isPlatform() ? platformPreset(code) : merchantPreset(code);
+        if (scopeType == null || permissions == null) {
             throw new IllegalArgumentException("Unknown preset role " + scopeType + ":" + code);
         }
         return permissions;
+    }
+
+    public static Set<String> preset(String scopeType, String code) {
+        return preset(RoleScopeType.parse(scopeType), code);
     }
 
     public static Set<String> platform(Set<String> roles) {

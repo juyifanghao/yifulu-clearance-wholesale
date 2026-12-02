@@ -1,10 +1,10 @@
 package com.yifulu.market.domain.identity.model.aggregate;
 
-import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
-import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 权限与成员变更的单调递增修订号（按 PLATFORM 或具体 MERCHANT 作用域独立计数）。 */
@@ -18,28 +18,31 @@ public record PermissionRevision(
         Instant updatedAt) implements Aggregate {
     public PermissionRevision {
         Checks.text(id, "REVISION_ID", 100);
-        require(Set.of("PLATFORM", "MERCHANT").contains(scopeType), "INVALID_ROLE_SCOPE");
-        if (scopeType.equals("MERCHANT"))
-            Checks.text(scopeId, "ROLE_SCOPE_ID", 80);
-        else
-            scopeId = "";
+        RoleScopeType parsedScope = RoleScopeType.parse(scopeType);
+        scopeType = parsedScope.name();
+        scopeId = parsedScope.normalizeScopeId(scopeId);
         require(revision >= 1, "INVALID_PERMISSION_REVISION");
-        Objects.requireNonNull(updatedAt);
+        require(updatedAt != null, "TIMESTAMP_REQUIRED");
     }
 
-    private static final class Objects {
-        static <T> void requireNonNull(T v) {
-            require(v != null, "TIMESTAMP_REQUIRED");
-        }
+    public RoleScopeType scopeTypeEnum() {
+        return RoleScopeType.parse(scopeType);
+    }
+
+    public static String keyOf(RoleScopeType scopeType, String scopeId) {
+        require(scopeType != null, "INVALID_ROLE_SCOPE");
+        return scopeType.isMerchant()
+                ? RoleScopeType.MERCHANT.name() + ":" + scopeType.normalizeScopeId(scopeId)
+                : RoleScopeType.PLATFORM.name();
     }
 
     public static String keyOf(String scopeType, String scopeId) {
-        return scopeType.equals("MERCHANT") ? "MERCHANT:" + Checks.text(scopeId, "ROLE_SCOPE_ID", 80) : "PLATFORM";
+        return keyOf(RoleScopeType.parse(scopeType), scopeId);
     }
 
     @Override
     public String merchantId() {
-        return scopeType.equals("MERCHANT") ? scopeId : "";
+        return scopeTypeEnum().isMerchant() ? scopeId : "";
     }
 
     public PermissionRevision next(Instant now) {

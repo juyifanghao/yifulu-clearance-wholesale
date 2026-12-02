@@ -45,9 +45,18 @@ public record AccessContext(
         return scope != null && scope.allows(permission);
     }
 
+    public boolean hasPermission(RoleScopeType scopeType, String scopeId, String permission) {
+        if (scopeType == null) {
+            return false;
+        }
+        return scopeType.isPlatform()
+                ? hasPlatformPermission(permission)
+                : hasMerchantPermission(scopeId, permission);
+    }
+
     public boolean hasActiveSupplier(String supplierId) {
         var scope = suppliers.get(supplierId);
-        return scope != null && "ACTIVE".equals(scope.state());
+        return scope != null && scope.isActive();
     }
 
     public Set<WorkspaceType> availableWorkspaces() {
@@ -56,7 +65,7 @@ public record AccessContext(
             set.add(WorkspaceType.PLATFORM);
         if (!merchants.isEmpty())
             set.add(WorkspaceType.MERCHANT);
-        if (suppliers.values().stream().anyMatch(s -> "ACTIVE".equals(s.state())))
+        if (suppliers.values().stream().anyMatch(SupplierScope::isActive))
             set.add(WorkspaceType.SUPPLIER);
         return Collections.unmodifiableSet(set);
     }
