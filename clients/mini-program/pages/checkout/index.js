@@ -1,4 +1,8 @@
 const ui = require("../../utils/ui");
+const {
+  formatCartCheckoutDiffEntry,
+  reconcileCheckoutSelectionsWithCart,
+} = require("../../utils/checkoutCartSync");
 const { api, run, money, form } = ui;
 
 function normalizePickupPoints(rawList, activeId) {
@@ -122,6 +126,7 @@ Page({
     lastShownQuote: null,
     quoteDirty: false,
     priceDiffNotice: null,
+    cartChangeNotice: null,
     busy: false,
     verifyingPending: false,
     pendingTx: null,
@@ -384,6 +389,7 @@ Page({
       lastShownQuote: null,
       quoteDirty: false,
       priceDiffNotice: null,
+      cartChangeNotice: null,
     });
     this.setData(patch);
     persistContactDraft(this.data.receiver, this.data.phone, this.data.address);
@@ -413,6 +419,7 @@ Page({
           lastShownQuote: null,
           quoteDirty: false,
           priceDiffNotice: null,
+          cartChangeNotice: null,
         });
         if (this.canAutoPreview()) {
           this.preview();
@@ -447,6 +454,7 @@ Page({
       lastShownQuote: null,
       quoteDirty: false,
       priceDiffNotice: null,
+      cartChangeNotice: null,
     });
     if (this.canAutoPreview()) {
       return this.preview();
@@ -483,18 +491,23 @@ Page({
       lastShownQuote: null,
       quoteDirty: false,
       priceDiffNotice: null,
+      cartChangeNotice: null,
     });
     if (this.data.method === "PICKUP" && (hadQuote || hasContact)) {
       return this.preview();
     }
     return Promise.resolve();
   },
-  preview() {
+  preview(options) {
     if (this._previewTimer && typeof clearTimeout === "function") {
       clearTimeout(this._previewTimer);
       this._previewTimer = null;
     }
+    const opts = options && typeof options === "object" ? options : {};
+    const preserveCartNotice = Boolean(opts.preserveCartNotice);
+    const syncAttempt = Number(opts.syncAttempt || 0);
     const prevShown = this.data.lastShownQuote;
+    let cartChanged = false;
     return run(this, async () => {
       let payload;
       if (this.data.method === "PICKUP") {
@@ -542,7 +555,21 @@ Page({
         };
       }
       persistContactDraft(this.data.receiver, this.data.phone, this.data.address);
-      const q = await api.command("checkout.preview", payload);
+      let q;
+      try {
+        q = await api.command("checkout.preview", payload);
+      } catch (e) {
+        if (
+          e &&
+          e.code === "CART_CHANGED_REPREVIEW" &&
+          this.data.fromCart &&
+          syncAttempt < 2
+        ) {
+          cartChanged = true;
+          return;
+        }
+        throw e;
+      }
       const pricingMap = {};
       for (const p of q.pricingBreakdown || []) {
         pricingMap[p.lineId] = p;
@@ -563,6 +590,7 @@ Page({
       const qDelivery = q.delivery || payload.delivery;
       let priceDiffNotice = null;
       if (
+        !preserveCartNotice &&
         prevShown &&
         (Number(q.goodsCents) !== Number(prevShown.goodsCents) ||
           Number(q.freightCents) !== Number(prevShown.freightCents) ||
@@ -603,11 +631,18 @@ Page({
         if (ql.lineId) lineById[ql.lineId] = ql;
       }
       const prevItems = this.data.previewItems || [];
-      const syncedPreviewItems = prevItems.length
-        ? prevItems.map((pi) => {
+      const activeIds = new Set(
+        (this.data.selections || []).map((s) => s.listingId),
+      );
+      const filteredPrevItems = prevItems.filter((pi) =>
+        activeIds.has(pi.listingId),
+      );
+      const syncedPreviewItems = filteredPrevItems.length
+        ? filteredPrevItems.map((pi) => {
             const ql = lineById[pi.listingId];
             if (!ql) return pi;
             return Object.assign({}, pi, {
+              quantity: ql.quantity,
               lineEstText: ql.goodsText,
               unitPriceText: ql.unitPriceText || "",
               explain: ql.explain || "",
@@ -625,7 +660,7 @@ Page({
             explain: ql.explain || "",
             negotiated: false,
           }));
-      this.setData({
+      const patch = {
         quote: decoratedQuote,
         previewItems: syncedPreviewItems,
         lastShownQuote: {
@@ -637,8 +672,136 @@ Page({
         quoteDirty: false,
         priceDiffNotice,
         disclosureView,
-      });
+      };
+      if (!preserveCartNotice) {
+        patch.cartChangeNotice = null;
+      }
+      this.setData(patch);
+    }).then(() => {
+      if (cartChanged) {
+        return this.syncCartAndRePreview(prevShown, syncAttempt);
+      }
+      return undefined;
     });
+  },
+  async syncCartAndRePreview(shownBefore, attempt) {
+    const syncAttempt = Number(attempt || 0);
+    if (!api || typeof api.request !== "function") {
+      this.setData({
+        quote: null,
+        error: "购物车已变更，请返回进货车重新核对",
+      });
+      return;
+    }
+    let latestCart;
+    try {
+      latestCart = await api.request("/api/cart");
+    } catch (err) {
+      this.setData({
+        quote: null,
+        error: (err && err.message) || "购物车已变更，请返回进货车重新核对",
+      });
+      return;
+    }
+    if (latestCart && typeof ui.syncCartBadge === "function") {
+      ui.syncCartBadge(latestCart);
+    }
+    const titleById = Object.create(null);
+    for (const pi of this.data.previewItems || []) {
+      if (pi && pi.listingId && pi.title) titleById[pi.listingId] = pi.title;
+    }
+    for (const g of (latestCart && latestCart.merchantGroups) || []) {
+      for (const line of (g && g.lines) || []) {
+        if (line && line.listingId && line.title) {
+          titleById[line.listingId] = line.title;
+        }
+      }
+    }
+    const reconciled = reconcileCheckoutSelectionsWithCart(
+      this.data.selections || [],
+      (latestCart && latestCart.items) || [],
+      titleById,
+    );
+    if (reconciled.empty) {
+      wx.removeStorageSync("market.checkout.selections");
+      wx.removeStorageSync("market.checkout.fromCart");
+      this.setData({
+        selections: [],
+        previewItems: [],
+        quote: null,
+        lastShownQuote: null,
+        priceDiffNotice: null,
+        cartChangeNotice: null,
+        error: "",
+      });
+      if (typeof wx.showToast === "function") {
+        wx.showToast({
+          title: "购物车已变更，已返回进货单",
+          icon: "none",
+        });
+      }
+      this.backCart();
+      return;
+    }
+    wx.setStorageSync("market.checkout.selections", reconciled.nextSelections);
+    const nextQtyById = Object.create(null);
+    for (const s of reconciled.nextSelections) {
+      nextQtyById[s.listingId] = s.quantity;
+    }
+    const nextPreviewItems = (this.data.previewItems || [])
+      .filter((pi) => Object.prototype.hasOwnProperty.call(nextQtyById, pi.listingId))
+      .map((pi) =>
+        Object.assign({}, pi, {
+          quantity: nextQtyById[pi.listingId],
+        }),
+      );
+    this.setData({
+      selections: reconciled.nextSelections,
+      previewItems: nextPreviewItems,
+      quote: null,
+      lastShownQuote: shownBefore || this.data.lastShownQuote,
+      priceDiffNotice: null,
+      error: "",
+    });
+    await this.preview({
+      preserveCartNotice: true,
+      syncAttempt: syncAttempt + 1,
+    });
+    const changeText = reconciled.changes
+      .map(formatCartCheckoutDiffEntry)
+      .filter(Boolean)
+      .join("；");
+    const refreshedQuote = this.data.quote;
+    if (refreshedQuote && !this.data.error) {
+      this.setData({
+        cartChangeNotice: {
+          summaryText: reconciled.summaryText,
+          changeText,
+          prevGoodsText: shownBefore ? money(shownBefore.goodsCents) : "",
+          prevFreightText: shownBefore ? money(shownBefore.freightCents) : "",
+          prevTotalText: shownBefore ? money(shownBefore.totalCents) : "",
+          nextGoodsText: money(refreshedQuote.goodsCents),
+          nextFreightText: money(refreshedQuote.freightCents),
+          nextTotalText: money(refreshedQuote.totalCents),
+          hasAmountDiff: Boolean(shownBefore),
+        },
+      });
+      if (typeof wx.showToast === "function") {
+        wx.showToast({
+          title: "购物车已变更，请核对后提交",
+          icon: "none",
+        });
+      }
+    } else if (this.data.selections && this.data.selections.length) {
+      this.setData({
+        cartChangeNotice: {
+          summaryText:
+            "购物车已变更，当前待结算商品暂不满足下单条件，请返回进货车调整",
+          changeText,
+          hasAmountDiff: false,
+        },
+      });
+    }
   },
   async verifyPendingOrder() {
     const pending = this.data.pendingTx || this.syncPendingTx();
@@ -740,7 +903,7 @@ Page({
         }
         wx.removeStorageSync("market.checkout.selections");
         wx.removeStorageSync("market.checkout.fromCart");
-        this.setData({ pendingTx: null, canReplayPending: false, priceDiffNotice: null });
+        this.setData({ pendingTx: null, canReplayPending: false, priceDiffNotice: null, cartChangeNotice: null });
         ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
           redirect: true,
         });
@@ -777,7 +940,12 @@ Page({
     }
     if (this.data.quoteDirty) {
       await this.preview();
-      if (this.data.error || !this.data.quote || this.data.priceDiffNotice) {
+      if (
+        this.data.error ||
+        !this.data.quote ||
+        this.data.priceDiffNotice ||
+        this.data.cartChangeNotice
+      ) {
         return;
       }
     }
@@ -804,6 +972,7 @@ Page({
       });
     }
     let staleQuote = false;
+    let cartChanged = false;
     await run(this, async () => {
       try {
         const result = await api.command(
@@ -826,7 +995,12 @@ Page({
             })
             .catch(() => {});
         }
-        this.setData({ priceDiffNotice: null, pendingTx: null, canReplayPending: false });
+        this.setData({
+          priceDiffNotice: null,
+          cartChangeNotice: null,
+          pendingTx: null,
+          canReplayPending: false,
+        });
         ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
           redirect: true,
         });
@@ -838,12 +1012,21 @@ Page({
                 e &&
                   (e.txOutcome === "REJECTED" ||
                     (e.txOutcome === undefined &&
-                      (e.code === "CHECKOUT_QUOTE_EXPIRED" ||
+                      (e.code === "CART_CHANGED_REPREVIEW" ||
+                        e.code === "CHECKOUT_QUOTE_EXPIRED" ||
                         e.code === "CHECKOUT_CHANGED_REPREVIEW"))),
               );
         if (isRejected) {
           if (s && s.userId && api && typeof api.removeTxHandle === "function") {
             api.removeTxHandle(s.userId, txKey);
+          }
+          if (
+            e &&
+            e.code === "CART_CHANGED_REPREVIEW" &&
+            this.data.fromCart
+          ) {
+            cartChanged = true;
+            return;
           }
           if (
             e &&
@@ -861,10 +1044,18 @@ Page({
         throw e;
       }
     });
+    if (cartChanged) {
+      await this.syncCartAndRePreview(shownBeforePlace, 0);
+      return;
+    }
     if (staleQuote) {
       this.setData({ quote: null, lastShownQuote: shownBeforePlace });
       await this.preview();
-      if (!this.data.error && typeof wx.showToast === "function") {
+      if (
+        !this.data.error &&
+        !this.data.cartChangeNotice &&
+        typeof wx.showToast === "function"
+      ) {
         wx.showToast({
           title: this.data.priceDiffNotice
             ? "价格已变动，请确认后提交"

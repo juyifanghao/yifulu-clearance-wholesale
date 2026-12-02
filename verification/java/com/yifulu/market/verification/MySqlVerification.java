@@ -1031,7 +1031,7 @@ public final class MySqlVerification {
                     String winnerQuoteId = firstWon ? quote1.id() : quote2.id();
                     String loserKey = firstWon ? key2 : key1;
                     String loserQuoteId = firstWon ? quote2.id() : quote1.id();
-                    eq(loserCode, "CHECKOUT_CHANGED_REPREVIEW");
+                    eq(loserCode, "CART_CHANGED_REPREVIEW");
 
                     // Conservation in real MySQL: 1 order, 1 reserved, 4 available, cart empty
                     var buyerOrders = db.readOnly(tx -> tx.query(TradeOrder.class,

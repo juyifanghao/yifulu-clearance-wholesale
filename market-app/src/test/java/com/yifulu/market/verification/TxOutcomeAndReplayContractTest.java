@@ -159,7 +159,7 @@ class TxOutcomeAndReplayContractTest {
             // Tab 2 tries to submit q2 (fromCart=true) -> MUST be rejected at DB tx level!
             var second = postCommand(f, router, buyer.token(), "order.place", f.key(),
                     new ScalarRequests.PlaceOrder(q2), 409);
-            assertEquals("CHECKOUT_CHANGED_REPREVIEW", second.get("code"));
+            assertEquals("CART_CHANGED_REPREVIEW", second.get("code"));
             assertEquals("REJECTED", second.get("txOutcome"));
             assertEquals(1, f.count(TradeOrder.class));
         }

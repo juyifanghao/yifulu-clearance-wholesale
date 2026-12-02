@@ -540,6 +540,130 @@ async function registerChecks(ctx) {
       assert(Boolean(mpCheckoutPage.data.priceDiffNotice), "必须设置 priceDiffNotice 提示买家确认新价");
       await mpCheckoutPage.submit();
       assert.strictEqual(placeCount, 1, "买家二次点击确认后方可提交新价格订单");
+
+      // 4. 小程序结算页捕获 CART_CHANGED_REPREVIEW（减量 10 -> 5 同步刷新并二次确认；移除/取消勾选空余时返回进货车）
+      let cartSyncPlaceCount = 0;
+      let cartSyncMode = "REDUCE";
+      const navLog = [];
+      const mpCartSyncPage = mockPage("checkout", {
+        go: (url) => navLog.push(url),
+        request: async (url) => {
+          if (url === "/api/catalog/lst_mp_sync") {
+            return {
+              id: "lst_mp_sync",
+              scene: "WHOLESALE",
+              title: "测试批发胶带",
+              merchantId: "mer_1",
+              merchantName: "自营仓",
+              sellerType: "SELF_OPERATED",
+              deliveryMethods: ["SHIP"],
+              tiers: [{ threshold: 1, unitPriceCents: 2800 }],
+              priceCents: 2800,
+            };
+          }
+          if (url === "/api/shops/mer_1" || url === "/api/catalog/shops/mer_1") {
+            return {
+              merchantId: "mer_1",
+              legalName: "浙江易富路自营供应链有限公司",
+              shopName: "自营仓",
+              sellerType: "SELF_OPERATED",
+              pickupPoints: [],
+            };
+          }
+          if (url === "/api/cart") {
+            if (cartSyncMode === "REDUCE") {
+              return {
+                items: [
+                  { listingId: "lst_mp_sync", merchantId: "mer_1", quantity: 5, selected: true },
+                  { listingId: "lst_other", merchantId: "mer_2", quantity: 4, selected: false },
+                ],
+                merchantGroups: [
+                  {
+                    merchantId: "mer_1",
+                    lines: [{ listingId: "lst_mp_sync", title: "测试批发胶带", quantity: 5, selected: true }],
+                  },
+                ],
+              };
+            }
+            return {
+              items: [
+                { listingId: "lst_mp_sync", merchantId: "mer_1", quantity: 5, selected: false },
+              ],
+              merchantGroups: [],
+            };
+          }
+          return { items: [] };
+        },
+        command: async (name, body) => {
+          if (name === "checkout.preview") {
+            const qty = body.selections[0].quantity;
+            const goods = qty * 2800;
+            return {
+              id: `quo_sync_${qty}`,
+              goodsCents: goods,
+              freightCents: 1000,
+              totalCents: goods + 1000,
+              expiresAt: "2027-02-01T12:00:00Z",
+              lines: [{ listingId: "lst_mp_sync", title: "测试批发胶带", quantity: qty, goodsCents: goods }],
+              pricingBreakdown: [],
+            };
+          }
+          if (name === "order.place") {
+            if (body.checkoutQuoteId === "quo_sync_10" || cartSyncMode === "UNSELECT") {
+              const err = new Error("CART_CHANGED_REPREVIEW");
+              err.code = "CART_CHANGED_REPREVIEW";
+              throw err;
+            }
+            cartSyncPlaceCount += 1;
+            return { id: "ord_mp_sync_5" };
+          }
+          return {};
+        },
+      });
+      mpCartSyncPage._storage.set("market.checkout.selections", [
+        { listingId: "lst_mp_sync", quantity: 10, quotationId: "" },
+      ]);
+      mpCartSyncPage._storage.set("market.checkout.fromCart", true);
+      mpCartSyncPage.onLoad({});
+      await new Promise((r) => setTimeout(r, 20));
+      mpCartSyncPage.setData({
+        receiver: "林采购",
+        phone: "13800001111",
+        address: "杭州市萧山区1号",
+      });
+      await mpCartSyncPage.preview();
+      assert.strictEqual(mpCartSyncPage.data.quote.totalCents, 29000);
+      await mpCartSyncPage.submit();
+      assert.strictEqual(cartSyncPlaceCount, 0, "购物车减量后首次点击不得创建订单");
+      assert.strictEqual(mpCartSyncPage.data.selections[0].quantity, 5, "selections 应刷新为最新数量 5");
+      assert.strictEqual(mpCartSyncPage.data.previewItems[0].quantity, 5, "previewItems 数量应同步刷新为 5");
+      assert.strictEqual(mpCartSyncPage.data.quote.totalCents, 15000, "应付金额应刷新为 150 元");
+      assert(Boolean(mpCartSyncPage.data.cartChangeNotice), "必须设置 cartChangeNotice 提示购物车已变更");
+
+      // 再测试取消勾选 -> 剩余为空时自动返回进货车
+      cartSyncMode = "UNSELECT";
+      await mpCartSyncPage.submit();
+      assert.strictEqual(cartSyncPlaceCount, 0, "取消勾选后不得创建订单");
+      assert.strictEqual(mpCartSyncPage.data.selections.length, 0, "无剩余待结商品时 selections 应清空");
+      assert(
+        navLog.some((u) => u === "/pages/cart/index") ||
+          mpCartSyncPage._nav.some((u) => u.url === "/pages/cart/index"),
+        "无剩余待结商品时应返回进货车",
+      );
+
+      // 重新走 10 -> 5 并确认提交成功
+      cartSyncMode = "REDUCE";
+      mpCartSyncPage.setData({
+        selections: [{ listingId: "lst_mp_sync", quantity: 10, quotationId: "" }],
+        fromCart: true,
+        quote: null,
+        cartChangeNotice: null,
+      });
+      await mpCartSyncPage.preview();
+      await mpCartSyncPage.submit();
+      assert.strictEqual(cartSyncPlaceCount, 0);
+      await mpCartSyncPage.submit();
+      assert.strictEqual(cartSyncPlaceCount, 1, "买家核对最新 5 件并二次确认后成功下单");
     },
   );
 }

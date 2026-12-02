@@ -54,39 +54,38 @@ public record Cart(String id, long version, String ownerId, List<Item> items) im
         }
         return new Cart(id, version + 1, ownerId, updated);
     }
-    public boolean hasAtLeast(Map<String, Integer> orderedByListingId) {
-        if (orderedByListingId == null || orderedByListingId.isEmpty())
-            return true;
-        var currentByListing = new HashMap<String, Integer>(items.size());
+    public void requireCoversSelectedCheckout(Map<String, Integer> orderedByListingId) {
+        requireCoversSelectedCheckout(null, orderedByListingId);
+    }
+    public void requireCoversSelectedCheckout(String merchantId, Map<String, Integer> orderedByListingId) {
+        require(orderedByListingId != null && !orderedByListingId.isEmpty(), "CART_CHANGED_REPREVIEW");
+        var byListing = new HashMap<String, Item>(items.size());
         for (var existing : items) {
-            currentByListing.merge(existing.listingId(), existing.quantity(), Integer::sum);
+            byListing.put(existing.listingId(), existing);
         }
         for (var entry : orderedByListingId.entrySet()) {
-            int required = entry.getValue() == null ? 0 : entry.getValue();
-            if (required > 0 && currentByListing.getOrDefault(entry.getKey(), 0) < required) {
-                return false;
-            }
+            Integer ordered = entry.getValue();
+            require(ordered != null && ordered > 0, "CART_CHANGED_REPREVIEW");
+            var existing = byListing.get(entry.getKey());
+            require(existing != null
+                    && (merchantId == null || existing.merchantId().equals(merchantId))
+                    && Boolean.TRUE.equals(existing.selected())
+                    && existing.quantity() >= ordered,
+                    "CART_CHANGED_REPREVIEW");
         }
-        return true;
     }
-
-    public Cart deductOrdered(Map<String, Integer> orderedByListingId) {
-        if (orderedByListingId == null || orderedByListingId.isEmpty() || items.isEmpty())
-            return this;
+    public Cart deductOrdered(String merchantId, Map<String, Integer> orderedByListingId) {
+        requireCoversSelectedCheckout(merchantId, orderedByListingId);
         var updated = new ArrayList<Item>(items.size());
-        boolean changed = false;
         for (var existing : items) {
             Integer ordered = orderedByListingId.get(existing.listingId());
-            if (ordered == null || ordered <= 0) {
+            if (ordered == null) {
                 updated.add(existing);
-            } else if (existing.quantity() <= ordered) {
-                changed = true;
-            } else {
-                changed = true;
+            } else if (existing.quantity() > ordered) {
                 updated.add(new Item(existing.listingId(), existing.merchantId(), existing.quantity() - ordered,
                         existing.seenVersion(), existing.selected()));
             }
         }
-        return changed ? new Cart(id, version + 1, ownerId, updated) : this;
+        return new Cart(id, version + 1, ownerId, updated);
     }
 }

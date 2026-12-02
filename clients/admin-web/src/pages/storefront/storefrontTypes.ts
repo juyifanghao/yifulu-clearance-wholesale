@@ -282,6 +282,17 @@ export interface CheckoutPriceDiffNotice {
   nextTotalCents: number;
 }
 
+export interface CheckoutCartChangeNotice {
+  summaryText: string;
+  changeLabels: string[];
+  prevGoodsCents: number | null;
+  prevFreightCents: number | null;
+  prevTotalCents: number | null;
+  nextGoodsCents: number | null;
+  nextFreightCents: number | null;
+  nextTotalCents: number | null;
+}
+
 export interface BuyerOrder {
   id: string;
   version: number;

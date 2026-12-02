@@ -1406,8 +1406,181 @@ async function main() {
           6,
           "另一店铺未结算商品必须原样保留 6 件",
         );
+
+        // Helper: reset cart, open CartDrawer -> click 去结算 -> wait for initial 10-unit quote ready
+        const openStaleCartCheckout = async (initialItems) => {
+          const cur = await apiReq(server.baseUrl, "GET", "/api/cart", undefined, fx.buyer1.token);
+          const clears = (cur.items || []).map((it) => ({ listingId: it.listingId, quantity: 0 }));
+          if (clears.length > 0) {
+            await apiCmd(server.baseUrl, "cart.batchChange", { items: clears }, fx.buyer1.token);
+          }
+          await apiCmd(server.baseUrl, "cart.batchChange", { items: initialItems }, fx.buyer1.token);
+          await page.reload({ waitUntil: "networkidle" });
+          await page.locator(".sf-cart-trigger, button:has-text('进货单')").first().click();
+          await page.locator(".sf-cart-drawer").waitFor({ timeout: 8000 });
+          await page
+            .locator(".sf-cart-group-card")
+            .filter({ hasText: "封箱胶带" })
+            .getByRole("button", { name: "去结算" })
+            .click();
+          const dlg = page.getByRole("dialog", { name: "确认订单" });
+          await dlg.waitFor({ timeout: 8000 });
+          await dlg.getByRole("button", { name: "提交订单" }).waitFor({ state: "visible", timeout: 12000 });
+          return dlg;
+        };
+
+        // Issue #126 Case 1: Window B reduces 10 -> 5 while Window A stays on Confirm Order
+        const dlgReduce = await openStaleCartCheckout([
+          { listingId: fx.skuA.id, quantity: 10, selected: true },
+          { listingId: fx.factorySku.id, quantity: 6, selected: false },
+        ]);
+        const ordersBeforeReduce = (
+          await apiReq(server.baseUrl, "GET", "/api/query?view=orders&scope=buyer", undefined, fx.buyer1.token)
+        ).items.length;
+        const availBeforeReduce = (
+          await apiReq(server.baseUrl, "GET", `/api/catalog/${encodeURIComponent(fx.skuA.id)}`)
+        ).available;
+
+        await apiCmd(
+          server.baseUrl,
+          "cart.batchChange",
+          { items: [{ listingId: fx.skuA.id, quantity: 5, selected: true }] },
+          fx.buyer1.token,
+        );
+
+        const [reducePlaceResp] = await Promise.all([
+          page.waitForResponse(
+            (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/commands/order.place",
+            { timeout: 12000 },
+          ),
+          dlgReduce.getByRole("button", { name: "提交订单" }).click(),
+        ]);
+        assert.strictEqual(reducePlaceResp.status(), 409, "减量后旧结算页首次提交必须返回 409");
+        assert.strictEqual((await reducePlaceResp.json()).code, "CART_CHANGED_REPREVIEW");
+
+        const cartBanner = dlgReduce.locator(".sf-price-diff-banner");
+        await cartBanner.waitFor({ timeout: 8000 });
+        const cartBannerText = await cartBanner.innerText();
+        assert(cartBannerText.includes("购物车已变更"), `应提示购物车已变更，实际: ${cartBannerText}`);
+        assert(
+          (await dlgReduce.locator(".sf-checkout-lines").innerText()).includes("× 5"),
+          "商品明细应刷新为最新数量 5",
+        );
+        const ordersAfterFirstReduceClick = (
+          await apiReq(server.baseUrl, "GET", "/api/query?view=orders&scope=buyer", undefined, fx.buyer1.token)
+        ).items.length;
+        assert.strictEqual(ordersAfterFirstReduceClick, ordersBeforeReduce, "首次点击不得创建订单");
+        const availAfterFirstReduceClick = (
+          await apiReq(server.baseUrl, "GET", `/api/catalog/${encodeURIComponent(fx.skuA.id)}`)
+        ).available;
+        assert.strictEqual(availAfterFirstReduceClick, availBeforeReduce, "首次点击不得预占库存");
+
+        // 2nd explicit confirmation places order for 5 units (100 + 8 = 108 yuan)
+        const [reconfirmedResp] = await Promise.all([
+          page.waitForResponse(
+            (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/commands/order.place",
+            { timeout: 12000 },
+          ),
+          dlgReduce.getByRole("button", { name: "确认变更并提交" }).click(),
+        ]);
+        assert.strictEqual(reconfirmedResp.status(), 200);
+        const reconfirmedOrderId = (await reconfirmedResp.json()).data.id;
+        await page.getByRole("dialog", { name: "订单收银台" }).waitFor({ timeout: 10000 });
+
+        const merchantReadback = await apiReq(
+          server.baseUrl,
+          "GET",
+          `/api/resources/orders/${encodeURIComponent(reconfirmedOrderId)}`,
+          undefined,
+          fx.selfSeller.token,
+        );
+        assert.strictEqual(merchantReadback.lines[0].quantity, 5, "商家读回订单数量应为 5 件");
+        assert.strictEqual(merchantReadback.goodsCents, 10000, "商家读回货款应为 100 元");
+        assert.strictEqual(merchantReadback.freightCents, 800, "商家读回运费应为 8 元");
+        assert.strictEqual(merchantReadback.totalCents, 10800, "商家读回应付总额应为 108 元");
+
+        // Issue #126 Case 2: Window B removes item -> 1st click rejects & returns to CartDrawer
+        const dlgRemove = await openStaleCartCheckout([
+          { listingId: fx.skuA.id, quantity: 10, selected: true },
+          { listingId: fx.factorySku.id, quantity: 6, selected: false },
+        ]);
+        const ordersBeforeRemove = (
+          await apiReq(server.baseUrl, "GET", "/api/query?view=orders&scope=buyer", undefined, fx.buyer1.token)
+        ).items.length;
+        await apiCmd(
+          server.baseUrl,
+          "cart.batchChange",
+          { items: [{ listingId: fx.skuA.id, quantity: 0 }] },
+          fx.buyer1.token,
+        );
+        const [removePlaceResp] = await Promise.all([
+          page.waitForResponse(
+            (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/commands/order.place",
+            { timeout: 12000 },
+          ),
+          dlgRemove.getByRole("button", { name: "提交订单" }).click(),
+        ]);
+        assert.strictEqual(removePlaceResp.status(), 409);
+        assert.strictEqual((await removePlaceResp.json()).code, "CART_CHANGED_REPREVIEW");
+        await page.locator(".sf-cart-drawer").waitFor({ state: "visible", timeout: 8000 });
+        assert.strictEqual(
+          (await apiReq(server.baseUrl, "GET", "/api/query?view=orders&scope=buyer", undefined, fx.buyer1.token)).items.length,
+          ordersBeforeRemove,
+          "移除商品后不得生成订单",
+        );
+
+        // Issue #126 Case 3: Window B unselects item -> 1st click rejects, returns to CartDrawer, preserves item
+        const dlgUnselect = await openStaleCartCheckout([
+          { listingId: fx.skuA.id, quantity: 10, selected: true },
+          { listingId: fx.factorySku.id, quantity: 6, selected: false },
+        ]);
+        const ordersBeforeUnselect = (
+          await apiReq(server.baseUrl, "GET", "/api/query?view=orders&scope=buyer", undefined, fx.buyer1.token)
+        ).items.length;
+        await apiCmd(
+          server.baseUrl,
+          "cart.batchChange",
+          { items: [{ listingId: fx.skuA.id, quantity: 10, selected: false }] },
+          fx.buyer1.token,
+        );
+        const [unselectPlaceResp] = await Promise.all([
+          page.waitForResponse(
+            (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/commands/order.place",
+            { timeout: 12000 },
+          ),
+          dlgUnselect.getByRole("button", { name: "提交订单" }).click(),
+        ]);
+        assert.strictEqual(unselectPlaceResp.status(), 409);
+        assert.strictEqual((await unselectPlaceResp.json()).code, "CART_CHANGED_REPREVIEW");
+        await page.locator(".sf-cart-drawer").waitFor({ state: "visible", timeout: 8000 });
+        assert.strictEqual(
+          (await apiReq(server.baseUrl, "GET", "/api/query?view=orders&scope=buyer", undefined, fx.buyer1.token)).items.length,
+          ordersBeforeUnselect,
+          "取消勾选后不得生成订单",
+        );
+
+        // Issue #126 Control: Editing ONLY another shop's item lets current checkout submit normally
+        const dlgControl = await openStaleCartCheckout([
+          { listingId: fx.skuA.id, quantity: 10, selected: true },
+          { listingId: fx.factorySku.id, quantity: 6, selected: false },
+        ]);
+        await apiCmd(
+          server.baseUrl,
+          "cart.batchChange",
+          { items: [{ listingId: fx.factorySku.id, quantity: 8, selected: true }] },
+          fx.buyer1.token,
+        );
+        await dlgControl.getByRole("button", { name: "提交订单" }).click();
+        await page.getByRole("dialog", { name: "订单收银台" }).waitFor({ timeout: 10000 });
+        const cartAfterControl = await apiReq(server.baseUrl, "GET", "/api/cart", undefined, fx.buyer1.token);
+        const controlQtyMap = Object.fromEntries(
+          (cartAfterControl.items || []).map((it) => [it.listingId, it.quantity]),
+        );
+        assert.strictEqual(controlQtyMap[fx.skuA.id], undefined, "本单 10 件应已结算扣清");
+        assert.strictEqual(controlQtyMap[fx.factorySku.id], 8, "另一家店的最新改动 8 件应保留");
+
         await ctx.close();
-        return { remainingCart: qtyMap };
+        return { remainingCart: qtyMap, reconfirmedOrderId, controlQtyMap };
       },
     );
 
