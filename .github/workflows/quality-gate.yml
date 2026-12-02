@@ -58,6 +58,9 @@ jobs:
       - name: Build deployable live console
         run: python tools/build_console.py
 
+      - name: Verify frontend architecture, checkJs, and unit gates
+        run: npm --prefix clients/admin-web run test:fe-all
+
       - name: Verify core behavior and generated contracts
         run: python tools/verify.py
 

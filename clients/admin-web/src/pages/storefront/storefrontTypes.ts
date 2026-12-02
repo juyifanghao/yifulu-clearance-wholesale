@@ -488,13 +488,3 @@ export interface TrackingResultView {
   events: TrackingEventView[];
   fetchedAt?: string;
 }
-
-export interface SpecOptionGroup {
-  name: string;
-  options: Array<{
-    value: string;
-    selected: boolean;
-    listingId: string;
-    soldOut: boolean;
-  }>;
-}
