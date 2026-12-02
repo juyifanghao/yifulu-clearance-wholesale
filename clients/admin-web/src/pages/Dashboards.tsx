@@ -1,6 +1,11 @@
-import { centsToYuan, formatMoneyFromCents } from "../domain/money";
-import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../domain/accessControl";
-import { isOrderPendingPayment } from "../domain/orderModel";
+import { formatMoneyFromCents } from "../domain/money";
+import { type AccessContext, ANONYMOUS_ACCESS } from "../domain/accessControl";
+import {
+  buildPlatformChartLayout,
+  buildPlatformDashboardViewModel,
+  type DailyBucket,
+  type PlatformDashboardWindow,
+} from "../domain/platformDashboardModel";
 import { useEffect, useMemo, useState } from "react";
 import { dashboardSales } from "./dashboardSales";
 import { api } from "../services/api";
@@ -20,52 +25,31 @@ import {
   Panel,
   StatCard,
   StatusBadge,
-  canSeeSection,
   compactMoney,
-  formatCategory,
   money,
 } from "../components/ui";
 
-interface DailyBucket {
-  label: string;
-  gmv: number;
-  count: number;
-}
-
-const isPaidOrder = (order: Order) => order.paymentState === "PAID";
-
 function PlatformComboChart({
   series,
+  windowValue,
 }: {
   series: DailyBucket[];
+  windowValue: PlatformDashboardWindow;
 }) {
-  const width = 660;
-  const height = 186;
-  const plotTop = 24;
-  const plotBottom = 158;
-  const plotHeight = plotBottom - plotTop;
-  const maxGmv = Math.max(...series.map((s) => s.gmv), 1);
-  const count = Math.max(series.length, 1);
-  const slotWidth = width / count;
-  const barWidth = Math.min(28, Math.max(8, slotWidth * 0.42));
-
-  const coords = series.map((item, idx) => {
-    const cx = slotWidth * idx + slotWidth / 2;
-    const barH = item.gmv > 0 ? Math.max(8, (item.gmv / maxGmv) * plotHeight) : 3;
-    const y = plotBottom - barH;
-    return { cx, y, barH, item };
-  });
-
-  const linePath = coords
-    .map((pt, idx) => `${idx === 0 ? "M" : "L"}${pt.cx.toFixed(1)} ${pt.y.toFixed(1)}`)
-    .join(" ");
-
-  const labelIndices =
-    series.length <= 7
-      ? series.map((_, i) => i)
-      : series
-          .map((_, i) => i)
-          .filter((i) => i % 5 === 0 || i === series.length - 1);
+  const {
+    width,
+    height,
+    plotTop,
+    plotBottom,
+    plotHeight,
+    barWidth,
+    isDetailedDaily,
+    showBarValueLabels,
+    showOrderCountInAxis,
+    coords,
+    linePath,
+    labelIndices,
+  } = buildPlatformChartLayout(series, windowValue);
 
   return (
     <div className="platform-combo-chart">
@@ -102,7 +86,7 @@ function PlatformComboChart({
               rx="4"
               fill={item.gmv > 0 ? "url(#platBarGrad)" : "#edf2f7"}
             />
-            {item.gmv > 0 && series.length <= 7 && (
+            {item.gmv > 0 && showBarValueLabels && (
               <text
                 x={cx}
                 y={Math.max(14, y - 7)}
@@ -140,15 +124,21 @@ function PlatformComboChart({
           ) : null,
         )}
       </svg>
-      <div className="chart-labels">
-        {labelIndices.map((idx) => (
-          <span key={series[idx].label}>
-            {series[idx].label}
-            {series.length <= 7 && series[idx].count > 0
-              ? ` (${series[idx].count}单)`
-              : ""}
-          </span>
-        ))}
+      <div className={isDetailedDaily ? "chart-labels is-daily" : "chart-labels"}>
+        {labelIndices.map((idx) => {
+          const bucket = series[idx];
+          return (
+            <span
+              key={bucket.label}
+              className={isDetailedDaily ? "chart-label-item" : undefined}
+            >
+              <span>{bucket.label}</span>
+              {showOrderCountInAxis && bucket.count > 0 ? (
+                <small className="chart-label-count">({bucket.count}单)</small>
+              ) : null}
+            </span>
+          );
+        })}
       </div>
     </div>
   );
@@ -171,79 +161,42 @@ export function PlatformDashboard({
   afterSales: AfterSalesItem[];
   summary?: DashboardSummary | null;
   access?: AccessContext;
-  windowValue?: "7d" | "30d";
-  onWindowChange?: (next: "7d" | "30d") => void;
+  windowValue?: PlatformDashboardWindow;
+  onWindowChange?: (next: PlatformDashboardWindow) => void;
   onNavigate: (section: PlatformSection) => void;
 }) {
-  const canMerchants = canSeeSection("platform", "merchants", access);
-  const canClearance = canSeeSection("platform", "clearance", access);
-  const canProducts = canSeeSection("platform", "products", access);
-  const canOrders = canSeeSection("platform", "orders", access);
-  const canAfterSales = canSeeSection("platform", "aftersales", access);
-  const canFinance = canSeeSection("platform", "finance", access);
-
-  const pendingMerchantsCount = summary
-    ? Number(summary.pendingMerchantReviews ?? 0)
-    : merchants.filter((item) => item.status === "PENDING").length;
-  const pendingProductsCount = summary
-    ? Number(summary.pendingListingReviews ?? 0)
-    : products.filter((item) => item.status === "PENDING_REVIEW").length;
   const live = api.isLive();
-  const showMoney = live ? hasPermission(access, "platform.reconciliation.read") && summary?.window === windowValue
-    && summary.paidGmvCents != null : hasPermission(access, "platform.reconciliation.read");
-  const paidOrders = orders.filter(isPaidOrder);
-  const paidOrdersCount = live ? summary?.paidOrders ?? 0 : paidOrders.length;
-  const paidAmount = live ? centsToYuan(summary?.paidGmvCents) : paidOrders.reduce((sum, item) => sum + item.amount, 0);
-  const clearanceCount = summary
-    ? Number(summary.publishedClearanceListings ?? 0) +
-      Number(summary.pendingClearanceReviews ?? 0)
-    : products.filter((item) => item.mode === "clearance").length;
-  const wholesaleCount = summary
-    ? Number(summary.publishedWholesaleListings ?? 0) +
-      Number(summary.pendingWholesaleReviews ?? 0)
-    : products.filter((item) => item.mode === "wholesale").length;
-  const disputedAfterSales = summary
-    ? Number(summary.disputedAfterSales ?? 0)
-    : afterSales.filter((item) => item.status === "平台介入").length;
-  const payableOrders = canFinance ? summary?.pendingBankVouchers
-    : (live ? summary?.pendingPaymentOrders : orders.filter(isOrderPendingPayment).length);
-  const days = windowValue === "30d" ? 30 : 7;
-  const series = useMemo(() => dashboardSales(summary, days, live ? [] : orders), [summary, days, live, orders]);
-
-  const categoryBreakdown = useMemo(() => {
-    const map = new Map<
-      string,
-      { label: string; clearance: number; wholesale: number; total: number }
-    >();
-    for (const p of products) {
-      const label = formatCategory(p.category);
-      const prev = map.get(label) ?? {
-        label,
-        clearance: 0,
-        wholesale: 0,
-        total: 0,
-      };
-      if (p.mode === "clearance") prev.clearance += 1;
-      else prev.wholesale += 1;
-      prev.total += 1;
-      map.set(label, prev);
-    }
-    return Array.from(map.values())
-      .sort((a, b) => b.total - a.total)
-      .slice(0, 5);
-  }, [products]);
-
-  const maxCatTotal = Math.max(
-    1,
-    ...categoryBreakdown.map((item) => item.total),
+  const vm = useMemo(
+    () =>
+      buildPlatformDashboardViewModel({
+        products,
+        orders,
+        merchants,
+        afterSales,
+        summary,
+        access,
+        windowValue,
+        isLive: live,
+      }),
+    [products, orders, merchants, afterSales, summary, access, windowValue, live],
   );
+  const days = windowValue === "30d" ? 30 : 7;
+  const series = useMemo(
+    () => dashboardSales(summary, days, live ? [] : orders),
+    [summary, days, live, orders],
+  );
+  const statGridClass =
+    vm.statCards.length >= 1 && vm.statCards.length <= 3
+      ? `stat-grid stat-grid-cols-${vm.statCards.length}`
+      : "stat-grid";
+  const todoHeaderAction = vm.todoHeaderAction;
 
   return (
     <div className="dashboard-page">
       <PageTitle
         title="经营概览"
         action={
-          canMerchants ? (
+          vm.canMerchants ? (
             <button
               className="btn btn-primary"
               onClick={() => onNavigate("merchants")}
@@ -254,197 +207,121 @@ export function PlatformDashboard({
           ) : null
         }
       />
-      <div className="stat-grid">
-        {showMoney && <>
-        <StatCard
-          label={windowValue === "30d" ? "近 30 天成交额" : "近 7 天成交额"}
-          value={money(paidAmount)}
-          delta={`${paidOrdersCount} 笔已付订单`}
-          icon="chart"
-          tone="blue"
-          disabled={!canOrders}
-          title={canOrders ? undefined : "当前角色无订单访问权限"}
-          onClick={canOrders ? () => onNavigate("orders") : undefined}
-        />
-        <StatCard
-          label="已支付订单"
-          value={String(paidOrdersCount)}
-          delta={`在售商品 ${clearanceCount + wholesaleCount} 款`}
-          icon="clipboard"
-          tone="purple"
-          disabled={!canOrders}
-          title={canOrders ? undefined : "当前角色无订单访问权限"}
-          onClick={canOrders ? () => onNavigate("orders") : undefined}
-        />
-        </>}
-        <StatCard
-          label="待审核商家"
-          value={String(pendingMerchantsCount)}
-          delta={`营业中商家 ${merchants.filter((m) => m.status === "ACTIVE").length} 家`}
-          icon="shop"
-          tone="orange"
-          disabled={!canMerchants}
-          title={canMerchants ? undefined : "当前角色无商家审核权限"}
-          onClick={canMerchants ? () => onNavigate("merchants") : undefined}
-        />
-        <StatCard
-          label="待审核商品"
-          value={String(pendingProductsCount)}
-          delta={`清仓 ${clearanceCount} · 批发 ${wholesaleCount}`}
-          icon="box"
-          tone="green"
-          disabled={!canClearance}
-          title={canClearance ? undefined : "当前角色无商品审核权限"}
-          onClick={canClearance ? () => onNavigate("clearance") : undefined}
-        />
-      </div>
-      <div className="dashboard-grid">
-        {showMoney && <Panel
-          title="交易额与订单趋势"
-          action={
-            <div className="segmented">
-              <button
-                type="button"
-                className={windowValue === "7d" ? "selected" : ""}
-                onClick={() => onWindowChange?.("7d")}
-              >
-                近 7 天
-              </button>
-              <button
-                type="button"
-                className={windowValue === "30d" ? "selected" : ""}
-                disabled={!onWindowChange}
-                onClick={() => onWindowChange?.("30d")}
-              >
-                近 30 天
-              </button>
+      {vm.statCards.length > 0 && (
+        <div className={statGridClass}>
+          {vm.statCards.map((card) => {
+            const target = card.targetSection;
+            return (
+              <StatCard
+                key={card.key}
+                label={card.label}
+                value={card.value}
+                delta={card.delta}
+                icon={card.icon}
+                tone={card.tone}
+                disabled={card.disabled}
+                title={card.title}
+                onClick={target ? () => onNavigate(target) : undefined}
+              />
+            );
+          })}
+        </div>
+      )}
+      <div
+        className={
+          vm.showMoney ? "dashboard-grid" : "dashboard-grid dashboard-grid-single"
+        }
+      >
+        {vm.showMoney && (
+          <Panel
+            title="交易额与订单趋势"
+            action={
+              <div className="segmented">
+                <button
+                  type="button"
+                  className={windowValue === "7d" ? "selected" : ""}
+                  onClick={() => onWindowChange?.("7d")}
+                >
+                  近 7 天
+                </button>
+                <button
+                  type="button"
+                  className={windowValue === "30d" ? "selected" : ""}
+                  disabled={!onWindowChange}
+                  onClick={() => onWindowChange?.("30d")}
+                >
+                  近 30 天
+                </button>
+              </div>
+            }
+          >
+            <div className="chart-summary">
+              <div>
+                <span>成交额</span>
+                <strong>{money(vm.paidAmount)}</strong>
+                <em>{vm.paidOrdersCount ?? 0} 笔成交</em>
+              </div>
+              <div>
+                <span>已退款金额</span>
+                <strong>{formatMoneyFromCents(vm.refundedCents)}</strong>
+                <em>{windowValue === "30d" ? "近 30 天汇总" : "近 7 天汇总"}</em>
+              </div>
             </div>
-          }
-        >
-          <div className="chart-summary">
-            <div>
-              <span>成交额</span>
-              <strong>{money(paidAmount)}</strong>
-              <em>{paidOrdersCount} 笔成交</em>
-            </div>
-            <div>
-              <span>已退款金额</span>
-              <strong>{formatMoneyFromCents(summary?.refundedCents)}</strong>
-              <em>{windowValue === "30d" ? "近 30 天汇总" : "近 7 天汇总"}</em>
-            </div>
-          </div>
-          <PlatformComboChart series={series} />
-        </Panel>}
+            <PlatformComboChart series={series} windowValue={windowValue} />
+          </Panel>
+        )}
         <Panel
           title="待办工作"
           action={
-            <button
-              className="link-button"
-              disabled={!canMerchants}
-              title={canMerchants ? undefined : "当前角色无商家审核权限"}
-              onClick={() => onNavigate("merchants")}
-            >
-              进入审核台 <Icon name="arrow" size={14} />
-            </button>
+            todoHeaderAction ? (
+              <button
+                className="link-button"
+                onClick={() => onNavigate(todoHeaderAction.section)}
+              >
+                {todoHeaderAction.label} <Icon name="arrow" size={14} />
+              </button>
+            ) : null
           }
         >
-          <div className="todo-list">
-            <button
-              disabled={!canMerchants}
-              title={canMerchants ? undefined : "当前角色无商家审核权限"}
-              onClick={() => onNavigate("merchants")}
-            >
-              <span className="todo-icon todo-orange">
-                <Icon name="shop" size={17} />
-              </span>
-              <span>
-                <b>商家入驻审核</b>
-                <small>
-                  {pendingMerchantsCount > 0
-                    ? `${pendingMerchantsCount} 家新申请待核准`
-                    : "全部入驻申请已处理"}
-                </small>
-              </span>
-              <strong>{pendingMerchantsCount}</strong>
-              <Icon name="chevron" size={15} />
-            </button>
-            <button
-              disabled={!canClearance}
-              title={canClearance ? undefined : "当前角色无商品审核权限"}
-              onClick={() => onNavigate("clearance")}
-            >
-              <span className="todo-icon todo-blue">
-                <Icon name="box" size={17} />
-              </span>
-              <span>
-                <b>商品上架审核</b>
-                <small>
-                  {pendingProductsCount > 0
-                    ? `${pendingProductsCount} 款商品待上架审核`
-                    : "全部提审商品已审核"}
-                </small>
-              </span>
-              <strong>{pendingProductsCount}</strong>
-              <Icon name="chevron" size={15} />
-            </button>
-            <button
-              disabled={!canAfterSales}
-              title={canAfterSales ? undefined : "当前角色无售后裁决权限"}
-              onClick={() => onNavigate("aftersales")}
-            >
-              <span className="todo-icon todo-red">
-                <Icon name="shield" size={17} />
-              </span>
-              <span>
-                <b>争议售后裁决</b>
-                <small>
-                  {disputedAfterSales > 0
-                    ? `${disputedAfterSales} 笔纠纷申请平台介入`
-                    : "当前无争议纠纷案件"}
-                </small>
-              </span>
-              <strong>{disputedAfterSales}</strong>
-              <Icon name="chevron" size={15} />
-            </button>
-            <button
-              disabled={!canFinance && !canOrders}
-              title={
-                canFinance || canOrders
-                  ? undefined
-                  : "当前角色无财务与订单访问权限"
-              }
-              onClick={() => onNavigate(canFinance ? "finance" : "orders")}
-            >
-              <span className="todo-icon todo-green">
-                <Icon name={canFinance ? "coins" : "truck"} size={17} />
-              </span>
-              <span>
-                <b>{canFinance ? "收款与退款处理" : "待付款订单跟进"}</b>
-                <small>
-                  {canFinance ? "待核验银行转账" : "待买家付款"}
-                </small>
-              </span>
-              <strong>{payableOrders ?? "—"}</strong>
-              <Icon name="chevron" size={15} />
-            </button>
-          </div>
+          {vm.todoItems.length > 0 ? (
+            <div className="todo-list">
+              {vm.todoItems.map((item) => (
+                <button
+                  key={item.key}
+                  onClick={() => onNavigate(item.targetSection)}
+                >
+                  <span className={`todo-icon ${item.tone}`}>
+                    <Icon name={item.icon} size={17} />
+                  </span>
+                  <span>
+                    <b>{item.title}</b>
+                    <small>{item.subtitle}</small>
+                  </span>
+                  <strong>{item.countLabel}</strong>
+                  <Icon name="chevron" size={15} />
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="empty-inline">当前岗位暂无待办审核事项</div>
+          )}
         </Panel>
       </div>
       <div className="dashboard-grid bottom-grid">
         <Panel
           title="最新订单"
           action={
-            <button
-              className="link-button"
-              disabled={!canOrders}
-              title={canOrders ? undefined : "当前角色无订单访问权限"}
-              onClick={() => onNavigate("orders")}
-            >
-              全部订单 <Icon name="arrow" size={14} />
-            </button>
+            vm.canOrdersSection ? (
+              <button
+                className="link-button"
+                onClick={() => onNavigate("orders")}
+              >
+                全部订单 <Icon name="arrow" size={14} />
+              </button>
+            ) : null
           }
         >
-          {canOrders ? (
+          {vm.canOrdersSection ? (
             <OrderMiniTable orders={orders.slice(0, 5)} products={products} />
           ) : (
             <div className="empty-inline">当前岗位暂无订单明细查看权限</div>
@@ -453,46 +330,55 @@ export function PlatformDashboard({
         <Panel
           title="双板块与热门类目分布"
           action={
-            <button
-              className="link-button"
-              disabled={!canProducts}
-              title={canProducts ? undefined : "当前角色无商品访问权限"}
-              onClick={() => onNavigate("products")}
-            >
-              管理类目与商品 <Icon name="arrow" size={14} />
-            </button>
+            vm.catalogPanel.canNavigateProducts ? (
+              <button
+                className="link-button"
+                onClick={() => onNavigate("products")}
+              >
+                管理类目与商品 <Icon name="arrow" size={14} />
+              </button>
+            ) : null
           }
         >
-          <div className="board-split-pills">
-            <div className="board-pill is-clearance">
-              <span>企业清仓</span>
-              <b>{clearanceCount} 款</b>
-            </div>
-            <div className="board-pill is-wholesale">
-              <span>批发市场</span>
-              <b>{wholesaleCount} 款</b>
-            </div>
-            <div className="board-pill is-pending">
-              <span>待审商品</span>
-              <b>{pendingProductsCount} 款</b>
-            </div>
-          </div>
-          {categoryBreakdown.length > 0 ? (
-            <div className="mini-bars">
-              {categoryBreakdown.map((cat) => (
-                <div className="bar-row" key={cat.label}>
-                  <span>{cat.label}</span>
-                  <progress
-                    className="mini-progress"
-                    value={cat.total}
-                    max={maxCatTotal}
-                  />
-                  <b>{cat.total} 款</b>
+          {vm.catalogPanel.authorized ? (
+            <>
+              {vm.catalogPanel.pills.length > 0 && (
+                <div className="board-split-pills">
+                  {vm.catalogPanel.pills.map((pill) => (
+                    <div
+                      key={pill.key}
+                      className={`board-pill ${pill.className}`}
+                    >
+                      <span>{pill.label}</span>
+                      <b>{pill.count} 款</b>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              )}
+              {vm.catalogPanel.categories.length > 0 ? (
+                <div className="mini-bars">
+                  {vm.catalogPanel.categories.map((cat) => (
+                    <div className="bar-row" key={cat.label}>
+                      <span>{cat.label}</span>
+                      <progress
+                        className="mini-progress"
+                        value={cat.total}
+                        max={vm.catalogPanel.maxCategoryTotal}
+                      />
+                      <b>{cat.total} 款</b>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-inline">
+                  {vm.catalogPanel.emptyCategoriesMessage}
+                </div>
+              )}
+            </>
           ) : (
-            <div className="empty-inline">商品上架后将自动统计类目分布</div>
+            <div className="empty-inline">
+              {vm.catalogPanel.unauthorizedMessage}
+            </div>
           )}
         </Panel>
       </div>
