@@ -3,6 +3,7 @@
 ## Read before nontrivial changes
 
 - `docs/HANDOFF.md` describes current source paths, API commands, generated files and executable checks.
+- `docs/engineering/coding-and-api-conventions.md` is the concise authoritative card for layered DTO/VO/PO boundaries, API/command naming, money/time/enum rules, error-code 3-place sync, and local pre-PR fast gates.
 - `docs/product/00-产品现状与规划.md` is the current product-direction entry. There is no signed business PRD yet.
 - `docs/baseline/06-b2b-p0-prd-vnext-dev-baseline.md` is a candidate vNext scope, not an approved current commitment. Do not implement vNext-only features unless the user or a confirmed product document requests them.
 - `docs/baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md` maps requirements to planned implementation and acceptance; proposal-only API entries are not live routes.
@@ -32,6 +33,7 @@ Use its six-step method: **understand -> falsify -> bound -> implement -> verify
 - Before touching shared hotspot files (`package.json`, `storefront.css`, `BuyerCenterView.tsx`, `openapi.json`, `verify-fe-architecture.mjs`), check `python tools/worktree.py overlap` and prefer placing new logic in dedicated domain modules.
 - Do not manually edit generated `clients/*/generated`, `clients/admin-web/dist`, `docs/api/openapi.json`, `docs/api/command-registry.json`, or `market-app/.../static/console`; use the generators listed in `docs/HANDOFF.md`.
 - Whenever adding or modifying HTTP routes, commands, error codes, or request/response DTO fields, synchronize `verification/java/com/yifulu/market/verification/ApiOperationDocs.java` and `ApiSchemaDocs.java`, then run `python tools/verify.py` (which regenerates `docs/api/openapi.json` & client contracts and enforces `tools/check_api_docs.py`). If command/path/schema/migration/page counts change, also run `python tools/generate_baseline.py --write` and align documented counts before PR submission.
+- Before pushing a branch or opening a PR, run `python tools/pre_pr_check.py` (or `--all` for full local CI mirror) so Spotless, generated-artifact zero-drift, ArchUnit/naming/migration locks, and frontend/backend error-code parity are verified locally rather than bounced by Actions CI.
 - For behavioral changes, run relevant checks from `docs/HANDOFF.md`; for high-risk storage/authorization changes, run real MySQL integration and negative/concurrency cases when an isolated test database is available.
 - Explicitly separate **coded**, **build passed**, **mock passed**, **real MySQL passed**, **browser/WeChat tested**, **real funds verified**, **merged**, **deployed**, and **business accepted**. Never invent execution evidence or treat one status as another.
 - Avoid broad cleanup in feature PRs. Preserve applied migrations, audit records and useful historical decisions. Keep handoff reports concise: changed scope, observed evidence, deferred work and risks.
