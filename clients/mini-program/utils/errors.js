@@ -34,6 +34,7 @@ const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   VERSION_CONFLICT: "页面数据已更新，正在为您同步最新内容",
   CONTENT_VERSION_CONFLICT: "商品价格或库存已更新，请刷新后重试",
   IDEMPOTENCY_CONFLICT: "操作正在处理中，请刷新页面查看最新进度",
+  UNKNOWN_COMMAND: "请求的业务操作不受支持，请刷新页面后重试",
   UNIQUE_CLAIM_CONFLICT: "该记录已提交，请刷新查看最新状态",
   ONE_MERCHANT_PER_ORDER: "单笔订单仅支持结算同一家店铺的商品，请按店铺分别结算",
   ONE_SCENE_PER_ORDER: "清仓商品与批发商品需分别下单",

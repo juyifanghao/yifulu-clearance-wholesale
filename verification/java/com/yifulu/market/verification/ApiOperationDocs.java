@@ -1232,5 +1232,18 @@ final class ApiOperationDocs {
                 List.of("UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "INVALID_REQUEST"),
                 "返回对应视图在当前读者角色下的受控投影 DTO。",
                 null, null);
+
+        route("GET", "/api/command-receipts", "command_receipt_read", "只读查询当前账号写命令幂等提交回执与结算单状态", F17 + "/统一视图与资源查询",
+                "当写命令发生网络超时或 `txOutcome=UNKNOWN` 时，供客户端按当前登录账号、命令名（`command`）与原幂等键（`key`）只读核验该请求是否已在服务端原子提交；对 `order.place` 未命中回执时可结合可选 `quoteId` 区分预览仍有效（`ACTIVE`）、已过期未成单（`EXPIRED_UNCLAIMED`）或已被消费（`CLAIMED`）。",
+                "需要有效 Bearer 会话令牌；特权命令在返回 `NOT_FOUND` 前先校验现行基础权限（零存在性预言机），命中回执时再复核归属与现行权限",
+                List.of(),
+                "纯只读回执核查，绝不触发任何写操作、审计写入或库存变动。",
+                List.of(
+                        "仅能检索当前登录账号本人的命令回执，跨账号/跨商户严禁泄漏他人回执。",
+                        "权限已撤回的财务或商家成员查询特权命令回执时统一返回 `403 FORBIDDEN`，不暴露该幂等键是否存在。"),
+                List.of("UNAUTHORIZED", "FORBIDDEN", "UNKNOWN_COMMAND", "IDEMPOTENCY_TYPE_CONFLICT",
+                        "INVALID_IDEMPOTENCY_KEY", "INVALID_REQUEST"),
+                "返回回执核查结果 `status`（`COMMITTED`/`NOT_FOUND`）、`resultId`/`resultType`/`resultState`/`committedAt`、`serverNow` 及可选 `quoteStatus`。",
+                null, null);
     }
 }
