@@ -251,6 +251,8 @@ PR 必须区分以下状态，不能相互替代：
 
 ## 9. 提交前自检
 
+推分支或提 PR 前，优先运行本地一键快检（按改动范围自动镜像 `PR Governance` 与 `Quality Gate` 快速项）：`python tools/pre_pr_check.py`（高风险/全栈改动加 `--all` 或 `--full`）。
+
 ```text
 分支是否基于最新 main？
 变更是否只服务一个切片？

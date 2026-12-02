@@ -14,6 +14,7 @@ import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 import static com.tngtech.archunit.lang.conditions.ArchConditions.callMethod;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
 
 @AnalyzeClasses(packages = "com.yifulu.market", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
@@ -175,4 +176,59 @@ class ArchitectureTest {
             .should()
             .dependOnClassesThat()
             .resideInAnyPackage("java.sql..", "javax.sql..", "java.net..", "java.io..", "java.nio.file..");
+
+    /** API DTOs stay transport-only; VO belongs in domain.*.model.valobj and PO in infrastructure.dao.po. */
+    @ArchTest
+    static final ArchRule api_dtos_do_not_use_domain_or_persistence_object_suffixes = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market.api.dto..")
+            .should()
+            .haveSimpleNameEndingWith("VO")
+            .orShould()
+            .haveSimpleNameEndingWith("PO")
+            .orShould()
+            .haveSimpleNameEndingWith("BO")
+            .orShould()
+            .haveSimpleNameEndingWith("Entity");
+
+    /** Persistence row objects (*PO) live exclusively under infrastructure.dao.po. */
+    @ArchTest
+    static final ArchRule persistence_pos_reside_in_infrastructure_dao_po = classes()
+            .that()
+            .haveSimpleNameEndingWith("PO")
+            .should()
+            .resideInAPackage("com.yifulu.market.infrastructure.dao.po..");
+
+    /** Persistence POs must never leak inward into domain, cases, api, or trigger layers. */
+    @ArchTest
+    static final ArchRule inner_layers_do_not_depend_on_persistence_pos = noClasses()
+            .that()
+            .resideInAnyPackage("com.yifulu.market.domain..", "com.yifulu.market.cases..", "com.yifulu.market.api..",
+                    "com.yifulu.market.trigger..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("com.yifulu.market.infrastructure.dao.po..");
+
+    /** Domain value objects (VO) must remain immutable. */
+    @ArchTest
+    static final ArchRule domain_value_objects_are_immutable = classes()
+            .that()
+            .resideInAPackage("..domain.*.model.valobj..")
+            .should()
+            .haveOnlyFinalFields();
+
+    /** API DTOs and domain models forbid float/double fields; monetary amounts must use integer long *Cents. */
+    @ArchTest
+    static final ArchRule api_and_domain_do_not_use_floating_point_fields = noFields()
+            .that()
+            .areDeclaredInClassesThat()
+            .resideInAnyPackage("com.yifulu.market.api.dto..", "com.yifulu.market.domain..")
+            .should()
+            .haveRawType(float.class)
+            .orShould()
+            .haveRawType(double.class)
+            .orShould()
+            .haveRawType(Float.class)
+            .orShould()
+            .haveRawType(Double.class);
 }

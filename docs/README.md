@@ -32,6 +32,7 @@
 | [演示手册-混合B2B双板块.md](演示手册-混合B2B双板块.md) | `python tools/run_demo.py` 一键演示与四端分幕脚本 | `tools/run_demo.py` 直接引用该路径 |
 | [微信接入与资金边界.md](微信接入与资金边界.md) | 微信登录、APIv3 直连/服务商配置、密钥边界与禁用红线 | 真实资金接入前必读 |
 | [engineering/git-workflow.md](engineering/git-workflow.md) | 分支、提交规范、生成物规则、PR 门禁与 Squash 合并 | 工程交付硬约束 |
+| [engineering/coding-and-api-conventions.md](engineering/coding-and-api-conventions.md) | 分层对象边界（DTO/VO/PO）、接口命令命名、金额/时间/错误码规范与本地推前门禁 | 人类与 AI 编码速查卡，配合 `python tools/pre_pr_check.py` |
 | [engineering/agent-workflow.md](engineering/agent-workflow.md) | AI 协作规则与 `$evidence-driven-change` 技能用法 | 配合根目录 [AGENTS.md](../AGENTS.md) 使用 |
 | [engineering/parallel-work.md](engineering/parallel-work.md) | 多 Agent/多分支基线、单写者文件、测试 ID、测试库隔离与合并清单 | 配合 `.github/CODEOWNERS` 使用 |
 | [engineering/retrospectives/2026-11-30-rework-retrospective.md](engineering/retrospectives/2026-11-30-rework-retrospective.md) | 本轮 Bug、返工与重复修改的根因复盘及预防机制 | 高风险变更前先读；反证透镜见 `.agents/skills/evidence-driven-change/references/recurring-defect-lenses.md` |
