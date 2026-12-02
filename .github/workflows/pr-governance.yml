@@ -1,0 +1,61 @@
+name: PR Governance
+
+"on":
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-governance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-governance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check PR title, branch naming, forbidden paths, and hotspot budget
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python tools/git_policy.py check-pr \
+            --title "$PR_TITLE" \
+            --head-ref "$PR_HEAD_REF" \
+            --base-sha "$PR_BASE_SHA" \
+            --head-sha "$PR_HEAD_SHA" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify Git hooks have LF endings and executable mode
+        run: |
+          python - <<'PY'
+          import pathlib, subprocess, sys
+          hooks = sorted(pathlib.Path(".githooks").glob("*"))
+          assert hooks, "Expected hooks under .githooks/"
+          for hook in hooks:
+              raw = hook.read_bytes()
+              assert b"\r\n" not in raw, f"{hook} must use LF line endings"
+          out = subprocess.check_output(["git", "ls-files", "--stage", ".githooks"], text=True)
+          for line in out.strip().splitlines():
+              mode, _sha, _stage, path = line.split(maxsplit=3)
+              assert mode == "100755", f"{path} must be executable (100755), got {mode}"
+          print(f"Verified {len(hooks)} Git hooks (LF + 100755).")
+          PY
+
+      - name: Run Git collaboration & worktree test suite
+        run: python -m unittest discover -s verification/python -p "test_*.py" -v

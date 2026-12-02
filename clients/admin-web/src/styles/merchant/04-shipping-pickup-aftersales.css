@@ -1,0 +1,488 @@
+/* =========================================================
+   9. Shipping, Pickup Verification Station, Inquiries & After-Sales
+   ========================================================= */
+.pickup-station-banner {
+  margin-bottom: 16px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  border: 1px solid #fdba74;
+  border-radius: 12px;
+  background: linear-gradient(90deg, #fffaf5 0%, #fff3e8 100%);
+  box-shadow: 0 4px 14px rgba(255, 80, 0, 0.06);
+}
+
+.pickup-station-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pickup-station-icon {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  background: var(--supplier-orange);
+  color: #fff;
+  display: grid;
+  place-items: center;
+}
+
+.pickup-station-info b {
+  display: block;
+  color: #9a3412;
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.pickup-station-info small {
+  color: #7c2d12;
+  font-size: 12px;
+}
+
+.pickup-station-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pickup-station-controls select,
+.pickup-station-controls input {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid #fdba74;
+  border-radius: 8px;
+  background: #fff;
+  color: #0f172a;
+  font-size: 13px;
+}
+
+.pickup-station-controls select {
+  min-width: 240px;
+}
+
+.pickup-station-controls input {
+  width: 195px;
+  font-weight: 650;
+}
+
+.shipping-product {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.shipping-product .mp-visual {
+  width: 44px;
+  height: 44px;
+}
+
+.shipping-product > span:last-child {
+  min-width: 0;
+}
+
+.shipping-product b {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.shipping-amount {
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.inquiry-product-summary,
+.order-drawer-product {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-bottom: 16px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid #ebeff5;
+}
+
+.inquiry-product-summary .mp-visual,
+.order-drawer-product .mp-visual {
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+}
+
+.inquiry-product-summary > div,
+.order-drawer-product > div {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 4px;
+}
+
+.inquiry-product-summary b,
+.order-drawer-product b {
+  color: #0f172a;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.inquiry-product-summary span,
+.order-drawer-product span {
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.inquiry-product-summary small,
+.order-drawer-product small {
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.order-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 14px 0 8px;
+}
+
+.order-section-title {
+  margin: 14px 0 8px;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 720;
+}
+
+.order-section-head .order-section-title {
+  margin: 0;
+}
+
+.order-info-list {
+  display: grid;
+  margin: 0;
+}
+
+.order-info-list > div {
+  min-height: 36px;
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.order-info-list dt {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.order-info-list dd {
+  margin: 0;
+  color: #1e293b;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: right;
+}
+
+.order-info-list dd.is-price {
+  color: var(--supplier-orange);
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.shipment-compact-info {
+  display: grid;
+  border-top: 1px solid #f1f5f9;
+}
+
+.shipment-compact-info > div {
+  min-height: 34px;
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.shipment-compact-info span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.shipment-compact-info b {
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.fulfillment-progress {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid #ebeff5;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.fulfillment-progress > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: #475569;
+  font-size: 12px;
+}
+
+.fulfillment-progress-svg {
+  width: 100%;
+  height: 6px;
+  display: block;
+}
+
+.order-line-list {
+  border-top: 1px solid #f1f5f9;
+}
+
+.order-line-list > div {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.order-line-list b {
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.order-line-list small {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.shipment-carrier-section {
+  margin-top: 10px;
+}
+
+.shipment-logistics {
+  margin-top: 12px;
+}
+
+.split-ship-box {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid #e6ebf2;
+  border-radius: 9px;
+  background: #f8fafc;
+}
+
+.split-ship-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: #334155;
+}
+
+.shipment-quantity-list {
+  display: grid;
+  gap: 8px;
+}
+
+.shipment-quantity-list > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #e6ebf2;
+}
+
+.shipment-quantity-list b {
+  color: #0f172a;
+  font-size: 13px;
+}
+
+.shipment-quantity-list small {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.shipment-quantity-list .supplier-suffix-input {
+  width: 110px;
+  flex: 0 0 auto;
+}
+
+.order-drawer-footer .supplier-outline-button {
+  flex: 0.75;
+}
+
+.order-drawer-footer .supplier-primary-button {
+  flex: 1.25;
+}
+
+.order-drawer-footer .supplier-primary-button.wide {
+  flex: 1;
+}
+
+/* Inquiries Drawer */
+.inquiry-info-strip {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.inquiry-info-strip > div {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e6ebf2;
+  display: grid;
+  gap: 3px;
+}
+
+.inquiry-info-strip span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.inquiry-info-strip b {
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.inquiry-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+  background: #fffaf5;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.inquiry-form-section {
+  display: grid;
+  gap: 12px;
+}
+
+.inquiry-form-section h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.inquiry-estimate {
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid #fed7aa;
+  border-radius: 10px;
+  background: #fff8f3;
+}
+
+.inquiry-estimate > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inquiry-estimate span {
+  color: #475569;
+  font-size: 13px;
+}
+
+.inquiry-estimate b {
+  color: var(--supplier-orange);
+  font-size: 20px;
+  font-weight: 800;
+}
+
+/* After-Sales Evidence & Presets */
+.aftersales-evidence-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.aftersales-evidence-thumb {
+  width: 76px;
+  height: 76px;
+  padding: 0;
+  border: 1px solid #dbe2ec;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+  display: grid;
+  place-items: center;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.aftersales-evidence-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.return-address-helper {
+  margin-bottom: 14px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  border: 1px solid #dbeafe;
+  background: #f8fbff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.return-address-helper span {
+  display: block;
+  color: #2563eb;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.return-address-helper b {
+  display: block;
+  margin-top: 3px;
+  color: #1e293b;
+  font-size: 13px;
+}
+
+.preset-chip-section small {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}

@@ -14,9 +14,6 @@ public record Cart(String id, long version, String ownerId, List<Item> items) im
         public Item(String listingId, String merchantId, int quantity, long seenVersion) {
             this(listingId, merchantId, quantity, seenVersion, Boolean.TRUE);
         }
-        public String offerId() {
-            return listingId;
-        }
     }
     public Cart {
         items = List.copyOf(items);
@@ -57,6 +54,22 @@ public record Cart(String id, long version, String ownerId, List<Item> items) im
         }
         return new Cart(id, version + 1, ownerId, updated);
     }
+    public boolean hasAtLeast(Map<String, Integer> orderedByListingId) {
+        if (orderedByListingId == null || orderedByListingId.isEmpty())
+            return true;
+        var currentByListing = new HashMap<String, Integer>(items.size());
+        for (var existing : items) {
+            currentByListing.merge(existing.listingId(), existing.quantity(), Integer::sum);
+        }
+        for (var entry : orderedByListingId.entrySet()) {
+            int required = entry.getValue() == null ? 0 : entry.getValue();
+            if (required > 0 && currentByListing.getOrDefault(entry.getKey(), 0) < required) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public Cart deductOrdered(Map<String, Integer> orderedByListingId) {
         if (orderedByListingId == null || orderedByListingId.isEmpty() || items.isEmpty())
             return this;

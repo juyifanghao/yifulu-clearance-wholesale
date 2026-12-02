@@ -1,3 +1,15 @@
+import { SHANGHAI_TIME_ZONE } from "../../domain/dateTime";
+import { centsToYuan } from "../../domain/money";
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
+import {
+  isOrderAwaitingShipment,
+  isOrderCompleted,
+  isOrderInFulfillment,
+  isOrderPendingPayment,
+  isOrderClosed,
+  isOrderPartiallyShipped,
+  isOrderToShip,
+} from "../../domain/orderModel";
 import { useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import { CopyId, EmptyState, Icon, canSeeSection } from "../../components/ui";
@@ -42,7 +54,7 @@ export function MerchantDashboardPage({
   quotes,
   afterSales,
   summary,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   userName,
   merchantName,
   loading = false,
@@ -56,7 +68,7 @@ export function MerchantDashboardPage({
   quotes: Quote[];
   afterSales: AfterSalesItem[];
   summary?: DashboardSummary | null;
-  permissions?: string[];
+  access?: AccessContext;
   userName?: string;
   merchantName?: string;
   loading?: boolean;
@@ -69,22 +81,20 @@ export function MerchantDashboardPage({
   const live = api.isLive();
   const range = live ? (windowValue === "30d" ? 30 : 7) : demoRange;
   const setRange = (days: TrendRange) => live ? onWindowChange?.(days === 30 ? "30d" : "7d") : setDemoRange(days);
-  const showMoney = live ? (!permissions || permissions.includes("merchant.order.read")) && summary?.window === windowValue && summary?.paidByDay != null
-    : !permissions || permissions.includes("merchant.order.read");
+  const showMoney = live ? (hasPermission(access, "merchant.order.read")) && summary?.window === windowValue && summary?.paidByDay != null
+    : hasPermission(access, "merchant.order.read");
   const [refreshedAt, setRefreshedAt] = useState<string>(() =>
     new Date().toLocaleTimeString("zh-CN", {
       hour: "2-digit",
       minute: "2-digit",
     }),
   );
-  const canQuotes = canSeeSection("merchant", "quotes", permissions);
-  const canOrders = canSeeSection("merchant", "orders", permissions);
-  const canAfterSales = canSeeSection("merchant", "aftersales", permissions);
-  const canInventory = canSeeSection("merchant", "inventory", permissions);
+  const canQuotes = canSeeSection("merchant", "quotes", access);
+  const canOrders = canSeeSection("merchant", "orders", access);
+  const canAfterSales = canSeeSection("merchant", "aftersales", access);
+  const canInventory = canSeeSection("merchant", "inventory", access);
   const pendingQuotes = quotes.filter((quote) => quote.status === "待回复");
-  const pendingShipments = orders.filter(
-    (order) => order.status === "待发货" || order.status === "部分发货",
-  );
+  const pendingShipments = orders.filter(isOrderAwaitingShipment);
   const pendingAfterSales = afterSales.filter(
     (item) => item.status === "待处理" || item.status === "处理中",
   );
@@ -100,7 +110,7 @@ export function MerchantDashboardPage({
   const series = useMemo(() => dashboardSales(summary, range, live ? [] : orders)
     .map(point => ({ label: point.label, value: point.gmv })), [summary, range, live, orders]);
   const todaySales = series[series.length - 1]?.value ?? 0;
-  const windowSales = live ? (summary?.paidGmvCents ?? 0) / 100 : series.reduce((sum, point) => sum + point.value, 0);
+  const windowSales = live ? centsToYuan(summary?.paidGmvCents) : series.reduce((sum, point) => sum + point.value, 0);
   const chart = chartPath(series);
   const lowStockThreshold = api.isLive() ? 5 : 1000;
   const lowStockProducts = canInventory
@@ -110,11 +120,10 @@ export function MerchantDashboardPage({
         .slice(0, 5)
     : [];
   const distribution = live ? summary?.ordersByState : undefined;
-  const completed = live ? distribution?.COMPLETED ?? 0 : orders.filter(order => order.status === "已完成").length;
-  const active = live ? distribution?.ACTIVE ?? 0 : orders.filter(order =>
-    ["待发货", "部分发货", "已发货", "配送中", "待收货"].includes(order.status)).length;
-  const pending = live ? distribution?.PENDING_PAYMENT ?? 0 : orders.filter(order => order.status === "待付款").length;
-  const cancelled = live ? distribution?.CANCELLED ?? 0 : orders.filter(order => order.status === "已关闭").length;
+  const completed = live ? distribution?.COMPLETED ?? 0 : orders.filter(isOrderCompleted).length;
+  const active = live ? distribution?.ACTIVE ?? 0 : orders.filter(isOrderInFulfillment).length;
+  const pending = live ? distribution?.PENDING_PAYMENT ?? 0 : orders.filter(isOrderPendingPayment).length;
+  const cancelled = live ? distribution?.CANCELLED ?? 0 : orders.filter(isOrderClosed).length;
   const distributionTotal = live ? Object.values(distribution ?? {}).reduce((sum, count) => sum + count, 0) : orders.length;
   const other = distributionTotal - completed - active - pending - cancelled;
   const segments = [
@@ -173,7 +182,7 @@ export function MerchantDashboardPage({
       });
   })();
   const currentDate = new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Shanghai",
+    year: "numeric", month: "long", day: "numeric", timeZone: SHANGHAI_TIME_ZONE,
   }).format(new Date(summary?.generatedAt ?? Date.now()));
 
   return (
@@ -499,9 +508,9 @@ export function MerchantDashboardPage({
                       <span>
                         <i
                           className={`supplier-status-pill ${
-                            order.status === "部分发货"
+                            isOrderPartiallyShipped(order)
                               ? "tone-blue"
-                              : order.status === "待发货"
+                              : isOrderToShip(order)
                                 ? "tone-orange"
                                 : "tone-green"
                           }`}
@@ -514,7 +523,7 @@ export function MerchantDashboardPage({
                         disabled={!canOrders}
                         onClick={() => onNavigate("orders")}
                       >
-                        {order.status === "待发货" ? "去发货" : "查看"}
+                        {isOrderToShip(order) ? "去发货" : "查看"}
                       </button>
                     </div>
                   );

@@ -60,16 +60,7 @@ public final class QuotationCases {
                     caseSupport.emit(tx, buyer, "ClearanceQuoteRequested", quote);
                     return quote;
                 },
-                (tx, committed) -> {
-                    caseSupport.owner(buyer, committed);
-                    caseSupport.requireSceneEnabled("CLEARANCE");
-                    caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, committed.merchantId()).sellerType());
-                    var committedLot = tx.find(ClearanceLot.class, committed.lotId());
-                    if (committedLot.isPresent()) {
-                        caseSupport.requireCategory(tx, committedLot.get().category(), "CLEARANCE");
-                        requireActiveDropshipSupplier(tx, committedLot.get());
-                    }
-                });
+                (tx, committed) -> caseSupport.owner(buyer, committed));
     }
 
     public Quotation issueQuote(Actor merchantOperator, String key, ScalarRequests.QuoteIssue command) {
@@ -81,19 +72,12 @@ public final class QuotationCases {
                 Quotation.class,
                 tx -> {
                     var quote = tx.get(Quotation.class, command.quotationId());
-                    var merchant = caseSupport.merchant(
+                    caseSupport.merchant(
                             tx,
                             merchantOperator,
                             quote.merchantId(),
                             "merchant.quote.reply");
                     require(!merchantOperator.userId().equals(quote.ownerId()), "SELF_APPROVAL_FORBIDDEN");
-                    caseSupport.requireSceneEnabled("CLEARANCE");
-                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    var lot = tx.find(ClearanceLot.class, quote.lotId());
-                    if (lot.isPresent()) {
-                        caseSupport.requireCategory(tx, lot.get().category(), "CLEARANCE");
-                        requireActiveDropshipSupplier(tx, lot.get());
-                    }
                 },
                 tx -> {
                     caseSupport.requireSceneEnabled("CLEARANCE");
@@ -115,6 +99,10 @@ public final class QuotationCases {
                     tx.save(next, quote.version());
                     caseSupport.emit(tx, merchantOperator, "ClearanceQuoteIssued", next);
                     return next;
+                },
+                (tx, committed) -> {
+                    caseSupport.merchant(tx, merchantOperator, committed.merchantId(), "merchant.quote.reply");
+                    require(!merchantOperator.userId().equals(committed.ownerId()), "SELF_APPROVAL_FORBIDDEN");
                 });
     }
 
@@ -128,13 +116,6 @@ public final class QuotationCases {
                 tx -> {
                     var quote = tx.get(Quotation.class, command.quotationId());
                     caseSupport.owner(buyer, quote);
-                    caseSupport.requireSceneEnabled("CLEARANCE");
-                    caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, quote.merchantId()).sellerType());
-                    var lot = tx.find(ClearanceLot.class, quote.lotId());
-                    if (lot.isPresent()) {
-                        caseSupport.requireCategory(tx, lot.get().category(), "CLEARANCE");
-                        requireActiveDropshipSupplier(tx, lot.get());
-                    }
                 },
                 tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
@@ -154,7 +135,8 @@ public final class QuotationCases {
                     tx.save(next, quote.version());
                     caseSupport.emit(tx, buyer, "ClearanceQuoteAccepted", next);
                     return next;
-                });
+                },
+                (tx, committed) -> caseSupport.owner(buyer, committed));
     }
 
     public Quotation withdrawQuote(Actor actor, String key, ScalarRequests.QuoteId command) {

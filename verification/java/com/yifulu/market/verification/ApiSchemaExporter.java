@@ -1,21 +1,25 @@
 package com.yifulu.market.verification;
-import com.yifulu.market.api.dto.DedicatedRequests;
-import com.yifulu.market.api.dto.ScalarRequests;
+
 import com.yifulu.market.api.dto.CheckoutPreviewResponseDTO;
-import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.api.dto.DedicatedRequests;
 import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
+import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.TradeOrderResponseDTO;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import java.lang.reflect.*;
 import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
-/** 从真正注册的命令与 record 导出契约；无网络调用。不是 Spring 启动验证。 */
+
+/** 从真正注册的命令、专用路由与 record 导出商业级 OpenAPI 3.0.3 契约（内置文档完备性与零过期门禁）；无网络调用。 */
 public final class ApiSchemaExporter {
     static final Map<String, Object> definitions = new TreeMap<>();
+
     static Object schema(Type type) {
         return schema(type, null);
     }
 
+    @SuppressWarnings("unchecked")
     private static Object schema(Type type, String publishedName) {
         if (type instanceof ParameterizedType p) {
             Type[] a = p.getActualTypeArguments();
@@ -38,8 +42,8 @@ public final class ApiSchemaExporter {
             String enumName = c.getEnclosingClass() == null
                     ? c.getSimpleName()
                     : c.getEnclosingClass().getSimpleName() + c.getSimpleName();
-            definitions.computeIfAbsent(enumName, ignored -> Map.of("type", "string", "enum",
-                    Arrays.stream(c.getEnumConstants()).map(x -> ((Enum<?>) x).name()).toList()));
+            List<String> constants = Arrays.stream(c.getEnumConstants()).map(x -> ((Enum<?>) x).name()).toList();
+            definitions.computeIfAbsent(enumName, ignored -> buildEnumSchema(enumName, constants));
             return Map.of("$ref", "#/components/schemas/" + enumName);
         }
         if (!c.isRecord())
@@ -55,27 +59,56 @@ public final class ApiSchemaExporter {
                 name = owner == null ? c.getSimpleName() : owner.getSimpleName() + c.getSimpleName();
         }
         if (!definitions.containsKey(name)) {
+            var schemaDoc = ApiDocumentationCatalog.schema(name);
             var props = new LinkedHashMap<String, Object>();
             var required = new ArrayList<String>();
             definitions.put(name, Map.of());
             for (var component : c.getRecordComponents()) {
-                Object v = schema(component.getGenericType());
-                boolean optional = isOptional(name, component.getName());
-                if (optional || nullableResponse(name, component.getName())) {
-                    var nullable = new LinkedHashMap<String, Object>();
-                    nullable.putAll((Map<String, Object>) v);
-                    nullable.put("nullable", true);
-                    v = nullable;
-                }
+                String fieldName = component.getName();
+                var raw = (Map<String, Object>) schema(component.getGenericType());
+                boolean optional = isOptional(name, fieldName);
+                boolean nullable = optional || nullableResponse(name, fieldName);
+                var prop = ApiDocumentationCatalog.attachDocAndNullability(
+                        raw, ApiDocumentationCatalog.fieldDescription(name, fieldName), nullable);
                 if (!optional)
-                    required.add(component.getName());
-                props.put(component.getName(), v);
+                    required.add(fieldName);
+                props.put(fieldName, prop);
             }
-            definitions.put(name,
-                    Map.of("type", "object", "additionalProperties", false, "properties", props, "required", required));
+            var model = new LinkedHashMap<String, Object>();
+            model.put("title", schemaDoc.title());
+            model.put("description", schemaDoc.description());
+            model.put("type", "object");
+            model.put("additionalProperties", false);
+            model.put("properties", props);
+            if (!required.isEmpty())
+                model.put("required", required);
+            definitions.put(name, model);
         }
         return Map.of("$ref", "#/components/schemas/" + name);
     }
+
+    private static Map<String, Object> buildEnumSchema(String enumName, List<String> constants) {
+        var enumDoc = ApiDocumentationCatalog.enumDoc(enumName, constants);
+        var apifoxItems = new ArrayList<Map<String, String>>();
+        var sb = new StringBuilder(enumDoc.description()).append("\n\n可选枚举值：\n");
+        for (var item : enumDoc.items()) {
+            sb.append("- `").append(item.value()).append("`（").append(item.name()).append("）：")
+                    .append(item.description()).append("\n");
+            var entry = new LinkedHashMap<String, String>();
+            entry.put("value", item.value());
+            entry.put("name", item.name());
+            entry.put("description", item.description());
+            apifoxItems.add(entry);
+        }
+        var res = new LinkedHashMap<String, Object>();
+        res.put("title", enumDoc.title());
+        res.put("description", sb.toString().stripTrailing());
+        res.put("type", "string");
+        res.put("enum", constants);
+        res.put("x-apifox-enum", apifoxItems);
+        return res;
+    }
+
     private static boolean nullableResponse(String model, String field) {
         return switch (model) {
             case "CommandResponsesAfterSalesCase" -> Set.of("returnCarrier", "returnTracking").contains(field);
@@ -150,45 +183,138 @@ public final class ApiSchemaExporter {
             default -> false;
         };
     }
+
+    @SuppressWarnings("unchecked")
     static Map<String, Object> response(Object dataSchema) {
-        return Map
-                .of("200",
-                        Map.of("description", "成功，data 使用当前操作的响应契约", "content",
-                                Map.of("application/json", Map.of("schema",
-                                        Map.of("type", "object", "required", List.of("requestId", "data"), "properties",
-                                                Map.of("requestId", Map.of("type", "string"), "data", dataSchema))))),
-                        "default", Map.of("description", "错误：401/403/404/409/422/429/503/500；查看code和requestId"));
+        Object documentedData = dataSchema;
+        if (dataSchema instanceof Map<?, ?> dataMap && !dataMap.isEmpty()) {
+            var enriched = ApiDocumentationCatalog.enrichSchemaProperties(
+                    "InlineData", new LinkedHashMap<>((Map<String, Object>) dataMap));
+            documentedData = ApiDocumentationCatalog.attachDocAndNullability(
+                    enriched, ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "data"), false);
+        }
+        var envelopeProps = new LinkedHashMap<String, Object>();
+        envelopeProps.put("requestId", Map.of(
+                "type", "string",
+                "description", ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "requestId")));
+        envelopeProps.put("data", documentedData);
+
+        var envelopeSchema = new LinkedHashMap<String, Object>();
+        envelopeSchema.put("type", "object");
+        envelopeSchema.put("additionalProperties", false);
+        envelopeSchema.put("required", List.of("requestId", "data"));
+        envelopeSchema.put("properties", envelopeProps);
+
+        var res = new LinkedHashMap<String, Object>();
+        res.put("200", Map.of(
+                "description", "请求处理成功，`data` 返回当前接口声明的受控业务载荷",
+                "content", Map.of("application/json", Map.of("schema", envelopeSchema))));
+        res.put("default", Map.of(
+                "description",
+                "业务或鉴权拒绝响应（401 未认证 / 403 无权限或双人复核阻断 / 404 资源不存在或跨租户隔离 / 409 版本或幂等或库存冲突 / 422 参数或状态非法 / 429 触发限流 / 503 外部通道未启用）；通过 `code` 与 `requestId` 定位",
+                "content",
+                Map.of("application/json", Map.of("schema", ApiDocumentationCatalog.errorEnvelopeSchema()))));
+        return res;
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> commandResponse(Object dataSchema) {
+        Object documentedData = dataSchema;
+        if (dataSchema instanceof Map<?, ?> dataMap && !dataMap.isEmpty()) {
+            var enriched = ApiDocumentationCatalog.enrichSchemaProperties(
+                    "InlineData", new LinkedHashMap<>((Map<String, Object>) dataMap));
+            documentedData = ApiDocumentationCatalog.attachDocAndNullability(
+                    enriched, ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "data"), false);
+        }
+        var envelopeProps = new LinkedHashMap<String, Object>();
+        envelopeProps.put("requestId", Map.of(
+                "type", "string",
+                "description", ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "requestId")));
+        envelopeProps.put("txOutcome", Map.of(
+                "type", "string",
+                "enum", List.of("COMMITTED", "REJECTED", "UNKNOWN"),
+                "description", ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "txOutcome")));
+        envelopeProps.put("replayed", Map.of(
+                "type", "boolean",
+                "description", ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "replayed")));
+        envelopeProps.put("data", documentedData);
+
+        var envelopeSchema = new LinkedHashMap<String, Object>();
+        envelopeSchema.put("type", "object");
+        envelopeSchema.put("additionalProperties", false);
+        envelopeSchema.put("required", List.of("requestId", "txOutcome", "replayed", "data"));
+        envelopeSchema.put("properties", envelopeProps);
+
+        var res = new LinkedHashMap<String, Object>();
+        res.put("200", Map.of(
+                "description", "写命令提交或幂等重放成功，服务端返回权威 `txOutcome=COMMITTED` 与受控业务载荷 `data`",
+                "content", Map.of("application/json", Map.of("schema", envelopeSchema))));
+        res.put("default", Map.of(
+                "description",
+                "写命令被拒收或状态待核实（401/403/404/409/422/429/503/500）；通过 `code`、`requestId` 与服务端权威 `txOutcome`（REJECTED|UNKNOWN）决策恢复",
+                "content",
+                Map.of("application/json", Map.of("schema", ApiDocumentationCatalog.commandErrorEnvelopeSchema()))));
+        return res;
+    }
+
+    static Map<String, Object> param(String name, String in, boolean required, Map<String, Object> paramSchema) {
+        return param(null, name, in, required, paramSchema);
+    }
+
+    static Map<String, Object> param(String path, String name, String in, boolean required,
+            Map<String, Object> paramSchema) {
+        var doc = ApiDocumentationCatalog.parameter(path, in, name);
+        var m = new LinkedHashMap<String, Object>();
+        m.put("name", name);
+        m.put("in", in);
+        m.put("required", required);
+        m.put("description", doc.description());
+        m.put("schema", paramSchema);
+        if (doc.example() != null) {
+            m.put("example", doc.example());
+        }
+        return m;
     }
     static Map<String, Object> operation(Object input, boolean idem) {
         var op = new LinkedHashMap<String, Object>();
         op.put("responses", response(Map.of()));
-        if (input != null)
-            op.put("requestBody",
-                    Map.of("required", true, "content", Map.of("application/json", Map.of("schema", input))));
-        if (idem)
-            op.put("parameters", List.of(Map.of("name", "Idempotency-Key", "in", "header", "required", true, "schema",
-                    Map.of("type", "string", "minLength", 1, "maxLength", 100))));
+        if (input != null) {
+            var media = new LinkedHashMap<String, Object>();
+            media.put("schema", input);
+            op.put("requestBody", Map.of("required", true, "content", Map.of("application/json", media)));
+        }
+        if (idem) {
+            op.put("parameters", List.of(param(
+                    "Idempotency-Key", "header", true, Map.of("type", "string", "minLength", 1, "maxLength", 100))));
+        }
         return op;
     }
+
     private static Object responseModel(Class<?> type) {
         CommandContractVerification.verifyType(type);
         return schema(type);
     }
 
+    @SuppressWarnings("unchecked")
     private static Object readSchema(boolean page) {
         var reads = new com.yifulu.market.trigger.ReadContracts(new RecordJsonCodec());
         var models = new LinkedHashSet<Object>();
         for (var view : com.yifulu.market.cases.ReadView.values()) {
             for (boolean buyer : List.of(true, false)) {
-                var plain = reads.resource(view, buyer)
-                        .schema(ApiSchemaExporter::responseModel);
+                var plain = reads.resource(view, buyer).schema(ApiSchemaExporter::responseModel);
                 models.add(plain);
                 if (page) {
-                    var enriched = reads.row(view, buyer, true)
-                            .schema(ApiSchemaExporter::responseModel);
+                    var enriched = reads.row(view, buyer, true).schema(ApiSchemaExporter::responseModel);
                     if (!plain.equals(enriched)) {
                         String name = "Enriched" + view.name() + (buyer ? "Buyer" : "Staff");
-                        definitions.put(name, enriched);
+                        var schemaDoc = ApiDocumentationCatalog.schema(name);
+                        var enrichedMap = ApiDocumentationCatalog.enrichSchemaProperties(
+                                name, new LinkedHashMap<>((Map<String, Object>) enriched));
+                        var full = new LinkedHashMap<String, Object>();
+                        full.put("title", schemaDoc.title());
+                        full.put("description", schemaDoc.description());
+                        full.putAll(enrichedMap);
+                        definitions.put(name, full);
                         models.add(Map.of("$ref", "#/components/schemas/" + name));
                     }
                 }
@@ -203,7 +329,82 @@ public final class ApiSchemaExporter {
                 : row;
     }
 
+    @SuppressWarnings("unchecked")
+    private static void applyOperationDocs(Map<String, Object> paths) {
+        var exportedOpKeys = new LinkedHashSet<String>();
+        paths.forEach((path, methodsObj) -> {
+            var methods = (Map<String, Object>) methodsObj;
+            methods.forEach((method, opObj) -> {
+                var op = (Map<String, Object>) opObj;
+                exportedOpKeys.add(ApiDocumentationCatalog.opKey(method, path));
+                var doc = ApiDocumentationCatalog.operation(method, path);
+                String access = (String) op.get("x-access");
+                String topTag = ApiDocumentationCatalog.folderRoot(doc.folder());
+                op.put("operationId", doc.operationId());
+                op.put("summary", doc.summary());
+                op.put("description", ApiDocumentationCatalog.formatOperationDescription(doc, access));
+                op.put("tags", List.of(topTag));
+                op.put("x-apifox-folder", doc.folder());
+
+                if (doc.requestExample() != null && op.get("requestBody") instanceof Map<?, ?> rb) {
+                    var rbCopy = new LinkedHashMap<String, Object>((Map<String, Object>) rb);
+                    var contentCopy = new LinkedHashMap<String, Object>((Map<String, Object>) rbCopy.get("content"));
+                    if (contentCopy.get("application/json") instanceof Map<?, ?> jsonMedia) {
+                        var mediaCopy = new LinkedHashMap<String, Object>((Map<String, Object>) jsonMedia);
+                        mediaCopy.put("example", doc.requestExample());
+                        contentCopy.put("application/json", mediaCopy);
+                        rbCopy.put("content", contentCopy);
+                        op.put("requestBody", rbCopy);
+                    }
+                }
+                if (doc.responseExample() != null && op.get("responses") instanceof Map<?, ?> resps) {
+                    var respsCopy = new LinkedHashMap<String, Object>((Map<String, Object>) resps);
+                    if (respsCopy.get("200") instanceof Map<?, ?> r200) {
+                        var r200Copy = new LinkedHashMap<String, Object>((Map<String, Object>) r200);
+                        if (r200Copy.get("content") instanceof Map<?, ?> rContent
+                                && rContent.get("application/json") instanceof Map<?, ?> jsonMedia) {
+                            var contentCopy = new LinkedHashMap<String, Object>((Map<String, Object>) rContent);
+                            var mediaCopy = new LinkedHashMap<String, Object>((Map<String, Object>) jsonMedia);
+                            var envEx = new LinkedHashMap<String, Object>();
+                            envEx.put("requestId", "req_20261130_example");
+                            if (mediaCopy.get("schema") instanceof Map<?, ?> envSchema
+                                    && envSchema.get("properties") instanceof Map<?, ?> envProps
+                                    && envProps.containsKey("txOutcome")) {
+                                envEx.put("txOutcome", "COMMITTED");
+                                envEx.put("replayed", false);
+                            }
+                            envEx.put("data", doc.responseExample());
+                            mediaCopy.put("example", envEx);
+                            contentCopy.put("application/json", mediaCopy);
+                            r200Copy.put("content", contentCopy);
+                            respsCopy.put("200", r200Copy);
+                            op.put("responses", respsCopy);
+                        }
+                    }
+                }
+            });
+        });
+
+        var exportedObjects = new LinkedHashSet<String>();
+        var exportedEnums = new LinkedHashSet<String>();
+        var exportedFields = new LinkedHashMap<String, Set<String>>();
+        definitions.forEach((name, defObj) -> {
+            var def = (Map<String, Object>) defObj;
+            if (def.containsKey("enum")) {
+                exportedEnums.add(name);
+            } else {
+                exportedObjects.add(name);
+                var props = (Map<String, Object>) def.getOrDefault("properties", Map.of());
+                exportedFields.put(name, Set.copyOf(props.keySet()));
+            }
+        });
+        ApiDocumentationCatalog.validateCompletenessAndNoStaleEntries(
+                exportedOpKeys, exportedObjects, exportedEnums, exportedFields);
+    }
+
+    @SuppressWarnings("unchecked")
     public static void main(String[] args) throws Exception {
+        definitions.clear();
         Path out = Path.of(args.length == 0 ? "docs/api/openapi.json" : args[0]);
         var paths = new TreeMap<String, Object>();
         var commands = new TreeMap<String, Object>();
@@ -214,12 +415,11 @@ public final class ApiSchemaExporter {
                 var input = schema(type, "Commands" + spec.publishedName());
                 var op = operation(input, true);
                 var variants = spec.responseTypes().stream().map(ApiSchemaExporter::responseModel).toList();
-                op.put("responses", response(variants.size() == 1 ? variants.get(0) : Map.of("oneOf", variants)));
+                op.put("responses",
+                        commandResponse(variants.size() == 1 ? variants.get(0) : Map.of("oneOf", variants)));
                 op.put("x-access", spec.access());
                 op.put("operationId", name.replace('.', '_'));
-                op.put("summary", name);
-                op.put("tags", List.of(name.substring(0, name.indexOf('.'))));
-                paths.put("/api/commands/" + name, Map.of("post", op));
+                paths.put("/api/commands/" + name, new LinkedHashMap<>(Map.of("post", op)));
                 commands.put(name, Map.of("javaType", "com.yifulu.market.cases.Commands$" + spec.publishedName(),
                         "schema", input));
             });
@@ -230,9 +430,9 @@ public final class ApiSchemaExporter {
                                 : DedicatedRequests.Credentials.class),
                         false);
                 op.put("security", List.of());
-                paths.put("/api/auth/" + action, Map.of("post", op));
+                paths.put("/api/auth/" + action, new LinkedHashMap<>(Map.of("post", op)));
             }
-            paths.put("/api/auth/logout", Map.of("post", operation(null, false)));
+            paths.put("/api/auth/logout", new LinkedHashMap<>(Map.of("post", operation(null, false))));
             for (String path : List.of("/api/health", "/api/categories", "/api/me", "/api/dashboard", "/api/cart",
                     "/api/catalog", "/api/query")) {
                 var op = operation(null, false);
@@ -255,11 +455,10 @@ public final class ApiSchemaExporter {
                                             : List.of("view", "scope", "merchantId", "supplierId", "cursor", "state",
                                                     "orderId", "enrich");
                     for (String q : keys)
-                        params.add(Map.of("name", q, "in", "query", "required", false, "schema",
-                                Map.of("type", "string")));
+                        params.add(param(path, q, "query", false, Map.of("type", "string")));
                     op.put("parameters", params);
                 }
-                paths.put(path, Map.of("get", op));
+                paths.put(path, new LinkedHashMap<>(Map.of("get", op)));
             }
             for (String path : List.of("/api/catalog/{listingId}", "/api/shops/{merchantId}",
                     "/api/resources/{view}/{id}", "/api/evidence/{id}", "/api/pickup-code/{shipmentId}",
@@ -269,8 +468,7 @@ public final class ApiSchemaExporter {
                 var params = new ArrayList<Object>();
                 for (var part : path.split("/"))
                     if (part.startsWith("{"))
-                        params.add(Map.of("name", part.substring(1, part.length() - 1), "in", "path", "required", true,
-                                "schema", Map.of("type", "string")));
+                        params.add(param(part.substring(1, part.length() - 1), "path", true, Map.of("type", "string")));
                 op.put("parameters", params);
                 if (path.startsWith("/api/media/") || path.startsWith("/api/catalog/")
                         || path.startsWith("/api/shops/"))
@@ -289,18 +487,24 @@ public final class ApiSchemaExporter {
                     op.put("responses", response(readSchema(false)));
                 if (path.startsWith("/api/evidence/"))
                     op.put("responses",
-                            Map.of("200", Map.of("description", "授权文件二进制（JPEG/PNG/电子发票PDF），非JSON envelope", "content",
+                            Map.of("200", Map.of("description", "授权文件二进制流（JPEG/PNG/电子发票PDF），非 JSON envelope", "content",
                                     Map.of("image/jpeg", Map.of("schema", Map.of("type", "string", "format", "binary")),
                                             "image/png", Map.of("schema", Map.of("type", "string", "format", "binary")),
                                             "application/pdf",
-                                            Map.of("schema", Map.of("type", "string", "format", "binary"))))));
+                                            Map.of("schema", Map.of("type", "string", "format", "binary")))),
+                                    "default", Map.of("description", "未认证（401）、无权限（403）或资源不存在/跨租户隔离（404）",
+                                            "content", Map.of("application/json",
+                                                    Map.of("schema", ApiDocumentationCatalog.errorEnvelopeSchema())))));
                 else if (path.startsWith("/api/media/") || path.startsWith("/api/order-media/"))
                     op.put("responses",
-                            Map.of("200", Map.of("description", "授权图片二进制，JPEG/PNG，非JSON envelope", "content",
+                            Map.of("200", Map.of("description", "授权商品图片二进制流（JPEG/PNG），非 JSON envelope", "content",
                                     Map.of("image/jpeg", Map.of("schema", Map.of("type", "string", "format", "binary")),
                                             "image/png",
-                                            Map.of("schema", Map.of("type", "string", "format", "binary"))))));
-                paths.put(path, Map.of("get", op));
+                                            Map.of("schema", Map.of("type", "string", "format", "binary")))),
+                                    "default", Map.of("description", "挂牌未公开或无订单访问权限返回 401/404",
+                                            "content", Map.of("application/json",
+                                                    Map.of("schema", ApiDocumentationCatalog.errorEnvelopeSchema())))));
+                paths.put(path, new LinkedHashMap<>(Map.of("get", op)));
             }
             for (String action : List.of("prepay", "query", "close", "refund")) {
                 var op = operation(schema(action.equals("refund")
@@ -309,95 +513,87 @@ public final class ApiSchemaExporter {
                 if (action.equals("close"))
                     op.put("responses", response(Map.of("oneOf",
                             List.of(schema(TradeOrderResponseDTO.class), schema(FinanceOrderResponseDTO.class)))));
-                paths.put("/api/wechat/" + action, Map.of("post", op));
+                paths.put("/api/wechat/" + action, new LinkedHashMap<>(Map.of("post", op)));
             }
             var abnormalResolve = operation(schema(DedicatedRequests.AbnormalRefundResolution.class), true);
-            abnormalResolve.put("summary", "微信原路退款终态异常(ABNORMAL/CLOSED)经双人复核登记线下打款凭证收口");
-            paths.put("/api/wechat/refund-abnormal-resolve", Map.of("post", abnormalResolve));
+            paths.put("/api/wechat/refund-abnormal-resolve", new LinkedHashMap<>(Map.of("post", abnormalResolve)));
             var simulated = operation(schema(DedicatedRequests.SimulatedPayment.class), false);
-            simulated.put("summary", "仅演示：模拟微信支付渠道结果(SUCCESS/CLOSED/FAIL)");
-            simulated.put("description",
-                    "仅在LIVE_MODE=false且WECHAT_PAY_SIMULATOR_ENABLED=true时存在，否则404。仅限订单买家本人；更新模拟渠道状态并经WechatPaymentCases查单与事实校验入账，绝不直接改写TradeOrder。模拟结果不是真实资金凭证。");
-            paths.put("/api/wechat/simulator/pay", Map.of("post", simulated));
-            paths.put("/api/admin/run-jobs", Map.of("post", operation(null, false)));
+            paths.put("/api/wechat/simulator/pay", new LinkedHashMap<>(Map.of("post", simulated)));
+            paths.put("/api/admin/run-jobs", new LinkedHashMap<>(Map.of("post", operation(null, false))));
             var piiStatusOp = operation(null, false);
-            piiStatusOp.put("summary", "查询敏感聚合快照信封加密与存量明文迁移状态（仅ADMIN）");
-            paths.put("/api/admin/pii-encryption-status", Map.of("get", piiStatusOp));
+            paths.put("/api/admin/pii-encryption-status", new LinkedHashMap<>(Map.of("get", piiStatusOp)));
             var reencryptPii = operation(schema(DedicatedRequests.ReencryptPiiRequest.class), false);
             reencryptPii.put("requestBody", Map.of("required", false, "content",
                     Map.of("application/json", Map.of("schema", schema(DedicatedRequests.ReencryptPiiRequest.class)))));
-            reencryptPii.put("parameters", List.of(Map.of("name", "batchLimit", "in", "query", "required", false,
-                    "schema", Map.of("type", "integer", "format", "int32"))));
-            reencryptPii.put("summary", "按当前PII_ACTIVE_KEY_ID在线CAS批量重加密敏感聚合快照（仅ADMIN）");
-            paths.put("/api/admin/reencrypt-pii", Map.of("post", reencryptPii));
+            reencryptPii.put("parameters", List.of(
+                    param("batchLimit", "query", false, Map.of("type", "integer", "format", "int32"))));
+            paths.put("/api/admin/reencrypt-pii", new LinkedHashMap<>(Map.of("post", reencryptPii)));
             var pickupLookup = operation(schema(ScalarRequests.PickupLookup.class), false);
-            pickupLookup.put("summary", "门店按8位提货码查询待核销自提包裹预览");
-            paths.put("/api/pickup-code/lookup", Map.of("post", pickupLookup));
+            paths.put("/api/pickup-code/lookup", new LinkedHashMap<>(Map.of("post", pickupLookup)));
             var waybillIssue = operation(schema(ScalarRequests.WaybillIssue.class), false);
-            waybillIssue.put("parameters", List.of(Map.of("name", "Idempotency-Key", "in", "header", "required", false,
-                    "schema", Map.of("type", "string", "maxLength", 100), "description",
-                    "同一发货批次重试沿用同键。旧客户端省略时按请求内容和同一发货方的累计已发件数去重")));
-            waybillIssue.put("summary", "按订单或代发派单申请电子面单号与热敏打单载荷（未配置返回503；SIMULATOR仅限LIVE_MODE=false）");
-            paths.put("/api/waybills/issue", Map.of("post", waybillIssue));
+            waybillIssue.put("parameters", List.of(
+                    param("Idempotency-Key", "header", false, Map.of("type", "string", "maxLength", 100))));
+            paths.put("/api/waybills/issue", new LinkedHashMap<>(Map.of("post", waybillIssue)));
             var rotateKey = operation(null, false);
-            rotateKey.put("parameters", List.of(
-                    Map.of("name", "supplierId", "in", "path", "required", true, "schema", Map.of("type", "string"))));
-            rotateKey.put("summary", "签发或轮换供应商回传 API 密钥（仅本次返回明文，不落库）");
-            paths.put("/api/suppliers/{supplierId}/api-key", Map.of("post", rotateKey));
+            rotateKey.put("parameters", List.of(param("supplierId", "path", true, Map.of("type", "string"))));
+            paths.put("/api/suppliers/{supplierId}/api-key", new LinkedHashMap<>(Map.of("post", rotateKey)));
             var supApiShip = operation(schema(ScalarRequests.SupplierApiShip.class), false);
-            supApiShip.put("security", List.of());
-            supApiShip.put("summary", "供应商外部 ERP / 打单系统回调回传物流单号（按 externalShipmentNo 幂等）");
+            supApiShip.put("security", List.of(Map.of("supplierIdHeader", List.of(), "supplierApiKey", List.of())));
             supApiShip.put("parameters", List.of(
-                    Map.of("name", "X-Supplier-Id", "in", "header", "required", true, "schema",
-                            Map.of("type", "string")),
-                    Map.of("name", "X-Supplier-Key", "in", "header", "required", true, "schema",
-                            Map.of("type", "string"))));
-            paths.put("/api/supplier-api/shipments", Map.of("post", supApiShip));
+                    param("X-Supplier-Id", "header", true, Map.of("type", "string")),
+                    param("X-Supplier-Key", "header", true, Map.of("type", "string"))));
+            paths.put("/api/supplier-api/shipments", new LinkedHashMap<>(Map.of("post", supApiShip)));
             var supRecon = operation(null, false);
-            supRecon.put("summary", "按供应商导出代发订单对账明细（支持 json / csv）");
             var reconParams = new ArrayList<Object>();
             for (String q : List.of("merchantId", "supplierId", "from", "to", "format"))
-                reconParams
-                        .add(Map.of("name", q, "in", "query", "required", false, "schema", Map.of("type", "string")));
+                reconParams.add(param(q, "query", false, Map.of("type", "string")));
             supRecon.put("parameters", reconParams);
-            paths.put("/api/reports/supplier-reconciliation", Map.of("get", supRecon));
+            paths.put("/api/reports/supplier-reconciliation", new LinkedHashMap<>(Map.of("get", supRecon)));
             var notification = operation(
-                    Map.of("type", "object", "description", "微信V3原始JSON，必须原样验证HTTP头签名后解密resource。"), false);
+                    Map.of("type", "object", "description", "微信支付 APIv3 原始加密通知报文（服务端原样读取字节流验签后解密 resource）。"), false);
             notification.put("security", List.of());
             notification.put("x-access", "configured payment account and verified WeChat notification");
             var headers = new ArrayList<Object>();
-            headers.add(
-                    Map.of("name", "accountKey", "in", "path", "required", true, "schema", Map.of("type", "string")));
+            headers.add(param("accountKey", "path", true, Map.of("type", "string")));
             for (String h : List.of("Wechatpay-Serial", "Wechatpay-Signature", "Wechatpay-Timestamp",
                     "Wechatpay-Nonce"))
-                headers.add(Map.of("name", h, "in", "header", "required", true, "schema", Map.of("type", "string")));
+                headers.add(param(h, "header", true, Map.of("type", "string")));
             notification.put("parameters", headers);
-            notification.put("responses", Map.of("204", Map.of("description", "验证及处理成功，无body"), "default",
-                    Map.of("description", "不可信或处理失败；微信可按协议重试")));
-            paths.put("/api/wechat/notify/{accountKey}", Map.of("post", notification));
+            notification.put("responses", Map.of("204", Map.of("description", "平台证书验签及业务幂等处理成功，无响应体"), "default",
+                    Map.of("description", "签名不可信、商户不匹配或临时处理失败；微信支付服务器按官方退避策略重投",
+                            "content", Map.of("application/json",
+                                    Map.of("schema", ApiDocumentationCatalog.errorEnvelopeSchema())))));
+            paths.put("/api/wechat/notify/{accountKey}", new LinkedHashMap<>(Map.of("post", notification)));
         }
         for (var endpoint : com.yifulu.market.trigger.SpecialContract.values()) {
-            var methods = (Map<?, ?>) paths.get(endpoint.path);
+            var methods = (Map<String, Object>) paths.get(endpoint.path);
             var op = (Map<String, Object>) methods.get(endpoint.method.toLowerCase(Locale.ROOT));
             op.put("x-access", endpoint.access);
             Object data = endpoint.response.schema(ApiSchemaExporter::responseModel);
             if (endpoint == com.yifulu.market.trigger.SpecialContract.CLOSE) {
-                // Preserve the published disjoint buyer/finance oneOf.
                 continue;
             }
-            var responses = new LinkedHashMap<>(response(data));
+            boolean isCommandWrite = "POST".equals(endpoint.method)
+                    && ("/api/wechat/refund-abnormal-resolve".equals(endpoint.path)
+                            || "/api/waybills/issue".equals(endpoint.path));
+            var responses = new LinkedHashMap<>(isCommandWrite ? commandResponse(data) : response(data));
             if (endpoint == com.yifulu.market.trigger.SpecialContract.HEALTH)
                 responses.put("503", responses.get("200"));
             if (endpoint == com.yifulu.market.trigger.SpecialContract.REPORT) {
                 var success = new LinkedHashMap<>((Map<String, Object>) responses.get("200"));
                 var content = new LinkedHashMap<>((Map<String, Object>) success.get("content"));
-                content.put("text/csv", Map.of("schema", Map.of("type", "string")));
+                content.put("text/csv", Map.of("schema", Map.of(
+                        "type", "string", "description", "带 UTF-8 BOM 且经过防公式注入转义的供应商代发对账单 CSV 文本")));
                 success.put("content", content);
                 responses.put("200", success);
             }
             op.put("responses", responses);
         }
-        paths.forEach((path, methods) -> ((Map<?, ?>) methods).forEach((method, operation) -> {
+
+        applyOperationDocs(paths);
+        Map<String, Object> orderedPaths = orderPathsByBusinessDomain(paths);
+
+        orderedPaths.forEach((path, methods) -> ((Map<?, ?>) methods).forEach((method, operation) -> {
             var op = (Map<?, ?>) operation;
             if (!(op.get("x-access") instanceof String access) || access.isBlank())
                 throw new IllegalStateException("Missing access contract for " + method + " " + path);
@@ -414,17 +610,155 @@ public final class ApiSchemaExporter {
                     throw new IllegalStateException("Missing success contract for " + method + " " + path);
             }
         }));
-        var doc = Map.of("openapi", "3.0.3", "info",
-                Map.of("title", "易富路独立清仓/批发候选API", "version", "2.1.0-candidate", "description",
-                        "生成自已注册命令和record；业务资格、状态机详见SDD。金额整数分，quantity销售单位。此文件不表示外部通道验收通过。"),
-                "servers", List.of(Map.of("url", "http://127.0.0.1:8080", "description", "仅本地验收；部署换HTTPS")), "security",
-                List.of(Map.of("bearerAuth", List.of())), "paths", paths, "components", Map.of("schemas", definitions,
-                        "securitySchemes", Map.of("bearerAuth", Map.of("type", "http", "scheme", "bearer"))));
+
+        var info = new LinkedHashMap<String, Object>();
+        info.put("title", "易富路 B2B 企业清仓与批发交易平台 API");
+        info.put("version", "2.1.0-candidate");
+        info.put("description",
+                "由 `ApiSchemaExporter` + `ApiDocumentationCatalog` 从真实注册命令、专用路由与 DTO/Record 自动生成的商业级 OpenAPI 3.0.3 契约（可直接导入或通过 GitHub 自动同步至 Apifox）。\n"
+                        + "- **金额单位**：统一为人民币整数分（`*Cents`）。\n"
+                        + "- **数量单位**：统一为整数销售单位（件/批/箱）。\n"
+                        + "- **写操作幂等**：所有 `/api/commands/*` 均强制校验 `Idempotency-Key` 请求头。\n"
+                        + "- **验收边界**：本契约代表真实服务端路由与数据模型，不代表微信实付或外部物流网关生产验收已签收。");
+
+        var doc = new OrderedObject();
+        doc.put("openapi", "3.0.3");
+        doc.put("info", info);
+        doc.put("servers",
+                List.of(Map.of("url", "http://127.0.0.1:8080", "description", "本地开发与验收宿主；生产环境请替换为受控 HTTPS 网关域名")));
+        doc.put("security", List.of(Map.of("bearerAuth", List.of())));
+        doc.put("tags", ApiDocumentationCatalog.openApiTags());
+        doc.put("paths", orderedPaths);
+        var securitySchemes = new LinkedHashMap<String, Object>();
+        securitySchemes.put("bearerAuth", Map.of(
+                "type", "http",
+                "scheme", "bearer",
+                "description",
+                "登录后获取的会话令牌：`Authorization: Bearer <token>`；操作人身份严格由服务端会话解析，绝不采信请求体中的用户或租户伪造字段。"));
+        securitySchemes.put("supplierIdHeader", Map.of(
+                "type", "apiKey",
+                "in", "header",
+                "name", "X-Supplier-Id",
+                "description", "供应商开放接口调用方标识，需与 `X-Supplier-Key` 所属合作供应商一致。"));
+        securitySchemes.put("supplierApiKey", Map.of(
+                "type", "apiKey",
+                "in", "header",
+                "name", "X-Supplier-Key",
+                "description", "供应商开放接口 API 密钥，经服务端哈希校验后仅授予该供应商的代发发货作用域。"));
+        doc.put("components", Map.of(
+                "schemas", definitions,
+                "securitySchemes", securitySchemes));
+
         Files.createDirectories(out.toAbsolutePath().getParent());
         var json = new RecordJsonCodec();
-        Files.writeString(out, json.encode(doc));
+        Files.writeString(out, encodeOrderedJson(doc, json));
         Files.writeString(out.resolveSibling("command-registry.json"), json.encode(commands));
-        System.out.println("OpenAPI generated: " + commands.size() + " commands, " + paths.size() + " paths, "
+        System.out.println("OpenAPI generated: " + commands.size() + " commands, " + orderedPaths.size() + " paths, "
                 + definitions.size() + " schemas");
+    }
+
+    private static final class OrderedObject extends LinkedHashMap<String, Object> {
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> orderPathsByBusinessDomain(Map<String, Object> paths) {
+        record PathRank(String path, int folderOrder, int opOrder, Map<String, Object> methods) {}
+        var ranked = new ArrayList<PathRank>(paths.size());
+        for (var entry : paths.entrySet()) {
+            String path = entry.getKey();
+            var methods = (Map<String, Object>) entry.getValue();
+            var orderedMethods = new OrderedObject();
+            var methodEntries = new ArrayList<>(methods.entrySet());
+            methodEntries.sort(Comparator
+                    .comparingInt(
+                            (Map.Entry<String, Object> e) -> ApiDocumentationCatalog.operationOrder(e.getKey(), path))
+                    .thenComparing(Map.Entry::getKey));
+            int minFolderOrder = Integer.MAX_VALUE;
+            int minOpOrder = Integer.MAX_VALUE;
+            for (var m : methodEntries) {
+                orderedMethods.put(m.getKey(), m.getValue());
+                var opMap = (Map<?, ?>) m.getValue();
+                String folder = opMap.get("x-apifox-folder") instanceof String s ? s : "";
+                minFolderOrder = Math.min(minFolderOrder, ApiDocumentationCatalog.folderOrder(folder));
+                minOpOrder = Math.min(minOpOrder, ApiDocumentationCatalog.operationOrder(m.getKey(), path));
+            }
+            ranked.add(new PathRank(path, minFolderOrder, minOpOrder, orderedMethods));
+        }
+        ranked.sort(Comparator.comparingInt(PathRank::folderOrder)
+                .thenComparingInt(PathRank::opOrder)
+                .thenComparing(PathRank::path));
+        var orderedPaths = new OrderedObject();
+        for (var item : ranked) {
+            orderedPaths.put(item.path(), item.methods());
+        }
+        return orderedPaths;
+    }
+
+    private static String encodeOrderedJson(Object value, RecordJsonCodec scalarEncoder) {
+        var out = new StringBuilder();
+        writeOrderedJson(value, out, scalarEncoder, 0);
+        return out.toString();
+    }
+
+    private static void writeOrderedJson(Object value, StringBuilder out, RecordJsonCodec scalarEncoder, int depth) {
+        if (depth > 64) {
+            throw new IllegalStateException("JSON nesting exceeds depth 64");
+        }
+        if (value instanceof OrderedObject ordered) {
+            out.append('{');
+            boolean first = true;
+            for (var e : ordered.entrySet()) {
+                if (!first) {
+                    out.append(',');
+                }
+                first = false;
+                out.append(scalarEncoder.encode(e.getKey()));
+                out.append(':');
+                writeOrderedJson(e.getValue(), out, scalarEncoder, depth + 1);
+            }
+            out.append('}');
+            return;
+        }
+        if (value instanceof Map<?, ?> map) {
+            out.append('{');
+            boolean first = true;
+            var sorted = new TreeMap<String, Object>();
+            map.forEach((k, v) -> {
+                if (!(k instanceof String key)) {
+                    throw new IllegalStateException("Non-string JSON map key: " + k);
+                }
+                sorted.put(key, v);
+            });
+            for (var e : sorted.entrySet()) {
+                if (!first) {
+                    out.append(',');
+                }
+                first = false;
+                out.append(scalarEncoder.encode(e.getKey()));
+                out.append(':');
+                writeOrderedJson(e.getValue(), out, scalarEncoder, depth + 1);
+            }
+            out.append('}');
+            return;
+        }
+        if (value instanceof Iterable<?> values) {
+            out.append('[');
+            boolean first = true;
+            var list = new ArrayList<Object>();
+            values.forEach(list::add);
+            if (value instanceof Set<?>) {
+                list.sort(Comparator.comparing(item -> encodeOrderedJson(item, scalarEncoder)));
+            }
+            for (Object item : list) {
+                if (!first) {
+                    out.append(',');
+                }
+                first = false;
+                writeOrderedJson(item, out, scalarEncoder, depth + 1);
+            }
+            out.append(']');
+            return;
+        }
+        out.append(scalarEncoder.encode(value));
     }
 }

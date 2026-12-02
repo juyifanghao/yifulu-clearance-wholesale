@@ -9,11 +9,6 @@ export interface QueryErrorInfo {
   message: string;
 }
 
-export type AsyncResourceState<T> =
-  | { status: "loading"; data: T | null; error: null }
-  | { status: "error"; data: T | null; error: QueryErrorInfo }
-  | { status: "ready"; data: T; error: null };
-
 const UNAUTHORIZED_CODES = new Set([
   "UNAUTHORIZED",
   "LOGIN_REQUIRED",

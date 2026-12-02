@@ -1,3 +1,6 @@
+import { formatShanghaiDate } from "../../domain/dateTime";
+import { describeInvoiceSummary } from "../../domain/invoicePresentation";
+import { formatMoneyFromCents } from "../../domain/money";
 import { useMemo, useState, type FormEvent } from "react";
 import { InvoiceHistory } from "../../components/InvoiceHistory";
 import { api } from "../../services/api";
@@ -8,7 +11,7 @@ import {
   PdfUploadCard,
   PresetReasonPills,
 } from "../../components/Overlays";
-import { CopyId, EmptyState, Icon, StatusBadge, money } from "../../components/ui";
+import { CopyId, EmptyState, Icon, StatusBadge } from "../../components/ui";
 import {
   INVOICE_STATE_LABEL,
   formatShanghaiDateTime,
@@ -66,10 +69,10 @@ export function InvoicesSection({
     setInvoicePdfFile(null);
     const defaultNo =
       mode === "issue"
-        ? `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${item.orderId.slice(-6)}`
+        ? `INV-${formatShanghaiDate().replace(/-/g, "")}-${item.orderId.slice(-6)}`
         : mode === "redFlush"
           ? (requiresAmountCheck(item) ? item.redFlushInvoiceNo ?? "" :
-            `RED-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${item.orderId.slice(-6)}`)
+            `RED-${formatShanghaiDate().replace(/-/g, "")}-${item.orderId.slice(-6)}`)
           : "";
     setInvoiceNoInput(defaultNo);
     setRedAmountInput("");
@@ -253,6 +256,7 @@ export function InvoicesSection({
         {filteredInvoices.map((inv) => {
           const special = isSpecialInvoice(inv.invoiceType);
           const needsRedFlush = (isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv));
+          const docSummary = describeInvoiceSummary(inv);
           const blocked = isMakerCheckerBlocked(inv.ownerId, inv.merchantId);
           const disabledReason = !canVerify
             ? "需财务核验权限"
@@ -284,17 +288,13 @@ export function InvoicesSection({
               </span>
               <span>
                 <strong className="price-text">
-                  {money(inv.amountCents / 100)}
+                  {formatMoneyFromCents(inv.amountCents)}
                 </strong>
               </span>
               <span>
                 <b>{inv.invoiceNo || "待开票"}</b>
-                {inv.redFlushInvoiceNo && (
-                  <small>
-                    {inv.state === "REQUESTED" || inv.state === "ISSUED"
-                      ? `历史红字号：${inv.redFlushInvoiceNo}`
-                      : `红字号：${inv.redFlushInvoiceNo}`}
-                  </small>
+                {docSummary.financeRedFlushSummary && (
+                  <small>{docSummary.financeRedFlushSummary}</small>
                 )}
                 {inv.rejectReason && (
                   <small className="warning-text">驳回：{inv.rejectReason}</small>
@@ -305,9 +305,7 @@ export function InvoicesSection({
                       needsRedFlush ? "warning-text" : "muted-text"
                     }
                   >
-                    {needsRedFlush
-                      ? `待红冲：${inv.redFlushReason}`
-                      : `红冲事由：${inv.redFlushReason}`}
+                    {`${docSummary.financeRedFlushReasonLabel}：${inv.redFlushReason}`}
                   </small>
                 )}
               </span>
@@ -423,7 +421,7 @@ export function InvoicesSection({
         }
         subtitle={
           invoiceModal
-            ? `${isSpecialInvoice(invoiceModal.item.invoiceType) ? "增值税专用发票" : "增值税普通发票"} · 开票金额 ${money(invoiceModal.item.amountCents / 100)}`
+            ? `${isSpecialInvoice(invoiceModal.item.invoiceType) ? "增值税专用发票" : "增值税普通发票"} · 开票金额 ${formatMoneyFromCents(invoiceModal.item.amountCents)}`
             : undefined
         }
         onClose={() => !actionBusy && setInvoiceModal(null)}
@@ -471,7 +469,7 @@ export function InvoicesSection({
                 <dt>可开票金额</dt>
                 <dd>
                   <strong className="price-text">
-                    {money(invoiceModal.item.amountCents / 100)}
+                    {formatMoneyFromCents(invoiceModal.item.amountCents)}
                   </strong>
                 </dd>
               </div>
@@ -555,12 +553,16 @@ export function InvoicesSection({
             {invoiceModal.mode === "detail" && (invoiceModal.item.invoiceNo || invoiceModal.item.redFlushInvoiceNo || Boolean(invoiceModal.item.history?.length)) && (
               <InvoiceHistory key={invoiceModal.item.id + ":" + invoiceModal.item.version}
                 load={() => api.resource<PlatformInvoiceItem>("invoices", invoiceModal.item.id)}
-                download={openEvidencePdf} />
+                download={openEvidencePdf}
+                currentState={invoiceModal.item.state}
+                currentInvoiceNo={invoiceModal.item.invoiceNo} />
             )}
             {(invoiceModal.item.invoiceNo ||
               invoiceModal.item.redFlushInvoiceNo ||
               invoiceModal.item.redFlushReason ||
-              invoiceModal.item.rejectReason) && (
+              invoiceModal.item.rejectReason) && (() => {
+              const modalDocSummary = describeInvoiceSummary(invoiceModal.item);
+              return (
               <div className="drawer-sub-section mt-14">
                 <div className="form-section-title">
                   开具与红冲归档记录
@@ -568,7 +570,7 @@ export function InvoicesSection({
                 <dl className="detail-kv-grid">
                   {invoiceModal.item.invoiceNo && (
                     <div>
-                      <dt>当前蓝字发票号</dt>
+                      <dt>{modalDocSummary.currentBlueLabel}</dt>
                       <dd className="copyable-field-row">
                         <b>{invoiceModal.item.invoiceNo}</b>
                         <CopyTextButton value={invoiceModal.item.invoiceNo} />
@@ -577,7 +579,7 @@ export function InvoicesSection({
                   )}
                   {invoiceModal.item.redFlushInvoiceNo && (
                     <div>
-                      <dt>已归档红字发票号</dt>
+                      <dt>{modalDocSummary.financeRedFlushDetailTerm}</dt>
                       <dd className="copyable-field-row">
                         <b>{invoiceModal.item.redFlushInvoiceNo}</b>
                         <CopyTextButton
@@ -588,7 +590,7 @@ export function InvoicesSection({
                   )}
                   {invoiceModal.item.redFlushedAt && (
                     <div>
-                      <dt>红冲登记时间</dt>
+                      <dt>{modalDocSummary.isHistoricalRedFlush ? "历史红冲登记时间" : "红冲登记时间"}</dt>
                       <dd>
                         {formatShanghaiDateTime(invoiceModal.item.redFlushedAt)}
                       </dd>
@@ -596,7 +598,7 @@ export function InvoicesSection({
                   )}
                   {invoiceModal.item.redFlushReason && (
                     <div className="full">
-                      <dt>红冲触发原因</dt>
+                      <dt>{modalDocSummary.isHistoricalRedFlush ? "历史红冲触发原因" : "红冲触发原因"}</dt>
                       <dd>{invoiceModal.item.redFlushReason}</dd>
                     </div>
                   )}
@@ -608,7 +610,8 @@ export function InvoicesSection({
                   )}
                 </dl>
               </div>
-            )}
+              );
+            })()}
 
             {(invoiceModal.mode === "issue" ||
               invoiceModal.mode === "redFlush") && (

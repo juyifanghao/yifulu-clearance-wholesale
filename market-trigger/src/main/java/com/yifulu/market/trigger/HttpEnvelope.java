@@ -17,12 +17,37 @@ final class HttpEnvelope {
         return new HttpEnvelope(Map.of("requestId", requestId, "data", data));
     }
 
+    static HttpEnvelope commandSuccess(String requestId, HttpData data, String txOutcome, boolean replayed) {
+        return new HttpEnvelope(Map.of(
+                "requestId", requestId,
+                "txOutcome", txOutcome,
+                "replayed", replayed,
+                "data", data));
+    }
+
     static HttpEnvelope project(String requestId, ResponseShape shape, Object source) {
         return new HttpEnvelope(Map.of("requestId", requestId, "data", shape.apply(source)));
     }
 
+    static HttpEnvelope commandProject(String requestId, ResponseShape shape, Object source, String txOutcome,
+            boolean replayed) {
+        return new HttpEnvelope(Map.of(
+                "requestId", requestId,
+                "txOutcome", txOutcome,
+                "replayed", replayed,
+                "data", shape.apply(source)));
+    }
+
     static HttpEnvelope error(String requestId, String code) {
         return new HttpEnvelope(Map.of("requestId", requestId, "code", code, "message", code));
+    }
+
+    static HttpEnvelope commandError(String requestId, String code, String txOutcome) {
+        return new HttpEnvelope(Map.of(
+                "requestId", requestId,
+                "code", code,
+                "message", code,
+                "txOutcome", txOutcome));
     }
 
     static String disclosureSnapshot(Codec codec, String scene, String raw) {

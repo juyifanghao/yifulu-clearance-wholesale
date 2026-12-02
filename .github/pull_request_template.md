@@ -1,17 +1,20 @@
 ## Requirement and change scope
 
+- Linked Issues (`Closes #...` / `Refs #...`):
 - Requirement IDs / authoritative baseline:
 - Existing source/call chain inspected:
 - User-visible outcome:
 
-## Git and review hygiene
+## Git and parallel collaboration hygiene
 
-- Branch created from latest `origin/main`:
-- This PR contains one reviewable slice:
-- Commit types/scopes used:
-- Formatting/refactor changes separated:
-- Generated files produced by the documented generator:
-- `docs/engineering/git-workflow.md` followed:
+- [ ] Branch created in an isolated worktree from latest `origin/main` (`python tools/worktree.py new ...`)
+- [ ] PR title follows Conventional Commits (`type(scope): summary`, used as Squash Merge subject on `main`)
+- [ ] This PR contains one reviewable slice (manual source diff <= 600 lines, or atomicity justified below)
+- [ ] Checked parallel worktree overlap (`python tools/worktree.py overlap`) and minimized shared hotspot edits
+- [ ] If Stacked PR, base branch & merge order are explicitly declared (`Base: ...`, merge after `#...`)
+- [ ] Generated files produced only by documented generators (`python tools/verify.py` / `build_console.py`)
+- [ ] Any HTTP route, command, error code, or DTO change updated `ApiOperationDocs.java` / `ApiSchemaDocs.java`, passed `python tools/verify.py` (incl. `check_api_docs.py`), and ran `python tools/generate_baseline.py --check` (or `--write` when counts changed)
+- [ ] `docs/engineering/git-workflow.md` followed
 
 ## Slice contract
 

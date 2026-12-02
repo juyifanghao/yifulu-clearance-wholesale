@@ -1,3 +1,5 @@
+import { formatMoneyFromCents, parseYuanToCents } from "../../domain/money";
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ImageLightbox } from "../../components/Overlays";
 import {
@@ -7,7 +9,7 @@ import {
   QueryErrorBanner,
   shortCode,
 } from "../../components/ui";
-import { MERCHANT_ACTOR_ROLE_LABEL } from "../../constants/domainLabels";
+import { resolveAfterSalesTimelineLabel } from "../../domain/afterSalesTimeline";
 import { api } from "../../services/api";
 import type { AfterSalesItem, ToastMessage } from "../../types";
 import {
@@ -34,7 +36,6 @@ import {
   SupplierTableSkeleton,
   SupplierTabs,
   copyTextToClipboard,
-  price,
 } from "./shared";
 
 type AfterSalesTab =
@@ -62,20 +63,6 @@ const STATE_META: Record<
   REFUNDING: { label: "退款处理中", tone: "blue", tab: "REFUND" },
   REFUNDED: { label: "已退款完结", tone: "green", tab: "DONE" },
   CLOSED: { label: "已关闭", tone: "gray", tab: "DONE" },
-};
-
-const TIMELINE_ACTION_LABEL: Record<string, string> = {
-  OPENED: "提交售后申请",
-  MERCHANT_APPROVED: "初审同意处理",
-  MERCHANT_REJECTED: "驳回售后申请",
-  PLATFORM_ARBITRATED_APPROVE: "平台裁决支持买家",
-  PLATFORM_ARBITRATED_REJECT: "平台裁决维持驳回",
-  BUYER_DISPUTED: "申请平台介入",
-  BUYER_WITHDREW: "主动撤回申请",
-  RETURN_SHIPPED: "寄出退货包裹",
-  RETURN_INSPECTED: "确认退货验货通过",
-  REFUND_REQUESTED: "生成正式退款单",
-  REFUND_CONFIRMED: "确认退款到账",
 };
 
 const APPROVE_PRESETS_REFUND = [
@@ -189,7 +176,7 @@ const fallbackMockDetails = (
     quantities: { line_1: 1 },
     lineCents: { line_1: 15000 },
     freightCents: 0,
-    totalRefundCents: Math.round((item.amount ?? 150) * 100),
+    totalRefundCents: parseYuanToCents(item.amount ?? 150) ?? 0,
     reason: item.reason,
     evidenceIds: [],
     state:
@@ -207,28 +194,28 @@ const fallbackMockDetails = (
     reviewDeadline: "",
     timeline: [],
     orderLinesSummary: item.item,
-    orderTotalCents: Math.round((item.amount ?? 150) * 100),
+    orderTotalCents: parseYuanToCents(item.amount ?? 150) ?? 0,
   }));
 };
 
 export function MerchantAfterSalesPage({
   merchantId,
   fallbackItems,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   onRefreshAfterSales,
   onNotify,
 }: {
   merchantId?: string;
   fallbackItems: AfterSalesItem[];
-  permissions?: string[];
+  access?: AccessContext;
   onRefreshAfterSales?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const effectiveMerchantId = merchantId || "m-001";
   const canReview =
-    !permissions || permissions.includes("merchant.aftersales.review");
+    hasPermission(access, "merchant.aftersales.review");
   const canRefundRequest =
-    !permissions || permissions.includes("merchant.refund.request");
+    hasPermission(access, "merchant.refund.request");
 
   const [cases, setCases] = useState<MerchantAfterSalesDetail[]>(() =>
     api.isLive() ? [] : fallbackMockDetails(fallbackItems, effectiveMerchantId),
@@ -504,7 +491,7 @@ export function MerchantAfterSalesPage({
                         <small>{item.reason}</small>
                       </span>
                       <span className="shipping-amount">
-                        {price(item.totalRefundCents / 100)}
+                        {formatMoneyFromCents(item.totalRefundCents)}
                       </span>
                       <span>
                         <i className={`supplier-status-pill tone-${meta.tone}`}>
@@ -843,9 +830,9 @@ function AfterSalesCaseDrawer({
           <div>
             <dt>申请退款金额</dt>
             <dd className="is-price">
-              {price(detail.totalRefundCents / 100)}
+              {formatMoneyFromCents(detail.totalRefundCents)}
               {detail.freightCents > 0
-                ? `（含运费 ${price(detail.freightCents / 100)}）`
+                ? `（含运费 ${formatMoneyFromCents(detail.freightCents)}）`
                 : ""}
             </dd>
           </div>
@@ -1089,7 +1076,7 @@ function AfterSalesCaseDrawer({
             <div className="supplier-readonly-note mb-12">
               <Icon name="coins" size={16} />
               <span>
-                应退金额 <b>{price(detail.totalRefundCents / 100)}</b>
+                应退金额 <b>{formatMoneyFromCents(detail.totalRefundCents)}</b>
                 ，确认后提交财务打款。
               </span>
             </div>
@@ -1130,25 +1117,27 @@ function AfterSalesCaseDrawer({
           <>
             <div className="order-section-title">处理进度时间线</div>
             <div className="merchant-timeline">
-              {detail.timeline.map((entry, idx) => (
-                <div className="merchant-timeline-item" key={idx}>
-                  <div>
-                    <b>
-                      [
-                      {MERCHANT_ACTOR_ROLE_LABEL[entry.actorRole] ??
-                        entry.actorRole}
-                      ]{" "}
-                      {TIMELINE_ACTION_LABEL[entry.action] ??
-                        STATE_META[entry.targetState]?.label ??
-                        "状态更新"}
-                    </b>
-                    <small>
-                      {(entry.occurredAt ?? "").replace("T", " ").slice(0, 19)}
-                    </small>
+              {detail.timeline.map((entry, idx) => {
+                const { actorLabel, actionLabel } = resolveAfterSalesTimelineLabel(
+                  entry.actorRole,
+                  entry.action,
+                  "merchant",
+                  STATE_META[entry.targetState]?.label ?? "状态更新",
+                );
+                return (
+                  <div className="merchant-timeline-item" key={idx}>
+                    <div>
+                      <b>
+                        [{actorLabel}] {actionLabel}
+                      </b>
+                      <small>
+                        {(entry.occurredAt ?? "").replace("T", " ").slice(0, 19)}
+                      </small>
+                    </div>
+                    {entry.note && <p>{formatTimelineNote(entry.note)}</p>}
                   </div>
-                  {entry.note && <p>{formatTimelineNote(entry.note)}</p>}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </>
         )}

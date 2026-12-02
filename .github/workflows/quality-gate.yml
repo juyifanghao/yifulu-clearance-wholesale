@@ -54,9 +54,17 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+
+      - name: Install Python gate dependencies
+        run: python -m pip install -r tools/requirements.txt
 
       - name: Build deployable live console
         run: python tools/build_console.py
+
+      - name: Verify frontend architecture, checkJs, and unit gates
+        run: npm --prefix clients/admin-web run test:fe-all
 
       - name: Verify core behavior and generated contracts
         run: python tools/verify.py

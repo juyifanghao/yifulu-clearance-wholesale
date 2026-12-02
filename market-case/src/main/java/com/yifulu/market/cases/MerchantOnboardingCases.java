@@ -66,13 +66,7 @@ public final class MerchantOnboardingCases {
                     caseSupport.emit(tx, actor, "MerchantApplicationSubmitted", merchant);
                     return merchant;
                 },
-                (tx, committed) -> {
-                    caseSupport.owner(actor, committed);
-                    if (caseSupport.settings.allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
-                            && !caseSupport.platformRoles(tx, actor).contains("ADMIN")) {
-                        throw new com.yifulu.market.types.BusinessException("SELLER_TYPE_NOT_ENABLED");
-                    }
-                });
+                (tx, committed) -> caseSupport.owner(actor, committed));
     }
 
     public Merchant reviewMerchant(Actor actor, String key, Commands.MerchantReview command) {
@@ -80,10 +74,6 @@ public final class MerchantOnboardingCases {
             caseSupport.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
             require(!caseSupport.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
-            if (command.approve()) {
-                SellerType resolvedType = command.sellerType() == null ? SellerType.MERCHANT : command.sellerType();
-                caseSupport.requireSellerTypeAllowed(resolvedType);
-            }
         }, tx -> {
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
             String normalizedPayee = "";
@@ -126,6 +116,9 @@ public final class MerchantOnboardingCases {
                     merchant);
             caseSupport.emit(tx, actor, command.approve() ? "MerchantApproved" : "MerchantRejected", next);
             return next;
+        }, (tx, committed) -> {
+            caseSupport.platform(tx, actor, "platform.merchant.review");
+            require(!caseSupport.isMerchantMember(tx, actor, committed.id()), "SELF_APPROVAL_FORBIDDEN");
         });
     }
 
@@ -134,7 +127,6 @@ public final class MerchantOnboardingCases {
             caseSupport.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
             require(!caseSupport.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
-            caseSupport.requireSellerTypeAllowed(command.sellerType());
         }, tx -> {
             caseSupport.requireSellerTypeAllowed(command.sellerType());
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());

@@ -42,20 +42,6 @@ export const AFTERSALES_RAW_LABEL: Record<string, string> = {
   CLOSED: "已关闭",
 };
 
-export const AFTERSALES_STATE_EXPLAIN: Record<string, string> = {
-  APPLIED:
-    "买家已提交售后申请，等待商家初审；若商家驳回且买家发起申诉，将由平台介入裁决。",
-  REJECTED:
-    "该售后申请已被驳回，买家可在申诉有效期内补充说明申请平台介入。",
-  DISPUTED: "买家已申请平台介入，请核查双方举证材料后做出裁决。",
-  RETURN_REQUIRED: "已同意退货退款，等待买家填写退货物流单号。",
-  RETURN_IN_TRANSIT: "买家已寄出退货商品，等待商家收货验货。",
-  APPROVED: "售后申请已通过，可生成退款单交由财务执行打款。",
-  REFUNDING: "已生成退款单，等待财务在「财务与对账」中完成退款确认。",
-  REFUNDED: "退款已确认到账，本笔售后已完成。",
-  CLOSED: "该售后申请已终结关闭（买家撤回、申诉超时或平台裁决驳回），对应退款额度已释放。",
-};
-
 export const ACTOR_ROLE_LABEL: Record<string, string> = {
   BUYER: "采购买家",
   MERCHANT: "商家客服",
@@ -181,31 +167,7 @@ export const financeRefundStateDisplay = (state: string): string =>
               ? "已取消"
               : state;
 
-const ISO_TZ_RE =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
-
-export const parseShanghaiInputTime = (value: string): number =>
-  Date.parse(value + "+08:00");
-
-export const formatShanghaiDateTime = (
-  raw?: string | null,
-  includeSeconds = false,
-): string => {
-  if (!raw) return "";
-  const trimmed = String(raw).trim();
-  if (!trimmed) return "";
-  if (!ISO_TZ_RE.test(trimmed)) {
-    return trimmed.replace("T", " ").slice(0, includeSeconds ? 19 : 16);
-  }
-  const ms = Date.parse(trimmed);
-  if (Number.isNaN(ms)) {
-    return trimmed.replace("T", " ").slice(0, includeSeconds ? 19 : 16);
-  }
-  const bj = new Date(ms + 8 * 3600_000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const base = `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}`;
-  return includeSeconds ? `${base}:${pad(bj.getUTCSeconds())}` : base;
-};
+export { parseShanghaiInputTime, formatShanghaiDateTime } from "../domain/dateTime";
 
 export const humanizeReconciliationMismatch = (raw: string): {
   tag: string;
@@ -412,68 +374,7 @@ export const humanizeAuditCommand = (cmd: string): string =>
 export const humanizeAuditTarget = (targetType: string): string =>
   AUDIT_TARGET_LABEL[targetType] ?? (targetType || "业务对象");
 
-export const PLATFORM_PERM_GROUPS: Array<{ title: string; codes: string[] }> = [
-  {
-    title: "商家与商品审核",
-    codes: [
-      "platform.merchant.review",
-      "platform.clearance.review",
-      "platform.wholesale.review",
-      "platform.catalog.manage",
-    ],
-  },
-  {
-    title: "订单与售后仲裁",
-    codes: ["platform.order.read", "platform.aftersales.decide"],
-  },
-  {
-    title: "财务核验与对账",
-    codes: ["platform.payment.verify", "platform.reconciliation.read"],
-  },
-  {
-    title: "系统与权限",
-    codes: ["platform.role.manage", "platform.audit.read"],
-  },
-];
-
-export const MERCHANT_PERM_GROUPS: Array<{ title: string; codes: string[] }> = [
-  {
-    title: "商品与清仓发布",
-    codes: [
-      "merchant.clearance.create",
-      "merchant.clearance.edit",
-      "merchant.wholesale.create",
-      "merchant.wholesale.edit",
-    ],
-  },
-  {
-    title: "库存与询盘报价",
-    codes: [
-      "merchant.inventory.read",
-      "merchant.inventory.adjust",
-      "merchant.quote.read",
-      "merchant.quote.reply",
-    ],
-  },
-  {
-    title: "订单发货与核销",
-    codes: [
-      "merchant.order.read",
-      "merchant.order.ship",
-      "merchant.pickup.verify",
-    ],
-  },
-  {
-    title: "售后与店铺管理",
-    codes: [
-      "merchant.aftersales.read",
-      "merchant.aftersales.review",
-      "merchant.refund.request",
-      "merchant.staff.manage",
-      "merchant.shop.edit",
-    ],
-  },
-];
+export { PLATFORM_PERM_GROUPS, MERCHANT_PERM_GROUPS } from "../domain/accessControl";
 
 export const PLATFORM_PRESET_ROLE_OPTIONS = [
   {

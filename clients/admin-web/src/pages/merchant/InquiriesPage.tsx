@@ -1,3 +1,6 @@
+import { multiplyYuanQtyToCents } from "../../domain/money";
+import { formatShanghaiDate } from "../../domain/dateTime";
+import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission } from "../../domain/accessControl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MerchantProductVisual } from "../../components/MerchantProductVisual";
 import {
@@ -139,7 +142,7 @@ const exportQuotesCsv = (quotes: Quote[]) => {
     quote.expires,
   ]);
   downloadCsvFile(
-    `清仓议价单-${new Date().toISOString().slice(0, 10)}.csv`,
+    `清仓议价单-${formatShanghaiDate()}.csv`,
     headers,
     rows,
   );
@@ -171,7 +174,7 @@ const exportAppointmentsCsv = (items: MerchantAppointmentItem[]) => {
     ];
   });
   downloadCsvFile(
-    `实地看货预约-${new Date().toISOString().slice(0, 10)}.csv`,
+    `实地看货预约-${formatShanghaiDate()}.csv`,
     headers,
     rows,
   );
@@ -181,7 +184,7 @@ export function InquiriesPage({
   quotes,
   products,
   merchantId,
-  permissions,
+  access = ANONYMOUS_ACCESS,
   merchantName,
   loading = false,
   onQuoteChange,
@@ -190,7 +193,7 @@ export function InquiriesPage({
   quotes: Quote[];
   products: Product[];
   merchantId?: string;
-  permissions?: string[];
+  access?: AccessContext;
   merchantName?: string;
   loading?: boolean;
   onQuoteChange: (quote: Quote) => void;
@@ -326,11 +329,9 @@ export function InquiriesPage({
   };
 
   const canReply =
-    !permissions || permissions.includes("merchant.quote.reply");
+    hasPermission(access, "merchant.quote.reply");
   const canReplyAppointment =
-    !permissions ||
-    permissions.includes("merchant.quote.reply") ||
-    permissions.includes("merchant.clearance.edit");
+    hasAnyPermission(access, ["merchant.quote.reply", "merchant.clearance.edit"]);
 
   const counts = {
     WAIT: quotes.filter((quote) => quote.status === "待回复").length,
@@ -1186,8 +1187,8 @@ function InquiryReply({
       setError("当前账号没有报价权限");
       return;
     }
-    const amount = Number.parseFloat(unitPrice);
-    if (!Number.isFinite(amount) || amount <= 0) {
+    const goodsCents = multiplyYuanQtyToCents(unitPrice, quote.quantity);
+    if (goodsCents === null || goodsCents <= 0) {
       setError("请填写有效的含税单价");
       return;
     }
@@ -1204,7 +1205,7 @@ function InquiryReply({
     setBusy(true);
     try {
       const updated = await api.issueQuote(quote, {
-        unitPrice: amount,
+        unitPrice,
         expiresAt: expiry.toISOString(),
       });
       onChange(updated);
