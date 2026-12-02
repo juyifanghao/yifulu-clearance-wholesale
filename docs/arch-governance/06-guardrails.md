@@ -28,6 +28,18 @@
 | GUARD-02 | 每个 `ReadView` 必须在 `ReadAccessPolicy.matrix()` 中有规则；权限前缀正确；`shipments` 列表/资源可见性对齐被测试锁定 | BATCH-07；`ReadAccessMatrixTest` |
 | GUARD-08 | `LIVE_MODE=true` 且 `PII_ALLOW_PLAINTEXT_READ` 缺省时必须 fail-closed；显式值优先 | BATCH-11；`PiiPlaintextDefaultTest` |
 
+## 棘轮式 DDD 可读性与代码卫生门禁（`market-app/src/test/java/com/yifulu/market/CodeHygieneArchitectureTest.java`）
+
+> 以下 5 条 ArchUnit 规则均采用棘轮冻结白名单（允许历史类逐步迁出/瘦身，禁止新增违规），并附带同文件测试态反例证伪 `@Test` 验证规则确实会拦截违规字节码。
+
+| 编号 | 规则 | 作用 |
+|---|---|---|
+| GUARD-09 | `legacy_container_classes_do_not_gain_new_nested_types` | 冻结 `Records`、`CommandRequests`、`DedicatedRequests`、`ScalarRequests`、`CommandResponses`、`ReadResponses` 既有嵌套类型白名单，禁止新增嵌套类 |
+| GUARD-10 | `new_api_dto_top_level_classes_use_request_or_response_dto_suffix` | `com.yifulu.market.api.dto` 中除冻结历史白名单（9 类）外，新增顶层类型必须以 `RequestDTO` 或 `ResponseDTO` 结尾 |
+| GUARD-11 | `new_aggregates_are_top_level_classes` | 除冻结 `Records` 内 8 个历史嵌套聚合外，新增具体 `Aggregate` 必须为独立文件顶层类 |
+| GUARD-12 | `new_aggregates_stay_within_cohesive_field_budget` | 除冻结的 15 个历史宽聚合外，具体 `Aggregate` 声明的非静态实例字段不得超过 12 个 |
+| GUARD-13 | `case_classes_other_than_legacy_case_support_do_not_expose_public_instance_fields` | `com.yifulu.market.cases` 中除历史 `CaseSupport` 外，禁止声明 `public` 非静态字段 |
+
 ## 计划中
 
 | 编号 | 规则 | 依赖 |
