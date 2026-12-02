@@ -743,6 +743,10 @@ def collect_operation_error_codes(root: Path = ROOT) -> dict[str, set[str]]:
             | {"RATE_LIMITED", "UNAUTHORIZED", "SUPPLIER_DISABLED", "NOT_FOUND", "DATABASE_RETRYABLE_CONFLICT"},
             [("FulfillmentCases", "authenticateSupplierApi"), ("FulfillmentCases", "supplierApiShip")],
         ),
+        "GET /api/orders/{orderId}/aftersales-pools": (
+            session_auth_codes | {"NOT_FOUND"},
+            [("ResourceQueryService", "afterSalesPools")],
+        ),
         "GET /api/pickup-code/{shipmentId}": (
             session_auth_codes | {"NOT_FOUND"},
             [("FulfillmentCases", "pickupCode")],

@@ -600,6 +600,15 @@ public final class ApiRouter {
                             ok(SpecialContract.PICKUP_CODE,
                                     Map.of("code", fulfillment.pickupCode(actor, request.path().substring(17))),
                                     requestId));
+                if (request.method().equals("GET") && request.path().startsWith("/api/orders/")
+                        && request.path().endsWith("/aftersales-pools")) {
+                    String orderId = request.path().substring("/api/orders/".length(),
+                            request.path().length() - "/aftersales-pools".length());
+                    if (orderId.isBlank() || orderId.contains("/"))
+                        throw new BusinessException("NOT_FOUND");
+                    return completeSuccess(request, actorId, requestId, startNanos,
+                            ok(SpecialContract.AFTER_SALES_POOLS, queries.afterSalesPools(actor, orderId), requestId));
+                }
                 if (request.method().equals("GET") && request.path().startsWith("/api/shipments/")
                         && request.path().endsWith("/tracking")) {
                     String sid = request.path().substring("/api/shipments/".length(),

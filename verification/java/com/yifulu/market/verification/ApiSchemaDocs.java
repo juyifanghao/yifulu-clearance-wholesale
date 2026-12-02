@@ -240,6 +240,12 @@ final class ApiSchemaDocs {
                 "微信发货同步状态：`PENDING`（待上传或退避重试）、`SYNCED`（已成功同步）、`FAILED`（暂态失败待重试）、`DEAD`（重试耗尽待人工核查）、`SKIPPED_NON_WECHAT` 或 `SKIPPED_NOT_CONFIGURED`。");
         s("CommandResponsesWholesaleOffer", "批发商品（SKU）详情响应", "批发商品的 SPU/SKU、阶梯价、起订步长、规格字典、图文详情及仓配代发配置。");
 
+        s("ReadResponsesAfterSalesPools", "订单售后各来源池可退上限快照",
+                "按后端权威策略 `RefundTargetPolicy` 实时计算的订单行级各来源池剩余可退数量（已扣除进行中售后与已退款件数）。",
+                "lines", "按订单行号映射的来源池剩余可退容量字典（键为 `lineId`）。");
+        s("ReadResponsesAfterSalesLinePool", "单个订单行各售后来源池可退容量明细",
+                "精确披露单个订单行在整单剩余、已签收池、未发货池及各在途包裹中的可退件数上限与必选来源标记。",
+                "received", "该订单行累计已确认签收或门店核销的商品件数（非负整数）。");
         s("ReadResponsesAuditEntry", "不可篡改操作审计日志条目", "每次写命令在事务内原子落库的审计记录，含命令名、操作人、目标聚合与幂等键摘要。");
         s("ReadResponsesDispatchLine", "代发派单商品明细行", "下发给合作供应商的待发商品行（供应商视角自动隐藏内部采购结算单价）。");
         s("ReadResponsesFulfillmentDispatch", "合作供应商代发派单详情", "订单付款后按代发供应商拆分生成的隔离履约单，含实时可发余量与在途待归属件数。",
@@ -813,5 +819,15 @@ final class ApiSchemaDocs {
         f("disputedAfterSales", "当前买家已申请平台介入、等待独立仲裁员裁决的争议售后单笔数。");
         f("dispatchState", "供应商代发对账行所属派单的当前履约状态。");
         f("orderState", "供应商代发对账行关联主订单的当前状态。");
+        f("wholeRemaining", "该订单行扣除进行中售后冻结与已退款件数后的整单剩余可退件数（非负整数）。");
+        f("postReceiptAvailable", "该订单行已签收池（`POST_RECEIPT` 或退货退款）当前实际剩余可申请件数（已扣除进行中售后与已退款件数）。");
+        f("postReceiptOccupied", "该订单行已签收商品中已被进行中售后占用或已完成退款的累计件数（非负整数）。");
+        f("unshippedAvailable", "该订单行未发货池（门店自提订单含待提包裹）扣除进行中售后与冻结后当前剩余可退件数。");
+        f("inTransitByShipment", "按在途快递包裹 ID 映射的剩余可退件数字典（已扣除签收、在途已退、冻结及进行中在途售后占额）。");
+        f("preReceiptAutoAvailable", "选择未签收商品（`PRE_RECEIPT`）且未指定单个包裹时当前允许申请的最大可退件数（单在途包裹时含顺延额度）。");
+        f("requiresPoolSelection", "是否同时存在已签收与未签收可退商品（为 `true` 时仅退款须显式指定 `refundPool` 或 `shipmentId`）。");
+        f("requiresShipmentSelection", "是否存在多个仍有可退余量的在途快递包裹（为 `true` 时退在途商品须显式指定 `shipmentId`）。");
+        f("preReceiptHistoricalBlocked", "是否因存在待核实的历史多包裹在途退款而暂不允许自动扣减未签收池。");
+        f("blockedCode", "若该订单行当前整体禁止新增售后则返回对应业务错误码（如 `NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS`），否则为空字符串。");
     }
 }

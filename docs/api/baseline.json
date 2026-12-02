@@ -1,9 +1,9 @@
 {
   "commands": 80,
   "commandPaths": 80,
-  "nonCommandPaths": 35,
-  "paths": 115,
-  "schemas": 167,
+  "nonCommandPaths": 36,
+  "paths": 116,
+  "schemas": 169,
   "migrations": [
     "V1",
     "V2",

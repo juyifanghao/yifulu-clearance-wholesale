@@ -632,6 +632,14 @@ export const storefrontApi = {
     );
   },
 
+  async loadAfterSalesPools(
+    orderId: string,
+  ): Promise<import("../../domain/afterSalesPoolCap").AfterSalesPoolsSnapshot> {
+    return rawRequest<
+      import("../../domain/afterSalesPoolCap").AfterSalesPoolsSnapshot
+    >(`/api/orders/${encodeURIComponent(orderId)}/aftersales-pools`);
+  },
+
   async loadBuyerShipments(): Promise<BuyerShipment[]> {
     return this.loadBuyerView<BuyerShipment>("shipments");
   },

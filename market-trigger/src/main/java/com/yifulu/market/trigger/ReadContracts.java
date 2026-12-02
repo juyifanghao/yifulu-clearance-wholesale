@@ -135,6 +135,9 @@ public final class ReadContracts {
             ReadModelMapper::from);
     static final ResponseShape WAYBILL_RESULT = model(WaybillResult.class, ReadResponses.WaybillResult.class,
             ReadModelMapper::from);
+    static final ResponseShape AFTER_SALES_POOLS = model(
+            com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability.class,
+            ReadResponses.AfterSalesPools.class, ReadModelMapper::from);
 
     static final ResponseShape TEXTS = list(TEXT);
     static final ResponseShape PUBLIC_LOT = fields()

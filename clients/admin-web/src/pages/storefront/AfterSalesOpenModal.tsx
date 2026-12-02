@@ -4,6 +4,16 @@ import { formatYuan, shortDocNo } from "./storefrontFormat";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { SfIcon } from "./StorefrontIcons";
 import { MultiImageUploadGrid } from "./StorefrontWidgets";
+import {
+  clampAfterSalesQuantities,
+  listSelectableInTransitShipments,
+  resolveAfterSalesLineCap,
+  shipmentPhysicalInTransitQty,
+  summarizeOrderAfterSalesPools,
+  type AfterSalesPoolsSnapshot,
+  type AfterSalesType,
+  type ResolvedLineCap,
+} from "../../domain/afterSalesPoolCap";
 
 export function lineBudgetRemainingQty(
   order: BuyerOrder,
@@ -13,6 +23,73 @@ export function lineBudgetRemainingQty(
   const held = Number(order.refundBudget?.heldQty?.[lineId] ?? 0);
   const paid = Number(order.refundBudget?.paidQty?.[lineId] ?? 0);
   return Math.max(0, lineQty - held - paid);
+}
+
+function buildFallbackCap(
+  order: BuyerOrder,
+  lineId: string,
+  lineQty: number,
+  afType: AfterSalesType,
+): ResolvedLineCap {
+  const rem = lineBudgetRemainingQty(order, lineId, lineQty);
+  const rec = Number(order.received?.[lineId] ?? 0);
+  const maxQty = afType === "RETURN_REFUND" ? Math.min(rem, rec) : rem;
+  return {
+    maxQty,
+    received: rec,
+    postReceiptAvailable: Math.min(rem, rec),
+    postReceiptOccupied: 0,
+    shipmentPhysicalInTransit: null,
+    shipmentOccupied: 0,
+    needsPoolSelection: false,
+    needsShipmentSelection: false,
+    blockedCode: "",
+    caption:
+      afType === "RETURN_REFUND"
+        ? `已签收 ${rec} · 最多可退 ${maxQty}`
+        : `最多可退 ${maxQty}`,
+  };
+}
+
+function computeOrderLineCaps(
+  targetOrder: BuyerOrder,
+  shipments: BuyerShipment[],
+  snapshot: AfterSalesPoolsSnapshot | null,
+  targetType: AfterSalesType,
+  targetValue: string,
+): Record<string, ResolvedLineCap> {
+  const effectiveTarget = targetType === "RETURN_REFUND" ? "" : targetValue;
+  const selectedShipment =
+    effectiveTarget &&
+    effectiveTarget !== "PRE_RECEIPT" &&
+    effectiveTarget !== "POST_RECEIPT"
+      ? shipments.find(
+          (s) => s.id === effectiveTarget && s.orderId === targetOrder.id,
+        )
+      : undefined;
+  const result: Record<string, ResolvedLineCap> = {};
+  for (const line of targetOrder.lines) {
+    const linePool = snapshot?.lines?.[line.lineId];
+    if (linePool) {
+      const physical = selectedShipment
+        ? shipmentPhysicalInTransitQty(selectedShipment, line.lineId)
+        : null;
+      result[line.lineId] = resolveAfterSalesLineCap(
+        linePool,
+        targetType,
+        effectiveTarget,
+        physical,
+      );
+    } else {
+      result[line.lineId] = buildFallbackCap(
+        targetOrder,
+        line.lineId,
+        line.quantity,
+        targetType,
+      );
+    }
+  }
+  return result;
 }
 
 export function AfterSalesOpenModal({
@@ -28,14 +105,16 @@ export function AfterSalesOpenModal({
   onSubmitted: () => Promise<void>;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
-  const [afType, setAfType] = useState<"REFUND_ONLY" | "RETURN_REFUND">(
-    "REFUND_ONLY",
-  );
+  const [afType, setAfType] = useState<AfterSalesType>("REFUND_ONLY");
   const [afReason, setAfReason] = useState("");
   const [refundTarget, setRefundTarget] = useState("");
   const [afQtys, setAfQtys] = useState<Record<string, string>>({});
   const [afFiles, setAfFiles] = useState<File[]>([]);
   const [afIncludeFreight, setAfIncludeFreight] = useState(false);
+  const [pools, setPools] = useState<AfterSalesPoolsSnapshot | null>(null);
+  const [poolsLoading, setPoolsLoading] = useState(false);
+  const [poolsError, setPoolsError] = useState("");
+  const [poolsReloadTick, setPoolsReloadTick] = useState(0);
   const [modalError, setModalError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -74,11 +153,46 @@ export function AfterSalesOpenModal({
     setModalError("");
     const defaults: Record<string, string> = {};
     for (const line of order.lines) {
-      const rem = lineBudgetRemainingQty(order, line.lineId, line.quantity);
-      defaults[line.lineId] = String(rem);
+      defaults[line.lineId] = String(
+        lineBudgetRemainingQty(order, line.lineId, line.quantity),
+      );
     }
     setAfQtys(defaults);
   }, [order]);
+
+  useEffect(() => {
+    if (!order) return;
+    let cancelled = false;
+    setPools(null);
+    setPoolsError("");
+    setPoolsLoading(true);
+    storefrontApi
+      .loadAfterSalesPools(order.id)
+      .then((snapshot) => {
+        if (cancelled) return;
+        setPools(snapshot);
+        setPoolsLoading(false);
+        const nextQtys: Record<string, string> = {};
+        for (const line of order.lines) {
+          const linePool = snapshot.lines?.[line.lineId];
+          const maxQty = linePool
+            ? resolveAfterSalesLineCap(linePool, "REFUND_ONLY", "").maxQty
+            : lineBudgetRemainingQty(order, line.lineId, line.quantity);
+          nextQtys[line.lineId] = String(maxQty);
+        }
+        setAfQtys(nextQtys);
+      })
+      .catch((cause) => {
+        if (cancelled) return;
+        setPoolsError(
+          translateStorefrontError(cause, "获取各来源池可退上限失败，请重试"),
+        );
+        setPoolsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [order, poolsReloadTick]);
 
   useEffect(() => {
     if (!order) return;
@@ -89,6 +203,46 @@ export function AfterSalesOpenModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [order, onClose]);
 
+  const poolSummary = useMemo(
+    () => summarizeOrderAfterSalesPools(pools),
+    [pools],
+  );
+
+  const selectableParcels = useMemo(() => {
+    if (!order) return [];
+    if (pools) {
+      return listSelectableInTransitShipments(order.id, shipments, pools);
+    }
+    return shipments
+      .filter(
+        (parcel) =>
+          parcel.orderId === order.id &&
+          parcel.method === "SHIP" &&
+          Object.entries(parcel.quantities).some(
+            ([line, qty]) =>
+              qty >
+              (parcel.received?.[line] ?? 0) +
+                (parcel.inTransitRefunded?.[line] ?? 0),
+          ),
+      )
+      .map((shipment) => ({
+        shipment,
+        remainingQty: Object.keys(shipment.quantities).reduce(
+          (sum, line) => sum + shipmentPhysicalInTransitQty(shipment, line),
+          0,
+        ),
+      }));
+  }, [order, pools, shipments]);
+
+  const lineCaps = useMemo(() => {
+    if (!order) return {} as Record<string, ResolvedLineCap>;
+    return computeOrderLineCaps(order, shipments, pools, afType, refundTarget);
+  }, [order, shipments, pools, afType, refundTarget]);
+
+  const canReturnRefund = pools
+    ? poolSummary.totalPostReceiptAvailable > 0
+    : totalReceivedQty > 0;
+
   const canIncludeFreight = useMemo(() => {
     if (!order || refundableFreightCents <= 0 || totalShippedQty > 0) {
       return false;
@@ -96,7 +250,11 @@ export function AfterSalesOpenModal({
     return order.lines.every((line) => {
       const rem = lineBudgetRemainingQty(order, line.lineId, line.quantity);
       const val = Math.floor(Number(afQtys[line.lineId] ?? "0") || 0);
-      return val === rem && rem === line.quantity - Number(order.refundBudget?.paidQty?.[line.lineId] ?? 0);
+      return (
+        val === rem &&
+        rem ===
+          line.quantity - Number(order.refundBudget?.paidQty?.[line.lineId] ?? 0)
+      );
     });
   }, [afQtys, order, refundableFreightCents, totalShippedQty]);
 
@@ -106,30 +264,98 @@ export function AfterSalesOpenModal({
 
   if (!order) return null;
 
-  const switchAfType = (nextType: "REFUND_ONLY" | "RETURN_REFUND") => {
-    if (nextType === "RETURN_REFUND" && totalReceivedQty === 0) return;
+  const applyClampedCaps = (nextType: AfterSalesType, nextTarget: string) => {
+    const nextCaps = computeOrderLineCaps(
+      order,
+      shipments,
+      pools,
+      nextType,
+      nextTarget,
+    );
+    const numericCaps: Record<string, number> = {};
+    for (const line of order.lines) {
+      numericCaps[line.lineId] = nextCaps[line.lineId]?.maxQty ?? 0;
+    }
+    setAfQtys((prev) =>
+      clampAfterSalesQuantities(
+        order.lines.map((line) => line.lineId),
+        prev,
+        numericCaps,
+      ),
+    );
+  };
+
+  const switchAfType = (nextType: AfterSalesType) => {
+    if (nextType === "RETURN_REFUND" && !canReturnRefund) return;
     setAfType(nextType);
     setModalError("");
-    if (nextType === "RETURN_REFUND") {
-      setAfQtys((prev) => {
-        const next: Record<string, string> = {};
-        for (const line of order.lines) {
-          const rem = lineBudgetRemainingQty(order, line.lineId, line.quantity);
-          const rec = Number(order.received?.[line.lineId] ?? 0);
-          const maxQty = Math.min(rem, rec);
-          const cur = Math.max(
-            0,
-            Math.floor(Number(prev[line.lineId] ?? "0") || 0),
-          );
-          next[line.lineId] = String(Math.min(cur || maxQty, maxQty));
-        }
-        return next;
-      });
+    applyClampedCaps(nextType, nextType === "RETURN_REFUND" ? "" : refundTarget);
+  };
+
+  const switchRefundTarget = (nextTarget: string) => {
+    setRefundTarget(nextTarget);
+    setModalError("");
+    applyClampedCaps(afType, nextTarget);
+  };
+
+  const refreshPoolsAfterError = async () => {
+    try {
+      const fresh = await storefrontApi.loadAfterSalesPools(order.id);
+      setPools(fresh);
+      const freshSummary = summarizeOrderAfterSalesPools(fresh);
+      let nextType: AfterSalesType = afType;
+      if (nextType === "RETURN_REFUND" && freshSummary.totalPostReceiptAvailable <= 0) {
+        nextType = "REFUND_ONLY";
+        setAfType(nextType);
+      }
+      const freshParcelIds = new Set(
+        listSelectableInTransitShipments(order.id, shipments, fresh).map(
+          (item) => item.shipment.id,
+        ),
+      );
+      let nextTarget = refundTarget;
+      if (
+        nextTarget &&
+        nextTarget !== "PRE_RECEIPT" &&
+        nextTarget !== "POST_RECEIPT" &&
+        !freshParcelIds.has(nextTarget)
+      ) {
+        nextTarget = "";
+        setRefundTarget("");
+      }
+      const freshCaps = computeOrderLineCaps(
+        order,
+        shipments,
+        fresh,
+        nextType,
+        nextTarget,
+      );
+      const numericCaps: Record<string, number> = {};
+      for (const line of order.lines) {
+        numericCaps[line.lineId] = freshCaps[line.lineId]?.maxQty ?? 0;
+      }
+      setAfQtys((prev) =>
+        clampAfterSalesQuantities(
+          order.lines.map((line) => line.lineId),
+          prev,
+          numericCaps,
+        ),
+      );
+    } catch {
+      // Keep original submission error visible; user can still retry manually.
     }
   };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (poolsLoading) {
+      setModalError("正在核对各来源池可退上限，请稍候");
+      return;
+    }
+    if (poolsError || !pools) {
+      setModalError(poolsError || "尚未获取到最新可退上限，请先重新核对");
+      return;
+    }
     if (!afReason.trim()) {
       setModalError("请简要填写申请退款或售后的具体原因");
       return;
@@ -141,10 +367,19 @@ export function AfterSalesOpenModal({
 
     const quantities: Record<string, number> = {};
     for (const line of order.lines) {
-      const rem = lineBudgetRemainingQty(order, line.lineId, line.quantity);
-      const rec = Number(order.received?.[line.lineId] ?? 0);
-      const maxAllowed = afType === "RETURN_REFUND" ? Math.min(rem, rec) : rem;
+      const cap = lineCaps[line.lineId];
+      const maxAllowed = cap?.maxQty ?? 0;
       const raw = Math.floor(Number(afQtys[line.lineId] ?? "0") || 0);
+      if (raw > 0 && cap?.blockedCode) {
+        setModalError(
+          translateStorefrontError({ code: cap.blockedCode }, "当前商品暂不可发起售后"),
+        );
+        return;
+      }
+      if (raw > 0 && afType === "REFUND_ONLY" && !refundTarget && cap?.needsPoolSelection) {
+        setModalError("请选择本次退款对应已签收还是未签收商品");
+        return;
+      }
       if (raw > maxAllowed) {
         setModalError(
           `商品「${line.title}」最多可退 ${maxAllowed} 件，请调整数量`,
@@ -188,6 +423,7 @@ export function AfterSalesOpenModal({
       await onSubmitted();
     } catch (cause) {
       setModalError(translateStorefrontError(cause, "提交售后申请失败"));
+      void refreshPoolsAfterError();
     } finally {
       setSubmitting(false);
     }
@@ -232,62 +468,95 @@ export function AfterSalesOpenModal({
                 type="button"
                 role="radio"
                 aria-checked={afType === "RETURN_REFUND"}
-                disabled={totalReceivedQty === 0}
-                className={`sf-af-radio-card ${afType === "RETURN_REFUND" ? "is-selected" : ""} ${totalReceivedQty === 0 ? "is-disabled" : ""}`}
+                disabled={!canReturnRefund}
+                className={`sf-af-radio-card ${afType === "RETURN_REFUND" ? "is-selected" : ""} ${!canReturnRefund ? "is-disabled" : ""}`}
                 onClick={() => switchAfType("RETURN_REFUND")}
               >
                 <b>退货退款</b>
                 <small>
                   {totalReceivedQty === 0
                     ? "包裹签收后可申请退货退款"
-                    : "已签收商品寄回退货并退款"}
+                    : !canReturnRefund
+                      ? "已签收商品暂无剩余可退数量"
+                      : "已签收商品寄回退货并退款"}
                 </small>
               </button>
             </div>
           </div>
 
+          {poolsLoading && (
+            <div className="sf-inline-notice">
+              正在核对各来源池剩余可退数量…
+            </div>
+          )}
+          {poolsError && (
+            <div className="sf-inline-alert">
+              <span>{poolsError}</span>{" "}
+              <button
+                type="button"
+                className="sf-btn sf-btn-ghost sf-btn-sm"
+                onClick={() => setPoolsReloadTick((n) => n + 1)}
+              >
+                重新核对
+              </button>
+            </div>
+          )}
+
           <div className="sf-block-field">
             <span>申请数量 *</span>
             {afType === "REFUND_ONLY" && totalShippedQty > 0 && (
-              <label>退款对应的货物
-                <select value={refundTarget} onChange={(event) => setRefundTarget(event.target.value)}>
+              <label>
+                退款对应的货物
+                <select
+                  value={refundTarget}
+                  onChange={(event) => switchRefundTarget(event.target.value)}
+                >
                   <option value="">自动识别唯一来源</option>
-                  <option value="PRE_RECEIPT">未签收商品</option>
-                  {totalReceivedQty > 0 && <option value="POST_RECEIPT">已签收商品</option>}
-                  {shipments.filter(parcel => parcel.orderId === order.id && parcel.method === "SHIP"
-                    && Object.entries(parcel.quantities).some(([line, qty]) => qty >
-                      (parcel.received?.[line] ?? 0) + (parcel.inTransitRefunded?.[line] ?? 0)))
-                    .map(parcel => <option key={parcel.id} value={parcel.id}>
+                  <option value="PRE_RECEIPT">
+                    未签收商品
+                    {pools ? `（可退 ${poolSummary.totalPreReceiptAvailable} 件）` : ""}
+                  </option>
+                  {totalReceivedQty > 0 &&
+                    (!pools || poolSummary.totalPostReceiptAvailable > 0) && (
+                      <option value="POST_RECEIPT">
+                        已签收商品
+                        {pools
+                          ? `（可退 ${poolSummary.totalPostReceiptAvailable} 件）`
+                          : ""}
+                      </option>
+                    )}
+                  {selectableParcels.map(({ shipment: parcel, remainingQty }) => (
+                    <option key={parcel.id} value={parcel.id}>
                       在途包裹 · {parcel.carrier} {parcel.trackingNo || parcel.id}
-                    </option>)}
+                      {pools ? `（可退 ${remainingQty} 件）` : ""}
+                    </option>
+                  ))}
                 </select>
               </label>
             )}
+            {afType === "REFUND_ONLY" &&
+              pools &&
+              !refundTarget &&
+              poolSummary.anyRequiresPoolSelection && (
+                <small>
+                  当前订单同时存在已签收与未签收可退商品，请在上方选择本次退款对应的货物来源
+                </small>
+              )}
             <div className="sf-af-lines-picker">
               {order.lines.map((line) => {
-                const rem = lineBudgetRemainingQty(
-                  order,
-                  line.lineId,
-                  line.quantity,
-                );
-                const rec = Number(order.received?.[line.lineId] ?? 0);
-                const maxLineQty =
-                  afType === "RETURN_REFUND" ? Math.min(rem, rec) : rem;
+                const cap = lineCaps[line.lineId];
+                const maxLineQty = cap?.maxQty ?? 0;
                 return (
                   <div key={line.lineId} className="sf-af-line-pick">
                     <div className="sf-af-line-pick-title">
                       <b>{line.title}</b>
-                      <small>
-                        {afType === "RETURN_REFUND"
-                          ? `已签收 ${rec} · 最多可退 ${maxLineQty}`
-                          : `最多可退 ${maxLineQty}`}
-                      </small>
+                      <small>{cap?.caption ?? `最多可退 ${maxLineQty}`}</small>
                     </div>
                     <input
                       type="number"
                       min={0}
                       max={maxLineQty}
-                      disabled={maxLineQty <= 0}
+                      disabled={poolsLoading || Boolean(poolsError) || maxLineQty <= 0}
                       value={afQtys[line.lineId] ?? "0"}
                       onChange={(e) =>
                         setAfQtys((prev) => ({
@@ -358,7 +627,7 @@ export function AfterSalesOpenModal({
             <button
               type="submit"
               className="sf-btn sf-btn-primary"
-              disabled={submitting}
+              disabled={submitting || poolsLoading || Boolean(poolsError) || !pools}
             >
               {submitting ? "正在上传并提交…" : "提交售后申请"}
             </button>

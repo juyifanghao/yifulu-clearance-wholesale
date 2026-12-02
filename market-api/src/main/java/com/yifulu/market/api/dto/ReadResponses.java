@@ -146,4 +146,21 @@ public final class ReadResponses {
             String status,
             String description,
             String location) implements HttpData {}
+
+    public record AfterSalesPools(
+            String orderId,
+            Map<String, AfterSalesLinePool> lines) implements HttpData {}
+
+    public record AfterSalesLinePool(
+            int wholeRemaining,
+            int received,
+            int postReceiptAvailable,
+            int postReceiptOccupied,
+            int unshippedAvailable,
+            Map<String, Integer> inTransitByShipment,
+            int preReceiptAutoAvailable,
+            boolean requiresPoolSelection,
+            boolean requiresShipmentSelection,
+            boolean preReceiptHistoricalBlocked,
+            String blockedCode) implements HttpData {}
 }

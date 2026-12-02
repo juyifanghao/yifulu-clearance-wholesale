@@ -1529,6 +1529,25 @@ export interface LinePricingResponseDTO {
 
 export type MarketScene = "CLEARANCE" | "WHOLESALE";
 
+export interface ReadResponsesAfterSalesLinePool {
+  blockedCode: string;
+  inTransitByShipment: Record<string, number>;
+  postReceiptAvailable: number;
+  postReceiptOccupied: number;
+  preReceiptAutoAvailable: number;
+  preReceiptHistoricalBlocked: boolean;
+  received: number;
+  requiresPoolSelection: boolean;
+  requiresShipmentSelection: boolean;
+  unshippedAvailable: number;
+  wholeRemaining: number;
+}
+
+export interface ReadResponsesAfterSalesPools {
+  lines: Record<string, ReadResponsesAfterSalesLinePool>;
+  orderId: string;
+}
+
 export interface ReadResponsesAuditEntry {
   command: string;
   id: string;

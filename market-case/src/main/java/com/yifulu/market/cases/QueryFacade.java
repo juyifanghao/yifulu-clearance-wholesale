@@ -140,4 +140,9 @@ public final class QueryFacade {
     public Map<String, Object> commandReceipt(Actor actor, String command, String key, String quoteId) {
         return commandReceipts.query(actor, command, key, quoteId);
     }
+
+    public com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability afterSalesPools(
+            Actor buyer, String orderId) {
+        return resources.afterSalesPools(buyer, orderId);
+    }
 }
