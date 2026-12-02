@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import test from "node:test";
+
+const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+const admin = createRequire(new URL("../../clients/admin-web/package.json", import.meta.url));
+const { runnerImport } = await import(pathToFileURL(admin.resolve("vite")));
+
+async function loadDomain(relPath) {
+  const source = new URL(`../../clients/admin-web/src/domain/${relPath}`, import.meta.url);
+  const { module } = await runnerImport(fileURLToPath(source), { configFile: false });
+  return module;
+}
+
+function walkJavaFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkJavaFiles(full, out);
+    else if (entry.isFile() && entry.name.endsWith(".java")) out.push(full);
+  }
+  return out;
+}
+
+function stripJavaComments(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "");
+}
+
+function extractCodesFromExpression(expr) {
+  // Handle ternary `cond ? "CODE_A" : "CODE_B"` without picking up string literals in `cond`.
+  const results = [];
+  let depth = 0;
+  let inStr = false;
+  let qMark = -1;
+  let colon = -1;
+  for (let i = 0; i < expr.length; i += 1) {
+    const ch = expr[i];
+    if (inStr) {
+      if (ch === "\\") { i += 1; continue; }
+      if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { inStr = true; continue; }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    else if (depth === 0 && ch === "?" && qMark === -1) qMark = i;
+    else if (depth === 0 && ch === ":" && qMark !== -1 && colon === -1) colon = i;
+  }
+  if (qMark !== -1 && colon !== -1) {
+    return [
+      ...extractCodesFromExpression(expr.slice(qMark + 1, colon).trim()),
+      ...extractCodesFromExpression(expr.slice(colon + 1).trim()),
+    ];
+  }
+  // Ignore dynamic string concatenations like "WECHAT_SHIPPING_HTTP_" + code
+  if (/^\s*"[A-Z][A-Z0-9_]*_"\s*\+/.test(expr)) return results;
+  for (const match of expr.matchAll(/"([A-Z][A-Z0-9_]{2,})"/g)) {
+    results.push(match[1]);
+  }
+  return results;
+}
+
+function extractBackendBusinessErrorCodes() {
+  const roots = [
+    path.join(repoRoot, "market-domain", "src", "main", "java"),
+    path.join(repoRoot, "market-case", "src", "main", "java"),
+    path.join(repoRoot, "market-trigger", "src", "main", "java"),
+  ];
+  const codes = new Map();
+  const record = (code, file) => {
+    if (!codes.has(code)) codes.set(code, new Set());
+    codes.get(code).add(path.basename(file));
+  };
+  for (const root of roots) {
+    for (const file of walkJavaFiles(root)) {
+      const clean = stripJavaComments(fs.readFileSync(file, "utf8"));
+      for (const m of clean.matchAll(/new\s+BusinessException\s*\(\s*"([A-Z][A-Z0-9_]{2,})"\s*\)/g)) {
+        record(m[1], file);
+      }
+      for (const m of clean.matchAll(/(?:BusinessException\.)?\brequire\s*\(/g)) {
+        let i = m.index + m[0].length;
+        let depth = 1;
+        let inStr = false;
+        const commas = [];
+        while (i < clean.length && depth > 0) {
+          const ch = clean[i];
+          if (inStr) {
+            if (ch === "\\") { i += 2; continue; }
+            if (ch === '"') inStr = false;
+          } else {
+            if (ch === '"') inStr = true;
+            else if (ch === "(") depth += 1;
+            else if (ch === ")") depth -= 1;
+            else if (ch === "," && depth === 1) commas.push(i);
+          }
+          i += 1;
+        }
+        if (commas.length > 0) {
+          const codeArg = clean.slice(commas[commas.length - 1] + 1, i - 1).trim();
+          for (const code of extractCodesFromExpression(codeArg)) {
+            record(code, file);
+          }
+        }
+      }
+    }
+  }
+  return codes;
+}
+
+test("Gate A: 100% of backend domain/case/trigger BusinessException codes are translated in admin-web errorCatalog", async () => {
+  const errorCatalog = await loadDomain("errorCatalog.ts");
+  const backendCodes = extractBackendBusinessErrorCodes();
+  assert.ok(backendCodes.size >= 300, `Expected >=300 backend codes, saw ${backendCodes.size}`);
+
+  const missing = [];
+  const serverClassified = [];
+  for (const [code, files] of [...backendCodes.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (!Object.hasOwn(errorCatalog.BASE_ERROR_MESSAGES, code)) {
+      missing.push(`${code} (${[...files].join(", ")})`);
+      continue;
+    }
+    if (errorCatalog.classifyErrorCode(code) === "SERVER") {
+      serverClassified.push(code);
+    }
+  }
+  assert.deepEqual(missing, [], `Uncovered backend BusinessException codes in errorCatalog.ts:\n${missing.join("\n")}`);
+  assert.deepEqual(serverClassified, [], `Codes classified as SERVER: ${serverClassified.join(", ")}`);
+});
+
+test("Gate A2: buyer-reachable critical error codes are covered in mini-program errors.js", () => {
+  const mpErrors = createRequire(import.meta.url)("../../clients/mini-program/utils/errors.js");
+  const requiredBuyerCodes = [
+    "RETURN_SHIPMENT_WINDOW_EXPIRED",
+    "DISPUTE_WINDOW_EXPIRED",
+    "AFTERSALES_BLOCKS_RECEIPT",
+    "AFTERSALES_BLOCKS_HANDOVER",
+    "AFTERSALES_BLOCKS_NEW_SHIPMENT",
+    "RED_FLUSH_AMOUNT_VERIFICATION_REQUIRED",
+    "ORDER_NOT_INVOICABLE",
+    "INVOICE_SELF_OPERATED_ONLY",
+    "PAYMENT_RESULT_UNKNOWN",
+    "WECHAT_REFUND_STATE_UNKNOWN",
+    "PAYMENT_CHANNEL_ALREADY_SELECTED",
+    "PAYMENT_NOT_PENDING",
+    "BANK_PAYMENT_NOT_PENDING",
+    "PAYMENT_PAYER_MISMATCH",
+    "PAYMENT_STATE_CONFLICT",
+    "LISTING_NOT_PUBLISHED",
+    "QUOTE_EXPIRED_OR_UNAVAILABLE",
+    "QUOTE_ALREADY_USED",
+    "ORDER_NOT_ACTIVE",
+    "OVER_RECEIPT",
+    "EMPTY_RECEIPT",
+  ];
+  const missing = requiredBuyerCodes.filter((code) => !Object.hasOwn(mpErrors.MESSAGES, code));
+  assert.deepEqual(missing, [], `Missing buyer error codes in mini-program/utils/errors.js: ${missing.join(", ")}`);
+});
+
+test("Gate B: 100% of backend AfterSalesCase timeline actions are mapped in admin-web and mini-program", async () => {
+  const afterSalesCaseSrc = fs.readFileSync(
+    path.join(repoRoot, "market-domain/src/main/java/com/yifulu/market/domain/aftersales/model/aggregate/AfterSalesCase.java"),
+    "utf8",
+  );
+  const backendActions = [...afterSalesCaseSrc.matchAll(/public static final String ACTION_[A-Z0-9_]+\s*=\s*"([A-Z0-9_]+)"/g)]
+    .map((m) => m[1]);
+  assert.ok(backendActions.length >= 18, `Expected >=18 AfterSalesCase timeline actions, saw ${backendActions.length}`);
+
+  const timelineDomain = await loadDomain("afterSalesTimeline.ts");
+  const mpAfterSalesSrc = fs.readFileSync(
+    path.join(repoRoot, "clients/mini-program/pages/aftersales/index.js"),
+    "utf8",
+  );
+  const mpBlock = mpAfterSalesSrc.split("const TIMELINE_ACTION_LABELS = {")[1]?.split("};")[0] ?? "";
+  const mpKeys = new Set([...mpBlock.matchAll(/^\s*([A-Z][A-Z0-9_]+)\s*:/gm)].map((m) => m[1]));
+
+  const missingWeb = [];
+  const missingMp = [];
+  for (const action of backendActions) {
+    for (const surface of ["buyer", "merchant", "platform"]) {
+      const label = timelineDomain.resolveAfterSalesActionLabel(action, surface, "__MISSING__");
+      if (label === "__MISSING__" || label === "进度更新") {
+        missingWeb.push(`${surface}:${action}`);
+      }
+    }
+    if (!mpKeys.has(action)) {
+      missingMp.push(action);
+    }
+  }
+  assert.deepEqual(missingWeb, [], `Uncovered timeline actions in admin-web afterSalesTimeline.ts: ${missingWeb.join(", ")}`);
+  assert.deepEqual(missingMp, [], `Uncovered timeline actions in mini-program aftersales/index.js: ${missingMp.join(", ")}`);
+});
+
+test("Gate C: every backend TradeOrder state is handled explicitly in buyerOrderView without falling back to 待付款", async () => {
+  const tradeOrderSrc = fs.readFileSync(
+    path.join(repoRoot, "market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java"),
+    "utf8",
+  );
+  const observedStates = new Set([
+    ...[...tradeOrderSrc.matchAll(/state\.equals\("([A-Z_]+)"\)/g)].map((m) => m[1]),
+    ...[...tradeOrderSrc.matchAll(/copy\("([A-Z_]+)"/g)].map((m) => m[1]),
+    ...[...tradeOrderSrc.matchAll(/copy\([^,;\n]*\?\s*"([A-Z_]+)"/g)].map((m) => m[1]),
+    ...[...tradeOrderSrc.matchAll(/nextState\s*=[^;]*?\?\s*"([A-Z_]+)"/g)].map((m) => m[1]),
+    ...[...tradeOrderSrc.matchAll(/nextState\s*=[^;]*?state\.equals\("[A-Z_]+"\)\s*\?\s*"([A-Z_]+)"/g)].map((m) => m[1]),
+  ]);
+  for (const required of ["PENDING_PAYMENT", "CLOSING", "PAYMENT_EXCEPTION", "CANCELLED", "ACTIVE", "COMPLETED", "CLOSED"]) {
+    assert.ok(observedStates.has(required), `Expected TradeOrder.java to contain state ${required}`);
+  }
+
+  const buyerOrderView = await loadDomain("buyerOrderView.ts");
+  for (const state of observedStates) {
+    const paymentState =
+      state === "PAYMENT_EXCEPTION"
+        ? "CAPTURED_EXCEPTION"
+        : state === "ACTIVE" || state === "COMPLETED" || state === "CLOSED"
+          ? "PAID"
+          : "UNPAID";
+    const view = buyerOrderView.resolveBuyerOrderStatus({
+      state,
+      paymentState,
+      totalCents: 10000,
+      delivery: { method: "SHIP" },
+      shipped: {},
+      refundBudget: { held: 0, refunded: state === "CLOSED" ? 10000 : 0 },
+    });
+    assert.notEqual(view.label, "状态更新中", `State ${state} fell through to unknown fallback`);
+    if (state !== "PENDING_PAYMENT") {
+      assert.notEqual(view.label, "待付款", `Non-pending state ${state} must never render as 待付款`);
+      assert.notEqual(view.bucket, "PENDING_PAY", `Non-pending state ${state} must never enter PENDING_PAY bucket`);
+    }
+  }
+});

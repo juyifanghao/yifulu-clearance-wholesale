@@ -929,7 +929,21 @@ public final class ApiRouter {
                 Map.of("Cache-Control", "no-store", "X-Content-Type-Options", "nosniff"));
     }
 
+    public static int httpStatus(String errorCode) {
+        if (errorCode.equals("INVALID_REQUEST"))
+            return 400;
+        if (errorCode.equals("REQUEST_TOO_LARGE"))
+            return 413;
+        if (errorCode.equals("INTERNAL_ERROR"))
+            return 500;
+        return businessStatus(errorCode);
+    }
+
     private int status(String code) {
+        return businessStatus(code);
+    }
+
+    private static int businessStatus(String code) {
         if (code.equals("RATE_LIMITED"))
             return 429;
         if (Set.of("UNAUTHORIZED", "INVALID_CREDENTIALS").contains(code))

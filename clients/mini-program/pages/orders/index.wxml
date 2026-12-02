@@ -74,11 +74,18 @@
     </view>
     <view wx:if="{{item.moreLineCount}}" class="muted">等共 {{item.lines.length}} 款商品</view>
 
+    <view wx:if="{{item.isPaymentException}}" class="note" style="margin:8rpx 0">
+      付款异常：款项 ¥{{item.totalText}} 已收到，因原订单已超期关闭，订单暂停履约，无需再次付款。
+    </view>
+    <view wx:elif="{{item.isRefundedException}}" class="note" style="margin:8rpx 0">
+      异常收款已全额退回 ¥{{item.refundedText}}，原订单已关闭，无需再次付款。
+    </view>
+
     <view class="row-between" style="margin-top:12rpx">
       <text class="muted">{{item.createdText || '近期下单'}}</text>
       <view>
-        <text class="muted">共 {{item.totalPieces}} 件 · {{item.paymentState === 'PAID' ? '实付' : (item.state === 'CANCELLED' ? '合计' : '应付')}} </text>
-        <text class="price" style="font-size:32rpx">¥{{item.totalText}}</text>
+        <text class="muted">共 {{item.totalPieces}} 件 · {{item.paymentState === 'PAID' ? '实付' : (item.isPaymentException ? '异常实收' : (item.isRefundedException ? '已退回' : (item.state === 'CANCELLED' ? '合计' : '应付')))}} </text>
+        <text class="price" style="font-size:32rpx">¥{{item.isRefundedException ? item.refundedText : item.totalText}}</text>
       </view>
     </view>
 

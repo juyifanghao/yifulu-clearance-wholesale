@@ -347,31 +347,39 @@ def check_runtime_summaries(
     browser_summary = R / 'verification/results/browser-e2e-summary.json'
     spring_mysql_browser_summary = R / 'verification/results/browser-spring-mysql-e2e-summary.json'
 
-    if need_spawn_browser and not browser_summary.is_file():
-        subprocess.run(
-            ['node', str(R / 'verification/js/live-behavioral-e2e.cjs'), '--spawn'],
+    def run_browser_e2e(mode_flag: str, summary_path: Path):
+        proc = subprocess.run(
+            ['node', str(R / 'verification/js/live-behavioral-e2e.cjs'), mode_flag],
             cwd=R,
-            check=True,
             capture_output=True,
             text=True,
             encoding='utf-8',
             errors='replace',
         )
+        if proc.returncode != 0:
+            failed_checks = ''
+            if summary_path.is_file():
+                try:
+                    data = json.loads(summary_path.read_text(encoding='utf-8'))
+                    failed = [c for c in data.get('checks', []) if c.get('result') != 'PASS']
+                    failed_checks = '\nFAILED_CHECKS:\n' + json.dumps(failed, ensure_ascii=False, indent=2)
+                except Exception:
+                    pass
+            head_err = (proc.stderr or '')[:2500]
+            tail_out = (proc.stdout or '')[-2000:]
+            raise RuntimeError(
+                f"live-behavioral-e2e.cjs {mode_flag} exited {proc.returncode}{failed_checks}\nSTDOUT:\n{tail_out}\nSTDERR_HEAD:\n{head_err}"
+            )
+
+    if need_spawn_browser and not browser_summary.is_file():
+        run_browser_e2e('--spawn', browser_summary)
     if (
         need_spring_mysql_browser
         and not spring_mysql_browser_summary.is_file()
         and os.environ.get('ALLOW_TEST_DATABASE') == 'true'
         and os.environ.get('MYSQL_TEST_URL')
     ):
-        subprocess.run(
-            ['node', str(R / 'verification/js/live-behavioral-e2e.cjs'), '--spring-mysql'],
-            cwd=R,
-            check=True,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-            errors='replace',
-        )
+        run_browser_e2e('--spring-mysql', spring_mysql_browser_summary)
 
     summaries = {
         'core': (R / 'verification/results/core-summary.json', require_results, None, 200),
@@ -479,6 +487,10 @@ def main() -> int:
             encoding='utf-8',
             errors='replace',
         ),
+    )
+    check(
+        'OpenAPI Chinese documentation & anti-slop quality gate',
+        lambda: subprocess.run([sys.executable, str(R / 'tools/check_api_docs.py')], cwd=R, check=True),
     )
     check('Dockerfile jar matches POM version', check_dockerfile_version)
     check('Git and Docker secret .env.* ignore rules', check_secret_ignore_hygiene)

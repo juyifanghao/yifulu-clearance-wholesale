@@ -61,14 +61,14 @@
       <view wx:if="{{item.rejectReason}}" class="error" style="margin-top:10rpx">
         驳回原因：{{item.rejectReason}}
       </view>
-      <view wx:if="{{item.redFlushReason}}" class="note" style="margin-top:10rpx">
-        红冲说明：{{item.redFlushReason}}{{item.redFlushInvoiceNo ? '（红字发票号：' + item.redFlushInvoiceNo + '）' : ''}}
+      <view wx:if="{{item.redFlushReason || item.redFlushInvoiceNo}}" class="note" style="margin-top:10rpx">
+        {{(item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '历史红冲记录（对应原蓝票）：' : '红冲说明：'}}{{item.redFlushReason || ''}}{{item.redFlushInvoiceNo ? (((item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '（历史红字发票号：' : '（红字发票号：') + item.redFlushInvoiceNo + '）') : ''}}
       </view>
       <view class="row" style="margin-top:12rpx">
         <button wx:if="{{!item.historyOpen && (item.invoiceNo || item.redFlushInvoiceNo || item.history.length)}}" class="secondary" size="mini" data-id="{{item.id}}" bindtap="openHistory" disabled="{{busy}}">查看票据历史</button>
         <view wx:if="{{item.historyOpen}}">
           <view wx:for="{{item.history}}" wx:for-item="doc" wx:key="archivePosition">
-            <text>{{doc.number === doc.blueInvoiceNo ? '蓝票' : '红票'}} {{doc.number}}</text>
+            <text>{{doc.number === doc.blueInvoiceNo ? '蓝票 ' + doc.number : '红票 ' + doc.number + '（对应原蓝字票 ' + doc.blueInvoiceNo + '）'}}</text>
             <button wx:if="{{doc.evidenceId}}" class="secondary" size="mini" data-evidence-id="{{doc.evidenceId}}" bindtap="openPdf">查看 PDF</button>
           </view>
           <text wx:if="{{!item.history.length}}">暂无历史票据</text>
@@ -77,7 +77,7 @@
           查看电子发票
         </button>
         <button wx:if="{{item.redFlushEvidenceId}}" class="secondary" size="mini" data-evidence-id="{{item.redFlushEvidenceId}}" bindtap="openPdf" disabled="{{busy}}">
-          查看红字发票
+          {{(item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '查看历史红字发票' : '查看红字发票'}}
         </button>
         <button wx:if="{{item.canResubmit}}" class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">
           重新开票
