@@ -181,4 +181,22 @@ final class ReadModelMapper {
                 value.description(),
                 value.location());
     }
+
+    static ReadResponses.AfterSalesPools from(
+            com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability value) {
+        var lines = new java.util.LinkedHashMap<String, ReadResponses.AfterSalesLinePool>();
+        value.lines().forEach((lineId, pool) -> lines.put(lineId, new ReadResponses.AfterSalesLinePool(
+                pool.wholeRemaining(),
+                pool.received(),
+                pool.postReceiptAvailable(),
+                pool.postReceiptOccupied(),
+                pool.unshippedAvailable(),
+                pool.inTransitByShipment(),
+                pool.preReceiptAutoAvailable(),
+                pool.requiresPoolSelection(),
+                pool.requiresShipmentSelection(),
+                pool.preReceiptHistoricalBlocked(),
+                pool.blockedCode())));
+        return new ReadResponses.AfterSalesPools(value.orderId(), lines);
+    }
 }

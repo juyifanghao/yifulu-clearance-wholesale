@@ -108,7 +108,7 @@
       <view class="checkout-line-body">
         <view class="goods-title">{{item.title}}</view>
         <view class="row-between" style="margin-top:10rpx">
-          <text class="muted">最多可退 {{item.currentMax}} 件</text>
+          <text class="muted">{{item.capText || ('最多可退 ' + item.currentMax + ' 件')}}</text>
           <view class="stepper">
             <view class="step-btn {{item.canMinus ? '' : 'off'}}" data-id="{{item.id}}" data-delta="-1" bindtap="stepRowQty">-</view>
             <input type="number" data-id="{{item.id}}" value="{{item.quantity}}" bindinput="qty"/>

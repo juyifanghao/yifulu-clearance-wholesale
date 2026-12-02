@@ -7484,6 +7484,104 @@ window.MARKET_CONTRACTS = {
         }
       ]
     },
+    "ReadResponsesAfterSalesLinePool": {
+      "additionalProperties": false,
+      "description": "精确披露单个订单行在整单剩余、已签收池、未发货池及各在途包裹中的可退件数上限与必选来源标记。",
+      "properties": {
+        "blockedCode": {
+          "description": "若该订单行当前整体禁止新增售后则返回对应业务错误码（如 `NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS`），否则为空字符串。",
+          "type": "string"
+        },
+        "inTransitByShipment": {
+          "additionalProperties": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "description": "按在途快递包裹 ID 映射的剩余可退件数字典（已扣除签收、在途已退、冻结及进行中在途售后占额）。",
+          "type": "object"
+        },
+        "postReceiptAvailable": {
+          "description": "该订单行已签收池（`POST_RECEIPT` 或退货退款）当前实际剩余可申请件数（已扣除进行中售后与已退款件数）。",
+          "format": "int32",
+          "type": "integer"
+        },
+        "postReceiptOccupied": {
+          "description": "该订单行已签收商品中已被进行中售后占用或已完成退款的累计件数（非负整数）。",
+          "format": "int32",
+          "type": "integer"
+        },
+        "preReceiptAutoAvailable": {
+          "description": "选择未签收商品（`PRE_RECEIPT`）且未指定单个包裹时当前允许申请的最大可退件数（单在途包裹时含顺延额度）。",
+          "format": "int32",
+          "type": "integer"
+        },
+        "preReceiptHistoricalBlocked": {
+          "description": "是否因存在待核实的历史多包裹在途退款而暂不允许自动扣减未签收池。",
+          "type": "boolean"
+        },
+        "received": {
+          "description": "该订单行累计已确认签收或门店核销的商品件数（非负整数）。",
+          "format": "int32",
+          "type": "integer"
+        },
+        "requiresPoolSelection": {
+          "description": "是否同时存在已签收与未签收可退商品（为 `true` 时仅退款须显式指定 `refundPool` 或 `shipmentId`）。",
+          "type": "boolean"
+        },
+        "requiresShipmentSelection": {
+          "description": "是否存在多个仍有可退余量的在途快递包裹（为 `true` 时退在途商品须显式指定 `shipmentId`）。",
+          "type": "boolean"
+        },
+        "unshippedAvailable": {
+          "description": "该订单行未发货池（门店自提订单含待提包裹）扣除进行中售后与冻结后当前剩余可退件数。",
+          "format": "int32",
+          "type": "integer"
+        },
+        "wholeRemaining": {
+          "description": "该订单行扣除进行中售后冻结与已退款件数后的整单剩余可退件数（非负整数）。",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "wholeRemaining",
+        "received",
+        "postReceiptAvailable",
+        "postReceiptOccupied",
+        "unshippedAvailable",
+        "inTransitByShipment",
+        "preReceiptAutoAvailable",
+        "requiresPoolSelection",
+        "requiresShipmentSelection",
+        "preReceiptHistoricalBlocked",
+        "blockedCode"
+      ],
+      "title": "单个订单行各售后来源池可退容量明细",
+      "type": "object"
+    },
+    "ReadResponsesAfterSalesPools": {
+      "additionalProperties": false,
+      "description": "按后端权威策略 `RefundTargetPolicy` 实时计算的订单行级各来源池剩余可退数量（已扣除进行中售后与已退款件数）。",
+      "properties": {
+        "lines": {
+          "additionalProperties": {
+            "$ref": "#/components/schemas/ReadResponsesAfterSalesLinePool"
+          },
+          "description": "按订单行号映射的来源池剩余可退容量字典（键为 `lineId`）。",
+          "type": "object"
+        },
+        "orderId": {
+          "description": "关联交易订单唯一 ID（`TradeOrder.id`）。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "orderId",
+        "lines"
+      ],
+      "title": "订单售后各来源池可退上限快照",
+      "type": "object"
+    },
     "ReadResponsesAuditEntry": {
       "additionalProperties": false,
       "description": "每次写命令在事务内原子落库的审计记录，含命令名、操作人、目标聚合与幂等键摘要。",

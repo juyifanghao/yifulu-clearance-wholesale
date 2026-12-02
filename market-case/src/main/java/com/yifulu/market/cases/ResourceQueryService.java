@@ -1,6 +1,8 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability;
+import com.yifulu.market.domain.aftersales.service.RefundTargetPolicy;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
@@ -630,6 +632,24 @@ public final class ResourceQueryService {
                 order.createdAt(),
                 order.expiresAt(),
                 order.sellerType());
+    }
+
+    public RefundPoolAvailability afterSalesPools(Actor buyer, String orderId) {
+        return caseSupport.uow.readOnly(tx -> {
+            caseSupport.user(tx, buyer);
+            var order = tx.get(TradeOrder.class, orderId);
+            caseSupport.owner(buyer, order);
+            com.yifulu.market.types.BusinessException.require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
+            var active = AfterSalesCases.listOpenCasesForOrder(tx, order);
+            var shipments = !order.shipped().isEmpty()
+                    ? OrderShipments.list(tx, order)
+                    : List.<Shipment>of();
+            var balances = new TreeMap<String, TransitRefundBalance>();
+            for (var line : order.lines())
+                balances.put(line.lineId(),
+                        OrderShipments.refundBalance(tx, caseSupport.codec, order, shipments, line.lineId()));
+            return RefundTargetPolicy.availability(order, active, balances);
+        });
     }
 
     private static String maskPhone(String phone) {

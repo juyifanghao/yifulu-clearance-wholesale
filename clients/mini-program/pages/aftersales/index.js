@@ -1,4 +1,6 @@
 const ui = require("../../utils/ui");
+const errors = require("../../utils/errors");
+const poolCap = require("../../utils/afterSalesPoolCap");
 const { api, run, form, state, money } = ui;
 
 const REASON_PILLS = [
@@ -120,18 +122,59 @@ function decorateCase(x) {
   });
 }
 
-function decorateRowsForType(rawRows, type) {
-  return (rawRows || []).map((r) => {
-    const cap =
-      type === "RETURN_REFUND"
-        ? Math.min(r.maximum, r.receivedQty)
-        : r.maximum;
-    const nextQty = Math.min(Number(r.quantity || 0), cap);
+function decorateRowsForTarget(rawRows, type, targetValue, pools, shipmentsById) {
+  const rows = rawRows || [];
+  const effectiveTarget = type === "RETURN_REFUND" ? "" : targetValue || "";
+  const selectedShipment =
+    effectiveTarget &&
+    effectiveTarget !== "PRE_RECEIPT" &&
+    effectiveTarget !== "POST_RECEIPT" &&
+    shipmentsById
+      ? shipmentsById[effectiveTarget]
+      : null;
+  const resolvedByLine = {};
+  const capsByLine = {};
+  const prevQtys = {};
+  for (const r of rows) {
+    prevQtys[r.id] = r.quantity;
+    const linePool = pools && pools.lines && pools.lines[r.id];
+    if (linePool) {
+      const physical = selectedShipment
+        ? poolCap.shipmentPhysicalInTransitQty(selectedShipment, r.id)
+        : null;
+      const cap = poolCap.resolveAfterSalesLineCap(linePool, type, effectiveTarget, physical);
+      resolvedByLine[r.id] = cap;
+      capsByLine[r.id] = cap.maxQty;
+    } else {
+      const maxQty =
+        type === "RETURN_REFUND"
+          ? Math.min(r.maximum, r.receivedQty)
+          : r.maximum;
+      resolvedByLine[r.id] = {
+        maxQty,
+        caption: "最多可退 " + maxQty + " 件",
+        needsPoolSelection: false,
+        blockedCode: "",
+      };
+      capsByLine[r.id] = maxQty;
+    }
+  }
+  const clamped = poolCap.clampAfterSalesQuantities(
+    rows.map((r) => r.id),
+    prevQtys,
+    capsByLine,
+  );
+  return rows.map((r) => {
+    const cap = resolvedByLine[r.id];
+    const nextQty = Number(clamped[r.id] || 0);
     return Object.assign({}, r, {
-      currentMax: cap,
+      currentMax: cap.maxQty,
+      capText: cap.caption,
+      needsPoolSelection: Boolean(cap.needsPoolSelection),
+      blockedCode: cap.blockedCode || "",
       quantity: nextQty,
       canMinus: nextQty > 0,
-      canPlus: nextQty < cap,
+      canPlus: nextQty < cap.maxQty,
     });
   });
 }
@@ -197,16 +240,69 @@ Page({
         );
         const shippedMap = o.shipped || {};
         const receivedMap = o.received || {};
-        const parcels = o.delivery && o.delivery.method === "SHIP" && Object.keys(shippedMap).length
-          ? (await api.all("shipments", { orderId: o.id })).filter(parcel => parcel.orderId === o.id && parcel.method === "SHIP"
-            && Object.entries(parcel.quantities).some(([line, qty]) => qty >
-              Number((parcel.received || {})[line] || 0) + Number((parcel.inTransitRefunded || {})[line] || 0)))
-          : [];
-        const refundTargets = [{ label: "自动识别唯一来源", value: "" }, { label: "未签收商品", value: "PRE_RECEIPT" }];
-        if (Object.values(receivedMap).some(qty => qty > 0))
-          refundTargets.push({ label: "已签收商品", value: "POST_RECEIPT" });
-        for (const parcel of parcels)
-          refundTargets.push({ label: "在途包裹 · " + (parcel.trackingNo || parcel.id), value: parcel.id });
+        const needsShipments =
+          o.delivery && o.delivery.method === "SHIP" && Object.keys(shippedMap).length > 0;
+        const [allShipments, pools] = await Promise.all([
+          needsShipments ? api.all("shipments", { orderId: o.id }) : Promise.resolve([]),
+          o.paymentState === "PAID"
+            ? api.request("/api/orders/" + encodeURIComponent(o.id) + "/aftersales-pools")
+            : Promise.resolve(null),
+        ]);
+        const shipmentsById = {};
+        for (const s of allShipments || []) shipmentsById[s.id] = s;
+        const poolSummary = poolCap.summarizeOrderAfterSalesPools(pools);
+        const selectableParcels = pools
+          ? poolCap.listSelectableInTransitShipments(o.id, allShipments, pools)
+          : (allShipments || [])
+              .filter(
+                (parcel) =>
+                  parcel.orderId === o.id &&
+                  parcel.method === "SHIP" &&
+                  Object.entries(parcel.quantities || {}).some(
+                    ([line, qty]) =>
+                      qty >
+                      Number((parcel.received || {})[line] || 0) +
+                        Number((parcel.inTransitRefunded || {})[line] || 0),
+                  ),
+              )
+              .map((shipment) => ({
+                shipment,
+                remainingQty: Object.keys(shipment.quantities || {}).reduce(
+                  (sum, line) => sum + poolCap.shipmentPhysicalInTransitQty(shipment, line),
+                  0,
+                ),
+              }));
+        const refundTargets = [
+          { label: "自动识别唯一来源", value: "" },
+          {
+            label: pools
+              ? "未签收商品（可退 " + poolSummary.totalPreReceiptAvailable + " 件）"
+              : "未签收商品",
+            value: "PRE_RECEIPT",
+          },
+        ];
+        if (
+          pools
+            ? poolSummary.totalPostReceiptAvailable > 0
+            : Object.values(receivedMap).some((qty) => qty > 0)
+        ) {
+          refundTargets.push({
+            label: pools
+              ? "已签收商品（可退 " + poolSummary.totalPostReceiptAvailable + " 件）"
+              : "已签收商品",
+            value: "POST_RECEIPT",
+          });
+        }
+        for (const entry of selectableParcels) {
+          const parcel = entry.shipment;
+          refundTargets.push({
+            label:
+              "在途包裹 · " +
+              (parcel.trackingNo || parcel.id) +
+              (pools ? "（可退 " + entry.remainingQty + " 件）" : ""),
+            value: parcel.id,
+          });
+        }
         const budget = o.refundBudget || {};
         const heldQty = budget.heldQty || {};
         const paidQty = budget.paidQty || {};
@@ -234,9 +330,9 @@ Page({
             canPlus: false,
           };
         });
-        const canReturnRefund = baseRows.some(
-          (r) => r.receivedQty > 0 && r.maximum > 0,
-        );
+        const canReturnRefund = pools
+          ? poolSummary.totalPostReceiptAvailable > 0
+          : baseRows.some((r) => r.receivedQty > 0 && r.maximum > 0);
         const activeType =
           this.data.type === "RETURN_REFUND" && canReturnRefund
             ? "RETURN_REFUND"
@@ -252,6 +348,8 @@ Page({
             shortNo: "#" + ui.shortId(o.id),
             freightText: money(o.freightCents || 0),
           }),
+          pools,
+          shipmentsById,
           type: activeType,
           refundTargets,
           refundTargetIndex: 0,
@@ -259,7 +357,7 @@ Page({
           canReturnRefund,
           canRefundFreight,
           includeFreight: canRefundFreight ? this.data.includeFreight : false,
-          rows: decorateRowsForType(baseRows, activeType),
+          rows: decorateRowsForTarget(baseRows, activeType, "", pools, shipmentsById),
           loaded: true,
         });
       } else {
@@ -342,9 +440,20 @@ Page({
       }
       return;
     }
+    const targetValue =
+      (this.data.refundTargets &&
+        this.data.refundTargets[this.data.refundTargetIndex] &&
+        this.data.refundTargets[this.data.refundTargetIndex].value) ||
+      "";
     this.setData({
       type: next,
-      rows: decorateRowsForType(this.data.rows, next),
+      rows: decorateRowsForTarget(
+        this.data.rows,
+        next,
+        next === "RETURN_REFUND" ? "" : targetValue,
+        this.data.pools,
+        this.data.shipmentsById,
+      ),
       error: "",
       errorRef: "",
     });
@@ -357,7 +466,24 @@ Page({
     this.setData({ includeFreight: Boolean(e.detail.value) });
   },
   pickRefundTarget(e) {
-    this.setData({ refundTargetIndex: Number(e.detail.value) });
+    const idx = Number(e.detail.value);
+    const targetValue =
+      (this.data.refundTargets &&
+        this.data.refundTargets[idx] &&
+        this.data.refundTargets[idx].value) ||
+      "";
+    this.setData({
+      refundTargetIndex: idx,
+      rows: decorateRowsForTarget(
+        this.data.rows,
+        this.data.type,
+        targetValue,
+        this.data.pools,
+        this.data.shipmentsById,
+      ),
+      error: "",
+      errorRef: "",
+    });
   },
   upload() {
     if ((this.data.evidenceIds || []).length >= 8) {
@@ -420,10 +546,30 @@ Page({
     });
   },
   submit() {
+    const selectedTarget =
+      (this.data.refundTargets &&
+        this.data.refundTargets[this.data.refundTargetIndex] &&
+        this.data.refundTargets[this.data.refundTargetIndex].value) ||
+      "";
     const quantities = {};
-    this.data.rows
-      .filter((x) => x.quantity > 0)
-      .forEach((x) => (quantities[x.id] = x.quantity));
+    for (const x of this.data.rows || []) {
+      if (Number(x.quantity || 0) <= 0) continue;
+      if (this.data.pools) {
+        if (x.blockedCode) {
+          this.setData({ error: errors.message(x.blockedCode, 422), errorRef: "" });
+          return Promise.resolve();
+        }
+        if (this.data.type === "REFUND_ONLY" && !selectedTarget && x.needsPoolSelection) {
+          this.setData({ error: "请选择本次退款对应已签收还是未签收商品", errorRef: "" });
+          return Promise.resolve();
+        }
+        if (x.currentMax !== undefined && Number(x.quantity) > Number(x.currentMax)) {
+          this.setData({ error: "最多可退 " + x.currentMax + " 件，请调整数量", errorRef: "" });
+          return Promise.resolve();
+        }
+      }
+      quantities[x.id] = x.quantity;
+    }
     if (!Object.keys(quantities).length) {
       this.setData({ error: "请至少选择 1 件商品", errorRef: "" });
       return Promise.resolve();

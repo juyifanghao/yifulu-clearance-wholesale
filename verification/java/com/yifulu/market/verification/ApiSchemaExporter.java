@@ -466,6 +466,7 @@ public final class ApiSchemaExporter {
             }
             for (String path : List.of("/api/catalog/{listingId}", "/api/shops/{merchantId}",
                     "/api/resources/{view}/{id}", "/api/evidence/{id}", "/api/pickup-code/{shipmentId}",
+                    "/api/orders/{orderId}/aftersales-pools",
                     "/api/shipments/{shipmentId}/tracking", "/api/media/{listingId}/{evidenceId}",
                     "/api/order-media/{orderId}/{evidenceId}")) {
                 var op = operation(null, false);

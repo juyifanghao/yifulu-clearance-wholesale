@@ -862,6 +862,16 @@ final class ApiOperationDocs {
 
     // ==================== 12 售后与争议 ====================
     private static void registerF12AfterSales() {
+        route("GET", "/api/orders/{orderId}/aftersales-pools", "aftersales_pools_read", "查询订单各售后来源池实时可退余量",
+                F12 + "/售后申请与流转",
+                "按后端权威策略 `RefundTargetPolicy` 实时计算指定已付款订单各商品行在已签收池（`POST_RECEIPT`）、未发货池与各在途包裹池中的剩余可退上限（已扣除进行中售后占额、已退款与历史冻结），供 PC 商城与微信小程序弹窗统一渲染。",
+                "需要有效 Bearer 会话令牌（仅限订单买家本人）", List.of(),
+                "只读接口，按订单实时推导权威可退容量，可安全重复读取。",
+                List.of("仅限已付款订单（`paymentState=PAID`）的买家本人查询；跨买家/跨商户访问统一返回 404 防枚举。"),
+                List.of("UNAUTHORIZED", "ACCOUNT_DISABLED", "NOT_FOUND", "ORDER_NOT_PAID"),
+                "返回订单各商品行的权威来源池可退上限快照（`ReadResponsesAfterSalesPools`）。",
+                null, null);
+
         cmdEx("aftersales.open", "买家发起订单售后申请", F12 + "/售后申请与流转",
                 "采购买家针对已付款订单按订单行与件数发起仅退款（`REFUND_ONLY`）或退货退款（`RETURN_REFUND`）申请，并在同一事务内按行冻结订单退款预算池中的可退件数与金额。",
                 "需要有效 Bearer 会话令牌（仅限订单买家本人）", List.of(),
