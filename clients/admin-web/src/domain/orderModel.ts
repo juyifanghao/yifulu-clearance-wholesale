@@ -12,6 +12,7 @@ export type { OrderStatusCode } from "../types";
 
 export const ORDER_STATUS_LABELS: Record<OrderStatusCode, Order["status"]> = {
   PENDING_PAYMENT: "待付款",
+  CLOSING: "关单核实中",
   TO_SHIP: "待发货",
   PARTIALLY_SHIPPED: "部分发货",
   SHIPPED: "已发货",
@@ -20,10 +21,66 @@ export const ORDER_STATUS_LABELS: Record<OrderStatusCode, Order["status"]> = {
   COMPLETED: "已完成",
   CLOSED: "已关闭",
   AFTER_SALES: "售后中",
+  PAYMENT_EXCEPTION: "付款异常",
   SHIPPING_EXCEPTION: "发货异常",
 };
 
 export const orderStatusLabel = (code: OrderStatusCode) => ORDER_STATUS_LABELS[code];
+
+export type OrderStatusTone = "blue" | "green" | "orange" | "red" | "gray";
+
+const ORDER_STATUS_TONES: Record<OrderStatusCode, OrderStatusTone> = {
+  PENDING_PAYMENT: "orange",
+  CLOSING: "orange",
+  TO_SHIP: "orange",
+  PARTIALLY_SHIPPED: "blue",
+  SHIPPED: "blue",
+  IN_TRANSIT: "blue",
+  PENDING_RECEIPT: "blue",
+  COMPLETED: "green",
+  CLOSED: "gray",
+  AFTER_SALES: "red",
+  PAYMENT_EXCEPTION: "red",
+  SHIPPING_EXCEPTION: "red",
+};
+
+export const PLATFORM_ORDER_TABS = [
+  "ALL",
+  "PENDING_PAYMENT",
+  "TO_SHIP",
+  "SHIPPED",
+  "COMPLETED",
+  "EXCEPTION",
+  "CLOSED",
+] as const;
+
+export type PlatformOrderTab = (typeof PLATFORM_ORDER_TABS)[number];
+export type PlatformOrderBucketTab = Exclude<PlatformOrderTab, "ALL">;
+
+export const PLATFORM_ORDER_TAB_LABELS: Record<PlatformOrderTab, string> = {
+  ALL: "全部订单",
+  PENDING_PAYMENT: "待付款",
+  TO_SHIP: "待发货",
+  SHIPPED: "已发货",
+  COMPLETED: "已完成",
+  EXCEPTION: "异常订单",
+  CLOSED: "已关闭",
+};
+
+export const ORDER_STATUS_TO_PLATFORM_TAB: Record<OrderStatusCode, PlatformOrderBucketTab> = {
+  PENDING_PAYMENT: "PENDING_PAYMENT",
+  CLOSING: "EXCEPTION",
+  TO_SHIP: "TO_SHIP",
+  PARTIALLY_SHIPPED: "SHIPPED",
+  SHIPPED: "SHIPPED",
+  IN_TRANSIT: "SHIPPED",
+  PENDING_RECEIPT: "SHIPPED",
+  COMPLETED: "COMPLETED",
+  CLOSED: "CLOSED",
+  AFTER_SALES: "EXCEPTION",
+  PAYMENT_EXCEPTION: "EXCEPTION",
+  SHIPPING_EXCEPTION: "EXCEPTION",
+};
 
 type StatusInput = Pick<Order, "statusCode" | "status" | "state" | "paymentState" | "lines">;
 
@@ -33,9 +90,10 @@ export function deriveOrderStatusCode({ state, paymentState, totalQuantity, ship
   totalQuantity: number;
   shippedQuantity: number;
 }): OrderStatusCode {
+  if (state === "PAYMENT_EXCEPTION" || paymentState === "CAPTURED_EXCEPTION") return "PAYMENT_EXCEPTION";
   if (state === "CANCELLED" || (state === "CLOSED" && paymentState !== "PAID")) return "CLOSED";
+  if (state === "CLOSING") return "CLOSING";
   if (state === "COMPLETED" || state === "CLOSED") return "COMPLETED";
-  if (state === "PAYMENT_EXCEPTION") return "SHIPPING_EXCEPTION";
   if (paymentState !== "PAID") return "PENDING_PAYMENT";
   if (shippedQuantity === 0) return "TO_SHIP";
   if (shippedQuantity >= totalQuantity) return "SHIPPED";
@@ -48,14 +106,26 @@ function statusFromLines(state?: string, paymentState?: string, lines: OrderLine
   return deriveOrderStatusCode({ state, paymentState, totalQuantity, shippedQuantity });
 }
 
-const codeByLabel = new Map((Object.keys(ORDER_STATUS_LABELS) as OrderStatusCode[])
-  .map(code => [orderStatusLabel(code), code]));
+const codeByLabel = new Map<string, OrderStatusCode>([
+  ...(Object.keys(ORDER_STATUS_LABELS) as OrderStatusCode[]).map(
+    (code): [string, OrderStatusCode] => [orderStatusLabel(code), code],
+  ),
+  ["关闭核实中", "CLOSING"],
+  ["关闭核对中", "CLOSING"],
+]);
 
 export function resolveOrderStatusCode(order: StatusInput): OrderStatusCode {
   if (order.statusCode) return order.statusCode;
   const { state, paymentState, lines } = order;
-  if (state === "CANCELLED" || state === "COMPLETED" || state === "PAYMENT_EXCEPTION" ||
-      (state === "CLOSED" && paymentState) || (paymentState && paymentState !== "PAID")) {
+  if (
+    state === "PAYMENT_EXCEPTION" ||
+    paymentState === "CAPTURED_EXCEPTION" ||
+    state === "CLOSING" ||
+    state === "CANCELLED" ||
+    state === "COMPLETED" ||
+    (state === "CLOSED" && paymentState) ||
+    (paymentState && paymentState !== "PAID")
+  ) {
     return deriveOrderStatusCode({ state, paymentState, totalQuantity: 0, shippedQuantity: 0 });
   }
   const legacy = codeByLabel.get(order.status);
@@ -67,18 +137,79 @@ export function resolveOrderStatusCode(order: StatusInput): OrderStatusCode {
   return legacy ?? "PENDING_PAYMENT";
 }
 
+const PAID_ACTIVE_STATUS_CODES: ReadonlySet<OrderStatusCode> = new Set([
+  "TO_SHIP",
+  "PARTIALLY_SHIPPED",
+  "SHIPPED",
+  "IN_TRANSIT",
+  "PENDING_RECEIPT",
+  "COMPLETED",
+  "AFTER_SALES",
+  "SHIPPING_EXCEPTION",
+]);
+
 export const isOrderPendingPayment = (order: StatusInput) => resolveOrderStatusCode(order) === "PENDING_PAYMENT";
+export const isOrderClosing = (order: StatusInput) => resolveOrderStatusCode(order) === "CLOSING";
+export const isOrderPaymentException = (order: StatusInput) => resolveOrderStatusCode(order) === "PAYMENT_EXCEPTION";
 export const isOrderClosed = (order: StatusInput) => resolveOrderStatusCode(order) === "CLOSED";
 export const isOrderCompleted = (order: StatusInput) => resolveOrderStatusCode(order) === "COMPLETED";
 export const isOrderToShip = (order: StatusInput) => resolveOrderStatusCode(order) === "TO_SHIP";
 export const isOrderPartiallyShipped = (order: StatusInput) => resolveOrderStatusCode(order) === "PARTIALLY_SHIPPED";
-export const isOrderPaidActive = (order: StatusInput) => !isOrderPendingPayment(order) && !isOrderClosed(order);
+export const isOrderPaidActive = (order: StatusInput) => PAID_ACTIVE_STATUS_CODES.has(resolveOrderStatusCode(order));
 export const isOrderAwaitingShipment = (order: StatusInput) => isOrderToShip(order) || isOrderPartiallyShipped(order);
 export const isOrderShippedOrInTransit = (order: StatusInput) => ["SHIPPED", "IN_TRANSIT"].includes(resolveOrderStatusCode(order));
 export const isOrderInFulfillment = (order: StatusInput) =>
   ["TO_SHIP", "PARTIALLY_SHIPPED", "SHIPPED", "IN_TRANSIT", "PENDING_RECEIPT"].includes(resolveOrderStatusCode(order));
-export const isOrderClosedOrIssue = (order: StatusInput) =>
-  ["CLOSED", "SHIPPING_EXCEPTION", "AFTER_SALES"].includes(resolveOrderStatusCode(order));
+export const isOrderIssue = (order: StatusInput) =>
+  ORDER_STATUS_TO_PLATFORM_TAB[resolveOrderStatusCode(order)] === "EXCEPTION";
+export const isOrderClosedOrIssue = (order: StatusInput) => {
+  const code = resolveOrderStatusCode(order);
+  return code === "CLOSED" || ORDER_STATUS_TO_PLATFORM_TAB[code] === "EXCEPTION";
+};
+
+export function getOrderStatusTone(order: StatusInput): OrderStatusTone {
+  return ORDER_STATUS_TONES[resolveOrderStatusCode(order)];
+}
+
+export function platformOrderTabForStatusCode(code: OrderStatusCode): PlatformOrderBucketTab {
+  return ORDER_STATUS_TO_PLATFORM_TAB[code];
+}
+
+export function matchesPlatformOrderTab(order: StatusInput, tab: PlatformOrderTab): boolean {
+  if (tab === "ALL") return true;
+  return ORDER_STATUS_TO_PLATFORM_TAB[resolveOrderStatusCode(order)] === tab;
+}
+
+export function countPlatformOrderTabs(orders: readonly StatusInput[]): Record<PlatformOrderTab, number> {
+  const counts: Record<PlatformOrderTab, number> = {
+    ALL: orders.length,
+    PENDING_PAYMENT: 0,
+    TO_SHIP: 0,
+    SHIPPED: 0,
+    COMPLETED: 0,
+    EXCEPTION: 0,
+    CLOSED: 0,
+  };
+  for (const order of orders) {
+    counts[ORDER_STATUS_TO_PLATFORM_TAB[resolveOrderStatusCode(order)]] += 1;
+  }
+  return counts;
+}
+
+export function orderPaymentStateFallbackLabel(order: StatusInput): string {
+  switch (resolveOrderStatusCode(order)) {
+    case "PAYMENT_EXCEPTION":
+      return "异常待退回";
+    case "CLOSING":
+      return "关单核实中";
+    case "CLOSED":
+      return "已关闭";
+    case "PENDING_PAYMENT":
+      return "待支付";
+    default:
+      return "已支付";
+  }
+}
 
 export function getShippingBucket(order: StatusInput) {
   switch (resolveOrderStatusCode(order)) {

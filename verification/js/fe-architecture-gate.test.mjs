@@ -49,7 +49,7 @@ test("comments and strings do not create dependencies", t => {
 });
 
 const orderFixture = {
-  "types.ts": 'export interface Order { status: "待发货" | "已完成" }',
+  "types.ts": 'export interface Order { status: "待发货" | "已完成" | "付款异常" | "关单核实中" }',
 };
 
 test("non-order entities can share a display label", t => {
@@ -97,6 +97,8 @@ for (const [name, source] of [
   ["recursive status type alias", '() => { type OrderStatus = Order["status"]; type Label = OrderStatus; return (s: Label) => s === "待发货"; }'],
   ["status returned by a helper", '(order: Order) => { const statusOf = (o: Order) => o.status; const s = statusOf(order); return s === "待发货"; }'],
   ["inferred find callback", '(rows: Order[]) => rows.find(r => r.status === "待发货")'],
+  ["payment exception label comparison", '(order: Order) => order.status === "付款异常"'],
+  ["closing label comparison", '(order: Order) => order.status === "关单核实中"'],
 ]) {
   test(`blocks order status ${name}`, t => {
     const result = runGate(t, {

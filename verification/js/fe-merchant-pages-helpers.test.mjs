@@ -290,10 +290,12 @@ test("shippingHelpers: tabForOrder and orderStatusTone agree across canonical an
     ["SHIPPED", "已发货", "SHIPPED", "green"],
     ["IN_TRANSIT", "配送中", "SHIPPED", "green"],
     ["PENDING_RECEIPT", "待收货", "SHIPPED", "green"],
-    ["PENDING_PAYMENT", "待付款", "SHIPPED", "green"],
-    ["CLOSED", "已关闭", "SHIPPED", "green"],
-    ["AFTER_SALES", "售后中", "SHIPPED", "green"],
-    ["SHIPPING_EXCEPTION", "发货异常", "SHIPPED", "green"],
+    ["PENDING_PAYMENT", "待付款", "SHIPPED", "orange"],
+    ["CLOSING", "关单核实中", "SHIPPED", "orange"],
+    ["CLOSED", "已关闭", "SHIPPED", "gray"],
+    ["AFTER_SALES", "售后中", "SHIPPED", "red"],
+    ["PAYMENT_EXCEPTION", "付款异常", "SHIPPED", "red"],
+    ["SHIPPING_EXCEPTION", "发货异常", "SHIPPED", "red"],
   ]) {
     for (const order of [{ statusCode }, { status }]) {
       assert.equal(shipping.tabForOrder(order), expectedTab, `${statusCode}`);

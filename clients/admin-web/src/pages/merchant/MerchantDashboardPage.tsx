@@ -2,12 +2,12 @@ import { SHANGHAI_TIME_ZONE } from "../../domain/dateTime";
 import { centsToYuan } from "../../domain/money";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import {
+  getOrderStatusTone,
   isOrderAwaitingShipment,
   isOrderCompleted,
   isOrderInFulfillment,
   isOrderPendingPayment,
   isOrderClosed,
-  isOrderPartiallyShipped,
   isOrderToShip,
 } from "../../domain/orderModel";
 import { useMemo, useState } from "react";
@@ -509,13 +509,7 @@ export function MerchantDashboardPage({
                       <b>{price(order.amount)}</b>
                       <span>
                         <i
-                          className={`supplier-status-pill ${
-                            isOrderPartiallyShipped(order)
-                              ? "tone-blue"
-                              : isOrderToShip(order)
-                                ? "tone-orange"
-                                : "tone-green"
-                          }`}
+                          className={`supplier-status-pill tone-${getOrderStatusTone(order)}`}
                         >
                           {order.status}
                         </i>
