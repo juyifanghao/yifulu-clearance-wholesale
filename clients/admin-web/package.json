@@ -13,8 +13,21 @@
     "test:order-model": "node --test ../../verification/js/fe-order-model.test.mjs",
     "test:money-datetime": "node --test ../../verification/js/fe-money-datetime.test.mjs",
     "test:api-boundary": "node --test ../../verification/js/fe-api-boundary.test.mjs",
+    "test:buyer-contracts": "node --test ../../verification/js/fe-buyer-contracts.test.mjs",
+    "test:contract-parity": "node --test ../../verification/js/fe-backend-contract-parity.test.mjs",
+    "test:receipt-parity": "node --test ../../verification/js/fe-receipt-parity.test.mjs",
     "test:finance": "node scripts/verify-finance.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:miniprogram-catalog-ui": "node --test ../../verification/js/fe-miniprogram-catalog-ui.test.mjs",
+    "test:navigation": "node --test ../../verification/js/fe-navigation.test.mjs",
+    "test:error-parity": "node --test ../../verification/js/fe-error-parity.test.mjs",
+    "test:mp-checkjs": "tsc --noEmit -p ../mini-program/jsconfig.json",
+    "test:offers-helpers": "node --test ../../verification/js/fe-offers-helpers.test.mjs",
+    "test:app-hooks": "node --test ../../verification/js/fe-app-hooks.test.mjs",
+    "test:products-helpers": "node --test ../../verification/js/fe-products-helpers.test.mjs",
+    "test:merchant-pages-helpers": "node --test ../../verification/js/fe-merchant-pages-helpers.test.mjs",
+    "test:session-lifecycle-storefront": "node --test ../../verification/js/fe-session-lifecycle-storefront.test.mjs",
+    "test:fe-all": "npm run test:arch && npm run test:mp-checkjs && node --test ../../verification/js/fe-architecture-gate.test.mjs ../../verification/js/fe-access-control.test.mjs ../../verification/js/fe-error-catalog.test.mjs ../../verification/js/fe-order-model.test.mjs ../../verification/js/fe-money-datetime.test.mjs ../../verification/js/fe-api-boundary.test.mjs ../../verification/js/fe-buyer-contracts.test.mjs ../../verification/js/fe-backend-contract-parity.test.mjs ../../verification/js/fe-receipt-parity.test.mjs ../../verification/js/fe-miniprogram-catalog-ui.test.mjs ../../verification/js/fe-navigation.test.mjs ../../verification/js/fe-error-parity.test.mjs ../../verification/js/fe-offers-helpers.test.mjs ../../verification/js/fe-app-hooks.test.mjs ../../verification/js/fe-products-helpers.test.mjs ../../verification/js/fe-merchant-pages-helpers.test.mjs ../../verification/js/fe-session-lifecycle-storefront.test.mjs && npm run test:finance"
   },
   "dependencies": {
     "react": "19.3.1",

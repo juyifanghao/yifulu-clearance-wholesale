@@ -21,10 +21,10 @@ public final class CaseSupport {
     }
 
     public record CommandExecutionOutcome(TxOutcome txOutcome, boolean replayed) {
-        public static final CommandExecutionOutcome UNKNOWN_OUTCOME =
-                new CommandExecutionOutcome(TxOutcome.UNKNOWN, false);
-        public static final CommandExecutionOutcome REJECTED_OUTCOME =
-                new CommandExecutionOutcome(TxOutcome.REJECTED, false);
+        public static final CommandExecutionOutcome UNKNOWN_OUTCOME = new CommandExecutionOutcome(TxOutcome.UNKNOWN,
+                false);
+        public static final CommandExecutionOutcome REJECTED_OUTCOME = new CommandExecutionOutcome(TxOutcome.REJECTED,
+                false);
 
         public static CommandExecutionOutcome committed(boolean replayed) {
             return new CommandExecutionOutcome(TxOutcome.COMMITTED, replayed);
@@ -224,6 +224,17 @@ public final class CaseSupport {
             Consumer<ReadRepository> guard, Function<Repository, T> action,
             BiConsumer<ReadRepository, T> receiptGuard) {
         var receipt = receiptIdentity(actor, command, key, payload);
+        return writeWithIdentity(actor, command, receipt, type, tx -> user(tx, actor), guard, action, receiptGuard,
+                security.hash(key));
+    }
+
+    /**
+     * Same idempotent command kernel as {@link #write}, but with an explicit authentication hook and receipt
+     * identity. API-key commands (no user session) use this instead of copying receipt/audit/recovery logic.
+     */
+    <T extends Aggregate> T writeWithIdentity(Actor actor, String command, ReceiptIdentity receipt, Class<T> type,
+            Consumer<ReadRepository> authenticate, Consumer<ReadRepository> guard, Function<Repository, T> action,
+            BiConsumer<ReadRepository, T> receiptGuard, String auditKey) {
         boolean[] mayRecover = {false};
         boolean[] enteredAction = {false};
         boolean[] replayedFlag = {false};
@@ -232,7 +243,7 @@ public final class CaseSupport {
                 mayRecover[0] = false;
                 enteredAction[0] = false;
                 replayedFlag[0] = false;
-                user(tx, actor);
+                authenticate.accept(tx);
                 var prior = tx.find(CommandReceipt.class, receipt.id());
                 if (prior.isPresent()) {
                     T replayed = authorizedReplay(tx, prior.get(), receipt, type, guard, receiptGuard);
@@ -245,7 +256,7 @@ public final class CaseSupport {
                 guard.accept(tx);
                 mayRecover[0] = true;
                 enteredAction[0] = true;
-                return executeAndRecord(tx, actor, command, key, receipt, type, action);
+                return executeAndRecord(tx, actor, command, auditKey, receipt, type, action);
             });
             recordCommandOutcome(CommandExecutionOutcome.committed(replayedFlag[0]));
             return value;
@@ -254,7 +265,7 @@ public final class CaseSupport {
                     && !ex.code().equals("IDEMPOTENCY_TYPE_CONFLICT")) {
                 try {
                     var committed = uow.readOnly(tx -> tx.find(CommandReceipt.class, receipt.id()).map(prior -> {
-                        user(tx, actor);
+                        authenticate.accept(tx);
                         return authorizedReplay(tx, prior, receipt, type, guard, receiptGuard);
                     }));
                     if (committed.isPresent()) {
@@ -302,16 +313,16 @@ public final class CaseSupport {
         var prior = priorResult(tx, receipt, type);
         if (prior.isPresent())
             return prior.get();
-        return executeAndRecord(tx, actor, command, key, receipt, type, action);
+        return executeAndRecord(tx, actor, command, security.hash(key), receipt, type, action);
     }
 
-    private <T extends Aggregate> T executeAndRecord(Repository tx, Actor actor, String command, String key,
+    private <T extends Aggregate> T executeAndRecord(Repository tx, Actor actor, String command, String auditKey,
             ReceiptIdentity receipt, Class<T> type, Function<Repository, T> action) {
         T result = action.apply(tx);
         tx.save(new CommandReceipt(receipt.id(), 0, actor.userId(), command, receipt.fingerprint(),
                 Aggregate.typeCode(type), codec.encode(result), now()), -1);
         tx.save(new AuditEntry(id("audit"), 0, actor.userId(), result.merchantId(), command,
-                Aggregate.typeCode(type), result.id(), security.hash(key), now()), -1);
+                Aggregate.typeCode(type), result.id(), auditKey, now()), -1);
         return result;
     }
 

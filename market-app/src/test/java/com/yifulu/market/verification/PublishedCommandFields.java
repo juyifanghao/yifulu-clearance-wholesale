@@ -30,18 +30,44 @@ final class PublishedCommandFields {
     static void check(String path, Map<?, ?> data) {
         var schema = API.path("paths").required(path)
                 .at("/post/responses/200/content/application~1json/schema/properties/data");
-        check(schema, JSON.valueToTree(data), path);
+        verifySchemaValue(API, schema, JSON.valueToTree(data), path);
     }
 
-    private static void check(JsonNode schema, JsonNode value, String path) {
-        if (schema.has("$ref"))
-            schema = API.at(schema.get("$ref").asText().substring(1));
+    static void verifySchemaValue(JsonNode rootApi, JsonNode schema, JsonNode value, String path) {
+        if (value.isNull()) {
+            assertTrue(allowsNull(rootApi, schema), path + " unexpectedly null");
+            return;
+        }
+        if (schema.has("$ref")) {
+            verifySchemaValue(rootApi, rootApi.at(schema.get("$ref").asText().substring(1)), value, path);
+            return;
+        }
+        if (schema.has("allOf")) {
+            for (var part : schema.required("allOf")) {
+                verifySchemaValue(rootApi, part, value, path);
+            }
+            return;
+        }
+        if (schema.has("anyOf")) {
+            int matches = 0;
+            var failures = new ArrayList<String>();
+            for (var variant : schema.required("anyOf")) {
+                try {
+                    verifySchemaValue(rootApi, variant, value, path);
+                    matches++;
+                } catch (org.opentest4j.AssertionFailedError mismatch) {
+                    failures.add(mismatch.getMessage());
+                }
+            }
+            assertTrue(matches >= 1, () -> path + " must match at least one anyOf schema. " + failures);
+            return;
+        }
         if (schema.has("oneOf")) {
             int matches = 0;
             var failures = new ArrayList<String>();
             for (var variant : schema.required("oneOf")) {
                 try {
-                    check(variant, value, path);
+                    verifySchemaValue(rootApi, variant, value, path);
                     matches++;
                 } catch (org.opentest4j.AssertionFailedError mismatch) {
                     failures.add(mismatch.getMessage());
@@ -50,8 +76,16 @@ final class PublishedCommandFields {
             assertEquals(1, matches, () -> path + " must match exactly one response model. " + failures);
             return;
         }
-        if (value.isNull()) {
-            assertTrue(schema.path("nullable").asBoolean(), path + " unexpectedly null");
+        if (schema.has("enum")) {
+            assertTrue(value.isTextual(), path + " expected enum string");
+            boolean found = false;
+            for (var item : schema.required("enum")) {
+                if (item.isTextual() && item.asText().equals(value.asText())) {
+                    found = true;
+                    break;
+                }
+            }
+            assertTrue(found, path + " enum mismatch: " + value.asText());
             return;
         }
         switch (schema.required("type").asText()) {
@@ -64,17 +98,18 @@ final class PublishedCommandFields {
                     value.fieldNames().forEachRemaining(actual::add);
                     fields.fieldNames().forEachRemaining(expected::add);
                     assertEquals(expected, actual, path);
-                    fields.fields()
-                            .forEachRemaining(e -> check(e.getValue(), value.get(e.getKey()), path + "." + e.getKey()));
+                    fields.fields().forEachRemaining(
+                            e -> verifySchemaValue(rootApi, e.getValue(), value.get(e.getKey()),
+                                    path + "." + e.getKey()));
                 } else {
                     var type = schema.required("additionalProperties");
-                    value.elements().forEachRemaining(entry -> check(type, entry, path + "{}"));
+                    value.elements().forEachRemaining(entry -> verifySchemaValue(rootApi, type, entry, path + "{}"));
                 }
             }
             case "array" -> {
                 assertTrue(value.isArray(), path);
                 for (var entry : value)
-                    check(schema.required("items"), entry, path + "[]");
+                    verifySchemaValue(rootApi, schema.required("items"), entry, path + "[]");
             }
             case "string" -> assertTrue(value.isTextual(), path);
             case "boolean" -> assertTrue(value.isBoolean(), path);
@@ -82,5 +117,67 @@ final class PublishedCommandFields {
                 assertTrue(value.isNumber() && value.decimalValue().stripTrailingZeros().scale() <= 0, path);
             default -> fail("Unknown command field type at " + path);
         }
+    }
+
+    private static boolean allowsNull(JsonNode rootApi, JsonNode schema) {
+        if (schema.has("$ref")) {
+            assertEquals(1, schema.size(), "$ref must not carry sibling keywords in OAS 3.0.3");
+            return allowsNull(rootApi, rootApi.at(schema.get("$ref").asText().substring(1)));
+        }
+        boolean hasType = schema.has("type");
+        boolean localTypeAllowsNull = false;
+        if (hasType) {
+            if (!schema.path("nullable").asBoolean()) {
+                return false;
+            }
+            if (schema.has("enum")) {
+                boolean enumHasNull = false;
+                for (var item : schema.required("enum")) {
+                    if (item.isNull()) {
+                        enumHasNull = true;
+                        break;
+                    }
+                }
+                if (!enumHasNull) {
+                    return false;
+                }
+            }
+            localTypeAllowsNull = true;
+        }
+        boolean hasCombinator = schema.has("allOf") || schema.has("anyOf") || schema.has("oneOf");
+        if (!hasCombinator) {
+            return localTypeAllowsNull;
+        }
+        if (schema.has("allOf")) {
+            for (var part : schema.required("allOf")) {
+                if (!allowsNull(rootApi, part)) {
+                    return false;
+                }
+            }
+        }
+        if (schema.has("anyOf")) {
+            boolean any = false;
+            for (var variant : schema.required("anyOf")) {
+                if (allowsNull(rootApi, variant)) {
+                    any = true;
+                    break;
+                }
+            }
+            if (!any) {
+                return false;
+            }
+        }
+        if (schema.has("oneOf")) {
+            int count = 0;
+            for (var variant : schema.required("oneOf")) {
+                if (allowsNull(rootApi, variant)) {
+                    count++;
+                }
+            }
+            if (count != 1) {
+                return false;
+            }
+        }
+        return true;
     }
 }

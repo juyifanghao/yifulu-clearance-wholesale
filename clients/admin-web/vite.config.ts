@@ -4,6 +4,24 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   base: "./",
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "vendor-react",
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+            },
+            {
+              name: "error-catalog",
+              test: /src[\\/]domain[\\/]errorCatalog\.ts$/,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 4173,
     host: "127.0.0.1",

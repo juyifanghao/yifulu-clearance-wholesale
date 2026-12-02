@@ -579,34 +579,16 @@ public final class ResourceQueryService {
                         ? line.withoutSupplierCost()
                         : maskSupplierReference(line)).toList()
                 : order.lines();
-        return new TradeOrder(
-                order.id(),
-                order.version(),
-                order.ownerId(),
-                order.merchantId(),
-                order.scene(),
-                maskedLines,
-                order.goodsCents(),
-                order.freightCents(),
-                order.totalCents(),
-                new Delivery(
-                        delivery.method(),
-                        orderOperations ? delivery.receiver() : "***",
-                        maskPhone(delivery.phone()),
-                        orderOperations ? delivery.address() : "***",
-                        delivery.pickupPointId(),
-                        delivery.pickupPointName(),
-                        delivery.pickupPointPhone(),
-                        delivery.pickupPointHours()),
-                order.payeeRef(),
-                order.state(),
-                order.paymentState(),
-                order.shipped(),
-                order.received(),
-                order.refundBudget(),
-                order.createdAt(),
-                order.expiresAt(),
-                order.sellerType());
+        var maskedDelivery = new Delivery(
+                delivery.method(),
+                orderOperations ? delivery.receiver() : "***",
+                maskPhone(delivery.phone()),
+                orderOperations ? delivery.address() : "***",
+                delivery.pickupPointId(),
+                delivery.pickupPointName(),
+                delivery.pickupPointPhone(),
+                delivery.pickupPointHours());
+        return rebuildOrder(order, maskedLines, maskedDelivery);
     }
 
     private static OrderLine maskSupplierReference(OrderLine line) {
@@ -621,18 +603,24 @@ public final class ResourceQueryService {
         boolean anyCost = order.lines().stream().anyMatch(l -> l.supplierCostCents() != null);
         if (!anyCost)
             return order;
+        return rebuildOrder(
+                order,
+                order.lines().stream().map(OrderLine::withoutSupplierCost).toList(),
+                order.delivery());
+    }
+
+    private static TradeOrder rebuildOrder(TradeOrder order, List<OrderLine> lines, Delivery delivery) {
         return new TradeOrder(
                 order.id(),
                 order.version(),
                 order.ownerId(),
                 order.merchantId(),
                 order.scene(),
-                order.lines().stream().map(com.yifulu.market.domain.trade.model.entity.OrderLine::withoutSupplierCost)
-                        .toList(),
+                lines,
                 order.goodsCents(),
                 order.freightCents(),
                 order.totalCents(),
-                order.delivery(),
+                delivery,
                 order.payeeRef(),
                 order.state(),
                 order.paymentState(),

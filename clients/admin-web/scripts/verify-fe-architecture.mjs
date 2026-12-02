@@ -162,16 +162,6 @@ async function checkStatusComparisons(checker, kind, symbolFlags) {
   }
 }
 
-// Both after-sales timelines render these business events with surface-specific labels.
-const timelineDeclarations = new Map([
-  ["pages/merchant/MerchantAfterSalesPage.tsx", "TIMELINE_ACTION_LABEL"],
-  ["pages/storefront/storefrontFormat.ts", "TIMELINE_ACTION_LABELS"],
-]);
-const timelineEvents = new Set([
-  "MERCHANT_APPROVED", "MERCHANT_REJECTED", "PLATFORM_ARBITRATED_APPROVE", "PLATFORM_ARBITRATED_REJECT",
-  "BUYER_DISPUTED", "BUYER_WITHDREW", "RETURN_SHIPPED", "RETURN_INSPECTED", "REFUND_REQUESTED", "REFUND_CONFIRMED",
-]);
-
 function isLiteralString(node, kind) {
   return node?.kind === kind.StringLiteral || node?.kind === kind.NoSubstitutionTemplateLiteral;
 }
@@ -231,21 +221,6 @@ function dictionaryKeys(node, kind, acceptKey) {
     }
   }
   return keys;
-}
-
-function isTimelineInitializer(file, node, ancestors, kind) {
-  const name = timelineDeclarations.get(file);
-  if (!name) return false;
-  let child = node;
-  for (let i = ancestors.length - 1; i >= 0; i--) {
-    const parent = ancestors[i];
-    if (parent.kind === kind.VariableDeclaration) return parent.name.text === name && parent.initializer === child;
-    const wrapped = [kind.ParenthesizedExpression, kind.AsExpression, kind.SatisfiesExpression].includes(parent.kind)
-      && parent.expression === child;
-    if (!wrapped && !(isObjectMethod(parent, "freeze", kind) && parent.arguments[0] === child)) return false;
-    child = parent;
-  }
-  return false;
 }
 
 const permissionPattern = /^(platform|merchant)\.[a-z_]+\.[a-z_]+$/;
@@ -348,16 +323,19 @@ const dateTimeDeclarations = new Set(["toLocalDateTimeInputValue", "formatDateTi
 
 const roundingCandidates = [];
 
-function inspectMoneyDateTime(file, node, kind, walk) {
+function inspectCanonicalDeclaration(file, node, kind) {
   if ([kind.FunctionDeclaration, kind.FunctionExpression, kind.VariableDeclaration, kind.MethodDeclaration,
     kind.PropertyDeclaration, kind.PropertyAssignment].includes(node.kind)) {
     const name = staticPropertyName(node.name, kind);
-    if ((file !== "domain/money.ts" && moneyDeclarations.has(name)) ||
+    if ((file !== "domain/receiptQuantities.ts" && name === "receiptQuantities") ||
+        (file !== "domain/money.ts" && moneyDeclarations.has(name)) ||
         (file !== "domain/dateTime.ts" && dateTimeDeclarations.has(name))) {
       violations.add(`duplicate ${name}: ${file} at offset ${node.pos}`);
     }
   }
+}
 
+function inspectMoneyDateTime(file, node, kind, walk) {
   if (file === "domain/money.ts" || node.kind !== kind.CallExpression) return;
   const argument = unwrap(node.arguments?.[0], kind);
   if (argument?.kind === kind.BinaryExpression || argument?.kind === kind.PrefixUnaryExpression) {
@@ -514,12 +492,13 @@ function inspect(file, source, kind, walk) {
   const checkDictionaries = /^(services|pages)\//.test(file);
   function visit(node) {
     inspectApiBoundary(file, node, ancestors, kind);
+    inspectCanonicalDeclaration(file, node, kind);
     inspectMoneyDateTime(file, node, kind, walk);
     if (file !== "domain/accessControl.ts") inspectAccess(file, node, kind);
     if (checkDictionaries && [kind.ObjectLiteralExpression, kind.NewExpression, kind.CallExpression].includes(node.kind)) {
       const keys = dictionaryKeys(node, kind, (key, value) => key?.includes("_") &&
         /^[A-Z][A-Z0-9_]{2,}$/.test(key) && isLiteralString(unwrapValue(value, kind), kind));
-      if (keys.length >= 10 && !(isTimelineInitializer(file, node, ancestors, kind) && keys.every(key => timelineEvents.has(key)))) {
+      if (keys.length >= 10) {
         violations.add(`duplicate error dictionary: ${file} at offset ${node.pos}`);
       }
     }
@@ -631,9 +610,10 @@ function checkCycles(label, runtimeOnly) {
 
 for (const file of files) {
   let forbidden;
-  if (file.startsWith("services/")) forbidden = /^(components|pages)\//;
-  else if (/^(utils|constants|domain)\//.test(file)) forbidden = /^(services|components|pages)\//;
-  else if (baseUI.has(file)) forbidden = /^(services|pages)\//;
+  if (file.startsWith("services/")) forbidden = /^(components|pages|hooks)\//;
+  else if (file.startsWith("hooks/")) forbidden = /^(components|pages)\//;
+  else if (/^(utils|constants|domain)\//.test(file)) forbidden = /^(services|components|pages|hooks)\//;
+  else if (baseUI.has(file)) forbidden = /^(services|pages|hooks)\//;
   else continue;
 
   // Follow barrels and helpers as well as direct imports. Report a shortest path.

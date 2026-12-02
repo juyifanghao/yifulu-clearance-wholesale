@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+TOPLEVEL="$(git rev-parse --show-toplevel)"
+POLICY="$TOPLEVEL/tools/git_policy.py"
+if [ ! -f "$POLICY" ]; then
+  exit 0
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+  exec python3 "$POLICY" --cwd "$TOPLEVEL" pre-commit
+elif command -v python >/dev/null 2>&1; then
+  exec python "$POLICY" --cwd "$TOPLEVEL" pre-commit
+elif command -v py >/dev/null 2>&1; then
+  exec py -3 "$POLICY" --cwd "$TOPLEVEL" pre-commit
+else
+  echo "[git-policy WARN] Python 3 not found; skipping pre-commit check" >&2
+  exit 0
+fi

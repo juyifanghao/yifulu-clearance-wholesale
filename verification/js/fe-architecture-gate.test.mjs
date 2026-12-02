@@ -165,6 +165,29 @@ function dictionary(size, key = i => `BACKEND_ERROR_${i}`, value = '"message"') 
   return Array.from({ length: size }, (_, i) => `"${key(i)}": ${value}`).join(", ");
 }
 
+test("M05 permits the receipt implementation, its re-export and a type signature", t => {
+  const result = runGate(t, {
+    "domain/receiptQuantities.ts": "export function receiptQuantities() {}",
+    "pages/receipt.ts": 'export { receiptQuantities } from "../domain/receiptQuantities"; export interface View { receiptQuantities(): void }',
+  });
+  assert.equal(result.status, 0, result.output);
+});
+
+test("M05 rejects duplicate receipt implementations across runtime declaration kinds", t => {
+  const declarations = [
+    "function receiptQuantities() {}",
+    "const f = function receiptQuantities() {}",
+    "const receiptQuantities = () => 1",
+    "class Form { receiptQuantities() {} }",
+    "class Form { receiptQuantities = () => 1 }",
+    'const view = { ["receiptQuantities"]: () => 1 }',
+  ];
+  const files = Object.fromEntries(declarations.map((code, i) => [`pages/view${i}.ts`, "export {}; " + code]));
+  const result = runGate(t, files);
+  assert.equal(result.status, 1, result.output);
+  for (const file of Object.keys(files)) assert.ok(result.output.includes("duplicate receiptQuantities: " + file), result.output);
+});
+
 for (const file of ["services/api.ts", "pages/merchant/merchantApi.ts"]) {
   test(`rejects a nested ten-code dictionary in ${file}`, t => {
     const result = runGate(t, { [file]: `export const nested = { messages: { ${dictionary(10)} } };` });
@@ -182,16 +205,18 @@ test("permits the domain catalog, small maps and ordinary constants", t => {
   assert.equal(result.status, 0, result.output);
 });
 
-test("timeline exception only covers known event keys", t => {
-  const result = runGate(t, {
-    "pages/storefront/storefrontFormat.ts": `const TIMELINE_ACTION_LABELS = {
-      MERCHANT_APPROVED: "", MERCHANT_REJECTED: "", PLATFORM_ARBITRATED_APPROVE: "",
-      PLATFORM_ARBITRATED_REJECT: "", BUYER_DISPUTED: "", BUYER_WITHDREW: "", RETURN_SHIPPED: "",
-      RETURN_INSPECTED: "", REFUND_REQUESTED: "", REFUND_CONFIRMED: "", INVALID_REASON: ""
-    };`,
-  });
-  assert.equal(result.status, 1, result.output);
-  assert.match(result.output, /duplicate error dictionary/);
+test("rejects duplicated timeline action dictionaries inside pages", t => {
+  for (const file of ["pages/storefront/storefrontFormat.ts", "pages/merchant/MerchantAfterSalesPage.tsx"]) {
+    const result = runGate(t, {
+      [file]: `const TIMELINE_ACTION_LABELS = {
+        MERCHANT_APPROVED: "", MERCHANT_REJECTED: "", PLATFORM_ARBITRATED_APPROVE: "",
+        PLATFORM_ARBITRATED_REJECT: "", BUYER_DISPUTED: "", BUYER_WITHDREW: "", RETURN_SHIPPED: "",
+        RETURN_INSPECTED: "", REFUND_REQUESTED: "", REFUND_CONFIRMED: ""
+      };`,
+    });
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /duplicate error dictionary/);
+  }
 });
 
 const tuples = Array.from({ length: 10 }, (_, i) => `["BACKEND_ERROR_${i}", "message"]`).join(", ");
@@ -210,16 +235,19 @@ for (const [label, expression] of [
   });
 }
 
-test("permits wrapped timeline action labels", t => {
-  const result = runGate(t, {
-    "pages/storefront/storefrontFormat.ts": `const TIMELINE_ACTION_LABELS = Object.freeze(({
+test("permits wrapped timeline action labels only in domain, not in pages", t => {
+  const wrappedTimeline = `const TIMELINE_ACTION_LABELS = Object.freeze(({
       MERCHANT_APPROVED: "", MERCHANT_REJECTED: "", PLATFORM_ARBITRATED_APPROVE: "",
       PLATFORM_ARBITRATED_REJECT: "", BUYER_DISPUTED: "", BUYER_WITHDREW: "", RETURN_SHIPPED: "",
       RETURN_INSPECTED: "", REFUND_REQUESTED: "", REFUND_CONFIRMED: ""
-    } satisfies Record<string, string>)) as const;`,
-  });
-  assert.equal(result.status, 0, result.output);
-  assert.match(result.output, /, 0 violations/);
+    } satisfies Record<string, string>)) as const;`;
+  const inDomain = runGate(t, { "domain/afterSalesTimeline.ts": wrappedTimeline });
+  assert.equal(inDomain.status, 0, inDomain.output);
+  assert.match(inDomain.output, /, 0 violations/);
+
+  const inPage = runGate(t, { "pages/storefront/storefrontFormat.ts": wrappedTimeline });
+  assert.equal(inPage.status, 1, inPage.output);
+  assert.match(inPage.output, /duplicate error dictionary/);
 });
 
 test("M15 accepts centralized policy, re-exports, role defaults and checkbox toggles", t => {
@@ -423,4 +451,29 @@ test("M13 leaves unrelated promises and uncaught JSON reads alone", t => {
     }`,
   });
   assert.equal(result.status, 0, result.output);
+});
+
+test("M07 hooks layer can use domain/services but cannot import UI pages or components, and domain/services cannot import hooks", t => {
+  const valid = runGate(t, {
+    "domain/state.ts": "export const initial = 0;",
+    "services/api.ts": "export const fetchData = () => 1;",
+    "hooks/useDemo.ts": 'import { initial } from "../domain/state"; import { fetchData } from "../services/api"; export const useDemo = () => initial + fetchData();',
+  });
+  assert.equal(valid.status, 0, valid.output);
+
+  const hooksToPages = runGate(t, {
+    "pages/Sample.tsx": "export const Sample = () => null;",
+    "hooks/useBad.ts": 'import { Sample } from "../pages/Sample"; export const useBad = () => Sample;',
+  });
+  assert.equal(hooksToPages.status, 1, hooksToPages.output);
+  assert.ok(hooksToPages.output.includes("layer boundary: hooks/useBad.ts -> pages/Sample.tsx"), hooksToPages.output);
+
+  const domainToHooks = runGate(t, {
+    "hooks/useDemo.ts": "export const useDemo = () => 1;",
+    "domain/bad.ts": 'import { useDemo } from "../hooks/useDemo"; export const x = useDemo;',
+    "services/bad.ts": 'import { useDemo } from "../hooks/useDemo"; export const y = useDemo;',
+  });
+  assert.equal(domainToHooks.status, 1, domainToHooks.output);
+  assert.ok(domainToHooks.output.includes("layer boundary: domain/bad.ts -> hooks/useDemo.ts"), domainToHooks.output);
+  assert.ok(domainToHooks.output.includes("layer boundary: services/bad.ts -> hooks/useDemo.ts"), domainToHooks.output);
 });

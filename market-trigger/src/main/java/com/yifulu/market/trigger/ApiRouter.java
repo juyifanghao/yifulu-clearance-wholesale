@@ -216,25 +216,8 @@ public final class ApiRouter {
      * 针对 POST /api/commands/evidence.upload 在读取请求体流前验证会话令牌、账户启用状态与上传限流。
      */
     public Optional<Response> preflightUpload(Map<String, String> headers, String clientIp) {
-        long startNanos = System.nanoTime();
-        Map<String, String> h = headers == null ? Map.of() : headers;
-        String requestId = resolveRequestId(h);
-        String actorId = "anonymous";
-        var synthetic = new Request("POST", "/api/commands/evidence.upload", Map.of(), h, "", clientIp);
-        try {
-            Actor actor = preAuthorizeUpload(h, clientIp);
-            actorId = actor.userId();
-            return Optional.empty();
-        } catch (BusinessException uploadPreflightFailure) {
-            int st = status(uploadPreflightFailure.code());
-            var fields = requestFields(requestId, synthetic, actorId, st, uploadPreflightFailure.code(), startNanos);
-            logRejection(uploadPreflightFailure, st, fields);
-            return Optional.of(withRequestId(error(st, uploadPreflightFailure.code(), requestId), requestId));
-        } catch (RuntimeException e) {
-            var fields = requestFields(requestId, synthetic, actorId, 500, "INTERNAL_ERROR", startNanos);
-            caseSupport.log.error("http.internal_error", fields, e);
-            return Optional.of(withRequestId(error(500, "INTERNAL_ERROR", requestId), requestId));
-        }
+        return guardedPreflight("POST", "/api/commands/evidence.upload", headers, clientIp,
+                authenticated -> authenticated.accept(preAuthorizeUpload(headers, clientIp).userId()));
     }
 
     public Actor preAuthorizeUpload(Map<String, String> headers, String clientIp) {
@@ -253,33 +236,46 @@ public final class ApiRouter {
      * 针对 POST /api/commands/finance.reconcile 在读取大账单请求体前验证会话、platform.reconciliation.read 权限与专属限流。
      */
     public Optional<Response> preflightReconcile(Map<String, String> headers, String clientIp) {
-        long startNanos = System.nanoTime();
-        Map<String, String> h = headers == null ? Map.of() : headers;
-        String requestId = resolveRequestId(h);
-        String[] actorRef = {"anonymous"};
-        var synthetic = new Request("POST", "/api/commands/finance.reconcile", Map.of(), h, "", clientIp);
-        try {
+        return guardedPreflight("POST", "/api/commands/finance.reconcile", headers, clientIp, authenticated -> {
+            Map<String, String> h = headers == null ? Map.of() : headers;
             String auth = h.getOrDefault("authorization", "");
             if (!auth.startsWith("Bearer ")) {
                 throw new BusinessException("UNAUTHORIZED");
             }
             Actor actor = identity.authenticate(auth.substring(7));
-            actorRef[0] = actor.userId();
+            authenticated.accept(actor.userId());
             reconciliation.requireReconciliationAccess(actor);
             reconcileLimits.acquire(actor.userId(), RECONCILE_LIMIT_PER_MIN);
             reconcileIpLimits.acquire(normalizeIpKey(clientIp), RECONCILE_IP_LIMIT_PER_MIN);
+        });
+    }
+
+    /** 认证成功后才把 actor 曝光给日志；认证/权限/限流失败统一走同一错误与日志路径。 */
+    private Optional<Response> guardedPreflight(String method, String path, Map<String, String> headers,
+            String clientIp, PreflightAction action) {
+        long startNanos = System.nanoTime();
+        Map<String, String> h = headers == null ? Map.of() : headers;
+        String requestId = resolveRequestId(h);
+        String[] actorRef = {"anonymous"};
+        var synthetic = new Request(method, path, Map.of(), h, "", clientIp);
+        try {
+            action.run(id -> actorRef[0] = id);
             return Optional.empty();
-        } catch (BusinessException reconciliationPreflightFailure) {
-            int st = status(reconciliationPreflightFailure.code());
-            var fields = requestFields(requestId, synthetic, actorRef[0], st, reconciliationPreflightFailure.code(),
-                    startNanos);
-            logRejection(reconciliationPreflightFailure, st, fields);
-            return Optional.of(withRequestId(error(st, reconciliationPreflightFailure.code(), requestId), requestId));
+        } catch (BusinessException preflightFailure) {
+            int st = status(preflightFailure.code());
+            var fields = requestFields(requestId, synthetic, actorRef[0], st, preflightFailure.code(), startNanos);
+            logRejection(preflightFailure, st, fields);
+            return Optional.of(withRequestId(error(st, preflightFailure.code(), requestId), requestId));
         } catch (RuntimeException e) {
             var fields = requestFields(requestId, synthetic, actorRef[0], 500, "INTERNAL_ERROR", startNanos);
             caseSupport.log.error("http.internal_error", fields, e);
             return Optional.of(withRequestId(error(500, "INTERNAL_ERROR", requestId), requestId));
         }
+    }
+
+    @FunctionalInterface
+    private interface PreflightAction {
+        void run(java.util.function.Consumer<String> authenticatedActor);
     }
 
     public Response payloadTooLarge(String method, String path, Map<String, String> headers, String clientIp) {
@@ -988,7 +984,21 @@ public final class ApiRouter {
                 Map.of("Cache-Control", "no-store", "X-Content-Type-Options", "nosniff"));
     }
 
+    public static int httpStatus(String errorCode) {
+        if (errorCode.equals("INVALID_REQUEST"))
+            return 400;
+        if (errorCode.equals("REQUEST_TOO_LARGE"))
+            return 413;
+        if (errorCode.equals("INTERNAL_ERROR"))
+            return 500;
+        return businessStatus(errorCode);
+    }
+
     private int status(String code) {
+        return businessStatus(code);
+    }
+
+    private static int businessStatus(String code) {
         if (code.equals("RATE_LIMITED"))
             return 429;
         if (Set.of("UNAUTHORIZED", "INVALID_CREDENTIALS").contains(code))

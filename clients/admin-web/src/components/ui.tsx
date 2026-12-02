@@ -1,3 +1,4 @@
+import { PLATFORM_MENU_GROUPS, SHELL_MERCHANT_MENU_GROUPS } from "../domain/navigation";
 import { type AccessContext, ANONYMOUS_ACCESS, canSeeSection } from "../domain/accessControl";
 import {
   useEffect,
@@ -14,7 +15,6 @@ import type {
   PlatformSection,
   Product,
   ProductStatus,
-  Section,
   SellerType,
   ToastMessage,
   Workspace,
@@ -146,78 +146,6 @@ export function Toasts({ messages }: { messages: ToastMessage[] }) {
     </div>
   );
 }
-
-const platformMenuGroups: Array<{
-  group: string;
-  items: Array<{
-    section: PlatformSection;
-    label: string;
-    icon: string;
-  }>;
-}> = [
-  {
-    group: "",
-    items: [{ section: "dashboard", label: "经营概览", icon: "grid" }],
-  },
-  {
-    group: "商家与商品",
-    items: [
-      { section: "merchants", label: "商家管理", icon: "shop" },
-      { section: "clearance", label: "企业清仓审核", icon: "box" },
-      { section: "wholesale", label: "批发商品审核", icon: "box" },
-      { section: "products", label: "类目与商品", icon: "clipboard" },
-    ],
-  },
-  {
-    group: "交易与财务",
-    items: [
-      { section: "orders", label: "订单监管", icon: "truck" },
-      { section: "aftersales", label: "售后与纠纷", icon: "shield" },
-      { section: "finance", label: "财务与对账", icon: "coins" },
-    ],
-  },
-  {
-    group: "系统管理",
-    items: [
-      { section: "permissions", label: "角色与权限", icon: "users" },
-      { section: "settings", label: "系统设置", icon: "settings" },
-    ],
-  },
-];
-
-const merchantMenuGroups: Array<{
-  group: string;
-  items: Array<{
-    section: Section;
-    label: string;
-    icon: string;
-  }>;
-}> = [
-  {
-    group: "",
-    items: [
-      { section: "dashboard", label: "经营概览", icon: "grid" },
-      { section: "clearance", label: "企业清仓", icon: "box" },
-      { section: "wholesale", label: "批发商品", icon: "box" },
-    ],
-  },
-  {
-    group: "交易与订单",
-    items: [
-      { section: "inventory", label: "库存与价格", icon: "chart" },
-      { section: "quotes", label: "询价与报价", icon: "clipboard" },
-      { section: "orders", label: "交易订单", icon: "truck" },
-      { section: "aftersales", label: "售后服务", icon: "shield" },
-    ],
-  },
-  {
-    group: "店铺管理",
-    items: [
-      { section: "permissions", label: "员工与权限", icon: "users" },
-      { section: "settings", label: "店铺设置", icon: "shop" },
-    ],
-  },
-];
 
 export { canSeeSection } from "../domain/accessControl";
 
@@ -541,7 +469,7 @@ export function Shell({
   }, [accountOpen]);
 
   const rawGroups =
-    workspace === "platform" ? platformMenuGroups : merchantMenuGroups;
+    workspace === "platform" ? PLATFORM_MENU_GROUPS : SHELL_MERCHANT_MENU_GROUPS;
   const visibleGroups = rawGroups
     .map((group) => ({
       group: group.group,
@@ -842,46 +770,6 @@ export function StatCard({
         </div>
       )}
     </button>
-  );
-}
-
-export function TrendChart({ color = "#2563eb" }: { color?: string }) {
-  return (
-    <div className="trend-chart">
-      <svg
-        viewBox="0 0 700 190"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label="近七日趋势图"
-      >
-        <defs>
-          <linearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={color} stopOpacity=".18" />
-            <stop offset="1" stopColor={color} stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M0 158 C54 149 63 116 104 130 S174 117 218 126 S287 97 332 111 S394 100 440 90 S490 114 535 84 S600 86 700 40 L700 190 L0 190Z"
-          fill="url(#chartFill)"
-        />
-        <path
-          d="M0 158 C54 149 63 116 104 130 S174 117 218 126 S287 97 332 111 S394 100 440 90 S490 114 535 84 S600 86 700 40"
-          fill="none"
-          stroke={color}
-          strokeWidth="3"
-          strokeLinecap="round"
-        />
-      </svg>
-      <div className="chart-labels">
-        <span>11/10</span>
-        <span>11/11</span>
-        <span>11/12</span>
-        <span>11/13</span>
-        <span>11/14</span>
-        <span>11/15</span>
-        <span>11/16</span>
-      </div>
-    </div>
   );
 }
 

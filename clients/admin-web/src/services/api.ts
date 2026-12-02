@@ -100,13 +100,18 @@ const putBoundedBlobCache = (
   }
 };
 
+const MAX_PENDING_COMMAND_KEYS = 200;
 const sessionResetListeners = new Set<() => void>();
+let sessionEpoch = 0;
+
+export const getSessionEpoch = (): number => sessionEpoch;
 
 export const registerSessionResetListener = (listener: () => void): void => {
   sessionResetListeners.add(listener);
 };
 
 const clearSessionCaches = () => {
+  sessionEpoch += 1;
   pendingCommandKeys.clear();
   for (const listener of sessionResetListeners) {
     try {
@@ -133,16 +138,49 @@ const liveMode =
   String(import.meta.env.VITE_LIVE_MODE ?? "false") === "true" ||
   configuredBase.length > 0;
 const tokenKey = "yifulu.market.console.token";
-let token = sessionStorage.getItem(tokenKey) ?? "";
+const altTokenKey = "market.console.token";
+const withStorage = <T>(fn: (s: Storage) => T): T | undefined => {
+  try {
+    return typeof sessionStorage === "undefined" ? undefined : fn(sessionStorage);
+  } catch {
+    return undefined;
+  }
+};
+let token = (
+  withStorage((s) => s.getItem?.(tokenKey) || s.getItem?.(altTokenKey)) ?? ""
+).trim();
 
-const unwrap = async <T>(response: Response): Promise<T> => {
+const clearSession = () => {
+  token = "";
+  withStorage((s) => {
+    s.removeItem?.(tokenKey);
+    s.removeItem?.(altTokenKey);
+  });
+  clearSessionCaches();
+};
+
+const applySession = (result: LiveSession): LiveSession => {
+  clearSessionCaches();
+  token = result.token;
+  withStorage((s) => {
+    s.setItem?.(tokenKey, token);
+    s.removeItem?.(altTokenKey);
+  });
+  return result;
+};
+
+const unwrap = async <T>(
+  response: Response,
+  reqEpoch = sessionEpoch,
+): Promise<T> => {
   return unwrapJsonResponse<T>(response, {
     surface: "platform",
     onUnauthorized: () => {
-      token = "";
-      sessionStorage.removeItem(tokenKey);
-      clearSessionCaches();
-      window.dispatchEvent(new CustomEvent("market-auth-expired"));
+      if (sessionEpoch !== reqEpoch) return;
+      clearSession();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("market-auth-expired"));
+      }
     },
   });
 };
@@ -153,12 +191,13 @@ const request = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
   if (init.body && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  const reqEpoch = sessionEpoch;
   const response = await fetch(`${configuredBase}${path}`, {
     ...init,
     headers,
     credentials: "include",
   });
-  return unwrap<T>(response);
+  return unwrap<T>(response, reqEpoch);
 };
 
 const generateIdemKey = (): string => {
@@ -168,37 +207,72 @@ const generateIdemKey = (): string => {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 };
 
-const command = async <N extends CommandName, T = unknown>(
+const rememberPendingCommandKey = (fingerprint: string, key: string) => {
+  while (
+    !pendingCommandKeys.has(fingerprint) &&
+    pendingCommandKeys.size >= MAX_PENDING_COMMAND_KEYS
+  ) {
+    const oldestKey = pendingCommandKeys.keys().next().value;
+    if (oldestKey === undefined) break;
+    pendingCommandKeys.delete(oldestKey);
+  }
+  pendingCommandKeys.set(fingerprint, key);
+};
+
+const dropPendingCommandKey = (fingerprint: string, key: string) => {
+  if (pendingCommandKeys.get(fingerprint) === key) {
+    pendingCommandKeys.delete(fingerprint);
+  }
+};
+
+const postIdempotent = async <T>(
+  path: string,
+  fingerprint: string,
+  serialized: string,
+  explicitKey?: string,
+): Promise<T> => {
+  const trimmedExplicit = explicitKey?.trim();
+  const idempotencyKey =
+    trimmedExplicit || pendingCommandKeys.get(fingerprint) || generateIdemKey();
+  if (!trimmedExplicit) {
+    rememberPendingCommandKey(fingerprint, idempotencyKey);
+  }
+  try {
+    const result = await request<T>(path, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: serialized,
+    });
+    if (!trimmedExplicit) {
+      dropPendingCommandKey(fingerprint, idempotencyKey);
+    }
+    return result;
+  } catch (err) {
+    const status = (err as { status?: number } | undefined)?.status;
+    if (
+      !trimmedExplicit &&
+      typeof status === "number" &&
+      status >= 400 &&
+      status < 500
+    ) {
+      dropPendingCommandKey(fingerprint, idempotencyKey);
+    }
+    throw err;
+  }
+};
+
+const command = <N extends CommandName, T = unknown>(
   name: N,
   payload: CommandPayloads[N],
   explicitKey?: string,
 ): Promise<T> => {
   const serialized = JSON.stringify(payload);
-  const fingerprint = `${name}:${serialized}`;
-  const idempotencyKey =
-    explicitKey ?? pendingCommandKeys.get(fingerprint) ?? generateIdemKey();
-  if (!explicitKey) {
-    pendingCommandKeys.set(fingerprint, idempotencyKey);
-  }
-  try {
-    const result = await request<T>(`/api/commands/${name}`, {
-      method: "POST",
-      headers: { "Idempotency-Key": idempotencyKey },
-      body: serialized,
-    });
-    if (!explicitKey) {
-      pendingCommandKeys.delete(fingerprint);
-    }
-    return result;
-  } catch (err) {
-    if (!explicitKey) {
-      const status = (err as { status?: number } | undefined)?.status;
-      if (typeof status === "number" && status >= 400 && status < 500) {
-        pendingCommandKeys.delete(fingerprint);
-      }
-    }
-    throw err;
-  }
+  return postIdempotent<T>(
+    `/api/commands/${name}`,
+    `${name}:${serialized}`,
+    serialized,
+    explicitKey,
+  );
 };
 
 const text = (value: unknown, fallback = "") =>
@@ -617,30 +691,22 @@ const buildMerchantNameMap = (
 export const api = {
   isLive: () => liveMode,
   hasSession: () => Boolean(token),
-  clearSession: () => {
-    token = "";
-    sessionStorage.removeItem(tokenKey);
-    clearSessionCaches();
-  },
+  clearSession,
   async login(login: string, password: string): Promise<LiveSession> {
-    const result = await request<LiveSession>("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ login, password }),
-    });
-    clearSessionCaches();
-    token = result.token;
-    sessionStorage.setItem(tokenKey, token);
-    return result;
+    return applySession(
+      await request<LiveSession>("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ login, password }),
+      }),
+    );
   },
   async register(login: string, password: string): Promise<LiveSession> {
-    const result = await request<LiveSession>("/api/auth/register", {
-      method: "POST",
-      body: JSON.stringify({ login, password }),
-    });
-    clearSessionCaches();
-    token = result.token;
-    sessionStorage.setItem(tokenKey, token);
-    return result;
+    return applySession(
+      await request<LiveSession>("/api/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ login, password }),
+      }),
+    );
   },
   async logout() {
     if (token)
@@ -659,6 +725,7 @@ export const api = {
   async health(): Promise<HealthStatus> {
     const headers = new Headers({ Accept: "application/json" });
     if (token) headers.set("Authorization", `Bearer ${token}`);
+    const reqEpoch = sessionEpoch;
     const response = await fetch(`${configuredBase}/api/health`, { headers });
     if (response.status === 503) {
       const body: unknown = await response.clone().json().catch(() => null);
@@ -666,7 +733,7 @@ export const api = {
         return body.data as HealthStatus & Record<string, unknown>;
       }
     }
-    return unwrap<HealthStatus>(response);
+    return unwrap<HealthStatus>(response, reqEpoch);
   },
   async query<T = unknown>(
     view: string,
@@ -712,8 +779,17 @@ export const api = {
   getCachedEvidenceUrl(evidenceId?: string | null): string | undefined {
     return evidenceId ? evidenceUrlCache.get(evidenceId) : undefined;
   },
-  cacheEvidenceUrl(evidenceId: string, objectUrl: string) {
-    if (evidenceId && objectUrl) {
+  cacheEvidenceUrl(
+    evidenceId: string,
+    objectUrl: string,
+    expectedEpoch?: number,
+  ) {
+    if (!objectUrl) return;
+    if (expectedEpoch !== undefined && expectedEpoch !== sessionEpoch) {
+      URL.revokeObjectURL(objectUrl);
+      return;
+    }
+    if (evidenceId) {
       putBoundedBlobCache(evidenceUrlCache, evidenceId, objectUrl);
     }
   },
@@ -735,27 +811,34 @@ export const api = {
     const pending = orderMediaInflight.get(cacheKey);
     if (pending) return pending;
     const reqToken = token;
-    const task = (async () => {
-      const headers = new Headers();
-      if (reqToken) headers.set("Authorization", `Bearer ${reqToken}`);
+    const reqEpoch = sessionEpoch;
+    let settled = false;
+    let task: Promise<string | undefined> | undefined;
+    task = (async () => {
       try {
+        const headers = reqToken
+          ? new Headers({ Authorization: `Bearer ${reqToken}` })
+          : undefined;
         const response = await fetch(
           `${configuredBase}/api/order-media/${encodeURIComponent(orderId)}/${encodeURIComponent(evidenceId)}`,
           { headers, credentials: "include" },
         );
         if (!response.ok) return undefined;
         const blob = await response.blob();
-        if (token !== reqToken) return undefined;
+        if (sessionEpoch !== reqEpoch || token !== reqToken) return undefined;
         const url = URL.createObjectURL(blob);
         putBoundedBlobCache(orderMediaCache, cacheKey, url);
         return url;
       } catch {
         return undefined;
       } finally {
-        orderMediaInflight.delete(cacheKey);
+        settled = true;
+        if (task && orderMediaInflight.get(cacheKey) === task) {
+          orderMediaInflight.delete(cacheKey);
+        }
       }
     })();
-    orderMediaInflight.set(cacheKey, task);
+    if (!settled) orderMediaInflight.set(cacheKey, task);
     return task;
   },
   async loadMerchantsPage(
@@ -1052,6 +1135,8 @@ export const api = {
     if (file.size > 2 * 1024 * 1024) {
       throw new Error("文件大小超过 2MB 限制，请压缩后重新上传");
     }
+    const reqEpoch = sessionEpoch;
+    const reqToken = token;
     const bytes = new Uint8Array(await file.arrayBuffer());
     let binary = "";
     for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -1068,7 +1153,13 @@ export const api = {
         purpose,
       },
     );
-    if (purpose === "PRODUCT" && mediaType.startsWith("image/") && uploaded?.id) {
+    if (
+      purpose === "PRODUCT" &&
+      mediaType.startsWith("image/") &&
+      uploaded?.id &&
+      sessionEpoch === reqEpoch &&
+      token === reqToken
+    ) {
       putBoundedBlobCache(evidenceUrlCache, uploaded.id, URL.createObjectURL(file));
     }
     return uploaded;
@@ -1368,28 +1459,11 @@ export const api = {
     refundedAt: string | null;
   }): Promise<PlatformRefundItem> {
     const serialized = JSON.stringify(payload);
-    const fingerprint = `wechat.refundAbnormalResolve:${serialized}`;
-    const idempotencyKey =
-      pendingCommandKeys.get(fingerprint) ?? generateIdemKey();
-    pendingCommandKeys.set(fingerprint, idempotencyKey);
-    try {
-      const result = await request<PlatformRefundItem>(
-        "/api/wechat/refund-abnormal-resolve",
-        {
-          method: "POST",
-          headers: { "Idempotency-Key": idempotencyKey },
-          body: serialized,
-        },
-      );
-      pendingCommandKeys.delete(fingerprint);
-      return result;
-    } catch (err) {
-      const status = (err as { status?: number } | undefined)?.status;
-      if (typeof status === "number" && status >= 400 && status < 500) {
-        pendingCommandKeys.delete(fingerprint);
-      }
-      throw err;
-    }
+    return postIdempotent<PlatformRefundItem>(
+      "/api/wechat/refund-abnormal-resolve",
+      `wechat.refundAbnormalResolve:${serialized}`,
+      serialized,
+    );
   },
   async loadPiiEncryptionStatus(): Promise<PiiEncryptionStatusInfo> {
     return request<PiiEncryptionStatusInfo>("/api/admin/pii-encryption-status");
@@ -1401,8 +1475,11 @@ export const api = {
     });
   },
   async fetchEvidenceObjectUrl(evidenceId: string): Promise<string> {
-    const headers = new Headers();
-    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const reqEpoch = sessionEpoch;
+    const reqToken = token;
+    const headers = reqToken
+      ? new Headers({ Authorization: `Bearer ${reqToken}` })
+      : undefined;
     const response = await fetch(
       `${configuredBase}/api/evidence/${encodeURIComponent(evidenceId)}`,
       { headers, credentials: "include" },
@@ -1411,6 +1488,9 @@ export const api = {
       throw new Error(`凭证文件加载失败（${response.status}）`);
     }
     const blob = await response.blob();
+    if (sessionEpoch !== reqEpoch || token !== reqToken) {
+      throw Object.assign(new Error("Session changed"), { name: "AbortError" });
+    }
     return URL.createObjectURL(blob);
   },
   async rotateSupplierApiKey(

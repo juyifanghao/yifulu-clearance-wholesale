@@ -23,10 +23,25 @@ const http = require("node:http");
 const net = require("node:net");
 const { BrowserRun, describeFailure } = require("./browser-run.cjs");
 const path = require("node:path");
-const { spawn, spawnSync } = require("node:child_process");
+const { execSync, spawn, spawnSync } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "../..");
 const RESULTS_DIR = path.join(ROOT, "verification/results");
+const STARTED_AT = new Date().toISOString();
+function gitHead() {
+  try {
+    return execSync("git rev-parse HEAD", { cwd: ROOT, encoding: "utf8" }).trim();
+  } catch {
+    return "";
+  }
+}
+function gitDirty() {
+  try {
+    return execSync("git status --porcelain", { cwd: ROOT, encoding: "utf8" }).trim() !== "";
+  } catch {
+    return false;
+  }
+}
 const SPAWN_SUMMARY_FILE = path.join(RESULTS_DIR, "browser-e2e-summary.json");
 const SPRING_MYSQL_SUMMARY_FILE = path.join(
   RESULTS_DIR,
@@ -1154,8 +1169,26 @@ async function main() {
           fx.selfSeller.token,
         );
 
-        await page.getByRole("button", { name: "加入进货单" }).click();
-        await page.waitForTimeout(500);
+        const [failBatchResp] = await Promise.all([
+          page.waitForResponse(
+            (r) =>
+              r.request().method() === "POST" &&
+              new URL(r.url()).pathname === "/api/commands/cart.batchChange",
+            { timeout: 12000 },
+          ),
+          page.getByRole("button", { name: "加入进货单" }).click(),
+        ]);
+        assert.ok(
+          failBatchResp.status() >= 400,
+          `规格B下架时 cart.batchChange 应返回失败状态，实际: ${failBatchResp.status()}`,
+        );
+        await page
+          .locator(".sf-inline-alert")
+          .first()
+          .waitFor({ state: "visible", timeout: 8000 });
+        await page
+          .getByRole("button", { name: "加入进货单" })
+          .waitFor({ state: "visible", timeout: 8000 });
 
         const cartAfterFail = await apiReq(
           server.baseUrl,
@@ -1193,8 +1226,23 @@ async function main() {
           fx.reviewer.token,
         );
 
-        await page.getByRole("button", { name: "加入进货单" }).click();
-        await page.waitForTimeout(500);
+        const [okBatchResp] = await Promise.all([
+          page.waitForResponse(
+            (r) =>
+              r.request().method() === "POST" &&
+              new URL(r.url()).pathname === "/api/commands/cart.batchChange",
+            { timeout: 12000 },
+          ),
+          page.getByRole("button", { name: "加入进货单" }).click(),
+        ]);
+        assert.strictEqual(okBatchResp.status(), 200);
+        await page
+          .locator(".sf-inline-alert")
+          .first()
+          .waitFor({ state: "detached", timeout: 8000 });
+        await page
+          .getByRole("button", { name: "加入进货单" })
+          .waitFor({ state: "visible", timeout: 8000 });
 
         const cartAfterOk = await apiReq(
           server.baseUrl,
@@ -1296,9 +1344,26 @@ async function main() {
           await textInputs.nth(0).fill("张采购");
           await textInputs.nth(1).fill("13812345678");
           await textInputs.nth(2).fill("杭州市滨江区网商路699号");
-          await textInputs.nth(2).blur();
+          // Flush passive useEffect syncing contactRef.current before blur triggers preview
+          await page.evaluate(
+            () =>
+              new Promise((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve)),
+              ),
+          );
+          await Promise.all([
+            page.waitForResponse(
+              (r) =>
+                r.request().method() === "POST" &&
+                new URL(r.url()).pathname === "/api/commands/checkout.preview",
+              { timeout: 12000 },
+            ),
+            textInputs.nth(2).blur(),
+          ]);
         }
-        await page.waitForTimeout(450);
+        await checkoutDialog
+          .getByRole("button", { name: "提交订单" })
+          .waitFor({ state: "visible", timeout: 12000 });
 
         // Simulate a second browser tab adding +5 units to skuA (total 15 in cart) BEFORE Buyer clicks Submit Order!
         await apiCmd(
@@ -1602,7 +1667,10 @@ async function main() {
 
         // Verify UI DONE tab does NOT falsely contain this partial order!
         await page.getByText("已完成").first().click();
-        await page.waitForTimeout(300);
+        await page
+          .locator(".shipping-table-card .supplier-tabs button.is-active")
+          .filter({ hasText: "已完成" })
+          .waitFor({ state: "visible", timeout: 8000 });
         const doneBodyText = await page.locator("main").innerText();
         assert(
           !doneBodyText.includes(order.id),
@@ -1899,8 +1967,17 @@ async function main() {
           (await invModal.innerText()).includes("160.00"),
           "重申发票弹窗必须展示剩余可开票实付净额 ¥160.00",
         );
-        await invModal.locator('button[type="submit"]').click();
-        await buyPage.waitForTimeout(600);
+        const [invSubmitResp] = await Promise.all([
+          buyPage.waitForResponse(
+            (r) =>
+              r.request().method() === "POST" &&
+              new URL(r.url()).pathname === "/api/commands/invoice.request",
+            { timeout: 12000 },
+          ),
+          invModal.locator('button[type="submit"]').click(),
+        ]);
+        assert.strictEqual(invSubmitResp.status(), 200);
+        await invModal.waitFor({ state: "detached", timeout: 8000 });
 
         const invAfterResubmit = await apiReq(
           server.baseUrl,
@@ -1948,8 +2025,20 @@ async function main() {
         await page.goto(`${server.baseUrl}/console/#platform`, {
           waitUntil: "networkidle",
         });
-        await page.getByText(/商品|批发/).first().click();
-        await page.waitForTimeout(500);
+        await page
+          .locator(".side-nav")
+          .getByRole("button", { name: /商品|批发/ })
+          .first()
+          .click();
+        await page
+          .locator(".list-page")
+          .waitFor({ state: "visible", timeout: 12000 });
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+        );
 
         const enrichedListingCalls = apiUrls.filter(
           (u) => u.includes("view=listings") && u.includes("enrich=true"),
@@ -2023,8 +2112,21 @@ async function main() {
         await adminPage.goto(`${server.baseUrl}/console/#platform`, {
           waitUntil: "networkidle",
         });
-        await adminPage.getByText("系统设置").first().click();
-        await adminPage.waitForTimeout(500);
+        const [auditResp] = await Promise.all([
+          adminPage.waitForResponse((r) => r.url().includes("view=audit"), {
+            timeout: 12000,
+          }),
+          adminPage
+            .locator(".side-nav")
+            .getByRole("button", { name: "系统设置" })
+            .first()
+            .click(),
+        ]);
+        assert.strictEqual(auditResp.status(), 500);
+        await adminPage
+          .locator('[role="alert"]')
+          .first()
+          .waitFor({ state: "visible", timeout: 12000 });
 
         const settingsText = await adminPage.locator("main").innerText();
         assert(
@@ -2037,11 +2139,23 @@ async function main() {
         );
 
         // Export Orders CSV and verify formula neutralization!
-        await adminPage.getByText(/订单/).first().click();
-        await adminPage.waitForTimeout(500);
+        await adminPage
+          .locator(".side-nav")
+          .getByRole("button", { name: /订单/ })
+          .first()
+          .click();
+        await adminPage
+          .getByRole("heading", { name: /订单/ })
+          .first()
+          .waitFor({ state: "visible", timeout: 12000 });
+        const exportOrdersBtn = adminPage
+          .locator("button:not([disabled])")
+          .filter({ hasText: /导出/ })
+          .first();
+        await exportOrdersBtn.waitFor({ state: "visible", timeout: 8000 });
         const [download] = await Promise.all([
           adminPage.waitForEvent("download", { timeout: 10000 }),
-          adminPage.getByRole("button", { name: /导出/ }).first().click(),
+          exportOrdersBtn.click(),
         ]);
         const dlPath = await download.path();
         const csvContent = fs.readFileSync(dlPath, "utf8");
@@ -2058,6 +2172,8 @@ async function main() {
         );
         const supPage = await supCtx.newPage();
         let failDispatches = true;
+        let resolveSupADelay = null;
+        let supADelayDone = Promise.resolve();
         await supPage.route("**/api/query*view=dispatches*", async (route) => {
           const url = route.request().url();
           if (failDispatches) {
@@ -2071,6 +2187,15 @@ async function main() {
           }
           if (url.includes(`supplierId=${fx.supA.id}`)) {
             await new Promise((r) => setTimeout(r, 650));
+            try {
+              const response = await route.fetch({ timeout: 5000 });
+              await route.fulfill({ response });
+            } catch {
+              // Request may already be aborted by useRequestEpoch after switching to Supplier B
+            } finally {
+              resolveSupADelay?.();
+            }
+            return;
           }
           return route.continue();
         });
@@ -2078,7 +2203,10 @@ async function main() {
         await supPage.goto(`${server.baseUrl}/console/#supplier`, {
           waitUntil: "networkidle",
         });
-        await supPage.waitForTimeout(400);
+        await supPage
+          .locator('[role="alert"]')
+          .first()
+          .waitFor({ state: "visible", timeout: 8000 });
         const supErrText = await supPage.locator("body").innerText();
         assert(
           !supErrText.includes("当前无积压派单"),
@@ -2091,12 +2219,50 @@ async function main() {
 
         // Now re-enable network, trigger slow Supplier A load then immediately switch to Supplier B!
         failDispatches = false;
-        const supSelect = supPage.locator("select").first();
+        const supSelect = supPage.getByLabel("选择代发供应商");
         if ((await supSelect.count()) > 0) {
-          await supSelect.selectOption(fx.supA.id);
-          await supPage.waitForTimeout(60);
-          await supSelect.selectOption(fx.supB.id);
-          await supPage.waitForTimeout(900);
+          supADelayDone = new Promise((resolve) => {
+            resolveSupADelay = resolve;
+          });
+          const supAReqPromise = supPage.waitForRequest(
+            (req) =>
+              req.url().includes("view=dispatches") &&
+              req.url().includes(`supplierId=${fx.supA.id}`),
+            { timeout: 8000 },
+          );
+          if ((await supSelect.inputValue()) === fx.supA.id) {
+            await supPage
+              .getByRole("button", { name: /重新加载|刷新派单/ })
+              .first()
+              .click();
+          } else {
+            await supSelect.selectOption(fx.supA.id);
+          }
+          await supAReqPromise;
+
+          const [supBResp] = await Promise.all([
+            supPage.waitForResponse(
+              (res) =>
+                res.url().includes("view=dispatches") &&
+                res.url().includes(`supplierId=${fx.supB.id}`),
+              { timeout: 8000 },
+            ),
+            supSelect.selectOption(fx.supB.id),
+          ]);
+          assert.strictEqual(supBResp.status(), 200);
+
+          await supPage
+            .getByText(/NB-B-02|垃圾桶/)
+            .first()
+            .waitFor({ state: "visible", timeout: 8000 });
+          await supADelayDone;
+          await supPage.evaluate(
+            () =>
+              new Promise((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve)),
+              ),
+          );
+
           const afterRaceText = await supPage.locator("body").innerText();
           assert(
             afterRaceText.includes("NB-B-02") ||
@@ -2235,9 +2401,25 @@ async function main() {
           await textInputs.nth(0).fill("沙箱测试采购员");
           await textInputs.nth(1).fill("13800138999");
           await textInputs.nth(2).fill("杭州市西湖区文三路888号沙箱联调仓");
-          await textInputs.nth(2).blur();
+          await buyPage.evaluate(
+            () =>
+              new Promise((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve)),
+              ),
+          );
+          await Promise.all([
+            buyPage.waitForResponse(
+              (r) =>
+                r.request().method() === "POST" &&
+                new URL(r.url()).pathname === "/api/commands/checkout.preview",
+              { timeout: 12000 },
+            ),
+            textInputs.nth(2).blur(),
+          ]);
         }
-        await buyPage.waitForTimeout(450);
+        await checkoutDialog
+          .getByRole("button", { name: "提交订单" })
+          .waitFor({ state: "visible", timeout: 12000 });
 
         const placeOrderPromise = buyPage.waitForResponse(
           (res) =>
@@ -2310,10 +2492,19 @@ async function main() {
         await verifyDrawer
           .locator('input[placeholder*="银行实际入账流水号"]')
           .fill("CMB-SIM-20261125-001");
-        await verifyDrawer
-          .getByRole("button", { name: "确认到账并放行订单" })
-          .click();
-        await finPage.waitForTimeout(700);
+        const [verifyBankResp] = await Promise.all([
+          finPage.waitForResponse(
+            (r) =>
+              r.request().method() === "POST" &&
+              new URL(r.url()).pathname === "/api/commands/payment.verifyBank",
+            { timeout: 12000 },
+          ),
+          verifyDrawer
+            .getByRole("button", { name: "确认到账并放行订单" })
+            .click(),
+        ]);
+        assert.strictEqual(verifyBankResp.status(), 200);
+        await verifyDrawer.waitFor({ state: "detached", timeout: 12000 });
 
         const ordAfterBankVerify = await apiReq(
           server.baseUrl,
@@ -2339,8 +2530,10 @@ async function main() {
         await merPage.goto(`${server.baseUrl}/console/#merchant`, {
           waitUntil: "networkidle",
         });
-        await merPage.getByText("订单发货").first().click();
-        await merPage.waitForTimeout(500);
+        await merPage.getByRole("button", { name: "订单发货" }).first().click();
+        await merPage
+          .locator(".shipping-page")
+          .waitFor({ state: "visible", timeout: 12000 });
 
         const targetRow = merPage
           .locator(".supplier-table-row")
@@ -2371,8 +2564,20 @@ async function main() {
           `顺丰模拟电子面单号应以 SF1688 开头，实际: ${issuedTrackingNo}`,
         );
 
-        await shipDrawer.getByRole("button", { name: "确认发货" }).click();
-        await merPage.waitForTimeout(700);
+        const [shipResp] = await Promise.all([
+          merPage.waitForResponse(
+            (r) =>
+              r.request().method() === "POST" &&
+              new URL(r.url()).pathname === "/api/commands/shipment.create",
+            { timeout: 12000 },
+          ),
+          shipDrawer.getByRole("button", { name: "确认发货" }).click(),
+        ]);
+        assert.strictEqual(shipResp.status(), 200);
+        await shipDrawer
+          .getByRole("button", { name: "查看物流轨迹" })
+          .first()
+          .waitFor({ state: "visible", timeout: 12000 });
 
         // In detail view inside the same drawer, view merchant-side simulated logistics timeline
         await shipDrawer
@@ -2555,6 +2760,10 @@ async function main() {
     failed,
     exit_code: failed === 0 ? 0 : 1,
     mode: useSpringMysql ? "spring-mysql" : "spawn",
+    commit: gitHead(),
+    dirty: gitDirty(),
+    startedAt: STARTED_AT,
+    finishedAt: new Date().toISOString(),
     environment: useSpringMysql
       ? `Real Headless Chrome Browser (Playwright) against live Spring Boot fat-jar (${server.fatJar}) + HikariCP + Flyway + MySQL 8 (JdbcUnitOfWork with AES-256-GCM PII encryption, PII_ALLOW_PLAINTEXT_READ=false). Covers Buyer Storefront, Merchant Workbench, Dropship Supplier Portal, and Platform/Finance Console.`
       : "Real Headless Chrome Browser (Playwright) against live spawned LocalServer + FileUnitOfWork. Covers Buyer Storefront, Merchant Workbench, Dropship Supplier Portal, and Platform/Finance Console.",
