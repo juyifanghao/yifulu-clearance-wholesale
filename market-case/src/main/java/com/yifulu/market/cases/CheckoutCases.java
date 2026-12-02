@@ -239,9 +239,9 @@ public final class CheckoutCases {
             caseSupport.emit(tx, buyer, "CheckoutPriceQuoted", quote);
             return quote;
         }, (tx, committed) -> {
+            // Historical preview receipt replay enforces current ownership/account-active only;
+            // mutable scene/sellerType switches gate NEW execution inside action.
             caseSupport.owner(buyer, committed);
-            caseSupport.requireSceneEnabled(committed.scene());
-            caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, committed.merchantId()).sellerType());
         });
     }
     public TradeOrder place(Actor buyer, String idempotencyKey, ScalarRequests.PlaceOrder command) {
@@ -254,8 +254,6 @@ public final class CheckoutCases {
                 tx -> {
                     var quote = tx.get(CheckoutQuote.class, command.checkoutQuoteId());
                     caseSupport.owner(buyer, quote);
-                    caseSupport.requireSceneEnabled(quote.scene());
-                    caseSupport.requireSellerTypeAllowed(tx.get(Merchant.class, quote.merchantId()).sellerType());
                 },
                 tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
@@ -376,7 +374,8 @@ public final class CheckoutCases {
                             order);
                     caseSupport.emit(tx, buyer, "TradeOrderCreated", order);
                     return order;
-                });
+                },
+                (tx, committed) -> caseSupport.owner(buyer, committed));
     }
     private static void validateBoundVersions(ReadRepository tx, CheckoutQuote quote, boolean includeQuotation) {
         for (var entry : quote.boundVersions().entrySet()) {

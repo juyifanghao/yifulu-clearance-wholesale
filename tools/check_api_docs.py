@@ -875,6 +875,12 @@ def run_checks(
     inline_prop_counter = [0]
     verified_error_rows = 0
 
+    tag_order = {t["name"]: idx for idx, t in enumerate(tags)}
+    last_top_idx = -1
+    seen_top_order: list[str] = []
+    current_folder = ""
+    closed_folders: set[str] = set()
+
     for path, methods in paths.items():
         for method, op in methods.items():
             op_count += 1
@@ -902,6 +908,20 @@ def run_checks(
             assert FOLDER_PREFIX_RE.match(folder) and folder.startswith(op_tags[0]), (
                 f"{label}: x-apifox-folder 必须与一级业务域一致且符合多级目录规范: {folder!r}"
             )
+            top_idx = tag_order[op_tags[0]]
+            assert top_idx >= last_top_idx, (
+                f"{label}: paths 输出顺序必须按 01～17 一级业务域单调递增，避免 Apifox 导入目录乱序（当前 {op_tags[0]!r} 出现在序号 {last_top_idx + 1:02d} 之后）"
+            )
+            if top_idx != last_top_idx:
+                seen_top_order.append(op_tags[0])
+                last_top_idx = top_idx
+            if folder != current_folder:
+                assert folder not in closed_folders, (
+                    f"{label}: 同目录 {folder!r} 在 paths 中被打断分散，会导致 Apifox 导入目录与接口乱序"
+                )
+                if current_folder:
+                    closed_folders.add(current_folder)
+                current_folder = folder
 
             desc = op.get("description", "")
             assert_meaningful_cn(f"{label}.description", desc, min_len=40)
@@ -1001,11 +1021,16 @@ def run_checks(
         else:
             walk_and_verify_properties(sdef, f"schema[{sname}]", schema_prop_counter)
 
+    assert seen_top_order == [t["name"] for t in tags], (
+        f"paths 一级业务域出现顺序必须严格匹配 01～17 tags 顺序: actual={seen_top_order!r}"
+    )
+
     return {
         "operations": op_count,
         "chineseSummaryCoverage": "100%",
         "folderAndTagCoverage": "100%",
         "descriptionCoverage": "100%",
+        "orderedByBusinessDomain": True,
         "zeroRefSiblingViolations": True,
         "independentOas30Validation": True,
         "schemas": len(schemas),

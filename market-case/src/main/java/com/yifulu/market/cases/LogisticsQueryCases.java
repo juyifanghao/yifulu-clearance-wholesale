@@ -154,12 +154,15 @@ public final class LogisticsQueryCases {
                     "WaybillPending", caseSupport.codec.encode(command), caseSupport.now()), -1);
             return new WaybillReservation(identity.id(), context.request(), null);
         });
-        if (issue.replay() != null)
+        if (issue.replay() != null) {
+            caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(true));
             return issue.replay();
+        }
         WaybillPort.WaybillResult issued;
         try {
             issued = waybill.create(issue.request(), issue.reference());
         } catch (RuntimeException unavailable) {
+            caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
             throw new BusinessException("WAYBILL_OUTCOME_UNKNOWN");
         }
         caseSupport.uow.transact(tx -> {
@@ -169,11 +172,13 @@ public final class LogisticsQueryCases {
                     receipt.version());
             return null;
         });
-        return caseSupport.uow.transact(tx -> {
+        var finalResult = caseSupport.uow.transact(tx -> {
             caseSupport.lockActiveUser(tx, fulfillmentOperator);
             waybillRequest(tx, fulfillmentOperator, command);
             return issued;
         });
+        caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(false));
+        return finalResult;
     }
 
     private WaybillContext waybillRequest(Repository tx, Actor fulfillmentOperator,

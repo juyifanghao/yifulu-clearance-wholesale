@@ -217,6 +217,46 @@ public final class ApiSchemaExporter {
         return res;
     }
 
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> commandResponse(Object dataSchema) {
+        Object documentedData = dataSchema;
+        if (dataSchema instanceof Map<?, ?> dataMap && !dataMap.isEmpty()) {
+            var enriched = ApiDocumentationCatalog.enrichSchemaProperties(
+                    "InlineData", new LinkedHashMap<>((Map<String, Object>) dataMap));
+            documentedData = ApiDocumentationCatalog.attachDocAndNullability(
+                    enriched, ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "data"), false);
+        }
+        var envelopeProps = new LinkedHashMap<String, Object>();
+        envelopeProps.put("requestId", Map.of(
+                "type", "string",
+                "description", ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "requestId")));
+        envelopeProps.put("txOutcome", Map.of(
+                "type", "string",
+                "enum", List.of("COMMITTED", "REJECTED", "UNKNOWN"),
+                "description", ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "txOutcome")));
+        envelopeProps.put("replayed", Map.of(
+                "type", "boolean",
+                "description", ApiDocumentationCatalog.fieldDescription("InlineEnvelope", "replayed")));
+        envelopeProps.put("data", documentedData);
+
+        var envelopeSchema = new LinkedHashMap<String, Object>();
+        envelopeSchema.put("type", "object");
+        envelopeSchema.put("additionalProperties", false);
+        envelopeSchema.put("required", List.of("requestId", "txOutcome", "replayed", "data"));
+        envelopeSchema.put("properties", envelopeProps);
+
+        var res = new LinkedHashMap<String, Object>();
+        res.put("200", Map.of(
+                "description", "写命令提交或幂等重放成功，服务端返回权威 `txOutcome=COMMITTED` 与受控业务载荷 `data`",
+                "content", Map.of("application/json", Map.of("schema", envelopeSchema))));
+        res.put("default", Map.of(
+                "description",
+                "写命令被拒收或状态待核实（401/403/404/409/422/429/503/500）；通过 `code`、`requestId` 与服务端权威 `txOutcome`（REJECTED|UNKNOWN）决策恢复",
+                "content",
+                Map.of("application/json", Map.of("schema", ApiDocumentationCatalog.commandErrorEnvelopeSchema()))));
+        return res;
+    }
+
     static Map<String, Object> param(String name, String in, boolean required, Map<String, Object> paramSchema) {
         return param(null, name, in, required, paramSchema);
     }
@@ -235,7 +275,6 @@ public final class ApiSchemaExporter {
         }
         return m;
     }
-
     static Map<String, Object> operation(Object input, boolean idem) {
         var op = new LinkedHashMap<String, Object>();
         op.put("responses", response(Map.of()));
@@ -328,6 +367,12 @@ public final class ApiSchemaExporter {
                             var mediaCopy = new LinkedHashMap<String, Object>((Map<String, Object>) jsonMedia);
                             var envEx = new LinkedHashMap<String, Object>();
                             envEx.put("requestId", "req_20261130_example");
+                            if (mediaCopy.get("schema") instanceof Map<?, ?> envSchema
+                                    && envSchema.get("properties") instanceof Map<?, ?> envProps
+                                    && envProps.containsKey("txOutcome")) {
+                                envEx.put("txOutcome", "COMMITTED");
+                                envEx.put("replayed", false);
+                            }
                             envEx.put("data", doc.responseExample());
                             mediaCopy.put("example", envEx);
                             contentCopy.put("application/json", mediaCopy);
@@ -370,7 +415,8 @@ public final class ApiSchemaExporter {
                 var input = schema(type, "Commands" + spec.publishedName());
                 var op = operation(input, true);
                 var variants = spec.responseTypes().stream().map(ApiSchemaExporter::responseModel).toList();
-                op.put("responses", response(variants.size() == 1 ? variants.get(0) : Map.of("oneOf", variants)));
+                op.put("responses",
+                        commandResponse(variants.size() == 1 ? variants.get(0) : Map.of("oneOf", variants)));
                 op.put("x-access", spec.access());
                 op.put("operationId", name.replace('.', '_'));
                 paths.put("/api/commands/" + name, new LinkedHashMap<>(Map.of("post", op)));
@@ -527,7 +573,10 @@ public final class ApiSchemaExporter {
             if (endpoint == com.yifulu.market.trigger.SpecialContract.CLOSE) {
                 continue;
             }
-            var responses = new LinkedHashMap<>(response(data));
+            boolean isCommandWrite = "POST".equals(endpoint.method)
+                    && ("/api/wechat/refund-abnormal-resolve".equals(endpoint.path)
+                            || "/api/waybills/issue".equals(endpoint.path));
+            var responses = new LinkedHashMap<>(isCommandWrite ? commandResponse(data) : response(data));
             if (endpoint == com.yifulu.market.trigger.SpecialContract.HEALTH)
                 responses.put("503", responses.get("200"));
             if (endpoint == com.yifulu.market.trigger.SpecialContract.REPORT) {
@@ -542,8 +591,9 @@ public final class ApiSchemaExporter {
         }
 
         applyOperationDocs(paths);
+        Map<String, Object> orderedPaths = orderPathsByBusinessDomain(paths);
 
-        paths.forEach((path, methods) -> ((Map<?, ?>) methods).forEach((method, operation) -> {
+        orderedPaths.forEach((path, methods) -> ((Map<?, ?>) methods).forEach((method, operation) -> {
             var op = (Map<?, ?>) operation;
             if (!(op.get("x-access") instanceof String access) || access.isBlank())
                 throw new IllegalStateException("Missing access contract for " + method + " " + path);
@@ -571,14 +621,14 @@ public final class ApiSchemaExporter {
                         + "- **写操作幂等**：所有 `/api/commands/*` 均强制校验 `Idempotency-Key` 请求头。\n"
                         + "- **验收边界**：本契约代表真实服务端路由与数据模型，不代表微信实付或外部物流网关生产验收已签收。");
 
-        var doc = new LinkedHashMap<String, Object>();
+        var doc = new OrderedObject();
         doc.put("openapi", "3.0.3");
         doc.put("info", info);
         doc.put("servers",
                 List.of(Map.of("url", "http://127.0.0.1:8080", "description", "本地开发与验收宿主；生产环境请替换为受控 HTTPS 网关域名")));
         doc.put("security", List.of(Map.of("bearerAuth", List.of())));
         doc.put("tags", ApiDocumentationCatalog.openApiTags());
-        doc.put("paths", paths);
+        doc.put("paths", orderedPaths);
         var securitySchemes = new LinkedHashMap<String, Object>();
         securitySchemes.put("bearerAuth", Map.of(
                 "type", "http",
@@ -601,9 +651,114 @@ public final class ApiSchemaExporter {
 
         Files.createDirectories(out.toAbsolutePath().getParent());
         var json = new RecordJsonCodec();
-        Files.writeString(out, json.encode(doc));
+        Files.writeString(out, encodeOrderedJson(doc, json));
         Files.writeString(out.resolveSibling("command-registry.json"), json.encode(commands));
-        System.out.println("OpenAPI generated: " + commands.size() + " commands, " + paths.size() + " paths, "
+        System.out.println("OpenAPI generated: " + commands.size() + " commands, " + orderedPaths.size() + " paths, "
                 + definitions.size() + " schemas");
+    }
+
+    private static final class OrderedObject extends LinkedHashMap<String, Object> {
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> orderPathsByBusinessDomain(Map<String, Object> paths) {
+        record PathRank(String path, int folderOrder, int opOrder, Map<String, Object> methods) {}
+        var ranked = new ArrayList<PathRank>(paths.size());
+        for (var entry : paths.entrySet()) {
+            String path = entry.getKey();
+            var methods = (Map<String, Object>) entry.getValue();
+            var orderedMethods = new OrderedObject();
+            var methodEntries = new ArrayList<>(methods.entrySet());
+            methodEntries.sort(Comparator
+                    .comparingInt(
+                            (Map.Entry<String, Object> e) -> ApiDocumentationCatalog.operationOrder(e.getKey(), path))
+                    .thenComparing(Map.Entry::getKey));
+            int minFolderOrder = Integer.MAX_VALUE;
+            int minOpOrder = Integer.MAX_VALUE;
+            for (var m : methodEntries) {
+                orderedMethods.put(m.getKey(), m.getValue());
+                var opMap = (Map<?, ?>) m.getValue();
+                String folder = opMap.get("x-apifox-folder") instanceof String s ? s : "";
+                minFolderOrder = Math.min(minFolderOrder, ApiDocumentationCatalog.folderOrder(folder));
+                minOpOrder = Math.min(minOpOrder, ApiDocumentationCatalog.operationOrder(m.getKey(), path));
+            }
+            ranked.add(new PathRank(path, minFolderOrder, minOpOrder, orderedMethods));
+        }
+        ranked.sort(Comparator.comparingInt(PathRank::folderOrder)
+                .thenComparingInt(PathRank::opOrder)
+                .thenComparing(PathRank::path));
+        var orderedPaths = new OrderedObject();
+        for (var item : ranked) {
+            orderedPaths.put(item.path(), item.methods());
+        }
+        return orderedPaths;
+    }
+
+    private static String encodeOrderedJson(Object value, RecordJsonCodec scalarEncoder) {
+        var out = new StringBuilder();
+        writeOrderedJson(value, out, scalarEncoder, 0);
+        return out.toString();
+    }
+
+    private static void writeOrderedJson(Object value, StringBuilder out, RecordJsonCodec scalarEncoder, int depth) {
+        if (depth > 64) {
+            throw new IllegalStateException("JSON nesting exceeds depth 64");
+        }
+        if (value instanceof OrderedObject ordered) {
+            out.append('{');
+            boolean first = true;
+            for (var e : ordered.entrySet()) {
+                if (!first) {
+                    out.append(',');
+                }
+                first = false;
+                out.append(scalarEncoder.encode(e.getKey()));
+                out.append(':');
+                writeOrderedJson(e.getValue(), out, scalarEncoder, depth + 1);
+            }
+            out.append('}');
+            return;
+        }
+        if (value instanceof Map<?, ?> map) {
+            out.append('{');
+            boolean first = true;
+            var sorted = new TreeMap<String, Object>();
+            map.forEach((k, v) -> {
+                if (!(k instanceof String key)) {
+                    throw new IllegalStateException("Non-string JSON map key: " + k);
+                }
+                sorted.put(key, v);
+            });
+            for (var e : sorted.entrySet()) {
+                if (!first) {
+                    out.append(',');
+                }
+                first = false;
+                out.append(scalarEncoder.encode(e.getKey()));
+                out.append(':');
+                writeOrderedJson(e.getValue(), out, scalarEncoder, depth + 1);
+            }
+            out.append('}');
+            return;
+        }
+        if (value instanceof Iterable<?> values) {
+            out.append('[');
+            boolean first = true;
+            var list = new ArrayList<Object>();
+            values.forEach(list::add);
+            if (value instanceof Set<?>) {
+                list.sort(Comparator.comparing(item -> encodeOrderedJson(item, scalarEncoder)));
+            }
+            for (Object item : list) {
+                if (!first) {
+                    out.append(',');
+                }
+                first = false;
+                writeOrderedJson(item, out, scalarEncoder, depth + 1);
+            }
+            out.append(']');
+            return;
+        }
+        out.append(scalarEncoder.encode(value));
     }
 }
