@@ -167,9 +167,23 @@ test("Gate B: 100% of backend AfterSalesCase timeline actions are mapped in admi
     path.join(repoRoot, "market-domain/src/main/java/com/yifulu/market/domain/aftersales/model/aggregate/AfterSalesCase.java"),
     "utf8",
   );
-  const backendActions = [...afterSalesCaseSrc.matchAll(/public static final String ACTION_[A-Z0-9_]+\s*=\s*"([A-Z0-9_]+)"/g)]
-    .map((m) => m[1]);
-  assert.ok(backendActions.length >= 18, `Expected >=18 AfterSalesCase timeline actions, saw ${backendActions.length}`);
+  const timelineEnumSrc = fs.readFileSync(
+    path.join(repoRoot, "market-domain/src/main/java/com/yifulu/market/domain/aftersales/model/valobj/AfterSalesTimelineAction.java"),
+    "utf8",
+  );
+  const enumBody = stripJavaComments(timelineEnumSrc).split(/enum\s+AfterSalesTimelineAction[^{]*\{/)[1]?.split(";")[0] ?? "";
+  const enumActions = [...enumBody.matchAll(/\b([A-Z][A-Z0-9_]+)\b/g)].map((m) => m[1]);
+  const backendActions = [
+    ...afterSalesCaseSrc.matchAll(
+      /public static final String ACTION_[A-Z0-9_]+\s*=\s*(?:"([A-Z0-9_]+)"|AfterSalesTimelineAction\.([A-Z0-9_]+)\s*\.\s*name\(\))/g,
+    ),
+  ].map((m) => m[1] ?? m[2]);
+  assert.ok(enumActions.length >= 18, `Expected >=18 AfterSalesTimelineAction constants, saw ${enumActions.length}`);
+  assert.deepEqual(
+    [...backendActions].sort(),
+    [...enumActions].sort(),
+    "AfterSalesCase ACTION_* constants must match AfterSalesTimelineAction enum 1:1",
+  );
 
   const timelineDomain = await loadDomain("afterSalesTimeline.ts");
   const mpAfterSalesSrc = fs.readFileSync(
@@ -201,15 +215,19 @@ test("Gate C: every backend TradeOrder state is handled explicitly in buyerOrder
     path.join(repoRoot, "market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java"),
     "utf8",
   );
+  const tradeOrderStateSrc = fs.readFileSync(
+    path.join(repoRoot, "market-domain/src/main/java/com/yifulu/market/domain/trade/model/valobj/TradeOrderState.java"),
+    "utf8",
+  );
+  const stateEnumBody = stripJavaComments(tradeOrderStateSrc).split(/enum\s+TradeOrderState[^{]*\{/)[1]?.split(";")[0] ?? "";
   const observedStates = new Set([
+    ...[...stateEnumBody.matchAll(/\b([A-Z][A-Z0-9_]+)\b/g)].map((m) => m[1]),
+    ...[...tradeOrderSrc.matchAll(/TradeOrderState\.([A-Z_]+)/g)].map((m) => m[1]),
     ...[...tradeOrderSrc.matchAll(/state\.equals\("([A-Z_]+)"\)/g)].map((m) => m[1]),
     ...[...tradeOrderSrc.matchAll(/copy\("([A-Z_]+)"/g)].map((m) => m[1]),
-    ...[...tradeOrderSrc.matchAll(/copy\([^,;\n]*\?\s*"([A-Z_]+)"/g)].map((m) => m[1]),
-    ...[...tradeOrderSrc.matchAll(/nextState\s*=[^;]*?\?\s*"([A-Z_]+)"/g)].map((m) => m[1]),
-    ...[...tradeOrderSrc.matchAll(/nextState\s*=[^;]*?state\.equals\("[A-Z_]+"\)\s*\?\s*"([A-Z_]+)"/g)].map((m) => m[1]),
   ]);
   for (const required of ["PENDING_PAYMENT", "CLOSING", "PAYMENT_EXCEPTION", "CANCELLED", "ACTIVE", "COMPLETED", "CLOSED"]) {
-    assert.ok(observedStates.has(required), `Expected TradeOrder.java to contain state ${required}`);
+    assert.ok(observedStates.has(required), `Expected TradeOrderState / TradeOrder.java to contain state ${required}`);
   }
 
   const buyerOrderView = await loadDomain("buyerOrderView.ts");

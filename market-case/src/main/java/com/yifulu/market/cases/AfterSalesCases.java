@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
 import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
@@ -7,6 +10,7 @@ import java.util.function.Function;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 
@@ -33,24 +37,25 @@ public final class AfterSalesCases {
     public AfterSalesCase open(Actor buyer, String key, ScalarRequests.AfterSalesOpen command) {
         return caseSupport.write(buyer, "OpenAfterSalesCase", key, command.fingerprintFields(), AfterSalesCase.class,
                 tx -> caseSupport.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
+                    // 1. 锁活买家与交易订单，并校验实付状态、售后类型与退款件数
                     caseSupport.lockActiveUser(tx, buyer);
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
-                    require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
-                    require(Set.of("REFUND_ONLY", "RETURN_REFUND").contains(command.type()), "INVALID_AFTERSALES_TYPE");
+                    order.requirePaid();
+                    var afterSalesType = AfterSalesType.parse(command.type());
                     require(command.quantities() != null && !command.quantities().isEmpty(), "EMPTY_REFUND");
+
+                    // 2. 校验售后举证材料归属及用途，按订单领域规则核验运费退款资格
                     caseSupport.evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
                         require(tx.get(com.yifulu.market.domain.operations.model.aggregate.Records.Evidence.class, id)
                                 .purpose()
                                 .equals("AFTERSALES"), "WRONG_EVIDENCE_PURPOSE");
                     boolean refundFreight = command.includeFreight() && order.freightCents() > 0;
-                    if (refundFreight)
-                        require(order.shipped().values().stream().allMatch(v -> v == 0)
-                                && order.lines().stream().allMatch(line -> Objects.equals(
-                                        command.quantities().getOrDefault(line.lineId(), 0),
-                                        line.quantity() - order.refundBudget().unshippedRefundedQty()
-                                                .getOrDefault(line.lineId(), 0))),
-                                "FREIGHT_REFUND_REQUIRES_FULL_UNSHIPPED_ORDER");
+                    if (refundFreight) {
+                        order.requireEligibleForFreightRefund(command.quantities());
+                    }
+
+                    // 3. 汇总在途包裹余量，校验退款来源池容量并冻结订单退款预算
                     var active = listOpenCasesForOrder(tx, order);
                     var shipments = !order.shipped().isEmpty()
                             ? OrderShipments.list(tx, order)
@@ -60,21 +65,28 @@ public final class AfterSalesCases {
                         balances.put(lineId,
                                 OrderShipments.refundBalance(tx, caseSupport.codec, order, shipments, lineId));
                     var target = RefundTargetPolicy.reserve(order, active, balances, command.quantities(),
-                            command.type(),
+                            afterSalesType.name(),
                             command.refundPool(), command.shipmentId());
                     var reserved = order.refundBudget().reserve(order.lines(), command.quantities(),
                             refundFreight,
                             order.freightCents());
                     var next = order.budget(reserved.budget());
                     tx.save(next, order.version());
-                    var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), buyer.userId(), "BUYER",
-                            AfterSalesCase.ACTION_OPENED, "APPLIED",
-                            command.reason());
-                    var after = new AfterSalesCase(caseSupport.id("as"), 0, buyer.userId(), order.merchantId(),
-                            order.id(), command.type(),
-                            reserved.allocation(), command.reason(), command.evidenceIds(), "APPLIED", "", null, null,
-                            caseSupport.now(),
-                            caseSupport.now().plus(caseSupport.settings.afterSalesReviewTtl()), List.of(entry), target);
+
+                    // 4. 通过领域工厂创建 APPLIED 售后单并写入首条时间线
+                    Instant openedAt = caseSupport.now();
+                    var after = AfterSalesCase.open(
+                            caseSupport.id("as"),
+                            buyer.userId(),
+                            order.merchantId(),
+                            order.id(),
+                            afterSalesType,
+                            reserved.allocation(),
+                            command.reason(),
+                            command.evidenceIds(),
+                            target,
+                            openedAt,
+                            openedAt.plus(caseSupport.settings.afterSalesReviewTtl()));
                     tx.save(after, -1);
                     caseSupport.emit(tx, buyer, "AfterSalesOpened", after);
                     return after;
@@ -96,36 +108,42 @@ public final class AfterSalesCases {
         return caseSupport.write(reviewer, "ReviewAfterSales", key, command.fingerprintFields(), AfterSalesCase.class,
                 tx -> {
                     var after = tx.get(AfterSalesCase.class, command.afterSalesId());
-                    authorizeReviewer(tx, reviewer, after, after.state().equals("DISPUTED"));
+                    authorizeReviewer(tx, reviewer, after, after.stateEnum() == AfterSalesState.DISPUTED);
                 }, tx -> {
+                    // 1. 驳回路径可能终结关闭并释放预算，须先锁订单再锁售后单（保持固定锁顺序防死锁）
                     var peek = tx.get(AfterSalesCase.class, command.afterSalesId());
                     TradeOrder lockedOrder = !command.approve()
                             ? tx.getForUpdate(TradeOrder.class, peek.orderId())
                             : null;
                     var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
-                    boolean isPlatform = old.state().equals("DISPUTED");
+                    boolean isPlatform = old.stateEnum() == AfterSalesState.DISPUTED;
                     authorizeReviewer(tx, reviewer, old, isPlatform);
-                    var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), reviewer.userId(),
+
+                    // 2. 推导审核/仲裁动作并执行领域状态流转
+                    AfterSalesTimelineAction reviewAction = isPlatform
+                            ? (command.approve()
+                                    ? AfterSalesTimelineAction.PLATFORM_ARBITRATED_APPROVE
+                                    : AfterSalesTimelineAction.PLATFORM_ARBITRATED_REJECT)
+                            : (command.approve()
+                                    ? AfterSalesTimelineAction.MERCHANT_APPROVED
+                                    : AfterSalesTimelineAction.MERCHANT_REJECTED);
+                    var entry = AfterSalesCase.TimelineEntry.of(caseSupport.now(), reviewer.userId(),
                             isPlatform ? "PLATFORM" : "MERCHANT",
-                            isPlatform
-                                    ? (command.approve()
-                                            ? AfterSalesCase.ACTION_PLATFORM_ARBITRATED_APPROVE
-                                            : AfterSalesCase.ACTION_PLATFORM_ARBITRATED_REJECT)
-                                    : (command.approve()
-                                            ? AfterSalesCase.ACTION_MERCHANT_APPROVED
-                                            : AfterSalesCase.ACTION_MERCHANT_REJECTED),
-                            old.state(), command.reason());
+                            reviewAction,
+                            old.stateEnum(), command.reason());
                     var next = old.review(command.approve(), command.reason(),
                             caseSupport.now().plus(caseSupport.settings.afterSalesReviewTtl()), entry,
                             command.returnDisposition());
-                    if (next.state().equals("CLOSED")) {
+
+                    // 3. 若仲裁驳回进入 CLOSED 终态，立即释放该笔售后占用的退款预算
+                    if (next.stateEnum() == AfterSalesState.CLOSED) {
                         var order = lockedOrder;
                         tx.save(order.budget(order.refundBudget().release(old.allocation())), order.version());
                     }
                     tx.save(next, old.version());
                     String eventName = command.approve()
                             ? "AfterSalesApproved"
-                            : next.state().equals("CLOSED") ? "AfterSalesClosed" : "AfterSalesRejected";
+                            : next.stateEnum() == AfterSalesState.CLOSED ? "AfterSalesClosed" : "AfterSalesRejected";
                     caseSupport.emit(tx, reviewer, eventName, next);
                     return next;
                 }, (tx, decision) -> {
@@ -136,7 +154,8 @@ public final class AfterSalesCases {
                         // Each later review followed reviewer REJECTED -> DISPUTED pair (decision v3, v5, ...).
                         long version = decision.version();
                         require(version >= 1 && version % 2 == 1
-                                && Set.of("REJECTED", "APPROVED", "RETURN_REQUIRED").contains(decision.state()),
+                                && EnumSet.of(AfterSalesState.REJECTED, AfterSalesState.APPROVED,
+                                        AfterSalesState.RETURN_REQUIRED).contains(decision.stateEnum()),
                                 "FORBIDDEN");
                         authorizeReviewer(tx, reviewer, current, version > 1);
                         return;
@@ -156,9 +175,9 @@ public final class AfterSalesCases {
                     caseSupport.lockActiveUser(tx, buyer);
                     var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
                     require(caseSupport.now().isBefore(old.reviewDeadline()), "DISPUTE_WINDOW_EXPIRED");
-                    var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), buyer.userId(), "BUYER",
-                            AfterSalesCase.ACTION_BUYER_DISPUTED,
-                            "DISPUTED", command.reason());
+                    var entry = AfterSalesCase.TimelineEntry.of(caseSupport.now(), buyer.userId(), "BUYER",
+                            AfterSalesTimelineAction.BUYER_DISPUTED,
+                            AfterSalesState.DISPUTED, command.reason());
                     var next = old.dispute(command.reason(), entry);
                     tx.save(next, old.version());
                     caseSupport.emit(tx, buyer, "TradeDisputeOpened", next);
@@ -172,9 +191,9 @@ public final class AfterSalesCases {
                     var peek = tx.get(AfterSalesCase.class, command.afterSalesId());
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
-                    var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), buyer.userId(), "BUYER",
-                            AfterSalesCase.ACTION_BUYER_WITHDREW,
-                            "CLOSED", "买家主动撤回售后申请");
+                    var entry = AfterSalesCase.TimelineEntry.of(caseSupport.now(), buyer.userId(), "BUYER",
+                            AfterSalesTimelineAction.BUYER_WITHDREW,
+                            AfterSalesState.CLOSED, "买家主动撤回售后申请");
                     var next = old.withdraw(entry);
                     tx.save(order.budget(order.refundBudget().release(old.allocation())), order.version());
                     tx.save(next, old.version());
@@ -187,9 +206,9 @@ public final class AfterSalesCases {
                 tx -> caseSupport.owner(buyer, tx.get(AfterSalesCase.class, command.afterSalesId())), tx -> {
                     caseSupport.lockActiveUser(tx, buyer);
                     var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
-                    var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), buyer.userId(), "BUYER",
-                            AfterSalesCase.ACTION_RETURN_SHIPPED,
-                            "RETURN_IN_TRANSIT", command.carrier() + ":" + command.trackingNo());
+                    var entry = AfterSalesCase.TimelineEntry.of(caseSupport.now(), buyer.userId(), "BUYER",
+                            AfterSalesTimelineAction.RETURN_SHIPPED,
+                            AfterSalesState.RETURN_IN_TRANSIT, command.carrier() + ":" + command.trackingNo());
                     var next = old.returnGoods(command.carrier(), command.trackingNo(), entry);
                     tx.save(next, old.version());
                     caseSupport.emit(tx, buyer, "ReturnGoodsShipped", next);
@@ -204,9 +223,11 @@ public final class AfterSalesCases {
         }, tx -> {
             var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
             boolean approved = command.approved() == null || command.approved();
-            var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), returnInspector.userId(), "MERCHANT",
-                    approved ? AfterSalesCase.ACTION_RETURN_INSPECTED : AfterSalesCase.ACTION_RETURN_INSPECT_REJECTED,
-                    approved ? "APPROVED" : "REJECTED", command.note());
+            var entry = AfterSalesCase.TimelineEntry.of(caseSupport.now(), returnInspector.userId(), "MERCHANT",
+                    approved
+                            ? AfterSalesTimelineAction.RETURN_INSPECTED
+                            : AfterSalesTimelineAction.RETURN_INSPECT_REJECTED,
+                    approved ? AfterSalesState.APPROVED : AfterSalesState.REJECTED, command.note());
             var next = old.inspectReturn(approved, command.note(),
                     caseSupport.now().plus(caseSupport.settings.afterSalesReviewTtl()), entry);
             tx.save(next, old.version());
@@ -238,8 +259,8 @@ public final class AfterSalesCases {
                     "merchant.refund.request")
                             ? "MERCHANT"
                             : "PLATFORM";
-            var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), refundRequester.userId(), role,
-                    AfterSalesCase.ACTION_REFUND_REQUESTED, "REFUNDING",
+            var entry = AfterSalesCase.TimelineEntry.of(caseSupport.now(), refundRequester.userId(), role,
+                    AfterSalesTimelineAction.REFUND_REQUESTED, AfterSalesState.REFUNDING,
                     refundId);
             var pending = after.refundRequested(entry);
             var refund = RefundOrder.requested(refundId, after.ownerId(), after.merchantId(), after.orderId(),
@@ -255,7 +276,7 @@ public final class AfterSalesCases {
                 tx -> caseSupport.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
                     Checks.text(command.reason(), "REASON", 1000);
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
-                    require(order.state().equals("PAYMENT_EXCEPTION"), "ORDER_NOT_PAYMENT_EXCEPTION");
+                    require(order.stateEnum().isPaymentException(), "ORDER_NOT_PAYMENT_EXCEPTION");
                     require(!order.ownerId().equals(financeOperator.userId())
                             && !caseSupport.isMerchantMember(tx, financeOperator, order.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
@@ -342,8 +363,8 @@ public final class AfterSalesCases {
                     if (refund.afterSalesId() != null && !refund.afterSalesId().isBlank()) {
                         var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
                         tx.save(order.budget(order.refundBudget().release(after.allocation())), order.version());
-                        var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), financeOperator.userId(),
-                                "PLATFORM", AfterSalesCase.ACTION_REFUND_CANCELLED, "CLOSED", reason);
+                        var entry = AfterSalesCase.TimelineEntry.of(caseSupport.now(), financeOperator.userId(),
+                                "PLATFORM", AfterSalesTimelineAction.REFUND_CANCELLED, AfterSalesState.CLOSED, reason);
                         var closedCase = after.cancelRefund(entry);
                         tx.save(closedCase, after.version());
                         caseSupport.emit(tx, financeOperator, "AfterSalesClosed", closedCase);
@@ -397,6 +418,7 @@ public final class AfterSalesCases {
             String external,
             String directApproverId, Instant providerRefundedAt, String settlementChannel) {
         external = Checks.text(external, "REFUND_REFERENCE", 160);
+        // 1. 按固定锁序锁定订单/支付单/退款单，校验三方归属一致并唯一认领外部退款流水号
         var order = tx.getForUpdate(TradeOrder.class, refund.orderId());
         var payment = tx.getForUpdate(PaymentOrder.class, refund.paymentId());
         refund = tx.getForUpdate(RefundOrder.class, refund.id());
@@ -418,6 +440,8 @@ public final class AfterSalesCases {
                     "REFUND_REFERENCE_MISMATCH");
             return refund;
         }
+
+        // 2. 落定退款单渠道/直核确认事实，并扣减支付单已退余额
         Instant now = caseSupport.now();
         Instant effectiveRefundedAt = providerRefundedAt != null ? providerRefundedAt : now;
         var next = directApproverId != null
@@ -426,6 +450,7 @@ public final class AfterSalesCases {
         tx.save(payment.refund(next.amountCents()), payment.version());
         TradeOrder updatedOrder;
 
+        // 3. 分支 A（售后退款）：结算履约来源池、返仓额度、清仓停售及包裹扣减，并推进售后单至 REFUNDED
         if (refund.afterSalesId() != null) {
             var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
             require(after.orderId().equals(order.id()) && after.ownerId().equals(order.ownerId())
@@ -435,7 +460,7 @@ public final class AfterSalesCases {
             var pending = new TreeMap<String, RefundBudget.PendingLine>();
             AfterSalesCase.ParcelRefundFact parcelFact = null;
             var fulfillment = RefundFulfillmentAllocation.empty();
-            if (after.type().equals("REFUND_ONLY")) {
+            if (after.typeEnum().isRefundOnly()) {
                 var target = after.refundTarget();
                 var shipments = OrderShipments.list(tx, order);
                 if (order.delivery().method() == DeliveryMethod.SHIP)
@@ -464,10 +489,10 @@ public final class AfterSalesCases {
                             fulfillment.cancelledPickupByLine(), fulfillment.cancelledByShipment());
                 }
             }
-            recordReturnAllowance(tx, order, after.type().equals("RETURN_REFUND")
+            recordReturnAllowance(tx, order, after.typeEnum().isReturnRefund()
                     ? confirmedQuantities
                     : fulfillment.unshippedByLine());
-            if (after.type().equals("RETURN_REFUND") && order.scene().equals("CLEARANCE")) {
+            if (after.typeEnum().isReturnRefund() && order.sceneEnum() == MarketScene.CLEARANCE) {
                 var listings = confirmedQuantities.keySet().stream().map(order::line)
                         .map(OrderLine::listingId).distinct().sorted().toList();
                 for (String listingId : listings) {
@@ -501,13 +526,14 @@ public final class AfterSalesCases {
             updatedOrder = applyWithRemainingSources(tx, order, budget, fulfillment.cancelledPickupByLine(),
                     confirmedQuantities.keySet());
             tx.save(updatedOrder, order.version());
-            var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), recordingActor.userId(),
+            var entry = AfterSalesCase.TimelineEntry.of(caseSupport.now(), recordingActor.userId(),
                     recordingActor.userId().startsWith("system") ? "SYSTEM" : "PLATFORM",
-                    AfterSalesCase.ACTION_REFUND_CONFIRMED,
-                    "REFUNDED", external);
+                    AfterSalesTimelineAction.REFUND_CONFIRMED,
+                    AfterSalesState.REFUNDED, external);
             tx.save(after.refunded(entry).withSettlementFacts(parcelFact, fulfillment.unshippedByLine()),
                     after.version());
         } else {
+            // 4. 分支 B（迟到异常收款全额冲正）：订单闭环为 CANCELLED/REFUNDED_EXCEPTION 并释放库存预占
             var budget = order.refundBudget();
             var allocation = new RefundBudget.Allocation(budget.heldQty(), budget.heldCents(), budget.freightHeld());
             updatedOrder = order.exceptionRefunded(budget.confirm(allocation));
@@ -517,6 +543,8 @@ public final class AfterSalesCases {
             if (hold.isReserved())
                 inventory.release(hold);
         }
+
+        // 5. 同步代发对账结算、微信发货状态与关联开票申请（已开票标记待红冲，待开票自动退回）
         SupplierDispatchSettlement.onRefund(caseSupport, tx, recordingActor, updatedOrder);
 
         WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, updatedOrder, now);
@@ -580,9 +608,9 @@ public final class AfterSalesCases {
                     tx.save(updated, order.version());
                     SupplierDispatchSettlement.onRefund(caseSupport, tx, operator, updated);
                     WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, updated, caseSupport.now());
-                    var revised = after.attributeRefund(new AfterSalesCase.TimelineEntry(caseSupport.now(),
-                            operator.userId(), "PLATFORM", AfterSalesCase.ACTION_REFUND_SOURCE_ATTRIBUTED,
-                            after.state(), "已核实履约归属"));
+                    var revised = after.attributeRefund(AfterSalesCase.TimelineEntry.of(caseSupport.now(),
+                            operator.userId(), "PLATFORM", AfterSalesTimelineAction.REFUND_SOURCE_ATTRIBUTED,
+                            after.stateEnum(), "已核实履约归属"));
                     if (parcel && !pickup && after.parcelRefundFact() != null)
                         revised = revised
                                 .withParcelRefundFact(after.parcelRefundFact().attributed(line, source, quantity));
@@ -673,7 +701,7 @@ public final class AfterSalesCases {
             var page = tx.query(AfterSalesCase.class,
                     new Repository.Query(order.ownerId(), order.merchantId(), null, cursor, 100));
             for (var ac : page) {
-                if (ac.orderId().equals(order.id()) && !AfterSalesCase.isTerminal(ac.state())) {
+                if (ac.orderId().equals(order.id()) && !ac.isTerminal()) {
                     result.add(ac);
                 }
             }
