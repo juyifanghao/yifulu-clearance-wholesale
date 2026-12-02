@@ -1,4 +1,5 @@
 import { formatShanghaiDate } from "../../domain/dateTime";
+import { formatFinanceMerchantOptionLabel, resolveFinanceMerchantName } from "../../domain/financeMerchant";
 import { centsToYuanInput, parseOptionalYuanToCents } from "../../domain/money";
 import { useState, type FormEvent } from "react";
 import { api } from "../../services/api";
@@ -9,13 +10,7 @@ import type {
   ToastMessage,
 } from "../../types";
 import { Drawer, ModalDialog } from "../../components/Overlays";
-import {
-  CopyId,
-  EmptyState,
-  Icon,
-  StatusBadge,
-  shortId,
-} from "../../components/ui";
+import { CopyId, EmptyState, Icon, StatusBadge } from "../../components/ui";
 import {
   formatShanghaiDateTime,
   parseShanghaiInputTime,
@@ -134,7 +129,7 @@ export function ReconciliationSection({
                 <CopyId id={rec.id} />
               </span>
               <span>
-                <b>{merchantNames.get(rec.merchantId) ?? "入驻商家"}</b>
+                <b>{resolveFinanceMerchantName(rec, merchantNames)}</b>
               </span>
               <span className="recon-scope-cell">
                 <span>{rec.sourceReference}</span>
@@ -218,7 +213,7 @@ export function ReconciliationSection({
         }
         subtitle={
           detailRecon
-            ? `对账商家：${merchantNames.get(detailRecon.merchantId) ?? "入驻商家"} · 核对时间 ${formatShanghaiDateTime(detailRecon.createdAt)}`
+            ? `对账商家：${resolveFinanceMerchantName(detailRecon, merchantNames)} · 核对时间 ${formatShanghaiDateTime(detailRecon.createdAt)}`
             : undefined
         }
         onClose={() => setDetailRecon(null)}
@@ -247,7 +242,7 @@ export function ReconciliationSection({
               <div>
                 <dt>对账商家</dt>
                 <dd>
-                  {merchantNames.get(detailRecon.merchantId) ?? "入驻商家"}
+                  {resolveFinanceMerchantName(detailRecon, merchantNames)}
                 </dd>
               </div>
               <div>
@@ -636,9 +631,7 @@ export function ReconcileStatementModal({
               >
                 {knownMerchantIds.map((id) => (
                   <option key={id} value={id}>
-                    {merchantNames.get(id)
-                      ? `${merchantNames.get(id)}（${shortId(id, 6)}）`
-                      : shortId(id, 8)}
+                    {formatFinanceMerchantOptionLabel(id, merchantNames)}
                   </option>
                 ))}
               </select>
