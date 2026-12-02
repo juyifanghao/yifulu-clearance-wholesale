@@ -10,10 +10,10 @@ import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort.T
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort.TrackingResult;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort.WaybillResult;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
-import com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry;
-import com.yifulu.market.domain.operations.model.aggregate.Records.InboxEntry;
-import com.yifulu.market.domain.operations.model.aggregate.Records.OutboxEvent;
-import com.yifulu.market.domain.operations.model.aggregate.Records.ReviewRecord;
+import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
+import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort.Prepay;
 
 final class ReadModelMapper {

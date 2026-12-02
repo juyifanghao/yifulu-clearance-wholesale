@@ -53,7 +53,7 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
-import com.yifulu.market.domain.operations.model.aggregate.Records.*;
+import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.infrastructure.json.*;
 import com.yifulu.market.infrastructure.persistence.*;
 import com.yifulu.market.infrastructure.security.*;

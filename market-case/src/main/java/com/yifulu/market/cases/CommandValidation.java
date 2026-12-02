@@ -1,7 +1,7 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
-import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;

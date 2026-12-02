@@ -5,7 +5,8 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.operations.model.aggregate.Records.*;
+import com.yifulu.market.domain.operations.model.aggregate.*;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
 import java.util.*;
 import java.util.function.Consumer;
 /** 可信调度器入口，不接受客户端操作者伪造。持久化本地通知，不冒充已集成 MQ。 */
@@ -30,10 +31,10 @@ public final class ReliabilityJobs {
     public synchronized int dispatch() {
         var now = caseSupport.now();
         var ids = new ArrayList<String>();
-        for (String state : List.of("NEW", "DEAD")) {
+        for (OutboxEventState state : List.of(OutboxEventState.NEW, OutboxEventState.DEAD)) {
             // DEAD belongs to the local transactional inbox/outbox only. Its retry cannot call a channel.
-            var rows = JobScan.due(caseSupport.uow, OutboxEvent.class, state, now, OutboxEvent::nextAttemptAt,
-                    state.equals("NEW") ? 100 : 10, 500);
+            var rows = JobScan.due(caseSupport.uow, OutboxEvent.class, state.name(), now, OutboxEvent::nextAttemptAt,
+                    state.isNew() ? 100 : 10, 500);
             rows.forEach(row -> ids.add(row.id()));
         }
         int delivered = 0;
@@ -42,7 +43,7 @@ public final class ReliabilityJobs {
             try {
                 boolean sent = caseSupport.uow.transact(tx -> {
                     var outboxEvent = tx.getForUpdate(OutboxEvent.class, id);
-                    if (!Set.of("NEW", "DEAD").contains(outboxEvent.state())
+                    if (!outboxEvent.isDeliverable()
                             || outboxEvent.nextAttemptAt().isAfter(caseSupport.now()))
                         return false;
                     beforeDelivery.accept(outboxEvent);
@@ -72,7 +73,7 @@ public final class ReliabilityJobs {
                 try {
                     caseSupport.uow.transact(tx -> {
                         var e = tx.getForUpdate(OutboxEvent.class, id);
-                        if (Set.of("NEW", "DEAD").contains(e.state()) && !e.nextAttemptAt().isAfter(caseSupport.now()))
+                        if (e.isDeliverable() && !e.nextAttemptAt().isAfter(caseSupport.now()))
                             tx.save(e.failed(caseSupport.now()), e.version());
                         return null;
                     });

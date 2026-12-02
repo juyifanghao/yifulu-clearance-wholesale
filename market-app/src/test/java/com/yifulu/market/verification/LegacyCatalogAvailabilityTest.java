@@ -6,7 +6,7 @@ import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.adapter.repository.*;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
-import com.yifulu.market.domain.operations.model.aggregate.Records.ReviewRecord;
+import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.shared.*;
 import java.util.*;
 import java.util.function.Function;

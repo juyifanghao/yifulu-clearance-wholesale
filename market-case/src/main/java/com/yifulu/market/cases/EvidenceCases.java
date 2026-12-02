@@ -4,7 +4,8 @@ import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
-import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.Evidence;
+import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -43,9 +44,7 @@ public final class EvidenceCases {
 
     public Evidence upload(Actor actor, String key, ScalarRequests.EvidenceUpload command) {
         Checks.text(command.base64(), "FILE", 3_000_000);
-        require(Set.of("QUALIFICATION", "PRODUCT", "PAYMENT", "AFTERSALES", "INVOICE", "WAREHOUSE_RECEIPT")
-                .contains(command.purpose()),
-                "INVALID_EVIDENCE_PURPOSE");
+        EvidencePurpose purpose = EvidencePurpose.parse(command.purpose());
         byte[] bytes;
         try {
             bytes = Base64.getDecoder().decode(command.base64());
@@ -58,21 +57,21 @@ public final class EvidenceCases {
         boolean jpeg = bytes[0] == (byte) 255 && bytes[1] == (byte) 216 && bytes[2] == (byte) 255;
         boolean pdf = bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46 && bytes[4] == 0x2D;
         require((command.mediaType().equals("image/png") && png) || (command.mediaType().equals("image/jpeg") && jpeg)
-                || (Set.of("INVOICE", "WAREHOUSE_RECEIPT").contains(command.purpose())
+                || (purpose.allowsPdf()
                         && command.mediaType().equals("application/pdf") && pdf),
                 "UNSUPPORTED_FILE_TYPE");
         String checksum = runtime.security().hashBytes(bytes);
         var receipt = commandKernel.receiptIdentity(actor, "UploadEvidence", key,
-                Map.of("hash", checksum, "purpose", command.purpose(), "mediaType", command.mediaType()));
+                Map.of("hash", checksum, "purpose", purpose.name(), "mediaType", command.mediaType()));
         var prior = runtime.uow().transact(tx -> {
-            authorizeUpload(tx, actor, command.purpose());
+            authorizeUpload(tx, actor, purpose);
             return commandKernel.priorResult(tx, receipt, Evidence.class);
         });
         if (prior.isPresent()) {
             commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(true));
             return prior.get();
         }
-        require(!command.purpose().equals("INVOICE") || (pdf && command.mediaType().equals("application/pdf")),
+        require(!purpose.requiresPdf() || (pdf && command.mediaType().equals("application/pdf")),
                 "UNSUPPORTED_FILE_TYPE");
 
         String evidenceId = runtime.id("file");
@@ -80,11 +79,11 @@ public final class EvidenceCases {
         Evidence result;
         try {
             result = runtime.uow().transact(tx -> {
-                authorizeUpload(tx, actor, command.purpose());
+                authorizeUpload(tx, actor, purpose);
                 return commandKernel.executeWithReceipt(tx, actor, "UploadEvidence", key, receipt, Evidence.class,
                         repository -> {
                             var evidence = new Evidence(evidenceId, 0, actor.userId(), command.mediaType(), checksum,
-                                    bytes.length, storageKey, command.purpose(), runtime.now());
+                                    bytes.length, storageKey, purpose.name(), runtime.now());
                             repository.save(evidence, -1);
                             return evidence;
                         });
@@ -116,11 +115,11 @@ public final class EvidenceCases {
         return result;
     }
 
-    private void authorizeUpload(Repository tx, Actor actor, String purpose) {
+    private void authorizeUpload(Repository tx, Actor actor, EvidencePurpose purpose) {
         authorization.lockActiveUser(tx, actor);
-        if (purpose.equals("WAREHOUSE_RECEIPT"))
+        if (purpose.isWarehouseReceipt())
             authorization.requirePlatformAnyForPublication(tx, actor, Set.of("platform.aftersales.decide"));
-        if (purpose.equals("INVOICE"))
+        if (purpose.isInvoice())
             authorization.requirePlatformAnyForPublication(tx, actor,
                     Set.of("platform.payment.verify", "platform.reconciliation.read"));
     }
@@ -159,19 +158,19 @@ public final class EvidenceCases {
         return runtime.uow().readOnly(tx -> {
             authorization.user(tx, actor);
             var evidence = tx.get(Evidence.class, id);
-            boolean allowed = (!Set.of("INVOICE", "WAREHOUSE_RECEIPT").contains(evidence.purpose())
-                    && evidence.ownerId().equals(actor.userId()))
-                    || (evidence.purpose().equals("WAREHOUSE_RECEIPT") && authorization.hasPlatformAny(tx, actor,
+            var purpose = evidence.purposeEnum();
+            boolean allowed = (purpose.isOwnerReadable() && evidence.ownerId().equals(actor.userId()))
+                    || (purpose.isWarehouseReceipt() && authorization.hasPlatformAny(tx, actor,
                             Set.of("platform.aftersales.decide", "platform.clearance.review")))
-                    || (evidence.purpose().equals("QUALIFICATION")
+                    || (purpose.isQualification()
                             && authorization.hasPlatformPermission(tx, actor, "platform.merchant.review"))
-                    || (evidence.purpose().equals("PAYMENT")
+                    || (purpose.isPayment()
                             && authorization.hasPlatformPermission(tx, actor, "platform.payment.verify"))
-                    || (evidence.purpose().equals("AFTERSALES")
+                    || (purpose.isAfterSales()
                             && authorization.hasPlatformPermission(tx, actor, "platform.aftersales.decide"))
-                    || (evidence.purpose().equals("INVOICE") && authorization.hasPlatformAny(tx, actor,
+                    || (purpose.isInvoice() && authorization.hasPlatformAny(tx, actor,
                             Set.of("platform.payment.verify", "platform.reconciliation.read")));
-            if (!allowed && evidence.purpose().equals("AFTERSALES")) {
+            if (!allowed && purpose.isAfterSales()) {
                 String cursor = null;
                 while (true) {
                     var page = tx.query(com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase.class,
@@ -187,7 +186,7 @@ public final class EvidenceCases {
                     cursor = page.get(page.size() - 1).id();
                 }
             }
-            if (!allowed && evidence.purpose().equals("INVOICE")) {
+            if (!allowed && purpose.isInvoice()) {
                 allowed = InvoiceDocumentBindings.deliveredInvoice(tx, runtime.codec(), evidence)
                         .filter(invoice -> invoice.ownerId().equals(actor.userId()) || authorization.hasMerchantAny(tx,
                                 actor, invoice.merchantId(), Set.of("merchant.order.read")))
@@ -234,7 +233,7 @@ public final class EvidenceCases {
             }
             require(imageIds.contains(evidenceId), "NOT_FOUND");
             var evidence = tx.get(Evidence.class, evidenceId);
-            require(evidence.purpose().equals("PRODUCT"), "NOT_FOUND");
+            require(evidence.purposeEnum().isProduct(), "NOT_FOUND");
             return evidence;
         });
     }
@@ -259,7 +258,7 @@ public final class EvidenceCases {
             }
             require(linked, "NOT_FOUND");
             var evidence = tx.get(Evidence.class, evidenceId);
-            require(evidence.purpose().equals("PRODUCT"), "NOT_FOUND");
+            require(evidence.purposeEnum().isProduct(), "NOT_FOUND");
             return evidence;
         });
     }

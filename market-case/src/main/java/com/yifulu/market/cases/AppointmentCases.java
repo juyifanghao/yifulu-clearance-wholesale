@@ -6,7 +6,8 @@ import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
-import com.yifulu.market.domain.operations.model.aggregate.Records.Appointment;
+import com.yifulu.market.domain.operations.model.aggregate.Appointment;
+import com.yifulu.market.domain.operations.model.valobj.AppointmentState;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.types.BusinessException;
@@ -81,7 +82,7 @@ public final class AppointmentCases {
                             lot.id(),
                             command.requestedAt(),
                             command.message(),
-                            "REQUESTED",
+                            AppointmentState.REQUESTED.name(),
                             "");
                     tx.save(appointment, -1);
                     eventJournal.emit(tx, buyer, "ViewingAppointmentRequested", appointment);

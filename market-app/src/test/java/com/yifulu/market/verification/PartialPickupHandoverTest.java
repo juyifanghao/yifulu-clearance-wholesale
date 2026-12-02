@@ -8,7 +8,7 @@ import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
-import com.yifulu.market.domain.operations.model.aggregate.Records.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;

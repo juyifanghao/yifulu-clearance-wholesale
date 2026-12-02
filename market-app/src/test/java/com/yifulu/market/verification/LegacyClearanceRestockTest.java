@@ -5,7 +5,7 @@ import com.yifulu.market.api.dto.VerifyLegacyRestockUnit;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
-import com.yifulu.market.domain.operations.model.aggregate.Records.ReviewRecord;
+import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import java.util.*;

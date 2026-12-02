@@ -37,16 +37,6 @@ class CodeHygieneArchitectureTest {
 
     /** Frozen nested-member allowlists for legacy mega-container classes. */
     private static final Map<String, Set<String>> FROZEN_CONTAINER_NESTED_ALLOWLISTS = Map.of(
-            "com.yifulu.market.domain.operations.model.aggregate.Records",
-            Set.of(
-                    "Appointment",
-                    "AuditEntry",
-                    "CommandReceipt",
-                    "Evidence",
-                    "InboxEntry",
-                    "OutboxEvent",
-                    "Reconciliation",
-                    "ReviewRecord"),
             "com.yifulu.market.api.dto.CommandRequests",
             Set.of(
                     "AssetLine",
@@ -212,16 +202,8 @@ class CodeHygieneArchitectureTest {
             "com.yifulu.market.api.dto.VerifyLegacyFulfillment",
             "com.yifulu.market.api.dto.VerifyLegacyRestockUnit");
 
-    /** Frozen legacy nested aggregates declared inside Records. */
-    private static final Set<String> FROZEN_LEGACY_NESTED_AGGREGATES = Set.of(
-            "com.yifulu.market.domain.operations.model.aggregate.Records$Appointment",
-            "com.yifulu.market.domain.operations.model.aggregate.Records$AuditEntry",
-            "com.yifulu.market.domain.operations.model.aggregate.Records$CommandReceipt",
-            "com.yifulu.market.domain.operations.model.aggregate.Records$Evidence",
-            "com.yifulu.market.domain.operations.model.aggregate.Records$InboxEntry",
-            "com.yifulu.market.domain.operations.model.aggregate.Records$OutboxEvent",
-            "com.yifulu.market.domain.operations.model.aggregate.Records$Reconciliation",
-            "com.yifulu.market.domain.operations.model.aggregate.Records$ReviewRecord");
+    /** Frozen legacy nested aggregates (emptied after splitting Records into 8 top-level files). */
+    private static final Set<String> FROZEN_LEGACY_NESTED_AGGREGATES = Set.of();
 
     /** Frozen legacy aggregates currently declaring more than 12 non-static instance fields. */
     private static final Set<String> FROZEN_WIDE_AGGREGATES = Set.of(
@@ -232,8 +214,8 @@ class CodeHygieneArchitectureTest {
             "com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync",
             "com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile",
             "com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest",
-            "com.yifulu.market.domain.operations.model.aggregate.Records$OutboxEvent",
-            "com.yifulu.market.domain.operations.model.aggregate.Records$Reconciliation",
+            "com.yifulu.market.domain.operations.model.aggregate.OutboxEvent",
+            "com.yifulu.market.domain.operations.model.aggregate.Reconciliation",
             "com.yifulu.market.domain.payment.model.aggregate.PaymentOrder",
             "com.yifulu.market.domain.payment.model.aggregate.RefundOrder",
             "com.yifulu.market.domain.quotation.model.aggregate.Quotation",

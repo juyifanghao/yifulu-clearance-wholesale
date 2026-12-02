@@ -1,7 +1,7 @@
 package com.yifulu.market.infrastructure.persistence;
 
-import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
-import com.yifulu.market.domain.operations.model.aggregate.Records.Reconciliation;
+import com.yifulu.market.domain.operations.model.aggregate.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;

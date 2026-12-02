@@ -34,9 +34,9 @@
 
 | 编号 | 规则 | 作用 |
 |---|---|---|
-| GUARD-09 | `legacy_container_classes_do_not_gain_new_nested_types` | 冻结 `Records`、`CommandRequests`、`DedicatedRequests`、`ScalarRequests`、`CommandResponses`、`ReadResponses` 既有嵌套类型白名单，禁止新增嵌套类 |
+| GUARD-09 | `legacy_container_classes_do_not_gain_new_nested_types` | 冻结剩余 5 个历史 DTO 容器（`CommandRequests`、`DedicatedRequests`、`ScalarRequests`、`CommandResponses`、`ReadResponses`）既有嵌套类型白名单，禁止新增嵌套类（原 `Records` 容器已拆清消除） |
 | GUARD-10 | `new_api_dto_top_level_classes_use_request_or_response_dto_suffix` | `com.yifulu.market.api.dto` 中除冻结历史白名单（9 类）外，新增顶层类型必须以 `RequestDTO` 或 `ResponseDTO` 结尾 |
-| GUARD-11 | `new_aggregates_are_top_level_classes` | 除冻结 `Records` 内 8 个历史嵌套聚合外，新增具体 `Aggregate` 必须为独立文件顶层类 |
+| GUARD-11 | `new_aggregates_are_top_level_classes` | 历史嵌套聚合白名单已清零（`0` 项残留），全仓 100% 具体 `Aggregate` 必须为独立文件顶层类 |
 | GUARD-12 | `new_aggregates_stay_within_cohesive_field_budget` | 除冻结的 15 个历史宽聚合外，具体 `Aggregate` 声明的非静态实例字段不得超过 12 个 |
 | GUARD-13 | `case_classes_other_than_legacy_case_support_do_not_expose_public_instance_fields` | `com.yifulu.market.cases` 中除历史 `CaseSupport` 外，禁止声明 `public` 非静态字段 |
 

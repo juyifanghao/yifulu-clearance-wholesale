@@ -19,7 +19,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
-import com.yifulu.market.domain.operations.model.aggregate.Records.*;
+import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -537,7 +537,7 @@ public final class WechatVerification {
             eq(queried.version(), paid.version());
             eq(f.get(TradeOrder.class, o.id()).version(), orderAfter.version());
             var audits = f.db.readOnly(
-                    tx -> tx.query(com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry.class,
+                    tx -> tx.query(com.yifulu.market.domain.operations.model.aggregate.AuditEntry.class,
                             new Repository.Query(null, o.merchantId(), null, null, 50)));
             yes(audits.stream().anyMatch(a -> a.command().equals("WechatPaymentVerified")
                     && a.requestKey().equals("simulated-provider-fact-demo-only-not-real-funds")));
@@ -720,7 +720,7 @@ public final class WechatVerification {
             eq(wx.executeRefund(FINANCE, ref.id()).state(), "EXECUTING");
             var audits = f.query.list(ADMIN, "audit", "platform", null, null, null).items();
             yes(audits.stream().anyMatch(
-                    x -> x instanceof com.yifulu.market.domain.operations.model.aggregate.Records.AuditEntry ae
+                    x -> x instanceof com.yifulu.market.domain.operations.model.aggregate.AuditEntry ae
                             && ae.command().equals("WechatRefundAuthorized")
                             && ae.ownerId().equals(FINANCE.userId())
                             && ae.targetId().equals(ref.id())));

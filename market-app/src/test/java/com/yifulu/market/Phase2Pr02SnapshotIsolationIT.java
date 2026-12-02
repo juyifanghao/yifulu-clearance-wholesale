@@ -12,7 +12,7 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
-import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;

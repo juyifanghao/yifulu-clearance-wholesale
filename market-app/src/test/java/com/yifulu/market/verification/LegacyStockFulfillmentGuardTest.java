@@ -7,7 +7,7 @@ import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
-import com.yifulu.market.domain.operations.model.aggregate.Records.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;

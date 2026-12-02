@@ -13,7 +13,7 @@
 | 分层 / 模块 | 对象类型 | 归属包 | 命名与结构规范 | 禁止事项（机械门禁） |
 |---|---|---|---|---|
 | **API 层** (`market-api`) | HTTP 请求 / 响应 **DTO** | `com.yifulu.market.api.dto` | 新增顶层请求/响应 DTO 必须独立成文件并统一以 `*RequestDTO` / `*ResponseDTO` 结尾，响应 DTO 必须 `implements HttpData`；历史容器类（`CommandRequests` / `DedicatedRequests` / `ScalarRequests` / `CommandResponses` / `ReadResponses`）已冻结，仅允许渐进拆出 | **严禁**向历史容器类新增嵌套类型；**严禁**出现 `*VO` / `*PO` / `*BO` / `*Entity`；严禁依赖 `domain`、`cases`、`infrastructure`、`trigger`、`app` |
-| **Domain 层** (`market-domain`) | 聚合根 `Aggregate` | `domain.<子域>.model.aggregate` | 必须标注 `@AggregateCode`、实现 `Aggregate` 且为独立文件顶层不可变 `record`（沿用快照仓储与 `long *Cents` 铁律）；新增聚合实例字段建议并锁定 `<= 12` | **严禁**向历史容器 `Records` 新增嵌套类型；严禁依赖 Spring / SLF4J / Flyway / SQL / IO / 系统时钟 / `UUID.randomUUID()` |
+| **Domain 层** (`market-domain`) | 聚合根 `Aggregate` | `domain.<子域>.model.aggregate` | 必须标注 `@AggregateCode`、实现 `Aggregate` 且为独立文件顶层不可变 `record`（沿用快照仓储与 `long *Cents` 铁律）；新增聚合实例字段建议并锁定 `<= 12` | **严禁**任何嵌套聚合（历史容器 `Records` 已拆清消除，全仓 100% 聚合均为顶层类）；严禁依赖 Spring / SLF4J / Flyway / SQL / IO / 系统时钟 / `UUID.randomUUID()` |
 | **Domain 层** (`market-domain`) | 子实体 `Entity` | `domain.<子域>.model.entity` | 聚合内部有局部标识的对象（如 `OrderLine`） | 同上，归属对应聚合生命周期 |
 | **Domain 层** (`market-domain`) | 领域值对象 **VO** | `domain.<子域>.model.valobj` | 不可变 Java `record` 或 `enum`（如 `Money`、`RefundBudget`、`MarketScene`、`DeliveryMethod`，新增状态/类型/动作优先使用强类型 `enum` VO 替代裸 `String` 魔法常量），可内聚纯计算逻辑 | 必须全 `final` 字段（不可变）；严禁依赖 `Repository`、`ReadRepository`、`Port`、`UnitOfWork` |
 | **Domain 层** (`market-domain`) | 端口 / 仓储接口 | `domain.<子域>.adapter.{port,repository}` | `*Port` 必须是接口且位于对应子域 `adapter.port` | 禁止新增未评审跨域边（`tools/naming/domain-edges.allow`） |
@@ -27,7 +27,7 @@
 
 在严格保留本仓 **纯 JDK（非 Spring 包无框架依赖）、不可变 `record`、快照仓储（`JdbcRepository`）与整数分（`long *Cents`）** 等既有架构不变量的前提下，增量开发与局部重构统一遵循以下 5 条可读性规范（其中机械可判定项已固化为 [CodeHygieneArchitectureTest.java](../../market-app/src/test/java/com/yifulu/market/CodeHygieneArchitectureTest.java) 棘轮门禁：允许持续迁出收缩，禁止新增违规）：
 
-1. **一类一文件，冻结历史巨型容器**：禁止向 `Records`、`CommandRequests`、`DedicatedRequests`、`ScalarRequests`、`CommandResponses`、`ReadResponses` 新增任何嵌套类型；新增聚合根与 HTTP DTO 必须为独立 `.java` 文件中的顶层类型。
+1. **一类一文件，冻结历史巨型容器**：历史聚合容器 `Records` 已彻底拆分并消除，全仓 100% 具体 `Aggregate` 均为独立 `.java` 文件顶层类（嵌套聚合白名单已清零）；禁止向剩余 5 个历史 HTTP DTO 容器（`CommandRequests`、`DedicatedRequests`、`ScalarRequests`、`CommandResponses`、`ReadResponses`）新增任何嵌套类型；新增聚合根与 HTTP DTO 必须为独立 `.java` 文件中的顶层类型。
 2. **统一 HTTP DTO 后缀**：`com.yifulu.market.api.dto` 下所有新增顶层类型必须以 `RequestDTO` 或 `ResponseDTO` 结尾（仅冻结存量 9 个历史类：`HttpData`、`CommandRequests`、`DedicatedRequests`、`ScalarRequests`、`CommandResponses`、`ReadResponses`、`RecordLegacyStocktake`、`VerifyLegacyFulfillment`、`VerifyLegacyRestockUnit`）。
 3. **强类型领域枚举**：`domain.*.model` 中新增的状态、类型、动作等有限离散概念，必须在 `domain.<子域>.model.valobj` 中使用不可变 `enum` 值对象表达（参考 `MarketScene`、`DeliveryMethod`、`FulfillmentMode`、`SellerType`、`WorkspaceType`），避免裸 `String` 魔法常量与散落的字符串拼写校验。
 4. **高内聚聚合字段预算（`<= 12`）**：新增具体 `Aggregate` 实现声明的非静态实例字段必须 `<= 12` 个（已存在的 15 个宽聚合进入冻结白名单，禁止再新增宽聚合）；概念较多时应提炼高内聚值对象（VO）分组，并对外提供具名静态工厂或 Builder 方法，避免 15+ 位置参数的构造器调用。

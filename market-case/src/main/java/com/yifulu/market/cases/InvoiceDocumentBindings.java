@@ -2,8 +2,8 @@ package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
-import com.yifulu.market.domain.operations.model.aggregate.Records.CommandReceipt;
-import com.yifulu.market.domain.operations.model.aggregate.Records.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
+import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.Codec;
 import java.util.*;

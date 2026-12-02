@@ -582,10 +582,6 @@ def collect_operation_error_codes(root: Path = ROOT) -> dict[str, set[str]]:
             impl_cls = impl_match.group(1)
             for iface in re.findall(r"\b([A-Z][A-Za-z0-9_]*)\b", impl_match.group(2)):
                 iface_impls.setdefault(iface, set()).add(impl_cls)
-        if jf.stem == "Records":
-            for rec_name in re.findall(r"\brecord\s+([A-Z][A-Za-z0-9_]*)\s*\(", clean):
-                class_methods[rec_name] = class_methods["Records"]
-                classes[rec_name] = (rel, clean, has_bex)
 
     codec_codes = _extract_error_codes_from_java(classes["RecordJsonCodec"][1], classes["RecordJsonCodec"][0], True)
     checks_codes = _extract_error_codes_from_java(classes["Checks"][1], classes["Checks"][0], True)

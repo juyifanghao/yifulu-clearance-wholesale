@@ -13,7 +13,7 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceProfileState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
-import com.yifulu.market.domain.operations.model.aggregate.Records;
+import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.*;
@@ -321,7 +321,7 @@ public final class IdentityCases {
             } while (cursor != null);
             cursor = null;
             do {
-                var page = tx.query(Records.Appointment.class, new Repository.Query(userId, null, null, cursor, 100));
+                var page = tx.query(Appointment.class, new Repository.Query(userId, null, null, cursor, 100));
                 for (var apt : page) {
                     if (isActionableAppointment(tx, apt, now))
                         return true;
@@ -354,7 +354,7 @@ public final class IdentityCases {
         }
         return quotation.expiresAt() != null && now.isBefore(quotation.expiresAt());
     }
-    private boolean isActionableAppointment(ReadRepository tx, Records.Appointment apt, java.time.Instant now) {
+    private boolean isActionableAppointment(ReadRepository tx, Appointment apt, java.time.Instant now) {
         if (!Set.of("REQUESTED", "ACCEPTED").contains(apt.state())) {
             return false;
         }
@@ -379,10 +379,10 @@ public final class IdentityCases {
         } while (cursor != null);
         cursor = null;
         do {
-            var page = tx.query(Records.Appointment.class, new Repository.Query(userId, null, null, cursor, 100));
+            var page = tx.query(Appointment.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var apt : page) {
                 if (Set.of("REQUESTED", "ACCEPTED").contains(apt.state())) {
-                    var locked = tx.getForUpdate(Records.Appointment.class, apt.id());
+                    var locked = tx.getForUpdate(Appointment.class, apt.id());
                     if (Set.of("REQUESTED", "ACCEPTED").contains(locked.state())) {
                         tx.save(locked.cancel(), locked.version());
                     }

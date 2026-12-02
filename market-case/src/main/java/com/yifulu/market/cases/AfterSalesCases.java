@@ -47,7 +47,7 @@ public final class AfterSalesCases {
                     // 2. 校验售后举证材料归属及用途，按订单领域规则核验运费退款资格
                     caseSupport.evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
-                        require(tx.get(com.yifulu.market.domain.operations.model.aggregate.Records.Evidence.class, id)
+                        require(tx.get(com.yifulu.market.domain.operations.model.aggregate.Evidence.class, id)
                                 .purpose()
                                 .equals("AFTERSALES"), "WRONG_EVIDENCE_PURPOSE");
                     boolean refundFreight = command.includeFreight() && order.freightCents() > 0;

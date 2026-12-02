@@ -5,7 +5,7 @@ import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
-import com.yifulu.market.domain.operations.model.aggregate.Records;
+import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
@@ -81,7 +81,7 @@ public final class SnapshotUpcasters {
                 .register(PaymentOrder.class, defaultField("prepayRequestedAt", null))
                 .register(PaymentOrder.class, defaultField("payerOpenId", ""))
                 .register(WechatShippingSync.class, defaultField("payerOpenId", ""))
-                .register(Records.Reconciliation.class, map -> {
+                .register(Reconciliation.class, map -> {
                     if (map.containsKey("comparedPayments") && map.get("comparedPayments") != null) {
                         return map;
                     }
@@ -90,8 +90,8 @@ public final class SnapshotUpcasters {
                     migrated.put("comparedPayments", Integer.valueOf(fallback));
                     return migrated;
                 })
-                .register(Records.Reconciliation.class, defaultField("comparedRefunds", Integer.valueOf(0)))
-                .register(Records.Reconciliation.class, map -> {
+                .register(Reconciliation.class, defaultField("comparedRefunds", Integer.valueOf(0)))
+                .register(Reconciliation.class, map -> {
                     Object currentStatus = map.get("status");
                     if (currentStatus instanceof String s && !s.isBlank()) {
                         return map;
