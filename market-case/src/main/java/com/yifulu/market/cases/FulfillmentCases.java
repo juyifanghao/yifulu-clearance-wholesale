@@ -1,5 +1,9 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
+import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
@@ -65,9 +69,10 @@ public final class FulfillmentCases {
     }
 
     public Shipment ship(Actor merchantOperator, String key, ScalarRequests.Ship command) {
-        return commandKernel.write(merchantOperator, "CreateShipment", key, command, Shipment.class,
+        return commandKernel.write(merchantOperator, CommandId.SHIPMENT_CREATE, key, command, Shipment.class,
                 tx -> authorization.merchant(tx, merchantOperator,
-                        tx.get(TradeOrder.class, command.orderId()).merchantId(), "merchant.order.ship"),
+                        tx.get(TradeOrder.class, command.orderId()).merchantId(),
+                        PermissionCatalog.MERCHANT_ORDER_SHIP),
                 tx -> createOrderShipment(tx, merchantOperator, command.orderId(), command.quantities(),
                         command.carrier(), command.carrierCode(),
                         command.trackingNo(), command.pickupLocation(), command.pickupExpiresAt(), "OPS_MANUAL", ""));
@@ -92,11 +97,11 @@ public final class FulfillmentCases {
 
     /** 买家签收前允许运营或对应代发供应商更正一次单号，并写审计与 Outbox 事件。 */
     public Shipment correctTracking(Actor trackingOperator, String key, ScalarRequests.CorrectTracking command) {
-        return commandKernel.write(trackingOperator, "CorrectShipmentTracking", key, command, Shipment.class,
+        return commandKernel.write(trackingOperator, CommandId.SHIPMENT_CORRECT_TRACKING, key, command, Shipment.class,
                 tx -> {
                     var shipment = tx.get(Shipment.class, command.shipmentId());
                     boolean ops = authorization.hasMerchantPermission(tx, trackingOperator, shipment.merchantId(),
-                            "merchant.order.ship");
+                            PermissionCatalog.MERCHANT_ORDER_SHIP);
                     boolean sup = shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                             && authorization.isActiveSupplierMember(tx, trackingOperator, shipment.supplierId());
                     require(ops || sup, CommonErrorCode.FORBIDDEN);
@@ -117,7 +122,7 @@ public final class FulfillmentCases {
                                 runtime.now());
                         tx.save(requeued, existingSync.version());
                     });
-                    eventJournal.emit(tx, trackingOperator, "ShipmentTrackingCorrected", next);
+                    eventJournal.emit(tx, trackingOperator, OutboxEventType.SHIPMENT_TRACKING_CORRECTED, next);
                     return next;
                 });
     }
@@ -196,19 +201,21 @@ public final class FulfillmentCases {
                 0, "", "", Map.of(), OrderShipments.settledBeforeDispatch(tx, order, quantities.keySet()));
         recording.insertShipment(shipment);
         tx.save(next, order.version());
-        eventJournal.emit(tx, actor, method == DeliveryMethod.SHIP ? "GoodsShipped" : "PickupPrepared", shipment);
+        eventJournal.emit(tx, actor,
+                method == DeliveryMethod.SHIP ? OutboxEventType.GOODS_SHIPPED : OutboxEventType.PICKUP_PREPARED,
+                shipment);
         return shipment;
     }
 
     public Shipment receive(Actor buyer, String key, ScalarRequests.Receive command) {
-        return commandKernel.write(buyer, "ConfirmGoodsReceipt", key, command, Shipment.class,
+        return commandKernel.write(buyer, CommandId.SHIPMENT_RECEIVE, key, command, Shipment.class,
                 tx -> authorization.owner(buyer, tx.get(Shipment.class, command.shipmentId())),
                 tx -> {
                     authorization.lockActiveUser(tx, buyer);
                     var peek = tx.get(Shipment.class, command.shipmentId());
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var old = tx.getForUpdate(Shipment.class, command.shipmentId());
-                    if (!order.state().equals("ACTIVE") && command.cumulative() != null
+                    if (order.stateEnum() != TradeOrderState.ACTIVE && command.cumulative() != null
                             && command.cumulative().entrySet().stream().anyMatch(entry -> entry.getValue() != null
                                     && entry.getValue() > old.received().getOrDefault(entry.getKey(), 0)))
                         throw new BusinessException(TradeErrorCode.ORDER_NOT_ACTIVE);
@@ -241,16 +248,17 @@ public final class FulfillmentCases {
                             result.shipment().inTransitRefunded());
                     tx.save(next, order.version());
                     tx.save(result.shipment(), old.version());
-                    eventJournal.emit(tx, buyer, "GoodsReceived", result.shipment());
+                    eventJournal.emit(tx, buyer, OutboxEventType.GOODS_RECEIVED, result.shipment());
                     return result.shipment();
                 });
     }
 
     public Shipment attributeHistoricalRefund(
             Actor operator, String key, ScalarRequests.AttributeHistoricalRefund command) {
-        return commandKernel.write(operator, "AttributeHistoricalRefund", key, command.fingerprintFields(),
+        return commandKernel.write(operator, CommandId.SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND, key,
+                command.fingerprintFields(),
                 Shipment.class, tx -> {
-                    authorization.platform(tx, operator, "platform.aftersales.decide");
+                    authorization.platform(tx, operator, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
                     var shipment = tx.get(Shipment.class, command.shipmentId());
                     require(!shipment.ownerId().equals(operator.userId())
                             && !authorization.isMerchantMember(tx, operator, shipment.merchantId()),
@@ -315,7 +323,7 @@ public final class FulfillmentCases {
                     eventJournal.recordReview(tx, operator, order.merchantId(), "Shipment", shipment.id(),
                             updated.version(),
                             "HISTORICAL_REFUND_ATTRIBUTED", reason, audit);
-                    eventJournal.emit(tx, operator, "HistoricalShipmentRefundAttributed", updated);
+                    eventJournal.emit(tx, operator, OutboxEventType.HISTORICAL_SHIPMENT_REFUND_ATTRIBUTED, updated);
                     return updated;
                 });
     }
@@ -356,7 +364,7 @@ public final class FulfillmentCases {
     private static Evidence historicalEvidence(ReadRepository tx, Actor reviewer, String id) {
         var evidence = tx.find(Evidence.class, id)
                 .orElseThrow(() -> new BusinessException(OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE));
-        require(evidence.ownerId().equals(reviewer.userId()) && evidence.purpose().equals("AFTERSALES"),
+        require(evidence.ownerId().equals(reviewer.userId()) && evidence.purposeEnum() == EvidencePurpose.AFTERSALES,
                 OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE);
         return evidence;
     }

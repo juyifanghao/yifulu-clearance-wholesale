@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
@@ -47,7 +48,7 @@ final class SupplierDispatchSettlement {
                     dispatchLines, order.delivery().receiver(), order.delivery().phone(), order.delivery().address(),
                     Map.of(), "PENDING", runtime.now());
             tx.save(dispatch, -1);
-            journal.emit(tx, recordingActor, "FulfillmentDispatchCreated", dispatch);
+            journal.emit(tx, recordingActor, OutboxEventType.FULFILLMENT_DISPATCH_CREATED, dispatch);
         }
     }
 
@@ -67,11 +68,11 @@ final class SupplierDispatchSettlement {
             var synced = dispatch.syncWithRefunded(updatedOrder.refundBudget().unshippedRefundedQty());
             if (synced != dispatch) {
                 tx.save(synced, dispatch.version());
-                journal.emit(tx, recordingActor, synced.state().equals("CANCELLED")
-                        ? "FulfillmentDispatchCancelled"
-                        : synced.state().equals("SHIPPED")
-                                ? "FulfillmentDispatchCompleted"
-                                : "FulfillmentDispatchAdjusted",
+                journal.emit(tx, recordingActor, synced.stateEnum().isCancelled()
+                        ? OutboxEventType.FULFILLMENT_DISPATCH_CANCELLED
+                        : synced.stateEnum().isShipped()
+                                ? OutboxEventType.FULFILLMENT_DISPATCH_COMPLETED
+                                : OutboxEventType.FULFILLMENT_DISPATCH_ADJUSTED,
                         synced);
             }
         }

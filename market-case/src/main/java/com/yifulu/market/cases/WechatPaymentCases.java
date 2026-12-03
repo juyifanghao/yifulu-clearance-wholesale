@@ -1,4 +1,8 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.AuditAction;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
@@ -100,7 +104,8 @@ public final class WechatPaymentCases {
             authorization.user(tx, requestingActor);
             var paymentOrder = tx.get(PaymentOrder.class, id);
             require(paymentOrder.ownerId().equals(requestingActor.userId())
-                    || authorization.hasPlatformPermission(tx, requestingActor, "platform.payment.verify"),
+                    || authorization.hasPlatformPermission(tx, requestingActor,
+                            PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
                     CommonErrorCode.NOT_FOUND);
             require(paymentOrder.isWechat(), PaymentErrorCode.NOT_WECHAT_PAYMENT);
             return paymentOrder;
@@ -113,7 +118,7 @@ public final class WechatPaymentCases {
             var order = tx.getForUpdate(TradeOrder.class, pPeek.orderId());
             var paymentOrder = tx.getForUpdate(PaymentOrder.class, pPeek.id());
             authorization.owner(buyer, order);
-            require(order.state().equals("PENDING_PAYMENT") && paymentOrder.isPending()
+            require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT && paymentOrder.isPending()
                     && runtime.now().isBefore(order.expiresAt())
                     && (simulator() || order.expiresAt().isAfter(runtime.now().plusSeconds(60))),
                     TradeErrorCode.ORDER_NOT_PAYABLE);
@@ -149,22 +154,23 @@ public final class WechatPaymentCases {
                 return new Target(payment, order);
             }
             if (outcome.equals("CLOSED")) {
-                if (payment.isClosed() && order.state().equals("CANCELLED"))
+                if (payment.isClosed() && order.stateEnum() == TradeOrderState.CANCELLED)
                     return new Target(payment, order);
-                require((order.state().equals("PENDING_PAYMENT") || order.state().equals("CLOSING"))
+                require((order.stateEnum() == TradeOrderState.PENDING_PAYMENT
+                        || order.stateEnum() == TradeOrderState.CLOSING)
                         && payment.isPending(), TradeErrorCode.ORDER_NOT_PAYABLE);
                 return new Target(payment, order);
             }
-            require(order.state().equals("PENDING_PAYMENT") && payment.isPending()
+            require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT && payment.isPending()
                     && runtime.now().isBefore(order.expiresAt()), TradeErrorCode.ORDER_NOT_PAYABLE);
             return new Target(payment, order);
         });
         var paymentOrder = target.payment();
-        if (paymentOrder.isClosed() && target.order().state().equals("CANCELLED"))
+        if (paymentOrder.isClosed() && target.order().stateEnum().isCancelled())
             return paymentOrder;
         ((WechatPaySimulatorPort) port).simulatePayment(paymentOrder.merchantId(), paymentOrder.payeeRef(),
                 out(paymentOrder.id()), outcome);
-        if (outcome.equals("CLOSED") && target.order().state().equals("CLOSING")) {
+        if (outcome.equals("CLOSED") && target.order().stateEnum() == TradeOrderState.CLOSING) {
             closeVerified(paymentOrder);
             return runtime.uow().readOnly(tx -> tx.get(PaymentOrder.class, paymentOrder.id()));
         }
@@ -199,7 +205,7 @@ public final class WechatPaymentCases {
                         fact.transactionId(),
                         fact.paidAt());
                 if (wasPending)
-                    audit(tx, "WechatPaymentVerified", next);
+                    audit(tx, AuditAction.WECHAT_PAYMENT_VERIFIED, next);
                 return next;
             }
             return peek;
@@ -237,7 +243,7 @@ public final class WechatPaymentCases {
     }
     private TradeOrder closeVerified(PaymentOrder paymentOrder) {
         var order = runtime.uow().readOnly(tx -> tx.get(TradeOrder.class, paymentOrder.orderId()));
-        require(order.state().equals("CLOSING"), TradeErrorCode.ORDER_NOT_CLOSING);
+        require(order.stateEnum() == TradeOrderState.CLOSING, TradeErrorCode.ORDER_NOT_CLOSING);
         WechatPayPort.PaymentFact fact;
         try {
             fact = port.query(paymentOrder.merchantId(), paymentOrder.payeeRef(), out(paymentOrder.id()));
@@ -295,12 +301,12 @@ public final class WechatPaymentCases {
             var currentOrder = tx.getForUpdate(TradeOrder.class, paymentOrder.orderId());
             var current = tx.getForUpdate(PaymentOrder.class, paymentOrder.id());
             validate(tx, current, closedFact);
-            if (currentOrder.state().equals("CANCELLED"))
+            if (currentOrder.stateEnum().isCancelled())
                 return currentOrder;
             require(current.isPending(), PaymentErrorCode.PAYMENT_STATE_CONFLICT);
             tx.save(current.close(), current.version());
             var next = payments.cancelAndRelease(tx, SYSTEM, currentOrder);
-            audit(tx, "WechatOrderClosed", next);
+            audit(tx, AuditAction.WECHAT_ORDER_CLOSED, next);
             return next;
         });
     }
@@ -308,9 +314,9 @@ public final class WechatPaymentCases {
         return runtime.uow().transact(tx -> {
             var currentOrder = tx.getForUpdate(TradeOrder.class, paymentOrder.orderId());
             var current = tx.getForUpdate(PaymentOrder.class, paymentOrder.id());
-            if (currentOrder.state().equals("CANCELLED"))
+            if (currentOrder.stateEnum().isCancelled())
                 return currentOrder;
-            require(currentOrder.state().equals("CLOSING"), TradeErrorCode.ORDER_NOT_CLOSING);
+            require(currentOrder.stateEnum() == TradeOrderState.CLOSING, TradeErrorCode.ORDER_NOT_CLOSING);
             require(current.isPending(), PaymentErrorCode.PAYMENT_STATE_CONFLICT);
             require(current.prepayRequestedAt() == null
                     || !runtime.now()
@@ -318,14 +324,14 @@ public final class WechatPaymentCases {
                     PaymentErrorCode.PAYMENT_RESULT_UNKNOWN);
             tx.save(current.close(), current.version());
             var next = payments.cancelAndRelease(tx, SYSTEM, currentOrder);
-            audit(tx, "WechatOrderClosed", next);
+            audit(tx, AuditAction.WECHAT_ORDER_CLOSED, next);
             return next;
         });
     }
     public RefundOrder executeRefund(Actor refundApprover, String refundId) {
         // 1. 事务内校验独立财务审批权限，并将待审退款单授权转为 EXECUTING
         var refund = runtime.uow().transact(tx -> {
-            authorization.platform(tx, refundApprover, "platform.payment.verify");
+            authorization.platform(tx, refundApprover, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
             var refundOrder = tx.getForUpdate(RefundOrder.class, refundId);
             after.requireIndependentApprover(tx, refundApprover, refundOrder);
             require(!refundOrder.isCancelled(), PaymentErrorCode.REFUND_CANCEL_STATE_CONFLICT);
@@ -339,9 +345,9 @@ public final class WechatPaymentCases {
                 tx.save(authorized, refundOrder.version());
                 tx.claim("wxRefund", out(authorized.id()), authorized.id());
                 tx.save(new AuditEntry(runtime.id("audit"), 0, refundApprover.userId(), authorized.merchantId(),
-                        "WechatRefundAuthorized", Aggregate.typeCode(RefundOrder.class), authorized.id(),
-                        "finance-maker-checker-approved", runtime.now()), -1);
-                eventJournal.emit(tx, refundApprover, "WechatRefundAuthorized", authorized);
+                        AuditAction.WECHAT_REFUND_AUTHORIZED.code(), Aggregate.typeCode(RefundOrder.class),
+                        authorized.id(), "finance-maker-checker-approved", runtime.now()), -1);
+                eventJournal.emit(tx, refundApprover, OutboxEventType.WECHAT_REFUND_AUTHORIZED, authorized);
                 return authorized;
             }
             return refundOrder;
@@ -364,9 +370,9 @@ public final class WechatPaymentCases {
         payload.put("offlineReference", offlineReference);
         payload.put("amountCents", amountCents);
         payload.put("refundedAt", refundedAt == null ? null : refundedAt.toString());
-        return commandKernel.write(financeOperator, "WechatAbnormalRefundResolvedOffline", idempotencyKey, payload,
+        return commandKernel.write(financeOperator, CommandId.WECHAT_REFUND_ABNORMAL_RESOLVE, idempotencyKey, payload,
                 RefundOrder.class,
-                tx -> authorization.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
+                tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     authorization.lockActiveUser(tx, financeOperator);
                     String targetRefundId = Checks.text(refundId, "REFUND_ID", 100);
                     String normalizedRef = Checks.text(offlineReference, "OFFLINE_REFUND_REF", 160);
@@ -381,7 +387,7 @@ public final class WechatPaymentCases {
                             && refundOrder.authorizedBy().equals(financeOperator.userId())) {
                         require(!refundOrder.requestedBy().isEmpty()
                                 && authorization.hasPlatformPermission(tx, new Actor(refundOrder.requestedBy()),
-                                        "platform.payment.verify"),
+                                        PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
                                 CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     }
                     require(refundOrder.isAbnormal(), PaymentErrorCode.REFUND_NOT_ABNORMAL);
@@ -397,16 +403,17 @@ public final class WechatPaymentCases {
                     Instant effectiveRefundedAt = refundedAt != null ? refundedAt : runtime.now();
                     var resolved = after.applyRefundFact(tx, financeOperator, refundOrder, amountCents, normalizedRef,
                             financeOperator.userId(), effectiveRefundedAt, PaymentChannel.BANK.name());
-                    eventJournal.emit(tx, financeOperator, "WechatAbnormalRefundResolvedOffline", resolved);
+                    eventJournal.emit(tx, financeOperator, OutboxEventType.WECHAT_ABNORMAL_REFUND_RESOLVED_OFFLINE,
+                            resolved);
                     return resolved;
                 },
                 (tx, committed) -> {
-                    authorization.platform(tx, financeOperator, "platform.payment.verify");
+                    authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     after.requireIndependentApprover(tx, financeOperator, committed);
                     if (committed.authorizedBy() != null && committed.authorizedBy().equals(financeOperator.userId())) {
                         require(!committed.requestedBy().isEmpty()
                                 && authorization.hasPlatformPermission(tx, new Actor(committed.requestedBy()),
-                                        "platform.payment.verify"),
+                                        PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
                                 CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     }
                 });
@@ -436,7 +443,7 @@ public final class WechatPaymentCases {
                 if (!current.isSucceeded() && !current.isUnknown() && !current.isAbnormal()) {
                     var unk = current.unknown();
                     tx.save(unk, current.version());
-                    eventJournal.emit(tx, SYSTEM, "RefundResultUnknown", unk);
+                    eventJournal.emit(tx, SYSTEM, OutboxEventType.REFUND_RESULT_UNKNOWN, unk);
                 }
                 return null;
             });
@@ -472,7 +479,7 @@ public final class WechatPaymentCases {
                 var next = after.applyRefundFact(tx, SYSTEM, refundOrder, refundFact.refundCents(),
                         refundFact.refundId(), null, refundedAt, PaymentChannel.WECHAT.name());
                 if (wasPending)
-                    audit(tx, "WechatRefundVerified", next);
+                    audit(tx, AuditAction.WECHAT_REFUND_VERIFIED, next);
                 return next;
             }
             if (!Set.of("PROCESSING", "ABNORMAL", "CLOSED").contains(refundFact.status()))
@@ -482,8 +489,8 @@ public final class WechatPaymentCases {
                             || !refundOrder.providerStatus().equals(refundFact.status()))) {
                 var next = refundOrder.abnormal(refundFact.status());
                 tx.save(next, refundOrder.version());
-                audit(tx, "WechatRefundAbnormal", next);
-                eventJournal.emit(tx, SYSTEM, "WechatRefundAbnormal", next);
+                audit(tx, AuditAction.WECHAT_REFUND_ABNORMAL, next);
+                eventJournal.emit(tx, SYSTEM, OutboxEventType.WECHAT_REFUND_ABNORMAL, next);
                 runtime.log().warn("wechat.refund.abnormal", Map.of(
                         "refundId", next.id(),
                         "orderId", next.orderId(),
@@ -503,8 +510,8 @@ public final class WechatPaymentCases {
             sendRefund(refund);
         }
     }
-    private void audit(Repository tx, String action, Aggregate aggregate) {
-        tx.save(new AuditEntry(runtime.id("audit"), 0, SYSTEM.userId(), aggregate.merchantId(), action,
+    private void audit(Repository tx, AuditAction action, Aggregate aggregate) {
+        tx.save(new AuditEntry(runtime.id("audit"), 0, SYSTEM.userId(), aggregate.merchantId(), action.code(),
                 Aggregate.typeCode(aggregate.getClass()),
                 aggregate.id(),
                 simulator() ? "simulated-provider-fact-demo-only-not-real-funds" : "verified-provider-fact",
@@ -512,7 +519,7 @@ public final class WechatPaymentCases {
     }
     private void reconcilePayment(PaymentOrder payment) {
         var order = runtime.uow().readOnly(tx -> tx.get(TradeOrder.class, payment.orderId()));
-        if (order.state().equals("CLOSING")) {
+        if (order.stateEnum() == TradeOrderState.CLOSING) {
             closeVerified(payment);
             return;
         }

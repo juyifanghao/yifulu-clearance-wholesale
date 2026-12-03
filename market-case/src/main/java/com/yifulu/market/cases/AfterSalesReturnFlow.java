@@ -1,5 +1,10 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
@@ -62,54 +67,61 @@ final class AfterSalesReturnFlow {
 
     void authorizeReviewer(ReadRepository tx, Actor reviewer, AfterSalesCase after, boolean platform) {
         if (platform) {
-            authorization.platform(tx, reviewer, "platform.aftersales.decide");
+            authorization.platform(tx, reviewer, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
             require(!after.ownerId().equals(reviewer.userId())
                     && !authorization.isMerchantMember(tx, reviewer, after.merchantId()),
                     CommonErrorCode.SELF_ARBITRATION_FORBIDDEN);
         } else {
-            authorization.merchant(tx, reviewer, after.merchantId(), "merchant.aftersales.review");
+            authorization.merchant(tx, reviewer, after.merchantId(), PermissionCatalog.MERCHANT_AFTERSALES_REVIEW);
             require(!after.ownerId().equals(reviewer.userId()), CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
         }
     }
 
     AfterSalesCase returnGoods(Actor buyer, String key, ScalarRequests.ReturnGoods command) {
-        return commandKernel.write(buyer, "SubmitReturnShipment", key, command, AfterSalesCase.class,
+        return commandKernel.write(buyer, CommandId.AFTERSALES_RETURN, key, command, AfterSalesCase.class,
                 tx -> authorization.owner(buyer, tx.get(AfterSalesCase.class, command.afterSalesId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
                     var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
-                    var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), buyer.userId(), "BUYER",
+                    var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), buyer.userId(),
+                            AfterSalesActorRole.BUYER,
                             AfterSalesTimelineAction.RETURN_SHIPPED,
                             AfterSalesState.RETURN_IN_TRANSIT, command.carrier() + ":" + command.trackingNo());
                     var next = old.returnGoods(command.carrier(), command.trackingNo(), entry);
                     tx.save(next, old.version());
-                    eventJournal.emit(tx, buyer, "ReturnGoodsShipped", next);
+                    eventJournal.emit(tx, buyer, OutboxEventType.RETURN_GOODS_SHIPPED, next);
                     return next;
                 });
     }
 
     AfterSalesCase inspect(Actor returnInspector, String key, ScalarRequests.ReturnInspect command) {
-        return commandKernel.write(returnInspector, "InspectReturnedGoods", key, command, AfterSalesCase.class, tx -> {
-            var after = tx.get(AfterSalesCase.class, command.afterSalesId());
-            authorization.merchant(tx, returnInspector, after.merchantId(), "merchant.aftersales.review");
-            require(!after.ownerId().equals(returnInspector.userId()), CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
-        }, tx -> {
-            var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
-            boolean approved = command.approved() == null || command.approved();
-            var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), returnInspector.userId(), "MERCHANT",
-                    approved
-                            ? AfterSalesTimelineAction.RETURN_INSPECTED
-                            : AfterSalesTimelineAction.RETURN_INSPECT_REJECTED,
-                    approved ? AfterSalesState.APPROVED : AfterSalesState.REJECTED, command.note());
-            var next = old.inspectReturn(approved, command.note(),
-                    runtime.now().plus(runtime.settings().afterSalesReviewTtl()), entry);
-            tx.save(next, old.version());
-            eventJournal.emit(tx, returnInspector, approved ? "ReturnedGoodsInspected" : "AfterSalesRejected", next);
-            return next;
-        });
+        return commandKernel.write(returnInspector, CommandId.AFTERSALES_INSPECT, key, command, AfterSalesCase.class,
+                tx -> {
+                    var after = tx.get(AfterSalesCase.class, command.afterSalesId());
+                    authorization.merchant(tx, returnInspector, after.merchantId(),
+                            PermissionCatalog.MERCHANT_AFTERSALES_REVIEW);
+                    require(!after.ownerId().equals(returnInspector.userId()), CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
+                }, tx -> {
+                    var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
+                    boolean approved = command.approved() == null || command.approved();
+                    var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), returnInspector.userId(),
+                            AfterSalesActorRole.MERCHANT,
+                            approved
+                                    ? AfterSalesTimelineAction.RETURN_INSPECTED
+                                    : AfterSalesTimelineAction.RETURN_INSPECT_REJECTED,
+                            approved ? AfterSalesState.APPROVED : AfterSalesState.REJECTED, command.note());
+                    var next = old.inspectReturn(approved, command.note(),
+                            runtime.now().plus(runtime.settings().afterSalesReviewTtl()), entry);
+                    tx.save(next, old.version());
+                    eventJournal.emit(tx, returnInspector,
+                            approved ? OutboxEventType.RETURNED_GOODS_INSPECTED : OutboxEventType.AFTER_SALES_REJECTED,
+                            next);
+                    return next;
+                });
     }
 
     AfterSalesCase attributeRefundSource(Actor operator, String key, ScalarRequests.AttributeRefundSource command) {
-        return commandKernel.write(operator, "AttributeRefundSource", key, command, AfterSalesCase.class,
+        return commandKernel.write(operator, CommandId.AFTERSALES_ATTRIBUTE_REFUND_SOURCE, key, command,
+                AfterSalesCase.class,
                 tx -> authorizeReviewer(tx, operator, tx.get(AfterSalesCase.class, command.afterSalesId()), true),
                 tx -> {
                     var peek = tx.get(AfterSalesCase.class, command.afterSalesId());
@@ -142,8 +154,8 @@ final class AfterSalesReturnFlow {
                                 ? shipment.reduceOrCancelReadyPickup(Map.of(line, quantity))
                                 : shipment.refundInTransit(Map.of(line, quantity));
                         tx.save(revised, shipment.version());
-                        if (revised.state().equals("CANCELLED"))
-                            eventJournal.emit(tx, operator, "PickupCancelled", revised);
+                        if (revised.isCancelled())
+                            eventJournal.emit(tx, operator, OutboxEventType.PICKUP_CANCELLED, revised);
                     }
                     var updated = applyWithRemainingSources(tx, order, budget,
                             pickup ? Map.of(line, quantity) : Map.of(), Set.of(line));
@@ -151,7 +163,8 @@ final class AfterSalesReturnFlow {
                     syncSupplierDispatchOnRefund(tx, operator, updated);
                     WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, updated, runtime.now());
                     var revised = after.attributeRefund(AfterSalesCase.TimelineEntry.of(runtime.now(),
-                            operator.userId(), "PLATFORM", AfterSalesTimelineAction.REFUND_SOURCE_ATTRIBUTED,
+                            operator.userId(), AfterSalesActorRole.PLATFORM,
+                            AfterSalesTimelineAction.REFUND_SOURCE_ATTRIBUTED,
                             after.stateEnum(), "已核实履约归属"));
                     if (parcel && !pickup && after.parcelRefundFact() != null)
                         revised = revised
@@ -159,7 +172,7 @@ final class AfterSalesReturnFlow {
                     tx.save(revised, after.version());
                     eventJournal.recordReview(tx, operator, after.merchantId(), "AfterSalesCase", after.id(),
                             revised.version(), "REFUND_SOURCE_ATTRIBUTED", reason, command);
-                    eventJournal.emit(tx, operator, "HistoricalRefundSourceAttributed", revised);
+                    eventJournal.emit(tx, operator, OutboxEventType.HISTORICAL_REFUND_SOURCE_ATTRIBUTED, revised);
                     return revised;
                 }, (tx, saved) -> authorizeReviewer(tx, operator, tx.get(AfterSalesCase.class, saved.id()), true));
     }
@@ -183,10 +196,10 @@ final class AfterSalesReturnFlow {
                 .map(OrderLine::listingId).distinct().sorted().toList();
         for (String listingId : listings) {
             var listing = tx.getForUpdate(Listing.class, listingId);
-            if (listing.state().equals("PUBLISHED")) {
+            if (listing.stateEnum() == ListingState.PUBLISHED) {
                 var suspended = listing.suspend("清仓退货已验收，重新核验成色后送审");
                 tx.save(suspended, listing.version());
-                eventJournal.emit(tx, recordingActor, "ListingSuspended", suspended);
+                eventJournal.emit(tx, recordingActor, OutboxEventType.LISTING_SUSPENDED, suspended);
             }
         }
     }
@@ -241,7 +254,7 @@ final class AfterSalesReturnFlow {
             for (var shipment : page) {
                 if (shipment.orderId().equals(order.id())
                         && shipment.method() == DeliveryMethod.PICKUP
-                        && shipment.state().equals("READY")) {
+                        && shipment.stateEnum() == ShipmentState.READY) {
                     readyShipments.add(shipment);
                 }
             }

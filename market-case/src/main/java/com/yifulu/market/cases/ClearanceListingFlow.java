@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
@@ -35,12 +37,13 @@ final class ClearanceListingFlow {
     ClearanceLot clearance(Actor actor, String key, Commands.ClearanceCreate command) {
         return commandKernel.write(
                 actor,
-                "CreateClearanceLot",
+                CommandId.CLEARANCE_CREATE,
                 key,
                 command,
                 ClearanceLot.class,
                 tx -> {
-                    var merchant = authorization.merchant(tx, actor, command.merchantId(), "merchant.clearance.create");
+                    var merchant = authorization.merchant(tx, actor, command.merchantId(),
+                            PermissionCatalog.MERCHANT_CLEARANCE_CREATE);
                     runtime.validation().requireSceneEnabled(MarketScene.CLEARANCE.name());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                 },
@@ -98,7 +101,7 @@ final class ClearanceListingFlow {
                                     null,
                                     lot.id()),
                             -1);
-                    eventJournal.emit(tx, actor, "ClearanceListingSubmitted", lot);
+                    eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_LISTING_SUBMITTED, lot);
                     return lot;
                 });
     }
@@ -106,13 +109,14 @@ final class ClearanceListingFlow {
     ClearanceLot reviseClearance(Actor actor, String key, Commands.ClearanceRevise command) {
         return commandKernel.write(
                 actor,
-                "ReviseClearance",
+                CommandId.CLEARANCE_REVISE,
                 key,
                 command,
                 ClearanceLot.class,
                 tx -> {
                     var lot = tx.get(ClearanceLot.class, command.lotId());
-                    var merchant = authorization.merchant(tx, actor, lot.merchantId(), "merchant.clearance.edit");
+                    var merchant = authorization.merchant(tx, actor, lot.merchantId(),
+                            PermissionCatalog.MERCHANT_CLEARANCE_EDIT);
                     runtime.validation().requireSceneEnabled(MarketScene.CLEARANCE.name());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
@@ -185,7 +189,7 @@ final class ClearanceListingFlow {
                                     null,
                                     listing.stockId()),
                             listing.version());
-                    eventJournal.emit(tx, actor, "ClearanceListingRevised", next);
+                    eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_LISTING_REVISED, next);
                     return next;
                 });
     }

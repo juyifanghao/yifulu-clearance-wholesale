@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
@@ -46,7 +49,7 @@ public final class AppointmentCases {
     public Appointment appointment(Actor buyer, String key, ScalarRequests.AppointmentCreate command) {
         return commandKernel.write(
                 buyer,
-                "RequestViewingAppointment",
+                CommandId.APPOINTMENT_REQUEST,
                 key,
                 command,
                 Appointment.class,
@@ -70,7 +73,7 @@ public final class AppointmentCases {
                     }
                     var stock = tx.get(InventoryItem.class, listing.stockId());
                     require(stock.available() > 0,
-                            lot.saleMode().equals("TAKE_ALL") && stock.sold() > 0
+                            lot.saleModeEnum() == ClearanceSaleMode.TAKE_ALL && stock.sold() > 0
                                     ? (ErrorCode) CatalogErrorCode.LOT_ALREADY_SOLD
                                     : InventoryErrorCode.OUT_OF_STOCK);
                     require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
@@ -90,7 +93,7 @@ public final class AppointmentCases {
                             AppointmentState.REQUESTED.name(),
                             "");
                     tx.save(appointment, -1);
-                    eventJournal.emit(tx, buyer, "ViewingAppointmentRequested", appointment);
+                    eventJournal.emit(tx, buyer, OutboxEventType.VIEWING_APPOINTMENT_REQUESTED, appointment);
                     return appointment;
                 },
                 (tx, committed) -> authorization.owner(buyer, committed));
@@ -99,7 +102,7 @@ public final class AppointmentCases {
     public Appointment appointmentReply(Actor merchantOperator, String key, ScalarRequests.AppointmentReply command) {
         return commandKernel.write(
                 merchantOperator,
-                "ReplyViewingAppointment",
+                CommandId.APPOINTMENT_REPLY,
                 key,
                 command,
                 Appointment.class,
@@ -109,7 +112,7 @@ public final class AppointmentCases {
                             tx,
                             merchantOperator,
                             existing.merchantId(),
-                            Set.of("merchant.quote.reply", "merchant.clearance.edit"));
+                            Set.of(PermissionCatalog.MERCHANT_QUOTE_REPLY, PermissionCatalog.MERCHANT_CLEARANCE_EDIT));
                 },
                 tx -> {
                     runtime.validation().requireSceneEnabled("CLEARANCE");
@@ -117,24 +120,24 @@ public final class AppointmentCases {
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     if (command.accept()) {
-                        require(merchant.state().equals("ACTIVE"), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
+                        require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     }
                     var appointment = old.respond(command.accept(), command.reply());
                     tx.save(appointment, old.version());
-                    eventJournal.emit(tx, merchantOperator, "ViewingAppointmentReplied", appointment);
+                    eventJournal.emit(tx, merchantOperator, OutboxEventType.VIEWING_APPOINTMENT_REPLIED, appointment);
                     return appointment;
                 },
                 (tx, committed) -> authorization.merchantAny(
                         tx,
                         merchantOperator,
                         committed.merchantId(),
-                        Set.of("merchant.quote.reply", "merchant.clearance.edit")));
+                        Set.of(PermissionCatalog.MERCHANT_QUOTE_REPLY, PermissionCatalog.MERCHANT_CLEARANCE_EDIT)));
     }
 
     public Appointment cancelAppointment(Actor actor, String key, ScalarRequests.AppointmentId command) {
         return commandKernel.write(
                 actor,
-                "CancelViewingAppointment",
+                CommandId.APPOINTMENT_CANCEL,
                 key,
                 command,
                 Appointment.class,
@@ -145,7 +148,8 @@ public final class AppointmentCases {
                                 tx,
                                 actor,
                                 apt.merchantId(),
-                                Set.of("merchant.quote.reply", "merchant.clearance.edit"));
+                                Set.of(PermissionCatalog.MERCHANT_QUOTE_REPLY,
+                                        PermissionCatalog.MERCHANT_CLEARANCE_EDIT));
                     }
                 },
                 tx -> {
@@ -157,12 +161,13 @@ public final class AppointmentCases {
                                 tx,
                                 actor,
                                 aptPeek.merchantId(),
-                                Set.of("merchant.quote.reply", "merchant.clearance.edit"));
+                                Set.of(PermissionCatalog.MERCHANT_QUOTE_REPLY,
+                                        PermissionCatalog.MERCHANT_CLEARANCE_EDIT));
                     }
                     var old = tx.getForUpdate(Appointment.class, command.appointmentId());
                     var next = old.cancel();
                     tx.save(next, old.version());
-                    eventJournal.emit(tx, actor, "ViewingAppointmentCancelled", next);
+                    eventJournal.emit(tx, actor, OutboxEventType.VIEWING_APPOINTMENT_CANCELLED, next);
                     return next;
                 });
     }

@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
@@ -80,14 +83,14 @@ final class CatalogDetailHydrator {
         runtime.validation().requireSceneEnabled(listing.scene());
         listing.purchasable();
         var merchant = tx.get(Merchant.class, listing.merchantId());
-        require(merchant.state().equals("ACTIVE"), CommonErrorCode.NOT_FOUND);
+        require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
         runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
         var legacyAvailability = new ArrayList<LegacyAvailability>(1);
         var result = publicView(tx, listing, legacyAvailability);
         require(result != null, CommonErrorCode.NOT_FOUND);
         applyLegacyAvailability(tx, legacyAvailability);
         result.put("pickupPoints", enabledPickupPoints(tx, listing.merchantId()));
-        if (listing.scene().equals("WHOLESALE")) {
+        if (listing.sceneEnum() == MarketScene.WHOLESALE) {
             String spuId = (String) result.get("spuId");
             result.put("siblingSkus", hydrateSiblingSkus(tx, listing, merchant, spuId));
         }
@@ -96,12 +99,13 @@ final class CatalogDetailHydrator {
 
     Map<String, Object> publicView(
             ReadRepository tx, Listing listing, List<LegacyAvailability> legacyAvailability) {
-        if (!"PUBLISHED".equals(listing.state()) || !runtime.settings().isSceneEnabled(listing.scene())) {
+        if (listing.stateEnum() != ListingState.PUBLISHED || !runtime.settings().isSceneEnabled(listing.scene())) {
             return null;
         }
         var stock = tx.get(InventoryItem.class, listing.stockId());
         var merchant = tx.get(Merchant.class, listing.merchantId());
-        if (!"ACTIVE".equals(merchant.state()) || !runtime.settings().isSellerTypeAllowed(merchant.sellerType())) {
+        if (merchant.stateEnum() != MerchantState.ACTIVE
+                || !runtime.settings().isSellerTypeAllowed(merchant.sellerType())) {
             return null;
         }
         var result = new LinkedHashMap<String, Object>();
@@ -116,7 +120,7 @@ final class CatalogDetailHydrator {
         result.put("listingVersion", listing.version());
         result.put("available", stock.available());
         result.put("availability", availabilityState(stock));
-        if (listing.scene().equals("CLEARANCE")) {
+        if (listing.sceneEnum() == MarketScene.CLEARANCE) {
             return hydrateClearanceView(tx, listing, merchant, stock, result, legacyAvailability);
         }
         return hydrateWholesaleView(tx, listing, merchant, result);
@@ -278,7 +282,7 @@ final class CatalogDetailHydrator {
             var stock = stocks.get(siblingListing.stockId());
             if (offer == null
                     || stock == null
-                    || !"PUBLISHED".equals(siblingListing.state())
+                    || siblingListing.stateEnum() != ListingState.PUBLISHED
                     || siblingListing.contentVersion() != offer.version()) {
                 continue;
             }

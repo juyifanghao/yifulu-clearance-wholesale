@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 
@@ -17,8 +18,8 @@ public enum ClosedOrderDisclosure {
             authorization.user(tx, actor);
             if (order.ownerId().equals(actor.userId()))
                 return OWNER;
-            authorization.platform(tx, actor, "platform.payment.verify");
-            return authorization.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
+            authorization.platform(tx, actor, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
+            return authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ)
                     ? RECONCILIATION_READER
                     : PAYMENT_VERIFIER;
         });

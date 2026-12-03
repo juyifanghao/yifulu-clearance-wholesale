@@ -1,10 +1,12 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.HttpData;
+import com.yifulu.market.cases.CommandId;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Function;
 
 /** The case enforces access. The response projection runs after execution or receipt replay. */
@@ -34,11 +36,26 @@ public final class CommandSpec<C> {
         this.handler = handler;
     }
 
+    static <C, R, D extends HttpData> CommandSpec<C> of(CommandId command, Class<C> type, String publishedName,
+            Handler<C, R> handler,
+            String access, Class<D> responseType, Function<R, D> projection) {
+        return of(Objects.requireNonNull(command, "command").requireHttpName(), type, publishedName, handler, access,
+                responseType, projection);
+    }
+
     static <C, R, D extends HttpData> CommandSpec<C> of(String name, Class<C> type, String publishedName,
             Handler<C, R> handler,
             String access, Class<D> responseType, Function<R, D> projection) {
         return new CommandSpec<>(name, type, type, publishedName, access, List.of(responseType),
                 (actor, key, payload) -> projection.apply(handler.apply(actor, key, payload)));
+    }
+
+    static <I, C, R, D extends HttpData> CommandSpec<I> of(CommandId command, Class<I> requestType,
+            Class<C> publishedType, String publishedName, Function<I, C> toCommand, Handler<C, R> handler,
+            String access,
+            Class<D> responseType, Function<R, D> projection) {
+        return of(Objects.requireNonNull(command, "command").requireHttpName(), requestType, publishedType,
+                publishedName, toCommand, handler, access, responseType, projection);
     }
 
     static <I, C, R, D extends HttpData> CommandSpec<I> of(String name, Class<I> requestType,
@@ -82,6 +99,12 @@ public final class CommandSpec<C> {
 
     public String access() {
         return access;
+    }
+
+    static <C> CommandSpec<C> of(CommandId command, Class<C> type, String publishedName, String access,
+            List<Class<? extends HttpData>> variants, Handler<C, HttpData> handler) {
+        return of(Objects.requireNonNull(command, "command").requireHttpName(), type, publishedName, access, variants,
+                handler);
     }
 
     static <C> CommandSpec<C> of(String name, Class<C> type, String publishedName, String access,

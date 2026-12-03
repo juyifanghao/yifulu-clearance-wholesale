@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
@@ -15,7 +16,9 @@ import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.types.*;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -59,10 +62,11 @@ public final class DashboardQueryService {
                     : authorization.merchantPermissions(tx, actor, merchant);
             require(!permissions.isEmpty(), CommonErrorCode.FORBIDDEN);
             boolean finance = platform
-                    ? permissions.contains("platform.reconciliation.read")
-                    : permissions.contains("merchant.order.read");
-            boolean verify = permissions.contains("platform.payment.verify");
-            boolean orderReader = permissions.contains(platform ? "platform.order.read" : "merchant.order.read");
+                    ? permissions.contains(PermissionCatalog.PLATFORM_RECONCILIATION_READ)
+                    : permissions.contains(PermissionCatalog.MERCHANT_ORDER_READ);
+            boolean verify = permissions.contains(PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
+            boolean orderReader = permissions
+                    .contains(platform ? PermissionCatalog.PLATFORM_ORDER_READ : PermissionCatalog.MERCHANT_ORDER_READ);
             var result = new LinkedHashMap<String, Object>();
             result.put("scope", selectedScope);
             result.put("merchantId", platform ? "" : merchant);
@@ -71,10 +75,10 @@ public final class DashboardQueryService {
             result.put("generatedAt", now);
             var definitions = new LinkedHashMap<String, String>();
             result.put("metricDefinitions", definitions);
-            if (finance || orderReader || verify || permissions.contains("merchant.order.ship")) {
+            if (finance || orderReader || verify || permissions.contains(PermissionCatalog.MERCHANT_ORDER_SHIP)) {
                 boolean needAllOrders = orderReader || finance;
                 boolean needMerchantPendingShipments = !platform
-                        && (orderReader || permissions.contains("merchant.order.ship"));
+                        && (orderReader || permissions.contains(PermissionCatalog.MERCHANT_ORDER_SHIP));
                 boolean needOrderSummary = needAllOrders || (platform && verify);
                 var projectedTrade = tx.summarizeTradeDashboard(
                         merchant,
@@ -120,7 +124,8 @@ public final class DashboardQueryService {
                         result.put("ordersCreated",
                                 orders.stream().filter(order -> inWindow(order.createdAt(), windowStart, now)).count());
                         result.put("pendingPaymentOrders",
-                                orders.stream().filter(order -> order.state().equals("PENDING_PAYMENT")).count());
+                                orders.stream().filter(order -> order.stateEnum() == TradeOrderState.PENDING_PAYMENT)
+                                        .count());
                         if (!platform) {
                             var orderStates = new TreeMap<String, Long>();
                             orders.forEach(order -> orderStates.merge(order.state(), 1L, Long::sum));
@@ -130,16 +135,16 @@ public final class DashboardQueryService {
                     }
                     if (platform && (verify || finance)) {
                         long closingOrders = needAllOrders
-                                ? orders.stream().filter(order -> order.state().equals("CLOSING")).count()
+                                ? orders.stream().filter(order -> order.stateEnum() == TradeOrderState.CLOSING).count()
                                 : orderStateCounts.getOrDefault("CLOSING", 0L);
                         exceptionalOrders = needAllOrders
-                                ? orders.stream().filter(order -> order.state().equals("PAYMENT_EXCEPTION")).count()
+                                ? orders.stream().filter(order -> order.stateEnum().isPaymentException()).count()
                                 : orderStateCounts.getOrDefault("PAYMENT_EXCEPTION", 0L);
                         result.put("closingOrders", closingOrders);
                         result.put("paymentExceptions", exceptionalOrders);
                     }
                     if (needMerchantPendingShipments) {
-                        result.put("pendingShipments", orders.stream().filter(order -> order.state().equals("ACTIVE")
+                        result.put("pendingShipments", orders.stream().filter(order -> order.stateEnum().isActive()
                                 && order.refundBudget().held() == 0
                                 && order.lines().stream().anyMatch(line -> order.shippableQuantity(line.lineId()) > 0))
                                 .count());
@@ -179,23 +184,23 @@ public final class DashboardQueryService {
                                     + refundCounts.getOrDefault("ABNORMAL", 0L));
                 }
             }
-            if (platform && permissions.contains("platform.reconciliation.read")) {
+            if (platform && permissions.contains(PermissionCatalog.PLATFORM_RECONCILIATION_READ)) {
                 result.put("reconciliationMismatches",
                         openMismatchCount(scanAll(tx, Reconciliation.class, null, null), windowStart, now));
             }
-            if (platform && permissions.contains("platform.merchant.review")) {
+            if (platform && permissions.contains(PermissionCatalog.PLATFORM_MERCHANT_REVIEW)) {
                 var merchantCounts = tx.countByState(Merchant.class, null);
                 result.put("pendingMerchantReviews", merchantCounts.getOrDefault("APPLIED", 0L));
                 result.put("activeMerchants", merchantCounts.getOrDefault("ACTIVE", 0L));
                 result.put("suspendedMerchants", merchantCounts.getOrDefault("SUSPENDED", 0L));
             }
-            boolean clearance = permissions.contains("platform.clearance.review")
-                    || permissions.contains("platform.catalog.manage");
-            boolean wholesale = permissions.contains("platform.wholesale.review")
-                    || permissions.contains("platform.catalog.manage");
+            boolean clearance = permissions.contains(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW)
+                    || permissions.contains(PermissionCatalog.PLATFORM_CATALOG_MANAGE);
+            boolean wholesale = permissions.contains(PermissionCatalog.PLATFORM_WHOLESALE_REVIEW)
+                    || permissions.contains(PermissionCatalog.PLATFORM_CATALOG_MANAGE);
             if (platform && (clearance || wholesale)) {
                 var listings = scanAll(tx, Listing.class, null, null).stream()
-                        .filter(row -> row.scene().equals("CLEARANCE") ? clearance : wholesale).toList();
+                        .filter(row -> row.sceneEnum() == MarketScene.CLEARANCE ? clearance : wholesale).toList();
                 var clearanceLots = clearance ? clearanceLotsById(tx, listings) : Map.<String, ClearanceLot>of();
                 result.put("pendingListingReviews", listingCount(listings, "PENDING_REVIEW"));
                 result.put("suspendedListings", listingCount(listings, "SUSPENDED"));
@@ -207,30 +212,34 @@ public final class DashboardQueryService {
                             "publishedWholesaleListings");
             }
             if (!platform
-                    && !Collections.disjoint(permissions, Set.of("merchant.inventory.read", "merchant.clearance.create",
-                            "merchant.clearance.edit", "merchant.wholesale.create", "merchant.wholesale.edit"))) {
+                    && !Collections.disjoint(permissions, Set.of(PermissionCatalog.MERCHANT_INVENTORY_READ,
+                            PermissionCatalog.MERCHANT_CLEARANCE_CREATE,
+                            PermissionCatalog.MERCHANT_CLEARANCE_EDIT, PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
+                            PermissionCatalog.MERCHANT_WHOLESALE_EDIT))) {
                 var listings = scanAll(tx, Listing.class, merchant, null);
                 var clearanceLots = clearanceLotsById(tx, listings);
                 result.put("publishedListings", activePublishedCount(listings, clearanceLots, now));
                 result.put("pendingListings", listingCount(listings, "PENDING_REVIEW"));
             }
             if (!platform && !Collections.disjoint(permissions,
-                    Set.of("merchant.inventory.read", "merchant.inventory.adjust")))
+                    Set.of(PermissionCatalog.MERCHANT_INVENTORY_READ, PermissionCatalog.MERCHANT_INVENTORY_ADJUST)))
                 result.put("lowStockItems", scanAll(tx, InventoryItem.class, merchant, null).stream()
                         .filter(item -> item.available() <= 5).count());
             if (!platform
-                    && !Collections.disjoint(permissions, Set.of("merchant.quote.read", "merchant.quote.reply"))) {
+                    && !Collections.disjoint(permissions,
+                            Set.of(PermissionCatalog.MERCHANT_QUOTE_READ, PermissionCatalog.MERCHANT_QUOTE_REPLY))) {
                 var requestedQuotes = scanAll(tx, Quotation.class, merchant, "REQUESTED");
                 result.put("pendingQuotes", actionablePendingQuoteCount(tx, requestedQuotes, now));
                 result.put("pendingAppointments", tx.countByState(
                         com.yifulu.market.domain.operations.model.aggregate.Appointment.class, merchant)
                         .getOrDefault("REQUESTED", 0L));
             }
-            if (platform && permissions.contains("platform.aftersales.decide"))
+            if (platform && permissions.contains(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE))
                 result.put("disputedAfterSales",
                         tx.countByState(AfterSalesCase.class, null).getOrDefault("DISPUTED", 0L));
             if (!platform && !Collections.disjoint(permissions,
-                    Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request"))) {
+                    Set.of(PermissionCatalog.MERCHANT_AFTERSALES_READ, PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
+                            PermissionCatalog.MERCHANT_REFUND_REQUEST))) {
                 var afterSalesCounts = tx.countByState(AfterSalesCase.class, merchant);
                 result.put("pendingAfterSales",
                         afterSalesCounts.getOrDefault("APPLIED", 0L)
@@ -256,11 +265,11 @@ public final class DashboardQueryService {
                     report.channel(), report.payeeRef(), legacySource);
             // Random report IDs carry no chronology. At identical times keep an unresolved mismatch.
             latest.merge(scope, report, (first, second) -> second.createdAt().isAfter(first.createdAt())
-                    || (second.createdAt().equals(first.createdAt()) && second.status().equals("MISMATCH_DETECTED"))
+                    || (second.createdAt().equals(first.createdAt()) && second.statusEnum().isMismatchDetected())
                             ? second
                             : first);
         }
-        return latest.values().stream().filter(report -> report.status().equals("MISMATCH_DETECTED")).count();
+        return latest.values().stream().filter(report -> report.statusEnum().isMismatchDetected()).count();
     }
 
     private static boolean inWindow(Instant fact, Instant start, Instant now) {
@@ -273,7 +282,7 @@ public final class DashboardQueryService {
 
     private static Map<String, ClearanceLot> clearanceLotsById(ReadRepository tx, List<Listing> listings) {
         var ids = listings.stream()
-                .filter(row -> row.scene().equals("CLEARANCE") && row.state().equals("PUBLISHED"))
+                .filter(row -> row.sceneEnum() == MarketScene.CLEARANCE && row.isPublished())
                 .map(Listing::targetId)
                 .distinct()
                 .toList();
@@ -283,9 +292,9 @@ public final class DashboardQueryService {
     private static long activePublishedCount(List<Listing> listings, Map<String, ClearanceLot> clearanceLots,
             Instant now) {
         return listings.stream().filter(row -> {
-            if (!row.state().equals("PUBLISHED"))
+            if (!row.isPublished())
                 return false;
-            if (!row.scene().equals("CLEARANCE"))
+            if (row.sceneEnum() != MarketScene.CLEARANCE)
                 return true;
             var lot = clearanceLots.get(row.targetId());
             return lot == null || !lot.isExpired(now);
@@ -305,7 +314,7 @@ public final class DashboardQueryService {
                     lot != null,
                     lot != null ? lot.version() : -1L,
                     lot != null ? lot.expiresAt() : null,
-                    listing != null && "PUBLISHED".equals(listing.state()),
+                    listing != null && listing.isPublished(),
                     now).actionable();
         }).count();
     }
@@ -350,7 +359,7 @@ public final class DashboardQueryService {
             Instant start, Instant now, Map<String, Object> result, Map<String, String> definitions) {
         var accepted = new HashMap<String, TradeOrder>();
         for (var order : orders)
-            if ("PAID".equals(order.paymentState()))
+            if (order.isPaid())
                 accepted.put(order.id(), order);
         long paidCount = 0, paidAmount = 0, confirmedAmount = 0;
         var daily = new TreeMap<String, Map<String, Long>>();
@@ -373,7 +382,7 @@ public final class DashboardQueryService {
         result.put("paidByDay", daily);
         long refundedAmount = 0, netPaid = paidAmount;
         for (var refund : refunds) {
-            if (!refund.state().equals("SUCCEEDED") || !inWindow(refund.providerRefundedAt() != null
+            if (!refund.isSucceeded() || !inWindow(refund.providerRefundedAt() != null
                     ? refund.providerRefundedAt()
                     : refund.confirmedAt(), start, now))
                 continue;

@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
@@ -9,6 +10,7 @@ import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.types.*;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
@@ -41,65 +43,97 @@ public final class ReadAccessPolicy {
     private static Map<String, ReadRule> buildMatrix() {
         var rules = new HashMap<String, ReadRule>();
         // shape helpers: most views use the same platform permission set for list and resource
-        rules.put("merchants", platformOnly(Set.of("platform.merchant.review")));
-        rules.put("storefronts", both(Set.of("platform.merchant.review"),
-                Set.of("merchant.shop.edit", "merchant.staff.manage")));
+        rules.put("merchants", platformOnly(Set.of(PermissionCatalog.PLATFORM_MERCHANT_REVIEW)));
+        rules.put("storefronts", both(Set.of(PermissionCatalog.PLATFORM_MERCHANT_REVIEW),
+                Set.of(PermissionCatalog.MERCHANT_SHOP_EDIT, PermissionCatalog.MERCHANT_STAFF_MANAGE)));
         rules.put("pickupPoints", both(
-                Set.of("platform.merchant.review", "platform.order.read", "platform.catalog.manage"),
-                Set.of("merchant.shop.edit", "merchant.order.read", "merchant.order.ship", "merchant.pickup.verify",
-                        "merchant.staff.manage")));
+                Set.of(PermissionCatalog.PLATFORM_MERCHANT_REVIEW, PermissionCatalog.PLATFORM_ORDER_READ,
+                        PermissionCatalog.PLATFORM_CATALOG_MANAGE),
+                Set.of(PermissionCatalog.MERCHANT_SHOP_EDIT, PermissionCatalog.MERCHANT_ORDER_READ,
+                        PermissionCatalog.MERCHANT_ORDER_SHIP, PermissionCatalog.MERCHANT_PICKUP_VERIFY,
+                        PermissionCatalog.MERCHANT_STAFF_MANAGE)));
         rules.put("reviews", both(
-                Set.of("platform.merchant.review", "platform.clearance.review", "platform.wholesale.review",
-                        "platform.audit.read"),
-                Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.wholesale.create",
-                        "merchant.wholesale.edit", "merchant.shop.edit", "merchant.staff.manage")));
-        rules.put("lots", both(Set.of("platform.clearance.review", "platform.catalog.manage"),
-                Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.inventory.read")));
-        rules.put("offers", both(Set.of("platform.wholesale.review", "platform.catalog.manage"),
-                Set.of("merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read")));
-        rules.put("mixed", both(Set.of("platform.wholesale.review", "platform.catalog.manage"),
-                Set.of("merchant.wholesale.create", "merchant.wholesale.edit", "merchant.inventory.read")));
+                Set.of(PermissionCatalog.PLATFORM_MERCHANT_REVIEW, PermissionCatalog.PLATFORM_CLEARANCE_REVIEW,
+                        PermissionCatalog.PLATFORM_WHOLESALE_REVIEW,
+                        PermissionCatalog.PLATFORM_AUDIT_READ),
+                Set.of(PermissionCatalog.MERCHANT_CLEARANCE_CREATE, PermissionCatalog.MERCHANT_CLEARANCE_EDIT,
+                        PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
+                        PermissionCatalog.MERCHANT_WHOLESALE_EDIT, PermissionCatalog.MERCHANT_SHOP_EDIT,
+                        PermissionCatalog.MERCHANT_STAFF_MANAGE)));
+        rules.put("lots",
+                both(Set.of(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW, PermissionCatalog.PLATFORM_CATALOG_MANAGE),
+                        Set.of(PermissionCatalog.MERCHANT_CLEARANCE_CREATE, PermissionCatalog.MERCHANT_CLEARANCE_EDIT,
+                                PermissionCatalog.MERCHANT_INVENTORY_READ)));
+        rules.put("offers",
+                both(Set.of(PermissionCatalog.PLATFORM_WHOLESALE_REVIEW, PermissionCatalog.PLATFORM_CATALOG_MANAGE),
+                        Set.of(PermissionCatalog.MERCHANT_WHOLESALE_CREATE, PermissionCatalog.MERCHANT_WHOLESALE_EDIT,
+                                PermissionCatalog.MERCHANT_INVENTORY_READ)));
+        rules.put("mixed",
+                both(Set.of(PermissionCatalog.PLATFORM_WHOLESALE_REVIEW, PermissionCatalog.PLATFORM_CATALOG_MANAGE),
+                        Set.of(PermissionCatalog.MERCHANT_WHOLESALE_CREATE, PermissionCatalog.MERCHANT_WHOLESALE_EDIT,
+                                PermissionCatalog.MERCHANT_INVENTORY_READ)));
         // listings: platform resource permission is scene-specific, so the hook in authorizeResource handles it
         rules.put("listings", new ReadRule(
-                Set.of("platform.clearance.review", "platform.wholesale.review", "platform.catalog.manage"),
+                Set.of(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW, PermissionCatalog.PLATFORM_WHOLESALE_REVIEW,
+                        PermissionCatalog.PLATFORM_CATALOG_MANAGE),
                 Set.of(),
-                Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.wholesale.create",
-                        "merchant.wholesale.edit", "merchant.inventory.read")));
-        rules.put("wechatShipping", both(Set.of("platform.payment.verify", "platform.order.read"),
-                Set.of("merchant.order.read", "merchant.order.ship")));
-        rules.put("payments", both(Set.of("platform.payment.verify", "platform.reconciliation.read"),
-                Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")));
-        rules.put("vouchers", platformOnly(Set.of("platform.payment.verify", "platform.reconciliation.read")));
-        rules.put("refunds", both(Set.of("platform.payment.verify", "platform.reconciliation.read"),
-                Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")));
-        rules.put("invoices", both(Set.of("platform.payment.verify", "platform.reconciliation.read"),
-                Set.of("merchant.order.read")));
-        rules.put("reconciliation", platformOnly(Set.of("platform.reconciliation.read")));
-        rules.put("aftersales", both(Set.of("platform.aftersales.decide"),
-                Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")));
+                Set.of(PermissionCatalog.MERCHANT_CLEARANCE_CREATE, PermissionCatalog.MERCHANT_CLEARANCE_EDIT,
+                        PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
+                        PermissionCatalog.MERCHANT_WHOLESALE_EDIT, PermissionCatalog.MERCHANT_INVENTORY_READ)));
+        rules.put("wechatShipping",
+                both(Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_ORDER_READ),
+                        Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP)));
+        rules.put("payments",
+                both(Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ),
+                        Set.of(PermissionCatalog.MERCHANT_AFTERSALES_READ, PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
+                                PermissionCatalog.MERCHANT_REFUND_REQUEST)));
+        rules.put("vouchers", platformOnly(
+                Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ)));
+        rules.put("refunds",
+                both(Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ),
+                        Set.of(PermissionCatalog.MERCHANT_AFTERSALES_READ, PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
+                                PermissionCatalog.MERCHANT_REFUND_REQUEST)));
+        rules.put("invoices",
+                both(Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ),
+                        Set.of(PermissionCatalog.MERCHANT_ORDER_READ)));
+        rules.put("reconciliation", platformOnly(Set.of(PermissionCatalog.PLATFORM_RECONCILIATION_READ)));
+        rules.put("aftersales", both(Set.of(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE),
+                Set.of(PermissionCatalog.MERCHANT_AFTERSALES_READ, PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
+                        PermissionCatalog.MERCHANT_REFUND_REQUEST)));
         rules.put("orders", both(
-                Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"),
-                Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify")));
+                Set.of(PermissionCatalog.PLATFORM_ORDER_READ, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE,
+                        PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
+                Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP,
+                        PermissionCatalog.MERCHANT_PICKUP_VERIFY)));
         // Mainline (PR-BIZ-05) aligned list/resource visibility for shipments.
         rules.put("shipments", both(
-                Set.of("platform.order.read", "platform.aftersales.decide"),
-                Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify")));
+                Set.of(PermissionCatalog.PLATFORM_ORDER_READ, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE),
+                Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP,
+                        PermissionCatalog.MERCHANT_PICKUP_VERIFY)));
         rules.put("suppliers", both(
-                Set.of("platform.merchant.review", "platform.order.read", "platform.reconciliation.read"),
-                Set.of("merchant.staff.manage", "merchant.order.read", "merchant.order.ship",
-                        "merchant.wholesale.create",
-                        "merchant.wholesale.edit", "merchant.clearance.create", "merchant.clearance.edit")));
-        rules.put("dispatches", both(Set.of("platform.order.read", "platform.reconciliation.read"),
-                Set.of("merchant.order.read", "merchant.order.ship")));
-        rules.put("inventory", merchantOnly(Set.of("merchant.inventory.read", "merchant.inventory.adjust")));
-        rules.put("quotes", merchantOnly(Set.of("merchant.quote.read", "merchant.quote.reply")));
-        rules.put("appointments", merchantOnly(Set.of("merchant.quote.read", "merchant.quote.reply")));
+                Set.of(PermissionCatalog.PLATFORM_MERCHANT_REVIEW, PermissionCatalog.PLATFORM_ORDER_READ,
+                        PermissionCatalog.PLATFORM_RECONCILIATION_READ),
+                Set.of(PermissionCatalog.MERCHANT_STAFF_MANAGE, PermissionCatalog.MERCHANT_ORDER_READ,
+                        PermissionCatalog.MERCHANT_ORDER_SHIP,
+                        PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
+                        PermissionCatalog.MERCHANT_WHOLESALE_EDIT, PermissionCatalog.MERCHANT_CLEARANCE_CREATE,
+                        PermissionCatalog.MERCHANT_CLEARANCE_EDIT)));
+        rules.put("dispatches",
+                both(Set.of(PermissionCatalog.PLATFORM_ORDER_READ, PermissionCatalog.PLATFORM_RECONCILIATION_READ),
+                        Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP)));
+        rules.put("inventory", merchantOnly(
+                Set.of(PermissionCatalog.MERCHANT_INVENTORY_READ, PermissionCatalog.MERCHANT_INVENTORY_ADJUST)));
+        rules.put("quotes",
+                merchantOnly(Set.of(PermissionCatalog.MERCHANT_QUOTE_READ, PermissionCatalog.MERCHANT_QUOTE_REPLY)));
+        rules.put("appointments",
+                merchantOnly(Set.of(PermissionCatalog.MERCHANT_QUOTE_READ, PermissionCatalog.MERCHANT_QUOTE_REPLY)));
         // roles: platform resource permission depends on the target's merchant scope; hook handles it
-        rules.put("roles", new ReadRule(Set.of("platform.role.manage"), Set.of(), Set.of("merchant.staff.manage")));
-        rules.put("roleBindings", new ReadRule(Set.of("platform.role.manage"), Set.of(),
-                Set.of("merchant.staff.manage")));
-        rules.put("audit", platformOnly(Set.of("platform.audit.read")));
-        rules.put("categories", platformOnly(Set.of("platform.catalog.manage")));
+        rules.put("roles", new ReadRule(Set.of(PermissionCatalog.PLATFORM_ROLE_MANAGE), Set.of(),
+                Set.of(PermissionCatalog.MERCHANT_STAFF_MANAGE)));
+        rules.put("roleBindings", new ReadRule(Set.of(PermissionCatalog.PLATFORM_ROLE_MANAGE), Set.of(),
+                Set.of(PermissionCatalog.MERCHANT_STAFF_MANAGE)));
+        rules.put("audit", platformOnly(Set.of(PermissionCatalog.PLATFORM_AUDIT_READ)));
+        rules.put("categories", platformOnly(Set.of(PermissionCatalog.PLATFORM_CATALOG_MANAGE)));
         rules.put("outbox", new ReadRule(Set.of(), Set.of(), Set.of()));
         rules.put("inbox", new ReadRule(Set.of(), Set.of(), Set.of()));
         rules.put("invoiceProfiles", new ReadRule(Set.of(), Set.of(), Set.of()));
@@ -165,25 +199,25 @@ public final class ReadAccessPolicy {
         } else if (view.equals("vouchers") && "merchant".equals(scope)) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN);
         } else if (view.equals("merchants")) {
-            authorization.platform(tx, actor, "platform.merchant.review");
+            authorization.platform(tx, actor, PermissionCatalog.PLATFORM_MERCHANT_REVIEW);
         } else if (view.equals("roles") || view.equals("roleBindings")) {
             if ("platform".equals(scope)) {
                 merchant = "";
-                authorization.platform(tx, actor, "platform.role.manage");
+                authorization.platform(tx, actor, PermissionCatalog.PLATFORM_ROLE_MANAGE);
             } else if ("merchant".equals(scope)) {
                 merchant = Checks.text(merchantId, "MERCHANT", 80);
-                authorization.merchant(tx, actor, merchant, "merchant.staff.manage");
+                authorization.merchant(tx, actor, merchant, PermissionCatalog.MERCHANT_STAFF_MANAGE);
             } else {
                 throw new BusinessException(CommonErrorCode.FORBIDDEN);
             }
         } else if (view.equals("audit")) {
-            authorization.platform(tx, actor, "platform.audit.read");
+            authorization.platform(tx, actor, PermissionCatalog.PLATFORM_AUDIT_READ);
         } else if (view.equals("categories")) {
-            authorization.platform(tx, actor, "platform.catalog.manage");
+            authorization.platform(tx, actor, PermissionCatalog.PLATFORM_CATALOG_MANAGE);
         } else if (view.equals("outbox")) {
             authorization.role(tx, actor, "ADMIN");
         } else if (view.equals("reconciliation")) {
-            authorization.platform(tx, actor, "platform.reconciliation.read");
+            authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
         } else if ("platform".equals(scope)) {
             platformRead(tx, actor, view);
             if (view.equals("pickupPoints") && merchantId != null && !merchantId.isBlank()) {
@@ -222,17 +256,19 @@ public final class ReadAccessPolicy {
         }
         if (Set.of("roles", "roleBindings").contains(kind)) {
             if (target.merchantId().isBlank()
-                    ? authorization.hasPlatformPermission(tx, actor, "platform.role.manage")
-                    : authorization.hasMerchantPermission(tx, actor, target.merchantId(), "merchant.staff.manage")) {
+                    ? authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_ROLE_MANAGE)
+                    : authorization.hasMerchantPermission(tx, actor, target.merchantId(),
+                            PermissionCatalog.MERCHANT_STAFF_MANAGE)) {
                 return;
             }
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         if (kind.equals("listings")) {
-            String scenePermission = ((Listing) target).scene().equals("CLEARANCE")
-                    ? "platform.clearance.review"
-                    : "platform.wholesale.review";
-            if (authorization.hasPlatformAny(tx, actor, Set.of(scenePermission, "platform.catalog.manage"))) {
+            String scenePermission = ((Listing) target).sceneEnum() == MarketScene.CLEARANCE
+                    ? PermissionCatalog.PLATFORM_CLEARANCE_REVIEW
+                    : PermissionCatalog.PLATFORM_WHOLESALE_REVIEW;
+            if (authorization.hasPlatformAny(tx, actor,
+                    Set.of(scenePermission, PermissionCatalog.PLATFORM_CATALOG_MANAGE))) {
                 return;
             }
         } else if (kind.equals("shipments")) {
@@ -263,12 +299,13 @@ public final class ReadAccessPolicy {
                 return;
             }
             if (kind.equals("listings")) {
-                var permissions = ((Listing) target).scene().equals("CLEARANCE")
-                        ? Set.of("merchant.clearance.create", "merchant.clearance.edit", "merchant.inventory.read")
+                var permissions = ((Listing) target).sceneEnum() == MarketScene.CLEARANCE
+                        ? Set.of(PermissionCatalog.MERCHANT_CLEARANCE_CREATE, PermissionCatalog.MERCHANT_CLEARANCE_EDIT,
+                                PermissionCatalog.MERCHANT_INVENTORY_READ)
                         : Set.of(
-                                "merchant.wholesale.create",
-                                "merchant.wholesale.edit",
-                                "merchant.inventory.read");
+                                PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
+                                PermissionCatalog.MERCHANT_WHOLESALE_EDIT,
+                                PermissionCatalog.MERCHANT_INVENTORY_READ);
                 if (authorization.hasMerchantAny(tx, actor, target.merchantId(), permissions)) {
                     return;
                 }

@@ -176,8 +176,18 @@ def check(reports, classes):
 
     api = json.loads((ROOT / "docs/api/openapi.json").read_text(encoding="utf-8"))
     java_dir = ROOT / "market-trigger/src/main/java/com/yifulu/market/trigger"
-    commands = {name for source in java_dir.glob("*CommandRegistry.java")
-                for name in re.findall(r'CommandSpec\.of\("([^"]+)"', source.read_text(encoding="utf-8"))}
+    cmd_id_http_map = {}
+    cmd_id_file = ROOT / "market-case/src/main/java/com/yifulu/market/cases/CommandId.java"
+    if cmd_id_file.is_file():
+        for c_name, http_name in re.findall(r'\b([A-Z][A-Z0-9_]+)\s*\(\s*"([^"]+)"\s*,', cmd_id_file.read_text(encoding="utf-8")):
+            cmd_id_http_map[c_name] = http_name
+    commands = set()
+    for source in java_dir.glob("*CommandRegistry.java"):
+        src_txt = source.read_text(encoding="utf-8")
+        commands.update(re.findall(r'CommandSpec\.of\(\s*"([^"]+)"', src_txt))
+        for const_name in re.findall(r"CommandSpec\.of\(\s*CommandId\.([A-Z0-9_]+)", src_txt):
+            if const_name in cmd_id_http_map:
+                commands.add(cmd_id_http_map[const_name])
     view_source = next((ROOT / "market-case").rglob("ReadView.java")).read_text(encoding="utf-8")
     views = set(re.findall(r'"(\w+)"\s*,\s*\w+\.class', view_source))
     expected = set()

@@ -2,10 +2,17 @@ package com.yifulu.market.domain.fulfillment.model.valobj;
 
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CodedEnum;
+import com.yifulu.market.types.ErrorCode;
 
 /** 发货包裹与门店自提单履约状态。 */
-public enum ShipmentState {
+public enum ShipmentState implements CodedEnum {
     SHIPPED, READY, PARTIALLY_RECEIVED, RECEIVED, REFUNDED, CANCELLED;
+
+    @Override
+    public ErrorCode invalidError() {
+        return SharedDomainErrorCode.FULFILLMENT_INVARIANT;
+    }
 
     public static ShipmentState parse(String raw) {
         if (raw == null || raw.isBlank()) {

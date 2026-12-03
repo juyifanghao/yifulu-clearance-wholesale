@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability;
 import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
@@ -116,16 +119,18 @@ public final class ResourceQueryService {
 
             boolean filterReviewerScene = view.equals("listings")
                     && "platform".equals(scope)
-                    && !authorization.hasPlatformPermission(tx, actor, "platform.catalog.manage");
+                    && !authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_CATALOG_MANAGE);
             boolean clearanceAllowed = filterReviewerScene
-                    && authorization.hasPlatformPermission(tx, actor, "platform.clearance.review");
+                    && authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_CLEARANCE_REVIEW);
             boolean wholesaleAllowed = filterReviewerScene
-                    && authorization.hasPlatformPermission(tx, actor, "platform.wholesale.review");
+                    && authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_WHOLESALE_REVIEW);
 
             Predicate<Aggregate> predicate = row -> {
                 if (filterReviewerScene) {
                     var listing = (Listing) row;
-                    boolean allowed = listing.scene().equals("CLEARANCE") ? clearanceAllowed : wholesaleAllowed;
+                    boolean allowed = listing.sceneEnum() == MarketScene.CLEARANCE
+                            ? clearanceAllowed
+                            : wholesaleAllowed;
                     if (!allowed) {
                         return false;
                     }
@@ -151,7 +156,8 @@ public final class ResourceQueryService {
             authorization.user(tx, buyer);
             var order = tx.get(TradeOrder.class, orderId);
             authorization.owner(buyer, order);
-            BusinessException.require(order.paymentState().equals("PAID"), TradeErrorCode.ORDER_NOT_PAID);
+            BusinessException.require(order.paymentStateEnum() == OrderPaymentState.PAID,
+                    TradeErrorCode.ORDER_NOT_PAID);
             var active = AfterSalesCases.listOpenCasesForOrder(tx, order);
             var shipments = !order.shipped().isEmpty() ? OrderShipments.list(tx, order) : List.<Shipment>of();
             var balances = new TreeMap<String, TransitRefundBalance>();

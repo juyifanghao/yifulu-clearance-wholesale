@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
@@ -35,11 +36,11 @@ public final class SupplierReconciliationQueryService {
             if (resolvedMerchant != null) {
                 resolvedMerchant = Checks.text(resolvedMerchant, "MERCHANT", 80);
                 if (!authorization.hasMerchantAny(tx, actor, resolvedMerchant,
-                        Set.of("merchant.order.read", "merchant.order.ship"))) {
-                    authorization.platform(tx, actor, "platform.reconciliation.read");
+                        Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP))) {
+                    authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
                 }
             } else {
-                authorization.platform(tx, actor, "platform.reconciliation.read");
+                authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
             }
             if (resolvedSupplier != null) {
                 resolvedSupplier = Checks.text(resolvedSupplier, "SUPPLIER_ID", 80);

@@ -1,10 +1,17 @@
 package com.yifulu.market.domain.fulfillment.model.valobj;
 
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CodedEnum;
+import com.yifulu.market.types.ErrorCode;
 
 /** 合作供应商一件代发派单状态：待发货、部分发货、已发齐、未发全退取消。 */
-public enum FulfillmentDispatchState {
+public enum FulfillmentDispatchState implements CodedEnum {
     PENDING, PARTIALLY_SHIPPED, SHIPPED, CANCELLED;
+
+    @Override
+    public ErrorCode invalidError() {
+        return FulfillmentErrorCode.INVALID_DISPATCH_STATE;
+    }
 
     public static FulfillmentDispatchState parse(String raw) {
         if (raw == null || raw.isBlank()) {

@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -16,11 +17,12 @@ import java.util.function.Function;
 /** 订单与代发派单的读侧脱敏与权限可见性策略。 */
 final class ResourceMaskingPolicy {
     private static final Set<String> MERCHANT_ORDER_READ_PERMISSIONS = Set.of(
-            "merchant.order.read", "merchant.order.ship", "merchant.pickup.verify");
+            PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP,
+            PermissionCatalog.MERCHANT_PICKUP_VERIFY);
     private static final Set<String> MERCHANT_DISPATCH_READ_PERMISSIONS = Set.of(
-            "merchant.order.read", "merchant.order.ship");
+            PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP);
     private static final Set<String> PLATFORM_ORDER_OPS_PERMISSIONS = Set.of(
-            "platform.order.read", "platform.aftersales.decide");
+            PermissionCatalog.PLATFORM_ORDER_READ, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
 
     private final ActorAuthorization authorization;
 
@@ -38,7 +40,7 @@ final class ResourceMaskingPolicy {
 
     boolean isPlatformAdminOrReconciler(ReadRepository tx, Actor actor) {
         return authorization.platformRoles(tx, actor).contains("ADMIN")
-                || authorization.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
+                || authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
     }
 
     boolean canReadOrderOperations(ReadRepository tx, Actor actor) {

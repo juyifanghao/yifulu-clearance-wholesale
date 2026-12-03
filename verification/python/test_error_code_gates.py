@@ -78,6 +78,109 @@ class ErrorCodeGateExtractionTests(unittest.TestCase):
             self.assertEqual(parsed[("TradeErrorCode", "CHECKOUT_CHANGED_REPREVIEW")], "CHECKOUT_CHANGED_REPREVIEW")
             self.assertEqual(parsed[("TradeErrorCode", "ALIASED_CODE")], "REAL_WIRE_NAME")
 
+    def test_collect_operation_error_codes_resolves_command_spec_command_id_constants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            types_dir = root / "market-types/src/main/java/com/yifulu/market/types"
+            infra_dir = root / "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json"
+            domain_dir = root / "market-domain/src/main/java/com/yifulu/market/domain/cart/model/valobj"
+            case_dir = root / "market-case/src/main/java/com/yifulu/market/cases"
+            trigger_dir = root / "market-trigger/src/main/java/com/yifulu/market/trigger"
+            for directory in (types_dir, infra_dir, domain_dir, case_dir, trigger_dir):
+                directory.mkdir(parents=True, exist_ok=True)
+
+            (infra_dir / "RecordJsonCodec.java").write_text(
+                'public final class RecordJsonCodec { void decode() { throw new BusinessException("INVALID_JSON"); } }',
+                encoding="utf-8",
+            )
+            (types_dir / "Checks.java").write_text(
+                'public final class Checks { static void qty() { throw new BusinessException("INVALID_QUANTITY"); } }',
+                encoding="utf-8",
+            )
+            (case_dir / "CaseSupport.java").write_text(
+                'public class CaseSupport { void guard() { throw new BusinessException("VERSION_CONFLICT"); } }',
+                encoding="utf-8",
+            )
+            (domain_dir / "CartErrorCode.java").write_text(
+                """
+                package com.yifulu.market.domain.cart.model.valobj;
+                import com.yifulu.market.types.ErrorCode;
+                public enum CartErrorCode implements ErrorCode {
+                    CART_LIMIT_EXCEEDED,
+                    CART_BATCH_EMPTY;
+                    @Override public String code() { return name(); }
+                }
+                """,
+                encoding="utf-8",
+            )
+            (case_dir / "CommandId.java").write_text(
+                """
+                package com.yifulu.market.cases;
+                public enum CommandId {
+                    CART_CHANGE("cart.change", "ChangeCart"),
+                    CART_BATCH_CHANGE("cart.batchChange", "BatchChangeCart"),
+                    EVIDENCE_UPLOAD("evidence.upload", "UploadEvidence"),
+                    INTERNAL_RECEIPT_ONLY(null, "InternalReceiptOnly");
+                }
+                """,
+                encoding="utf-8",
+            )
+            (case_dir / "CartCases.java").write_text(
+                """
+                package com.yifulu.market.cases;
+                import com.yifulu.market.domain.cart.model.valobj.CartErrorCode;
+                import com.yifulu.market.types.BusinessException;
+                public final class CartCases {
+                    public Object change(Object actor, String key, Object cmd) {
+                        throw new BusinessException(CartErrorCode.CART_LIMIT_EXCEEDED);
+                    }
+                    public Object batchChange(Object actor, String key, Object cmd) {
+                        throw new BusinessException(CartErrorCode.CART_BATCH_EMPTY);
+                    }
+                    public Object upload(Object actor, String key, Object cmd) {
+                        return null;
+                    }
+                }
+                """,
+                encoding="utf-8",
+            )
+            (trigger_dir / "CartCommandRegistry.java").write_text(
+                """
+                package com.yifulu.market.trigger;
+                import com.yifulu.market.cases.CartCases;
+                import com.yifulu.market.cases.CommandId;
+                import static com.yifulu.market.cases.CommandId.CART_BATCH_CHANGE;
+                final class CartCommandRegistry {
+                    static void register(CommandCatalog catalog, CartCases cartCases) {
+                        catalog.add(CommandSpec.of(CommandId.CART_CHANGE, Object.class, cartCases::change));
+                        catalog.add(CommandSpec.of(CART_BATCH_CHANGE, Object.class,
+                                (actor, key, body) -> cartCases.batchChange(actor, key, body)));
+                        catalog.add(CommandSpec.of(CommandId.EVIDENCE_UPLOAD, Object.class, cartCases::upload));
+                        catalog.add(CommandSpec.of(CommandId.INTERNAL_RECEIPT_ONLY, Object.class, cartCases::upload));
+                        catalog.add(CommandSpec.of("legacy.command", Object.class, cartCases::change));
+                    }
+                }
+                """,
+                encoding="utf-8",
+            )
+
+            op_codes = docs.collect_operation_error_codes(root)
+            self.assertIn("POST /api/commands/cart.change", op_codes)
+            self.assertIn("CART_LIMIT_EXCEEDED", op_codes["POST /api/commands/cart.change"])
+            self.assertNotIn("CART_BATCH_EMPTY", op_codes["POST /api/commands/cart.change"])
+
+            self.assertIn("POST /api/commands/cart.batchChange", op_codes)
+            self.assertIn("CART_BATCH_EMPTY", op_codes["POST /api/commands/cart.batchChange"])
+
+            self.assertIn("POST /api/commands/evidence.upload", op_codes)
+            self.assertIn("RATE_LIMITED", op_codes["POST /api/commands/evidence.upload"])
+
+            self.assertIn("POST /api/commands/legacy.command", op_codes)
+            self.assertIn("CART_LIMIT_EXCEEDED", op_codes["POST /api/commands/legacy.command"])
+
+            # Internal-only CommandId entries (httpName == null) must never synthesize HTTP command operations
+            self.assertFalse(any("InternalReceiptOnly" in k or "INTERNAL_RECEIPT_ONLY" in k for k in op_codes))
+
     def test_imports_cleanly_in_stdlib_only_environment(self) -> None:
         import importlib.util
 

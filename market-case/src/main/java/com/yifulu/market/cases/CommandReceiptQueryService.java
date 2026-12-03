@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
@@ -168,19 +171,23 @@ public final class CommandReceiptQueryService {
             }
             case ROLE_SCOPE -> {
                 boolean allowed = authorization.platformRoles(tx, actor).contains("ADMIN")
-                        || hasAnyMerchantPermission(tx, actor, Set.of("merchant.staff.manage"));
+                        || hasAnyMerchantPermission(tx, actor, Set.of(PermissionCatalog.MERCHANT_STAFF_MANAGE));
                 require(allowed, CommonErrorCode.FORBIDDEN);
             }
             case LISTING_REVIEW -> authorization.platformAny(tx, actor,
-                    Set.of("platform.clearance.review", "platform.wholesale.review"));
+                    Set.of(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW, PermissionCatalog.PLATFORM_WHOLESALE_REVIEW));
             case LISTING_SUSPEND -> {
-                boolean allowed = authorization.hasPlatformPermission(tx, actor, "platform.catalog.manage")
+                boolean allowed = authorization.hasPlatformPermission(tx, actor,
+                        PermissionCatalog.PLATFORM_CATALOG_MANAGE)
                         || hasAnyMerchantPermission(tx, actor,
-                                Set.of("merchant.clearance.edit", "merchant.wholesale.edit"));
+                                Set.of(PermissionCatalog.MERCHANT_CLEARANCE_EDIT,
+                                        PermissionCatalog.MERCHANT_WHOLESALE_EDIT));
                 require(allowed, CommonErrorCode.FORBIDDEN);
             }
             case LISTING_RESUBMIT -> require(
-                    hasAnyMerchantPermission(tx, actor, Set.of("merchant.clearance.edit", "merchant.wholesale.edit")),
+                    hasAnyMerchantPermission(tx, actor,
+                            Set.of(PermissionCatalog.MERCHANT_CLEARANCE_EDIT,
+                                    PermissionCatalog.MERCHANT_WHOLESALE_EDIT)),
                     CommonErrorCode.FORBIDDEN);
         }
     }
@@ -241,40 +248,42 @@ public final class CommandReceiptQueryService {
                 if (committed.merchantId().isBlank()) {
                     authorization.role(tx, actor, "ADMIN");
                 } else {
-                    authorization.merchant(tx, actor, committed.merchantId(), "merchant.staff.manage");
+                    authorization.merchant(tx, actor, committed.merchantId(), PermissionCatalog.MERCHANT_STAFF_MANAGE);
                 }
             }
             case LISTING_REVIEW -> {
                 Listing listing = (Listing) committed;
-                String perm = listing.scene().equals("CLEARANCE")
-                        ? "platform.clearance.review"
-                        : "platform.wholesale.review";
+                String perm = listing.sceneEnum() == MarketScene.CLEARANCE
+                        ? PermissionCatalog.PLATFORM_CLEARANCE_REVIEW
+                        : PermissionCatalog.PLATFORM_WHOLESALE_REVIEW;
                 authorization.platform(tx, actor, perm);
             }
             case LISTING_SUSPEND -> {
                 Listing listing = (Listing) committed;
-                String merchantPerm = listing.scene().equals("CLEARANCE")
-                        ? "merchant.clearance.edit"
-                        : "merchant.wholesale.edit";
-                boolean allowed = authorization.hasPlatformPermission(tx, actor, "platform.catalog.manage")
+                String merchantPerm = listing.sceneEnum() == MarketScene.CLEARANCE
+                        ? PermissionCatalog.MERCHANT_CLEARANCE_EDIT
+                        : PermissionCatalog.MERCHANT_WHOLESALE_EDIT;
+                boolean allowed = authorization.hasPlatformPermission(tx, actor,
+                        PermissionCatalog.PLATFORM_CATALOG_MANAGE)
                         || authorization.hasMerchantPermission(tx, actor, listing.merchantId(), merchantPerm);
                 require(allowed, CommonErrorCode.FORBIDDEN);
             }
             case LISTING_RESUBMIT -> {
                 Listing listing = (Listing) committed;
-                String merchantPerm = listing.scene().equals("CLEARANCE")
-                        ? "merchant.clearance.edit"
-                        : "merchant.wholesale.edit";
+                String merchantPerm = listing.sceneEnum() == MarketScene.CLEARANCE
+                        ? PermissionCatalog.MERCHANT_CLEARANCE_EDIT
+                        : PermissionCatalog.MERCHANT_WHOLESALE_EDIT;
                 authorization.merchant(tx, actor, listing.merchantId(), merchantPerm);
             }
             case EVIDENCE -> {
                 Evidence evidence = (Evidence) committed;
                 authorization.owner(actor, evidence);
-                if ("WAREHOUSE_RECEIPT".equals(evidence.purpose())) {
-                    authorization.platform(tx, actor, "platform.aftersales.decide");
-                } else if ("INVOICE".equals(evidence.purpose())) {
+                if (evidence.purposeEnum() == EvidencePurpose.WAREHOUSE_RECEIPT) {
+                    authorization.platform(tx, actor, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
+                } else if (evidence.purposeEnum() == EvidencePurpose.INVOICE) {
                     authorization.platformAny(tx, actor,
-                            Set.of("platform.payment.verify", "platform.reconciliation.read"));
+                            Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY,
+                                    PermissionCatalog.PLATFORM_RECONCILIATION_READ));
                 }
             }
         }
@@ -334,139 +343,208 @@ public final class CommandReceiptQueryService {
         return out;
     }
 
+    private static void register(Map<String, Entry> map, CommandId cmd, Entry entry) {
+        if (!cmd.receiptAction().equals(entry.internalCommand())) {
+            throw new IllegalStateException("CommandId mismatch for " + cmd);
+        }
+        map.put(cmd.requireHttpName(), entry);
+    }
+
     private static Map<String, Entry> buildRegistry() {
         var map = new LinkedHashMap<String, Entry>();
         // Commerce
-        map.put("cart.change", Entry.self("ChangeCart", Cart.class));
-        map.put("cart.batchChange", Entry.self("BatchChangeCart", Cart.class));
-        map.put("quotation.request", Entry.self("RequestClearanceQuote", Quotation.class));
-        map.put("quotation.issue", Entry.merchant("IssueClearanceQuote", Quotation.class, "merchant.quote.reply"));
-        map.put("quotation.accept", Entry.self("AcceptClearanceQuote", Quotation.class));
-        map.put("quotation.withdraw",
-                Entry.ownerOrMerchant("WithdrawClearanceQuote", Quotation.class, "merchant.quote.reply"));
-        map.put("appointment.request", Entry.self("RequestViewingAppointment", Appointment.class));
-        map.put("appointment.reply", Entry.merchant("ReplyViewingAppointment", Appointment.class,
-                "merchant.quote.reply", "merchant.clearance.edit"));
-        map.put("appointment.cancel", Entry.ownerOrMerchant("CancelViewingAppointment", Appointment.class,
-                "merchant.quote.reply", "merchant.clearance.edit"));
-        map.put("checkout.preview", Entry.self("PreviewCheckout", CheckoutQuote.class));
-        map.put("order.place", Entry.self("PlaceTradeOrder", TradeOrder.class));
+        register(map, CommandId.CART_CHANGE, Entry.self(CommandId.CART_CHANGE.receiptAction(), Cart.class));
+        register(map, CommandId.CART_BATCH_CHANGE, Entry.self(CommandId.CART_BATCH_CHANGE.receiptAction(), Cart.class));
+        register(map, CommandId.QUOTATION_REQUEST,
+                Entry.self(CommandId.QUOTATION_REQUEST.receiptAction(), Quotation.class));
+        register(map, CommandId.QUOTATION_ISSUE, Entry.merchant(CommandId.QUOTATION_ISSUE.receiptAction(),
+                Quotation.class, PermissionCatalog.MERCHANT_QUOTE_REPLY));
+        register(map, CommandId.QUOTATION_ACCEPT,
+                Entry.self(CommandId.QUOTATION_ACCEPT.receiptAction(), Quotation.class));
+        register(map, CommandId.QUOTATION_WITHDRAW, Entry.ownerOrMerchant(CommandId.QUOTATION_WITHDRAW.receiptAction(),
+                Quotation.class, PermissionCatalog.MERCHANT_QUOTE_REPLY));
+        register(map, CommandId.APPOINTMENT_REQUEST,
+                Entry.self(CommandId.APPOINTMENT_REQUEST.receiptAction(), Appointment.class));
+        register(map, CommandId.APPOINTMENT_REPLY,
+                Entry.merchant(CommandId.APPOINTMENT_REPLY.receiptAction(), Appointment.class,
+                        PermissionCatalog.MERCHANT_QUOTE_REPLY, PermissionCatalog.MERCHANT_CLEARANCE_EDIT));
+        register(map, CommandId.APPOINTMENT_CANCEL,
+                Entry.ownerOrMerchant(CommandId.APPOINTMENT_CANCEL.receiptAction(), Appointment.class,
+                        PermissionCatalog.MERCHANT_QUOTE_REPLY, PermissionCatalog.MERCHANT_CLEARANCE_EDIT));
+        register(map, CommandId.CHECKOUT_PREVIEW,
+                Entry.self(CommandId.CHECKOUT_PREVIEW.receiptAction(), CheckoutQuote.class));
+        register(map, CommandId.ORDER_PLACE, Entry.self(CommandId.ORDER_PLACE.receiptAction(), TradeOrder.class));
 
         // Payment & order cancellation
-        map.put("order.cancel", Entry.self("CancelTradeOrder", TradeOrder.class));
-        map.put("payment.create", Entry.self("CreatePaymentOrder", PaymentOrder.class));
-        map.put("payment.voucher", Entry.self("SubmitPaymentVoucher", PaymentVoucher.class));
-        map.put("payment.verifyBank",
-                Entry.platform("VerifyBankReceipt", PaymentVoucher.class, "platform.payment.verify"));
-        map.put("payment.claimBank", Entry.platform("ClaimBankPayment", PaymentOrder.class, "platform.payment.verify"));
-        map.put("payment.testConfirm",
-                Entry.platform("ConfirmTestPayment", PaymentOrder.class, "platform.payment.verify"));
-        map.put("payment.closeUnpaid",
-                Entry.platform("ConfirmUnpaidAndClose", TradeOrder.class, "platform.payment.verify"));
-        map.put("payment.reverseLate",
-                Entry.platform("ReverseLatePayment", RefundOrder.class, "platform.payment.verify"));
-        map.put("wechat.refundAbnormalResolve",
-                Entry.platform("WechatAbnormalRefundResolvedOffline", RefundOrder.class, "platform.payment.verify"));
+        register(map, CommandId.ORDER_CANCEL, Entry.self(CommandId.ORDER_CANCEL.receiptAction(), TradeOrder.class));
+        register(map, CommandId.PAYMENT_CREATE,
+                Entry.self(CommandId.PAYMENT_CREATE.receiptAction(), PaymentOrder.class));
+        register(map, CommandId.PAYMENT_VOUCHER,
+                Entry.self(CommandId.PAYMENT_VOUCHER.receiptAction(), PaymentVoucher.class));
+        register(map, CommandId.PAYMENT_VERIFY_BANK, Entry.platform(CommandId.PAYMENT_VERIFY_BANK.receiptAction(),
+                PaymentVoucher.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
+        register(map, CommandId.PAYMENT_CLAIM_BANK, Entry.platform(CommandId.PAYMENT_CLAIM_BANK.receiptAction(),
+                PaymentOrder.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
+        register(map, CommandId.PAYMENT_TEST_CONFIRM, Entry.platform(CommandId.PAYMENT_TEST_CONFIRM.receiptAction(),
+                PaymentOrder.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
+        register(map, CommandId.PAYMENT_CLOSE_UNPAID, Entry.platform(CommandId.PAYMENT_CLOSE_UNPAID.receiptAction(),
+                TradeOrder.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
+        register(map, CommandId.PAYMENT_REVERSE_LATE, Entry.platform(CommandId.PAYMENT_REVERSE_LATE.receiptAction(),
+                RefundOrder.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
+        register(map, CommandId.WECHAT_REFUND_ABNORMAL_RESOLVE,
+                Entry.platform(CommandId.WECHAT_REFUND_ABNORMAL_RESOLVE.receiptAction(), RefundOrder.class,
+                        PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
 
         // Fulfillment
-        map.put("shipment.create", Entry.merchant("CreateShipment", Shipment.class, "merchant.order.ship"));
-        map.put("shipment.receive", Entry.self("ConfirmGoodsReceipt", Shipment.class));
-        map.put("shipment.attributeHistoricalRefund",
-                Entry.platform("AttributeHistoricalRefund", Shipment.class, "platform.aftersales.decide"));
-        map.put("shipment.pickup", Entry.merchant("VerifyPickupCode", Shipment.class, "merchant.pickup.verify"));
-        map.put("shipment.extendPickup", Entry.merchant("ExtendPickup", Shipment.class, "merchant.order.ship"));
-        map.put("shipment.correctTracking", new Entry("CorrectShipmentTracking", Shipment.class,
-                AuthMode.MERCHANT_OR_SUPPLIER, Set.of(), Set.of("merchant.order.ship")));
-        map.put("dispatch.ship", new Entry("SupplierPortalShip", Shipment.class,
+        register(map, CommandId.SHIPMENT_CREATE, Entry.merchant(CommandId.SHIPMENT_CREATE.receiptAction(),
+                Shipment.class, PermissionCatalog.MERCHANT_ORDER_SHIP));
+        register(map, CommandId.SHIPMENT_RECEIVE,
+                Entry.self(CommandId.SHIPMENT_RECEIVE.receiptAction(), Shipment.class));
+        register(map, CommandId.SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND,
+                Entry.platform(CommandId.SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND.receiptAction(), Shipment.class,
+                        PermissionCatalog.PLATFORM_AFTERSALES_DECIDE));
+        register(map, CommandId.SHIPMENT_PICKUP, Entry.merchant(CommandId.SHIPMENT_PICKUP.receiptAction(),
+                Shipment.class, PermissionCatalog.MERCHANT_PICKUP_VERIFY));
+        register(map, CommandId.SHIPMENT_EXTEND_PICKUP, Entry.merchant(CommandId.SHIPMENT_EXTEND_PICKUP.receiptAction(),
+                Shipment.class, PermissionCatalog.MERCHANT_ORDER_SHIP));
+        register(map, CommandId.SHIPMENT_CORRECT_TRACKING,
+                new Entry(CommandId.SHIPMENT_CORRECT_TRACKING.receiptAction(), Shipment.class,
+                        AuthMode.MERCHANT_OR_SUPPLIER, Set.of(), Set.of(PermissionCatalog.MERCHANT_ORDER_SHIP)));
+        register(map, CommandId.DISPATCH_SHIP, new Entry(CommandId.DISPATCH_SHIP.receiptAction(), Shipment.class,
                 AuthMode.SUPPLIER_MEMBER, Set.of(), Set.of()));
-        map.put("wechatShipping.retry",
-                Entry.platform("RetryWechatShippingSync", WechatShippingSync.class, "platform.payment.verify"));
+        register(map, CommandId.WECHAT_SHIPPING_RETRY, Entry.platform(CommandId.WECHAT_SHIPPING_RETRY.receiptAction(),
+                WechatShippingSync.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
 
         // After-sales & refund
-        map.put("aftersales.open", Entry.self("OpenAfterSalesCase", AfterSalesCase.class));
-        map.put("aftersales.review", Entry.merchantOrPlatform("ReviewAfterSales", AfterSalesCase.class,
-                Set.of("platform.aftersales.decide"), Set.of("merchant.aftersales.review")));
-        map.put("aftersales.attributeRefundSource",
-                Entry.platform("AttributeRefundSource", AfterSalesCase.class, "platform.aftersales.decide"));
-        map.put("aftersales.dispute", Entry.self("DisputeAfterSales", AfterSalesCase.class));
-        map.put("aftersales.withdraw", Entry.self("WithdrawAfterSales", AfterSalesCase.class));
-        map.put("aftersales.return", Entry.self("SubmitReturnShipment", AfterSalesCase.class));
-        map.put("aftersales.inspect",
-                Entry.merchant("InspectReturnedGoods", AfterSalesCase.class, "merchant.aftersales.review"));
-        map.put("refund.request", Entry.merchantOrPlatform("RequestRefund", RefundOrder.class,
-                Set.of("platform.payment.verify"), Set.of("merchant.refund.request")));
-        map.put("refund.confirm", Entry.platform("ConfirmRefundFact", RefundOrder.class, "platform.payment.verify"));
-        map.put("refund.cancel", Entry.platform("CancelRefundOrder", RefundOrder.class, "platform.payment.verify"));
+        register(map, CommandId.AFTERSALES_OPEN,
+                Entry.self(CommandId.AFTERSALES_OPEN.receiptAction(), AfterSalesCase.class));
+        register(map, CommandId.AFTERSALES_REVIEW,
+                Entry.merchantOrPlatform(CommandId.AFTERSALES_REVIEW.receiptAction(), AfterSalesCase.class,
+                        Set.of(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE),
+                        Set.of(PermissionCatalog.MERCHANT_AFTERSALES_REVIEW)));
+        register(map, CommandId.AFTERSALES_ATTRIBUTE_REFUND_SOURCE,
+                Entry.platform(CommandId.AFTERSALES_ATTRIBUTE_REFUND_SOURCE.receiptAction(), AfterSalesCase.class,
+                        PermissionCatalog.PLATFORM_AFTERSALES_DECIDE));
+        register(map, CommandId.AFTERSALES_DISPUTE,
+                Entry.self(CommandId.AFTERSALES_DISPUTE.receiptAction(), AfterSalesCase.class));
+        register(map, CommandId.AFTERSALES_WITHDRAW,
+                Entry.self(CommandId.AFTERSALES_WITHDRAW.receiptAction(), AfterSalesCase.class));
+        register(map, CommandId.AFTERSALES_RETURN,
+                Entry.self(CommandId.AFTERSALES_RETURN.receiptAction(), AfterSalesCase.class));
+        register(map, CommandId.AFTERSALES_INSPECT, Entry.merchant(CommandId.AFTERSALES_INSPECT.receiptAction(),
+                AfterSalesCase.class, PermissionCatalog.MERCHANT_AFTERSALES_REVIEW));
+        register(map, CommandId.REFUND_REQUEST,
+                Entry.merchantOrPlatform(CommandId.REFUND_REQUEST.receiptAction(), RefundOrder.class,
+                        Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
+                        Set.of(PermissionCatalog.MERCHANT_REFUND_REQUEST)));
+        register(map, CommandId.REFUND_CONFIRM, Entry.platform(CommandId.REFUND_CONFIRM.receiptAction(),
+                RefundOrder.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
+        register(map, CommandId.REFUND_CANCEL, Entry.platform(CommandId.REFUND_CANCEL.receiptAction(),
+                RefundOrder.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
 
         // Invoices
-        map.put("invoice.profileSave", Entry.self("SaveInvoiceProfile", InvoiceProfile.class));
-        map.put("invoice.profileDelete", Entry.self("DeleteInvoiceProfile", InvoiceProfile.class));
-        map.put("invoice.request", Entry.self("RequestInvoice", InvoiceRequest.class));
-        map.put("invoice.issue", Entry.platform("IssueInvoice", InvoiceRequest.class, "platform.payment.verify"));
-        map.put("invoice.reject", Entry.platform("RejectInvoice", InvoiceRequest.class, "platform.payment.verify"));
-        map.put("invoice.markRedFlushed",
-                Entry.platform("MarkInvoiceRedFlushed", InvoiceRequest.class, "platform.payment.verify"));
+        register(map, CommandId.INVOICE_PROFILE_SAVE,
+                Entry.self(CommandId.INVOICE_PROFILE_SAVE.receiptAction(), InvoiceProfile.class));
+        register(map, CommandId.INVOICE_PROFILE_DELETE,
+                Entry.self(CommandId.INVOICE_PROFILE_DELETE.receiptAction(), InvoiceProfile.class));
+        register(map, CommandId.INVOICE_REQUEST,
+                Entry.self(CommandId.INVOICE_REQUEST.receiptAction(), InvoiceRequest.class));
+        register(map, CommandId.INVOICE_ISSUE, Entry.platform(CommandId.INVOICE_ISSUE.receiptAction(),
+                InvoiceRequest.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
+        register(map, CommandId.INVOICE_REJECT, Entry.platform(CommandId.INVOICE_REJECT.receiptAction(),
+                InvoiceRequest.class, PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
+        register(map, CommandId.INVOICE_MARK_RED_FLUSHED,
+                Entry.platform(CommandId.INVOICE_MARK_RED_FLUSHED.receiptAction(), InvoiceRequest.class,
+                        PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
 
         // Listings & inventory
-        map.put("clearance.create",
-                Entry.merchant("CreateClearanceLot", ClearanceLot.class, "merchant.clearance.create"));
-        map.put("clearance.revise", Entry.merchant("ReviseClearance", ClearanceLot.class, "merchant.clearance.edit"));
-        map.put("wholesale.create",
-                Entry.merchant("CreateWholesaleOffer", WholesaleOffer.class, "merchant.wholesale.create"));
-        map.put("wholesale.revise", Entry.merchant("ReviseWholesale", WholesaleOffer.class, "merchant.wholesale.edit"));
-        map.put("wholesale.mixed",
-                Entry.merchant("CreateMixedBatchPolicy", MixedBatchPolicy.class, "merchant.wholesale.create"));
-        map.put("wholesale.reprice",
-                Entry.merchant("RepriceWholesaleOffer", WholesaleOffer.class, "merchant.wholesale.edit"));
-        map.put("listing.review",
-                new Entry("ReviewListing", Listing.class, AuthMode.LISTING_REVIEW, Set.of(), Set.of()));
-        map.put("listing.suspend",
-                new Entry("SuspendListing", Listing.class, AuthMode.LISTING_SUSPEND, Set.of(), Set.of()));
-        map.put("listing.resubmit",
-                new Entry("ResubmitListing", Listing.class, AuthMode.LISTING_RESUBMIT, Set.of(), Set.of()));
-        map.put("inventory.verifyLegacyRestockUnit",
-                Entry.platform("VerifyLegacyRestockUnit", InventoryItem.class, "platform.aftersales.decide"));
-        map.put("inventory.recordLegacyStocktake",
-                Entry.platform("RecordLegacyStocktake", InventoryItem.class, "platform.aftersales.decide"));
-        map.put("inventory.verifyLegacyFulfillment",
-                Entry.platform("VerifyLegacyFulfillment", InventoryItem.class, "platform.aftersales.decide"));
-        map.put("inventory.adjust", Entry.merchant("AdjustStock", InventoryItem.class, "merchant.inventory.adjust"));
+        register(map, CommandId.CLEARANCE_CREATE, Entry.merchant(CommandId.CLEARANCE_CREATE.receiptAction(),
+                ClearanceLot.class, PermissionCatalog.MERCHANT_CLEARANCE_CREATE));
+        register(map, CommandId.CLEARANCE_REVISE, Entry.merchant(CommandId.CLEARANCE_REVISE.receiptAction(),
+                ClearanceLot.class, PermissionCatalog.MERCHANT_CLEARANCE_EDIT));
+        register(map, CommandId.WHOLESALE_CREATE, Entry.merchant(CommandId.WHOLESALE_CREATE.receiptAction(),
+                WholesaleOffer.class, PermissionCatalog.MERCHANT_WHOLESALE_CREATE));
+        register(map, CommandId.WHOLESALE_REVISE, Entry.merchant(CommandId.WHOLESALE_REVISE.receiptAction(),
+                WholesaleOffer.class, PermissionCatalog.MERCHANT_WHOLESALE_EDIT));
+        register(map, CommandId.WHOLESALE_MIXED, Entry.merchant(CommandId.WHOLESALE_MIXED.receiptAction(),
+                MixedBatchPolicy.class, PermissionCatalog.MERCHANT_WHOLESALE_CREATE));
+        register(map, CommandId.WHOLESALE_REPRICE, Entry.merchant(CommandId.WHOLESALE_REPRICE.receiptAction(),
+                WholesaleOffer.class, PermissionCatalog.MERCHANT_WHOLESALE_EDIT));
+        register(map, CommandId.LISTING_REVIEW, new Entry(CommandId.LISTING_REVIEW.receiptAction(), Listing.class,
+                AuthMode.LISTING_REVIEW, Set.of(), Set.of()));
+        register(map, CommandId.LISTING_SUSPEND, new Entry(CommandId.LISTING_SUSPEND.receiptAction(), Listing.class,
+                AuthMode.LISTING_SUSPEND, Set.of(), Set.of()));
+        register(map, CommandId.LISTING_RESUBMIT, new Entry(CommandId.LISTING_RESUBMIT.receiptAction(), Listing.class,
+                AuthMode.LISTING_RESUBMIT, Set.of(), Set.of()));
+        register(map, CommandId.INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT,
+                Entry.platform(CommandId.INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT.receiptAction(), InventoryItem.class,
+                        PermissionCatalog.PLATFORM_AFTERSALES_DECIDE));
+        register(map, CommandId.INVENTORY_RECORD_LEGACY_STOCKTAKE,
+                Entry.platform(CommandId.INVENTORY_RECORD_LEGACY_STOCKTAKE.receiptAction(), InventoryItem.class,
+                        PermissionCatalog.PLATFORM_AFTERSALES_DECIDE));
+        register(map, CommandId.INVENTORY_VERIFY_LEGACY_FULFILLMENT,
+                Entry.platform(CommandId.INVENTORY_VERIFY_LEGACY_FULFILLMENT.receiptAction(), InventoryItem.class,
+                        PermissionCatalog.PLATFORM_AFTERSALES_DECIDE));
+        register(map, CommandId.INVENTORY_ADJUST, Entry.merchant(CommandId.INVENTORY_ADJUST.receiptAction(),
+                InventoryItem.class, PermissionCatalog.MERCHANT_INVENTORY_ADJUST));
 
         // Merchant & category
-        map.put("merchant.apply", Entry.self("ApplyMerchant", Merchant.class));
-        map.put("merchant.review", Entry.platform("ReviewMerchant", Merchant.class, "platform.merchant.review"));
-        map.put("merchant.sellerType",
-                Entry.platform("ChangeMerchantSellerType", Merchant.class, "platform.merchant.review"));
-        map.put("merchant.resubmit", Entry.self("ResubmitMerchant", Merchant.class));
-        map.put("merchant.suspend", Entry.platform("SuspendMerchant", Merchant.class, "platform.merchant.review"));
-        map.put("merchant.restore", Entry.platform("RestoreMerchant", Merchant.class, "platform.merchant.review"));
-        map.put("merchant.storefront", Entry.merchant("SaveStorefront", Storefront.class, "merchant.shop.edit"));
-        map.put("merchant.pickupPointCreate", Entry.merchant("CreatePickupPoint", PickupPoint.class,
-                "merchant.shop.edit", "merchant.order.ship", "merchant.pickup.verify"));
-        map.put("merchant.pickupPointUpdate", Entry.merchant("UpdatePickupPoint", PickupPoint.class,
-                "merchant.shop.edit", "merchant.order.ship", "merchant.pickup.verify"));
-        map.put("merchant.member", Entry.merchant("ChangeMerchantMember", Merchant.class, "merchant.staff.manage"));
-        map.put("category.save", Entry.platform("SaveCategory", Category.class, "platform.catalog.manage"));
+        register(map, CommandId.MERCHANT_APPLY, Entry.self(CommandId.MERCHANT_APPLY.receiptAction(), Merchant.class));
+        register(map, CommandId.MERCHANT_REVIEW, Entry.platform(CommandId.MERCHANT_REVIEW.receiptAction(),
+                Merchant.class, PermissionCatalog.PLATFORM_MERCHANT_REVIEW));
+        register(map, CommandId.MERCHANT_SELLER_TYPE, Entry.platform(CommandId.MERCHANT_SELLER_TYPE.receiptAction(),
+                Merchant.class, PermissionCatalog.PLATFORM_MERCHANT_REVIEW));
+        register(map, CommandId.MERCHANT_RESUBMIT,
+                Entry.self(CommandId.MERCHANT_RESUBMIT.receiptAction(), Merchant.class));
+        register(map, CommandId.MERCHANT_SUSPEND, Entry.platform(CommandId.MERCHANT_SUSPEND.receiptAction(),
+                Merchant.class, PermissionCatalog.PLATFORM_MERCHANT_REVIEW));
+        register(map, CommandId.MERCHANT_RESTORE, Entry.platform(CommandId.MERCHANT_RESTORE.receiptAction(),
+                Merchant.class, PermissionCatalog.PLATFORM_MERCHANT_REVIEW));
+        register(map, CommandId.MERCHANT_STOREFRONT, Entry.merchant(CommandId.MERCHANT_STOREFRONT.receiptAction(),
+                Storefront.class, PermissionCatalog.MERCHANT_SHOP_EDIT));
+        register(map, CommandId.MERCHANT_PICKUP_POINT_CREATE,
+                Entry.merchant(CommandId.MERCHANT_PICKUP_POINT_CREATE.receiptAction(), PickupPoint.class,
+                        PermissionCatalog.MERCHANT_SHOP_EDIT, PermissionCatalog.MERCHANT_ORDER_SHIP,
+                        PermissionCatalog.MERCHANT_PICKUP_VERIFY));
+        register(map, CommandId.MERCHANT_PICKUP_POINT_UPDATE,
+                Entry.merchant(CommandId.MERCHANT_PICKUP_POINT_UPDATE.receiptAction(), PickupPoint.class,
+                        PermissionCatalog.MERCHANT_SHOP_EDIT, PermissionCatalog.MERCHANT_ORDER_SHIP,
+                        PermissionCatalog.MERCHANT_PICKUP_VERIFY));
+        register(map, CommandId.MERCHANT_MEMBER, Entry.merchant(CommandId.MERCHANT_MEMBER.receiptAction(),
+                Merchant.class, PermissionCatalog.MERCHANT_STAFF_MANAGE));
+        register(map, CommandId.CATEGORY_SAVE, Entry.platform(CommandId.CATEGORY_SAVE.receiptAction(), Category.class,
+                PermissionCatalog.PLATFORM_CATALOG_MANAGE));
 
         // Suppliers
-        map.put("supplier.create", Entry.merchant("CreateSupplier", Supplier.class, "merchant.staff.manage"));
-        map.put("supplier.update", Entry.merchant("UpdateSupplier", Supplier.class, "merchant.staff.manage"));
-        map.put("supplier.setState", Entry.merchant("ChangeSupplierState", Supplier.class, "merchant.staff.manage"));
-        map.put("supplier.setMembers", Entry.merchant("SetSupplierMembers", Supplier.class, "merchant.staff.manage"));
-        map.put("supplier.revokeApiKey",
-                Entry.merchant("RevokeSupplierApiKey", Supplier.class, "merchant.staff.manage"));
+        register(map, CommandId.SUPPLIER_CREATE, Entry.merchant(CommandId.SUPPLIER_CREATE.receiptAction(),
+                Supplier.class, PermissionCatalog.MERCHANT_STAFF_MANAGE));
+        register(map, CommandId.SUPPLIER_UPDATE, Entry.merchant(CommandId.SUPPLIER_UPDATE.receiptAction(),
+                Supplier.class, PermissionCatalog.MERCHANT_STAFF_MANAGE));
+        register(map, CommandId.SUPPLIER_SET_STATE, Entry.merchant(CommandId.SUPPLIER_SET_STATE.receiptAction(),
+                Supplier.class, PermissionCatalog.MERCHANT_STAFF_MANAGE));
+        register(map, CommandId.SUPPLIER_SET_MEMBERS, Entry.merchant(CommandId.SUPPLIER_SET_MEMBERS.receiptAction(),
+                Supplier.class, PermissionCatalog.MERCHANT_STAFF_MANAGE));
+        register(map, CommandId.SUPPLIER_REVOKE_API_KEY,
+                Entry.merchant(CommandId.SUPPLIER_REVOKE_API_KEY.receiptAction(), Supplier.class,
+                        PermissionCatalog.MERCHANT_STAFF_MANAGE));
 
         // Governance
-        map.put("evidence.upload", new Entry("UploadEvidence", Evidence.class, AuthMode.EVIDENCE, Set.of(), Set.of()));
-        map.put("finance.reconcile",
-                Entry.platform("ReconcilePaymentStatement", Reconciliation.class, "platform.reconciliation.read"));
-        map.put("platform.roles", Entry.admin("GrantRoles", UserAccount.class));
-        map.put("platform.userStatus", Entry.admin("ChangeUserStatus", UserAccount.class));
-        map.put("identity.deleteAccount", Entry.self("DeleteAccount", UserAccount.class));
-        map.put("role.create", new Entry("CreateRole", RoleDefinition.class, AuthMode.ROLE_SCOPE, Set.of(), Set.of()));
-        map.put("role.update", new Entry("UpdateRole", RoleDefinition.class, AuthMode.ROLE_SCOPE, Set.of(), Set.of()));
-        map.put("role.binding",
-                new Entry("ChangeRoleBinding", RoleBinding.class, AuthMode.ROLE_SCOPE, Set.of(), Set.of()));
+        register(map, CommandId.EVIDENCE_UPLOAD, new Entry(CommandId.EVIDENCE_UPLOAD.receiptAction(), Evidence.class,
+                AuthMode.EVIDENCE, Set.of(), Set.of()));
+        register(map, CommandId.FINANCE_RECONCILE, Entry.platform(CommandId.FINANCE_RECONCILE.receiptAction(),
+                Reconciliation.class, PermissionCatalog.PLATFORM_RECONCILIATION_READ));
+        register(map, CommandId.PLATFORM_ROLES,
+                Entry.admin(CommandId.PLATFORM_ROLES.receiptAction(), UserAccount.class));
+        register(map, CommandId.PLATFORM_USER_STATUS,
+                Entry.admin(CommandId.PLATFORM_USER_STATUS.receiptAction(), UserAccount.class));
+        register(map, CommandId.IDENTITY_DELETE_ACCOUNT,
+                Entry.self(CommandId.IDENTITY_DELETE_ACCOUNT.receiptAction(), UserAccount.class));
+        register(map, CommandId.ROLE_CREATE, new Entry(CommandId.ROLE_CREATE.receiptAction(), RoleDefinition.class,
+                AuthMode.ROLE_SCOPE, Set.of(), Set.of()));
+        register(map, CommandId.ROLE_UPDATE, new Entry(CommandId.ROLE_UPDATE.receiptAction(), RoleDefinition.class,
+                AuthMode.ROLE_SCOPE, Set.of(), Set.of()));
+        register(map, CommandId.ROLE_BINDING, new Entry(CommandId.ROLE_BINDING.receiptAction(), RoleBinding.class,
+                AuthMode.ROLE_SCOPE, Set.of(), Set.of()));
 
         return Collections.unmodifiableMap(map);
     }

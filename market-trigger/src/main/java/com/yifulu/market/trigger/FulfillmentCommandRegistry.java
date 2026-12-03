@@ -1,5 +1,6 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.cases.CommandId;
 import com.yifulu.market.api.dto.*;
 import com.yifulu.market.cases.FulfillmentCases;
 import com.yifulu.market.cases.WechatShippingSyncCases;
@@ -11,29 +12,33 @@ public final class FulfillmentCommandRegistry {
 
     public static List<CommandSpec<?>> commands(FulfillmentCases fulfillment, WechatShippingSyncCases wechatShipping) {
         return List.of(
-                CommandSpec.of("shipment.create", ScalarRequests.Ship.class, "Ship", fulfillment::ship,
+                CommandSpec.of(CommandId.SHIPMENT_CREATE, ScalarRequests.Ship.class, "Ship", fulfillment::ship,
                         "merchant.order.ship", CommandResponses.Shipment.class, CommandResponseMapper::from),
-                CommandSpec.of("shipment.receive", ScalarRequests.Receive.class, "Receive", fulfillment::receive,
+                CommandSpec.of(CommandId.SHIPMENT_RECEIVE, ScalarRequests.Receive.class, "Receive",
+                        fulfillment::receive,
                         "authenticated; own resource", CommandResponses.Shipment.class, CommandResponseMapper::from),
-                CommandSpec.of("shipment.attributeHistoricalRefund", ScalarRequests.AttributeHistoricalRefund.class,
+                CommandSpec.of(CommandId.SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND,
+                        ScalarRequests.AttributeHistoricalRefund.class,
                         "AttributeHistoricalRefund", fulfillment::attributeHistoricalRefund,
                         "platform.aftersales.decide",
                         CommandResponses.Shipment.class, CommandResponseMapper::from),
-                CommandSpec.of("shipment.pickup", ScalarRequests.Pickup.class, "Pickup", fulfillment::pickup,
+                CommandSpec.of(CommandId.SHIPMENT_PICKUP, ScalarRequests.Pickup.class, "Pickup", fulfillment::pickup,
                         "merchant.pickup.verify; shipment merchant and valid pickup code",
                         CommandResponses.Shipment.class, CommandResponseMapper::from),
-                CommandSpec.of("shipment.extendPickup", ScalarRequests.ExtendPickup.class, "ExtendPickup",
+                CommandSpec.of(CommandId.SHIPMENT_EXTEND_PICKUP, ScalarRequests.ExtendPickup.class, "ExtendPickup",
                         fulfillment::extendPickup, "merchant.order.ship", CommandResponses.Shipment.class,
                         CommandResponseMapper::from),
-                CommandSpec.of("shipment.correctTracking", ScalarRequests.CorrectTracking.class, "CorrectTracking",
+                CommandSpec.of(CommandId.SHIPMENT_CORRECT_TRACKING, ScalarRequests.CorrectTracking.class,
+                        "CorrectTracking",
                         fulfillment::correctTracking,
                         "merchant.order.ship or active member of assigned supplier", CommandResponses.Shipment.class,
                         CommandResponseMapper::from),
-                CommandSpec.of("dispatch.ship", ScalarRequests.DispatchShip.class, "DispatchShip",
+                CommandSpec.of(CommandId.DISPATCH_SHIP, ScalarRequests.DispatchShip.class, "DispatchShip",
                         fulfillment::dispatchShip,
                         "active member of assigned supplier", CommandResponses.Shipment.class,
                         CommandResponseMapper::from),
-                CommandSpec.of("wechatShipping.retry", ScalarRequests.WechatShippingRetry.class, "WechatShippingRetry",
+                CommandSpec.of(CommandId.WECHAT_SHIPPING_RETRY, ScalarRequests.WechatShippingRetry.class,
+                        "WechatShippingRetry",
                         wechatShipping::retry,
                         "platform.payment.verify", CommandResponses.WechatShippingSync.class,
                         CommandResponseMapper::from));

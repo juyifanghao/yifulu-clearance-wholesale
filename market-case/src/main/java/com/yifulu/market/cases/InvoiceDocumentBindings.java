@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -27,7 +28,7 @@ final class InvoiceDocumentBindings {
     }
 
     static void bind(Repository tx, Codec codec, Evidence document, InvoiceRequest invoice) {
-        require(document.purpose().equals("INVOICE"), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
+        require(document.purposeEnum() == EvidencePurpose.INVOICE, OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
         require(document.mediaType().equals("application/pdf"), OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
         if (tx.claimOwner(INDEX, INDEX_VERSION).isEmpty()) {
             visitLegacyDocuments(tx, codec, binding -> {
@@ -108,7 +109,7 @@ final class InvoiceDocumentBindings {
         });
         var documents = new ArrayList<TaxInvoiceDocument>();
         for (var result : receiptsByVersion.values()) {
-            if (result.state().equals("ISSUED")) {
+            if (result.stateEnum().isIssued()) {
                 // Each successful issue receipt is a separate legal issuance, even if an old writer
                 // reused the same number, PDF, registration time and face value on a later round.
                 documents.add(blueDocument(result));
@@ -125,7 +126,7 @@ final class InvoiceDocumentBindings {
         }
         if (current.issuedAt() != null && !current.invoiceNo().isEmpty())
             appendMissing(documents, blueDocument(current));
-        if ((current.state().equals("RED_FLUSHED") || current.state().equals("RED_FLUSH_PENDING_VERIFICATION"))
+        if ((current.stateEnum().isRedFlushed() || current.stateEnum().isRedFlushPendingVerification())
                 && current.redFlushedAt() != null)
             appendMissing(documents, redDocument(current));
         current.history().forEach(document -> appendMissing(documents, document));
@@ -191,7 +192,7 @@ final class InvoiceDocumentBindings {
     private static void visitFile(ReadRepository tx, String invoiceId, String fileId, String registeredBy,
             Consumer<Binding> visitor) {
         if (!fileId.isBlank())
-            tx.find(Evidence.class, fileId).filter(file -> "INVOICE".equals(file.purpose())
+            tx.find(Evidence.class, fileId).filter(file -> file.purposeEnum() == EvidencePurpose.INVOICE
                     && file.ownerId().equals(registeredBy))
                     .ifPresent(file -> visitor.accept(new Binding(invoiceId, file)));
     }

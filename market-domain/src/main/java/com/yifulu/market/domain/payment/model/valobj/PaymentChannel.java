@@ -1,11 +1,18 @@
 package com.yifulu.market.domain.payment.model.valobj;
 
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CodedEnum;
+import com.yifulu.market.types.ErrorCode;
 import java.util.Optional;
 
 /** 受控支付与退款结算渠道：微信支付、对公银行转账、本地测试演示通道。 */
-public enum PaymentChannel {
+public enum PaymentChannel implements CodedEnum {
     WECHAT, BANK, TEST;
+
+    @Override
+    public ErrorCode invalidError() {
+        return PaymentErrorCode.INVALID_PAYMENT_CHANNEL;
+    }
 
     public static Optional<PaymentChannel> tryParse(String raw) {
         if (raw == null || raw.isBlank()) {

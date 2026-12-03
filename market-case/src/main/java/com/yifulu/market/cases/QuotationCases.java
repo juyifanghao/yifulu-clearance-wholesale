@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.quotation.model.valobj.QuotationErrorCode;
@@ -42,7 +45,7 @@ public final class QuotationCases {
     public Quotation requestQuote(Actor buyer, String key, ScalarRequests.QuoteRequest command) {
         return commandKernel.write(
                 buyer,
-                "RequestClearanceQuote",
+                CommandId.QUOTATION_REQUEST,
                 key,
                 command,
                 Quotation.class,
@@ -76,7 +79,7 @@ public final class QuotationCases {
                             null,
                             null);
                     tx.save(quote, -1);
-                    eventJournal.emit(tx, buyer, "ClearanceQuoteRequested", quote);
+                    eventJournal.emit(tx, buyer, OutboxEventType.CLEARANCE_QUOTE_REQUESTED, quote);
                     return quote;
                 },
                 (tx, committed) -> authorization.owner(buyer, committed));
@@ -85,7 +88,7 @@ public final class QuotationCases {
     public Quotation issueQuote(Actor merchantOperator, String key, ScalarRequests.QuoteIssue command) {
         return commandKernel.write(
                 merchantOperator,
-                "IssueClearanceQuote",
+                CommandId.QUOTATION_ISSUE,
                 key,
                 command,
                 Quotation.class,
@@ -95,7 +98,7 @@ public final class QuotationCases {
                             tx,
                             merchantOperator,
                             quote.merchantId(),
-                            "merchant.quote.reply");
+                            PermissionCatalog.MERCHANT_QUOTE_REPLY);
                     require(!merchantOperator.userId().equals(quote.ownerId()),
                             CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
                 },
@@ -119,11 +122,12 @@ public final class QuotationCases {
                     require(quote.lotVersion() == lot.version(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
                     var next = quote.issue(command.goodsCents(), command.expiresAt(), runtime.now());
                     tx.save(next, quote.version());
-                    eventJournal.emit(tx, merchantOperator, "ClearanceQuoteIssued", next);
+                    eventJournal.emit(tx, merchantOperator, OutboxEventType.CLEARANCE_QUOTE_ISSUED, next);
                     return next;
                 },
                 (tx, committed) -> {
-                    authorization.merchant(tx, merchantOperator, committed.merchantId(), "merchant.quote.reply");
+                    authorization.merchant(tx, merchantOperator, committed.merchantId(),
+                            PermissionCatalog.MERCHANT_QUOTE_REPLY);
                     require(!merchantOperator.userId().equals(committed.ownerId()),
                             CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
                 });
@@ -132,7 +136,7 @@ public final class QuotationCases {
     public Quotation acceptQuote(Actor buyer, String key, ScalarRequests.QuoteId command) {
         return commandKernel.write(
                 buyer,
-                "AcceptClearanceQuote",
+                CommandId.QUOTATION_ACCEPT,
                 key,
                 command,
                 Quotation.class,
@@ -147,7 +151,7 @@ public final class QuotationCases {
                     var lot = tx.get(ClearanceLot.class, quote.lotId());
                     tx.get(Listing.class, lot.id()).purchasable();
                     var merchant = tx.get(Merchant.class, quote.merchantId());
-                    require(merchant.state().equals("ACTIVE"), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
+                    require(merchant.stateEnum() == MerchantState.ACTIVE, MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     merchant.sell(lot.category());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
@@ -156,7 +160,7 @@ public final class QuotationCases {
                     require(quote.lotVersion() == lot.version(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
                     var next = quote.accept(runtime.now());
                     tx.save(next, quote.version());
-                    eventJournal.emit(tx, buyer, "ClearanceQuoteAccepted", next);
+                    eventJournal.emit(tx, buyer, OutboxEventType.CLEARANCE_QUOTE_ACCEPTED, next);
                     return next;
                 },
                 (tx, committed) -> authorization.owner(buyer, committed));
@@ -165,14 +169,14 @@ public final class QuotationCases {
     public Quotation withdrawQuote(Actor actor, String key, ScalarRequests.QuoteId command) {
         return commandKernel.write(
                 actor,
-                "WithdrawClearanceQuote",
+                CommandId.QUOTATION_WITHDRAW,
                 key,
                 command,
                 Quotation.class,
                 tx -> {
                     var quote = tx.get(Quotation.class, command.quotationId());
                     if (!quote.ownerId().equals(actor.userId())) {
-                        authorization.merchant(tx, actor, quote.merchantId(), "merchant.quote.reply");
+                        authorization.merchant(tx, actor, quote.merchantId(), PermissionCatalog.MERCHANT_QUOTE_REPLY);
                     }
                 },
                 tx -> {
@@ -180,12 +184,13 @@ public final class QuotationCases {
                     if (quotePeek.ownerId().equals(actor.userId())) {
                         authorization.lockActiveUser(tx, actor);
                     } else {
-                        authorization.merchant(tx, actor, quotePeek.merchantId(), "merchant.quote.reply");
+                        authorization.merchant(tx, actor, quotePeek.merchantId(),
+                                PermissionCatalog.MERCHANT_QUOTE_REPLY);
                     }
                     var quote = tx.getForUpdate(Quotation.class, command.quotationId());
                     var next = quote.withdraw();
                     tx.save(next, quote.version());
-                    eventJournal.emit(tx, actor, "ClearanceQuoteWithdrawn", next);
+                    eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_QUOTE_WITHDRAWN, next);
                     return next;
                 });
     }

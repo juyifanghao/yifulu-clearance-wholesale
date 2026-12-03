@@ -35,7 +35,7 @@ final class SupplierDropshipFlow {
 
     Shipment dispatchShip(
             Actor supplierOperator, String key, ScalarRequests.DispatchShip command, FulfillmentCases fulfillment) {
-        return commandKernel.write(supplierOperator, "SupplierPortalShip", key, command, Shipment.class,
+        return commandKernel.write(supplierOperator, CommandId.DISPATCH_SHIP, key, command, Shipment.class,
                 tx -> {
                     var dispatch = tx.get(FulfillmentDispatch.class, command.dispatchId());
                     authorization.supplier(tx, supplierOperator, dispatch.supplierId());
@@ -83,7 +83,7 @@ final class SupplierDropshipFlow {
         Actor apiActor = new Actor("supplier:" + normalizedId);
         return commandKernel.writeWithIdentity(
                 apiActor,
-                "SupplierApiShip",
+                CommandId.SUPPLIER_API_SHIP,
                 receipt,
                 Shipment.class,
                 tx -> authenticatedSupplier(tx, normalizedId, candidateHash),

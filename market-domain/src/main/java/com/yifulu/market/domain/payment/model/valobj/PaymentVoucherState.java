@@ -1,10 +1,17 @@
 package com.yifulu.market.domain.payment.model.valobj;
 
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CodedEnum;
+import com.yifulu.market.types.ErrorCode;
 
 /** 对公银行转账水单凭证状态：待核验、已核验实收、已驳回、随单关闭。 */
-public enum PaymentVoucherState {
+public enum PaymentVoucherState implements CodedEnum {
     SUBMITTED, VERIFIED, REJECTED, CLOSED;
+
+    @Override
+    public ErrorCode invalidError() {
+        return PaymentErrorCode.PAYMENT_STATE_CONFLICT;
+    }
 
     public static PaymentVoucherState parse(String raw) {
         if (raw == null || raw.isBlank()) {
