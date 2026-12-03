@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.catalog.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum ClearanceSaleMode implements CodedEnum {
     PIECE, TAKE_ALL;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_SALE_MODE";
+    public ErrorCode invalidError() {
+        return CatalogErrorCode.INVALID_SALE_MODE;
     }
 
     public static ClearanceSaleMode parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_SALE_MODE");
+            throw new BusinessException(CatalogErrorCode.INVALID_SALE_MODE);
         }
         String normalized = raw.strip();
         for (ClearanceSaleMode value : values()) {
@@ -22,7 +23,7 @@ public enum ClearanceSaleMode implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_SALE_MODE");
+        throw new BusinessException(CatalogErrorCode.INVALID_SALE_MODE);
     }
 
     public boolean isPiece() {

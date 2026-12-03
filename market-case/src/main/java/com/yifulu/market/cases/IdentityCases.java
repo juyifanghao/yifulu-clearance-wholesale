@@ -1,4 +1,7 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
@@ -58,7 +61,7 @@ public final class IdentityCases {
         return wechat != null && wechat.configured();
     }
     public UserAccount bootstrap(String login, String password) {
-        require(login != null && password != null, "BOOTSTRAP_CONFIG_REQUIRED");
+        require(login != null && password != null, IdentityErrorCode.BOOTSTRAP_CONFIG_REQUIRED);
         String normalized = normalize(login);
         String hash = runtime.security().hashPassword(password);
         return runtime.uow().transact(tx -> {
@@ -88,7 +91,7 @@ public final class IdentityCases {
             return;
         }
         if (token == null || token.isBlank()) {
-            throw new BusinessException("PC_STOREFRONT_DISABLED");
+            throw new BusinessException(CommonErrorCode.PC_STOREFRONT_DISABLED);
         }
         Actor caller = authenticate(token);
         runtime.uow().readOnly(tx -> {
@@ -97,17 +100,17 @@ public final class IdentityCases {
                     || ctx.hasPlatformPermission("platform.role.manage")
                     || ctx.merchants().values().stream()
                             .anyMatch(scope -> scope.permissions().contains("merchant.staff.manage"));
-            require(canProvisionStaff, "PC_STOREFRONT_DISABLED");
+            require(canProvisionStaff, CommonErrorCode.PC_STOREFRONT_DISABLED);
             return null;
         });
     }
     public LoginResult register(String login, String password) {
         String normalized = normalize(login);
         if (runtime.settings().liveMode() && isReservedLogin(normalized))
-            throw new BusinessException("RESERVED_LOGIN");
+            throw new BusinessException(IdentityErrorCode.RESERVED_LOGIN);
         String hash = runtime.security().hashPassword(password);
         UserAccount user = runtime.uow().transact(tx -> {
-            require(tx.claimOwner("login", normalized).isEmpty(), "LOGIN_ALREADY_EXISTS");
+            require(tx.claimOwner("login", normalized).isEmpty(), IdentityErrorCode.LOGIN_ALREADY_EXISTS);
             var u = new UserAccount(runtime.id("usr"), 0, normalized, hash, "", Set.of(), true);
             tx.claim("login", normalized, u.id());
             tx.save(u, -1);
@@ -120,10 +123,11 @@ public final class IdentityCases {
         Checks.text(password, "PASSWORD", 200);
         UserAccount user = runtime.uow().readOnly(tx -> {
             String id = tx.claimOwner("login", normalized)
-                    .orElseThrow(() -> new BusinessException("INVALID_CREDENTIALS"));
+                    .orElseThrow(() -> new BusinessException(CommonErrorCode.INVALID_CREDENTIALS));
             return tx.get(UserAccount.class, id);
         });
-        require(user.enabled() && runtime.security().matches(password, user.passwordHash()), "INVALID_CREDENTIALS");
+        require(user.enabled() && runtime.security().matches(password, user.passwordHash()),
+                CommonErrorCode.INVALID_CREDENTIALS);
         return session(user);
     }
     public LoginResult wechat(String code) {
@@ -154,7 +158,7 @@ public final class IdentityCases {
                 return tx.get(UserAccount.class, winnerId);
             });
         }
-        require(user.enabled(), "ACCOUNT_DISABLED");
+        require(user.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
         return session(user);
     }
     private LoginResult session(UserAccount user) {
@@ -168,11 +172,11 @@ public final class IdentityCases {
         return new LoginResult(token, user.id(), roles);
     }
     public Actor authenticate(String token) {
-        require(token != null && token.length() >= 40 && token.length() <= 100, "UNAUTHORIZED");
+        require(token != null && token.length() >= 40 && token.length() <= 100, CommonErrorCode.UNAUTHORIZED);
         return runtime.uow().readOnly(tx -> {
             var session = tx.find(Session.class, runtime.security().hash(token))
-                    .orElseThrow(() -> new BusinessException("UNAUTHORIZED"));
-            require(!session.revoked() && runtime.now().isBefore(session.expiresAt()), "UNAUTHORIZED");
+                    .orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
+            require(!session.revoked() && runtime.now().isBefore(session.expiresAt()), CommonErrorCode.UNAUTHORIZED);
             var actor = new Actor(session.ownerId());
             actorAuthorization.user(tx, actor);
             return actor;
@@ -191,13 +195,13 @@ public final class IdentityCases {
         return commandKernel.write(actor, "GrantRoles", key, cmd, UserAccount.class,
                 tx -> actorAuthorization.role(tx, actor, "ADMIN"), tx -> {
                     require(Set.of("REVIEWER", "FINANCE", "SUPPORT").containsAll(cmd.roles()),
-                            "INVALID_PLATFORM_ROLES");
+                            IdentityErrorCode.INVALID_PLATFORM_ROLES);
                     var user = tx.getForUpdate(UserAccount.class, cmd.userId());
                     if (!cmd.roles().isEmpty()) {
-                        require(user.enabled(), "ACCOUNT_DISABLED");
+                        require(user.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
                     }
                     require(!actorAuthorization.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"),
-                            "ADMIN_CANNOT_BE_CHANGED_HERE");
+                            IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE);
                     authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "", cmd.roles());
                     eventJournal.emit(tx, actor, "PlatformRolesChanged", user);
                     return user;
@@ -207,11 +211,11 @@ public final class IdentityCases {
         return commandKernel.write(actor, "ChangeUserStatus", key, cmd, UserAccount.class,
                 tx -> actorAuthorization.role(tx, actor, "ADMIN"), tx -> {
                     Checks.text(cmd.reason(), "REASON", 500);
-                    require(!actor.userId().equals(cmd.userId()), "SELF_DISABLE_FORBIDDEN");
+                    require(!actor.userId().equals(cmd.userId()), CommonErrorCode.SELF_DISABLE_FORBIDDEN);
                     var user = tx.getForUpdate(UserAccount.class, cmd.userId());
-                    require(!user.isAnonymizedDeleted(), "ACCOUNT_DISABLED");
+                    require(!user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
                     require(!actorAuthorization.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"),
-                            "ADMIN_CANNOT_BE_CHANGED_HERE");
+                            IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE);
                     var updated = user.setEnabled(cmd.enabled());
                     tx.save(updated, user.version());
                     actorAuthorization.bumpPermissionRevision(tx, RoleScopeType.PLATFORM.name(), "");
@@ -223,15 +227,16 @@ public final class IdentityCases {
         return commandKernel.write(actor, "DeleteAccount", key, cmd, UserAccount.class, tx -> {
         }, tx -> {
             // 1. 锁定账号并校验注销前置约束（末位管理员保底、店铺/供应商解绑与买家未完结义务）
-            require(cmd != null && "DELETE".equals(cmd.confirmation()), "INVALID_CONFIRMATION");
+            require(cmd != null && "DELETE".equals(cmd.confirmation()), IdentityErrorCode.INVALID_CONFIRMATION);
             var user = actorAuthorization.lockActiveUser(tx, actor);
             if (actorAuthorization.platformRolesForUser(tx, user.id()).contains("ADMIN")
                     || user.platformRoles().contains("ADMIN")) {
-                require(authorization.hasOtherActiveAdmin(tx, user.id()), "LAST_ADMIN_CANNOT_BE_REMOVED");
+                require(authorization.hasOtherActiveAdmin(tx, user.id()),
+                        IdentityErrorCode.LAST_ADMIN_CANNOT_BE_REMOVED);
             }
             require(!hasActiveMerchantOrSupplierBinding(tx, user.id()),
-                    "MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE");
-            require(!hasActiveBuyerObligations(tx, user.id()), "ACCOUNT_HAS_ACTIVE_OBLIGATIONS");
+                    MerchantErrorCode.MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE);
+            require(!hasActiveBuyerObligations(tx, user.id()), IdentityErrorCode.ACCOUNT_HAS_ACTIVE_OBLIGATIONS);
 
             // 2. 停用角色绑定、吊销会话、软删发票抬头并释放登录名与微信占用
             disableAllUserRoleBindings(tx, user.id());
@@ -457,7 +462,7 @@ public final class IdentityCases {
         String value = Checks.text(login, "LOGIN", 80).toLowerCase(Locale.ROOT);
         require(value.matches("[a-z0-9][a-z0-9_.-]{2,79}")
                 && !value.startsWith("wx_")
-                && !value.startsWith("deleted_"), "INVALID_LOGIN");
+                && !value.startsWith("deleted_"), IdentityErrorCode.INVALID_LOGIN);
         return value;
     }
     private static boolean isReservedLogin(String normalized) {

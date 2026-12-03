@@ -1,5 +1,7 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.DedicatedRequests;
@@ -105,7 +107,7 @@ final class PublicRouteHandler {
         if ("GET".equals(method) && path.startsWith("/api/media/")) {
             String[] parts = path.substring(11).split("/");
             if (parts.length != 2) {
-                throw new BusinessException("NOT_FOUND");
+                throw new BusinessException(CommonErrorCode.NOT_FOUND);
             }
             var evidence = evidenceCases.publicProductEvidence(parts[0], parts[1]);
             return DispatchResult.withAccessLog(new Response(200, evidence.mediaType(),
@@ -114,14 +116,14 @@ final class PublicRouteHandler {
         }
         // 演示模拟支付入口：仅模拟器装配时开放，未启用时一律 404。
         if (path.startsWith("/api/wechat/simulator/") && (wechat == null || !wechat.simulator())) {
-            throw new BusinessException("NOT_FOUND");
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         return null;
     }
 
     private Response handleWechatNotify(Request request) {
         if (wechat == null) {
-            throw new BusinessException("WECHAT_PAY_NOT_CONFIGURED");
+            throw new BusinessException(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
         }
         wechat.notification(request.path().substring(19), request.headers(), request.body());
         return new Response(204, "application/json", new byte[0], Map.of());
@@ -176,7 +178,7 @@ final class PublicRouteHandler {
             identity.logout(HttpStatusMapper.bearerToken(request));
             result = Map.of("loggedOut", true);
         } else {
-            throw new BusinessException("NOT_FOUND");
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.exact(method, path), result, requestId);
     }

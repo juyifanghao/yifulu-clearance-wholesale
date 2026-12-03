@@ -1,5 +1,8 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.DedicatedRequests;
@@ -84,7 +87,7 @@ final class SpecialRouteDispatcher {
     private Response handleWechatRoute(Request request, Actor actor, String requestId, boolean commandWrite,
             Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
         if (wechat == null) {
-            throw new BusinessException("WECHAT_PAY_NOT_CONFIGURED");
+            throw new BusinessException(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
         }
         Object result;
         switch (request.path()) {
@@ -112,7 +115,7 @@ final class SpecialRouteDispatcher {
                 result = wechat.resolveAbnormalRefund(actor, request.headers().get("idempotency-key"),
                         payload.refundId(), payload.offlineReference(), payload.amountCents(), payload.refundedAt());
             }
-            default -> throw new BusinessException("NOT_FOUND");
+            default -> throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         var contract = SpecialContract.exact(request.method(), request.path());
         return commandWrite
@@ -170,7 +173,7 @@ final class SpecialRouteDispatcher {
         if (path.startsWith("/api/resources/")) {
             String[] parts = path.substring(15).split("/");
             if (parts.length != 2) {
-                throw new BusinessException("NOT_FOUND");
+                throw new BusinessException(CommonErrorCode.NOT_FOUND);
             }
             var resource = queries.resource(actor, parts[0], parts[1],
                     aggregate -> (HttpData) reads.resource(ReadView.of(parts[0]), false).apply(aggregate),
@@ -180,7 +183,7 @@ final class SpecialRouteDispatcher {
         if (path.startsWith("/api/orders/") && path.endsWith("/aftersales-pools")) {
             String orderId = path.substring("/api/orders/".length(), path.length() - "/aftersales-pools".length());
             if (orderId.isBlank() || orderId.contains("/")) {
-                throw new BusinessException("NOT_FOUND");
+                throw new BusinessException(CommonErrorCode.NOT_FOUND);
             }
             return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.AFTER_SALES_POOLS,
                     queries.afterSalesPools(actor, orderId), requestId);
@@ -195,7 +198,7 @@ final class SpecialRouteDispatcher {
         if ("POST".equals(method) && path.startsWith("/api/suppliers/") && path.endsWith("/api-key")) {
             String supplierId = path.substring("/api/suppliers/".length(), path.length() - "/api-key".length());
             if (supplierId.isEmpty() || supplierId.contains("/")) {
-                throw new BusinessException("NOT_FOUND");
+                throw new BusinessException(CommonErrorCode.NOT_FOUND);
             }
             return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.ROTATE,
                     suppliers.rotateApiKey(actor, supplierId), requestId);
@@ -217,17 +220,17 @@ final class SpecialRouteDispatcher {
         if ("GET".equals(method) && path.startsWith("/api/shipments/") && path.endsWith("/tracking")) {
             String shipmentId = path.substring("/api/shipments/".length(), path.length() - "/tracking".length());
             if (shipmentId.isBlank() || shipmentId.contains("/")) {
-                throw new BusinessException("NOT_FOUND");
+                throw new BusinessException(CommonErrorCode.NOT_FOUND);
             }
             if (logistics == null) {
-                throw new BusinessException("LOGISTICS_TRACKING_NOT_CONFIGURED");
+                throw new BusinessException(FulfillmentErrorCode.LOGISTICS_TRACKING_NOT_CONFIGURED);
             }
             return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.TRACK,
                     logistics.shipmentTracking(actor, shipmentId), requestId);
         }
         if ("POST".equals(method) && "/api/waybills/issue".equals(path)) {
             if (logistics == null) {
-                throw new BusinessException("WAYBILL_NOT_CONFIGURED");
+                throw new BusinessException(FulfillmentErrorCode.WAYBILL_NOT_CONFIGURED);
             }
             var payload = caseSupport.codec.decode(request.body(), ScalarRequests.WaybillIssue.class);
             var result = logistics.issueWaybill(actor, request.headers().get("idempotency-key"), payload);
@@ -245,7 +248,7 @@ final class SpecialRouteDispatcher {
         if (path.startsWith("/api/order-media/")) {
             String[] parts = path.substring("/api/order-media/".length()).split("/");
             if (parts.length != 2) {
-                throw new BusinessException("NOT_FOUND");
+                throw new BusinessException(CommonErrorCode.NOT_FOUND);
             }
             var file = evidenceCases.orderProductEvidence(actor, parts[0], parts[1]);
             return new Response(200, file.mediaType(), evidenceCases.readBlob(file),
@@ -331,7 +334,7 @@ final class SpecialRouteDispatcher {
         try {
             return Instant.parse(raw.strip());
         } catch (Exception ex) {
-            throw new BusinessException("INVALID_INSTANT");
+            throw new BusinessException(CommonErrorCode.INVALID_INSTANT);
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.yifulu.market.infrastructure.adapter.port.logistics;
 
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
@@ -102,7 +104,7 @@ public final class LogisticsAdapterFactory {
 
             @Override
             public TrackingResult query(String carrierCode, String trackingNo, String receiverPhoneTail) {
-                throw new BusinessException("LOGISTICS_TRACKING_NOT_CONFIGURED");
+                throw new BusinessException(FulfillmentErrorCode.LOGISTICS_TRACKING_NOT_CONFIGURED);
             }
         };
     }
@@ -121,12 +123,12 @@ public final class LogisticsAdapterFactory {
 
             @Override
             public WaybillResult create(WaybillRequest request) {
-                throw new BusinessException("WAYBILL_NOT_CONFIGURED");
+                throw new BusinessException(FulfillmentErrorCode.WAYBILL_NOT_CONFIGURED);
             }
 
             @Override
             public void cancel(String waybillId, String reason) {
-                throw new BusinessException("WAYBILL_NOT_CONFIGURED");
+                throw new BusinessException(FulfillmentErrorCode.WAYBILL_NOT_CONFIGURED);
             }
         };
     }
@@ -146,9 +148,9 @@ public final class LogisticsAdapterFactory {
                 return new GatewayHttpResponse(response.statusCode(), response.body());
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                throw new BusinessException("LOGISTICS_PROVIDER_UNAVAILABLE");
+                throw new BusinessException(GatewayErrorCode.LOGISTICS_PROVIDER_UNAVAILABLE);
             } catch (IOException ioException) {
-                throw new BusinessException("LOGISTICS_PROVIDER_UNAVAILABLE");
+                throw new BusinessException(GatewayErrorCode.LOGISTICS_PROVIDER_UNAVAILABLE);
             }
         };
     }

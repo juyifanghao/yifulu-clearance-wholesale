@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.invoice.model.aggregate;
 
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceErrorCode;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceBuyerKind;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceProfileState;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceType;
@@ -61,28 +62,28 @@ public record InvoiceProfile(
         InvoiceType parsedType = InvoiceType.parse(invoiceType);
         InvoiceBuyerKind parsedBuyerKind = InvoiceBuyerKind.parse(buyerKind);
         require(!(parsedType.isSpecial() && parsedBuyerKind.isPersonal()),
-                "SPECIAL_INVOICE_REQUIRES_ENTERPRISE");
+                InvoiceErrorCode.SPECIAL_INVOICE_REQUIRES_ENTERPRISE);
         Checks.text(title, "INVOICE_TITLE", 120);
         if (parsedBuyerKind.isEnterprise() || parsedType.isSpecial()) {
-            require(taxId.matches("^[0-9A-Za-z]{15,20}$"), "INVALID_TAX_ID");
+            require(taxId.matches("^[0-9A-Za-z]{15,20}$"), InvoiceErrorCode.INVALID_TAX_ID);
         } else if (!taxId.isEmpty()) {
-            require(taxId.matches("^[0-9A-Za-z]{15,20}$"), "INVALID_TAX_ID");
+            require(taxId.matches("^[0-9A-Za-z]{15,20}$"), InvoiceErrorCode.INVALID_TAX_ID);
         }
         if (!email.isEmpty()) {
             require(email.length() <= 120 && email.contains("@") && email.contains(".") && !email.contains(" "),
-                    "INVALID_INVOICE_EMAIL");
+                    InvoiceErrorCode.INVALID_INVOICE_EMAIL);
         }
-        require(bankName.length() <= 120, "INVALID_BANK_NAME");
-        require(bankAccount.length() <= 60, "INVALID_BANK_ACCOUNT");
-        require(registerAddress.length() <= 200, "INVALID_REGISTER_ADDRESS");
-        require(registerPhone.length() <= 40, "INVALID_REGISTER_PHONE");
+        require(bankName.length() <= 120, InvoiceErrorCode.INVALID_BANK_NAME);
+        require(bankAccount.length() <= 60, InvoiceErrorCode.INVALID_BANK_ACCOUNT);
+        require(registerAddress.length() <= 200, InvoiceErrorCode.INVALID_REGISTER_ADDRESS);
+        require(registerPhone.length() <= 40, InvoiceErrorCode.INVALID_REGISTER_PHONE);
         if (parsedType.isSpecial()) {
             require(
                     !bankName.isEmpty()
                             && !bankAccount.isEmpty()
                             && !registerAddress.isEmpty()
                             && !registerPhone.isEmpty(),
-                    "SPECIAL_INVOICE_FIELDS_REQUIRED");
+                    InvoiceErrorCode.SPECIAL_INVOICE_FIELDS_REQUIRED);
         }
     }
 
@@ -118,7 +119,7 @@ public record InvoiceProfile(
             String nextRegisterAddress,
             String nextRegisterPhone,
             Instant now) {
-        require(isActive(), "INVOICE_PROFILE_DELETED");
+        require(isActive(), InvoiceErrorCode.INVOICE_PROFILE_DELETED);
         return new InvoiceProfile(
                 id,
                 version + 1,
@@ -137,7 +138,7 @@ public record InvoiceProfile(
     }
 
     public InvoiceProfile delete(Instant now) {
-        require(isActive(), "INVOICE_PROFILE_DELETED");
+        require(isActive(), InvoiceErrorCode.INVOICE_PROFILE_DELETED);
         return new InvoiceProfile(
                 id,
                 version + 1,

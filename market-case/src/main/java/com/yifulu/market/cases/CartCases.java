@@ -1,5 +1,9 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.cart.model.valobj.CartErrorCode;
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
@@ -46,12 +50,12 @@ public final class CartCases {
             authorization.lockActiveUser(tx, buyer);
             var old = tx.findForUpdate(Cart.class, buyer.userId()).orElse(null);
             long version = old == null ? -1 : old.version();
-            require(version == command.expectedVersion(), "VERSION_CONFLICT");
+            require(version == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
             String listingId = Checks.text(command.listingId(), "LISTING", 80);
             if (command.quantity() == 0) {
                 var listingOpt = tx.find(Listing.class, listingId);
                 if (listingOpt.isPresent() && listingOpt.get().scene().equals("CLEARANCE")) {
-                    throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
+                    throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                 }
                 Cart next = old == null
                         ? new Cart(buyer.userId(), 0, buyer.userId(), List.of())
@@ -72,7 +76,7 @@ public final class CartCases {
                     && Boolean.FALSE.equals(resolvedSelected)) {
                 var listingOpt = tx.find(Listing.class, listingId);
                 if (listingOpt.isPresent() && listingOpt.get().scene().equals("CLEARANCE")) {
-                    throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
+                    throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                 }
                 long seenVer = listingOpt.map(Listing::contentVersion).orElse(existingItem.seenVersion());
                 Cart next = old.change(
@@ -84,7 +88,7 @@ public final class CartCases {
             var listing = tx.get(Listing.class, listingId);
             if (listing.scene().equals("CLEARANCE")) {
                 runtime.validation().requireSceneEnabled("CLEARANCE");
-                throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
+                throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
             }
             var offer = tx.get(WholesaleOffer.class, listing.targetId());
             runtime.validation().requireSceneEnabled(listing.scene());
@@ -126,11 +130,11 @@ public final class CartCases {
         }, tx -> {
             authorization.lockActiveUser(tx, buyer);
             require(command.items() != null && !command.items().isEmpty() && command.items().size() <= 100,
-                    "INVALID_CART_BATCH");
+                    CartErrorCode.INVALID_CART_BATCH);
             var old = tx.findForUpdate(Cart.class, buyer.userId()).orElse(null);
             long oldVersion = old == null ? -1L : old.version();
             if (command.expectedVersion() != null) {
-                require(oldVersion == command.expectedVersion(), "VERSION_CONFLICT");
+                require(oldVersion == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
             }
             var working = new LinkedHashMap<String, Cart.Item>();
             if (old != null) {
@@ -141,12 +145,13 @@ public final class CartCases {
             for (var mutation : command.items()) {
                 Checks.notNull(mutation, "CART_ITEM");
                 String listingId = Checks.text(mutation.listingId(), "LISTING", 80);
-                require((mutation.quantity() != null) ^ (mutation.delta() != null), "INVALID_CART_MUTATION");
+                require((mutation.quantity() != null) ^ (mutation.delta() != null),
+                        CartErrorCode.INVALID_CART_MUTATION);
                 var currentItem = working.get(listingId);
                 if (mutation.quantity() != null && mutation.quantity() == 0) {
                     var listingOpt = tx.find(Listing.class, listingId);
                     if (listingOpt.isPresent() && listingOpt.get().scene().equals("CLEARANCE")) {
-                        throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
+                        throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                     }
                     working.remove(listingId);
                     continue;
@@ -158,7 +163,7 @@ public final class CartCases {
                     nextQty = Math.addExact(base, mutation.delta());
                     Checks.qty(nextQty);
                 } else {
-                    require(mutation.quantity() > 0, "INVALID_QUANTITY");
+                    require(mutation.quantity() > 0, CommonErrorCode.INVALID_QUANTITY);
                     Checks.qty(mutation.quantity());
                     nextQty = mutation.quantity();
                 }
@@ -170,7 +175,7 @@ public final class CartCases {
                         && Boolean.FALSE.equals(selected)) {
                     var listingOpt = tx.find(Listing.class, listingId);
                     if (listingOpt.isPresent() && listingOpt.get().scene().equals("CLEARANCE")) {
-                        throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
+                        throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                     }
                     long seenVer = listingOpt.map(Listing::contentVersion).orElse(currentItem.seenVersion());
                     working.put(listingId,
@@ -180,7 +185,7 @@ public final class CartCases {
                 var listing = tx.get(Listing.class, listingId);
                 if (listing.scene().equals("CLEARANCE")) {
                     runtime.validation().requireSceneEnabled("CLEARANCE");
-                    throw new BusinessException("CLEARANCE_DIRECT_BUY_ONLY");
+                    throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                 }
                 runtime.validation().requireSceneEnabled(listing.scene());
                 var offer = tx.get(WholesaleOffer.class, listing.targetId());
@@ -225,8 +230,9 @@ public final class CartCases {
     private static void requireActiveDropshipSupplier(ReadRepository tx, WholesaleOffer offer) {
         if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
             var supplier = tx.find(Supplier.class, offer.supplierId())
-                    .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
-            require(supplier.merchantId().equals(offer.merchantId()) && supplier.active(), "SUPPLIER_DISABLED");
+                    .orElseThrow(() -> new BusinessException(MerchantErrorCode.SUPPLIER_DISABLED));
+            require(supplier.merchantId().equals(offer.merchantId()) && supplier.active(),
+                    MerchantErrorCode.SUPPLIER_DISABLED);
         }
     }
 }

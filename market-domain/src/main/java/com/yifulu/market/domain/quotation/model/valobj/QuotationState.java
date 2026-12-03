@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.quotation.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum QuotationState implements CodedEnum {
     REQUESTED, ISSUED, ACCEPTED, CONSUMED, WITHDRAWN;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_QUOTE_STATE";
+    public ErrorCode invalidError() {
+        return QuotationErrorCode.INVALID_QUOTE_STATE;
     }
 
     public static QuotationState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_QUOTE_STATE");
+            throw new BusinessException(QuotationErrorCode.INVALID_QUOTE_STATE);
         }
         String normalized = raw.strip();
         for (QuotationState value : values()) {
@@ -22,7 +23,7 @@ public enum QuotationState implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_QUOTE_STATE");
+        throw new BusinessException(QuotationErrorCode.INVALID_QUOTE_STATE);
     }
 
     public boolean isRequested() {

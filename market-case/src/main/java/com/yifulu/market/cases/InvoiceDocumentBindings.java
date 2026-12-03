@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
@@ -20,13 +22,13 @@ final class InvoiceDocumentBindings {
 
     static void claimNumber(Repository tx, String number, InvoiceRequest invoice) {
         require(tx.claimOwner("invoiceNo", number).isEmpty() && tx.claimOwner("redFlushInvoiceNo", number).isEmpty()
-                && tx.claimOwner("taxInvoiceNo", number).isEmpty(), "UNIQUE_CLAIM_CONFLICT");
+                && tx.claimOwner("taxInvoiceNo", number).isEmpty(), CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
         tx.claim("taxInvoiceNo", number, invoice.id() + ":" + invoice.version());
     }
 
     static void bind(Repository tx, Codec codec, Evidence document, InvoiceRequest invoice) {
-        require(document.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
-        require(document.mediaType().equals("application/pdf"), "UNSUPPORTED_FILE_TYPE");
+        require(document.purpose().equals("INVOICE"), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
+        require(document.mediaType().equals("application/pdf"), OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
         if (tx.claimOwner(INDEX, INDEX_VERSION).isEmpty()) {
             visitLegacyDocuments(tx, codec, binding -> {
                 indexHistorical(tx, FILE, binding.file().id(), binding.invoiceId());

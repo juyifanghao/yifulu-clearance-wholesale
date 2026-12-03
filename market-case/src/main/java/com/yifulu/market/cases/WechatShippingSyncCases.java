@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
@@ -212,7 +213,7 @@ public final class WechatShippingSyncCases {
         return commandKernel.write(financeOperator, "RetryWechatShippingSync", key, command, WechatShippingSync.class,
                 tx -> authorization.platform(tx, financeOperator, "platform.payment.verify"),
                 tx -> {
-                    require(configured(), "WECHAT_SHIPPING_NOT_CONFIGURED");
+                    require(configured(), PaymentErrorCode.WECHAT_SHIPPING_NOT_CONFIGURED);
                     var current = tx.getForUpdate(WechatShippingSync.class,
                             Checks.text(command.syncId(), "WECHAT_SHIPPING_SYNC", 100));
                     var reset = current.resetForRetry(runtime.now());

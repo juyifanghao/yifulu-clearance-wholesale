@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.aftersales.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum AfterSalesType implements CodedEnum {
     REFUND_ONLY, RETURN_REFUND;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_AFTERSALES_TYPE";
+    public ErrorCode invalidError() {
+        return AfterSalesErrorCode.INVALID_AFTERSALES_TYPE;
     }
 
     public static AfterSalesType parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_AFTERSALES_TYPE");
+            throw new BusinessException(AfterSalesErrorCode.INVALID_AFTERSALES_TYPE);
         }
         String normalized = raw.strip();
         for (AfterSalesType value : values()) {
@@ -22,7 +23,7 @@ public enum AfterSalesType implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_AFTERSALES_TYPE");
+        throw new BusinessException(AfterSalesErrorCode.INVALID_AFTERSALES_TYPE);
     }
 
     public boolean isRefundOnly() {

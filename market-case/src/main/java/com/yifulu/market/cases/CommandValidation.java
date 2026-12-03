@@ -1,5 +1,9 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.*;
@@ -48,20 +52,20 @@ public final class CommandValidation {
     }
 
     public void requireCategory(ReadRepository tx, String code, String scene) {
-        require(categoryAllowed(tx, code, scene), "CATEGORY_NOT_ALLOWED");
+        require(categoryAllowed(tx, code, scene), MerchantErrorCode.CATEGORY_NOT_ALLOWED);
     }
 
     public void requireSceneEnabled(String scene) {
         MarketScene parsed = MarketScene.parse(scene);
-        require(settings.isSceneEnabled(parsed), "SCENE_NOT_ENABLED");
+        require(settings.isSceneEnabled(parsed), CommonErrorCode.SCENE_NOT_ENABLED);
     }
 
     public void requireSellerTypeAllowed(SellerType sellerType) {
-        require(settings.isSellerTypeAllowed(sellerType), "SELLER_TYPE_NOT_ENABLED");
+        require(settings.isSellerTypeAllowed(sellerType), CommonErrorCode.SELLER_TYPE_NOT_ENABLED);
     }
 
     public void evidence(ReadRepository tx, Actor actor, List<String> ids) {
-        require(ids != null && !ids.isEmpty() && ids.size() <= 8, "EVIDENCE_REQUIRED");
+        require(ids != null && !ids.isEmpty() && ids.size() <= 8, SharedDomainErrorCode.EVIDENCE_REQUIRED);
         for (String id : ids) {
             access.owner(actor, tx.get(Evidence.class, id));
         }
@@ -70,7 +74,7 @@ public final class CommandValidation {
     public void productImages(ReadRepository tx, Actor actor, List<String> ids) {
         evidence(tx, actor, ids);
         for (String id : ids) {
-            require(tx.get(Evidence.class, id).purpose().equals("PRODUCT"), "WRONG_EVIDENCE_PURPOSE");
+            require(tx.get(Evidence.class, id).purpose().equals("PRODUCT"), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
         }
     }
 }

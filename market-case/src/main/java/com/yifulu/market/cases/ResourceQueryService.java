@@ -16,6 +16,8 @@ import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.types.BusinessException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -149,7 +151,7 @@ public final class ResourceQueryService {
             authorization.user(tx, buyer);
             var order = tx.get(TradeOrder.class, orderId);
             authorization.owner(buyer, order);
-            com.yifulu.market.types.BusinessException.require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
+            BusinessException.require(order.paymentState().equals("PAID"), TradeErrorCode.ORDER_NOT_PAID);
             var active = AfterSalesCases.listOpenCasesForOrder(tx, order);
             var shipments = !order.shipped().isEmpty() ? OrderShipments.list(tx, order) : List.<Shipment>of();
             var balances = new TreeMap<String, TransitRefundBalance>();

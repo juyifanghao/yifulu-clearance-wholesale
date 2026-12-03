@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.inventory.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum StockReservationState implements CodedEnum {
     RESERVED, CONFIRMED, RELEASED;
 
     @Override
-    public String invalidCode() {
-        return "INVENTORY_INVARIANT";
+    public ErrorCode invalidError() {
+        return InventoryErrorCode.INVENTORY_INVARIANT;
     }
 
     public static StockReservationState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVENTORY_INVARIANT");
+            throw new BusinessException(InventoryErrorCode.INVENTORY_INVARIANT);
         }
         String normalized = raw.strip();
         for (StockReservationState value : values()) {
@@ -22,7 +23,7 @@ public enum StockReservationState implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVENTORY_INVARIANT");
+        throw new BusinessException(InventoryErrorCode.INVENTORY_INVARIANT);
     }
 
     public boolean isReserved() {

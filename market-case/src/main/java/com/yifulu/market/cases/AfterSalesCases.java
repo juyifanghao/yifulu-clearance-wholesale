@@ -1,5 +1,10 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
@@ -95,12 +100,14 @@ public final class AfterSalesCases {
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
                     order.requirePaid();
                     var afterSalesType = AfterSalesType.parse(command.type());
-                    require(command.quantities() != null && !command.quantities().isEmpty(), "EMPTY_REFUND");
+                    require(command.quantities() != null && !command.quantities().isEmpty(),
+                            TradeErrorCode.EMPTY_REFUND);
 
                     // 2. 校验售后举证材料归属及用途，按订单领域规则核验运费退款资格
                     runtime.validation().evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
-                        require(tx.get(Evidence.class, id).purpose().equals("AFTERSALES"), "WRONG_EVIDENCE_PURPOSE");
+                        require(tx.get(Evidence.class, id).purpose().equals("AFTERSALES"),
+                                OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     boolean refundFreight = command.includeFreight() && order.freightCents() > 0;
                     if (refundFreight) {
                         order.requireEligibleForFreightRefund(command.quantities());
@@ -197,7 +204,7 @@ public final class AfterSalesCases {
                         require(version >= 1 && version % 2 == 1
                                 && EnumSet.of(AfterSalesState.REJECTED, AfterSalesState.APPROVED,
                                         AfterSalesState.RETURN_REQUIRED).contains(decision.stateEnum()),
-                                "FORBIDDEN");
+                                CommonErrorCode.FORBIDDEN);
                         returnFlow.authorizeReviewer(tx, reviewer, current, version > 1);
                         return;
                     }
@@ -206,7 +213,7 @@ public final class AfterSalesCases {
                     var decisionEntry = history.get(history.size() - 1);
                     require(decisionEntry.actorId().equals(reviewer.userId())
                             && Set.of("MERCHANT", "PLATFORM").contains(decisionEntry.actorRole()),
-                            "FORBIDDEN");
+                            CommonErrorCode.FORBIDDEN);
                     returnFlow.authorizeReviewer(tx, reviewer, current, decisionEntry.actorRole().equals("PLATFORM"));
                 });
     }
@@ -216,7 +223,7 @@ public final class AfterSalesCases {
                 tx -> authorization.owner(buyer, tx.get(AfterSalesCase.class, command.afterSalesId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
                     var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
-                    require(runtime.now().isBefore(old.reviewDeadline()), "DISPUTE_WINDOW_EXPIRED");
+                    require(runtime.now().isBefore(old.reviewDeadline()), AfterSalesErrorCode.DISPUTE_WINDOW_EXPIRED);
                     var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), buyer.userId(), "BUYER",
                             AfterSalesTimelineAction.BUYER_DISPUTED,
                             AfterSalesState.DISPUTED, command.reason());
@@ -258,12 +265,12 @@ public final class AfterSalesCases {
             var after = tx.get(AfterSalesCase.class, command.afterSalesId());
             if (authorization.hasMerchantPermission(tx, refundRequester, after.merchantId(),
                     "merchant.refund.request")) {
-                require(!after.ownerId().equals(refundRequester.userId()), "SELF_APPROVAL_FORBIDDEN");
+                require(!after.ownerId().equals(refundRequester.userId()), CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
             } else {
                 authorization.platform(tx, refundRequester, "platform.payment.verify");
                 require(!after.ownerId().equals(refundRequester.userId())
                         && !authorization.isMerchantMember(tx, refundRequester, after.merchantId()),
-                        "MAKER_CHECKER_REQUIRED");
+                        CommonErrorCode.MAKER_CHECKER_REQUIRED);
             }
         }, tx -> {
             var after = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
@@ -273,7 +280,7 @@ public final class AfterSalesCases {
                 return previous.get();
             var order = tx.get(TradeOrder.class, after.orderId());
             var payment = tx.get(PaymentOrder.class, "pay_" + order.id());
-            require(payment.state().equals("SUCCEEDED"), "PAYMENT_NOT_CONFIRMED");
+            require(payment.state().equals("SUCCEEDED"), PaymentErrorCode.PAYMENT_NOT_CONFIRMED);
             String role = authorization.hasMerchantPermission(tx, refundRequester, after.merchantId(),
                     "merchant.refund.request")
                             ? "MERCHANT"
@@ -296,10 +303,10 @@ public final class AfterSalesCases {
                 tx -> authorization.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
                     Checks.text(command.reason(), "REASON", 1000);
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
-                    require(order.stateEnum().isPaymentException(), "ORDER_NOT_PAYMENT_EXCEPTION");
+                    require(order.stateEnum().isPaymentException(), AfterSalesErrorCode.ORDER_NOT_PAYMENT_EXCEPTION);
                     require(!order.ownerId().equals(financeOperator.userId())
                             && !authorization.isMerchantMember(tx, financeOperator, order.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     String id = "late_" + order.id();
                     var previous = tx.findForUpdate(RefundOrder.class, id);
                     if (previous.isPresent() && !previous.get().state().equals("CANCELLED"))
@@ -307,9 +314,9 @@ public final class AfterSalesCases {
                     if (previous.isPresent()) {
                         id = "late_" + order.id() + "_" + runtime.id("retry");
                     }
-                    require(order.refundBudget().held() == 0, "REFUND_IN_PROGRESS");
+                    require(order.refundBudget().held() == 0, AfterSalesErrorCode.REFUND_IN_PROGRESS);
                     var payment = tx.get(PaymentOrder.class, "pay_" + order.id());
-                    require(payment.state().equals("SUCCEEDED"), "PAYMENT_NOT_CONFIRMED");
+                    require(payment.state().equals("SUCCEEDED"), PaymentErrorCode.PAYMENT_NOT_CONFIRMED);
                     var qty = new TreeMap<String, Integer>();
                     order.lines().forEach(line -> qty.put(line.lineId(), line.quantity()));
                     var allocation = order.refundBudget().reserve(order.lines(), qty, order.freightCents() > 0,
@@ -324,7 +331,7 @@ public final class AfterSalesCases {
                     authorization.platform(tx, financeOperator, "platform.payment.verify");
                     require(!committed.ownerId().equals(financeOperator.userId())
                             && !authorization.isMerchantMember(tx, financeOperator, committed.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
 

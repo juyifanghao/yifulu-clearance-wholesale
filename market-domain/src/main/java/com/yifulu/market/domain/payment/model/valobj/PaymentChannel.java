@@ -21,7 +21,7 @@ public enum PaymentChannel {
     }
 
     public static PaymentChannel parse(String raw) {
-        return tryParse(raw).orElseThrow(() -> new BusinessException("INVALID_PAYMENT_CHANNEL"));
+        return tryParse(raw).orElseThrow(() -> new BusinessException(PaymentErrorCode.INVALID_PAYMENT_CHANNEL));
     }
 
     public static PaymentChannel fromNullable(String raw) {

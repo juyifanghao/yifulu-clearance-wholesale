@@ -1,5 +1,9 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
@@ -47,7 +51,7 @@ final class WholesaleListingFlow {
                 tx -> {
                     runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
                     var merchant = tx.get(Merchant.class, command.merchantId());
-                    require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     var policy = new MixedBatchPolicy(
                             runtime.id("mix"),
@@ -85,12 +89,14 @@ final class WholesaleListingFlow {
                     runtime.validation().requireCategory(tx, command.category(), MarketScene.WHOLESALE.name());
                     if (command.mixedGroupId() != null && !command.mixedGroupId().isBlank()) {
                         var policy = tx.get(MixedBatchPolicy.class, command.mixedGroupId());
-                        require(policy.merchantId().equals(command.merchantId()), "MIXED_GROUP_MISMATCH");
+                        require(policy.merchantId().equals(command.merchantId()),
+                                WholesaleErrorCode.MIXED_GROUP_MISMATCH);
                         if (policy.thresholdType().equals("QUANTITY")) {
-                            require(policy.quantityUnit().equals(command.unit()), "MIXED_UNIT_MISMATCH");
+                            require(policy.quantityUnit().equals(command.unit()),
+                                    WholesaleErrorCode.MIXED_UNIT_MISMATCH);
                         }
                     }
-                    require(command.stock() >= 0 && command.stock() <= 1_000_000, "INVALID_STOCK");
+                    require(command.stock() >= 0 && command.stock() <= 1_000_000, TradeErrorCode.INVALID_STOCK);
                     runtime.validation().productImages(tx, actor, command.images());
                     ListingLifecycleCases.validateSupplier(
                             tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
@@ -174,7 +180,7 @@ final class WholesaleListingFlow {
                     var listing = tx.getForUpdate(Listing.class, command.offerId());
                     var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
                     ListingLifecycleCases.requireEditableTarget(tx, listing, old, MarketScene.WHOLESALE);
-                    require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
+                    require(old.version() == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
@@ -223,12 +229,12 @@ final class WholesaleListingFlow {
                     var listing = tx.getForUpdate(Listing.class, command.offerId());
                     var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
                     ListingLifecycleCases.requireEditableTarget(tx, listing, old, MarketScene.WHOLESALE);
-                    require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
+                    require(old.version() == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     runtime.validation().requireCategory(tx, old.category(), MarketScene.WHOLESALE.name());
-                    require(!listing.isPublished(), "SUSPEND_BEFORE_REVISION");
+                    require(!listing.isPublished(), CommonErrorCode.SUSPEND_BEFORE_REVISION);
                     runtime.validation().productImages(tx, actor, command.images());
                     // 2. 校验代发供应商并落库新版内容，同时重置挂牌为待审核
                     FulfillmentMode resolvedMode = command.fulfillmentMode() == null

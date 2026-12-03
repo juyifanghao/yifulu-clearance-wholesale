@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
@@ -73,7 +76,8 @@ public final class ListingLifecycleCases {
                     clearanceScene
                             ? "platform.clearance.review"
                             : "platform.wholesale.review");
-            require(!authorization.isMerchantMember(tx, actor, listing.merchantId()), "SELF_APPROVAL_FORBIDDEN");
+            require(!authorization.isMerchantMember(tx, actor, listing.merchantId()),
+                    CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
             if (command.approve()) {
                 runtime.validation().requireSceneEnabled(listing.scene());
                 runtime.validation()
@@ -99,7 +103,7 @@ public final class ListingLifecycleCases {
             var stock = tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
             var listing = tx.getForUpdate(Listing.class, command.listingId());
             var merchant = tx.get(Merchant.class, listing.merchantId());
-            require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
+            require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
             if (command.approve()) {
                 runtime.validation().requireSceneEnabled(listing.scene());
                 runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
@@ -109,14 +113,14 @@ public final class ListingLifecycleCases {
                     ? tx.getForUpdate(ClearanceLot.class, listing.targetId())
                     : tx.getForUpdate(WholesaleOffer.class, listing.targetId());
             long current = ((Aggregate) content).version();
-            require(current == command.expectedContentVersion(), "CONTENT_VERSION_CONFLICT");
+            require(current == command.expectedContentVersion(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
             // 2. 审核通过时复核类目、有效期、供应商与历史清仓成色复核状态并落库
             if (command.approve()) {
                 if (clearanceScene) {
                     var lot = (ClearanceLot) content;
                     merchant.sell(lot.category());
                     runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
-                    require(runtime.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+                    require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     validateSupplier(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId());
                 } else {
                     var offer = (WholesaleOffer) content;
@@ -158,7 +162,8 @@ public final class ListingLifecycleCases {
                     : "merchant.wholesale.edit";
             if (!authorization.hasMerchantPermission(tx, actor, listing.merchantId(), merchantPermission)) {
                 authorization.platform(tx, actor, "platform.catalog.manage");
-                require(!authorization.isMerchantMember(tx, actor, listing.merchantId()), "SELF_APPROVAL_FORBIDDEN");
+                require(!authorization.isMerchantMember(tx, actor, listing.merchantId()),
+                        CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
             }
         }, tx -> {
             var listingPeek = tx.get(Listing.class, command.listingId());
@@ -202,15 +207,15 @@ public final class ListingLifecycleCases {
             var listing = tx.getForUpdate(Listing.class, command.listingId());
             runtime.validation().requireSceneEnabled(listing.scene());
             var merchant = tx.get(Merchant.class, listing.merchantId());
-            require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
+            require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
             runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
             long version;
             if (listing.sceneEnum() == MarketScene.CLEARANCE) {
                 var lot = tx.get(ClearanceLot.class, listing.targetId());
                 merchant.sell(lot.category());
                 runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
-                require(runtime.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
-                require(!lot.isTakeAll() || stock.sold() == 0, "LOT_ALREADY_SOLD");
+                require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
+                require(!lot.isTakeAll() || stock.sold() == 0, CatalogErrorCode.LOT_ALREADY_SOLD);
                 validateSupplier(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId());
                 version = lot.version();
             } else {
@@ -242,7 +247,7 @@ public final class ListingLifecycleCases {
 
     static void requireEditableTarget(Repository tx, Listing listing, Aggregate target, MarketScene scene) {
         require(listing.targetId().equals(target.id()) && listing.sceneEnum() == scene
-                && listing.merchantId().equals(target.merchantId()), "CONTENT_VERSION_CONFLICT");
+                && listing.merchantId().equals(target.merchantId()), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
         // A missing projection row must not hide a published alias from a content edit.
         String cursor = null;
         while (true) {
@@ -250,7 +255,7 @@ public final class ListingLifecycleCases {
                     new Repository.Query(null, target.merchantId(), ListingState.PUBLISHED.name(), cursor, 100));
             for (var other : page) {
                 require(other.id().equals(listing.id()) || other.sceneEnum() != scene
-                        || !other.targetId().equals(target.id()), "SUSPEND_BEFORE_REVISION");
+                        || !other.targetId().equals(target.id()), CommonErrorCode.SUSPEND_BEFORE_REVISION);
             }
             if (page.size() < 100)
                 return;
@@ -264,9 +269,9 @@ public final class ListingLifecycleCases {
         if (mode == FulfillmentMode.SUPPLIER_DROPSHIP) {
             String sid = Checks.text(supplierId, "SUPPLIER_ID", 80);
             var supplier = tx.find(Supplier.class, sid)
-                    .orElseThrow(() -> new BusinessException("SUPPLIER_NOT_FOUND"));
-            require(supplier.merchantId().equals(merchantId), "SUPPLIER_MERCHANT_MISMATCH");
-            require(supplier.active(), "SUPPLIER_NOT_ACTIVE");
+                    .orElseThrow(() -> new BusinessException(MerchantErrorCode.SUPPLIER_NOT_FOUND));
+            require(supplier.merchantId().equals(merchantId), MerchantErrorCode.SUPPLIER_MERCHANT_MISMATCH);
+            require(supplier.active(), MerchantErrorCode.SUPPLIER_NOT_ACTIVE);
         }
     }
 }

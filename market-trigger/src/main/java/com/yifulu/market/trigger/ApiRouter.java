@@ -7,6 +7,7 @@ import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.DatabaseRetryableConflict;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -206,16 +207,17 @@ public final class ApiRouter {
             action.run(id -> actorRef[0] = id);
             return Optional.empty();
         } catch (BusinessException preflightFailure) {
-            int statusCode = HttpStatusMapper.httpStatus(preflightFailure.code());
+            int statusCode = HttpStatusMapper.httpStatus(preflightFailure);
             var fields = requestFields(requestId, synthetic, actorRef[0], statusCode, preflightFailure.code(),
                     startNanos);
             logRejection(preflightFailure, statusCode, fields);
             return Optional.of(HttpStatusMapper.withRequestId(
                     error(statusCode, preflightFailure.code(), requestId), requestId));
         } catch (RuntimeException unexpected) {
-            var fields = requestFields(requestId, synthetic, actorRef[0], 500, "INTERNAL_ERROR", startNanos);
+            String internalCode = TransportErrorCode.INTERNAL_ERROR.code();
+            var fields = requestFields(requestId, synthetic, actorRef[0], 500, internalCode, startNanos);
             caseSupport.log.error("http.internal_error", fields, unexpected);
-            return Optional.of(HttpStatusMapper.withRequestId(error(500, "INTERNAL_ERROR", requestId), requestId));
+            return Optional.of(HttpStatusMapper.withRequestId(error(500, internalCode, requestId), requestId));
         }
     }
 
@@ -225,12 +227,13 @@ public final class ApiRouter {
     }
 
     public Response payloadTooLarge(String method, String path, Map<String, String> headers, String clientIp) {
-        return earlyError(method, path, headers, clientIp, "anonymous", 413, "REQUEST_TOO_LARGE",
-                "http.payload_too_large");
+        return earlyError(method, path, headers, clientIp, "anonymous", 413,
+                TransportErrorCode.REQUEST_TOO_LARGE.code(), "http.payload_too_large");
     }
 
     public Response invalidRequest(String method, String path, Map<String, String> headers, String clientIp) {
-        return earlyError(method, path, headers, clientIp, "anonymous", 400, "INVALID_REQUEST", "http.invalid_request");
+        return earlyError(method, path, headers, clientIp, "anonymous", 400,
+                TransportErrorCode.INVALID_REQUEST.code(), "http.invalid_request");
     }
 
     private Response earlyError(String method, String path, Map<String, String> headers, String clientIp,
@@ -260,13 +263,14 @@ public final class ApiRouter {
             try {
                 int maxBytes = maxBodyBytes(request.method(), request.path());
                 if (HttpStatusMapper.exceedsUtf8Bytes(request.body(), maxBytes)) {
+                    String payloadLargeCode = TransportErrorCode.REQUEST_TOO_LARGE.code();
                     caseSupport.log.warn("http.payload_too_large",
-                            requestFields(requestId, request, actorRef[0], 413, "REQUEST_TOO_LARGE", startNanos));
+                            requestFields(requestId, request, actorRef[0], 413, payloadLargeCode, startNanos));
                     return HttpStatusMapper.withRequestId(
                             commandWrite
-                                    ? commandError(413, "REQUEST_TOO_LARGE", requestId,
+                                    ? commandError(413, payloadLargeCode, requestId,
                                             TxOutcome.UNKNOWN.name())
-                                    : error(413, "REQUEST_TOO_LARGE", requestId),
+                                    : error(413, payloadLargeCode, requestId),
                             requestId);
                 }
                 var publicResult = publicRoutes.dispatch(request, requestId, startNanos,
@@ -288,9 +292,9 @@ public final class ApiRouter {
                 if (specialResponse != null) {
                     return completeSuccess(request, actorRef[0], requestId, startNanos, specialResponse);
                 }
-                throw new BusinessException("NOT_FOUND");
+                throw new BusinessException(CommonErrorCode.NOT_FOUND);
             } catch (BusinessException requestFailure) {
-                int statusCode = HttpStatusMapper.httpStatus(requestFailure.code());
+                int statusCode = HttpStatusMapper.httpStatus(requestFailure);
                 var fields = requestFields(requestId, request, actorRef[0], statusCode, requestFailure.code(),
                         startNanos);
                 logRejection(requestFailure, statusCode, fields);
@@ -301,20 +305,22 @@ public final class ApiRouter {
                                 : error(statusCode, requestFailure.code(), requestId),
                         requestId);
             } catch (IllegalArgumentException invalidArg) {
+                String invalidRequestCode = TransportErrorCode.INVALID_REQUEST.code();
                 caseSupport.log.warn("http.invalid_request",
-                        requestFields(requestId, request, actorRef[0], 400, "INVALID_REQUEST", startNanos));
+                        requestFields(requestId, request, actorRef[0], 400, invalidRequestCode, startNanos));
                 return HttpStatusMapper.withRequestId(
                         commandWrite
-                                ? commandError(400, "INVALID_REQUEST", requestId, TxOutcome.UNKNOWN.name())
-                                : error(400, "INVALID_REQUEST", requestId),
+                                ? commandError(400, invalidRequestCode, requestId, TxOutcome.UNKNOWN.name())
+                                : error(400, invalidRequestCode, requestId),
                         requestId);
             } catch (RuntimeException unexpected) {
-                var fields = requestFields(requestId, request, actorRef[0], 500, "INTERNAL_ERROR", startNanos);
+                String internalCode = TransportErrorCode.INTERNAL_ERROR.code();
+                var fields = requestFields(requestId, request, actorRef[0], 500, internalCode, startNanos);
                 caseSupport.log.error("http.internal_error", fields, unexpected);
                 return HttpStatusMapper.withRequestId(
                         commandWrite
-                                ? commandError(500, "INTERNAL_ERROR", requestId, TxOutcome.UNKNOWN.name())
-                                : error(500, "INTERNAL_ERROR", requestId),
+                                ? commandError(500, internalCode, requestId, TxOutcome.UNKNOWN.name())
+                                : error(500, internalCode, requestId),
                         requestId);
             }
         }
@@ -325,7 +331,7 @@ public final class ApiRouter {
         String commandName = request.path().substring(14);
         var handler = handlers.get(commandName);
         if (handler == null) {
-            throw new BusinessException("NOT_FOUND");
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         if ("evidence.upload".equals(commandName) && !routePreflighted) {
             rateLimiters.acquireUpload(actor.userId(), request.remoteAddress());

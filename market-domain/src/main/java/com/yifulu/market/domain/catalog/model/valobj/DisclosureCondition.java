@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.catalog.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum DisclosureCondition implements CodedEnum {
     NEW_OVERSTOCK, DISPLAY_SAMPLE, USED_EQUIPMENT, MIXED_ASSETS, OTHER;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_CONDITION";
+    public ErrorCode invalidError() {
+        return CatalogErrorCode.INVALID_CONDITION;
     }
 
     public static DisclosureCondition parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_CONDITION");
+            throw new BusinessException(CatalogErrorCode.INVALID_CONDITION);
         }
         String normalized = raw.strip();
         for (DisclosureCondition value : values()) {
@@ -22,6 +23,6 @@ public enum DisclosureCondition implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_CONDITION");
+        throw new BusinessException(CatalogErrorCode.INVALID_CONDITION);
     }
 }

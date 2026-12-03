@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.fulfillment.model.valobj;
 
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.types.BusinessException;
 
 /** 发货包裹与门店自提单履约状态。 */
@@ -8,7 +9,7 @@ public enum ShipmentState {
 
     public static ShipmentState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("FULFILLMENT_INVARIANT");
+            throw new BusinessException(SharedDomainErrorCode.FULFILLMENT_INVARIANT);
         }
         String normalized = raw.strip();
         for (ShipmentState value : values()) {
@@ -16,7 +17,7 @@ public enum ShipmentState {
                 return value;
             }
         }
-        throw new BusinessException("FULFILLMENT_INVARIANT");
+        throw new BusinessException(SharedDomainErrorCode.FULFILLMENT_INVARIANT);
     }
 
     public boolean isShipped() {

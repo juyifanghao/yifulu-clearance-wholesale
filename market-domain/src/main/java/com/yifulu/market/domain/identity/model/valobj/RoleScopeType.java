@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.identity.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CodedEnum;
@@ -9,13 +10,13 @@ public enum RoleScopeType implements CodedEnum {
     PLATFORM, MERCHANT;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_ROLE_SCOPE";
+    public ErrorCode invalidError() {
+        return IdentityErrorCode.INVALID_ROLE_SCOPE;
     }
 
     public static RoleScopeType parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_ROLE_SCOPE");
+            throw new BusinessException(IdentityErrorCode.INVALID_ROLE_SCOPE);
         }
         String normalized = raw.strip();
         for (RoleScopeType value : values()) {
@@ -23,7 +24,7 @@ public enum RoleScopeType implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_ROLE_SCOPE");
+        throw new BusinessException(IdentityErrorCode.INVALID_ROLE_SCOPE);
     }
 
     public boolean isPlatform() {

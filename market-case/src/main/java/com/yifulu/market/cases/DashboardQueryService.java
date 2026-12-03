@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
@@ -39,7 +41,8 @@ public final class DashboardQueryService {
         return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             String selectedScope = scope == null || scope.isBlank() ? "platform" : scope;
-            require(Set.of("platform", "merchant").contains(selectedScope), "INVALID_DASHBOARD_SCOPE");
+            require(Set.of("platform", "merchant").contains(selectedScope),
+                    OperationsErrorCode.INVALID_DASHBOARD_SCOPE);
             String selectedWindow = window == null || window.isBlank() ? "7d" : window;
             Instant now = runtime.now();
             Instant windowStart = switch (selectedWindow) {
@@ -47,14 +50,14 @@ public final class DashboardQueryService {
                 case "7d" -> now.minusSeconds(7L * 86400);
                 case "30d" -> now.minusSeconds(30L * 86400);
                 case "all" -> Instant.EPOCH;
-                default -> throw new BusinessException("INVALID_DASHBOARD_WINDOW");
+                default -> throw new BusinessException(OperationsErrorCode.INVALID_DASHBOARD_WINDOW);
             };
             boolean platform = selectedScope.equals("platform");
             String merchant = platform ? null : Checks.text(merchantId, "MERCHANT", 80);
             var permissions = platform
                     ? authorization.platformPermissions(tx, actor)
                     : authorization.merchantPermissions(tx, actor, merchant);
-            require(!permissions.isEmpty(), "FORBIDDEN");
+            require(!permissions.isEmpty(), CommonErrorCode.FORBIDDEN);
             boolean finance = platform
                     ? permissions.contains("platform.reconciliation.read")
                     : permissions.contains("merchant.order.read");

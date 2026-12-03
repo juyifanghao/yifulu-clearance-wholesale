@@ -1,5 +1,11 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
@@ -59,10 +65,10 @@ final class AfterSalesReturnFlow {
             authorization.platform(tx, reviewer, "platform.aftersales.decide");
             require(!after.ownerId().equals(reviewer.userId())
                     && !authorization.isMerchantMember(tx, reviewer, after.merchantId()),
-                    "SELF_ARBITRATION_FORBIDDEN");
+                    CommonErrorCode.SELF_ARBITRATION_FORBIDDEN);
         } else {
             authorization.merchant(tx, reviewer, after.merchantId(), "merchant.aftersales.review");
-            require(!after.ownerId().equals(reviewer.userId()), "SELF_APPROVAL_FORBIDDEN");
+            require(!after.ownerId().equals(reviewer.userId()), CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
         }
     }
 
@@ -85,7 +91,7 @@ final class AfterSalesReturnFlow {
         return commandKernel.write(returnInspector, "InspectReturnedGoods", key, command, AfterSalesCase.class, tx -> {
             var after = tx.get(AfterSalesCase.class, command.afterSalesId());
             authorization.merchant(tx, returnInspector, after.merchantId(), "merchant.aftersales.review");
-            require(!after.ownerId().equals(returnInspector.userId()), "SELF_APPROVAL_FORBIDDEN");
+            require(!after.ownerId().equals(returnInspector.userId()), CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
         }, tx -> {
             var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
             boolean approved = command.approved() == null || command.approved();
@@ -111,26 +117,27 @@ final class AfterSalesReturnFlow {
                     var after = tx.getForUpdate(AfterSalesCase.class, peek.id());
                     authorizeReviewer(tx, operator, after, true);
                     require(after.ownerId().equals(order.ownerId()) && after.merchantId().equals(order.merchantId()),
-                            "REFUND_FACT_MISMATCH");
+                            PaymentErrorCode.REFUND_FACT_MISMATCH);
                     String line = command.lineId();
                     String source = Checks.text(command.source(), "ATTRIBUTION_SOURCE", 100);
                     int quantity = Checks.qty(command.quantity());
                     String reason = Checks.text(command.reason(), "ATTRIBUTION_REASON", 500);
                     require(command.evidenceId() != null && after.evidenceIds().contains(command.evidenceId()),
-                            "INVALID_ATTRIBUTION_EVIDENCE");
+                            OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE);
                     boolean parcel = !RefundBudget.RECEIVED.equals(source) && !RefundBudget.UNSHIPPED.equals(source);
                     boolean pickup = parcel && order.delivery().method() == DeliveryMethod.PICKUP;
                     var shipments = OrderShipments.list(tx, order);
                     var options = HistoricalRefundAllocation.options(tx, runtime.codec(), order, line, shipments,
                             AfterSalesCases.listOpenCasesForOrder(tx, order), after);
-                    require(quantity <= options.getOrDefault(source, 0), "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+                    require(quantity <= options.getOrDefault(source, 0),
+                            TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
                     var budget = order.refundBudget().attribute(after.id(), line, source, quantity, pickup,
                             HistoricalRefundAllocation.physical(order, line, shipments).getOrDefault(source, 0));
                     if (pickup || RefundBudget.UNSHIPPED.equals(source))
                         recordReturnAllowance(tx, order, Map.of(line, quantity));
                     if (parcel) {
                         var shipment = tx.getForUpdate(Shipment.class, source);
-                        require(sameOrder(order, shipment), "INVALID_REFUND_SHIPMENT");
+                        require(sameOrder(order, shipment), SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
                         var revised = pickup
                                 ? shipment.reduceOrCancelReadyPickup(Map.of(line, quantity))
                                 : shipment.refundInTransit(Map.of(line, quantity));
@@ -162,7 +169,7 @@ final class AfterSalesReturnFlow {
         var quotas = RefundFulfillmentAllocation.returnAllowanceByStock(order, quantities);
         for (var quota : quotas.entrySet()) {
             var stock = tx.getForUpdate(InventoryItem.class, quota.getKey());
-            require(stock.merchantId().equals(order.merchantId()), "INVALID_REFUND_STOCK");
+            require(stock.merchantId().equals(order.merchantId()), AfterSalesErrorCode.INVALID_REFUND_STOCK);
             tx.save(stock.recordRefundAllowance(quota.getValue()), stock.version());
         }
     }
@@ -207,7 +214,7 @@ final class AfterSalesReturnFlow {
         var ready = readyPickupQuantities(tx, order);
         if (reserved.keySet().stream().noneMatch(line -> order.refundBudget().pendingQuantity(line) > 0)) {
             var result = RefundFulfillmentAllocation.forRefundOnly(order, reserved, ready);
-            require(result.unshippedByLine().equals(reserved), "REFUND_HOLD_MISMATCH");
+            require(result.unshippedByLine().equals(reserved), TradeErrorCode.REFUND_HOLD_MISMATCH);
             return result;
         }
         var shipments = OrderShipments.list(tx, order);

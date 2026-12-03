@@ -1,4 +1,9 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceErrorCode;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
@@ -88,13 +93,13 @@ public final class InvoiceCases {
             boolean isSelfOperatedOrder = !order.sellerType().isBlank()
                     ? SellerType.SELF_OPERATED.name().equals(order.sellerType())
                     : merchant.selfOperated();
-            require(isSelfOperatedOrder, "INVOICE_SELF_OPERATED_ONLY");
-            require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
+            require(isSelfOperatedOrder, InvoiceErrorCode.INVOICE_SELF_OPERATED_ONLY);
+            require(order.paymentState().equals("PAID"), TradeErrorCode.ORDER_NOT_PAID);
             require(!order.state().equals("CANCELLED") && !order.state().equals("PAYMENT_EXCEPTION"),
-                    "ORDER_NOT_INVOICABLE");
-            require(order.refundBudget().held() == 0, "REFUND_IN_PROGRESS_BLOCKS_INVOICE");
+                    TradeErrorCode.ORDER_NOT_INVOICABLE);
+            require(order.refundBudget().held() == 0, PaymentErrorCode.REFUND_IN_PROGRESS_BLOCKS_INVOICE);
             long invoicableCents = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
-            require(invoicableCents > 0, "INVOICE_AMOUNT_INVALID");
+            require(invoicableCents > 0, InvoiceErrorCode.INVOICE_AMOUNT_INVALID);
 
             // 2. 固化抬头快照（引用本人有效抬头档案或本次直填字段）
             String invoiceType;
@@ -109,7 +114,7 @@ public final class InvoiceCases {
             if (command.profileId() != null && !command.profileId().isBlank()) {
                 var profile = tx.get(InvoiceProfile.class, command.profileId().strip());
                 authorization.owner(buyer, profile);
-                require(profile.isActive(), "INVOICE_PROFILE_DELETED");
+                require(profile.isActive(), InvoiceErrorCode.INVOICE_PROFILE_DELETED);
                 invoiceType = profile.invoiceType();
                 buyerKind = profile.buyerKind();
                 title = profile.title();
@@ -165,18 +170,18 @@ public final class InvoiceCases {
                     var current = tx.getForUpdate(InvoiceRequest.class, peek.id());
                     require(!current.ownerId().equals(invoiceIssuer.userId())
                             && !authorization.isMerchantMember(tx, invoiceIssuer, current.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
-                    require(current.stateEnum().isRequested(), "INVOICE_NOT_REQUESTED");
-                    require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
-                    require(order.refundBudget().held() == 0, "REFUND_IN_PROGRESS_BLOCKS_INVOICE");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
+                    require(current.stateEnum().isRequested(), InvoiceErrorCode.INVOICE_NOT_REQUESTED);
+                    require(order.paymentState().equals("PAID"), TradeErrorCode.ORDER_NOT_PAID);
+                    require(order.refundBudget().held() == 0, PaymentErrorCode.REFUND_IN_PROGRESS_BLOCKS_INVOICE);
                     long currentNet = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
-                    require(currentNet == current.amountCents(), "INVOICE_AMOUNT_STALE");
+                    require(currentNet == current.amountCents(), InvoiceErrorCode.INVOICE_AMOUNT_STALE);
 
                     // 2. 校验电子发票 PDF 凭证归属，占用票号与附件并落库
                     String invoiceNo = Checks.text(command.invoiceNo(), "INVOICE_NO", 80);
                     var file = tx.get(Evidence.class, Checks.text(command.evidenceId(), "INVOICE_EVIDENCE", 80));
                     authorization.owner(invoiceIssuer, file);
-                    require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
+                    require(file.purpose().equals("INVOICE"), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     var issued = current.issue(invoiceNo, file.id(), invoiceIssuer.userId(), runtime.now());
                     InvoiceDocumentBindings.claimNumber(tx, invoiceNo, current);
                     InvoiceDocumentBindings.bind(tx, runtime.codec(), file, current);
@@ -187,7 +192,7 @@ public final class InvoiceCases {
                     authorization.platform(tx, invoiceIssuer, "platform.payment.verify");
                     require(!committed.ownerId().equals(invoiceIssuer.userId())
                             && !authorization.isMerchantMember(tx, invoiceIssuer, committed.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
 
@@ -198,7 +203,7 @@ public final class InvoiceCases {
                             Checks.text(command.invoiceId(), "INVOICE", 80));
                     require(!current.ownerId().equals(invoiceReviewer.userId())
                             && !authorization.isMerchantMember(tx, invoiceReviewer, current.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     var rejected = current.reject(command.reason(), runtime.now());
                     tx.save(rejected, current.version());
                     eventJournal.emit(tx, invoiceReviewer, "InvoiceRejected", rejected);
@@ -207,7 +212,7 @@ public final class InvoiceCases {
                     authorization.platform(tx, invoiceReviewer, "platform.payment.verify");
                     require(!committed.ownerId().equals(invoiceReviewer.userId())
                             && !authorization.isMerchantMember(tx, invoiceReviewer, committed.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
 
@@ -220,7 +225,7 @@ public final class InvoiceCases {
                             Checks.text(command.invoiceId(), "INVOICE", 80));
                     require(!current.ownerId().equals(invoiceOperator.userId())
                             && !authorization.isMerchantMember(tx, invoiceOperator, current.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     // 1. 校验红票附件用途及归属（首次登记或更换附件时要求财务本人上传）
                     String redNo = Checks.text(command.redFlushInvoiceNo(), "RED_FLUSH_INVOICE_NO", 80);
                     String redEvidenceId = "";
@@ -230,7 +235,7 @@ public final class InvoiceCases {
                         if (current.stateEnum().isRedFlushRequired()
                                 || !file.id().equals(current.redFlushEvidenceId()))
                             authorization.owner(invoiceOperator, file);
-                        require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
+                        require(file.purpose().equals("INVOICE"), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                         redEvidenceId = file.id();
                         document = file;
                     }
@@ -252,7 +257,7 @@ public final class InvoiceCases {
                     authorization.platform(tx, invoiceOperator, "platform.payment.verify");
                     require(!committed.ownerId().equals(invoiceOperator.userId())
                             && !authorization.isMerchantMember(tx, invoiceOperator, committed.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
 

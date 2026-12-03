@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.aftersales.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum AfterSalesState implements CodedEnum {
     APPLIED, REJECTED, DISPUTED, RETURN_REQUIRED, RETURN_IN_TRANSIT, APPROVED, REFUNDING, REFUNDED, CLOSED;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_AFTERSALES_STATE";
+    public ErrorCode invalidError() {
+        return AfterSalesErrorCode.INVALID_AFTERSALES_STATE;
     }
 
     public static AfterSalesState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_AFTERSALES_STATE");
+            throw new BusinessException(AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         }
         String normalized = raw.strip();
         for (AfterSalesState value : values()) {
@@ -22,7 +23,7 @@ public enum AfterSalesState implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_AFTERSALES_STATE");
+        throw new BusinessException(AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
     }
 
     /** 终态：不允许任何后续状态流转。 */

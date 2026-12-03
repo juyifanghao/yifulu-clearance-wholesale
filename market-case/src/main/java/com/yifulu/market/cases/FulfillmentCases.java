@@ -1,5 +1,12 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
@@ -92,7 +99,7 @@ public final class FulfillmentCases {
                             "merchant.order.ship");
                     boolean sup = shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                             && authorization.isActiveSupplierMember(tx, trackingOperator, shipment.supplierId());
-                    require(ops || sup, "FORBIDDEN");
+                    require(ops || sup, CommonErrorCode.FORBIDDEN);
                 },
                 tx -> {
                     Checks.text(command.reason(), "REASON", 500);
@@ -142,7 +149,7 @@ public final class FulfillmentCases {
                 supplierId = line.supplierId();
             } else {
                 require(fulfillmentMode == line.fulfillmentMode() && supplierId.equals(line.supplierId()),
-                        "MIXED_FULFILLMENT_OWNER_IN_SHIPMENT");
+                        FulfillmentErrorCode.MIXED_FULFILLMENT_OWNER_IN_SHIPMENT);
             }
         }
         String dispatchId = fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP
@@ -163,7 +170,8 @@ public final class FulfillmentCases {
             if (carrierCode.isEmpty())
                 carrierCode = Shipment.inferCarrierCode(carrier);
         } else {
-            require(fulfillmentMode != FulfillmentMode.SUPPLIER_DROPSHIP, "DROPSHIP_PICKUP_NOT_SUPPORTED");
+            require(fulfillmentMode != FulfillmentMode.SUPPLIER_DROPSHIP,
+                    SharedDomainErrorCode.DROPSHIP_PICKUP_NOT_SUPPORTED);
             String requestedLocation = pickupLocation == null ? "" : pickupLocation.strip();
             boolean useSnapped = requestedLocation.isEmpty()
                     || (requestedLocation.equals("默认仓 · 自提区") && !order.delivery().pickupPointId().isBlank());
@@ -175,7 +183,8 @@ public final class FulfillmentCases {
             } else {
                 pickupLocation = Checks.text(requestedLocation, "PICKUP_LOCATION", 500);
             }
-            require(pickupExpiresAt != null && pickupExpiresAt.isAfter(runtime.now()), "INVALID_PICKUP_EXPIRY");
+            require(pickupExpiresAt != null && pickupExpiresAt.isAfter(runtime.now()),
+                    FulfillmentErrorCode.INVALID_PICKUP_EXPIRY);
             hash = runtime.security().hash(runtime.security().pickupCode(id));
         }
         // 3. 落库包裹/自提单快照并推进订单已发统计
@@ -202,7 +211,7 @@ public final class FulfillmentCases {
                     if (!order.state().equals("ACTIVE") && command.cumulative() != null
                             && command.cumulative().entrySet().stream().anyMatch(entry -> entry.getValue() != null
                                     && entry.getValue() > old.received().getOrDefault(entry.getKey(), 0)))
-                        throw new BusinessException("ORDER_NOT_ACTIVE");
+                        throw new BusinessException(TradeErrorCode.ORDER_NOT_ACTIVE);
                     var result = old.receive(command.cumulative());
                     if (result.shipment() == old)
                         return old;
@@ -245,7 +254,7 @@ public final class FulfillmentCases {
                     var shipment = tx.get(Shipment.class, command.shipmentId());
                     require(!shipment.ownerId().equals(operator.userId())
                             && !authorization.isMerchantMember(tx, operator, shipment.merchantId()),
-                            "SELF_ARBITRATION_FORBIDDEN");
+                            CommonErrorCode.SELF_ARBITRATION_FORBIDDEN);
                 }, tx -> {
                     var peek = tx.get(Shipment.class, command.shipmentId());
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
@@ -259,18 +268,18 @@ public final class FulfillmentCases {
                     if (caseId == null) {
                         var eligible = history.proven().entrySet().stream()
                                 .filter(entry -> entry.getValue().getOrDefault(shipment.id(), 0) >= quantity).toList();
-                        require(!eligible.isEmpty(), "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
-                        require(eligible.size() == 1, "HISTORICAL_REFUND_CASE_REQUIRED");
+                        require(!eligible.isEmpty(), TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
+                        require(eligible.size() == 1, AfterSalesErrorCode.HISTORICAL_REFUND_CASE_REQUIRED);
                         caseId = eligible.get(0).getKey();
                     }
                     require(quantity <= history.possible().getOrDefault(caseId, Map.of()).getOrDefault(shipment.id(),
                             0),
-                            "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+                            TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
                     var after = tx.getForUpdate(AfterSalesCase.class, caseId);
                     var refund = tx.get(RefundOrder.class, "refund_" + caseId);
                     require(after.id().equals(refund.afterSalesId()) && refund.isSucceeded()
                             && order.id().equals(refund.orderId()) && order.ownerId().equals(refund.ownerId())
-                            && order.merchantId().equals(refund.merchantId()), "REFUND_FACT_MISMATCH");
+                            && order.merchantId().equals(refund.merchantId()), PaymentErrorCode.REFUND_FACT_MISMATCH);
                     boolean documents = quantity > history.proven().getOrDefault(caseId, Map.of())
                             .getOrDefault(shipment.id(), 0)
                             || command.refundReceiptEvidenceId() != null || command.carrierEvidenceId() != null;
@@ -286,10 +295,12 @@ public final class FulfillmentCases {
                     audit.put("remainingUnassigned", history.unassigned() - quantity);
                     if (documents) {
                         require(command.afterSalesId() != null && command.refundReceiptEvidenceId() != null
-                                && command.carrierEvidenceId() != null, "HISTORICAL_REFUND_EVIDENCE_REQUIRED");
+                                && command.carrierEvidenceId() != null,
+                                AfterSalesErrorCode.HISTORICAL_REFUND_EVIDENCE_REQUIRED);
                         var receipt = historicalEvidence(tx, operator, command.refundReceiptEvidenceId());
                         var carrier = historicalEvidence(tx, operator, command.carrierEvidenceId());
-                        require(!receipt.sha256().equals(carrier.sha256()), "INVALID_ATTRIBUTION_EVIDENCE");
+                        require(!receipt.sha256().equals(carrier.sha256()),
+                                OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE);
                         // A channel receipt can cover several parcels; a waybill can support several cases on its parcel.
                         tx.claim("historicalRefundReceipt", receipt.sha256(), caseId);
                         tx.claim("historicalRefundWaybill", carrier.sha256(), shipment.id());
@@ -344,9 +355,9 @@ public final class FulfillmentCases {
 
     private static Evidence historicalEvidence(ReadRepository tx, Actor reviewer, String id) {
         var evidence = tx.find(Evidence.class, id)
-                .orElseThrow(() -> new BusinessException("INVALID_ATTRIBUTION_EVIDENCE"));
+                .orElseThrow(() -> new BusinessException(OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE));
         require(evidence.ownerId().equals(reviewer.userId()) && evidence.purpose().equals("AFTERSALES"),
-                "INVALID_ATTRIBUTION_EVIDENCE");
+                OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE);
         return evidence;
     }
 }

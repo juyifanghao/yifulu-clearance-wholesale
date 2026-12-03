@@ -1,4 +1,7 @@
 package com.yifulu.market.domain.merchant.model.aggregate;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
@@ -61,11 +64,11 @@ public record Merchant(String id, long version, String ownerId, String legalName
         return stateEnum().isActive();
     }
     public void sell(String category) {
-        require(isActive(), "MERCHANT_NOT_ACTIVE");
-        require(categories.contains(category), "CATEGORY_NOT_ALLOWED");
+        require(isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
+        require(categories.contains(category), MerchantErrorCode.CATEGORY_NOT_ALLOWED);
     }
     public Merchant review(boolean approved, String note, String receivingRef, SellerType approvedSellerType) {
-        require(stateEnum().isReviewable(), "INVALID_MERCHANT_STATE");
+        require(stateEnum().isReviewable(), SharedDomainErrorCode.INVALID_MERCHANT_STATE);
         Checks.text(note, "REVIEW_REASON", 500);
         SellerType nextType = !approved
                 ? SellerType.MERCHANT
@@ -81,10 +84,10 @@ public record Merchant(String id, long version, String ownerId, String legalName
         return review(approved, note, receivingRef, (SellerType) null);
     }
     public Merchant changeSellerType(SellerType nextSellerType, String note) {
-        require(isActive(), "MERCHANT_NOT_ACTIVE");
+        require(isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
         Checks.text(note, "REASON", 500);
-        require(nextSellerType != null, "INVALID_SELLER_TYPE");
-        require(nextSellerType != sellerType, "SELLER_TYPE_UNCHANGED");
+        require(nextSellerType != null, CommonErrorCode.INVALID_SELLER_TYPE);
+        require(nextSellerType != sellerType, MerchantErrorCode.SELLER_TYPE_UNCHANGED);
         return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members, state, note,
                 payeeRef, nextSellerType == SellerType.SELF_OPERATED, nextSellerType);
     }
@@ -92,25 +95,26 @@ public record Merchant(String id, long version, String ownerId, String legalName
         return changeSellerType(SellerType.parse(nextSellerType), note);
     }
     public Merchant resubmit(String qualifiedRef, Set<String> requestedCategories) {
-        require(stateEnum().isResubmittable(), "INVALID_MERCHANT_STATE");
+        require(stateEnum().isResubmittable(), SharedDomainErrorCode.INVALID_MERCHANT_STATE);
         return new Merchant(id, version + 1, ownerId, legalName, qualifiedRef, requestedCategories, members,
                 MerchantState.APPLIED.name(), "", payeeRef, false, SellerType.MERCHANT);
     }
     public Merchant suspend(String note) {
-        require(isActive(), "INVALID_MERCHANT_STATE");
+        require(isActive(), SharedDomainErrorCode.INVALID_MERCHANT_STATE);
         Checks.text(note, "REASON", 500);
         return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members,
                 MerchantState.SUSPENDED.name(), note, payeeRef, selfOperated, sellerType);
     }
     public Merchant restore(String note) {
-        require(stateEnum().isSuspended(), "INVALID_MERCHANT_STATE");
+        require(stateEnum().isSuspended(), SharedDomainErrorCode.INVALID_MERCHANT_STATE);
         Checks.text(note, "REASON", 500);
         return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members,
                 MerchantState.ACTIVE.name(), note, payeeRef, selfOperated, sellerType);
     }
     @Deprecated
     public Merchant member(String userId, Set<String> roles) {
-        require(Set.of("CATALOG", "FULFILLMENT", "AFTERSALES").containsAll(roles), "INVALID_MERCHANT_ROLE");
+        require(Set.of("CATALOG", "FULFILLMENT", "AFTERSALES").containsAll(roles),
+                MerchantErrorCode.INVALID_MERCHANT_ROLE);
         var map = new TreeMap<>(members);
         if (roles.isEmpty())
             map.remove(userId);

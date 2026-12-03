@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.invoice.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -14,13 +15,13 @@ public enum InvoiceRequestState implements CodedEnum {
     REQUESTED, ISSUED, REJECTED, RED_FLUSH_REQUIRED, RED_FLUSH_PENDING_VERIFICATION, RED_FLUSHED;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_INVOICE_STATE";
+    public ErrorCode invalidError() {
+        return InvoiceErrorCode.INVALID_INVOICE_STATE;
     }
 
     public static InvoiceRequestState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_INVOICE_STATE");
+            throw new BusinessException(InvoiceErrorCode.INVALID_INVOICE_STATE);
         }
         String normalized = raw.strip();
         for (InvoiceRequestState value : values()) {
@@ -28,7 +29,7 @@ public enum InvoiceRequestState implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_INVOICE_STATE");
+        throw new BusinessException(InvoiceErrorCode.INVALID_INVOICE_STATE);
     }
 
     public boolean isRequested() {

@@ -8,7 +8,7 @@ public enum FulfillmentDispatchState {
 
     public static FulfillmentDispatchState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_DISPATCH_STATE");
+            throw new BusinessException(FulfillmentErrorCode.INVALID_DISPATCH_STATE);
         }
         String normalized = raw.strip();
         for (FulfillmentDispatchState value : values()) {
@@ -16,7 +16,7 @@ public enum FulfillmentDispatchState {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_DISPATCH_STATE");
+        throw new BusinessException(FulfillmentErrorCode.INVALID_DISPATCH_STATE);
     }
 
     public boolean isPending() {

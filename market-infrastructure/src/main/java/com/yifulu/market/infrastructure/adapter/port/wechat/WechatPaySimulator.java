@@ -1,4 +1,9 @@
 package com.yifulu.market.infrastructure.adapter.port.wechat;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.domain.payment.adapter.port.WechatPaySimulatorPort;
 import com.yifulu.market.types.*;
 import java.nio.ByteBuffer;
@@ -71,7 +76,7 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
                 Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (java.io.IOException e) {
-            throw new BusinessException("WECHAT_RESULT_UNKNOWN");
+            throw new BusinessException(PaymentErrorCode.WECHAT_RESULT_UNKNOWN);
         }
     }
     private String token(String kind) {
@@ -83,19 +88,20 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
     }
     private static String normalizeOutcome(String outcome) {
         if (outcome == null)
-            throw new BusinessException("INVALID_SIMULATED_OUTCOME");
+            throw new BusinessException(CommonErrorCode.INVALID_SIMULATED_OUTCOME);
         return switch (outcome) {
             case "SUCCESS" -> "SUCCESS";
             case "CLOSED" -> "CLOSED";
             case "FAIL", "FAILURE", "PAYERROR" -> "PAYERROR";
-            default -> throw new BusinessException("INVALID_SIMULATED_OUTCOME");
+            default -> throw new BusinessException(CommonErrorCode.INVALID_SIMULATED_OUTCOME);
         };
     }
     private Trade trade(String merchant, String payee, String no) {
         var t = trades.get(no);
         if (t == null)
-            throw new BusinessException("WECHAT_HTTP_404");
-        require(t.merchantId().equals(merchant) && t.payeeRef().equals(payee), "WECHAT_ACCOUNT_MISMATCH");
+            throw new BusinessException(GatewayErrorCode.WECHAT_HTTP_404);
+        require(t.merchantId().equals(merchant) && t.payeeRef().equals(payee),
+                GatewayErrorCode.WECHAT_ACCOUNT_MISMATCH);
         return t;
     }
     private Trade with(Trade t, String state, String tx, Instant paidAt, int failed) {
@@ -107,12 +113,13 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
         return merchant != null && !merchant.isBlank() && payee != null && !payee.isBlank();
     }
     public synchronized Prepay prepay(PayRequest prepayRequest) {
-        require(configured(prepayRequest.merchantId(), prepayRequest.payeeRef()), "WECHAT_PAY_NOT_CONFIGURED");
-        require(prepayRequest.amountCents() > 0, "INVALID_AMOUNT");
+        require(configured(prepayRequest.merchantId(), prepayRequest.payeeRef()),
+                PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
+        require(prepayRequest.amountCents() > 0, CommonErrorCode.INVALID_AMOUNT);
         require(prepayRequest.expiresAt() != null && prepayRequest.expiresAt().isAfter(clock.instant()),
-                "ORDER_NOT_PAYABLE");
+                TradeErrorCode.ORDER_NOT_PAYABLE);
         require(prepayRequest.outTradeNo() != null && prepayRequest.outTradeNo().matches("[A-Za-z0-9_-]{1,64}"),
-                "INVALID_PROVIDER_ORDER_NO");
+                GatewayErrorCode.INVALID_PROVIDER_ORDER_NO);
         String openId = prepayRequest.openId() == null ? "" : prepayRequest.openId();
         var old = trades.get(prepayRequest.outTradeNo());
         if (old == null) {
@@ -124,9 +131,11 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
         } else {
             require(old.merchantId().equals(prepayRequest.merchantId())
                     && old.payeeRef().equals(prepayRequest.payeeRef())
-                    && old.amountCents() == prepayRequest.amountCents(), "WECHAT_OUT_TRADE_NO_USED");
+                    && old.amountCents() == prepayRequest.amountCents(), GatewayErrorCode.WECHAT_OUT_TRADE_NO_USED);
             require(Set.of("NOTPAY", "PAYERROR").contains(old.state()),
-                    old.state().equals("SUCCESS") ? "WECHAT_ORDER_PAID" : "WECHAT_ORDER_CLOSED");
+                    old.state().equals("SUCCESS")
+                            ? (ErrorCode) PaymentErrorCode.WECHAT_ORDER_PAID
+                            : GatewayErrorCode.WECHAT_ORDER_CLOSED);
             if (!old.state().equals("NOTPAY")) {
                 trades.put(prepayRequest.outTradeNo(), with(old, "NOTPAY", null, null, old.failedAttempts()));
                 persist();
@@ -140,23 +149,24 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
     public synchronized void simulatePayment(String merchant, String payee, String no, String outcome) {
         String target = normalizeOutcome(outcome);
         var existing = trades.get(no);
-        require(existing != null, "WECHAT_SIMULATOR_PREPAY_REQUIRED");
+        require(existing != null, GatewayErrorCode.WECHAT_SIMULATOR_PREPAY_REQUIRED);
         var simulatedTrade = trade(merchant, payee, no);
         if (simulatedTrade.state().equals("SUCCESS")) {
-            require(target.equals("SUCCESS"), "WECHAT_ORDER_PAID");
+            require(target.equals("SUCCESS"), PaymentErrorCode.WECHAT_ORDER_PAID);
             return;
         }
         if (simulatedTrade.state().equals("CLOSED")) {
-            require(target.equals("CLOSED"), "WECHAT_SIMULATOR_TRADE_CLOSED");
+            require(target.equals("CLOSED"), GatewayErrorCode.WECHAT_SIMULATOR_TRADE_CLOSED);
             return;
         }
-        require(Set.of("NOTPAY", "PAYERROR").contains(simulatedTrade.state()), "WECHAT_SIMULATOR_TRADE_CLOSED");
+        require(Set.of("NOTPAY", "PAYERROR").contains(simulatedTrade.state()),
+                GatewayErrorCode.WECHAT_SIMULATOR_TRADE_CLOSED);
         if (target.equals("CLOSED")) {
             trades.put(no, with(simulatedTrade, "CLOSED", null, null, simulatedTrade.failedAttempts()));
             persist();
             return;
         }
-        require(clock.instant().isBefore(simulatedTrade.expiresAt()), "ORDER_NOT_PAYABLE");
+        require(clock.instant().isBefore(simulatedTrade.expiresAt()), TradeErrorCode.ORDER_NOT_PAYABLE);
         trades.put(no,
                 target.equals("SUCCESS")
                         ? with(simulatedTrade, "SUCCESS", token("TX_"), clock.instant(),
@@ -165,8 +175,8 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
         persist();
     }
     public synchronized void sealUncreatedClosed(String merchant, String payee, String no, long amountCents) {
-        require(configured(merchant, payee), "WECHAT_PAY_NOT_CONFIGURED");
-        require(no != null && no.matches("[A-Za-z0-9_-]{1,64}"), "INVALID_PROVIDER_ORDER_NO");
+        require(configured(merchant, payee), PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
+        require(no != null && no.matches("[A-Za-z0-9_-]{1,64}"), GatewayErrorCode.INVALID_PROVIDER_ORDER_NO);
         if (!trades.containsKey(no)) {
             trades.put(no, new Trade(no, merchant, payee, amountCents, "", "CLOSED", null, null, clock.instant(), 0));
             persist();
@@ -180,7 +190,7 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
     }
     public synchronized void close(String merchant, String payee, String no) {
         var t = trade(merchant, payee, no);
-        require(!t.state().equals("SUCCESS"), "WECHAT_ORDER_PAID");
+        require(!t.state().equals("SUCCESS"), PaymentErrorCode.WECHAT_ORDER_PAID);
         if (!t.state().equals("CLOSED")) {
             trades.put(no, with(t, "CLOSED", null, null, t.failedAttempts()));
             persist();
@@ -189,23 +199,23 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
     /** 模拟退款立即返回 SUCCESS；同一 out_refund_no 幂等返回原结果，超额或参数不符拒绝。 */
     public synchronized RefundFact refund(RefundRequest refundRequest) {
         var originalTrade = trade(refundRequest.merchantId(), refundRequest.payeeRef(), refundRequest.outTradeNo());
-        require(originalTrade.state().equals("SUCCESS"), "WECHAT_TRADE_NOT_PAID");
+        require(originalTrade.state().equals("SUCCESS"), GatewayErrorCode.WECHAT_TRADE_NOT_PAID);
         require(Objects.equals(originalTrade.transactionId(), refundRequest.transactionId())
                 && originalTrade.amountCents() == refundRequest.totalCents(),
-                "WECHAT_REFUND_PARAM_MISMATCH");
+                GatewayErrorCode.WECHAT_REFUND_PARAM_MISMATCH);
         var old = refunds.get(refundRequest.outRefundNo());
         if (old != null) {
             require(old.outTradeNo().equals(refundRequest.outTradeNo())
                     && old.refundCents() == refundRequest.refundCents(),
-                    "WECHAT_REFUND_PARAM_MISMATCH");
+                    GatewayErrorCode.WECHAT_REFUND_PARAM_MISMATCH);
             return fact(originalTrade, old);
         }
         require(refundRequest.outRefundNo() != null && refundRequest.outRefundNo().matches("[A-Za-z0-9_-]{1,64}"),
-                "INVALID_PROVIDER_ORDER_NO");
+                GatewayErrorCode.INVALID_PROVIDER_ORDER_NO);
         long used = refunds.values().stream().filter(x -> x.outTradeNo().equals(refundRequest.outTradeNo()))
                 .mapToLong(Refund::refundCents).sum();
         require(refundRequest.refundCents() > 0 && used + refundRequest.refundCents() <= originalTrade.amountCents(),
-                "WECHAT_REFUND_AMOUNT_EXCEEDED");
+                GatewayErrorCode.WECHAT_REFUND_AMOUNT_EXCEEDED);
         var created = new Refund(refundRequest.outRefundNo(), refundRequest.outTradeNo(), token("REFUND_"),
                 refundRequest.refundCents(), "SUCCESS",
                 clock.instant());
@@ -216,7 +226,7 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
     public synchronized RefundFact queryRefund(String merchant, String payee, String no) {
         var r = refunds.get(no);
         if (r == null)
-            throw new BusinessException("WECHAT_HTTP_404");
+            throw new BusinessException(GatewayErrorCode.WECHAT_HTTP_404);
         return fact(trade(merchant, payee, r.outTradeNo()), r);
     }
     private RefundFact fact(Trade t, Refund r) {
@@ -224,6 +234,6 @@ public final class WechatPaySimulator implements WechatPaySimulatorPort {
                 r.refundId(), t.amountCents(), r.refundCents(), "CNY", r.status(), r.refundedAt());
     }
     public Notification notification(String accountKey, Map<String, String> headers, String rawBody) {
-        throw new BusinessException("WECHAT_SIMULATOR_NOTIFICATION_REJECTED");
+        throw new BusinessException(GatewayErrorCode.WECHAT_SIMULATOR_NOTIFICATION_REJECTED);
     }
 }

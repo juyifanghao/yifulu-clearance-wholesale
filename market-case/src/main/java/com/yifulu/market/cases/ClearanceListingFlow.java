@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
@@ -49,7 +51,7 @@ final class ClearanceListingFlow {
                     merchant.sell(command.category());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     runtime.validation().requireCategory(tx, command.category(), MarketScene.CLEARANCE.name());
-                    require(runtime.now().isBefore(command.expiresAt()), "LISTING_EXPIRED");
+                    require(runtime.now().isBefore(command.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     runtime.validation().productImages(tx, actor, command.disclosure().images());
                     ListingLifecycleCases.validateSupplier(
                             tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
@@ -123,15 +125,15 @@ final class ClearanceListingFlow {
                     var listing = tx.getForUpdate(Listing.class, command.lotId());
                     var old = tx.getForUpdate(ClearanceLot.class, command.lotId());
                     ListingLifecycleCases.requireEditableTarget(tx, listing, old, MarketScene.CLEARANCE);
-                    require(old.version() == command.expectedVersion(), "VERSION_CONFLICT");
+                    require(old.version() == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     merchant.sell(old.category());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     runtime.validation().requireCategory(tx, old.category(), MarketScene.CLEARANCE.name());
-                    require(!listing.isPublished(), "SUSPEND_BEFORE_REVISION");
-                    require(stock.reserved() == 0, "RESERVED_LOT_CANNOT_CHANGE");
-                    require(!old.isTakeAll() || stock.sold() == 0, "LOT_ALREADY_SOLD");
-                    require(command.expiresAt().isAfter(runtime.now()), "LISTING_EXPIRED");
+                    require(!listing.isPublished(), CommonErrorCode.SUSPEND_BEFORE_REVISION);
+                    require(stock.reserved() == 0, CatalogErrorCode.RESERVED_LOT_CANNOT_CHANGE);
+                    require(!old.isTakeAll() || stock.sold() == 0, CatalogErrorCode.LOT_ALREADY_SOLD);
+                    require(command.expiresAt().isAfter(runtime.now()), CatalogErrorCode.LISTING_EXPIRED);
                     runtime.validation().productImages(tx, actor, command.disclosure().images());
                     // 2. 解析履约归属与代发供应商，落库新版批次并重置挂牌为待审核
                     FulfillmentMode resolvedMode = command.fulfillmentMode() == null

@@ -1,4 +1,6 @@
 package com.yifulu.market.infrastructure.adapter.port.wechat;
+import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
 import com.yifulu.market.types.*;
 import java.net.*;
@@ -24,23 +26,24 @@ public final class WechatIdentityAdapter implements WechatIdentityPort {
     @SuppressWarnings("unchecked")
     public String exchangeCode(String code) {
         BusinessException.require(configured(),
-                "WECHAT_LOGIN_NOT_CONFIGURED");
+                IdentityErrorCode.WECHAT_LOGIN_NOT_CONFIGURED);
         try {
             String uri = "https://api.weixin.qq.com/sns/jscode2session?appid=" + enc(appId) + "&secret=" + enc(secret)
                     + "&js_code=" + enc(code) + "&grant_type=authorization_code";
             var request = HttpRequest.newBuilder(URI.create(uri)).timeout(Duration.ofSeconds(10)).GET().build();
             var response = client.send(request, HttpResponse.BodyHandlers.ofString());
             BusinessException.require(response.statusCode() == 200 && response.body().length() < 16000,
-                    "WECHAT_IDENTITY_UNAVAILABLE");
+                    GatewayErrorCode.WECHAT_IDENTITY_UNAVAILABLE);
             Map<String, Object> body = (Map<String, Object>) codec.parse(response.body());
             Object openId = body.get("openid");
-            BusinessException.require(openId instanceof String && !((String) openId).isBlank(), "WECHAT_CODE_REJECTED");
+            BusinessException.require(openId instanceof String && !((String) openId).isBlank(),
+                    GatewayErrorCode.WECHAT_CODE_REJECTED);
             return (String) openId;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new BusinessException("WECHAT_IDENTITY_UNAVAILABLE");
+            throw new BusinessException(GatewayErrorCode.WECHAT_IDENTITY_UNAVAILABLE);
         } catch (java.io.IOException e) {
-            throw new BusinessException("WECHAT_IDENTITY_UNAVAILABLE");
+            throw new BusinessException(GatewayErrorCode.WECHAT_IDENTITY_UNAVAILABLE);
         }
     }
     private String enc(String s) {

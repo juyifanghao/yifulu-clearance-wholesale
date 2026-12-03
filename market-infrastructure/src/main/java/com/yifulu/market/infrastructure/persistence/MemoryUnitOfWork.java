@@ -1,4 +1,5 @@
 package com.yifulu.market.infrastructure.persistence;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
@@ -200,10 +201,11 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
             String key = key(aggregate.getClass(), aggregate.id());
             Aggregate old = data.get(key);
             if (expected == -1) {
-                BusinessException.require(old == null && aggregate.version() == 0, "DUPLICATE_OR_BAD_INSERT");
+                BusinessException.require(old == null && aggregate.version() == 0,
+                        PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT);
             } else
                 BusinessException.require(old != null && old.version() == expected && aggregate.version() > expected,
-                        "VERSION_CONFLICT");
+                        CommonErrorCode.VERSION_CONFLICT);
             data.put(key, aggregate);
             updatedAt.put(key, nextUpdatedSeq());
         }
@@ -214,7 +216,8 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
             if (readOnly)
                 throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
             String existing = claims.putIfAbsent(ns + ":" + key, owner);
-            BusinessException.require(existing == null || existing.equals(owner), "UNIQUE_CLAIM_CONFLICT");
+            BusinessException.require(existing == null || existing.equals(owner),
+                    CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
         }
         @Override
         public void releaseClaim(String ns, String key, String owner) {

@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.trade.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum OrderPaymentState implements CodedEnum {
     UNPAID, PAID, CAPTURED_EXCEPTION, REFUNDED_EXCEPTION;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_PAYMENT_STATE";
+    public ErrorCode invalidError() {
+        return TradeErrorCode.INVALID_PAYMENT_STATE;
     }
 
     public static OrderPaymentState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_PAYMENT_STATE");
+            throw new BusinessException(TradeErrorCode.INVALID_PAYMENT_STATE);
         }
         String normalized = raw.strip();
         for (OrderPaymentState value : values()) {
@@ -22,7 +23,7 @@ public enum OrderPaymentState implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_PAYMENT_STATE");
+        throw new BusinessException(TradeErrorCode.INVALID_PAYMENT_STATE);
     }
 
     public boolean isPaid() {

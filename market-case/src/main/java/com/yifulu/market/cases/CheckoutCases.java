@@ -1,4 +1,12 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.cart.model.valobj.CartErrorCode;
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
+import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.domain.quotation.model.valobj.QuotationErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -61,11 +69,11 @@ public final class CheckoutCases {
             authorization.lockActiveUser(tx, buyer);
             require(command.selections() != null && !command.selections().isEmpty()
                     && command.selections().size() <= 50,
-                    "INVALID_SELECTIONS");
+                    TradeErrorCode.INVALID_SELECTIONS);
             Checks.notNull(command.delivery(), "DELIVERY");
             require(command.selections().stream().map(Commands.Selection::listingId).distinct().count() == command
                     .selections()
-                    .size(), "DUPLICATE_SELECTION");
+                    .size(), TradeErrorCode.DUPLICATE_SELECTION);
             var sortedSelections = command.selections().stream()
                     .sorted(Comparator.comparing(Commands.Selection::listingId)).toList();
             boolean fromCart = Boolean.TRUE.equals(command.fromCart());
@@ -78,7 +86,7 @@ public final class CheckoutCases {
                     requestedByListing.merge(selection.listingId(), selection.quantity(), Integer::sum);
                 }
                 previewCart = tx.find(Cart.class, buyer.userId())
-                        .orElseThrow(() -> new BusinessException("CART_CHANGED_REPREVIEW"));
+                        .orElseThrow(() -> new BusinessException(CartErrorCode.CART_CHANGED_REPREVIEW));
                 previewCart.requireCoversSelectedCheckout(requestedByListing);
             }
             List<Listing> listings = new ArrayList<>();
@@ -88,16 +96,17 @@ public final class CheckoutCases {
                 listing.purchasable();
                 listings.add(listing);
             }
-            require(listings.stream().map(Listing::merchantId).distinct().count() == 1, "ONE_MERCHANT_PER_ORDER");
-            require(listings.stream().map(Listing::scene).distinct().count() == 1, "ONE_SCENE_PER_ORDER");
+            require(listings.stream().map(Listing::merchantId).distinct().count() == 1,
+                    MerchantErrorCode.ONE_MERCHANT_PER_ORDER);
+            require(listings.stream().map(Listing::scene).distinct().count() == 1, TradeErrorCode.ONE_SCENE_PER_ORDER);
             String merchantId = listings.get(0).merchantId(), scene = listings.get(0).scene();
             runtime.validation().requireSceneEnabled(scene);
             if (fromCart) {
-                require(!scene.equals("CLEARANCE"), "CLEARANCE_DIRECT_BUY_ONLY");
+                require(!scene.equals("CLEARANCE"), CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                 previewCart.requireCoversSelectedCheckout(merchantId, requestedByListing);
             }
             var merchant = tx.get(Merchant.class, merchantId);
-            require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+            require(merchant.state().equals("ACTIVE"), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
             runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
             Checks.text(merchant.payeeRef(), "PAYEE_REF", 120);
             var versions = new TreeMap<String, Long>();
@@ -107,20 +116,22 @@ public final class CheckoutCases {
             var freight = new CheckoutFreight();
             Instant expiry = runtime.now().plus(runtime.settings().quoteTtl());
             if (scene.equals("CLEARANCE")) {
-                require(sortedSelections.size() == 1, "ONE_CLEARANCE_LOT_PER_ORDER");
+                require(sortedSelections.size() == 1, CatalogErrorCode.ONE_CLEARANCE_LOT_PER_ORDER);
                 var selection = sortedSelections.get(0);
                 var listing = listings.get(0);
                 LegacyStockReview.requireSaleAllowed(tx, tx.get(InventoryItem.class, listing.stockId()));
                 var lot = tx.get(ClearanceLot.class, listing.targetId());
                 merchant.sell(lot.category());
                 runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
-                require(runtime.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
-                require(lot.deliveryMethods().contains(command.delivery().method()), "DELIVERY_NOT_SUPPORTED");
-                require(listing.contentVersion() == lot.version(), "CONTENT_VERSION_CONFLICT");
+                require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
+                require(lot.deliveryMethods().contains(command.delivery().method()),
+                        TradeErrorCode.DELIVERY_NOT_SUPPORTED);
+                require(listing.contentVersion() == lot.version(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
                 if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
                     var supplier = tx.find(Supplier.class, lot.supplierId())
-                            .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
-                    require(supplier.merchantId().equals(merchantId) && supplier.active(), "SUPPLIER_DISABLED");
+                            .orElseThrow(() -> new BusinessException(MerchantErrorCode.SUPPLIER_DISABLED));
+                    require(supplier.merchantId().equals(merchantId) && supplier.active(),
+                            MerchantErrorCode.SUPPLIER_DISABLED);
                     versions.put("supplier:" + supplier.id(), supplier.version());
                 }
                 long goodsTotalCents = lot.total(selection.quantity());
@@ -152,17 +163,19 @@ public final class CheckoutCases {
                 for (int i = 0; i < sortedSelections.size(); i++) {
                     var selection = sortedSelections.get(i);
                     require(selection.quotationId() == null || selection.quotationId().isBlank(),
-                            "WHOLESALE_QUOTATION_NOT_SUPPORTED");
+                            QuotationErrorCode.WHOLESALE_QUOTATION_NOT_SUPPORTED);
                     var listing = listings.get(i);
                     var offer = tx.get(WholesaleOffer.class, listing.targetId());
                     merchant.sell(offer.category());
                     runtime.validation().requireCategory(tx, offer.category(), "WHOLESALE");
-                    require(listing.contentVersion() == offer.version(), "CONTENT_VERSION_CONFLICT");
-                    require(offer.deliveryMethods().contains(command.delivery().method()), "DELIVERY_NOT_SUPPORTED");
+                    require(listing.contentVersion() == offer.version(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
+                    require(offer.deliveryMethods().contains(command.delivery().method()),
+                            TradeErrorCode.DELIVERY_NOT_SUPPORTED);
                     if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
                         var supplier = tx.find(Supplier.class, offer.supplierId())
-                                .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
-                        require(supplier.merchantId().equals(merchantId) && supplier.active(), "SUPPLIER_DISABLED");
+                                .orElseThrow(() -> new BusinessException(MerchantErrorCode.SUPPLIER_DISABLED));
+                        require(supplier.merchantId().equals(merchantId) && supplier.active(),
+                                MerchantErrorCode.SUPPLIER_DISABLED);
                         versions.put("supplier:" + supplier.id(), supplier.version());
                     }
                     offers.add(offer);
@@ -201,21 +214,22 @@ public final class CheckoutCases {
             }
             var inventory = stockRepository.apply(tx);
             for (var line : lines)
-                require(inventory.availableQuantity(line.stockId()) >= line.quantity(), "OUT_OF_STOCK");
+                require(inventory.availableQuantity(line.stockId()) >= line.quantity(),
+                        InventoryErrorCode.OUT_OF_STOCK);
             String deliveryPointId = command.delivery().pickupPointId();
             String topPointId = command.pickupPointId() == null ? "" : command.pickupPointId().strip();
             if (!deliveryPointId.isEmpty() && !topPointId.isEmpty())
-                require(deliveryPointId.equals(topPointId), "PICKUP_POINT_MISMATCH");
+                require(deliveryPointId.equals(topPointId), FulfillmentErrorCode.PICKUP_POINT_MISMATCH);
             String pointId = !deliveryPointId.isEmpty() ? deliveryPointId : topPointId;
             Delivery resolvedDelivery;
             if (command.delivery().method() == DeliveryMethod.SHIP) {
-                require(pointId.isEmpty(), "INVALID_DELIVERY");
+                require(pointId.isEmpty(), CommonErrorCode.INVALID_DELIVERY);
                 resolvedDelivery = command.delivery();
             } else if (!pointId.isEmpty()) {
                 var point = tx.find(PickupPoint.class, pointId)
-                        .orElseThrow(() -> new BusinessException("PICKUP_POINT_NOT_FOUND"));
-                require(point.merchantId().equals(merchantId), "PICKUP_POINT_MERCHANT_MISMATCH");
-                require(point.enabled(), "PICKUP_POINT_DISABLED");
+                        .orElseThrow(() -> new BusinessException(FulfillmentErrorCode.PICKUP_POINT_NOT_FOUND));
+                require(point.merchantId().equals(merchantId), FulfillmentErrorCode.PICKUP_POINT_MERCHANT_MISMATCH);
+                require(point.enabled(), FulfillmentErrorCode.PICKUP_POINT_DISABLED);
                 versions.put("pickupPoint:" + point.id(), point.version());
                 resolvedDelivery = new Delivery(DeliveryMethod.PICKUP, command.delivery().receiver(),
                         command.delivery().phone(),
@@ -223,7 +237,7 @@ public final class CheckoutCases {
             } else {
                 boolean hasActivePoints = !tx
                         .query(PickupPoint.class, new Repository.Query(null, merchantId, "ACTIVE", null, 1)).isEmpty();
-                require(!hasActivePoints, "PICKUP_POINT_REQUIRED");
+                require(!hasActivePoints, FulfillmentErrorCode.PICKUP_POINT_REQUIRED);
                 boolean hasAnyPoints = !tx
                         .query(PickupPoint.class, new Repository.Query(null, merchantId, null, null, 1)).isEmpty();
                 var storefront = tx.find(Storefront.class, merchantId);
@@ -231,7 +245,7 @@ public final class CheckoutCases {
                 String storefrontPickup = storefront.map(Storefront::pickupAddress).orElse("").strip();
                 String resolvedAddress;
                 if (hasAnyPoints) {
-                    require(!storefrontPickup.isEmpty(), "PICKUP_POINT_DISABLED");
+                    require(!storefrontPickup.isEmpty(), FulfillmentErrorCode.PICKUP_POINT_DISABLED);
                     resolvedAddress = storefrontPickup;
                 } else if (!storefrontPickup.isEmpty()) {
                     resolvedAddress = storefrontPickup;
@@ -274,7 +288,7 @@ public final class CheckoutCases {
                     authorization.lockActiveUser(tx, buyer);
                     var quote = tx.get(CheckoutQuote.class, command.checkoutQuoteId());
                     runtime.validation().requireSceneEnabled(quote.scene());
-                    require(runtime.now().isBefore(quote.expiresAt()), "CHECKOUT_QUOTE_EXPIRED");
+                    require(runtime.now().isBefore(quote.expiresAt()), QuotationErrorCode.CHECKOUT_QUOTE_EXPIRED);
                     Map<String, Integer> orderedByListing = null;
                     if (quote.fromCart()) {
                         orderedByListing = new HashMap<>(quote.lines().size());
@@ -282,21 +296,23 @@ public final class CheckoutCases {
                             orderedByListing.merge(line.listingId(), line.quantity(), Integer::sum);
                         }
                         tx.find(Cart.class, buyer.userId())
-                                .orElseThrow(() -> new BusinessException("CART_CHANGED_REPREVIEW"))
+                                .orElseThrow(() -> new BusinessException(CartErrorCode.CART_CHANGED_REPREVIEW))
                                 .requireCoversSelectedCheckout(quote.merchantId(), orderedByListing);
                     }
                     if (quote.delivery().method() == DeliveryMethod.PICKUP) {
                         if (!quote.delivery().pickupPointId().isBlank()) {
                             var point = tx.find(PickupPoint.class, quote.delivery().pickupPointId())
-                                    .orElseThrow(() -> new BusinessException("PICKUP_POINT_NOT_FOUND"));
-                            require(point.merchantId().equals(quote.merchantId()), "PICKUP_POINT_MERCHANT_MISMATCH");
-                            require(point.enabled(), "PICKUP_POINT_DISABLED");
+                                    .orElseThrow(
+                                            () -> new BusinessException(FulfillmentErrorCode.PICKUP_POINT_NOT_FOUND));
+                            require(point.merchantId().equals(quote.merchantId()),
+                                    FulfillmentErrorCode.PICKUP_POINT_MERCHANT_MISMATCH);
+                            require(point.enabled(), FulfillmentErrorCode.PICKUP_POINT_DISABLED);
                         } else {
                             boolean hasActivePoints = !tx
                                     .query(PickupPoint.class,
                                             new Repository.Query(null, quote.merchantId(), "ACTIVE", null, 1))
                                     .isEmpty();
-                            require(!hasActivePoints, "PICKUP_POINT_REQUIRED");
+                            require(!hasActivePoints, FulfillmentErrorCode.PICKUP_POINT_REQUIRED);
                             boolean hasAnyPoints = !tx
                                     .query(PickupPoint.class,
                                             new Repository.Query(null, quote.merchantId(), null, null, 1))
@@ -304,21 +320,21 @@ public final class CheckoutCases {
                             if (hasAnyPoints) {
                                 String storefrontPickup = tx.find(Storefront.class, quote.merchantId())
                                         .map(Storefront::pickupAddress).orElse("").strip();
-                                require(!storefrontPickup.isEmpty(), "PICKUP_POINT_DISABLED");
+                                require(!storefrontPickup.isEmpty(), FulfillmentErrorCode.PICKUP_POINT_DISABLED);
                             }
                         }
                     }
                     for (var line : quote.lines()) {
                         if (line.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
                             var supplier = tx.find(Supplier.class, line.supplierId())
-                                    .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
+                                    .orElseThrow(() -> new BusinessException(MerchantErrorCode.SUPPLIER_DISABLED));
                             require(supplier.merchantId().equals(quote.merchantId()) && supplier.active(),
-                                    "SUPPLIER_DISABLED");
+                                    MerchantErrorCode.SUPPLIER_DISABLED);
                         }
                     }
                     validateBoundVersions(tx, quote, true);
                     var merchant = tx.get(Merchant.class, quote.merchantId());
-                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.state().equals("ACTIVE"), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     String orderId = runtime.id("ord");
                     tx.claim("checkoutQuote", quote.id(), orderId);
@@ -332,20 +348,21 @@ public final class CheckoutCases {
                         listing.purchasable();
                         if (line.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
                             var supplier = tx.find(Supplier.class, line.supplierId())
-                                    .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
+                                    .orElseThrow(() -> new BusinessException(MerchantErrorCode.SUPPLIER_DISABLED));
                             require(supplier.merchantId().equals(merchant.id()) && supplier.active(),
-                                    "SUPPLIER_DISABLED");
+                                    MerchantErrorCode.SUPPLIER_DISABLED);
                         }
                         if (quote.scene().equals("CLEARANCE")) {
                             var lot = tx.get(ClearanceLot.class, listing.targetId());
-                            require(lot.version() == line.contentVersion(), "CHECKOUT_CHANGED_REPREVIEW");
+                            require(lot.version() == line.contentVersion(), TradeErrorCode.CHECKOUT_CHANGED_REPREVIEW);
                             merchant.sell(lot.category());
                             runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
-                            require(runtime.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+                            require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                             lot.total(line.quantity());
                         } else {
                             var offer = tx.get(WholesaleOffer.class, listing.targetId());
-                            require(offer.version() == line.contentVersion(), "CHECKOUT_CHANGED_REPREVIEW");
+                            require(offer.version() == line.contentVersion(),
+                                    TradeErrorCode.CHECKOUT_CHANGED_REPREVIEW);
                             merchant.sell(offer.category());
                             runtime.validation().requireCategory(tx, offer.category(), "WHOLESALE");
                         }
@@ -379,7 +396,7 @@ public final class CheckoutCases {
                     tx.save(order, -1);
                     if (quote.fromCart()) {
                         var lockedCart = tx.findForUpdate(Cart.class, buyer.userId())
-                                .orElseThrow(() -> new BusinessException("CART_CHANGED_REPREVIEW"));
+                                .orElseThrow(() -> new BusinessException(CartErrorCode.CART_CHANGED_REPREVIEW));
                         var nextCart = lockedCart.deductOrdered(quote.merchantId(), orderedByListing);
                         tx.save(nextCart, lockedCart.version());
                         eventJournal.emit(tx, buyer, "CartUpdated", nextCart);
@@ -402,7 +419,7 @@ public final class CheckoutCases {
                 long actualVersion = tx.find(Storefront.class, bindingParts[1])
                         .map(Storefront::version)
                         .orElse(-1L);
-                require(actualVersion == entry.getValue(), "CHECKOUT_CHANGED_REPREVIEW");
+                require(actualVersion == entry.getValue(), TradeErrorCode.CHECKOUT_CHANGED_REPREVIEW);
                 continue;
             }
             Aggregate target = switch (bindingParts[0]) {
@@ -414,9 +431,9 @@ public final class CheckoutCases {
                 case "wholesale" -> tx.get(WholesaleOffer.class, bindingParts[1]);
                 case "mixed" -> tx.get(MixedBatchPolicy.class, bindingParts[1]);
                 case "quotation" -> tx.get(Quotation.class, bindingParts[1]);
-                default -> throw new BusinessException("INVALID_QUOTE_BINDING");
+                default -> throw new BusinessException(QuotationErrorCode.INVALID_QUOTE_BINDING);
             };
-            require(target.version() == entry.getValue(), "CHECKOUT_CHANGED_REPREVIEW");
+            require(target.version() == entry.getValue(), TradeErrorCode.CHECKOUT_CHANGED_REPREVIEW);
         }
     }
 }

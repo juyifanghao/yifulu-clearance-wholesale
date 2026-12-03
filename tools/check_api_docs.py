@@ -12,10 +12,18 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import jsonschema
-from openapi_schema_validator import OAS30Validator, oas30_format_checker
-from referencing import Registry, Resource
-from referencing.jsonschema import DRAFT4
+try:
+    import jsonschema
+    from openapi_schema_validator import OAS30Validator, oas30_format_checker
+    from referencing import Registry, Resource
+    from referencing.jsonschema import DRAFT4
+except ModuleNotFoundError:  # pragma: no cover - stdlib-only unit test environments (e.g. pr-governance)
+    jsonschema = None  # type: ignore[assignment]
+    OAS30Validator = None  # type: ignore[assignment,misc]
+    oas30_format_checker = None  # type: ignore[assignment]
+    Registry = Any  # type: ignore[assignment,misc]
+    Resource = None  # type: ignore[assignment,misc]
+    DRAFT4 = None  # type: ignore[assignment]
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -44,12 +52,6 @@ RFC3339_RE = re.compile(
 ERROR_TABLE_ROW_RE = re.compile(r"^\|\s*`([A-Z0-9_]+)`\s*\|\s*(\d{3})\s*\|", re.MULTILINE)
 STRING_LITERAL_RE = re.compile(r'"([A-Z][A-Z0-9_]{2,})"')
 
-FORMAT_CHECKER = jsonschema.FormatChecker()
-OAS30_STRICT_FORMAT_CHECKER = jsonschema.FormatChecker()
-for _fmt, (_fn, _raises) in oas30_format_checker.checkers.items():
-    OAS30_STRICT_FORMAT_CHECKER.checks(_fmt, raises=_raises)(_fn)
-
-
 def _validate_rfc3339(value: Any) -> bool:
     if not isinstance(value, str):
         return True
@@ -59,8 +61,16 @@ def _validate_rfc3339(value: Any) -> bool:
     return True
 
 
-FORMAT_CHECKER.checks("date-time", raises=ValueError)(_validate_rfc3339)
-OAS30_STRICT_FORMAT_CHECKER.checks("date-time", raises=ValueError)(_validate_rfc3339)
+if jsonschema is not None and oas30_format_checker is not None:
+    FORMAT_CHECKER = jsonschema.FormatChecker()
+    OAS30_STRICT_FORMAT_CHECKER = jsonschema.FormatChecker()
+    for _fmt, (_fn, _raises) in oas30_format_checker.checkers.items():
+        OAS30_STRICT_FORMAT_CHECKER.checks(_fmt, raises=_raises)(_fn)
+    FORMAT_CHECKER.checks("date-time", raises=ValueError)(_validate_rfc3339)
+    OAS30_STRICT_FORMAT_CHECKER.checks("date-time", raises=ValueError)(_validate_rfc3339)
+else:
+    FORMAT_CHECKER = None  # type: ignore[assignment]
+    OAS30_STRICT_FORMAT_CHECKER = None  # type: ignore[assignment]
 
 
 def assert_meaningful_cn(label: str, text: str, field_name: str = "", min_len: int = 4) -> None:
@@ -336,8 +346,13 @@ _COMPILED_FALLBACK_CP: str | None = None
 def _resolve_status_classpath(root: Path = ROOT) -> str:
     global _COMPILED_FALLBACK_CP
     router_src = root / "market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java"
+    mapper_src = root / "market-trigger/src/main/java/com/yifulu/market/trigger/HttpStatusMapper.java"
     cat_src = root / "verification/java/com/yifulu/market/verification/ApiDocumentationCatalog.java"
-    src_mtime = max(router_src.stat().st_mtime, cat_src.stat().st_mtime)
+    watched_sources = [router_src, cat_src]
+    if mapper_src.is_file():
+        watched_sources.append(mapper_src)
+    watched_sources.extend(sorted(root.glob("market-*/src/main/java/**/*ErrorCode*.java")))
+    src_mtime = max(p.stat().st_mtime for p in watched_sources)
 
     build_dir = root / ".build"
     build_router = build_dir / "com/yifulu/market/trigger/ApiRouter.class"
@@ -468,46 +483,184 @@ def _iter_java_calls(clean_src: str, fn_pattern: str):
             yield args
 
 
-def _extract_error_codes_from_java(clean: str, rel_path: str = "", allow_require: bool = True) -> set[str]:
+ERROR_ENUM_REF_RE = re.compile(r"\b([A-Z][A-Za-z0-9_]*ErrorCode)\s*\.\s*([A-Z][A-Z0-9_]+)\b")
+
+
+def collect_error_code_enum_map(root: Path = ROOT) -> dict[tuple[str, str], str]:
+    """解析所有 implements ErrorCode 的枚举常量 -> 对外字符串错误码映射，支持常量名直映与显式字符串构造。"""
+    enum_map: dict[tuple[str, str], str] = {}
+    enum_decl_re = re.compile(r"\benum\s+([A-Z][A-Za-z0-9_]*)\s+implements\s+[^{]*\bErrorCode\b[^{]*\{")
+    const_re = re.compile(r"\b([A-Z][A-Z0-9_]+)\s*(?:\(([^)]*)\))?")
+    for jf in sorted(root.glob("market-*/src/main/java/**/*.java")):
+        clean = _strip_java_comments(jf.read_text(encoding="utf-8"))
+        for m in enum_decl_re.finditer(clean):
+            enum_name = m.group(1)
+            body_start = m.end()
+            # Enum constants end at the first top-level `;` or closing `}`
+            depth = 0
+            in_str = False
+            esc = False
+            end_idx = len(clean)
+            for idx in range(body_start, len(clean)):
+                ch = clean[idx]
+                if in_str:
+                    if esc:
+                        esc = False
+                    elif ch == "\\":
+                        esc = True
+                    elif ch == '"':
+                        in_str = False
+                else:
+                    if ch == '"':
+                        in_str = True
+                    elif ch in "({[":
+                        depth += 1
+                    elif ch in ")}]":
+                        if depth == 0 and ch == "}":
+                            end_idx = idx
+                            break
+                        depth = max(0, depth - 1)
+                    elif ch == ";" and depth == 0:
+                        end_idx = idx
+                        break
+            const_section = clean[body_start:end_idx]
+            # Split top-level comma-separated enum constants
+            entries: list[str] = []
+            cur_start = 0
+            d2 = 0
+            s2 = False
+            e2 = False
+            for idx, ch in enumerate(const_section):
+                if s2:
+                    if e2:
+                        e2 = False
+                    elif ch == "\\":
+                        e2 = True
+                    elif ch == '"':
+                        s2 = False
+                else:
+                    if ch == '"':
+                        s2 = True
+                    elif ch in "({[":
+                        d2 += 1
+                    elif ch in ")}]":
+                        d2 = max(0, d2 - 1)
+                    elif ch == "," and d2 == 0:
+                        entries.append(const_section[cur_start:idx].strip())
+                        cur_start = idx + 1
+            tail = const_section[cur_start:].strip()
+            if tail:
+                entries.append(tail)
+            for entry in entries:
+                cm = const_re.match(entry)
+                if not cm:
+                    continue
+                cname = cm.group(1)
+                cargs = (cm.group(2) or "").strip()
+                explicit_str = re.match(r'^"([A-Za-z0-9_.-]+)"', cargs)
+                wire_code = explicit_str.group(1) if explicit_str else cname
+                enum_map[(enum_name, cname)] = wire_code
+    return enum_map
+
+
+def _extract_codes_from_expr(
+    expr: str, enum_map: dict[tuple[str, str], str] | None = None
+) -> set[str]:
+    """从异常/require 表达式提取错误码，兼容旧字符串字面量与新 *ErrorCode.CONST 引用，并忽略三元运算符条件分支中的普通状态常量。"""
+    s = expr.strip()
+    if not s:
+        return set()
+    depth = 0
+    in_str = False
+    esc = False
+    q_idx = -1
+    c_idx = -1
+    for idx, ch in enumerate(s):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif depth == 0 and ch == "?" and q_idx == -1:
+                q_idx = idx
+            elif depth == 0 and ch == ":" and q_idx != -1 and c_idx == -1:
+                c_idx = idx
+    if q_idx != -1 and c_idx != -1:
+        return _extract_codes_from_expr(s[q_idx + 1 : c_idx], enum_map) | _extract_codes_from_expr(
+            s[c_idx + 1 :], enum_map
+        )
+    # Ignore dynamic prefix concatenations like "UNKNOWN_FIELD_" + key or "WECHAT_HTTP_" + status
+    if re.match(r'^"[A-Z][A-Z0-9_]*_"\s*\+', s):
+        return set()
+    out: set[str] = set(STRING_LITERAL_RE.findall(s))
+    for enum_name, const_name in ERROR_ENUM_REF_RE.findall(s):
+        if enum_map and (enum_name, const_name) in enum_map:
+            out.add(enum_map[(enum_name, const_name)])
+        else:
+            out.add(const_name)
+    return out
+
+
+def _extract_error_codes_from_java(
+    clean: str,
+    rel_path: str = "",
+    allow_require: bool = True,
+    enum_map: dict[tuple[str, str], str] | None = None,
+) -> set[str]:
     codes: set[str] = set()
     for args in _iter_java_calls(clean, r"\bnew\s+BusinessException"):
         if len(args) == 1:
-            for lit in STRING_LITERAL_RE.findall(args[0]):
-                codes.add(lit)
+            codes |= _extract_codes_from_expr(args[0], enum_map)
     if "extends BusinessException" in clean:
         for args in _iter_java_calls(clean, r"\bsuper"):
             if len(args) == 1:
-                for lit in STRING_LITERAL_RE.findall(args[0]):
-                    codes.add(lit)
+                codes |= _extract_codes_from_expr(args[0], enum_map)
     if allow_require:
         for args in _iter_java_calls(clean, r"(?:BusinessException\s*\.\s*)?\brequire"):
             if len(args) == 2:
-                for lit in STRING_LITERAL_RE.findall(args[1]):
-                    codes.add(lit)
+                codes |= _extract_codes_from_expr(args[1], enum_map)
     for args in _iter_java_calls(clean, r"\bChecks\s*\.\s*text"):
         if len(args) == 3:
             m = re.fullmatch(r'"([A-Z0-9_]+)"', args[1])
             if m:
                 codes.add("INVALID_" + m.group(1))
+            else:
+                codes |= _extract_codes_from_expr(args[1], enum_map)
     for args in _iter_java_calls(clean, r"\bChecks\s*\.\s*notNull"):
         if len(args) == 2:
             m = re.fullmatch(r'"([A-Z0-9_]+)"', args[1])
             if m:
                 codes.add("MISSING_" + m.group(1))
+            else:
+                codes |= _extract_codes_from_expr(args[1], enum_map)
     if "implements CodedEnum" in clean:
         for m in re.finditer(r'invalidCode\s*\(\s*\)\s*\{\s*return\s*"([A-Z][A-Z0-9_]+)"\s*;', clean):
             codes.add(m.group(1))
+        for m in re.finditer(
+            r"(?:invalidError|invalidCode)\s*\(\s*\)\s*\{\s*return\s*([A-Z][A-Za-z0-9_]*ErrorCode\s*\.\s*[A-Z][A-Z0-9_]+)(?:\s*\.\s*code\s*\(\s*\))?\s*;",
+            clean,
+        ):
+            codes |= _extract_codes_from_expr(m.group(1), enum_map)
     if rel_path.endswith("/ApiRouter.java"):
         for args in _iter_java_calls(clean, r"\bearlyError"):
             if len(args) == 8:
-                m = re.fullmatch(r'"([A-Z][A-Z0-9_]+)"', args[6])
-                if m:
-                    codes.add(m.group(1))
+                codes |= _extract_codes_from_expr(args[6], enum_map)
         for args in _iter_java_calls(clean, r"\berror"):
             if len(args) == 3:
-                m = re.fullmatch(r'"([A-Z][A-Z0-9_]+)"', args[1])
-                if m:
-                    codes.add(m.group(1))
+                codes |= _extract_codes_from_expr(args[1], enum_map)
+    if "constraintConflict(" in clean:
+        for args in _iter_java_calls(clean, r"\bconstraintConflict"):
+            if len(args) >= 1:
+                codes |= _extract_codes_from_expr(args[0], enum_map)
     if re.search(r"\.\s*claim\s*\(", clean):
         codes.add("UNIQUE_CLAIM_CONFLICT")
     return codes
@@ -515,14 +668,15 @@ def _extract_error_codes_from_java(clean: str, rel_path: str = "", allow_require
 
 def collect_source_error_codes(root: Path = ROOT) -> set[str]:
     """仅从真实异常/校验/错误响应构造调用点提取业务错误码，绝不将普通大写状态常量误判为错误码。"""
+    enum_map = collect_error_code_enum_map(root)
     codes: set[str] = set()
     for java_file in root.rglob("*.java"):
         rel = java_file.relative_to(root).as_posix()
         if "/src/main/java/" not in f"/{rel}":
             continue
         clean = _strip_java_comments(java_file.read_text(encoding="utf-8"))
-        has_bex = "BusinessException" in clean
-        codes |= _extract_error_codes_from_java(clean, rel, allow_require=has_bex)
+        has_bex = "BusinessException" in clean or "ErrorCode" in clean
+        codes |= _extract_error_codes_from_java(clean, rel, allow_require=has_bex, enum_map=enum_map)
     return codes
 
 
@@ -566,6 +720,7 @@ def _parse_java_methods(clean: str) -> dict[str, list[str]]:
 
 def collect_operation_error_codes(root: Path = ROOT) -> dict[str, set[str]]:
     """按每个 HTTP 操作在 *CommandRegistry 与 ApiRouter 中的真实 Java 调用链解析可达错误码集合。"""
+    enum_map = collect_error_code_enum_map(root)
     classes: dict[str, tuple[str, str, bool]] = {}
     class_methods: dict[str, dict[str, list[str]]] = {}
     iface_impls: dict[str, set[str]] = {}
@@ -575,7 +730,7 @@ def collect_operation_error_codes(root: Path = ROOT) -> dict[str, set[str]]:
         if "/src/main/java/" not in f"/{rel}":
             continue
         clean = _strip_java_comments(jf.read_text(encoding="utf-8"))
-        has_bex = "BusinessException" in clean
+        has_bex = "BusinessException" in clean or "ErrorCode" in clean
         classes[jf.stem] = (rel, clean, has_bex)
         class_methods[jf.stem] = _parse_java_methods(clean)
         for impl_match in re.finditer(r"\bclass\s+([A-Za-z0-9_]+)[^{]*?\bimplements\s+([^{]+)\{", clean):
@@ -583,9 +738,9 @@ def collect_operation_error_codes(root: Path = ROOT) -> dict[str, set[str]]:
             for iface in re.findall(r"\b([A-Z][A-Za-z0-9_]*)\b", impl_match.group(2)):
                 iface_impls.setdefault(iface, set()).add(impl_cls)
 
-    codec_codes = _extract_error_codes_from_java(classes["RecordJsonCodec"][1], classes["RecordJsonCodec"][0], True)
-    checks_codes = _extract_error_codes_from_java(classes["Checks"][1], classes["Checks"][0], True)
-    support_codes = _extract_error_codes_from_java(classes["CaseSupport"][1], classes["CaseSupport"][0], True)
+    codec_codes = _extract_error_codes_from_java(classes["RecordJsonCodec"][1], classes["RecordJsonCodec"][0], True, enum_map)
+    checks_codes = _extract_error_codes_from_java(classes["Checks"][1], classes["Checks"][0], True, enum_map)
+    support_codes = _extract_error_codes_from_java(classes["CaseSupport"][1], classes["CaseSupport"][0], True, enum_map)
 
     def reachable_from(seeds: list[tuple[str, str]], extra_snippets: list[str] | None = None) -> set[str]:
         visited: set[tuple[str, str]] = set()
@@ -630,7 +785,7 @@ def collect_operation_error_codes(root: Path = ROOT) -> dict[str, set[str]]:
                                         queue.append((target_ut, cm))
         out: set[str] = set()
         for sn in snippets:
-            out |= _extract_error_codes_from_java(sn, allow_require=True)
+            out |= _extract_error_codes_from_java(sn, allow_require=True, enum_map=enum_map)
         return out
 
     op_codes: dict[str, set[str]] = {}

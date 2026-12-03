@@ -1,4 +1,9 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import java.util.function.Function;
@@ -54,29 +59,29 @@ public final class PaymentCases {
                     authorization.lockActiveUser(tx, buyer);
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
                     require(order.state().equals("PENDING_PAYMENT") && runtime.now().isBefore(order.expiresAt()),
-                            "ORDER_NOT_PAYABLE");
+                            TradeErrorCode.ORDER_NOT_PAYABLE);
                     // 1. 解析并校验支付通道开关与银行对公自营约束
                     var channel = PaymentChannel.tryParse(command.channel())
-                            .orElseThrow(() -> new BusinessException("PAYMENT_CHANNEL_NOT_ENABLED"));
+                            .orElseThrow(() -> new BusinessException(PaymentErrorCode.PAYMENT_CHANNEL_NOT_ENABLED));
                     switch (channel) {
                         case TEST ->
                             require(!runtime.settings().liveMode() && runtime.settings().testPaymentEnabled(),
-                                    "TEST_CHANNEL_DISABLED");
+                                    CommonErrorCode.TEST_CHANNEL_DISABLED);
                         case BANK -> {
-                            require(runtime.settings().bankTransferEnabled(), "BANK_CHANNEL_DISABLED");
+                            require(runtime.settings().bankTransferEnabled(), PaymentErrorCode.BANK_CHANNEL_DISABLED);
                             requireSelfOperatedForBank(tx, order);
                         }
                         case WECHAT -> {
-                            require(wechat != null, "PAYMENT_CHANNEL_NOT_ENABLED");
+                            require(wechat != null, PaymentErrorCode.PAYMENT_CHANNEL_NOT_ENABLED);
                             require(wechat.configured(order.merchantId(), order.payeeRef()),
-                                    "WECHAT_PAY_NOT_CONFIGURED");
+                                    PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
                         }
                     }
                     // 2. 按订单唯一支付单号做幂等查询并锁定已选渠道
                     String id = "pay_" + order.id();
                     var old = tx.findForUpdate(PaymentOrder.class, id);
                     if (old.isPresent()) {
-                        require(old.get().channelEnum() == channel, "PAYMENT_CHANNEL_ALREADY_SELECTED");
+                        require(old.get().channelEnum() == channel, PaymentErrorCode.PAYMENT_CHANNEL_ALREADY_SELECTED);
                         return old.get();
                     }
                     // 3. 落库待付支付单，BANK 延展水单上传窗口，WECHAT 注册外部单号索引
@@ -107,17 +112,19 @@ public final class PaymentCases {
                     var order = tx.getForUpdate(TradeOrder.class, paymentPeek.orderId());
                     var payment = tx.getForUpdate(PaymentOrder.class, command.paymentId());
                     // 1. 校验银行待付状态、自营主体与凭证用途归属
-                    require(payment.isBank() && payment.isPending(), "BANK_PAYMENT_NOT_PENDING");
+                    require(payment.isBank() && payment.isPending(), PaymentErrorCode.BANK_PAYMENT_NOT_PENDING);
                     requireSelfOperatedForBank(tx, order);
                     require(order.state().equals("PENDING_PAYMENT") && runtime.now().isBefore(order.expiresAt()),
-                            "ORDER_NOT_PAYABLE");
+                            TradeErrorCode.ORDER_NOT_PAYABLE);
                     runtime.validation().evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
-                        require(tx.get(Evidence.class, id).purpose().equals("PAYMENT"), "WRONG_EVIDENCE_PURPOSE");
+                        require(tx.get(Evidence.class, id).purpose().equals("PAYMENT"),
+                                OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     // 2. 首次提交水单时锁定财务核验截止期并同步延展订单与库存预占
                     if (payment.verificationDeadlineAt() == null) {
                         if (payment.voucherDeadlineAt() != null)
-                            require(runtime.now().isBefore(payment.voucherDeadlineAt()), "ORDER_NOT_PAYABLE");
+                            require(runtime.now().isBefore(payment.voucherDeadlineAt()),
+                                    TradeErrorCode.ORDER_NOT_PAYABLE);
                         if (hasVoucher(tx, payment, null)) {
                             var backfilled = payment.markVoucherSubmitted(order.expiresAt());
                             if (backfilled != payment) {
@@ -180,7 +187,7 @@ public final class PaymentCases {
         boolean selfOp = !order.sellerType().isBlank()
                 ? order.sellerType().equals("SELF_OPERATED")
                 : tx.get(Merchant.class, order.merchantId()).selfOperated();
-        require(selfOp, "BANK_SELF_OPERATED_ONLY");
+        require(selfOp, PaymentErrorCode.BANK_SELF_OPERATED_ONLY);
     }
     private void closeSiblingSubmittedVouchers(Repository tx, PaymentOrder payment, String operatorId, String reasonRef,
             String excludeVoucherId) {
@@ -220,12 +227,12 @@ public final class PaymentCases {
                     var payment = tx.getForUpdate(PaymentOrder.class, voucherPeek.paymentId());
                     var voucher = tx.getForUpdate(PaymentVoucher.class, command.voucherId());
                     // 1. 校验银行渠道与独立财务复核隔离约束
-                    require(payment.isBank(), "NOT_BANK_PAYMENT");
+                    require(payment.isBank(), PaymentErrorCode.NOT_BANK_PAYMENT);
                     require(!payment.ownerId().equals(voucherReviewer.userId())
                             && !authorization.isMerchantMember(tx, voucherReviewer, payment.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     if (!command.approve()) {
-                        require(!payment.isPaid(), "PAYMENT_ALREADY_CONFIRMED");
+                        require(!payment.isPaid(), PaymentErrorCode.PAYMENT_ALREADY_CONFIRMED);
                     } else {
                         requireSelfOperatedForBank(tx, order);
                     }
@@ -235,7 +242,7 @@ public final class PaymentCases {
                         require(command.receivedAt() != null
                                 && !command.receivedAt().isAfter(runtime.now().plusSeconds(300))
                                 && !command.receivedAt().isBefore(order.createdAt().minusSeconds(300)),
-                                "INVALID_BANK_RECEIVED_TIME");
+                                PaymentErrorCode.INVALID_BANK_RECEIVED_TIME);
                         applyFact(tx, voucherReviewer, payment, command.amountCents(), command.payeeRef(), bankRef,
                                 command.receivedAt());
                         closeSiblingSubmittedVouchers(tx, payment, voucherReviewer.userId(), bankRef, voucher.id());
@@ -255,7 +262,7 @@ public final class PaymentCases {
                     authorization.platform(tx, voucherReviewer, "platform.payment.verify");
                     require(!committed.ownerId().equals(voucherReviewer.userId())
                             && !authorization.isMerchantMember(tx, voucherReviewer, committed.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
     public PaymentOrder claimBank(Actor bankClaimOperator, String key, ScalarRequests.BankClaim command) {
@@ -263,7 +270,7 @@ public final class PaymentCases {
                 tx -> authorization.platform(tx, bankClaimOperator, "platform.payment.verify"), tx -> {
                     Checks.notNull(command, "BANK_CLAIM");
                     String bankReference = Checks.text(command.bankReference(), "BANK_REFERENCE", 160);
-                    require(runtime.settings().bankTransferEnabled(), "BANK_CHANNEL_DISABLED");
+                    require(runtime.settings().bankTransferEnabled(), PaymentErrorCode.BANK_CHANNEL_DISABLED);
                     String orderId = Checks.text(command.orderId(), "ORDER_ID", 100);
                     String normalizedNote = null;
                     if (command.note() != null && !command.note().isBlank()) {
@@ -271,16 +278,16 @@ public final class PaymentCases {
                     }
                     require(command.receivedAt() != null
                             && !command.receivedAt().isAfter(runtime.now().plusSeconds(300)),
-                            "INVALID_BANK_RECEIVED_TIME");
+                            PaymentErrorCode.INVALID_BANK_RECEIVED_TIME);
                     var orderPeek = tx.get(TradeOrder.class, orderId);
                     tx.getForUpdate(UserAccount.class, orderPeek.ownerId());
                     var order = tx.getForUpdate(TradeOrder.class, orderId);
                     requireSelfOperatedForBank(tx, order);
                     require(!order.ownerId().equals(bankClaimOperator.userId())
                             && !authorization.isMerchantMember(tx, bankClaimOperator, order.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     require(!command.receivedAt().isBefore(order.createdAt().minusSeconds(300)),
-                            "INVALID_BANK_RECEIVED_TIME");
+                            PaymentErrorCode.INVALID_BANK_RECEIVED_TIME);
                     // 1. 锁定已有支付单或按未付订单补建 BANK 支付单
                     var existing = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
                     boolean wasSucceeded = existing.isPresent() && existing.get().isPaid();
@@ -288,11 +295,11 @@ public final class PaymentCases {
                     if (existing.isPresent()) {
                         var targetPayment = existing.get();
                         if (!targetPayment.isBank()) {
-                            require(targetPayment.isClosed(), "NOT_BANK_PAYMENT");
+                            require(targetPayment.isClosed(), PaymentErrorCode.NOT_BANK_PAYMENT);
                             targetPayment = targetPayment.switchClosedChannelToBank();
                             tx.save(targetPayment, existing.get().version());
                         } else if (!wasSucceeded) {
-                            require(!hasSubmittedVoucher(tx, targetPayment), "VOUCHER_REVIEW_REQUIRED");
+                            require(!hasSubmittedVoucher(tx, targetPayment), PaymentErrorCode.VOUCHER_REVIEW_REQUIRED);
                         }
                         confirmed = applyFact(tx, bankClaimOperator, targetPayment, command.amountCents(),
                                 command.payeeRef(), bankReference,
@@ -300,7 +307,7 @@ public final class PaymentCases {
                         closeSiblingSubmittedVouchers(tx, confirmed, bankClaimOperator.userId(), bankReference, null);
                     } else {
                         require(Set.of("PENDING_PAYMENT", "CLOSING", "CANCELLED").contains(order.state())
-                                && order.paymentState().equals("UNPAID"), "ORDER_NOT_PAYABLE");
+                                && order.paymentState().equals("UNPAID"), TradeErrorCode.ORDER_NOT_PAYABLE);
                         var initialState = order.state().equals("CANCELLED")
                                 ? PaymentOrderState.CLOSED
                                 : PaymentOrderState.PENDING;
@@ -322,14 +329,14 @@ public final class PaymentCases {
                     authorization.platform(tx, bankClaimOperator, "platform.payment.verify");
                     require(!committed.ownerId().equals(bankClaimOperator.userId())
                             && !authorization.isMerchantMember(tx, bankClaimOperator, committed.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
     public PaymentOrder testConfirm(Actor financeOperator, String key, ScalarRequests.TestPayment command) {
         return commandKernel.write(financeOperator, "ConfirmTestPayment", key, command, PaymentOrder.class,
                 tx -> authorization.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
                     require(!runtime.settings().liveMode() && runtime.settings().testPaymentEnabled(),
-                            "TEST_CHANNEL_DISABLED");
+                            CommonErrorCode.TEST_CHANNEL_DISABLED);
                     String tradeNo = Checks.text(command.providerTradeNo(), "EXTERNAL_TRANSACTION", 160);
                     var pPeek = tx.get(PaymentOrder.class, command.paymentId());
                     tx.getForUpdate(UserAccount.class, pPeek.ownerId());
@@ -337,17 +344,17 @@ public final class PaymentCases {
                     var paymentOrder = tx.getForUpdate(PaymentOrder.class, command.paymentId());
                     require(!paymentOrder.ownerId().equals(financeOperator.userId())
                             && !authorization.isMerchantMember(tx, financeOperator, paymentOrder.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
-                    require(paymentOrder.isTest(), "NOT_TEST_PAYMENT");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
+                    require(paymentOrder.isTest(), CommonErrorCode.NOT_TEST_PAYMENT);
                     return applyFact(tx, financeOperator, paymentOrder, command.amountCents(), command.payeeRef(),
                             tradeNo, runtime.now());
                 }, (tx, committed) -> {
                     authorization.platform(tx, financeOperator, "platform.payment.verify");
                     require(!runtime.settings().liveMode() && runtime.settings().testPaymentEnabled(),
-                            "TEST_CHANNEL_DISABLED");
+                            CommonErrorCode.TEST_CHANNEL_DISABLED);
                     require(!committed.ownerId().equals(financeOperator.userId())
                             && !authorization.isMerchantMember(tx, financeOperator, committed.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
     /** 仅接收已经由可信适配器验证的事实；不提供任意前端调用入口。 */
@@ -355,7 +362,8 @@ public final class PaymentCases {
             String external,
             Instant paidAt) {
         external = Checks.text(external, "EXTERNAL_TRANSACTION", 160);
-        require(amount == paymentOrder.amountCents() && paymentOrder.payeeRef().equals(payee), "PAYMENT_FACT_MISMATCH");
+        require(amount == paymentOrder.amountCents() && paymentOrder.payeeRef().equals(payee),
+                PaymentErrorCode.PAYMENT_FACT_MISMATCH);
         var order = tx.getForUpdate(TradeOrder.class, paymentOrder.orderId());
         paymentOrder = tx.getForUpdate(PaymentOrder.class, paymentOrder.id());
         // 1. 按渠道唯一认领外部交易流水号，并拦截同单异号二次入账
@@ -368,7 +376,7 @@ public final class PaymentCases {
             require(caseSensitiveTradeNo
                     ? external.equals(paymentOrder.providerTradeNo())
                     : external.equalsIgnoreCase(paymentOrder.providerTradeNo()),
-                    "SECOND_PAYMENT_NEEDS_RECONCILIATION");
+                    PaymentErrorCode.SECOND_PAYMENT_NEEDS_RECONCILIATION);
             return paymentOrder;
         }
         // 2. 落库实收状态，并在库存预占仍有效时确认扣减，否则转入付款异常留痕
@@ -403,10 +411,10 @@ public final class PaymentCases {
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
                     if (order.state().equals("CANCELLED") || order.state().equals("CLOSING"))
                         return order;
-                    require(order.state().equals("PENDING_PAYMENT"), "ORDER_NOT_CANCELLABLE");
+                    require(order.state().equals("PENDING_PAYMENT"), TradeErrorCode.ORDER_NOT_CANCELLABLE);
                     var payment = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
                     if (payment.isPresent() && !payment.get().isClosed()) {
-                        require(payment.get().isPending(), "ORDER_NOT_CANCELLABLE");
+                        require(payment.get().isPending(), TradeErrorCode.ORDER_NOT_CANCELLABLE);
                         var closing = order.closing();
                         tx.save(closing, order.version());
                         eventJournal.emit(tx, buyer, "OrderCloseRequested", closing);
@@ -421,12 +429,13 @@ public final class PaymentCases {
                     String closeRef = Checks.text(command.bankCheckReference(), "CLOSE_EVIDENCE", 200);
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
                     var payment = tx.getForUpdate(PaymentOrder.class, command.paymentId());
-                    require(payment.orderId().equals(order.id()), "PAYMENT_ORDER_MISMATCH");
+                    require(payment.orderId().equals(order.id()), PaymentErrorCode.PAYMENT_ORDER_MISMATCH);
                     require(!financeOperator.userId().equals(order.ownerId())
                             && !authorization.isMerchantMember(tx, financeOperator, order.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
-                    require(order.state().equals("CLOSING"), "ORDER_NOT_CLOSING");
-                    require(payment.channelEnum().supportsManualUnpaidClose(), "CHANNEL_CLOSE_ADAPTER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
+                    require(order.state().equals("CLOSING"), TradeErrorCode.ORDER_NOT_CLOSING);
+                    require(payment.channelEnum().supportsManualUnpaidClose(),
+                            CommonErrorCode.CHANNEL_CLOSE_ADAPTER_REQUIRED);
                     var closed = payment.close();
                     tx.save(closed, payment.version());
                     closeSiblingSubmittedVouchers(tx, closed, financeOperator.userId(), closeRef, null);
@@ -435,13 +444,13 @@ public final class PaymentCases {
                     authorization.platform(tx, financeOperator, "platform.payment.verify");
                     require(!financeOperator.userId().equals(committed.ownerId())
                             && !authorization.isMerchantMember(tx, financeOperator, committed.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
     TradeOrder cancelAndRelease(Repository tx, Actor cancellingActor, TradeOrder order) {
         var inventory = reservations.apply(tx);
         var hold = inventory.lock(order.id());
-        require(hold.isReserved(), "RESERVATION_NOT_ACTIVE");
+        require(hold.isReserved(), InventoryErrorCode.RESERVATION_NOT_ACTIVE);
         inventory.release(hold);
         var cancelled = order.cancel();
         tx.save(cancelled, order.version());

@@ -1,5 +1,6 @@
 package com.yifulu.market.infrastructure.json;
 
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.*;
 import java.lang.reflect.*;
 import java.math.BigDecimal;
@@ -40,7 +41,7 @@ public final class RecordJsonCodec implements Codec {
 
     private void write(Object value, StringBuilder jsonOutput, int depth) {
         if (depth > 64)
-            throw new BusinessException("JSON_TOO_DEEP");
+            throw new BusinessException(CodecErrorCode.JSON_TOO_DEEP);
         if (value == null) {
             jsonOutput.append("null");
             return;
@@ -59,7 +60,7 @@ public final class RecordJsonCodec implements Codec {
         }
         if (value instanceof Number n) {
             if (n instanceof Double || n instanceof Float) {
-                throw new BusinessException("FLOATING_POINT_NOT_ALLOWED");
+                throw new BusinessException(CodecErrorCode.FLOATING_POINT_NOT_ALLOWED);
             }
             jsonOutput.append(n);
             return;
@@ -70,7 +71,7 @@ public final class RecordJsonCodec implements Codec {
             var sorted = new TreeMap<String, Object>();
             map.forEach((k, x) -> {
                 if (!(k instanceof String))
-                    throw new BusinessException("JSON_MAP_KEY");
+                    throw new BusinessException(CodecErrorCode.JSON_MAP_KEY);
                 sorted.put((String) k, x);
             });
             for (var e : sorted.entrySet()) {
@@ -112,7 +113,7 @@ public final class RecordJsonCodec implements Codec {
             write(map, jsonOutput, depth + 1);
             return;
         }
-        throw new BusinessException("UNSUPPORTED_JSON_TYPE");
+        throw new BusinessException(CodecErrorCode.UNSUPPORTED_JSON_TYPE);
     }
 
     private void quote(String s, StringBuilder jsonOutput) {
@@ -139,7 +140,7 @@ public final class RecordJsonCodec implements Codec {
     @Override
     public Object parse(String json) {
         if (json == null || json.length() > 64_000_000)
-            throw new BusinessException("JSON_SIZE_LIMIT");
+            throw new BusinessException(CodecErrorCode.JSON_SIZE_LIMIT);
         return new Parser(json).all();
     }
 
@@ -174,7 +175,7 @@ public final class RecordJsonCodec implements Codec {
     private Object convertType(Object value, Type type, boolean snapshotMode) {
         if (value == null) {
             if (type instanceof Class<?> pc && pc.isPrimitive()) {
-                throw new BusinessException("JSON_REQUIRED_PRIMITIVE");
+                throw new BusinessException(CodecErrorCode.JSON_REQUIRED_PRIMITIVE);
             }
             return null;
         }
@@ -183,7 +184,7 @@ public final class RecordJsonCodec implements Codec {
             Type[] args = p.getActualTypeArguments();
             if (raw == Map.class) {
                 if (!(value instanceof Map<?, ?> m))
-                    throw new BusinessException("JSON_EXPECTED_MAP");
+                    throw new BusinessException(CodecErrorCode.JSON_EXPECTED_MAP);
                 var out = new LinkedHashMap<>();
                 m.forEach((k, v) -> out.put(convertType(k, args[0], snapshotMode),
                         convertType(v, args[1], snapshotMode)));
@@ -191,26 +192,26 @@ public final class RecordJsonCodec implements Codec {
             }
             if (raw == List.class || raw == Set.class) {
                 if (!(value instanceof List<?> l))
-                    throw new BusinessException("JSON_EXPECTED_LIST");
+                    throw new BusinessException(CodecErrorCode.JSON_EXPECTED_LIST);
                 Collection<Object> out = raw == Set.class ? new LinkedHashSet<>() : new ArrayList<>();
                 l.forEach(x -> out.add(convertType(x, args[0], snapshotMode)));
                 if (raw == Set.class && out.size() != l.size())
-                    throw new BusinessException("DUPLICATE_SET_VALUE");
+                    throw new BusinessException(CodecErrorCode.DUPLICATE_SET_VALUE);
                 return out;
             }
-            throw new BusinessException("UNSUPPORTED_GENERIC_TYPE");
+            throw new BusinessException(CodecErrorCode.UNSUPPORTED_GENERIC_TYPE);
         }
         Class<?> targetClass = (Class<?>) type;
         if (targetClass == Object.class)
             return value;
         if (targetClass == String.class) {
             if (!(value instanceof String))
-                throw new BusinessException("JSON_EXPECTED_STRING");
+                throw new BusinessException(CodecErrorCode.JSON_EXPECTED_STRING);
             return value;
         }
         if (targetClass.isEnum()) {
             if (!(value instanceof String rawEnum))
-                throw new BusinessException("JSON_EXPECTED_STRING");
+                throw new BusinessException(CodecErrorCode.JSON_EXPECTED_STRING);
             String normalized = rawEnum.strip();
             if (normalized.isEmpty()) {
                 return null;
@@ -222,13 +223,17 @@ public final class RecordJsonCodec implements Codec {
                 }
             }
             if (constants != null && constants.length > 0 && constants[0] instanceof CodedEnum coded) {
+                ErrorCode invalidError = coded.invalidError();
+                if (invalidError != null) {
+                    throw new BusinessException(invalidError);
+                }
                 throw new BusinessException(coded.invalidCode());
             }
             throw new BusinessException("INVALID_ENUM_" + targetClass.getSimpleName().toUpperCase(Locale.ROOT));
         }
         if (targetClass == boolean.class || targetClass == Boolean.class) {
             if (!(value instanceof Boolean))
-                throw new BusinessException("JSON_EXPECTED_BOOLEAN");
+                throw new BusinessException(CodecErrorCode.JSON_EXPECTED_BOOLEAN);
             return value;
         }
         if (targetClass == long.class || targetClass == Long.class || targetClass == int.class
@@ -241,23 +246,23 @@ public final class RecordJsonCodec implements Codec {
                     return n.intValueExact();
                 return n.longValueExact();
             } catch (ArithmeticException e) {
-                throw new BusinessException("JSON_INTEGER_REQUIRED");
+                throw new BusinessException(CodecErrorCode.JSON_INTEGER_REQUIRED);
             }
         }
         if (targetClass == Instant.class) {
             try {
                 return Instant.parse((String) value);
             } catch (Exception e) {
-                throw new BusinessException("INVALID_INSTANT");
+                throw new BusinessException(CommonErrorCode.INVALID_INSTANT);
             }
         }
         if (targetClass.isRecord()) {
             if (!(value instanceof Map<?, ?> rawMap))
-                throw new BusinessException("JSON_EXPECTED_OBJECT");
+                throw new BusinessException(CodecErrorCode.JSON_EXPECTED_OBJECT);
             var stringKeyed = new LinkedHashMap<String, Object>();
             rawMap.forEach((k, v) -> {
                 if (!(k instanceof String sk))
-                    throw new BusinessException("JSON_MAP_KEY");
+                    throw new BusinessException(CodecErrorCode.JSON_MAP_KEY);
                 stringKeyed.put(sk, v);
             });
             Map<String, Object> upcastFields = upcasters.apply(targetClass, stringKeyed);
@@ -296,14 +301,14 @@ public final class RecordJsonCodec implements Codec {
                 throw new IllegalStateException(e);
             }
         }
-        throw new BusinessException("UNSUPPORTED_JSON_TYPE");
+        throw new BusinessException(CodecErrorCode.UNSUPPORTED_JSON_TYPE);
     }
 
     private static BusinessException unknownFieldException(String key) {
         if (key != null && !key.isEmpty() && key.length() <= 64 && key.matches("[A-Za-z0-9_.-]+")) {
             return new BusinessException("UNKNOWN_FIELD_" + key);
         }
-        return new BusinessException("UNKNOWN_FIELD");
+        return new BusinessException(CodecErrorCode.UNKNOWN_FIELD);
     }
 
     private static Object defaultPrimitiveValue(Class<?> primitiveType) {
@@ -313,7 +318,7 @@ public final class RecordJsonCodec implements Codec {
             return Integer.valueOf(0);
         if (primitiveType == long.class)
             return Long.valueOf(0L);
-        throw new BusinessException("JSON_REQUIRED_PRIMITIVE");
+        throw new BusinessException(CodecErrorCode.JSON_REQUIRED_PRIMITIVE);
     }
 
     private static final class Parser {
@@ -338,12 +343,12 @@ public final class RecordJsonCodec implements Codec {
         }
 
         void bad() {
-            throw new BusinessException("INVALID_JSON");
+            throw new BusinessException(CodecErrorCode.INVALID_JSON);
         }
 
         Object value(int depth) {
             if (depth > 64)
-                throw new BusinessException("JSON_TOO_DEEP");
+                throw new BusinessException(CodecErrorCode.JSON_TOO_DEEP);
             space();
             if (offset >= jsonText.length()) {
                 bad();
@@ -367,7 +372,7 @@ public final class RecordJsonCodec implements Codec {
                     if (!take(':'))
                         bad();
                     if (objectFields.containsKey(key))
-                        throw new BusinessException("DUPLICATE_JSON_FIELD");
+                        throw new BusinessException(CodecErrorCode.DUPLICATE_JSON_FIELD);
                     objectFields.put(key, value(depth + 1));
                     space();
                     if (take('}'))
@@ -384,7 +389,7 @@ public final class RecordJsonCodec implements Codec {
                     return list;
                 while (true) {
                     if (list.size() > 10000)
-                        throw new BusinessException("JSON_ARRAY_LIMIT");
+                        throw new BusinessException(CodecErrorCode.JSON_ARRAY_LIMIT);
                     list.add(value(depth + 1));
                     space();
                     if (take(']'))

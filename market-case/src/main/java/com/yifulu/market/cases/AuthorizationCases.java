@@ -1,4 +1,7 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
@@ -63,14 +66,14 @@ public final class AuthorizationCases {
                                 new Repository.Query(null, scopeId, null, cursor, 100));
                         for (var role : page) {
                             require(!role.code().equals(command.code())
-                                    || role.scopeTypeEnum() != scope, "ROLE_CODE_CONFLICT");
+                                    || role.scopeTypeEnum() != scope, IdentityErrorCode.ROLE_CODE_CONFLICT);
                         }
                         cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
                     } while (cursor != null);
                     String roleId = runtime.id("role");
                     String claimKey = runtime.security()
                             .hash(scope.name() + "|" + scopeId + "|" + command.code());
-                    require(tx.claimOwner("roleCode", claimKey).isEmpty(), "ROLE_CODE_CONFLICT");
+                    require(tx.claimOwner("roleCode", claimKey).isEmpty(), IdentityErrorCode.ROLE_CODE_CONFLICT);
                     try {
                         tx.claim("roleCode", claimKey, roleId);
                     } catch (com.yifulu.market.types.BusinessException ex) {
@@ -109,7 +112,7 @@ public final class AuthorizationCases {
                 tx -> {
                     var old = tx.get(RoleDefinition.class, command.roleId());
                     RoleScopeType scope = old.scopeTypeEnum();
-                    require(!PermissionCatalog.isPreset(scope, old.code()), "PRESET_ROLE_IMMUTABLE");
+                    require(!PermissionCatalog.isPreset(scope, old.code()), IdentityErrorCode.PRESET_ROLE_IMMUTABLE);
                     validatePermissions(scope, command.permissions());
                     if (scope.isMerchant()) {
                         requireSubsetGrant(tx, actor, old.scopeId(), old.permissions());
@@ -153,24 +156,26 @@ public final class AuthorizationCases {
                     RoleScopeType scope = RoleScopeType.parse(command.scopeType());
                     var lockedUser = tx.getForUpdate(UserAccount.class, command.userId());
                     if (command.enabled()) {
-                        require(lockedUser.enabled(), "ACCOUNT_DISABLED");
+                        require(lockedUser.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
                     }
                     var role = tx.get(RoleDefinition.class, command.roleId());
-                    require(role.scopeTypeEnum() == scope, "ROLE_SCOPE_MISMATCH");
+                    require(role.scopeTypeEnum() == scope, IdentityErrorCode.ROLE_SCOPE_MISMATCH);
                     String scopeId = scope.normalizeScopeId(command.scopeId());
-                    require(role.scopeId().equals(scopeId), "ROLE_SCOPE_MISMATCH");
-                    require(role.enabled() || !command.enabled(), "ROLE_DISABLED");
+                    require(role.scopeId().equals(scopeId), IdentityErrorCode.ROLE_SCOPE_MISMATCH);
+                    require(role.enabled() || !command.enabled(), IdentityErrorCode.ROLE_DISABLED);
                     if (scope.isMerchant()) {
                         var merchant = tx.get(Merchant.class, scopeId);
                         if (!merchant.ownerId().equals(actor.userId())) {
                             if (command.enabled()) {
-                                require(!command.userId().equals(actor.userId()), "SELF_ROLE_BINDING_FORBIDDEN");
+                                require(!command.userId().equals(actor.userId()),
+                                        CommonErrorCode.SELF_ROLE_BINDING_FORBIDDEN);
                             }
                             requireSubsetGrant(tx, actor, scopeId, role.permissions());
                         }
                     } else if (role.code().equals("ADMIN") && !command.enabled()) {
                         tx.getForUpdate(RoleDefinition.class, role.id());
-                        require(hasOtherActiveAdmin(tx, role.id(), command.userId()), "LAST_ADMIN_CANNOT_BE_REMOVED");
+                        require(hasOtherActiveAdmin(tx, role.id(), command.userId()),
+                                IdentityErrorCode.LAST_ADMIN_CANNOT_BE_REMOVED);
                     }
                     // 2. 合并历史重复绑定并按确定性绑定 ID 幂等落库、递增权限修订号
                     var matching = new ArrayList<RoleBinding>();
@@ -332,11 +337,11 @@ public final class AuthorizationCases {
             RoleScopeType scopeType,
             String scopeId,
             Set<String> roleCodes) {
-        require(scopeType != null, "INVALID_ROLE_SCOPE");
+        require(scopeType != null, IdentityErrorCode.INVALID_ROLE_SCOPE);
         String target = scopeType.normalizeScopeId(scopeId);
         Set<String> desired = roleCodes == null ? Set.of() : Set.copyOf(roleCodes);
         for (String code : desired) {
-            require(PermissionCatalog.isPreset(scopeType, code), "INVALID_ROLE_CODE");
+            require(PermissionCatalog.isPreset(scopeType, code), IdentityErrorCode.INVALID_ROLE_CODE);
         }
         // Bootstrap and legacy migration also replace bindings. Serialize them with invoice publication.
         if (scopeType.isPlatform())
@@ -392,7 +397,7 @@ public final class AuthorizationCases {
             RoleScopeType scopeType,
             String scopeId,
             String code) {
-        require(scopeType != null, "INVALID_ROLE_SCOPE");
+        require(scopeType != null, IdentityErrorCode.INVALID_ROLE_SCOPE);
         String target = scopeType.normalizeScopeId(scopeId);
         Set<String> permissions = PermissionCatalog.preset(scopeType, code);
         String roleId = presetRoleId(scopeType, target, code);
@@ -441,14 +446,15 @@ public final class AuthorizationCases {
 
     private void authorizeScope(
             ReadRepository tx, Actor actor, RoleScopeType scope, String scopeId, boolean requireActiveMerchant) {
-        require(scope != null, "INVALID_ROLE_SCOPE");
+        require(scope != null, IdentityErrorCode.INVALID_ROLE_SCOPE);
         if (scope.isPlatform()) {
             authorization.role(tx, actor, "ADMIN");
         } else {
             String normalizedId = scope.normalizeScopeId(scopeId);
             var merchant = authorization.merchant(tx, actor, normalizedId, "merchant.staff.manage");
             if (requireActiveMerchant) {
-                require(!Set.of("REJECTED", "SUSPENDED").contains(merchant.state()), "MERCHANT_NOT_ACTIVE");
+                require(!Set.of("REJECTED", "SUSPENDED").contains(merchant.state()),
+                        MerchantErrorCode.MERCHANT_NOT_ACTIVE);
             }
         }
     }
@@ -458,7 +464,7 @@ public final class AuthorizationCases {
         if (merchant.ownerId().equals(actor.userId()))
             return;
         var held = authorization.merchantPermissions(tx, actor, merchantId);
-        require(held.containsAll(requested), "PRIVILEGE_ESCALATION_FORBIDDEN");
+        require(held.containsAll(requested), CommonErrorCode.PRIVILEGE_ESCALATION_FORBIDDEN);
     }
 
     public boolean hasOtherActiveAdmin(Repository tx, String excludedUserId) {
@@ -486,9 +492,10 @@ public final class AuthorizationCases {
     }
 
     private static void validatePermissions(RoleScopeType scope, Set<String> permissions) {
-        require(permissions != null && PermissionCatalog.ALL.containsAll(permissions), "UNKNOWN_PERMISSION_CODE");
+        require(permissions != null && PermissionCatalog.ALL.containsAll(permissions),
+                IdentityErrorCode.UNKNOWN_PERMISSION_CODE);
         String prefix = scope.permissionPrefix();
         require(permissions.stream().allMatch(permission -> permission.startsWith(prefix)),
-                "ROLE_PERMISSION_SCOPE_MISMATCH");
+                IdentityErrorCode.ROLE_PERMISSION_SCOPE_MISMATCH);
     }
 }

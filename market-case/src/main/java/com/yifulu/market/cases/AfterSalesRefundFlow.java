@@ -1,5 +1,9 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
@@ -67,15 +71,15 @@ final class AfterSalesRefundFlow {
                     requireIndependentApprover(tx, refundApprover, refund);
                     require(payment.channel().equals("BANK")
                             || (!runtime.settings().liveMode() && payment.channel().equals("TEST")),
-                            "REFUND_CHANNEL_ADAPTER_REQUIRED");
+                            AfterSalesErrorCode.REFUND_CHANNEL_ADAPTER_REQUIRED);
                     if (payment.channel().equals("BANK") && runtime.settings().liveMode()) {
-                        require(normalized.refundedAt() != null, "INVALID_REFUND_TIME");
+                        require(normalized.refundedAt() != null, PaymentErrorCode.INVALID_REFUND_TIME);
                     }
                     if (normalized.refundedAt() != null) {
                         require(!normalized.refundedAt().isAfter(runtime.now().plusSeconds(300)),
-                                "INVALID_REFUND_TIME");
+                                PaymentErrorCode.INVALID_REFUND_TIME);
                         require(payment.paidAt() == null || !normalized.refundedAt().isBefore(payment.paidAt()),
-                                "INVALID_REFUND_TIME");
+                                PaymentErrorCode.INVALID_REFUND_TIME);
                     }
                     Instant providerRefundedAt = normalized.refundedAt() != null
                             ? normalized.refundedAt()
@@ -100,7 +104,7 @@ final class AfterSalesRefundFlow {
                     var refund = tx.getForUpdate(RefundOrder.class, targetRefundId);
                     require(!refund.ownerId().equals(financeOperator.userId())
                             && !authorization.isMerchantMember(tx, financeOperator, refund.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     if (refund.state().equals("CANCELLED"))
                         return refund;
                     var cancelled = refund.cancel(financeOperator.userId(), runtime.now());
@@ -128,16 +132,16 @@ final class AfterSalesRefundFlow {
                     authorization.platform(tx, financeOperator, "platform.payment.verify");
                     require(!committed.ownerId().equals(financeOperator.userId())
                             && !authorization.isMerchantMember(tx, financeOperator, committed.merchantId()),
-                            "MAKER_CHECKER_REQUIRED");
+                            CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
 
     void requireIndependentApprover(ReadRepository tx, Actor refundApprover, RefundOrder refund) {
         require(!refund.ownerId().equals(refundApprover.userId())
                 && !authorization.isMerchantMember(tx, refundApprover, refund.merchantId()),
-                "MAKER_CHECKER_REQUIRED");
+                CommonErrorCode.MAKER_CHECKER_REQUIRED);
         require(refund.requestedBy().isEmpty() || !refund.requestedBy().equals(refundApprover.userId()),
-                "MAKER_CHECKER_REQUIRED");
+                CommonErrorCode.MAKER_CHECKER_REQUIRED);
         if (refund.requestedBy().isEmpty() && refund.afterSalesId() != null && !refund.afterSalesId().isBlank()) {
             tx.find(AfterSalesCase.class, refund.afterSalesId()).ifPresent(afterCase -> {
                 String latestRequester = null;
@@ -147,7 +151,7 @@ final class AfterSalesRefundFlow {
                     }
                 }
                 if (latestRequester != null) {
-                    require(!latestRequester.equals(refundApprover.userId()), "MAKER_CHECKER_REQUIRED");
+                    require(!latestRequester.equals(refundApprover.userId()), CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 }
             });
         }
@@ -170,7 +174,7 @@ final class AfterSalesRefundFlow {
         require(amount == refund.amountCents() && order.id().equals(payment.orderId())
                 && order.merchantId().equals(payment.merchantId()) && order.merchantId().equals(refund.merchantId())
                 && order.ownerId().equals(payment.ownerId()) && order.ownerId().equals(refund.ownerId()),
-                "REFUND_FACT_MISMATCH");
+                PaymentErrorCode.REFUND_FACT_MISMATCH);
         String effectiveChannel = settlementChannel != null && !settlementChannel.isBlank()
                 ? settlementChannel.strip().toUpperCase(Locale.ROOT)
                 : payment.channel();
@@ -182,7 +186,7 @@ final class AfterSalesRefundFlow {
             require(effectiveChannel.equals("WECHAT")
                     ? external.equals(refund.providerRefundNo())
                     : external.equalsIgnoreCase(refund.providerRefundNo()),
-                    "REFUND_REFERENCE_MISMATCH");
+                    AfterSalesErrorCode.REFUND_REFERENCE_MISMATCH);
             return refund;
         }
 
@@ -199,7 +203,7 @@ final class AfterSalesRefundFlow {
         if (refund.afterSalesId() != null) {
             var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
             require(after.orderId().equals(order.id()) && after.ownerId().equals(order.ownerId())
-                    && after.merchantId().equals(order.merchantId()), "REFUND_FACT_MISMATCH");
+                    && after.merchantId().equals(order.merchantId()), PaymentErrorCode.REFUND_FACT_MISMATCH);
             var confirmedQuantities = after.allocation().quantities();
             var byShipment = new TreeMap<String, Map<String, Integer>>();
             var pending = new TreeMap<String, RefundBudget.PendingLine>();
@@ -247,7 +251,7 @@ final class AfterSalesRefundFlow {
                     fulfillment.inTransitByLine()).withPending(after.id(), pending);
             for (var parcel : byShipment.entrySet()) {
                 var shipment = tx.getForUpdate(Shipment.class, parcel.getKey());
-                require(returnFlow.sameOrder(order, shipment), "INVALID_REFUND_SHIPMENT");
+                require(returnFlow.sameOrder(order, shipment), SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
                 tx.save(shipment.refundInTransit(parcel.getValue()), shipment.version());
             }
             for (var cancelEntry : fulfillment.cancelledByShipment().entrySet()) {

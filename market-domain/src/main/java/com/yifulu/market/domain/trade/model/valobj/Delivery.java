@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.trade.model.valobj;
 
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.types.*;
 import static com.yifulu.market.types.BusinessException.require;
@@ -15,7 +16,7 @@ public record Delivery(
         String pickupPointPhone,
         String pickupPointHours) {
     public Delivery {
-        require(method != null, "INVALID_DELIVERY");
+        require(method != null, CommonErrorCode.INVALID_DELIVERY);
         receiver = Checks.text(receiver, "RECEIVER", 80);
         phone = Checks.text(phone, "PHONE", 40);
         pickupPointId = optionalText(pickupPointId, "PICKUP_POINT_ID", 80);
@@ -23,7 +24,7 @@ public record Delivery(
         pickupPointPhone = optionalText(pickupPointPhone, "PICKUP_POINT_PHONE", 40);
         pickupPointHours = optionalText(pickupPointHours, "PICKUP_POINT_HOURS", 120);
         if (method == DeliveryMethod.SHIP) {
-            require(pickupPointId.isEmpty() && pickupPointName.isEmpty(), "INVALID_DELIVERY");
+            require(pickupPointId.isEmpty() && pickupPointName.isEmpty(), CommonErrorCode.INVALID_DELIVERY);
             address = Checks.text(address, "ADDRESS", 500);
         } else {
             address = optionalText(address, "ADDRESS", 500);

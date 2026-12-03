@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.trade.model.valobj;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import java.util.*;
 import com.yifulu.market.types.*;
@@ -17,7 +18,7 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
             sources = Map.copyOf(sources);
             require(sources.values().stream().allMatch(n -> n > 0)
                     && (sources.isEmpty() || sources.values().stream().mapToLong(Integer::longValue).sum() >= quantity),
-                    "INVALID_REFUND_ATTRIBUTION");
+                    TradeErrorCode.INVALID_REFUND_ATTRIBUTION);
         }
         /** A paid fact contradicts the selected source. No parcel may absorb or release these units. */
         public static PendingLine conflicting(int quantity) {
@@ -27,7 +28,7 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
             return Math.min(quantity, sources.getOrDefault(source, 0));
         }
         PendingLine allocate(String source, int count) {
-            require(count > 0 && count <= possible(source), "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+            require(count > 0 && count <= possible(source), TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
             if (count == quantity)
                 return null;
             var next = new TreeMap<>(sources);
@@ -81,7 +82,7 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
             long unresolved = pending.values().stream().map(lines -> lines.get(key)).filter(Objects::nonNull)
                     .mapToLong(PendingLine::quantity).sum();
             require(uq >= 0 && tq >= 0 && uq + (long) tq + unresolved <= paidQty.getOrDefault(key, 0),
-                    "REFUND_BUDGET_INVARIANT");
+                    TradeErrorCode.REFUND_BUDGET_INVARIANT);
         }
     }
     public RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> paidQty,
@@ -120,15 +121,15 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         if (lines.isEmpty())
             return this;
         var pending = new TreeMap<>(pendingAttribution);
-        require(pending.putIfAbsent(caseId, Map.copyOf(lines)) == null, "REFUND_ALREADY_ATTRIBUTED");
+        require(pending.putIfAbsent(caseId, Map.copyOf(lines)) == null, TradeErrorCode.REFUND_ALREADY_ATTRIBUTED);
         return new RefundBudget(heldQty, paidQty, heldCents, paidCents, freightHeld, freightPaid,
                 unshippedRefundedQty, inTransitRefundedQty, pending);
     }
     public RefundBudget attribute(String caseId, String line, String source, int count, boolean pickup, int capacity) {
-        require(count > 0 && count <= capacity, "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+        require(count > 0 && count <= capacity, TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
         var lines = new TreeMap<>(pendingAttribution.getOrDefault(caseId, Map.of()));
         var previous = lines.get(line);
-        require(previous != null, "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+        require(previous != null, TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
         var remaining = previous.allocate(source, count);
         if (remaining == null)
             lines.remove(line);
@@ -167,7 +168,7 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
             if (!sources.equals(previous.sources())) {
                 var lines = new TreeMap<>(entry.getValue());
                 require(sources.values().stream().mapToLong(Integer::longValue).sum() >= previous.quantity(),
-                        "HISTORICAL_REFUND_QUANTITY_EXCEEDED");
+                        TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
                 lines.put(line, new PendingLine(previous.quantity(), sources));
                 entry.setValue(lines);
                 changed = true;
@@ -185,20 +186,20 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         return paidCents.values().stream().mapToLong(Long::longValue).sum() + freightPaid;
     }
     public Reserved reserve(List<OrderLine> lines, Map<String, Integer> requested, boolean freight, long freightTotal) {
-        require(!requested.isEmpty(), "EMPTY_REFUND");
+        require(!requested.isEmpty(), TradeErrorCode.EMPTY_REFUND);
         var hq = new TreeMap<>(heldQty);
         var hc = new TreeMap<>(heldCents);
         var amounts = new TreeMap<String, Long>();
         for (var entry : requested.entrySet()) {
             var line = lines.stream().filter(x -> x.lineId().equals(entry.getKey())).findFirst()
-                    .orElseThrow(() -> new BusinessException("INVALID_ORDER_LINE"));
+                    .orElseThrow(() -> new BusinessException(TradeErrorCode.INVALID_ORDER_LINE));
             int qty = Checks.qty(entry.getValue());
             int currentHeldQty = heldQty.getOrDefault(line.lineId(), 0);
             if (line.goodsCents() % line.quantity() != 0) {
-                require(currentHeldQty == 0, "NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS");
+                require(currentHeldQty == 0, TradeErrorCode.NON_DIVISIBLE_LINE_AFTERSALES_IN_PROGRESS);
             }
             int remaining = line.quantity() - currentHeldQty - paidQty.getOrDefault(line.lineId(), 0);
-            require(qty <= remaining, "REFUND_QUANTITY_EXCEEDED");
+            require(qty <= remaining, SharedDomainErrorCode.REFUND_QUANTITY_EXCEEDED);
             long moneyRemaining = line.goodsCents() - heldCents.getOrDefault(line.lineId(), 0L)
                     - paidCents.getOrDefault(line.lineId(), 0L);
             // 非整除议价行已限制同时仅一笔在途售后；当无在途售后且本次清零全部剩余可退数量时结清分币尾差，确保多笔顺序退满 100% 金额。
@@ -206,13 +207,13 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
             long amount = (currentHeldQty == 0 && qty == remaining)
                     ? moneyRemaining
                     : Math.min(moneyRemaining, proportional);
-            require(amount > 0 && amount <= moneyRemaining, "REFUND_AMOUNT_EXCEEDED");
+            require(amount > 0 && amount <= moneyRemaining, SharedDomainErrorCode.REFUND_AMOUNT_EXCEEDED);
             hq.merge(line.lineId(), qty, Math::addExact);
             hc.merge(line.lineId(), amount, Math::addExact);
             amounts.put(line.lineId(), amount);
         }
         long freightAmount = freight ? freightTotal - freightHeld - freightPaid : 0;
-        require(!freight || freightAmount > 0, "FREIGHT_ALREADY_REFUNDED");
+        require(!freight || freightAmount > 0, TradeErrorCode.FREIGHT_ALREADY_REFUNDED);
         var allocation = new Allocation(requested, amounts, freightAmount);
         return new Reserved(new RefundBudget(hq, paidQty, hc, paidCents, freightHeld + freightAmount, freightPaid,
                 unshippedRefundedQty, inTransitRefundedQty, pendingAttribution), allocation);
@@ -241,13 +242,13 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         var uq = new TreeMap<>(unshippedRefundedQty);
         var tq = new TreeMap<>(inTransitRefundedQty);
         value.quantities.forEach((id, qty) -> {
-            require(hq.getOrDefault(id, 0) >= qty, "REFUND_HOLD_MISMATCH");
+            require(hq.getOrDefault(id, 0) >= qty, TradeErrorCode.REFUND_HOLD_MISMATCH);
             hq.put(id, hq.get(id) - qty);
             if (paid)
                 pq.merge(id, qty, Math::addExact);
         });
         value.cents.forEach((id, amount) -> {
-            require(hc.getOrDefault(id, 0L) >= amount, "REFUND_HOLD_MISMATCH");
+            require(hc.getOrDefault(id, 0L) >= amount, TradeErrorCode.REFUND_HOLD_MISMATCH);
             hc.put(id, hc.get(id) - amount);
             if (paid)
                 pc.merge(id, amount, Math::addExact);
@@ -264,14 +265,14 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
                 int ud = uObj == null ? -1 : uObj;
                 int td = tObj == null ? -1 : tObj;
                 require(ud >= 0 && td >= 0 && Math.addExact(ud, td) <= value.quantities.getOrDefault(id, 0),
-                        "REFUND_HOLD_MISMATCH");
+                        TradeErrorCode.REFUND_HOLD_MISMATCH);
                 if (ud > 0)
                     uq.merge(id, ud, Math::addExact);
                 if (td > 0)
                     tq.merge(id, td, Math::addExact);
             }
         }
-        require(freightHeld >= value.freightCents, "REFUND_HOLD_MISMATCH");
+        require(freightHeld >= value.freightCents, TradeErrorCode.REFUND_HOLD_MISMATCH);
         return new RefundBudget(hq, pq, hc, pc, freightHeld - value.freightCents,
                 freightPaid + (paid ? value.freightCents : 0), uq, tq, pendingAttribution);
     }

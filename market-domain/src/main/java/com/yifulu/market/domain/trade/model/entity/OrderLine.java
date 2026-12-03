@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.trade.model.entity;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.types.*;
 import static com.yifulu.market.types.BusinessException.require;
@@ -12,7 +13,7 @@ public record OrderLine(String lineId, String listingId, String stockId, long co
         Checks.text(stockId, "STOCK", 80);
         Checks.qty(quantity);
         Checks.amount(goodsCents);
-        require(goodsCents > 0, "PRICE_MUST_BE_POSITIVE");
+        require(goodsCents > 0, SharedDomainErrorCode.PRICE_MUST_BE_POSITIVE);
         Checks.text(disclosureSnapshot, "SNAPSHOT", 40000);
         fulfillmentMode = fulfillmentMode == null ? FulfillmentMode.COMPANY_WAREHOUSE : fulfillmentMode;
         supplierId = supplierId == null ? "" : supplierId.strip();
@@ -22,7 +23,7 @@ public record OrderLine(String lineId, String listingId, String stockId, long co
             if (supplierCostCents != null)
                 Checks.amount(supplierCostCents);
         } else {
-            require(supplierId.isEmpty(), "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
+            require(supplierId.isEmpty(), SharedDomainErrorCode.WAREHOUSE_SUPPLIER_NOT_ALLOWED);
             supplierCostCents = null;
         }
     }

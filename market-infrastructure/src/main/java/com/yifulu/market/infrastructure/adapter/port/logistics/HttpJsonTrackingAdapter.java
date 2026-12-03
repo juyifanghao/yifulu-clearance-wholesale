@@ -1,5 +1,6 @@
 package com.yifulu.market.infrastructure.adapter.port.logistics;
 
+import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
 import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory.Wire;
 import com.yifulu.market.types.BusinessException;
@@ -46,7 +47,7 @@ final class HttpJsonTrackingAdapter implements LogisticsTrackingPort {
         var response = wire.send("POST", endpoint,
                 Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey),
                 codec.encode(payload));
-        BusinessException.require(response.status() == 200, "LOGISTICS_TRACKING_UNAVAILABLE");
+        BusinessException.require(response.status() == 200, GatewayErrorCode.LOGISTICS_TRACKING_UNAVAILABLE);
         var parsed = (Map<String, Object>) codec.parse(response.body());
         String state = parsed.get("state") instanceof String stateText ? stateText : "IN_TRANSIT";
         var events = new ArrayList<TrackingEvent>();

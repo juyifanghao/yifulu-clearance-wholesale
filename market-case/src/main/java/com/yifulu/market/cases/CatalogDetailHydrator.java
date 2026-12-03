@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
@@ -79,11 +80,11 @@ final class CatalogDetailHydrator {
         runtime.validation().requireSceneEnabled(listing.scene());
         listing.purchasable();
         var merchant = tx.get(Merchant.class, listing.merchantId());
-        require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
+        require(merchant.state().equals("ACTIVE"), CommonErrorCode.NOT_FOUND);
         runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
         var legacyAvailability = new ArrayList<LegacyAvailability>(1);
         var result = publicView(tx, listing, legacyAvailability);
-        require(result != null, "NOT_FOUND");
+        require(result != null, CommonErrorCode.NOT_FOUND);
         applyLegacyAvailability(tx, legacyAvailability);
         result.put("pickupPoints", enabledPickupPoints(tx, listing.merchantId()));
         if (listing.scene().equals("WHOLESALE")) {

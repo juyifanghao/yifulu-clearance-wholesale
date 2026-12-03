@@ -1,4 +1,5 @@
 package com.yifulu.market.infrastructure.gateway.wechat;
+import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.types.BusinessException;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
@@ -63,19 +64,19 @@ public final class WechatV3Crypto {
                     nonce = h.get("wechatpay-nonce"), sig = h.get("wechatpay-signature");
             if (serial == null || ts == null || nonce == null || sig == null || !trusted.containsKey(serial)
                     || nonce.length() > 128 || sig.startsWith("WECHATPAY/SIGNTEST/"))
-                throw new BusinessException("WECHAT_SIGNATURE_INVALID");
+                throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
             long time = Long.parseLong(ts), now = clock.instant().getEpochSecond();
             if (time < now - 300 || time > now + 300)
-                throw new BusinessException("WECHAT_TIMESTAMP_INVALID");
+                throw new BusinessException(GatewayErrorCode.WECHAT_TIMESTAMP_INVALID);
             Signature verifier = Signature.getInstance("SHA256withRSA");
             verifier.initVerify(trusted.get(serial));
             verifier.update((ts + "\n" + nonce + "\n" + body + "\n").getBytes(StandardCharsets.UTF_8));
             if (!verifier.verify(Base64.getDecoder().decode(sig)))
-                throw new BusinessException("WECHAT_SIGNATURE_INVALID");
+                throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
-            throw new BusinessException("WECHAT_SIGNATURE_INVALID");
+            throw new BusinessException(GatewayErrorCode.WECHAT_SIGNATURE_INVALID);
         }
     }
     public static String decrypt(String key, String nonce, String associated, String cipher) {
@@ -90,7 +91,7 @@ public final class WechatV3Crypto {
                 aes.updateAAD(associated.getBytes(StandardCharsets.UTF_8));
             return new String(aes.doFinal(Base64.getDecoder().decode(cipher)), StandardCharsets.UTF_8);
         } catch (Exception e) {
-            throw new BusinessException("WECHAT_DECRYPTION_FAILED");
+            throw new BusinessException(GatewayErrorCode.WECHAT_DECRYPTION_FAILED);
         }
     }
 }

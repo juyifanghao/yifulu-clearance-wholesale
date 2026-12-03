@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.merchant.model.aggregate;
 
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.SupplierState;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -40,7 +41,7 @@ public record Supplier(
         if (memberUserIds == null || memberUserIds.isEmpty()) {
             memberUserIds = Set.of();
         } else {
-            require(memberUserIds.size() <= 50, "TOO_MANY_SUPPLIER_MEMBERS");
+            require(memberUserIds.size() <= 50, MerchantErrorCode.TOO_MANY_SUPPLIER_MEMBERS);
             var normalized = new TreeSet<String>();
             for (String uid : memberUserIds)
                 normalized.add(Checks.text(uid, "USER_ID", 80));
@@ -70,7 +71,7 @@ public record Supplier(
     }
 
     public Supplier changeState(SupplierState nextState, String newNote) {
-        require(nextState != null, "INVALID_SUPPLIER_STATE");
+        require(nextState != null, MerchantErrorCode.INVALID_SUPPLIER_STATE);
         return new Supplier(id, version + 1, merchantId, name, contactName, contactPhone,
                 nextState.name(), memberUserIds, apiKeyHash, apiKeyPrefix, newNote == null ? note : newNote);
     }

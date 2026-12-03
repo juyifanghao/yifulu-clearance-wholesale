@@ -70,8 +70,8 @@ class ApiRouterDecompositionTest {
             assertEquals(401, ApiRouter.httpStatus(code), code);
         }
 
-        // 403 Forbidden / disabled / governance blocks
-        for (String code : List.of("FORBIDDEN", "MERCHANT_FORBIDDEN", "MAKER_CHECKER_REQUIRED",
+        // 403 Forbidden / disabled / governance blocks (explicit ErrorCode registration)
+        for (String code : List.of("FORBIDDEN", "PRIVILEGE_ESCALATION_FORBIDDEN", "MAKER_CHECKER_REQUIRED",
                 "ACCOUNT_DISABLED", "SUPPLIER_DISABLED", "PC_STOREFRONT_DISABLED")) {
             assertEquals(403, HttpStatusMapper.businessStatus(code), code);
             assertEquals(403, ApiRouter.httpStatus(code), code);
@@ -82,7 +82,7 @@ class ApiRouterDecompositionTest {
         assertEquals(404, ApiRouter.httpStatus("NOT_FOUND"));
 
         // 409 Conflict / repreview / stock / idempotency / deletion obligations
-        for (String code : List.of("VERSION_CONFLICT", "DATABASE_RETRYABLE_CONFLICT", "QUOTE_REPREVIEW_REQUIRED",
+        for (String code : List.of("VERSION_CONFLICT", "DATABASE_RETRYABLE_CONFLICT", "CHECKOUT_CHANGED_REPREVIEW",
                 "OUT_OF_STOCK", "IDEMPOTENCY_CONFLICT", "ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
                 "LAST_ADMIN_CANNOT_BE_REMOVED", "MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE")) {
             assertEquals(409, HttpStatusMapper.businessStatus(code), code);
@@ -100,8 +100,10 @@ class ApiRouterDecompositionTest {
             assertEquals(503, ApiRouter.httpStatus(code), code);
         }
 
-        // 422 Unprocessable business codes and edge/null inputs
-        for (String code : new String[]{"INVALID_QUANTITY", "UNMAPPED_DOMAIN_CODE", "", "   ", null}) {
+        // 422 Unprocessable business codes, unregistered substring lookalikes, and edge/null inputs
+        for (String code : new String[]{"INVALID_QUANTITY", "UNMAPPED_DOMAIN_CODE",
+                "UNREGISTERED_FORBIDDEN_LOOKALIKE", "UNREGISTERED_CONFLICT_LOOKALIKE",
+                "UNREGISTERED_NOT_CONFIGURED", "", "   ", null}) {
             assertEquals(422, HttpStatusMapper.businessStatus(code), "businessStatus for " + code);
             assertEquals(422, HttpStatusMapper.httpStatus(code), "httpStatus for " + code);
             assertEquals(422, ApiRouter.httpStatus(code), "ApiRouter.httpStatus for " + code);

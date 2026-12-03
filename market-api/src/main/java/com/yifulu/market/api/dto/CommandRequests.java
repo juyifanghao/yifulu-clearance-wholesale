@@ -1,5 +1,7 @@
 package com.yifulu.market.api.dto;
 
+import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.CodedEnum;
 import java.time.Instant;
 import java.util.List;
@@ -65,8 +67,8 @@ public final class CommandRequests {
         SELF_OPERATED, FACTORY, MERCHANT;
 
         @Override
-        public String invalidCode() {
-            return "INVALID_SELLER_TYPE";
+        public ErrorCode invalidError() {
+            return CommonErrorCode.INVALID_SELLER_TYPE;
         }
     }
 
@@ -74,8 +76,8 @@ public final class CommandRequests {
         SHIP, PICKUP;
 
         @Override
-        public String invalidCode() {
-            return "INVALID_DELIVERY";
+        public ErrorCode invalidError() {
+            return CommonErrorCode.INVALID_DELIVERY;
         }
     }
 
@@ -83,8 +85,8 @@ public final class CommandRequests {
         CLEARANCE, WHOLESALE;
 
         @Override
-        public String invalidCode() {
-            return "INVALID_SCENE";
+        public ErrorCode invalidError() {
+            return CommonErrorCode.INVALID_SCENE;
         }
     }
 
@@ -92,8 +94,8 @@ public final class CommandRequests {
         COMPANY_WAREHOUSE, SUPPLIER_DROPSHIP;
 
         @Override
-        public String invalidCode() {
-            return "INVALID_FULFILLMENT_MODE";
+        public ErrorCode invalidError() {
+            return CommonErrorCode.INVALID_FULFILLMENT_MODE;
         }
     }
 }

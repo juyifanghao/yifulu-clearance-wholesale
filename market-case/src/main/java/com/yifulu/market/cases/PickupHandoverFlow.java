@@ -1,5 +1,11 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
+import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
@@ -58,7 +64,8 @@ final class PickupHandoverFlow {
             var shipment = tx.get(Shipment.class, shipmentId);
             authorization.owner(buyer, shipment);
             require(shipment.isReadyForPickup()
-                    && runtime.now().isBefore(shipment.pickupExpiresAt()), "PICKUP_CODE_UNAVAILABLE");
+                    && runtime.now().isBefore(shipment.pickupExpiresAt()),
+                    FulfillmentErrorCode.PICKUP_CODE_UNAVAILABLE);
             var order = tx.get(TradeOrder.class, shipment.orderId());
             var delta = pickupQuantities(order, shipment);
             requirePickupAvailable(tx, order, delta);
@@ -114,7 +121,7 @@ final class PickupHandoverFlow {
                 authorization.merchant(tx, pickupOperator, merchantId, "merchant.pickup.verify");
                 String code = rawCode == null ? "" : rawCode.strip();
                 if (!code.matches("\\d{8}")) {
-                    throw new BusinessException("INVALID_PICKUP_CODE");
+                    throw new BusinessException(FulfillmentErrorCode.INVALID_PICKUP_CODE);
                 }
                 String targetHash = runtime.security().hash(code);
                 Shipment matched = null;
@@ -126,14 +133,14 @@ final class PickupHandoverFlow {
                     cursor = matched == null && page.size() == 100 ? page.get(page.size() - 1).id() : null;
                 } while (cursor != null);
                 if (matched == null) {
-                    throw new BusinessException("INVALID_PICKUP_CODE");
+                    throw new BusinessException(FulfillmentErrorCode.INVALID_PICKUP_CODE);
                 }
-                require(matched.isReady(), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
-                require(runtime.now().isBefore(matched.pickupExpiresAt()), "PICKUP_CODE_EXPIRED");
+                require(matched.isReady(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
+                require(runtime.now().isBefore(matched.pickupExpiresAt()), FulfillmentErrorCode.PICKUP_CODE_EXPIRED);
                 var order = tx.get(TradeOrder.class, matched.orderId());
                 var delta = pickupQuantities(order, matched);
                 requirePickupAvailable(tx, order, delta);
-                require(matchesPickupCode(matched, delta, targetHash), "INVALID_PICKUP_CODE");
+                require(matchesPickupCode(matched, delta, targetHash), FulfillmentErrorCode.INVALID_PICKUP_CODE);
                 var lines = new ArrayList<Map<String, Object>>();
                 for (var line : order.lines()) {
                     Integer shipmentQty = delta.get(line.lineId());
@@ -192,13 +199,13 @@ final class PickupHandoverFlow {
                         var peek = tx.get(Shipment.class, command.shipmentId());
                         var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                         var old = tx.getForUpdate(Shipment.class, command.shipmentId());
-                        require(old.isReadyForPickup(), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+                        require(old.isReadyForPickup(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
                         var delta = pickupQuantities(order, old);
                         requirePickupOrderState(order, delta);
                         var now = runtime.now();
-                        require(now.isBefore(old.pickupExpiresAt()), "PICKUP_CODE_EXPIRED");
+                        require(now.isBefore(old.pickupExpiresAt()), FulfillmentErrorCode.PICKUP_CODE_EXPIRED);
                         require(matchesPickupCode(old, delta, runtime.security().hash(normalizedCode)),
-                                "INVALID_PICKUP_CODE");
+                                FulfillmentErrorCode.INVALID_PICKUP_CODE);
                         LegacyStockReview.requireFulfillmentAllowed(tx, order, FulfillmentCases.stockIds(order, delta));
                         Shipment next = old.handover(delta, now);
                         var completed = order.receiveDelta(delta, old.id(), old.quantities(), old.received(),
@@ -229,7 +236,7 @@ final class PickupHandoverFlow {
         if (list != null) {
             list.removeIf(slot -> nowMs - slot.timestampMs >= PICKUP_WINDOW_MS);
             if (list.size() >= MAX_PICKUP_FAILURES) {
-                throw new BusinessException("RATE_LIMITED");
+                throw new BusinessException(CommonErrorCode.RATE_LIMITED);
             }
         } else {
             if (pickupFailures.size() >= MAX_PICKUP_LRU_ENTRIES) {
@@ -299,15 +306,15 @@ final class PickupHandoverFlow {
     }
 
     private static void requirePickupOrderState(TradeOrder order, Map<String, Integer> delta) {
-        require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_HANDOVER");
-        require(order.state().equals("ACTIVE"), "ORDER_NOT_ACTIVE");
-        require(!delta.isEmpty(), "OVER_RECEIPT");
+        require(order.refundBudget().held() == 0, AfterSalesErrorCode.AFTERSALES_BLOCKS_HANDOVER);
+        require(order.state().equals("ACTIVE"), TradeErrorCode.ORDER_NOT_ACTIVE);
+        require(!delta.isEmpty(), SharedDomainErrorCode.OVER_RECEIPT);
     }
 
     private static void requirePickupAvailable(ReadRepository tx, TradeOrder order, Map<String, Integer> delta) {
         requirePickupOrderState(order, delta);
         require(!LegacyStockReview.legacyFulfillmentReviewRequired(tx, order, FulfillmentCases.stockIds(order, delta)),
-                "LEGACY_FULFILLMENT_REVIEW_REQUIRED");
+                InventoryErrorCode.LEGACY_FULFILLMENT_REVIEW_REQUIRED);
     }
 
     private static boolean scopedPickupCode(Shipment shipment, Map<String, Integer> delta) {

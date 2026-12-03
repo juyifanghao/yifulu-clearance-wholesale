@@ -1,4 +1,5 @@
 package com.yifulu.market.infrastructure.persistence;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.BusinessException;
 import java.sql.*;
@@ -30,7 +31,7 @@ final class JdbcRepository extends JdbcQueries implements Repository {
         if (!locking)
             throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
         BusinessException.require(expected == -1 ? aggregate.version() == 0 : aggregate.version() > expected,
-                "INVALID_AGGREGATE_VERSION");
+                PersistenceErrorCode.INVALID_AGGREGATE_VERSION);
         String sql = expected == -1
                 ? "INSERT INTO aggregate_snapshot(owner_id,merchant_id,aggregate_state,version,payload,payload_schema_version,updated_at_ms,aggregate_type,aggregate_id) VALUES(?,?,?,?,?,?,?,?,?)"
                 : "UPDATE aggregate_snapshot SET owner_id=?,merchant_id=?,aggregate_state=?,version=?,payload=?,payload_schema_version=?,updated_at_ms=? WHERE aggregate_type=? AND aggregate_id=? AND version=? AND payload_schema_version BETWEEN 1 AND ?";
@@ -48,7 +49,7 @@ final class JdbcRepository extends JdbcQueries implements Repository {
                 snapshotWrite.setLong(10, expected);
                 snapshotWrite.setInt(11, AggregateTypes.PAYLOAD_SCHEMA_VERSION);
             }
-            BusinessException.require(snapshotWrite.executeUpdate() == 1, "VERSION_CONFLICT");
+            BusinessException.require(snapshotWrite.executeUpdate() == 1, CommonErrorCode.VERSION_CONFLICT);
             JdbcCatalogProjection.sync(connection, this, aggregate);
             JdbcDashboardProjection.sync(connection, aggregate);
         } catch (SQLException e) {
@@ -61,7 +62,7 @@ final class JdbcRepository extends JdbcQueries implements Repository {
             throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
         Optional<String> old = claimOwner(ns, key);
         if (old.isPresent()) {
-            BusinessException.require(old.get().equals(owner), "UNIQUE_CLAIM_CONFLICT");
+            BusinessException.require(old.get().equals(owner), CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
             return;
         }
         try (var p = connection
@@ -75,7 +76,7 @@ final class JdbcRepository extends JdbcQueries implements Repository {
                 Optional<String> existing = claimOwner(ns, key);
                 if (existing.isPresent() && existing.get().equals(owner))
                     return;
-                throw JdbcUnitOfWork.constraintConflict("UNIQUE_CLAIM_CONFLICT", e);
+                throw JdbcUnitOfWork.constraintConflict(CommonErrorCode.UNIQUE_CLAIM_CONFLICT, e);
             }
             throw sqlError(e);
         }

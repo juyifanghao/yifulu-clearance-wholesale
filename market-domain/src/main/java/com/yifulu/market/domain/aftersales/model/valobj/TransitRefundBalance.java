@@ -9,7 +9,7 @@ public record TransitRefundBalance(int unassigned, Map<String, Integer> remainin
     public TransitRefundBalance {
         require(unassigned >= 0
                 && unassigned <= remainingByShipment.values().stream().mapToLong(Integer::longValue).sum(),
-                "INCONSISTENT_SHIPMENT_REFUND");
+                AfterSalesErrorCode.INCONSISTENT_SHIPMENT_REFUND);
         remainingByShipment = Map.copyOf(remainingByShipment);
         proven = Map.copyOf(proven);
         possible = Map.copyOf(possible);
@@ -34,6 +34,6 @@ public record TransitRefundBalance(int unassigned, Map<String, Integer> remainin
     }
     public void requireIdentifiable(String shipmentId) {
         require(unassigned == 0 || shipmentId != null && !possibleCapacity().containsKey(shipmentId)
-                || soleShipmentId() != null, "HISTORICAL_SHIPMENT_REVIEW_REQUIRED");
+                || soleShipmentId() != null, AfterSalesErrorCode.HISTORICAL_SHIPMENT_REVIEW_REQUIRED);
     }
 }

@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.invoice.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum InvoiceProfileState implements CodedEnum {
     ACTIVE, DELETED;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_INVOICE_PROFILE_STATE";
+    public ErrorCode invalidError() {
+        return InvoiceErrorCode.INVALID_INVOICE_PROFILE_STATE;
     }
 
     public static InvoiceProfileState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_INVOICE_PROFILE_STATE");
+            throw new BusinessException(InvoiceErrorCode.INVALID_INVOICE_PROFILE_STATE);
         }
         String normalized = raw.strip();
         for (InvoiceProfileState value : values()) {
@@ -22,7 +23,7 @@ public enum InvoiceProfileState implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_INVOICE_PROFILE_STATE");
+        throw new BusinessException(InvoiceErrorCode.INVALID_INVOICE_PROFILE_STATE);
     }
 
     public boolean isActive() {

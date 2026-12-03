@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.merchant.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum SupplierState implements CodedEnum {
     ACTIVE, DISABLED;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_SUPPLIER_STATE";
+    public ErrorCode invalidError() {
+        return MerchantErrorCode.INVALID_SUPPLIER_STATE;
     }
 
     public static SupplierState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_SUPPLIER_STATE");
+            throw new BusinessException(MerchantErrorCode.INVALID_SUPPLIER_STATE);
         }
         String normalized = raw.strip();
         for (SupplierState value : values()) {
@@ -22,7 +23,7 @@ public enum SupplierState implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_SUPPLIER_STATE");
+        throw new BusinessException(MerchantErrorCode.INVALID_SUPPLIER_STATE);
     }
 
     public boolean isActive() {
