@@ -53,9 +53,7 @@
         <text wx:if="{{item.deliveryText}}" class="tag {{item.isPickup ? 'tag-blue' : 'tag-gray'}}">{{item.deliveryText}}</text>
         <text class="ref-no">订单号 {{item.shortNo}}</text>
       </view>
-      <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">
-        {{item.stateText}}
-      </text>
+      <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">{{item.stateText}}</text>
     </view>
 
     <view wx:if="{{item.isPickup && item.pickupPointSummary}}" class="pickup-brief" style="margin:0 0 12rpx">

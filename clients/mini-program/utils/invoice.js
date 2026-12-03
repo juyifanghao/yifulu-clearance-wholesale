@@ -1,6 +1,24 @@
 const ui = require("./ui");
 const { calcOrderRefundedCents, calcOrderHeldRefundCents } = require("./orderView");
 
+const INTERNAL_REFUND_ID_RE = /\brefund_(?:as_)?[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*/gi;
+const INTERNAL_REFUND_TOKEN_RE = /(?:\s*[:：]\s*)?\brefund_(?:as_)?[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*/gi;
+
+function sanitizeBuyerInvoiceReason(reason) {
+  if (reason == null) return "";
+  const raw = String(reason).trim();
+  if (!raw) return "";
+  INTERNAL_REFUND_ID_RE.lastIndex = 0;
+  if (!INTERNAL_REFUND_ID_RE.test(raw)) return raw;
+  const cleaned = raw
+    .replace(INTERNAL_REFUND_TOKEN_RE, "")
+    .replace(/[（(]\s*[)）]/g, "")
+    .replace(/\s*[:：]\s*$/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return cleaned || "订单发生退款";
+}
+
 function emptyInvoiceForm() {
   return {
     invoiceType: "NORMAL",
@@ -75,6 +93,8 @@ function invoiceFields(x) {
     buyerKindText: ui.label("buyerKind", x.buyerKind),
     issuedText: ui.timeText(x.issuedAt),
     redFlushedText: ui.timeText(x.redFlushedAt),
+    rejectReasonText: sanitizeBuyerInvoiceReason(x.rejectReason),
+    redFlushReasonText: sanitizeBuyerInvoiceReason(x.redFlushReason),
   };
 }
 
@@ -108,6 +128,7 @@ function decorateOrderInvoice(x, order) {
 module.exports = {
   emptyInvoiceForm,
   invoiceStateClass,
+  sanitizeBuyerInvoiceReason,
   validateInvoiceHeader,
   decorateProfile,
   decorateInvoiceRecord,

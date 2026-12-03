@@ -268,11 +268,11 @@
             <text class="copy-pill" data-text="{{invoice.invoiceNo}}" data-label="发票号码已复制" bindtap="copyText">复制</text>
           </view>
         </view>
-        <view wx:if="{{invoice.rejectReason}}" class="error" style="margin-top:8rpx">
-          驳回原因：{{invoice.rejectReason}}
+        <view wx:if="{{invoice.rejectReasonText}}" class="error" style="margin-top:8rpx">
+          驳回原因：{{invoice.rejectReasonText}}
         </view>
-        <view wx:if="{{invoice.redFlushReason || invoice.redFlushInvoiceNo}}" class="note" style="margin-top:8rpx">
-          {{(invoice.state === 'ISSUED' || invoice.state === 'REQUESTED' || invoice.state === 'REJECTED') ? '历史红冲记录（对应原蓝票）：' : '红冲说明：'}}{{invoice.redFlushReason || ''}}{{invoice.redFlushInvoiceNo ? (((invoice.state === 'ISSUED' || invoice.state === 'REQUESTED' || invoice.state === 'REJECTED') ? '（历史红字发票号：' : '（红字发票号：') + invoice.redFlushInvoiceNo + '）') : ''}}
+        <view wx:if="{{invoice.redFlushReasonText || invoice.redFlushInvoiceNo}}" class="note" style="margin-top:8rpx">
+          {{(invoice.state === 'ISSUED' || invoice.state === 'REQUESTED' || invoice.state === 'REJECTED') ? '历史红冲记录（对应原蓝票）：' : '红冲说明：'}}{{invoice.redFlushReasonText || ''}}{{invoice.redFlushInvoiceNo ? (((invoice.state === 'ISSUED' || invoice.state === 'REQUESTED' || invoice.state === 'REJECTED') ? '（历史红字发票号：' : '（红字发票号：') + invoice.redFlushInvoiceNo + '）') : ''}}
         </view>
         <view wx:if="{{invoice.isRedFlushedResubmit}}" class="kv" style="margin-top:6rpx">
           <text class="k">可开票金额</text>

@@ -10,9 +10,7 @@
         <text class="ref-no">服务单 {{item.shortNo}}</text>
         <text class="copy-pill" bindtap="copyCaseNo">复制</text>
       </view>
-      <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">
-        {{item.stateText}}
-      </text>
+      <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">{{item.stateText}}</text>
     </view>
     <view class="kv">
       <text class="k">关联订单</text>
@@ -168,9 +166,7 @@
           <text class="tag tag-orange">{{item.typeText || '售后服务'}}</text>
           <text class="ref-no">服务单 {{item.shortNo}}</text>
         </view>
-        <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">
-          {{item.stateText}}
-        </text>
+        <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">{{item.stateText}}</text>
       </view>
 
       <view class="kv">
