@@ -552,10 +552,17 @@ export function ProductDetailModal({
       } catch (cause) {
         if (isListingUnavailableError(cause)) {
           const unavailableMsg = resolveListingUnavailableMessage(cause);
-          setUnavailableReason(unavailableMsg);
-          setPanelMode("none");
-          setDrawerError("");
-          onListingUnavailableRef.current?.(detail.id);
+          const singleActiveListing =
+            entriesToAdd.length === 1 && entriesToAdd[0].listingId === detail.id;
+          if (singleActiveListing) {
+            setUnavailableReason(unavailableMsg);
+            setPanelMode("none");
+            setDrawerError("");
+            onListingUnavailableRef.current?.(detail.id);
+          } else {
+            setInlineError(unavailableMsg);
+            onListingUnavailableRef.current?.("");
+          }
           onNotify(unavailableMsg, "warning");
           return;
         }
