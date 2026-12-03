@@ -126,6 +126,7 @@ public final class RuntimeWiring implements AutoCloseable {
                     env.getOrDefault("DISK_MIN_FREE_BYTES", String.valueOf(LocalBlobStore.DEFAULT_MIN_FREE_BYTES)));
             blobStore = new LocalBlobStore(dataDir.resolve("private-evidence"), minDiskBytes);
             var merchant = new MerchantOnboardingCases(support, authorization);
+            merchant.backfillLegacyPayeeClaims();
             var listing = new ListingLifecycleCases(support);
             var inventory = new InventoryCases(support);
             var cart = new CartCases(support);

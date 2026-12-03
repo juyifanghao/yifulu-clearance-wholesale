@@ -49,6 +49,14 @@ public final class MerchantOnboardingCases {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
     }
 
+    /**
+     * 为存量/预置在营与暂停商家幂等回填收款账户唯一占位。
+     * 先在只读快照中筛查差异；无待回填数据时零写事务、零锁表。
+     */
+    public void backfillLegacyPayeeClaims() {
+        MerchantPayeeBindings.backfillLegacyClaims(runtime.uow(), runtime.security());
+    }
+
     public Merchant apply(Actor actor, String key, ScalarRequests.MerchantApply command) {
         return commandKernel.write(
                 actor,
@@ -100,23 +108,23 @@ public final class MerchantOnboardingCases {
             require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()),
                     CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
         }, tx -> {
-            // 1. 锁定商家聚合；审核通过时校验并独占收款账户引用与核定卖家类型
+            // 1. 锁定商家聚合；审核通过时校验收款账户引用与核定卖家类型
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
             String normalizedPayee = "";
             if (command.approve()) {
                 normalizedPayee = Checks.text(command.payeeRef(), "PAYEE_REF", 120);
                 SellerType resolvedType = command.sellerType() == null ? SellerType.MERCHANT : command.sellerType();
                 runtime.validation().requireSellerTypeAllowed(resolvedType);
-                tx.claim("merchantPayee",
-                        runtime.security().hash(normalizedPayee.toUpperCase(java.util.Locale.ROOT)),
-                        merchant.id());
             }
-            // 2. 推进商家准入状态、按需初始化默认店铺档案并留存审核快照
+            // 2. 推进商家准入状态；审核通过时回填存量收款户占位并独占当前收款主体引用
             var next = merchant.review(
                     command.approve(),
                     command.reason(),
                     normalizedPayee,
                     command.sellerType());
+            if (command.approve()) {
+                MerchantPayeeBindings.claim(tx, runtime.security(), normalizedPayee, merchant.id());
+            }
             tx.save(next, merchant.version());
             if (command.approve() && tx.find(Storefront.class, merchant.id()).isEmpty()) {
                 tx.save(new Storefront(
