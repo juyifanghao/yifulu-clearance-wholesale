@@ -6,6 +6,12 @@ const {
 const {
   isNegotiatedQuoteInvalidCode,
 } = require("../../utils/clearanceValidity");
+const {
+  buildDisclosureView,
+  isListingUnavailableError,
+  isListingStatusUnavailable,
+  resolveListingUnavailableMessage,
+} = require("../../utils/listingAvailability");
 const { api, run, money, form } = ui;
 
 function normalizePickupPoints(rawList, activeId) {
@@ -44,60 +50,6 @@ function persistContactDraft(receiver, phone, address) {
   } catch (ignored) {}
 }
 
-function buildDisclosureView(opts) {
-  const sellerType = (opts && opts.sellerType) || "";
-  const legalName = (opts && opts.shopLegalName) || "";
-  const shopName = (opts && opts.shopName) || "";
-  const modes = Array.isArray(opts && opts.fulfillmentModes)
-    ? opts.fulfillmentModes
-    : [];
-  const method = (opts && opts.method) || "SHIP";
-  const quote = (opts && opts.quote) || null;
-  const displayEntity = legalName || shopName || "认证入驻商家";
-
-  const sellerSubject =
-    sellerType === "SELF_OPERATED"
-      ? legalName
-        ? "平台自营（" + legalName + "）"
-        : "平台自营"
-      : displayEntity + "（商家直收）";
-
-  const hasDropship = modes.includes("SUPPLIER_DROPSHIP");
-  const hasWarehouse =
-    modes.includes("COMPANY_WAREHOUSE") ||
-    modes.some((m) => m && m !== "SUPPLIER_DROPSHIP" && m !== "PICKUP");
-  let fulfillmentSubject = "商家直发";
-  if (method === "PICKUP") {
-    fulfillmentSubject = "门店自提";
-  } else if (hasWarehouse && hasDropship) {
-    fulfillmentSubject = "多仓分包裹发货";
-  } else if (hasDropship) {
-    fulfillmentSubject = "厂家直发";
-  }
-
-  let freightRule = "按收货地区计费";
-  if (quote) {
-    freightRule =
-      Number(quote.freightCents || 0) === 0
-        ? "免运费"
-        : "¥" + money(quote.freightCents);
-  } else if (method === "PICKUP") {
-    freightRule = "免运费";
-  }
-
-  const invoiceRule =
-    sellerType === "SELF_OPERATED"
-      ? "支持在线开具电子普票 / 专票"
-      : "由卖家开票，请联系商家";
-
-  return {
-    sellerSubject,
-    fulfillmentSubject,
-    freightRule,
-    invoiceRule,
-  };
-}
-
 Page({
   /** @type {number | null} */
   _previewTimer: null,
@@ -114,6 +66,10 @@ Page({
     sellerType: "",
     fulfillmentModes: [],
     disclosureView: null,
+    listingUnavailable: false,
+    blockedReason: "",
+    contextLoading: false,
+    contextLoadFailed: false,
     detailLoadError: "",
     shopMeta: null,
     shopPickupAddress: "",
@@ -200,7 +156,47 @@ Page({
       this._previewTimer = null;
     }
   },
+  enterUnavailableState(cause) {
+    if (this._previewTimer && typeof clearTimeout === "function") {
+      clearTimeout(this._previewTimer);
+      this._previewTimer = null;
+    }
+    this.setData({
+      listingUnavailable: true,
+      blockedReason: resolveListingUnavailableMessage(cause),
+      contextLoading: false,
+      contextLoadFailed: false,
+      detailLoadError: "",
+      previewItems: [],
+      estGoodsText: "",
+      shopName: "",
+      shopLegalName: "",
+      sellerType: "",
+      fulfillmentModes: [],
+      disclosureView: null,
+      shopMeta: null,
+      pickupPoints: [],
+      pickupPointId: "",
+      selectedPickupPoint: null,
+      quote: null,
+      lastShownQuote: null,
+      quoteDirty: false,
+      priceDiffNotice: null,
+      cartChangeNotice: null,
+      negotiatedQuoteFailed: false,
+      error: "",
+      errorRef: "",
+    });
+  },
   canAutoPreview() {
+    if (
+      this.data.listingUnavailable ||
+      this.data.contextLoading ||
+      this.data.contextLoadFailed ||
+      this.data.detailLoadError
+    ) {
+      return false;
+    }
     const hasSelections =
       Array.isArray(this.data.selections) && this.data.selections.length > 0;
     const hasReceiver = Boolean(String(this.data.receiver || "").trim());
@@ -238,6 +234,13 @@ Page({
     return Promise.resolve();
   },
   async loadContext(selections) {
+    this.setData({
+      contextLoading: true,
+      contextLoadFailed: false,
+      listingUnavailable: false,
+      blockedReason: "",
+      detailLoadError: "",
+    });
     try {
       const settled = await Promise.allSettled(
         selections.map((s) =>
@@ -245,39 +248,66 @@ Page({
         ),
       );
       let failedCount = 0;
+      let unavailableError = null;
       const details = settled.map((entry) => {
         if (entry.status === "fulfilled" && entry.value) {
+          if (isListingStatusUnavailable(entry.value)) {
+            if (!unavailableError) {
+              unavailableError = { code: "LISTING_NOT_PUBLISHED" };
+            }
+            return null;
+          }
           return entry.value;
+        }
+        if (entry.status === "rejected" && isListingUnavailableError(entry.reason)) {
+          if (!unavailableError) unavailableError = entry.reason;
+          return null;
+        }
+        if (entry.status === "fulfilled" && !entry.value) {
+          if (!unavailableError) {
+            unavailableError = { code: "NOT_FOUND", status: 404 };
+          }
+          return null;
         }
         failedCount++;
         return null;
       });
+      if (unavailableError) {
+        this.enterUnavailableState(unavailableError);
+        return;
+      }
       const valid = details.filter(Boolean);
+      const contextLoadFailed = failedCount > 0 || valid.length === 0;
       const detailLoadError =
         failedCount > 0
-          ? "商品详情或自提网点加载异常，请点击重新加载"
+          ? valid.length === 0
+            ? "商品详情加载异常，请点击重新加载"
+            : "部分商品详情加载异常，请点击重新加载"
           : "";
       let estGoodsCents = 0;
       let hasPriceEstimate = false;
       let hasNegotiated = false;
       const fulfillmentModes = [];
-      const previewItems = selections.map((s, idx) => {
+      const previewItems = [];
+      for (let idx = 0; idx < selections.length; idx++) {
+        const s = selections[idx];
         const d = details[idx];
-        if (d && d.fulfillmentMode && !fulfillmentModes.includes(d.fulfillmentMode)) {
+        if (s.quotationId) {
+          hasNegotiated = true;
+        }
+        if (!d) continue;
+        if (d.fulfillmentMode && !fulfillmentModes.includes(d.fulfillmentMode)) {
           fulfillmentModes.push(d.fulfillmentMode);
         }
-        const unit = d
-          ? d.scene === "CLEARANCE"
+        const unit =
+          d.scene === "CLEARANCE"
             ? d.saleMode === "TAKE_ALL"
               ? "整批"
               : "件"
-            : d.unit || "件"
-          : "件";
-        const imgs = d ? ui.images(d) : [];
+            : d.unit || "件";
+        const imgs = ui.images(d);
         let lineEstText = "";
-        if (s.quotationId) {
-          hasNegotiated = true;
-        } else if (d && d.priceCents !== undefined && d.priceCents !== null) {
+        if (!s.quotationId && d.priceCents !== undefined && d.priceCents !== null) {
           const hitTier =
             d.scene === "WHOLESALE" ? ui.matchedTier(d.tiers, s.quantity) : null;
           const unitCents = hitTier ? hitTier.unitPriceCents : Number(d.priceCents || 0);
@@ -290,17 +320,17 @@ Page({
           hasPriceEstimate = true;
           lineEstText = money(sub);
         }
-        return {
+        previewItems.push({
           listingId: s.listingId,
-          title: (d && d.title) || "待结算商品",
+          title: d.title || "",
           thumb: imgs[0] || "",
-          specSummary: d ? ui.specText(d.specs) : "",
+          specSummary: ui.specText(d.specs),
           quantity: s.quantity,
           unit,
           lineEstText,
           negotiated: !!s.quotationId,
-        };
-      });
+        });
+      }
       let allowShip = true;
       let allowPickup = true;
       if (valid.length > 0 && failedCount === 0) {
@@ -328,10 +358,19 @@ Page({
         valid[0] && Array.isArray(valid[0].pickupPoints)
           ? valid[0].pickupPoints
           : [];
-      if (valid[0] && valid[0].merchantId) {
-        const shop = await api
-          .request("/api/shops/" + encodeURIComponent(valid[0].merchantId))
-          .catch(() => null);
+      if (valid[0] && valid[0].merchantId && failedCount === 0) {
+        let shop = null;
+        try {
+          shop = await api.request(
+            "/api/shops/" + encodeURIComponent(valid[0].merchantId),
+          );
+        } catch (shopErr) {
+          if (isListingUnavailableError(shopErr)) {
+            this.enterUnavailableState(shopErr);
+            return;
+          }
+          shop = null;
+        }
         if (shop) {
           shopName = shop.shopName || shopName;
           shopLegalName = shop.legalName || "";
@@ -354,9 +393,14 @@ Page({
         fulfillmentModes,
         method,
         quote: this.data.quote,
+        hasValidItems: valid.length > 0 && failedCount === 0,
       });
       this.setData({
         previewItems,
+        contextLoading: false,
+        contextLoadFailed,
+        listingUnavailable: false,
+        blockedReason: "",
         detailLoadError,
         estGoodsText: hasPriceEstimate ? money(estGoodsCents) : "",
         hasNegotiated,
@@ -375,8 +419,10 @@ Page({
         allowShip: deliveryMethods.includes("SHIP"),
         allowPickup: deliveryMethods.includes("PICKUP"),
         method,
+        quote: contextLoadFailed ? null : this.data.quote,
       });
       if (
+        !contextLoadFailed &&
         !this.data.quote &&
         this.canAutoPreview() &&
         (!api.session || api.session())
@@ -384,8 +430,17 @@ Page({
         await this.preview();
       }
     } catch (err) {
+      if (isListingUnavailableError(err)) {
+        this.enterUnavailableState(err);
+        return;
+      }
       this.setData({
-        detailLoadError: (err && err.message) || "页面加载失败，点击重试",
+        contextLoading: false,
+        contextLoadFailed: true,
+        previewItems: [],
+        disclosureView: null,
+        quote: null,
+        detailLoadError: (err && err.message) || "页面加载失败，请点击重试",
       });
     }
   },
@@ -449,6 +504,10 @@ Page({
       fulfillmentModes: this.data.fulfillmentModes,
       method: next,
       quote: null,
+      hasValidItems:
+        (this.data.previewItems || []).length > 0 &&
+        !this.data.listingUnavailable &&
+        !this.data.contextLoadFailed,
     });
     this.setData({
       method: next,
@@ -505,6 +564,9 @@ Page({
     return Promise.resolve();
   },
   preview(options) {
+    if (this.data.listingUnavailable || this.data.contextLoadFailed) {
+      return Promise.resolve();
+    }
     if (this._previewTimer && typeof clearTimeout === "function") {
       clearTimeout(this._previewTimer);
       this._previewTimer = null;
@@ -565,6 +627,10 @@ Page({
       try {
         q = await api.command("checkout.preview", payload);
       } catch (e) {
+        if (isListingUnavailableError(e)) {
+          this.enterUnavailableState(e);
+          return;
+        }
         if (
           e &&
           e.code === "CART_CHANGED_REPREVIEW" &&
@@ -639,6 +705,10 @@ Page({
         fulfillmentModes: this.data.fulfillmentModes,
         method: qDelivery.method || this.data.method,
         quote: decoratedQuote,
+        hasValidItems:
+          (this.data.previewItems || []).length > 0 &&
+          !this.data.listingUnavailable &&
+          !this.data.contextLoadFailed,
       });
       const lineById = {};
       for (const ql of lines) {
@@ -807,7 +877,11 @@ Page({
           icon: "none",
         });
       }
-    } else if (this.data.selections && this.data.selections.length) {
+    } else if (
+      this.data.selections &&
+      this.data.selections.length &&
+      !this.data.listingUnavailable
+    ) {
       this.setData({
         cartChangeNotice: {
           summaryText:
@@ -932,6 +1006,10 @@ Page({
             api.removeTxHandle(s.userId, pending.key);
           }
           this.setData({ pendingTx: null, canReplayPending: false });
+          if (isListingUnavailableError(e)) {
+            this.enterUnavailableState(e);
+            return;
+          }
         } else {
           this.setData({ canReplayPending: false });
         }
@@ -940,7 +1018,15 @@ Page({
     });
   },
   async submit() {
-    if (this.data.busy) return;
+    if (
+      this.data.busy ||
+      this.data.listingUnavailable ||
+      this.data.contextLoading ||
+      this.data.contextLoadFailed ||
+      this.data.detailLoadError
+    ) {
+      return;
+    }
     const blocking = this.data.pendingTx || this.syncPendingTx();
     if (blocking) {
       this.setData({
@@ -949,7 +1035,14 @@ Page({
       return;
     }
     if (!this.data.quote) {
-      if (!this.data.selections || !this.data.selections.length) return;
+      if (
+        !this.data.selections ||
+        !this.data.selections.length ||
+        !this.data.previewItems ||
+        !this.data.previewItems.length
+      ) {
+        return;
+      }
       await this.preview();
       return;
     }
@@ -1029,11 +1122,16 @@ Page({
                     (e.txOutcome === undefined &&
                       (e.code === "CART_CHANGED_REPREVIEW" ||
                         e.code === "CHECKOUT_QUOTE_EXPIRED" ||
-                        e.code === "CHECKOUT_CHANGED_REPREVIEW"))),
+                        e.code === "CHECKOUT_CHANGED_REPREVIEW" ||
+                        isListingUnavailableError(e)))),
               );
         if (isRejected) {
           if (s && s.userId && api && typeof api.removeTxHandle === "function") {
             api.removeTxHandle(s.userId, txKey);
+          }
+          if (isListingUnavailableError(e)) {
+            this.enterUnavailableState(e);
+            return;
           }
           if (
             e &&
@@ -1102,5 +1200,19 @@ Page({
   },
   backCart() {
     ui.go("/pages/cart/index");
+  },
+  backHome() {
+    ui.go("/pages/home/index");
+  },
+  backPrev() {
+    if (typeof wx.navigateBack === "function") {
+      wx.navigateBack({
+        fail: () => {
+          ui.go("/pages/home/index");
+        },
+      });
+      return;
+    }
+    ui.go("/pages/home/index");
   },
 });

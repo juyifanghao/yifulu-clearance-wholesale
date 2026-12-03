@@ -1,7 +1,15 @@
 <import src="/templates/state.wxml"/>
 <view class="page with-bottom-bar">
   <template is="pageState" data="{{authState, error, errorRef}}"/>
-  <view wx:if="{{error && !item}}" class="load-more" bindtap="load">点击刷新商品详情</view>
+  <view wx:if="{{listingUnavailable}}" class="state-card">
+    <view class="state-title">当前商品已下架或暂不可售</view>
+    <view class="muted">{{unavailableReason || '商品尚未上架或已下架，暂不可购买'}}</view>
+    <view class="state-action row-inline" style="justify-content:center">
+      <view class="btn btn-primary" bindtap="backHome">返回商城首页</view>
+      <view class="btn btn-ghost" bindtap="backPrev">返回上一页</view>
+    </view>
+  </view>
+  <view wx:elif="{{error && !item}}" class="load-more" bindtap="load">点击刷新商品详情</view>
 
   <block wx:if="{{item}}">
     <view wx:if="{{images.length}}" class="gallery-wrap">

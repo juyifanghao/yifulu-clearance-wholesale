@@ -559,6 +559,10 @@ async function registerChecks(ctx) {
         path.join(mini, "pages/checkout/index.js"),
         "utf8",
       );
+      const mpListingAvailabilitySrc = fs.readFileSync(
+        path.join(mini, "utils/listingAvailability.js"),
+        "utf8",
+      );
       const mpApiSrc = fs.readFileSync(path.join(mini, "utils/api.js"), "utf8");
 
       // 1. Eliminate illegal 平台代收 wording across web & mini-program
@@ -566,10 +570,17 @@ async function registerChecks(ctx) {
       assert(!listingAvailabilitySrc.includes("平台代收"), "listingAvailability must not claim 平台代收");
       assert(!mpCheckoutSrc.includes("平台代收"), "Mini-program checkout must not claim 平台代收");
       assert(
+        !mpListingAvailabilitySrc.includes("平台代收"),
+        "Mini-program listingAvailability must not claim 平台代收",
+      );
+      assert(
         checkoutWebSrc.includes("resolveCommercialDisclosures") &&
           listingAvailabilitySrc.includes("按商家登记收款主体直收"),
       );
-      assert(mpCheckoutSrc.includes("商家直收"));
+      assert(
+        mpCheckoutSrc.includes("buildDisclosureView") &&
+          mpListingAvailabilitySrc.includes("商家直收"),
+      );
 
       // 2. PaymentsSection bank arrival timestamp, amount confirmation, PAYMENT_EXCEPTION warning & UTC+8
       assert(
@@ -844,6 +855,242 @@ async function registerChecks(ctx) {
       },
     });
   });
+  await test(
+    "C046",
+    "Issue #192: 小程序下架商品详情页buy()预检阻断、结算页不可售阻断与主体披露三态守卫",
+    async () => {
+      const selfOperatedListing = {
+        id: "lst_self_192",
+        scene: "WHOLESALE",
+        title: "易富路自营商用垃圾袋",
+        merchantId: "mer_self_192",
+        merchantName: "易富路自营仓",
+        sellerType: "SELF_OPERATED",
+        unit: "箱",
+        minOrderQty: 4,
+        purchaseStep: 1,
+        priceCents: 2500,
+        available: 40,
+        availability: "AVAILABLE",
+        tiers: [{ threshold: 4, unitPriceCents: 2500 }],
+        deliveryMethods: ["SHIP", "PICKUP"],
+        fulfillmentMode: "COMPANY_WAREHOUSE",
+        images: [],
+      };
+      const merchantListing = {
+        id: "lst_mer_192",
+        scene: "WHOLESALE",
+        title: "义乌工厂直供纸杯",
+        merchantId: "mer_ext_192",
+        merchantName: "义乌源头纸品厂",
+        sellerType: "MERCHANT",
+        unit: "箱",
+        minOrderQty: 2,
+        purchaseStep: 1,
+        priceCents: 3000,
+        available: 20,
+        availability: "AVAILABLE",
+        tiers: [{ threshold: 2, unitPriceCents: 3000 }],
+        deliveryMethods: ["SHIP"],
+        fulfillmentMode: "COMPANY_WAREHOUSE",
+        images: [],
+      };
+
+      // 1. 详情页已打开期间后台停售下架 -> 点「立即下单」buy() 命中 LISTING_NOT_PUBLISHED 直接在详情页阻断，不跳结算页
+      let unpublished = false;
+      const detailPage = mockPage("detail", {
+        request: async (url) => {
+          if (url === "/api/categories") return [];
+          if (url === "/api/catalog/lst_self_192") {
+            if (unpublished) {
+              const err = new Error("商品已下架");
+              err.code = "LISTING_NOT_PUBLISHED";
+              err.status = 422;
+              throw err;
+            }
+            return selfOperatedListing;
+          }
+          throw new Error("unexpected url " + url);
+        },
+      });
+      detailPage.onLoad({ id: "lst_self_192" });
+      await detailPage.load("lst_self_192");
+      assert.strictEqual(detailPage.data.listingUnavailable, false);
+      assert.strictEqual(detailPage.data.canSubmit, true);
+
+      // 正常在售时 buy() 预检通过并跳转结算页
+      await detailPage.buy();
+      assert.strictEqual(detailPage._navCalls.length, 1);
+      assert.strictEqual(detailPage._navCalls[0].url, "/pages/checkout/index");
+
+      // 详情页打开状态下商品被停售下架 -> 再次点 buy() 必须在详情页阻断且不跳转
+      unpublished = true;
+      detailPage._navCalls.length = 0;
+      detailPage._storage.delete("market.checkout.selections");
+      await detailPage.buy();
+      assert.strictEqual(detailPage._navCalls.length, 0, "下架商品不得跳转结算页");
+      assert.strictEqual(detailPage._storage.has("market.checkout.selections"), false);
+      assert.strictEqual(detailPage.data.listingUnavailable, true);
+      assert.strictEqual(detailPage.data.item, null);
+      assert.strictEqual(detailPage.data.canSubmit, false);
+      assert.strictEqual(detailPage.data.error, "", "阻断态不再叠显红条报错");
+      assert(/已下架/.test(detailPage.data.unavailableReason));
+
+      // 2. 结算页直接命中 LISTING_NOT_PUBLISHED -> 不可结算阻断态、无占位「待结算商品」、无重试条、无错误「认证入驻商家（商家直收）」披露、submit 被阻断
+      let unavailableCmdCalls = 0;
+      const unavailableCheckout = mockPage("checkout", {
+        request: async () => {
+          const err = new Error("商品已下架");
+          err.code = "LISTING_NOT_PUBLISHED";
+          err.status = 422;
+          throw err;
+        },
+        command: async () => {
+          unavailableCmdCalls++;
+          return {};
+        },
+      });
+      unavailableCheckout._storage.set("market.checkout.selections", [
+        { listingId: "lst_self_192", quantity: 4, quotationId: "" },
+      ]);
+      unavailableCheckout.onLoad({});
+      await new Promise((r) => setTimeout(r, 20));
+      assert.strictEqual(unavailableCheckout.data.listingUnavailable, true);
+      assert(/已下架/.test(unavailableCheckout.data.blockedReason));
+      assert.strictEqual(unavailableCheckout.data.detailLoadError, "", "不可售阻断态严禁显示加载异常重试条");
+      assert.strictEqual(unavailableCheckout.data.error, "", "不可售阻断态严禁顶部重复红条报错");
+      assert.strictEqual(unavailableCheckout.data.previewItems.length, 0, "严禁渲染「待结算商品」占位项");
+      assert.strictEqual(unavailableCheckout.data.disclosureView, null, "严禁回退拼装认证入驻商家服务说明");
+      await unavailableCheckout.preview();
+      await unavailableCheckout.submit();
+      assert.strictEqual(unavailableCmdCalls, 0, "不可售阻断态下 preview/submit 必须被严格阻断");
+
+      // 3. 结算页遇到临时网络/5xx异常且 valid.length === 0 -> 进入重试失败态而非不可售态，但同样严禁占位「待结算商品」、严禁空 sellerType 伪造服务说明、且不可提交
+      let transientCmdCalls = 0;
+      const transientCheckout = mockPage("checkout", {
+        request: async () => {
+          const err = new Error("网络超时，请重试");
+          err.network = true;
+          throw err;
+        },
+        command: async () => {
+          transientCmdCalls++;
+          return {};
+        },
+      });
+      transientCheckout._storage.set("market.checkout.selections", [
+        { listingId: "lst_self_192", quantity: 4, quotationId: "" },
+      ]);
+      transientCheckout.onLoad({});
+      await new Promise((r) => setTimeout(r, 20));
+      assert.strictEqual(transientCheckout.data.listingUnavailable, false);
+      assert.strictEqual(transientCheckout.data.contextLoadFailed, true);
+      assert(Boolean(transientCheckout.data.detailLoadError));
+      assert.strictEqual(transientCheckout.data.previewItems.length, 0, "加载失败不得渲染待结算商品占位");
+      assert.strictEqual(transientCheckout.data.disclosureView, null, "加载失败空 sellerType 不得渲染服务说明");
+      await transientCheckout.submit();
+      assert.strictEqual(transientCmdCalls, 0, "商品详情未成功加载时不得提交订单");
+
+      // 4. 正常在售平台自营商品 -> 准确披露平台自营并可核价提交；若核价瞬间商品下架则立即切入不可售阻断态
+      let previewUnpublished = false;
+      let selfPlaced = 0;
+      const selfCheckout = mockPage("checkout", {
+        request: async (url) => {
+          if (url === "/api/catalog/lst_self_192") return selfOperatedListing;
+          if (url === "/api/shops/mer_self_192") {
+            return {
+              merchantId: "mer_self_192",
+              shopName: "易富路自营仓",
+              legalName: "浙江易富路自营供应链有限公司",
+              sellerType: "SELF_OPERATED",
+              pickupPoints: [],
+            };
+          }
+          return {};
+        },
+        command: async (name) => {
+          if (name === "checkout.preview") {
+            if (previewUnpublished) {
+              const err = new Error("商品已下架");
+              err.code = "LISTING_NOT_PUBLISHED";
+              err.status = 422;
+              throw err;
+            }
+            return {
+              id: "quo_self_192",
+              goodsCents: 10000,
+              freightCents: 0,
+              totalCents: 10000,
+              expiresAt: "2027-02-01T12:00:00Z",
+              lines: [{ listingId: "lst_self_192", title: selfOperatedListing.title, quantity: 4, goodsCents: 10000 }],
+              pricingBreakdown: [],
+            };
+          }
+          if (name === "order.place") {
+            selfPlaced++;
+            return { id: "ord_self_192" };
+          }
+          return {};
+        },
+      });
+      selfCheckout._storage.set("market.checkout.selections", [
+        { listingId: "lst_self_192", quantity: 4, quotationId: "" },
+      ]);
+      selfCheckout.onLoad({});
+      await new Promise((r) => setTimeout(r, 20));
+      assert.strictEqual(selfCheckout.data.listingUnavailable, false);
+      assert.strictEqual(selfCheckout.data.contextLoadFailed, false);
+      assert.strictEqual(selfCheckout.data.previewItems.length, 1);
+      assert.strictEqual(
+        selfCheckout.data.disclosureView.sellerSubject,
+        "平台自营（浙江易富路自营供应链有限公司）",
+      );
+      assert.strictEqual(selfCheckout.data.disclosureView.fulfillmentSubject, "平台自营发货");
+      assert.strictEqual(selfCheckout.data.disclosureView.invoiceRule, "支持在线开具电子普票 / 专票");
+      selfCheckout.setData({ receiver: "张采购", phone: "13800001111", address: "杭州市萧山区1号" });
+      await selfCheckout.preview();
+      assert.strictEqual(selfCheckout.data.quote.id, "quo_self_192");
+      await selfCheckout.submit();
+      assert.strictEqual(selfPlaced, 1);
+
+      // 核价时下架 -> 切入不可售阻断态
+      previewUnpublished = true;
+      selfCheckout.setData({ quote: null });
+      await selfCheckout.preview();
+      assert.strictEqual(selfCheckout.data.listingUnavailable, true);
+      assert.strictEqual(selfCheckout.data.disclosureView, null);
+      assert.strictEqual(selfCheckout.data.previewItems.length, 0);
+
+      // 5. 正常在售入驻商家商品 -> 准确披露商家直收与卖家开票并可正常提交
+      const merchantCheckout = mockPage("checkout", {
+        request: async (url) => {
+          if (url === "/api/catalog/lst_mer_192") return merchantListing;
+          if (url === "/api/shops/mer_ext_192") {
+            return {
+              merchantId: "mer_ext_192",
+              shopName: "义乌源头纸品厂",
+              legalName: "义乌源头纸品有限公司",
+              sellerType: "MERCHANT",
+              pickupPoints: [],
+            };
+          }
+          return {};
+        },
+      });
+      merchantCheckout._storage.set("market.checkout.selections", [
+        { listingId: "lst_mer_192", quantity: 2, quotationId: "" },
+      ]);
+      merchantCheckout.onLoad({});
+      await new Promise((r) => setTimeout(r, 20));
+      assert.strictEqual(merchantCheckout.data.listingUnavailable, false);
+      assert.strictEqual(
+        merchantCheckout.data.disclosureView.sellerSubject,
+        "义乌源头纸品有限公司（商家直收）",
+      );
+      assert.strictEqual(merchantCheckout.data.disclosureView.fulfillmentSubject, "商家直发");
+      assert.strictEqual(merchantCheckout.data.disclosureView.invoiceRule, "由卖家开票，请联系商家");
+    },
+  );
 }
 
 module.exports = { registerChecks };
