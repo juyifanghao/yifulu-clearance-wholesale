@@ -809,14 +809,25 @@ def collect_operation_error_codes(root: Path = ROOT) -> dict[str, set[str]]:
     )
     rate_limited_cmds = {"evidence.upload", "finance.reconcile", "shipment.pickup"}
 
+    cmd_id_http_map: dict[str, str] = {}
+    cmd_id_file = root / "market-case/src/main/java/com/yifulu/market/cases/CommandId.java"
+    if cmd_id_file.is_file():
+        cmd_id_clean = _strip_java_comments(cmd_id_file.read_text(encoding="utf-8"))
+        for c_name, http_name in re.findall(r'\b([A-Z][A-Z0-9_]+)\s*\(\s*"([^"]+)"\s*,', cmd_id_clean):
+            cmd_id_http_map[c_name] = http_name
+
     for reg_file in (root / "market-trigger/src/main/java/com/yifulu/market/trigger").glob("*CommandRegistry.java"):
         clean = _strip_java_comments(reg_file.read_text(encoding="utf-8"))
         var_types = {v: t for t, v in re.findall(r"\b([A-Z][A-Za-z0-9_]*)\s+([a-z][A-Za-z0-9_]*)\b", clean)}
         for args in _iter_java_calls(clean, r"\bCommandSpec\s*\.\s*of"):
-            m = re.fullmatch(r'"([^"]+)"', args[0])
-            if not m:
-                continue
-            cmd_name = m.group(1)
+            m = re.fullmatch(r'"([^"]+)"', args[0].strip())
+            if m:
+                cmd_name = m.group(1)
+            else:
+                m_enum = re.fullmatch(r"(?:CommandId\s*\.\s*)?([A-Z][A-Z0-9_]+)", args[0].strip())
+                if not m_enum or m_enum.group(1) not in cmd_id_http_map:
+                    continue
+                cmd_name = cmd_id_http_map[m_enum.group(1)]
             handler_src = " ".join(args[1:])
             seeds: list[tuple[str, str]] = []
             for obj, meth in re.findall(r"\b([a-z][A-Za-z0-9_]*)\s*(?:::|\.)\s*([a-z][A-Za-z0-9_]*)\b", handler_src):
@@ -864,7 +875,7 @@ def collect_operation_error_codes(root: Path = ROOT) -> dict[str, set[str]]:
             [("EvidenceCases", "orderProductEvidence"), ("EvidenceCases", "readBlob")],
         ),
         "GET /api/evidence/{id}": (
-            session_auth_codes | {"NOT_FOUND"},
+            session_auth_codes | {"FORBIDDEN", "NOT_FOUND"},
             [("EvidenceCases", "authorizedEvidence"), ("EvidenceCases", "readBlob")],
         ),
         "GET /api/cart": (session_auth_codes, [("QueryFacade", "cartView")]),

@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
@@ -72,14 +75,15 @@ public final class LegacyStockReview {
                     sources.stream().map(source -> "refund_" + source.id()).toList());
             var confirmed = sources.stream().filter(source -> {
                 var refund = refunds.get("refund_" + source.id());
-                return refund != null && refund.state().equals("SUCCEEDED") && source.id().equals(refund.afterSalesId())
+                return refund != null && refund.stateEnum() == RefundOrderState.SUCCEEDED
+                        && source.id().equals(refund.afterSalesId())
                         && source.orderId().equals(refund.orderId()) && merchant.equals(refund.merchantId());
             }).toList();
             var orders = tx.findAll(TradeOrder.class, confirmed.stream().map(AfterSalesCase::orderId).toList());
             for (var source : confirmed) {
                 var order = orders.get(source.orderId());
                 require(order != null, CommonErrorCode.NOT_FOUND);
-                if (!order.scene().equals("CLEARANCE") || !merchant.equals(order.merchantId()))
+                if (order.sceneEnum() != MarketScene.CLEARANCE || !merchant.equals(order.merchantId()))
                     continue;
                 source.allocation().quantities().forEach((line, quantity) -> {
                     var history = histories.get(order.line(line).stockId());
@@ -143,7 +147,7 @@ public final class LegacyStockReview {
         OriginalSales originalSales;
 
         void record(AfterSalesCase source, TradeOrder order, String line, int quantity, Instant confirmedAt) {
-            boolean refundOnly = source.type().equals("REFUND_ONLY");
+            boolean refundOnly = source.typeEnum().isRefundOnly();
             if (source.legacyRestockSource()) {
                 granted += quantity;
                 if (originalSales != null && confirmedAt != null
@@ -185,7 +189,7 @@ public final class LegacyStockReview {
     }
 
     private static boolean openLine(TradeOrder order, String stockId) {
-        return Set.of("PENDING_PAYMENT", "CLOSING", "ACTIVE").contains(order.state())
+        return (order.stateEnum().isPayableWindow() || order.stateEnum().isActive())
                 && order.lines().stream()
                         .anyMatch(line -> line.stockId().equals(stockId)
                                 && line.quantity() > (long) order.received().getOrDefault(line.lineId(), 0)
@@ -201,13 +205,13 @@ public final class LegacyStockReview {
     }
 
     public static boolean legacyFulfillmentReviewRequired(ReadRepository tx, TradeOrder order, Set<String> stockIds) {
-        if (!order.scene().equals("CLEARANCE"))
+        if (order.sceneEnum() != MarketScene.CLEARANCE)
             return false;
         return stockIds.stream().anyMatch(id -> requiresOrderReview(tx, order, tx.get(InventoryItem.class, id)));
     }
 
     public static void requireFulfillmentAllowed(Repository tx, TradeOrder order, Set<String> stockIds) {
-        if (!order.scene().equals("CLEARANCE"))
+        if (order.sceneEnum() != MarketScene.CLEARANCE)
             return;
         for (String id : new TreeSet<>(stockIds))
             require(!requiresOrderReview(tx, order, tx.getForUpdate(InventoryItem.class, id)),
@@ -284,7 +288,7 @@ public final class LegacyStockReview {
         boolean recheckCommitments = countedOnHand > identified || manifest.originals().stream()
                 .anyMatch(id -> id.startsWith("U:"));
         visitPages(tx, TradeOrder.class, item.merchantId(), null, orders -> orders.forEach(order -> {
-            if (!order.scene().equals("CLEARANCE") || !openLine(order, item.id()))
+            if (order.sceneEnum() != MarketScene.CLEARANCE || !openLine(order, item.id()))
                 return;
             currentOrders.add(order.id());
             int needed = warehouseDemand(order, item.id());
@@ -292,7 +296,7 @@ public final class LegacyStockReview {
                 pending.add(order.id());
                 pendingDemand[0] += needed;
             }
-            if (order.paymentState().equals("PAID"))
+            if (order.paymentStateEnum() == OrderPaymentState.PAID)
                 paidAtWarehouse[0] += needed;
         }));
         var priorUnits = prior == null ? null : prior.units();

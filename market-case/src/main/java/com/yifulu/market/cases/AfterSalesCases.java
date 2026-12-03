@@ -1,5 +1,9 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
@@ -20,6 +24,7 @@ import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.types.Checks;
@@ -93,7 +98,8 @@ public final class AfterSalesCases {
     }
 
     public AfterSalesCase open(Actor buyer, String key, ScalarRequests.AfterSalesOpen command) {
-        return commandKernel.write(buyer, "OpenAfterSalesCase", key, command.fingerprintFields(), AfterSalesCase.class,
+        return commandKernel.write(buyer, CommandId.AFTERSALES_OPEN, key, command.fingerprintFields(),
+                AfterSalesCase.class,
                 tx -> authorization.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
                     // 1. 锁活买家与交易订单，并校验实付状态、售后类型与退款件数
                     authorization.lockActiveUser(tx, buyer);
@@ -106,7 +112,7 @@ public final class AfterSalesCases {
                     // 2. 校验售后举证材料归属及用途，按订单领域规则核验运费退款资格
                     runtime.validation().evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
-                        require(tx.get(Evidence.class, id).purpose().equals("AFTERSALES"),
+                        require(tx.get(Evidence.class, id).purposeEnum().isAfterSales(),
                                 OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     boolean refundFreight = command.includeFreight() && order.freightCents() > 0;
                     if (refundFreight) {
@@ -147,13 +153,14 @@ public final class AfterSalesCases {
                             openedAt,
                             openedAt.plus(runtime.settings().afterSalesReviewTtl()));
                     tx.save(after, -1);
-                    eventJournal.emit(tx, buyer, "AfterSalesOpened", after);
+                    eventJournal.emit(tx, buyer, OutboxEventType.AFTER_SALES_OPENED, after);
                     return after;
                 });
     }
 
     public AfterSalesCase review(Actor reviewer, String key, ScalarRequests.AfterSalesReview command) {
-        return commandKernel.write(reviewer, "ReviewAfterSales", key, command.fingerprintFields(), AfterSalesCase.class,
+        return commandKernel.write(reviewer, CommandId.AFTERSALES_REVIEW, key, command.fingerprintFields(),
+                AfterSalesCase.class,
                 tx -> {
                     var after = tx.get(AfterSalesCase.class, command.afterSalesId());
                     returnFlow.authorizeReviewer(tx, reviewer, after, after.stateEnum() == AfterSalesState.DISPUTED);
@@ -176,7 +183,7 @@ public final class AfterSalesCases {
                                     ? AfterSalesTimelineAction.MERCHANT_APPROVED
                                     : AfterSalesTimelineAction.MERCHANT_REJECTED);
                     var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), reviewer.userId(),
-                            isPlatform ? "PLATFORM" : "MERCHANT",
+                            isPlatform ? AfterSalesActorRole.PLATFORM : AfterSalesActorRole.MERCHANT,
                             reviewAction,
                             old.stateEnum(), command.reason());
                     var next = old.review(command.approve(), command.reason(),
@@ -189,10 +196,12 @@ public final class AfterSalesCases {
                         tx.save(order.budget(order.refundBudget().release(old.allocation())), order.version());
                     }
                     tx.save(next, old.version());
-                    String eventName = command.approve()
-                            ? "AfterSalesApproved"
-                            : next.stateEnum() == AfterSalesState.CLOSED ? "AfterSalesClosed" : "AfterSalesRejected";
-                    eventJournal.emit(tx, reviewer, eventName, next);
+                    OutboxEventType eventType = command.approve()
+                            ? OutboxEventType.AFTER_SALES_APPROVED
+                            : next.stateEnum() == AfterSalesState.CLOSED
+                                    ? OutboxEventType.AFTER_SALES_CLOSED
+                                    : OutboxEventType.AFTER_SALES_REJECTED;
+                    eventJournal.emit(tx, reviewer, eventType, next);
                     return next;
                 }, (tx, decision) -> {
                     var current = tx.get(AfterSalesCase.class, decision.id());
@@ -219,35 +228,37 @@ public final class AfterSalesCases {
     }
 
     public AfterSalesCase dispute(Actor buyer, String key, ScalarRequests.AfterSalesDispute command) {
-        return commandKernel.write(buyer, "DisputeAfterSales", key, command, AfterSalesCase.class,
+        return commandKernel.write(buyer, CommandId.AFTERSALES_DISPUTE, key, command, AfterSalesCase.class,
                 tx -> authorization.owner(buyer, tx.get(AfterSalesCase.class, command.afterSalesId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
                     var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
                     require(runtime.now().isBefore(old.reviewDeadline()), AfterSalesErrorCode.DISPUTE_WINDOW_EXPIRED);
-                    var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), buyer.userId(), "BUYER",
+                    var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), buyer.userId(),
+                            AfterSalesActorRole.BUYER,
                             AfterSalesTimelineAction.BUYER_DISPUTED,
                             AfterSalesState.DISPUTED, command.reason());
                     var next = old.dispute(command.reason(), entry);
                     tx.save(next, old.version());
-                    eventJournal.emit(tx, buyer, "TradeDisputeOpened", next);
+                    eventJournal.emit(tx, buyer, OutboxEventType.TRADE_DISPUTE_OPENED, next);
                     return next;
                 });
     }
 
     public AfterSalesCase withdraw(Actor buyer, String key, ScalarRequests.AfterSalesId command) {
-        return commandKernel.write(buyer, "WithdrawAfterSales", key, command, AfterSalesCase.class,
+        return commandKernel.write(buyer, CommandId.AFTERSALES_WITHDRAW, key, command, AfterSalesCase.class,
                 tx -> authorization.owner(buyer, tx.get(AfterSalesCase.class, command.afterSalesId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
                     var peek = tx.get(AfterSalesCase.class, command.afterSalesId());
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
-                    var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), buyer.userId(), "BUYER",
+                    var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), buyer.userId(),
+                            AfterSalesActorRole.BUYER,
                             AfterSalesTimelineAction.BUYER_WITHDREW,
                             AfterSalesState.CLOSED, "买家主动撤回售后申请");
                     var next = old.withdraw(entry);
                     tx.save(order.budget(order.refundBudget().release(old.allocation())), order.version());
                     tx.save(next, old.version());
-                    eventJournal.emit(tx, buyer, "AfterSalesClosed", next);
+                    eventJournal.emit(tx, buyer, OutboxEventType.AFTER_SALES_CLOSED, next);
                     return next;
                 });
     }
@@ -261,13 +272,13 @@ public final class AfterSalesCases {
     }
 
     public RefundOrder requestRefund(Actor refundRequester, String key, ScalarRequests.AfterSalesId command) {
-        return commandKernel.write(refundRequester, "RequestRefund", key, command, RefundOrder.class, tx -> {
+        return commandKernel.write(refundRequester, CommandId.REFUND_REQUEST, key, command, RefundOrder.class, tx -> {
             var after = tx.get(AfterSalesCase.class, command.afterSalesId());
             if (authorization.hasMerchantPermission(tx, refundRequester, after.merchantId(),
-                    "merchant.refund.request")) {
+                    PermissionCatalog.MERCHANT_REFUND_REQUEST)) {
                 require(!after.ownerId().equals(refundRequester.userId()), CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
             } else {
-                authorization.platform(tx, refundRequester, "platform.payment.verify");
+                authorization.platform(tx, refundRequester, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                 require(!after.ownerId().equals(refundRequester.userId())
                         && !authorization.isMerchantMember(tx, refundRequester, after.merchantId()),
                         CommonErrorCode.MAKER_CHECKER_REQUIRED);
@@ -280,11 +291,14 @@ public final class AfterSalesCases {
                 return previous.get();
             var order = tx.get(TradeOrder.class, after.orderId());
             var payment = tx.get(PaymentOrder.class, "pay_" + order.id());
-            require(payment.state().equals("SUCCEEDED"), PaymentErrorCode.PAYMENT_NOT_CONFIRMED);
-            String role = authorization.hasMerchantPermission(tx, refundRequester, after.merchantId(),
-                    "merchant.refund.request")
-                            ? "MERCHANT"
-                            : "PLATFORM";
+            require(payment.stateEnum() == PaymentOrderState.SUCCEEDED, PaymentErrorCode.PAYMENT_NOT_CONFIRMED);
+            require(after.allocation().total() > 0
+                    && after.allocation().total() <= payment.amountCents() - payment.refundedCents(),
+                    SharedDomainErrorCode.REFUND_AMOUNT_EXCEEDED);
+            AfterSalesActorRole role = authorization.hasMerchantPermission(tx, refundRequester, after.merchantId(),
+                    PermissionCatalog.MERCHANT_REFUND_REQUEST)
+                            ? AfterSalesActorRole.MERCHANT
+                            : AfterSalesActorRole.PLATFORM;
             var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), refundRequester.userId(), role,
                     AfterSalesTimelineAction.REFUND_REQUESTED, AfterSalesState.REFUNDING,
                     refundId);
@@ -293,14 +307,14 @@ public final class AfterSalesCases {
                     payment.id(), after.id(), after.allocation().total(), refundRequester.userId());
             tx.save(refund, -1);
             tx.save(pending, after.version());
-            eventJournal.emit(tx, refundRequester, "RefundRequested", refund);
+            eventJournal.emit(tx, refundRequester, OutboxEventType.REFUND_REQUESTED, refund);
             return refund;
         });
     }
 
     public RefundOrder resolveLatePayment(Actor financeOperator, String key, ScalarRequests.LatePaymentRefund command) {
-        return commandKernel.write(financeOperator, "ReverseLatePayment", key, command, RefundOrder.class,
-                tx -> authorization.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
+        return commandKernel.write(financeOperator, CommandId.PAYMENT_REVERSE_LATE, key, command, RefundOrder.class,
+                tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     Checks.text(command.reason(), "REASON", 1000);
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
                     require(order.stateEnum().isPaymentException(), AfterSalesErrorCode.ORDER_NOT_PAYMENT_EXCEPTION);
@@ -309,14 +323,14 @@ public final class AfterSalesCases {
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     String id = "late_" + order.id();
                     var previous = tx.findForUpdate(RefundOrder.class, id);
-                    if (previous.isPresent() && !previous.get().state().equals("CANCELLED"))
+                    if (previous.isPresent() && !previous.get().isCancelled())
                         return previous.get();
                     if (previous.isPresent()) {
                         id = "late_" + order.id() + "_" + runtime.id("retry");
                     }
                     require(order.refundBudget().held() == 0, AfterSalesErrorCode.REFUND_IN_PROGRESS);
                     var payment = tx.get(PaymentOrder.class, "pay_" + order.id());
-                    require(payment.state().equals("SUCCEEDED"), PaymentErrorCode.PAYMENT_NOT_CONFIRMED);
+                    require(payment.stateEnum() == PaymentOrderState.SUCCEEDED, PaymentErrorCode.PAYMENT_NOT_CONFIRMED);
                     var qty = new TreeMap<String, Integer>();
                     order.lines().forEach(line -> qty.put(line.lineId(), line.quantity()));
                     var allocation = order.refundBudget().reserve(order.lines(), qty, order.freightCents() > 0,
@@ -325,10 +339,10 @@ public final class AfterSalesCases {
                     var refund = RefundOrder.requested(id, order.ownerId(), order.merchantId(), order.id(),
                             payment.id(), null, order.totalCents(), financeOperator.userId());
                     tx.save(refund, -1);
-                    eventJournal.emit(tx, financeOperator, "LatePaymentRefundRequested", refund);
+                    eventJournal.emit(tx, financeOperator, OutboxEventType.LATE_PAYMENT_REFUND_REQUESTED, refund);
                     return refund;
                 }, (tx, committed) -> {
-                    authorization.platform(tx, financeOperator, "platform.payment.verify");
+                    authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     require(!committed.ownerId().equals(financeOperator.userId())
                             && !authorization.isMerchantMember(tx, financeOperator, committed.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);

@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.operations.model.valobj.AuditAction;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import java.util.Map;
@@ -48,7 +49,7 @@ public final class PlatformMaintenanceCases {
                     0,
                     actor.userId(),
                     "",
-                    "ReencryptSensitiveAggregates",
+                    AuditAction.REENCRYPT_SENSITIVE_AGGREGATES.code(),
                     "AggregateSnapshot",
                     activeKeyId,
                     "batchLimit=" + batchLimit + ",reencrypted=" + reencrypted

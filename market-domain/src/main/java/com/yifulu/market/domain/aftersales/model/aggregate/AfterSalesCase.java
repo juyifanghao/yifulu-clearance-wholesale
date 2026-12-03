@@ -1,5 +1,7 @@
 package com.yifulu.market.domain.aftersales.model.aggregate;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesReturnDisposition;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
@@ -91,8 +93,8 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
             AfterSalesType type, RefundBudget.Allocation allocation, String reason, List<String> evidenceIds,
             RefundTarget refundTarget, Instant createdAt, Instant reviewDeadline) {
         require(type != null, AfterSalesErrorCode.INVALID_AFTERSALES_TYPE);
-        var openedEntry = TimelineEntry.of(createdAt, ownerId, "BUYER", AfterSalesTimelineAction.OPENED,
-                AfterSalesState.APPLIED, reason);
+        var openedEntry = TimelineEntry.of(createdAt, ownerId, AfterSalesActorRole.BUYER,
+                AfterSalesTimelineAction.OPENED, AfterSalesState.APPLIED, reason);
         return new AfterSalesCase(id, 0, ownerId, merchantId, orderId, type.name(), allocation, reason, evidenceIds,
                 AfterSalesState.APPLIED.name(), "", null, null, createdAt, reviewDeadline, List.of(openedEntry),
                 refundTarget);
@@ -137,6 +139,11 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
             Checks.text(action, "ACTION", 60);
             Checks.text(targetState, "TARGET_STATE", 40);
             note = note == null ? "" : note;
+        }
+        public static TimelineEntry of(Instant occurredAt, String actorId, AfterSalesActorRole actorRole,
+                AfterSalesTimelineAction action, AfterSalesState targetState, String note) {
+            Checks.notNull(actorRole, "ACTOR_ROLE");
+            return of(occurredAt, actorId, actorRole.name(), action, targetState, note);
         }
         public static TimelineEntry of(Instant occurredAt, String actorId, String actorRole,
                 AfterSalesTimelineAction action, AfterSalesState targetState, String note) {
@@ -215,10 +222,13 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         boolean disputedReturn = currentType.isReturnRefund()
                 && currentState == AfterSalesState.DISPUTED
                 && returnTracking != null;
-        if (returnDisposition != null)
-            require(approved && disputedReturn && Set.of("ACCEPT_RETURN", "REQUIRE_RESHIP").contains(returnDisposition),
-                    AfterSalesErrorCode.INVALID_RETURN_DISPOSITION);
-        boolean acceptReturn = disputedReturn && !"REQUIRE_RESHIP".equals(returnDisposition);
+        AfterSalesReturnDisposition parsedDisposition = null;
+        if (returnDisposition != null) {
+            require(approved && disputedReturn, AfterSalesErrorCode.INVALID_RETURN_DISPOSITION);
+            parsedDisposition = AfterSalesReturnDisposition.parse(returnDisposition);
+        }
+        boolean acceptReturn = disputedReturn
+                && (parsedDisposition == null || parsedDisposition.isAcceptReturn());
         AfterSalesState target = approved
                 ? (currentType.isReturnRefund() && !acceptReturn
                         ? AfterSalesState.RETURN_REQUIRED

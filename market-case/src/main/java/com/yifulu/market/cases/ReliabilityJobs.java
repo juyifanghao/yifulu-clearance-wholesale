@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
@@ -122,28 +123,28 @@ public final class ReliabilityJobs {
                             if (!order.state().equals(targetState) || !runtime.now().isAfter(order.expiresAt()))
                                 return false;
                             var existingPayment = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
-                            if (existingPayment.isEmpty() || existingPayment.get().state().equals("CLOSED")) {
+                            if (existingPayment.isEmpty() || existingPayment.get().isClosed()) {
                                 payments.cancelAndRelease(tx, SYSTEM, order);
                                 return true;
                             }
-                            if (existingPayment.get().channel().equals("TEST") && !runtime.settings().liveMode()
-                                    && existingPayment.get().state().equals("PENDING")) {
+                            if (existingPayment.get().isTest() && !runtime.settings().liveMode()
+                                    && existingPayment.get().isPending()) {
                                 tx.save(existingPayment.get().close(), existingPayment.get().version());
                                 payments.cancelAndRelease(tx, SYSTEM, order);
                                 return true;
                             }
-                            if (existingPayment.get().channel().equals("BANK")
-                                    && existingPayment.get().state().equals("PENDING")
+                            if (existingPayment.get().isBank()
+                                    && existingPayment.get().isPending()
                                     && !payments.hasSubmittedVoucher(tx, existingPayment.get())) {
                                 tx.save(existingPayment.get().close(), existingPayment.get().version());
                                 payments.cancelAndRelease(tx, SYSTEM, order);
                                 return true;
                             }
                             if (targetState.equals("PENDING_PAYMENT")
-                                    && existingPayment.get().state().equals("PENDING")) {
+                                    && existingPayment.get().isPending()) {
                                 var closing = order.closing();
                                 tx.save(closing, order.version());
-                                eventJournal.emit(tx, SYSTEM, "OrderCloseRequested", closing);
+                                eventJournal.emit(tx, SYSTEM, OutboxEventType.ORDER_CLOSE_REQUESTED, closing);
                                 return true;
                             }
                             return false;
@@ -191,7 +192,7 @@ public final class ReliabilityJobs {
                                     targetState.equals("REJECTED") ? "申诉期届满自动关闭并释放退款预算" : "同意退货后七天未寄回，关闭售后并释放退款预算");
                             var closed = afterSalesCase.withdraw(entry);
                             tx.save(closed, afterSalesCase.version());
-                            eventJournal.emit(tx, SYSTEM, "AfterSalesClosed", closed);
+                            eventJournal.emit(tx, SYSTEM, OutboxEventType.AFTER_SALES_CLOSED, closed);
                         }
                         return null;
                     });

@@ -13,7 +13,7 @@ public final class CheckoutPricing {
     public static String clearanceBasis(ClearanceLot lot, String quotationId) {
         if (!quotationId.isBlank())
             return "NEGOTIATED_GOODS_TOTAL";
-        return lot.saleMode().equals("TAKE_ALL") ? "LOT_TOTAL" : "PIECE_PRICE";
+        return lot.isTakeAll() ? "LOT_TOTAL" : "PIECE_PRICE";
     }
 
     public static LinePricing clearanceBreakdown(ClearanceLot lot, OrderLine line) {
@@ -23,7 +23,7 @@ public final class CheckoutPricing {
         String pricingExplanation = !quotationId.isBlank()
                 ? "清仓议价单 " + quotationId + " 锁定商品总价 " + goodsTotalCents + " 分（原挂牌价 " + lot.unitOrLotPriceCents()
                         + " 分）"
-                : lot.saleMode().equals("TAKE_ALL")
+                : lot.isTakeAll()
                         ? "清仓整批一口价（固定1批，包含全部资产明细，不按资产件数相乘）"
                         : "清仓按件计价：单价 " + lot.unitOrLotPriceCents() + " 分 × " + quantity + " 件";
         return new LinePricing(lot.id(), line.listingId(), "CLEARANCE", line.priceBasis(), quantity, 1,

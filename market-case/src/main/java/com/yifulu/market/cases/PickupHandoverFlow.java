@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
@@ -74,9 +77,9 @@ final class PickupHandoverFlow {
     }
 
     Shipment extendPickup(Actor operator, String key, ScalarRequests.ExtendPickup command) {
-        return commandKernel.write(operator, "ExtendPickup", key, command, Shipment.class,
+        return commandKernel.write(operator, CommandId.SHIPMENT_EXTEND_PICKUP, key, command, Shipment.class,
                 tx -> authorization.merchant(tx, operator, tx.get(Shipment.class, command.shipmentId()).merchantId(),
-                        "merchant.order.ship"),
+                        PermissionCatalog.MERCHANT_ORDER_SHIP),
                 tx -> {
                     Checks.text(command.reason(), "REASON", 500);
                     var peek = tx.get(Shipment.class, command.shipmentId());
@@ -86,7 +89,7 @@ final class PickupHandoverFlow {
                     LegacyStockReview.requireFulfillmentAllowed(tx, order,
                             FulfillmentCases.stockIds(order, shipment.outstandingPickupQuantities()));
                     tx.save(extended, shipment.version());
-                    eventJournal.emit(tx, operator, "PickupExtended", extended);
+                    eventJournal.emit(tx, operator, OutboxEventType.PICKUP_EXTENDED, extended);
                     return extended;
                 });
     }
@@ -95,7 +98,7 @@ final class PickupHandoverFlow {
         String merchantId = Checks.text(rawMerchantId, "MERCHANT", 80);
         commandKernel.readOnly(tx -> {
             authorization.user(tx, pickupOperator);
-            authorization.merchant(tx, pickupOperator, merchantId, "merchant.pickup.verify");
+            authorization.merchant(tx, pickupOperator, merchantId, PermissionCatalog.MERCHANT_PICKUP_VERIFY);
             return null;
         });
         return merchantId;
@@ -106,7 +109,7 @@ final class PickupHandoverFlow {
         return commandKernel.readOnly(tx -> {
             authorization.user(tx, pickupOperator);
             var shipment = tx.get(Shipment.class, shipmentId);
-            authorization.merchant(tx, pickupOperator, shipment.merchantId(), "merchant.pickup.verify");
+            authorization.merchant(tx, pickupOperator, shipment.merchantId(), PermissionCatalog.MERCHANT_PICKUP_VERIFY);
             return shipment.merchantId();
         });
     }
@@ -118,7 +121,7 @@ final class PickupHandoverFlow {
         try {
             return commandKernel.readOnly(tx -> {
                 authorization.user(tx, pickupOperator);
-                authorization.merchant(tx, pickupOperator, merchantId, "merchant.pickup.verify");
+                authorization.merchant(tx, pickupOperator, merchantId, PermissionCatalog.MERCHANT_PICKUP_VERIFY);
                 String code = rawCode == null ? "" : rawCode.strip();
                 if (!code.matches("\\d{8}")) {
                     throw new BusinessException(FulfillmentErrorCode.INVALID_PICKUP_CODE);
@@ -155,7 +158,7 @@ final class PickupHandoverFlow {
                     lines.add(row);
                 }
                 boolean willCompleteOrder = order.receiveDelta(delta, matched.id(), matched.quantities(),
-                        matched.received(), matched.inTransitRefunded()).state().equals("COMPLETED");
+                        matched.received(), matched.inTransitRefunded()).stateEnum().isCompleted();
                 var out = new LinkedHashMap<String, Object>();
                 out.put("shipmentId", matched.id());
                 out.put("orderId", order.id());
@@ -189,12 +192,12 @@ final class PickupHandoverFlow {
         Runnable releaseSlot = reservePickupAttempt(pickupOperator.userId() + "|" + merchantId);
         boolean invalidCode = false;
         try {
-            return commandKernel.write(pickupOperator, "VerifyPickupCode", key,
+            return commandKernel.write(pickupOperator, CommandId.SHIPMENT_PICKUP, key,
                     new ScalarRequests.Pickup(command.shipmentId(), runtime.security().hash(normalizedCode)),
                     Shipment.class,
                     tx -> authorization.merchant(tx, pickupOperator,
                             tx.get(Shipment.class, command.shipmentId()).merchantId(),
-                            "merchant.pickup.verify"),
+                            PermissionCatalog.MERCHANT_PICKUP_VERIFY),
                     tx -> {
                         var peek = tx.get(Shipment.class, command.shipmentId());
                         var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
@@ -214,8 +217,8 @@ final class PickupHandoverFlow {
                         tx.save(completed, order.version());
                         if (!old.received().isEmpty())
                             WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, completed, now);
-                        eventJournal.emit(tx, pickupOperator, "GoodsHandedOver", next);
-                        eventJournal.emit(tx, pickupOperator, "GoodsReceived", next);
+                        eventJournal.emit(tx, pickupOperator, OutboxEventType.GOODS_HANDED_OVER, next);
+                        eventJournal.emit(tx, pickupOperator, OutboxEventType.GOODS_RECEIVED, next);
                         return next;
                     });
         } catch (BusinessException ex) {
@@ -307,7 +310,7 @@ final class PickupHandoverFlow {
 
     private static void requirePickupOrderState(TradeOrder order, Map<String, Integer> delta) {
         require(order.refundBudget().held() == 0, AfterSalesErrorCode.AFTERSALES_BLOCKS_HANDOVER);
-        require(order.state().equals("ACTIVE"), TradeErrorCode.ORDER_NOT_ACTIVE);
+        require(order.stateEnum() == TradeOrderState.ACTIVE, TradeErrorCode.ORDER_NOT_ACTIVE);
         require(!delta.isEmpty(), SharedDomainErrorCode.OVER_RECEIPT);
     }
 

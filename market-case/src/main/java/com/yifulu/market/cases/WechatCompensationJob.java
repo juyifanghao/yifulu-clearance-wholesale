@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
@@ -45,7 +46,8 @@ final class WechatCompensationJob {
         for (var payment : payments) {
             JobProgress.advanced();
             try {
-                if (payment.channel().equals("WECHAT") && port.configured(payment.merchantId(), payment.payeeRef())) {
+                if (payment.channelEnum() == PaymentChannel.WECHAT
+                        && port.configured(payment.merchantId(), payment.payeeRef())) {
                     reconcilePayment.accept(payment);
                     checked++;
                 }
@@ -61,7 +63,7 @@ final class WechatCompensationJob {
                 JobProgress.advanced();
                 try {
                     var payment = runtime.uow().readOnly(tx -> tx.get(PaymentOrder.class, refund.paymentId()));
-                    if (!payment.channel().equals("WECHAT")
+                    if (payment.channelEnum() != PaymentChannel.WECHAT
                             || !port.configured(payment.merchantId(), payment.payeeRef()))
                         continue;
                     reconcileRefund.accept(refund, payment);
@@ -85,7 +87,7 @@ final class WechatCompensationJob {
                 var page = tx.query(RefundOrder.class, new Repository.Query(null, null, "ABNORMAL", cursor, 100));
                 for (var refund : page) {
                     if (tx.find(PaymentOrder.class, refund.paymentId())
-                            .map(payment -> payment.channel().equals("WECHAT")).orElse(false))
+                            .map(payment -> payment.channelEnum() == PaymentChannel.WECHAT).orElse(false))
                         count++;
                 }
                 JobProgress.advanced();

@@ -1,4 +1,6 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
@@ -11,6 +13,10 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
+import com.yifulu.market.domain.operations.model.valobj.StatementEntryType;
+import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
+import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.types.*;
 import java.time.Duration;
 import java.time.Instant;
@@ -19,8 +25,6 @@ import static com.yifulu.market.types.BusinessException.require;
 public final class ReconciliationCases {
     private static final int STATEMENT_ROW_LIMIT = 5_000;
     private static final Duration MAX_RECONCILIATION_WINDOW = Duration.ofDays(35);
-    private static final Set<String> RECONCILE_CHANNELS = Set.of("WECHAT", "BANK", "TEST");
-    private static final Set<String> STATEMENT_ENTRY_TYPES = Set.of("SUMMARY", "PAYMENT", "REFUND");
     private final CommandKernel commandKernel;
     private final ActorAuthorization authorization;
     private final EventJournal eventJournal;
@@ -44,7 +48,7 @@ public final class ReconciliationCases {
     public void requireReconciliationAccess(Actor actor) {
         runtime.uow().readOnly(tx -> {
             authorization.user(tx, actor);
-            authorization.platform(tx, actor, "platform.reconciliation.read");
+            authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
             return null;
         });
     }
@@ -52,16 +56,17 @@ public final class ReconciliationCases {
     public Reconciliation reconcile(Actor actor, String idempotencyKey, ScalarRequests.Reconcile command) {
         Checks.text(idempotencyKey, "IDEMPOTENCY_KEY", 100);
         require(command != null, OperationsErrorCode.INVALID_RECONCILE_REQUEST);
-        String receiptId = runtime.security().hash(actor.userId() + "\nReconcilePaymentStatement\n" + idempotencyKey);
+        String receiptId = runtime.security()
+                .hash(actor.userId() + "\n" + CommandId.FINANCE_RECONCILE.receiptAction() + "\n" + idempotencyKey);
         ReconSnapshot readSnapshot = runtime.uow().readOnly(tx -> {
             authorization.user(tx, actor);
-            authorization.platform(tx, actor, "platform.reconciliation.read");
+            authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
             if (tx.find(CommandReceipt.class, receiptId).isPresent())
                 return null;
             return computeReconciliation(tx, command);
         });
-        return commandKernel.write(actor, "ReconcilePaymentStatement", idempotencyKey, command, Reconciliation.class,
-                tx -> authorization.platform(tx, actor, "platform.reconciliation.read"), tx -> {
+        return commandKernel.write(actor, CommandId.FINANCE_RECONCILE, idempotencyKey, command, Reconciliation.class,
+                tx -> authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ), tx -> {
                     ReconSnapshot snapshot = readSnapshot != null ? readSnapshot : computeReconciliation(tx, command);
                     String status = ReconciliationStatus.fromMismatches(snapshot.problems()).name();
                     var result = new Reconciliation(
@@ -82,7 +87,9 @@ public final class ReconciliationCases {
                             status);
                     tx.save(result, -1);
                     eventJournal.emit(tx, actor,
-                            snapshot.problems().isEmpty() ? "ReconciliationPassed" : "ReconciliationMismatchDetected",
+                            snapshot.problems().isEmpty()
+                                    ? OutboxEventType.RECONCILIATION_PASSED
+                                    : OutboxEventType.RECONCILIATION_MISMATCH_DETECTED,
                             result);
                     return result;
                 });
@@ -110,8 +117,8 @@ public final class ReconciliationCases {
             require(row != null, OperationsErrorCode.INVALID_STATEMENT_ROW);
             Checks.amount(row.paidCents());
             Checks.amount(row.refundedCents());
-            String entryType = normalizeEntryType(row.entryType());
-            if (!entryType.equals("SUMMARY"))
+            StatementEntryType entryType = StatementEntryType.parseOrDefaultSummary(row.entryType());
+            if (!entryType.isSummary())
                 hasExplicitLedgerEntry = true;
             String rowChannel = normalizeReconcileChannel(row.channel());
             String rowPayee = normalizePayeeRef(row.payeeRef());
@@ -287,8 +294,8 @@ public final class ReconciliationCases {
     private static Set<String> exceptionalOrderIds(ReadRepository tx, List<String> orderIds, boolean historical) {
         var exceptionalIds = new HashSet<String>();
         for (var order : tx.findAll(TradeOrder.class, orderIds).values()) {
-            if (order.state().equals("PAYMENT_EXCEPTION")
-                    || (historical && order.paymentState().equals("REFUNDED_EXCEPTION")))
+            if (order.stateEnum() == TradeOrderState.PAYMENT_EXCEPTION
+                    || (historical && order.paymentStateEnum() == OrderPaymentState.REFUNDED_EXCEPTION))
                 exceptionalIds.add(order.id());
         }
         return exceptionalIds;
@@ -298,9 +305,7 @@ public final class ReconciliationCases {
         String trimmed = nonBlank(raw);
         if (trimmed == null)
             return null;
-        String upper = trimmed.toUpperCase(Locale.ROOT);
-        require(RECONCILE_CHANNELS.contains(upper), PaymentErrorCode.INVALID_PAYMENT_CHANNEL);
-        return upper;
+        return PaymentChannel.parse(trimmed.toUpperCase(Locale.ROOT)).name();
     }
 
     private static String normalizePayeeRef(String raw) {
@@ -309,12 +314,7 @@ public final class ReconciliationCases {
     }
 
     private static String normalizeEntryType(String raw) {
-        String trimmed = nonBlank(raw);
-        if (trimmed == null)
-            return "SUMMARY";
-        String upper = trimmed.toUpperCase(Locale.ROOT);
-        require(STATEMENT_ENTRY_TYPES.contains(upper), OperationsErrorCode.INVALID_STATEMENT_ENTRY_TYPE);
-        return upper;
+        return StatementEntryType.parseOrDefaultSummary(raw).name();
     }
 
     private static String resolveRefundReference(ScalarRequests.StatementRow row) {

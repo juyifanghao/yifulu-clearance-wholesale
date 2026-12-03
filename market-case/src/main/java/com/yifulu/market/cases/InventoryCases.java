@@ -1,4 +1,8 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
+import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
@@ -14,6 +18,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
@@ -57,60 +62,64 @@ public final class InventoryCases {
     }
 
     public InventoryItem verifyLegacyRestockUnit(Actor operator, String key, VerifyLegacyRestockUnit command) {
-        return commandKernel.write(operator, "VerifyLegacyRestockUnit", key, command, InventoryItem.class, tx -> {
-            authorization.platform(tx, operator, "platform.aftersales.decide");
-            var source = tx.get(AfterSalesCase.class, command.afterSalesId());
-            require(!source.ownerId().equals(operator.userId())
-                    && !authorization.isMerchantMember(tx, operator, source.merchantId()),
-                    CommonErrorCode.SELF_ARBITRATION_FORBIDDEN);
-        }, tx -> {
-            // 1. 校验历史返仓售后来源、清仓订单行、返仓件号与冻结额度
-            var source = tx.get(AfterSalesCase.class, command.afterSalesId());
-            require(source.legacyRestockSource() && source.state().equals("REFUNDED"),
-                    InventoryErrorCode.NOT_LEGACY_RESTOCK_SOURCE);
-            var order = tx.getForUpdate(TradeOrder.class, source.orderId());
-            var line = order.line(command.lineId());
-            require(MarketScene.CLEARANCE.name().equals(order.scene()) && order.merchantId().equals(source.merchantId())
-                    && order.ownerId().equals(source.ownerId()), InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
-            int unit = command.unitNumber();
-            require(unit > 0 && unit <= source.allocation().quantities().getOrDefault(line.lineId(), 0)
-                    && unit <= line.quantity(), PaymentErrorCode.INVALID_REFUNDED_UNIT);
-            var inventory = tx.getForUpdate(InventoryItem.class, line.stockId());
-            require(source.merchantId().equals(inventory.merchantId()),
-                    InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
-            require(!inventory.replenishable() && inventory.frozenLegacyRestockQuota() > 0,
-                    InventoryErrorCode.NO_FROZEN_CLEARANCE_ALLOWANCE);
-            // 2. 校验实拍质检凭证并登记来源/实物唯一索赔，按需触发挂牌下架复审
-            var proof = tx.get(Evidence.class, command.physicalEvidenceId());
-            require(operator.userId().equals(proof.ownerId()) && "AFTERSALES".equals(proof.purpose()),
-                    InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
-            String tag = Checks.text(command.physicalUnitRef(), "PHYSICAL_UNIT_REF", 100).strip()
-                    .toUpperCase(Locale.ROOT);
-            String reason = Checks.text(command.reason(), "RESTOCK_REVIEW_REASON", 500);
-            LegacyStockReview.requireSaleAllowed(tx, inventory);
-            var identity = unitIdentity(inventory.merchantId(), source.id(), line.lineId(), unit, tag);
-            var next = inventory.verifyLegacyRestockUnit(identity.pair());
-            var verificationId = runtime.id("unit");
-            tx.claim("legacyRestockSourceUnit", identity.source(), verificationId);
-            tx.claim("legacyRestockPhysicalUnit", identity.physical(), verificationId);
-            tx.save(next, inventory.version());
-            // Historical allocations had no per-unit delivery attribution on mixed lines.
-            if (source.type().equals("RETURN_REFUND") || order.received().getOrDefault(line.lineId(), 0) > 0) {
-                var listing = tx.getForUpdate(Listing.class, line.listingId());
-                require(listing.scene().equals(order.scene()) && listing.stockId().equals(inventory.id())
-                        && listing.merchantId().equals(inventory.merchantId()),
-                        InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
-                if (!listing.isSuspended())
-                    restartConditionReview(tx, operator, inventory);
-            }
-            eventJournal.recordReview(tx, operator, inventory.merchantId(), "InventoryItem", inventory.id(),
-                    next.version(),
-                    "LEGACY_RESTOCK_UNIT_VERIFIED", reason, Map.of("orderId", order.id(), "afterSalesId", source.id(),
-                            "lineId", line.lineId(), "unitNumber", unit, "physicalUnitRef", tag,
-                            "physicalEvidenceId", proof.id(), "originalEvidenceIds", source.evidenceIds()));
-            eventJournal.emit(tx, operator, "LegacyRestockUnitVerified", next);
-            return next;
-        });
+        return commandKernel.write(operator, CommandId.INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT, key, command,
+                InventoryItem.class, tx -> {
+                    authorization.platform(tx, operator, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
+                    var source = tx.get(AfterSalesCase.class, command.afterSalesId());
+                    require(!source.ownerId().equals(operator.userId())
+                            && !authorization.isMerchantMember(tx, operator, source.merchantId()),
+                            CommonErrorCode.SELF_ARBITRATION_FORBIDDEN);
+                }, tx -> {
+                    // 1. 校验历史返仓售后来源、清仓订单行、返仓件号与冻结额度
+                    var source = tx.get(AfterSalesCase.class, command.afterSalesId());
+                    require(source.legacyRestockSource() && source.stateEnum() == AfterSalesState.REFUNDED,
+                            InventoryErrorCode.NOT_LEGACY_RESTOCK_SOURCE);
+                    var order = tx.getForUpdate(TradeOrder.class, source.orderId());
+                    var line = order.line(command.lineId());
+                    require(order.sceneEnum() == MarketScene.CLEARANCE && order.merchantId().equals(source.merchantId())
+                            && order.ownerId().equals(source.ownerId()),
+                            InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
+                    int unit = command.unitNumber();
+                    require(unit > 0 && unit <= source.allocation().quantities().getOrDefault(line.lineId(), 0)
+                            && unit <= line.quantity(), PaymentErrorCode.INVALID_REFUNDED_UNIT);
+                    var inventory = tx.getForUpdate(InventoryItem.class, line.stockId());
+                    require(source.merchantId().equals(inventory.merchantId()),
+                            InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
+                    require(!inventory.replenishable() && inventory.frozenLegacyRestockQuota() > 0,
+                            InventoryErrorCode.NO_FROZEN_CLEARANCE_ALLOWANCE);
+                    // 2. 校验实拍质检凭证并登记来源/实物唯一索赔，按需触发挂牌下架复审
+                    var proof = tx.get(Evidence.class, command.physicalEvidenceId());
+                    require(operator.userId().equals(proof.ownerId())
+                            && proof.purposeEnum() == EvidencePurpose.AFTERSALES,
+                            InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
+                    String tag = Checks.text(command.physicalUnitRef(), "PHYSICAL_UNIT_REF", 100).strip()
+                            .toUpperCase(Locale.ROOT);
+                    String reason = Checks.text(command.reason(), "RESTOCK_REVIEW_REASON", 500);
+                    LegacyStockReview.requireSaleAllowed(tx, inventory);
+                    var identity = unitIdentity(inventory.merchantId(), source.id(), line.lineId(), unit, tag);
+                    var next = inventory.verifyLegacyRestockUnit(identity.pair());
+                    var verificationId = runtime.id("unit");
+                    tx.claim("legacyRestockSourceUnit", identity.source(), verificationId);
+                    tx.claim("legacyRestockPhysicalUnit", identity.physical(), verificationId);
+                    tx.save(next, inventory.version());
+                    // Historical allocations had no per-unit delivery attribution on mixed lines.
+                    if (source.typeEnum().isReturnRefund() || order.received().getOrDefault(line.lineId(), 0) > 0) {
+                        var listing = tx.getForUpdate(Listing.class, line.listingId());
+                        require(listing.sceneEnum() == order.sceneEnum() && listing.stockId().equals(inventory.id())
+                                && listing.merchantId().equals(inventory.merchantId()),
+                                InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
+                        if (!listing.isSuspended())
+                            restartConditionReview(tx, operator, inventory);
+                    }
+                    eventJournal.recordReview(tx, operator, inventory.merchantId(), "InventoryItem", inventory.id(),
+                            next.version(),
+                            "LEGACY_RESTOCK_UNIT_VERIFIED", reason,
+                            Map.of("orderId", order.id(), "afterSalesId", source.id(),
+                                    "lineId", line.lineId(), "unitNumber", unit, "physicalUnitRef", tag,
+                                    "physicalEvidenceId", proof.id(), "originalEvidenceIds", source.evidenceIds()));
+                    eventJournal.emit(tx, operator, OutboxEventType.LEGACY_RESTOCK_UNIT_VERIFIED, next);
+                    return next;
+                });
     }
 
     private void restartConditionReview(Repository tx, Actor operator, InventoryItem stock) {
@@ -124,7 +133,7 @@ public final class InventoryCases {
                 listing.targetId(), revised.version(), ListingState.SUSPENDED.name(), "找回清仓实物，须重新核验成色后送审",
                 listing.publishedAt(), listing.stockId());
         tx.save(suspended, listing.version());
-        eventJournal.emit(tx, operator, "ListingSuspended", suspended);
+        eventJournal.emit(tx, operator, OutboxEventType.LISTING_SUSPENDED, suspended);
     }
 
     private record UnitIdentity(String source, String physical, String pair) {}
@@ -153,14 +162,15 @@ public final class InventoryCases {
             var source = tx.get(AfterSalesCase.class, unit.afterSalesId());
             boolean freshCredit = "REFUND_CREDIT".equals(unit.disposition());
             require((source.legacyRestockSource() || freshCredit || "PREVIOUSLY_BOOKED".equals(unit.disposition()))
-                    && source.state().equals("REFUNDED"), InventoryErrorCode.NOT_LEGACY_RESTOCK_SOURCE);
+                    && source.stateEnum() == AfterSalesState.REFUNDED, InventoryErrorCode.NOT_LEGACY_RESTOCK_SOURCE);
             var order = tx.get(TradeOrder.class, source.orderId());
             var line = order.line(unit.lineId());
-            require(stock.id().equals(line.stockId()) && MarketScene.CLEARANCE.name().equals(order.scene())
+            require(stock.id().equals(line.stockId()) && order.sceneEnum() == MarketScene.CLEARANCE
                     && stock.merchantId().equals(source.merchantId()) && stock.merchantId().equals(order.merchantId())
                     && source.ownerId().equals(order.ownerId()), InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
             var refund = tx.find(RefundOrder.class, "refund_" + source.id()).orElse(null);
-            require(refund != null && "SUCCEEDED".equals(refund.state()) && source.id().equals(refund.afterSalesId())
+            require(refund != null && refund.stateEnum() == RefundOrderState.SUCCEEDED
+                    && source.id().equals(refund.afterSalesId())
                     && order.id().equals(refund.orderId()) && stock.merchantId().equals(refund.merchantId()),
                     InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
             require(unit.unitNumber() > 0 && unit.unitNumber() <= line.quantity()
@@ -184,7 +194,7 @@ public final class InventoryCases {
                 laterBooking = previous.equals(identity.pair()) && ledger.returnedAs().containsValue(previous)
                         && sourceOwner.filter(("fresh:" + identity.pair())::equals).isPresent();
                 if (!laterBooking) {
-                    require(freshCredit && sourceOwner.isEmpty() && "RETURN_REFUND".equals(source.type())
+                    require(freshCredit && sourceOwner.isEmpty() && source.typeEnum().isReturnRefund()
                             && !source.legacyRestockSource(), CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
                     var sale = tx.get(StockReservation.class, order.id());
                     require(!source.returnTracking().isBlank() && !source.createdAt().isBefore(order.createdAt())
@@ -198,7 +208,7 @@ public final class InventoryCases {
                 }
             }
             boolean intakeRecorded = ledger != null && ledger.bookedReturns().contains(identity.pair());
-            boolean deliveredReturn = source.type().equals("RETURN_REFUND")
+            boolean deliveredReturn = source.typeEnum().isReturnRefund()
                     || order.received().getOrDefault(line.lineId(), 0) == line.quantity();
             if (freshCredit) {
                 require(!intakeRecorded && unit.unitNumber() <= freshCreditUnits(tx, source, order, line.lineId()),
@@ -247,7 +257,7 @@ public final class InventoryCases {
     }
 
     private int freshCreditUnits(ReadRepository tx, AfterSalesCase source, TradeOrder order, String line) {
-        if (!source.legacyRestockSource() && "RETURN_REFUND".equals(source.type()))
+        if (!source.legacyRestockSource() && source.typeEnum().isReturnRefund())
             return source.allocation().quantities().getOrDefault(line, 0);
         if (source.refundTarget() != null)
             return source.refundTarget().unshipped().getOrDefault(line, 0);
@@ -298,7 +308,8 @@ public final class InventoryCases {
                             .filter(lot.id()::equals).isPresent(),
                     InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
             var receipt = tx.get(Evidence.class, unit.originalEvidenceId());
-            require("WAREHOUSE_RECEIPT".equals(receipt.purpose()) && !receipt.sha256().equals(physical.sha256()),
+            require(receipt.purposeEnum() == EvidencePurpose.WAREHOUSE_RECEIPT
+                    && !receipt.sha256().equals(physical.sha256()),
                     InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
             require(receipt.ownerId().equals(physical.ownerId())
                     || tx.claimOwner("legacyBatchReceipt", receipt.sha256())
@@ -332,7 +343,7 @@ public final class InventoryCases {
     }
 
     private void stockReviewAccess(ReadRepository tx, Actor operator, String stockId) {
-        authorization.platform(tx, operator, "platform.aftersales.decide");
+        authorization.platform(tx, operator, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
         var item = tx.get(InventoryItem.class, stockId);
         require(!authorization.isMerchantMember(tx, operator, item.merchantId()),
                 CommonErrorCode.SELF_ARBITRATION_FORBIDDEN);
@@ -342,13 +353,14 @@ public final class InventoryCases {
             String evidenceId, String reason) {
         require(stock.version() == expectedVersion, CommonErrorCode.VERSION_CONFLICT);
         var evidence = tx.get(Evidence.class, evidenceId);
-        require(evidence.ownerId().equals(operator.userId()) && evidence.purpose().equals("AFTERSALES"),
+        require(evidence.ownerId().equals(operator.userId()) && evidence.purposeEnum() == EvidencePurpose.AFTERSALES,
                 InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
         Checks.text(reason, "RESTOCK_REVIEW_REASON", 500);
     }
 
     public InventoryItem recordLegacyStocktake(Actor operator, String key, RecordLegacyStocktake command) {
-        return commandKernel.write(operator, "RecordLegacyStocktake", key, command.fingerprintFields(),
+        return commandKernel.write(operator, CommandId.INVENTORY_RECORD_LEGACY_STOCKTAKE, key,
+                command.fingerprintFields(),
                 InventoryItem.class,
                 tx -> {
                     stockReviewAccess(tx, operator, command.stockId());
@@ -382,50 +394,54 @@ public final class InventoryCases {
                                     stock.onHand(), "reserved",
                                     stock.reserved(), "correctedOnHand", next.onHand(), "releaseLimit",
                                     next.legacyStocktake().releaseLimit()));
-                    eventJournal.emit(tx, operator, "LegacyStocktakeRecorded", next);
+                    eventJournal.emit(tx, operator, OutboxEventType.LEGACY_STOCKTAKE_RECORDED, next);
                     return next;
                 });
     }
 
     public InventoryItem verifyLegacyFulfillment(Actor operator, String key, VerifyLegacyFulfillment command) {
-        return commandKernel.write(operator, "VerifyLegacyFulfillment", key, command, InventoryItem.class, tx -> {
-            stockReviewAccess(tx, operator, command.stockId());
-            var order = tx.get(TradeOrder.class, command.orderId());
-            require(!order.ownerId().equals(operator.userId()), CommonErrorCode.SELF_ARBITRATION_FORBIDDEN);
-            require(order.merchantId().equals(tx.get(InventoryItem.class, command.stockId()).merchantId())
-                    && order.lines().stream().anyMatch(line -> line.stockId().equals(command.stockId())),
-                    InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
-        }, tx -> {
-            var order = tx.getForUpdate(TradeOrder.class, command.orderId());
-            var stock = tx.getForUpdate(InventoryItem.class, command.stockId());
-            validateStocktake(tx, operator, stock, command.expectedVersion(), command.physicalEvidenceId(),
-                    command.reason());
-            var count = stock.legacyStocktake();
-            require(count != null && count.pendingOrders().contains(order.id())
-                    && LegacyStockReview.legacyFulfillmentReviewRequired(tx, order, java.util.Set.of(stock.id())),
-                    InventoryErrorCode.NO_PENDING_LEGACY_FULFILLMENT);
-            int needed = LegacyStockReview.warehouseDemand(order, stock.id());
-            require(needed <= count.orderUnitsRemaining(), InventoryErrorCode.LEGACY_STOCKTAKE_LIMIT);
-            var next = stock.recordStocktake(stock.onHand(), count.clearOrder(order.id(), needed));
-            tx.save(next, stock.version());
-            eventJournal.recordReview(tx, operator, stock.merchantId(), "InventoryItem", stock.id(), next.version(),
-                    "LEGACY_FULFILLMENT_VERIFIED", command.reason(), Map.of("orderId", order.id(),
-                            "physicalEvidenceId", command.physicalEvidenceId(), "warehouseQuantity", needed));
-            eventJournal.emit(tx, operator, "LegacyFulfillmentVerified", next);
-            return next;
-        });
+        return commandKernel.write(operator, CommandId.INVENTORY_VERIFY_LEGACY_FULFILLMENT, key, command,
+                InventoryItem.class, tx -> {
+                    stockReviewAccess(tx, operator, command.stockId());
+                    var order = tx.get(TradeOrder.class, command.orderId());
+                    require(!order.ownerId().equals(operator.userId()), CommonErrorCode.SELF_ARBITRATION_FORBIDDEN);
+                    require(order.merchantId().equals(tx.get(InventoryItem.class, command.stockId()).merchantId())
+                            && order.lines().stream().anyMatch(line -> line.stockId().equals(command.stockId())),
+                            InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
+                }, tx -> {
+                    var order = tx.getForUpdate(TradeOrder.class, command.orderId());
+                    var stock = tx.getForUpdate(InventoryItem.class, command.stockId());
+                    validateStocktake(tx, operator, stock, command.expectedVersion(), command.physicalEvidenceId(),
+                            command.reason());
+                    var count = stock.legacyStocktake();
+                    require(count != null && count.pendingOrders().contains(order.id())
+                            && LegacyStockReview.legacyFulfillmentReviewRequired(tx, order,
+                                    java.util.Set.of(stock.id())),
+                            InventoryErrorCode.NO_PENDING_LEGACY_FULFILLMENT);
+                    int needed = LegacyStockReview.warehouseDemand(order, stock.id());
+                    require(needed <= count.orderUnitsRemaining(), InventoryErrorCode.LEGACY_STOCKTAKE_LIMIT);
+                    var next = stock.recordStocktake(stock.onHand(), count.clearOrder(order.id(), needed));
+                    tx.save(next, stock.version());
+                    eventJournal.recordReview(tx, operator, stock.merchantId(), "InventoryItem", stock.id(),
+                            next.version(),
+                            "LEGACY_FULFILLMENT_VERIFIED", command.reason(), Map.of("orderId", order.id(),
+                                    "physicalEvidenceId", command.physicalEvidenceId(), "warehouseQuantity", needed));
+                    eventJournal.emit(tx, operator, OutboxEventType.LEGACY_FULFILLMENT_VERIFIED, next);
+                    return next;
+                });
     }
 
     public InventoryItem stock(Actor actor, String key, ScalarRequests.StockAdjust command) {
         return commandKernel.write(
                 actor,
-                "AdjustStock",
+                CommandId.INVENTORY_ADJUST,
                 key,
                 command,
                 InventoryItem.class,
                 tx -> {
                     var item = tx.get(InventoryItem.class, command.stockId());
-                    var merchant = authorization.merchant(tx, actor, item.merchantId(), "merchant.inventory.adjust");
+                    var merchant = authorization.merchant(tx, actor, item.merchantId(),
+                            PermissionCatalog.MERCHANT_INVENTORY_ADJUST);
                     require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                 },
@@ -444,7 +460,7 @@ public final class InventoryCases {
                     }
                     var next = item.adjust(command.delta());
                     tx.save(next, item.version());
-                    eventJournal.emit(tx, actor, "StockAdjusted", next);
+                    eventJournal.emit(tx, actor, OutboxEventType.STOCK_ADJUSTED, next);
                     return next;
                 });
     }

@@ -1,5 +1,12 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
+import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
+import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
@@ -60,8 +67,8 @@ final class AfterSalesRefundFlow {
                         command.amountCents(),
                         command.refundedAt())
                 : command;
-        return commandKernel.write(refundApprover, "ConfirmRefundFact", key, normalized, RefundOrder.class,
-                tx -> authorization.platform(tx, refundApprover, "platform.payment.verify"), tx -> {
+        return commandKernel.write(refundApprover, CommandId.REFUND_CONFIRM, key, normalized, RefundOrder.class,
+                tx -> authorization.platform(tx, refundApprover, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     Checks.notNull(normalized, "REFUND_CONFIRM");
                     String external = Checks.text(normalized.externalReference(), "REFUND_REFERENCE", 160);
                     var refundPeek = tx.get(RefundOrder.class, normalized.refundId());
@@ -69,10 +76,10 @@ final class AfterSalesRefundFlow {
                     var payment = tx.getForUpdate(PaymentOrder.class, refundPeek.paymentId());
                     var refund = tx.getForUpdate(RefundOrder.class, normalized.refundId());
                     requireIndependentApprover(tx, refundApprover, refund);
-                    require(payment.channel().equals("BANK")
-                            || (!runtime.settings().liveMode() && payment.channel().equals("TEST")),
+                    require(payment.channelEnum() == PaymentChannel.BANK
+                            || (!runtime.settings().liveMode() && payment.channelEnum() == PaymentChannel.TEST),
                             AfterSalesErrorCode.REFUND_CHANNEL_ADAPTER_REQUIRED);
-                    if (payment.channel().equals("BANK") && runtime.settings().liveMode()) {
+                    if (payment.channelEnum() == PaymentChannel.BANK && runtime.settings().liveMode()) {
                         require(normalized.refundedAt() != null, PaymentErrorCode.INVALID_REFUND_TIME);
                     }
                     if (normalized.refundedAt() != null) {
@@ -88,14 +95,14 @@ final class AfterSalesRefundFlow {
                             refundApprover.userId(),
                             providerRefundedAt, payment.channel());
                 }, (tx, committed) -> {
-                    authorization.platform(tx, refundApprover, "platform.payment.verify");
+                    authorization.platform(tx, refundApprover, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     requireIndependentApprover(tx, refundApprover, committed);
                 });
     }
 
     RefundOrder cancelRefund(Actor financeOperator, String key, ScalarRequests.RefundCancel command) {
-        return commandKernel.write(financeOperator, "CancelRefundOrder", key, command, RefundOrder.class,
-                tx -> authorization.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
+        return commandKernel.write(financeOperator, CommandId.REFUND_CANCEL, key, command, RefundOrder.class,
+                tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     Checks.notNull(command, "REFUND_CANCEL");
                     String targetRefundId = Checks.text(command.refundId(), "REFUND_ID", 100);
                     String reason = Checks.text(command.reason(), "REASON", 1000);
@@ -105,17 +112,18 @@ final class AfterSalesRefundFlow {
                     require(!refund.ownerId().equals(financeOperator.userId())
                             && !authorization.isMerchantMember(tx, financeOperator, refund.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
-                    if (refund.state().equals("CANCELLED"))
+                    if (refund.stateEnum() == RefundOrderState.CANCELLED)
                         return refund;
                     var cancelled = refund.cancel(financeOperator.userId(), runtime.now());
                     if (refund.afterSalesId() != null && !refund.afterSalesId().isBlank()) {
                         var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
                         tx.save(order.budget(order.refundBudget().release(after.allocation())), order.version());
                         var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), financeOperator.userId(),
-                                "PLATFORM", AfterSalesTimelineAction.REFUND_CANCELLED, AfterSalesState.CLOSED, reason);
+                                AfterSalesActorRole.PLATFORM, AfterSalesTimelineAction.REFUND_CANCELLED,
+                                AfterSalesState.CLOSED, reason);
                         var closedCase = after.cancelRefund(entry);
                         tx.save(closedCase, after.version());
-                        eventJournal.emit(tx, financeOperator, "AfterSalesClosed", closedCase);
+                        eventJournal.emit(tx, financeOperator, OutboxEventType.AFTER_SALES_CLOSED, closedCase);
                     } else {
                         var budget = order.refundBudget();
                         var allocation = new RefundBudget.Allocation(budget.heldQty(), budget.heldCents(),
@@ -126,10 +134,10 @@ final class AfterSalesRefundFlow {
                     eventJournal.recordReview(tx, financeOperator, cancelled.merchantId(),
                             Aggregate.typeCode(RefundOrder.class), cancelled.id(), refund.version(),
                             "REFUND_CANCELLED", reason, refund);
-                    eventJournal.emit(tx, financeOperator, "RefundCancelled", cancelled);
+                    eventJournal.emit(tx, financeOperator, OutboxEventType.REFUND_CANCELLED, cancelled);
                     return cancelled;
                 }, (tx, committed) -> {
-                    authorization.platform(tx, financeOperator, "platform.payment.verify");
+                    authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     require(!committed.ownerId().equals(financeOperator.userId())
                             && !authorization.isMerchantMember(tx, financeOperator, committed.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
@@ -182,7 +190,7 @@ final class AfterSalesRefundFlow {
         tx.claim("refundProvider",
                 runtime.security().hash(effectiveChannel + ":" + payment.payeeRef() + ":" + claimRef),
                 refund.id());
-        if (refund.state().equals("SUCCEEDED")) {
+        if (refund.stateEnum() == RefundOrderState.SUCCEEDED) {
             require(effectiveChannel.equals("WECHAT")
                     ? external.equals(refund.providerRefundNo())
                     : external.equalsIgnoreCase(refund.providerRefundNo()),
@@ -259,8 +267,8 @@ final class AfterSalesRefundFlow {
                 var updatedShipment = shipment.reduceOrCancelReadyPickup(cancelEntry.getValue());
                 if (updatedShipment != shipment) {
                     tx.save(updatedShipment, shipment.version());
-                    if (updatedShipment.state().equals("CANCELLED")) {
-                        eventJournal.emit(tx, recordingActor, "PickupCancelled", updatedShipment);
+                    if (updatedShipment.stateEnum() == ShipmentState.CANCELLED) {
+                        eventJournal.emit(tx, recordingActor, OutboxEventType.PICKUP_CANCELLED, updatedShipment);
                     }
                 }
             }
@@ -291,7 +299,7 @@ final class AfterSalesRefundFlow {
         tx.save(next, refund.version());
         reconcileInvoiceOnRefund(tx, recordingActor, order, next);
         // 已出库并签收的退货/破损退款不自动恢复库存，返仓再售须经独立质检上架流程；未出库或未核销自提退款已原位还原在库可售数。
-        eventJournal.emit(tx, recordingActor, "RefundConfirmed", next);
+        eventJournal.emit(tx, recordingActor, OutboxEventType.REFUND_CONFIRMED, next);
         return next;
     }
 
@@ -299,14 +307,15 @@ final class AfterSalesRefundFlow {
             Repository tx, Actor recordingActor, TradeOrder order, RefundOrder confirmedRefund) {
         tx.findForUpdate(InvoiceRequest.class, InvoiceCases.invoiceIdForOrder(order.id()))
                 .ifPresent(invoice -> {
-                    if (invoice.state().equals("ISSUED") || invoice.state().equals("RED_FLUSH_REQUIRED")) {
+                    if (invoice.stateEnum() == InvoiceRequestState.ISSUED
+                            || invoice.stateEnum() == InvoiceRequestState.RED_FLUSH_REQUIRED) {
                         var flagged = invoice.requireRedFlush("订单退款触发待红冲:" + confirmedRefund.id(), runtime.now());
                         tx.save(flagged, invoice.version());
-                        eventJournal.emit(tx, recordingActor, "InvoiceRedFlushRequired", flagged);
-                    } else if (invoice.state().equals("REQUESTED")) {
+                        eventJournal.emit(tx, recordingActor, OutboxEventType.INVOICE_RED_FLUSH_REQUIRED, flagged);
+                    } else if (invoice.stateEnum() == InvoiceRequestState.REQUESTED) {
                         var rejected = invoice.reject("订单发生退款，原开票申请已自动退回:" + confirmedRefund.id(), runtime.now());
                         tx.save(rejected, invoice.version());
-                        eventJournal.emit(tx, recordingActor, "InvoiceRejected", rejected);
+                        eventJournal.emit(tx, recordingActor, OutboxEventType.INVOICE_REJECTED, rejected);
                     }
                 });
     }

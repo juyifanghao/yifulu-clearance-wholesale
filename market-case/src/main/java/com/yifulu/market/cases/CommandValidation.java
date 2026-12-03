@@ -74,7 +74,7 @@ public final class CommandValidation {
     public void productImages(ReadRepository tx, Actor actor, List<String> ids) {
         evidence(tx, actor, ids);
         for (String id : ids) {
-            require(tx.get(Evidence.class, id).purpose().equals("PRODUCT"), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
+            require(tx.get(Evidence.class, id).purposeEnum().isProduct(), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
         }
     }
 }

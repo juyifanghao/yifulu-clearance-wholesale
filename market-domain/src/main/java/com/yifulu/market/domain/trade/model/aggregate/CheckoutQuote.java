@@ -4,6 +4,7 @@ import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.LinePricing;
 import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
 import java.util.*;
@@ -45,5 +46,9 @@ public record CheckoutQuote(String id, long version, String ownerId, String merc
             Map<String, Long> boundVersions, String payeeRef, Instant expiresAt) {
         this(id, version, ownerId, merchantId, scene, lines, List.of(), delivery, goodsCents, freightCents, totalCents,
                 boundVersions, payeeRef, expiresAt, false, "");
+    }
+
+    public MarketScene sceneEnum() {
+        return MarketScene.parse(scene);
     }
 }

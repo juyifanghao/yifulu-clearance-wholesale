@@ -1,4 +1,5 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
@@ -39,7 +40,7 @@ public final class AuthorizationCases {
     }
 
     public RoleDefinition create(Actor actor, String key, ScalarRequests.RoleCreate command) {
-        return commandKernel.write(actor, "CreateRole", key, command, RoleDefinition.class,
+        return commandKernel.write(actor, CommandId.ROLE_CREATE, key, command, RoleDefinition.class,
                 tx -> {
                     RoleScopeType scope = authorizeScope(tx, actor, command.scopeType(), command.scopeId(), true);
                     validatePermissions(scope, command.permissions());
@@ -86,7 +87,7 @@ public final class AuthorizationCases {
                             command.name(), command.permissions(), true);
                     tx.save(role, -1);
                     authorization.bumpPermissionRevision(tx, scope.name(), scopeId);
-                    eventJournal.emit(tx, actor, "RoleCreated", role);
+                    eventJournal.emit(tx, actor, OutboxEventType.ROLE_CREATED, role);
                     return role;
                 });
     }
@@ -94,7 +95,7 @@ public final class AuthorizationCases {
     public RoleDefinition update(Actor actor, String key, ScalarRequests.RoleUpdate command) {
         return commandKernel.write(
                 actor,
-                "UpdateRole",
+                CommandId.ROLE_UPDATE,
                 key,
                 command,
                 RoleDefinition.class,
@@ -121,7 +122,7 @@ public final class AuthorizationCases {
                     var next = old.update(command.name(), command.permissions(), command.enabled());
                     tx.save(next, old.version());
                     authorization.bumpPermissionRevision(tx, scope.name(), old.scopeId());
-                    eventJournal.emit(tx, actor, "RoleUpdated", next);
+                    eventJournal.emit(tx, actor, OutboxEventType.ROLE_UPDATED, next);
                     return next;
                 },
                 (tx, updatedRole) -> {
@@ -137,7 +138,7 @@ public final class AuthorizationCases {
     }
 
     public RoleBinding bind(Actor actor, String key, ScalarRequests.RoleBindingChange command) {
-        return commandKernel.write(actor, "ChangeRoleBinding", key, command, RoleBinding.class,
+        return commandKernel.write(actor, CommandId.ROLE_BINDING, key, command, RoleBinding.class,
                 tx -> {
                     RoleScopeType scope = authorizeScope(tx, actor, command.scopeType(), command.scopeId(),
                             command.enabled());
@@ -219,7 +220,8 @@ public final class AuthorizationCases {
                         next = new RoleBinding(detBindingId, 0, command.userId(), scope.name(), scopeId,
                                 role.id(), false);
                     }
-                    eventJournal.emit(tx, actor, command.enabled() ? "RoleBound" : "RoleUnbound", next);
+                    eventJournal.emit(tx, actor,
+                            command.enabled() ? OutboxEventType.ROLE_BOUND : OutboxEventType.ROLE_UNBOUND, next);
                     return next;
                 },
                 (tx, binding) -> {
@@ -451,9 +453,9 @@ public final class AuthorizationCases {
             authorization.role(tx, actor, "ADMIN");
         } else {
             String normalizedId = scope.normalizeScopeId(scopeId);
-            var merchant = authorization.merchant(tx, actor, normalizedId, "merchant.staff.manage");
+            var merchant = authorization.merchant(tx, actor, normalizedId, PermissionCatalog.MERCHANT_STAFF_MANAGE);
             if (requireActiveMerchant) {
-                require(!Set.of("REJECTED", "SUSPENDED").contains(merchant.state()),
+                require(merchant.stateEnum().allowsMemberGrant(),
                         MerchantErrorCode.MERCHANT_NOT_ACTIVE);
             }
         }

@@ -160,7 +160,7 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
                 continue;
             var target = other.refundTarget();
             if (target == null) {
-                if (other.type().equals("RETURN_REFUND"))
+                if (other.typeEnum().isReturnRefund())
                     reserve(physical, RefundBudget.RECEIVED, other.allocation().quantities().getOrDefault(line, 0));
                 continue;
             }

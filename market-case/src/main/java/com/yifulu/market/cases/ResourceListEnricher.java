@@ -1,5 +1,10 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
+import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
@@ -37,7 +42,7 @@ import java.util.function.Function;
 final class ResourceListEnricher {
     private static final Set<String> STAFF_SCOPES = Set.of("platform", "merchant", "supplier");
     private static final Set<String> MERCHANT_INVENTORY_PERMISSIONS = Set.of(
-            "merchant.inventory.read", "merchant.inventory.adjust");
+            PermissionCatalog.MERCHANT_INVENTORY_READ, PermissionCatalog.MERCHANT_INVENTORY_ADJUST);
 
     private final ActorAuthorization authorization;
     private final ReadOnlyCaseRuntime runtime;
@@ -90,13 +95,13 @@ final class ResourceListEnricher {
         var merchantIds = new LinkedHashSet<String>();
         boolean isAdmin = authorization.platformRoles(tx, actor).contains("ADMIN");
         boolean canReviewCondition = platformScope
-                && authorization.hasPlatformPermission(tx, actor, "platform.clearance.review");
+                && authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_CLEARANCE_REVIEW);
         var invPermByMerchant = new HashMap<String, Boolean>();
         var allowedStockIds = new ArrayList<String>();
         for (Object raw : page.items()) {
             var listing = (Listing) raw;
             listings.add(listing);
-            if (listing.scene().equals("WHOLESALE")) {
+            if (listing.sceneEnum() == MarketScene.WHOLESALE) {
                 wholesaleIds.add(listing.targetId());
             } else {
                 clearanceIds.add(listing.targetId());
@@ -106,7 +111,7 @@ final class ResourceListEnricher {
                     listing.merchantId(),
                     merchantId -> isAdmin
                             || authorization.hasMerchantAny(tx, actor, merchantId, MERCHANT_INVENTORY_PERMISSIONS));
-            if (canReadInv || canReviewCondition && listing.scene().equals("CLEARANCE")) {
+            if (canReadInv || canReviewCondition && listing.sceneEnum() == MarketScene.CLEARANCE) {
                 allowedStockIds.add(listing.stockId());
             }
         }
@@ -126,20 +131,22 @@ final class ResourceListEnricher {
         var enriched = new ArrayList<Object>(listings.size());
         for (var listing : listings) {
             var row = recordToMap(listing);
-            Object detail = listing.scene().equals("WHOLESALE")
+            Object detail = listing.sceneEnum() == MarketScene.WHOLESALE
                     ? offers.get(listing.targetId())
                     : lots.get(listing.targetId());
             boolean canReadInv = Boolean.TRUE.equals(invPermByMerchant.get(listing.merchantId()));
             var merchant = merchants.get(listing.merchantId());
             var storefront = storefronts.get(listing.merchantId());
             String merchantName = resolveMerchantDisplayName(merchant, storefront);
-            boolean expired = listing.scene().equals("CLEARANCE")
+            boolean expired = listing.sceneEnum() == MarketScene.CLEARANCE
                     && detail instanceof ClearanceLot lot
                     && lot.isExpired(now);
-            String effectiveState = listing.state().equals("PUBLISHED") && expired ? "EXPIRED" : listing.state();
+            String effectiveState = listing.stateEnum() == ListingState.PUBLISHED && expired
+                    ? "EXPIRED"
+                    : listing.state();
             row.put("_detail", detail);
             row.put("_inventory", canReadInv ? inventories.get(listing.stockId()) : null);
-            if (canReviewCondition && listing.scene().equals("CLEARANCE")) {
+            if (canReviewCondition && listing.sceneEnum() == MarketScene.CLEARANCE) {
                 var stock = inventories.get(listing.stockId());
                 if (stock != null && stock.conditionReviewPending()) {
                     row.put("_conditionReviewRequired", true);
@@ -147,7 +154,7 @@ final class ResourceListEnricher {
             }
             row.put("_merchantName", merchantName);
             row.put("_sellerType", merchant != null ? merchant.sellerType().name() : null);
-            row.put("_merchantActive", merchant != null && merchant.state().equals("ACTIVE"));
+            row.put("_merchantActive", merchant != null && merchant.stateEnum() == MerchantState.ACTIVE);
             row.put("_expired", expired);
             row.put("_effectiveState", effectiveState);
             enriched.add(row);
@@ -265,10 +272,10 @@ final class ResourceListEnricher {
                     lot != null,
                     lot != null ? lot.version() : -1L,
                     lot != null ? lot.expiresAt() : null,
-                    listing != null && "PUBLISHED".equals(listing.state()),
+                    listing != null && listing.stateEnum() == ListingState.PUBLISHED,
                     now);
             String unit = lot != null && !lot.assets().isEmpty()
-                    ? (lot.saleMode().equals("TAKE_ALL") ? "批" : lot.assets().get(0).unit())
+                    ? (lot.saleModeEnum() == ClearanceSaleMode.TAKE_ALL ? "批" : lot.assets().get(0).unit())
                     : "批";
             row.put("_lotTitle", lot != null ? lot.title() : "");
             row.put("_lotUnit", unit);
@@ -325,7 +332,7 @@ final class ResourceListEnricher {
                 attachHistoricalShipmentOptions(
                         tx, afterSales, order, shipmentsByOrder, parcelOptionsByOrder, row);
             }
-            if (independentReviewer && afterSales.legacyRestockSource() && order.scene().equals("CLEARANCE")) {
+            if (independentReviewer && afterSales.legacyRestockSource() && order.sceneEnum() == MarketScene.CLEARANCE) {
                 row.put("_legacyStockReviews", buildLegacyStockReviews(tx, afterSales, order, stockReviewById));
             }
             TradeOrder visibleOrder = order;
@@ -354,7 +361,7 @@ final class ResourceListEnricher {
                 && order.ownerId().equals(afterSales.ownerId())
                 && !afterSales.ownerId().equals(actor.userId())
                 && !authorization.isMerchantMember(tx, actor, afterSales.merchantId())
-                && authorization.hasPlatformPermission(tx, actor, "platform.aftersales.decide");
+                && authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
     }
 
     private void attachHistoricalShipmentOptions(

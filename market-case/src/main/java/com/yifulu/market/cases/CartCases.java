@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.cart.model.valobj.CartErrorCode;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
@@ -45,7 +47,7 @@ public final class CartCases {
     }
 
     public Cart cart(Actor buyer, String key, ScalarRequests.CartChange command) {
-        return commandKernel.write(buyer, "ChangeCart", key, command, Cart.class, tx -> {
+        return commandKernel.write(buyer, CommandId.CART_CHANGE, key, command, Cart.class, tx -> {
         }, tx -> {
             authorization.lockActiveUser(tx, buyer);
             var old = tx.findForUpdate(Cart.class, buyer.userId()).orElse(null);
@@ -54,14 +56,14 @@ public final class CartCases {
             String listingId = Checks.text(command.listingId(), "LISTING", 80);
             if (command.quantity() == 0) {
                 var listingOpt = tx.find(Listing.class, listingId);
-                if (listingOpt.isPresent() && listingOpt.get().scene().equals("CLEARANCE")) {
+                if (listingOpt.isPresent() && listingOpt.get().sceneEnum() == MarketScene.CLEARANCE) {
                     throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                 }
                 Cart next = old == null
                         ? new Cart(buyer.userId(), 0, buyer.userId(), List.of())
                         : old.change(listingId, "", 0, 0L, null);
                 tx.save(next, version);
-                eventJournal.emit(tx, buyer, "CartUpdated", next);
+                eventJournal.emit(tx, buyer, OutboxEventType.CART_UPDATED, next);
                 return next;
             }
             Checks.qty(command.quantity());
@@ -75,18 +77,18 @@ public final class CartCases {
                     && command.quantity() == existingItem.quantity()
                     && Boolean.FALSE.equals(resolvedSelected)) {
                 var listingOpt = tx.find(Listing.class, listingId);
-                if (listingOpt.isPresent() && listingOpt.get().scene().equals("CLEARANCE")) {
+                if (listingOpt.isPresent() && listingOpt.get().sceneEnum() == MarketScene.CLEARANCE) {
                     throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                 }
                 long seenVer = listingOpt.map(Listing::contentVersion).orElse(existingItem.seenVersion());
                 Cart next = old.change(
                         listingId, existingItem.merchantId(), existingItem.quantity(), seenVer, Boolean.FALSE);
                 tx.save(next, version);
-                eventJournal.emit(tx, buyer, "CartUpdated", next);
+                eventJournal.emit(tx, buyer, OutboxEventType.CART_UPDATED, next);
                 return next;
             }
             var listing = tx.get(Listing.class, listingId);
-            if (listing.scene().equals("CLEARANCE")) {
+            if (listing.sceneEnum() == MarketScene.CLEARANCE) {
                 runtime.validation().requireSceneEnabled("CLEARANCE");
                 throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
             }
@@ -120,13 +122,13 @@ public final class CartCases {
                         command.selected());
             }
             tx.save(next, version);
-            eventJournal.emit(tx, buyer, "CartUpdated", next);
+            eventJournal.emit(tx, buyer, OutboxEventType.CART_UPDATED, next);
             return next;
         }, (tx, committed) -> authorization.owner(buyer, committed));
     }
 
     public Cart batchCart(Actor buyer, String key, ScalarRequests.CartBatchChange command) {
-        return commandKernel.write(buyer, "BatchChangeCart", key, command, Cart.class, tx -> {
+        return commandKernel.write(buyer, CommandId.CART_BATCH_CHANGE, key, command, Cart.class, tx -> {
         }, tx -> {
             authorization.lockActiveUser(tx, buyer);
             require(command.items() != null && !command.items().isEmpty() && command.items().size() <= 100,
@@ -150,7 +152,7 @@ public final class CartCases {
                 var currentItem = working.get(listingId);
                 if (mutation.quantity() != null && mutation.quantity() == 0) {
                     var listingOpt = tx.find(Listing.class, listingId);
-                    if (listingOpt.isPresent() && listingOpt.get().scene().equals("CLEARANCE")) {
+                    if (listingOpt.isPresent() && listingOpt.get().sceneEnum() == MarketScene.CLEARANCE) {
                         throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                     }
                     working.remove(listingId);
@@ -174,7 +176,7 @@ public final class CartCases {
                         && nextQty == currentItem.quantity()
                         && Boolean.FALSE.equals(selected)) {
                     var listingOpt = tx.find(Listing.class, listingId);
-                    if (listingOpt.isPresent() && listingOpt.get().scene().equals("CLEARANCE")) {
+                    if (listingOpt.isPresent() && listingOpt.get().sceneEnum() == MarketScene.CLEARANCE) {
                         throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                     }
                     long seenVer = listingOpt.map(Listing::contentVersion).orElse(currentItem.seenVersion());
@@ -183,7 +185,7 @@ public final class CartCases {
                     continue;
                 }
                 var listing = tx.get(Listing.class, listingId);
-                if (listing.scene().equals("CLEARANCE")) {
+                if (listing.sceneEnum() == MarketScene.CLEARANCE) {
                     runtime.validation().requireSceneEnabled("CLEARANCE");
                     throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                 }
@@ -205,7 +207,7 @@ public final class CartCases {
                     buyer.userId(),
                     List.copyOf(working.values()));
             tx.save(next, oldVersion);
-            eventJournal.emit(tx, buyer, "CartUpdated", next);
+            eventJournal.emit(tx, buyer, OutboxEventType.CART_UPDATED, next);
             return next;
         }, (tx, committed) -> authorization.owner(buyer, committed));
     }
@@ -216,7 +218,7 @@ public final class CartCases {
                         .map(batchPolicy -> batchPolicy.enabled()
                                 && batchPolicy.merchantId().equals(offer.merchantId())
                                 && batchPolicy.waiveSkuMinimum()
-                                && (!batchPolicy.thresholdType().equals("QUANTITY")
+                                && (!batchPolicy.thresholdTypeEnum().isQuantity()
                                         || batchPolicy.quantityUnit().equals(offer.unit())))
                         .orElse(false);
         if (waiveMinimum && quantity >= offer.minOrderQty()

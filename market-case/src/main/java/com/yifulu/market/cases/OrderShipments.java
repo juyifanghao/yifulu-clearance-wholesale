@@ -1,12 +1,15 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.domain.aftersales.service.HistoricalParcelRefunds;
 import java.time.Instant;
@@ -27,7 +30,7 @@ final class OrderShipments {
             return Set.of();
         var ids = new TreeSet<String>();
         scan(tx, AfterSalesCase.class, order.ownerId(), order.merchantId(), "REFUNDED", after -> {
-            if (after.orderId().equals(order.id()) && after.type().equals("REFUND_ONLY")
+            if (after.orderId().equals(order.id()) && after.typeEnum().isRefundOnly()
                     && lines.stream().anyMatch(line -> transitQuantity(after, line) > 0))
                 ids.add(after.id());
         });
@@ -94,7 +97,7 @@ final class OrderShipments {
             return TransitRefundBalance.unresolved(missing, remaining);
         var cases = new ArrayList<AfterSalesCase>();
         scan(tx, AfterSalesCase.class, order.ownerId(), order.merchantId(), "REFUNDED", after -> {
-            if (after.orderId().equals(order.id()) && after.type().equals("REFUND_ONLY")
+            if (after.orderId().equals(order.id()) && after.typeEnum().isRefundOnly()
                     && transitQuantity(after, line) > 0)
                 cases.add(after);
         });
@@ -139,7 +142,7 @@ final class OrderShipments {
                 booked.putAll(parcelQuantities(fact.bookedByParcel(), line));
             } else {
                 var refund = tx.find(RefundOrder.class, "refund_" + after.id())
-                        .filter(r -> r.state().equals("SUCCEEDED") && after.id().equals(r.afterSalesId())
+                        .filter(r -> r.isSucceeded() && after.id().equals(r.afterSalesId())
                                 && order.id().equals(r.orderId()) && order.ownerId().equals(r.ownerId())
                                 && order.merchantId().equals(r.merchantId()));
                 if (refund.isEmpty())
@@ -172,7 +175,7 @@ final class OrderShipments {
     static ParcelChronology historicalSourceChronology(ReadRepository tx, TradeOrder order, AfterSalesCase after,
             List<Shipment> shipments) {
         var refund = tx.get(RefundOrder.class, "refund_" + after.id());
-        BusinessException.require("SUCCEEDED".equals(refund.state())
+        BusinessException.require(refund.stateEnum() == RefundOrderState.SUCCEEDED
                 && after.id().equals(refund.afterSalesId()) && order.id().equals(refund.orderId())
                 && order.merchantId().equals(refund.merchantId()) && order.ownerId().equals(refund.ownerId()),
                 PaymentErrorCode.REFUND_FACT_MISMATCH);
@@ -236,7 +239,8 @@ final class OrderShipments {
     private static Map<String, Instant> creationTimes(ReadRepository tx, TradeOrder order, Set<String> ids) {
         var times = new HashMap<String, Instant>();
         scan(tx, OutboxEvent.class, null, order.merchantId(), null, event -> {
-            if (event.eventType().equals("GoodsShipped") && event.aggregateType().equals("Shipment")
+            if (OutboxEventType.GOODS_SHIPPED.eventCode().equals(event.eventType())
+                    && Aggregate.typeCode(Shipment.class).equals(event.aggregateType())
                     && event.aggregateVersion() == 0 && ids.contains(event.aggregateId())
                     && order.ownerId().equals(event.payload().get("ownerId")))
                 times.put(event.aggregateId(), event.occurredAt());
@@ -261,7 +265,8 @@ final class OrderShipments {
             var page = tx.query(Shipment.class,
                     new Repository.Query(order.ownerId(), order.merchantId(), null, cursor, 100));
             page.stream()
-                    .filter(shipment -> shipment.orderId().equals(order.id()) && !shipment.state().equals("CANCELLED"))
+                    .filter(shipment -> shipment.orderId().equals(order.id())
+                            && shipment.stateEnum() != ShipmentState.CANCELLED)
                     .forEach(shipments::add);
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);

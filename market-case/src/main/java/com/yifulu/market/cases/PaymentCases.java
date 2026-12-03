@@ -1,4 +1,8 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
+import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
@@ -54,11 +58,12 @@ public final class PaymentCases {
         this.reservations = reservations;
     }
     public PaymentOrder create(Actor buyer, String key, ScalarRequests.PaymentCreate command) {
-        return commandKernel.write(buyer, "CreatePaymentOrder", key, command, PaymentOrder.class,
+        return commandKernel.write(buyer, CommandId.PAYMENT_CREATE, key, command, PaymentOrder.class,
                 tx -> authorization.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
-                    require(order.state().equals("PENDING_PAYMENT") && runtime.now().isBefore(order.expiresAt()),
+                    require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT
+                            && runtime.now().isBefore(order.expiresAt()),
                             TradeErrorCode.ORDER_NOT_PAYABLE);
                     // 1. 解析并校验支付通道开关与银行对公自营约束
                     var channel = PaymentChannel.tryParse(command.channel())
@@ -100,12 +105,12 @@ public final class PaymentCases {
                     if (channel.isWechat())
                         tx.claim("wxPayment", runtime.security().hash(paymentOrder.id()).substring(0, 32),
                                 paymentOrder.id());
-                    eventJournal.emit(tx, buyer, "PaymentOrderCreated", paymentOrder);
+                    eventJournal.emit(tx, buyer, OutboxEventType.PAYMENT_ORDER_CREATED, paymentOrder);
                     return paymentOrder;
                 });
     }
     public PaymentVoucher voucher(Actor buyer, String key, ScalarRequests.VoucherSubmit command) {
-        return commandKernel.write(buyer, "SubmitPaymentVoucher", key, command, PaymentVoucher.class,
+        return commandKernel.write(buyer, CommandId.PAYMENT_VOUCHER, key, command, PaymentVoucher.class,
                 tx -> authorization.owner(buyer, tx.get(PaymentOrder.class, command.paymentId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
                     var paymentPeek = tx.get(PaymentOrder.class, command.paymentId());
@@ -114,11 +119,12 @@ public final class PaymentCases {
                     // 1. 校验银行待付状态、自营主体与凭证用途归属
                     require(payment.isBank() && payment.isPending(), PaymentErrorCode.BANK_PAYMENT_NOT_PENDING);
                     requireSelfOperatedForBank(tx, order);
-                    require(order.state().equals("PENDING_PAYMENT") && runtime.now().isBefore(order.expiresAt()),
+                    require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT
+                            && runtime.now().isBefore(order.expiresAt()),
                             TradeErrorCode.ORDER_NOT_PAYABLE);
                     runtime.validation().evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
-                        require(tx.get(Evidence.class, id).purpose().equals("PAYMENT"),
+                        require(tx.get(Evidence.class, id).purposeEnum().isPayment(),
                                 OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     // 2. 首次提交水单时锁定财务核验截止期并同步延展订单与库存预占
                     if (payment.verificationDeadlineAt() == null) {
@@ -147,7 +153,7 @@ public final class PaymentCases {
                             payment.merchantId(), payment.id(), command.evidenceIds(), command.payerNote(),
                             PaymentVoucherState.SUBMITTED.name(), null, null, runtime.now());
                     tx.save(voucher, -1);
-                    eventJournal.emit(tx, buyer, "VoucherSubmitted", voucher);
+                    eventJournal.emit(tx, buyer, OutboxEventType.VOUCHER_SUBMITTED, voucher);
                     return voucher;
                 });
     }
@@ -212,8 +218,8 @@ public final class PaymentCases {
         }
     }
     public PaymentVoucher verifyBank(Actor voucherReviewer, String key, ScalarRequests.BankVerify command) {
-        return commandKernel.write(voucherReviewer, "VerifyBankReceipt", key, command, PaymentVoucher.class,
-                tx -> authorization.platform(tx, voucherReviewer, "platform.payment.verify"), tx -> {
+        return commandKernel.write(voucherReviewer, CommandId.PAYMENT_VERIFY_BANK, key, command, PaymentVoucher.class,
+                tx -> authorization.platform(tx, voucherReviewer, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     Checks.notNull(command, "BANK_VERIFY");
                     String bankRef = Checks.text(command.bankReference(), "BANK_REFERENCE", 160);
                     String normalizedNote = null;
@@ -255,19 +261,20 @@ public final class PaymentCases {
                                 command.approve() ? "VOUCHER_VERIFIED" : "VOUCHER_REJECTED",
                                 normalizedNote, voucher);
                     }
-                    eventJournal.emit(tx, voucherReviewer, command.approve() ? "VoucherVerified" : "VoucherRejected",
+                    eventJournal.emit(tx, voucherReviewer,
+                            command.approve() ? OutboxEventType.VOUCHER_VERIFIED : OutboxEventType.VOUCHER_REJECTED,
                             next);
                     return next;
                 }, (tx, committed) -> {
-                    authorization.platform(tx, voucherReviewer, "platform.payment.verify");
+                    authorization.platform(tx, voucherReviewer, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     require(!committed.ownerId().equals(voucherReviewer.userId())
                             && !authorization.isMerchantMember(tx, voucherReviewer, committed.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
     public PaymentOrder claimBank(Actor bankClaimOperator, String key, ScalarRequests.BankClaim command) {
-        return commandKernel.write(bankClaimOperator, "ClaimBankPayment", key, command, PaymentOrder.class,
-                tx -> authorization.platform(tx, bankClaimOperator, "platform.payment.verify"), tx -> {
+        return commandKernel.write(bankClaimOperator, CommandId.PAYMENT_CLAIM_BANK, key, command, PaymentOrder.class,
+                tx -> authorization.platform(tx, bankClaimOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     Checks.notNull(command, "BANK_CLAIM");
                     String bankReference = Checks.text(command.bankReference(), "BANK_REFERENCE", 160);
                     require(runtime.settings().bankTransferEnabled(), PaymentErrorCode.BANK_CHANNEL_DISABLED);
@@ -306,9 +313,10 @@ public final class PaymentCases {
                                 command.receivedAt());
                         closeSiblingSubmittedVouchers(tx, confirmed, bankClaimOperator.userId(), bankReference, null);
                     } else {
-                        require(Set.of("PENDING_PAYMENT", "CLOSING", "CANCELLED").contains(order.state())
-                                && order.paymentState().equals("UNPAID"), TradeErrorCode.ORDER_NOT_PAYABLE);
-                        var initialState = order.state().equals("CANCELLED")
+                        require((order.stateEnum().isPayableWindow() || order.stateEnum().isCancelled())
+                                && order.paymentStateEnum() == OrderPaymentState.UNPAID,
+                                TradeErrorCode.ORDER_NOT_PAYABLE);
+                        var initialState = order.stateEnum() == TradeOrderState.CANCELLED
                                 ? PaymentOrderState.CLOSED
                                 : PaymentOrderState.PENDING;
                         var paymentOrder = new PaymentOrder("pay_" + order.id(), 0, order.ownerId(), order.merchantId(),
@@ -326,15 +334,15 @@ public final class PaymentCases {
                     }
                     return confirmed;
                 }, (tx, committed) -> {
-                    authorization.platform(tx, bankClaimOperator, "platform.payment.verify");
+                    authorization.platform(tx, bankClaimOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     require(!committed.ownerId().equals(bankClaimOperator.userId())
                             && !authorization.isMerchantMember(tx, bankClaimOperator, committed.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
     public PaymentOrder testConfirm(Actor financeOperator, String key, ScalarRequests.TestPayment command) {
-        return commandKernel.write(financeOperator, "ConfirmTestPayment", key, command, PaymentOrder.class,
-                tx -> authorization.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
+        return commandKernel.write(financeOperator, CommandId.PAYMENT_TEST_CONFIRM, key, command, PaymentOrder.class,
+                tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     require(!runtime.settings().liveMode() && runtime.settings().testPaymentEnabled(),
                             CommonErrorCode.TEST_CHANNEL_DISABLED);
                     String tradeNo = Checks.text(command.providerTradeNo(), "EXTERNAL_TRANSACTION", 160);
@@ -349,7 +357,7 @@ public final class PaymentCases {
                     return applyFact(tx, financeOperator, paymentOrder, command.amountCents(), command.payeeRef(),
                             tradeNo, runtime.now());
                 }, (tx, committed) -> {
-                    authorization.platform(tx, financeOperator, "platform.payment.verify");
+                    authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     require(!runtime.settings().liveMode() && runtime.settings().testPaymentEnabled(),
                             CommonErrorCode.TEST_CHANNEL_DISABLED);
                     require(!committed.ownerId().equals(financeOperator.userId())
@@ -389,7 +397,7 @@ public final class PaymentCases {
             var paid = order.paid();
             tx.save(paid, order.version());
             SupplierDispatchSettlement.onPayment(runtime, eventJournal, tx, recordingActor, paid);
-            eventJournal.emit(tx, recordingActor, "OrderPaid", paid);
+            eventJournal.emit(tx, recordingActor, OutboxEventType.ORDER_PAID, paid);
         } else {
             if (hold.isReserved()) {
                 inventory.release(hold);
@@ -397,35 +405,35 @@ public final class PaymentCases {
             var conflict = order.paymentException();
             tx.save(conflict, order.version());
             if (hold.isReserved()) {
-                eventJournal.emit(tx, recordingActor, "StockReleased", conflict);
+                eventJournal.emit(tx, recordingActor, OutboxEventType.STOCK_RELEASED, conflict);
             }
-            eventJournal.emit(tx, recordingActor, "PaymentExceptionDetected", conflict);
+            eventJournal.emit(tx, recordingActor, OutboxEventType.PAYMENT_EXCEPTION_DETECTED, conflict);
         }
-        eventJournal.emit(tx, recordingActor, "PaymentConfirmed", confirmed);
+        eventJournal.emit(tx, recordingActor, OutboxEventType.PAYMENT_CONFIRMED, confirmed);
         return confirmed;
     }
     public TradeOrder cancel(Actor buyer, String key, ScalarRequests.OrderId command) {
-        return commandKernel.write(buyer, "CancelTradeOrder", key, command, TradeOrder.class,
+        return commandKernel.write(buyer, CommandId.ORDER_CANCEL, key, command, TradeOrder.class,
                 tx -> authorization.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
-                    if (order.state().equals("CANCELLED") || order.state().equals("CLOSING"))
+                    if (order.stateEnum() == TradeOrderState.CANCELLED || order.stateEnum() == TradeOrderState.CLOSING)
                         return order;
-                    require(order.state().equals("PENDING_PAYMENT"), TradeErrorCode.ORDER_NOT_CANCELLABLE);
+                    require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT, TradeErrorCode.ORDER_NOT_CANCELLABLE);
                     var payment = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
                     if (payment.isPresent() && !payment.get().isClosed()) {
                         require(payment.get().isPending(), TradeErrorCode.ORDER_NOT_CANCELLABLE);
                         var closing = order.closing();
                         tx.save(closing, order.version());
-                        eventJournal.emit(tx, buyer, "OrderCloseRequested", closing);
+                        eventJournal.emit(tx, buyer, OutboxEventType.ORDER_CLOSE_REQUESTED, closing);
                         return closing;
                     }
                     return cancelAndRelease(tx, buyer, order);
                 });
     }
     public TradeOrder confirmUnpaid(Actor financeOperator, String key, ScalarRequests.CloseUnpaid command) {
-        return commandKernel.write(financeOperator, "ConfirmUnpaidAndClose", key, command, TradeOrder.class,
-                tx -> authorization.platform(tx, financeOperator, "platform.payment.verify"), tx -> {
+        return commandKernel.write(financeOperator, CommandId.PAYMENT_CLOSE_UNPAID, key, command, TradeOrder.class,
+                tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     String closeRef = Checks.text(command.bankCheckReference(), "CLOSE_EVIDENCE", 200);
                     var order = tx.getForUpdate(TradeOrder.class, command.orderId());
                     var payment = tx.getForUpdate(PaymentOrder.class, command.paymentId());
@@ -433,7 +441,7 @@ public final class PaymentCases {
                     require(!financeOperator.userId().equals(order.ownerId())
                             && !authorization.isMerchantMember(tx, financeOperator, order.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
-                    require(order.state().equals("CLOSING"), TradeErrorCode.ORDER_NOT_CLOSING);
+                    require(order.stateEnum() == TradeOrderState.CLOSING, TradeErrorCode.ORDER_NOT_CLOSING);
                     require(payment.channelEnum().supportsManualUnpaidClose(),
                             CommonErrorCode.CHANNEL_CLOSE_ADAPTER_REQUIRED);
                     var closed = payment.close();
@@ -441,7 +449,7 @@ public final class PaymentCases {
                     closeSiblingSubmittedVouchers(tx, closed, financeOperator.userId(), closeRef, null);
                     return cancelAndRelease(tx, financeOperator, order);
                 }, (tx, committed) -> {
-                    authorization.platform(tx, financeOperator, "platform.payment.verify");
+                    authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     require(!financeOperator.userId().equals(committed.ownerId())
                             && !authorization.isMerchantMember(tx, financeOperator, committed.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
@@ -454,8 +462,8 @@ public final class PaymentCases {
         inventory.release(hold);
         var cancelled = order.cancel();
         tx.save(cancelled, order.version());
-        eventJournal.emit(tx, cancellingActor, "StockReleased", cancelled);
-        eventJournal.emit(tx, cancellingActor, "OrderCancelled", cancelled);
+        eventJournal.emit(tx, cancellingActor, OutboxEventType.STOCK_RELEASED, cancelled);
+        eventJournal.emit(tx, cancellingActor, OutboxEventType.ORDER_CANCELLED, cancelled);
         return cancelled;
     }
 }

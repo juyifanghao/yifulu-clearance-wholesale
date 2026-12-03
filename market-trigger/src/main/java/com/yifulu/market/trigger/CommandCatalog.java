@@ -8,6 +8,12 @@ public final class CommandCatalog {
     private final List<CommandSpec<?>> commands;
 
     private CommandCatalog(List<CommandSpec<?>> commands) {
+        var seen = new HashSet<String>();
+        for (CommandSpec<?> spec : commands) {
+            if (!seen.add(spec.name())) {
+                throw new IllegalStateException("Duplicate CommandSpec registration: " + spec.name());
+            }
+        }
         this.commands = List.copyOf(commands);
     }
 

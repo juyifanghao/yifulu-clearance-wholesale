@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
@@ -63,7 +66,7 @@ public final class EvidenceCases {
                         && command.mediaType().equals("application/pdf") && pdf),
                 OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
         String checksum = runtime.security().hashBytes(bytes);
-        var receipt = commandKernel.receiptIdentity(actor, "UploadEvidence", key,
+        var receipt = commandKernel.receiptIdentity(actor, CommandId.EVIDENCE_UPLOAD, key,
                 Map.of("hash", checksum, "purpose", purpose.name(), "mediaType", command.mediaType()));
         var prior = runtime.uow().transact(tx -> {
             authorizeUpload(tx, actor, purpose);
@@ -82,7 +85,8 @@ public final class EvidenceCases {
         try {
             result = runtime.uow().transact(tx -> {
                 authorizeUpload(tx, actor, purpose);
-                return commandKernel.executeWithReceipt(tx, actor, "UploadEvidence", key, receipt, Evidence.class,
+                return commandKernel.executeWithReceipt(tx, actor, CommandId.EVIDENCE_UPLOAD, key, receipt,
+                        Evidence.class,
                         repository -> {
                             var evidence = new Evidence(evidenceId, 0, actor.userId(), command.mediaType(), checksum,
                                     bytes.length, storageKey, purpose.name(), runtime.now());
@@ -120,10 +124,11 @@ public final class EvidenceCases {
     private void authorizeUpload(Repository tx, Actor actor, EvidencePurpose purpose) {
         authorization.lockActiveUser(tx, actor);
         if (purpose.isWarehouseReceipt())
-            authorization.requirePlatformAnyForPublication(tx, actor, Set.of("platform.aftersales.decide"));
+            authorization.requirePlatformAnyForPublication(tx, actor,
+                    Set.of(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE));
         if (purpose.isInvoice())
             authorization.requirePlatformAnyForPublication(tx, actor,
-                    Set.of("platform.payment.verify", "platform.reconciliation.read"));
+                    Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY, PermissionCatalog.PLATFORM_RECONCILIATION_READ));
     }
 
     private enum PublicationOutcome {
@@ -163,15 +168,20 @@ public final class EvidenceCases {
             var purpose = evidence.purposeEnum();
             boolean allowed = (purpose.isOwnerReadable() && evidence.ownerId().equals(actor.userId()))
                     || (purpose.isWarehouseReceipt() && authorization.hasPlatformAny(tx, actor,
-                            Set.of("platform.aftersales.decide", "platform.clearance.review")))
+                            Set.of(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE,
+                                    PermissionCatalog.PLATFORM_CLEARANCE_REVIEW)))
                     || (purpose.isQualification()
-                            && authorization.hasPlatformPermission(tx, actor, "platform.merchant.review"))
+                            && authorization.hasPlatformPermission(tx, actor,
+                                    PermissionCatalog.PLATFORM_MERCHANT_REVIEW))
                     || (purpose.isPayment()
-                            && authorization.hasPlatformPermission(tx, actor, "platform.payment.verify"))
+                            && authorization.hasPlatformPermission(tx, actor,
+                                    PermissionCatalog.PLATFORM_PAYMENT_VERIFY))
                     || (purpose.isAfterSales()
-                            && authorization.hasPlatformPermission(tx, actor, "platform.aftersales.decide"))
+                            && authorization.hasPlatformPermission(tx, actor,
+                                    PermissionCatalog.PLATFORM_AFTERSALES_DECIDE))
                     || (purpose.isInvoice() && authorization.hasPlatformAny(tx, actor,
-                            Set.of("platform.payment.verify", "platform.reconciliation.read")));
+                            Set.of(PermissionCatalog.PLATFORM_PAYMENT_VERIFY,
+                                    PermissionCatalog.PLATFORM_RECONCILIATION_READ)));
             if (!allowed && purpose.isAfterSales()) {
                 String cursor = null;
                 while (true) {
@@ -180,7 +190,8 @@ public final class EvidenceCases {
                     for (var after : page) {
                         if (after.evidenceIds().contains(id)
                                 && authorization.hasMerchantAny(tx, actor, after.merchantId(),
-                                        Set.of("merchant.aftersales.read", "merchant.aftersales.review")))
+                                        Set.of(PermissionCatalog.MERCHANT_AFTERSALES_READ,
+                                                PermissionCatalog.MERCHANT_AFTERSALES_REVIEW)))
                             allowed = true;
                     }
                     if (allowed || page.size() < 100)
@@ -191,7 +202,7 @@ public final class EvidenceCases {
             if (!allowed && purpose.isInvoice()) {
                 allowed = InvoiceDocumentBindings.deliveredInvoice(tx, runtime.codec(), evidence)
                         .filter(invoice -> invoice.ownerId().equals(actor.userId()) || authorization.hasMerchantAny(tx,
-                                actor, invoice.merchantId(), Set.of("merchant.order.read")))
+                                actor, invoice.merchantId(), Set.of(PermissionCatalog.MERCHANT_ORDER_READ)))
                         .isPresent();
             }
             require(allowed, CommonErrorCode.NOT_FOUND);
@@ -204,12 +215,12 @@ public final class EvidenceCases {
             var listing = tx.get(com.yifulu.market.domain.catalog.model.aggregate.Listing.class, listingId);
             listing.purchasable();
             var merchant = tx.get(Merchant.class, listing.merchantId());
-            require(merchant.state().equals("ACTIVE"), CommonErrorCode.NOT_FOUND);
+            require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
             require(runtime.settings().isSceneEnabled(listing.scene())
                     && runtime.settings().isSellerTypeAllowed(merchant.sellerType()),
                     CommonErrorCode.NOT_FOUND);
             List<String> imageIds;
-            if (listing.scene().equals("CLEARANCE")) {
+            if (listing.sceneEnum() == MarketScene.CLEARANCE) {
                 var lot = tx.get(com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot.class,
                         listing.targetId());
                 require(runtime.now().isBefore(lot.expiresAt()), CommonErrorCode.NOT_FOUND);
@@ -252,10 +263,13 @@ public final class EvidenceCases {
             tx.get(Merchant.class, order.merchantId());
             require(order.ownerId().equals(actor.userId())
                     || authorization.hasMerchantAny(tx, actor, order.merchantId(),
-                            Set.of("merchant.order.read", "merchant.order.ship", "merchant.pickup.verify",
-                                    "merchant.aftersales.read", "merchant.aftersales.review"))
+                            Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP,
+                                    PermissionCatalog.MERCHANT_PICKUP_VERIFY,
+                                    PermissionCatalog.MERCHANT_AFTERSALES_READ,
+                                    PermissionCatalog.MERCHANT_AFTERSALES_REVIEW))
                     || authorization.hasPlatformAny(tx, actor,
-                            Set.of("platform.order.read", "platform.aftersales.decide")),
+                            Set.of(PermissionCatalog.PLATFORM_ORDER_READ,
+                                    PermissionCatalog.PLATFORM_AFTERSALES_DECIDE)),
                     CommonErrorCode.NOT_FOUND);
             boolean linked = false;
             for (var line : order.lines()) {

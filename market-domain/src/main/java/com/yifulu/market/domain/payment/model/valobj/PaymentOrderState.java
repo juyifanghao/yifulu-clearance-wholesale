@@ -1,10 +1,17 @@
 package com.yifulu.market.domain.payment.model.valobj;
 
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CodedEnum;
+import com.yifulu.market.types.ErrorCode;
 
 /** 支付指令单生命周期状态：待支付/待核验、确认实收成功、确认未付或迟到前已关闭。 */
-public enum PaymentOrderState {
+public enum PaymentOrderState implements CodedEnum {
     PENDING, SUCCEEDED, CLOSED;
+
+    @Override
+    public ErrorCode invalidError() {
+        return PaymentErrorCode.PAYMENT_STATE_CONFLICT;
+    }
 
     public static PaymentOrderState parse(String raw) {
         if (raw == null || raw.isBlank()) {

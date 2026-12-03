@@ -1,4 +1,6 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 
@@ -56,11 +58,18 @@ public final class WechatShippingSyncCases {
         return port != null && port.simulator();
     }
 
+    private static final Set<OutboxEventType> SHIPPING_OUTBOX_TRIGGERS = EnumSet.of(
+            OutboxEventType.GOODS_SHIPPED,
+            OutboxEventType.GOODS_HANDED_OVER,
+            OutboxEventType.SHIPMENT_TRACKING_CORRECTED);
+
     /** 由 ReliabilityJobs.dispatch() 在事务内调用：仅为 GoodsShipped / GoodsHandedOver / ShipmentTrackingCorrected 幂等入队，绝不发起外呼。 */
     public void enqueueFromOutbox(Repository tx, OutboxEvent event) {
-        if (!Set.of("GoodsShipped", "GoodsHandedOver", "ShipmentTrackingCorrected").contains(event.eventType())) {
+        var eventTypeOpt = OutboxEventType.tryParse(event.eventType());
+        if (eventTypeOpt.isEmpty() || !SHIPPING_OUTBOX_TRIGGERS.contains(eventTypeOpt.get())) {
             return;
         }
+        OutboxEventType eventType = eventTypeOpt.get();
         var shipmentOpt = tx.find(Shipment.class, event.aggregateId());
         if (shipmentOpt.isEmpty())
             return;
@@ -71,7 +80,7 @@ public final class WechatShippingSyncCases {
                 : WechatShippingSync.resolveExpressCompany(shipment.carrierCode(), shipment.carrier());
         var existingOpt = tx.find(WechatShippingSync.class, syncId);
         if (existingOpt.isPresent()) {
-            if (event.eventType().equals("ShipmentTrackingCorrected")) {
+            if (eventType == OutboxEventType.SHIPMENT_TRACKING_CORRECTED) {
                 var existing = existingOpt.get();
                 if (!existing.expressCompany().equals(expressCompany)
                         || !existing.trackingNo().equals(shipment.trackingNo())) {
@@ -195,12 +204,12 @@ public final class WechatShippingSyncCases {
             var next = current.markFailed("WECHAT_ERR_" + reply.errCode() + ":" + reply.errMsg(), now);
             tx.save(next, current.version());
             if (next.isDead())
-                eventJournal.emit(tx, SYSTEM, "WechatShippingSyncDead", next);
+                eventJournal.emit(tx, SYSTEM, OutboxEventType.WECHAT_SHIPPING_SYNC_DEAD, next);
             return next.stateEnum();
         }
         var next = current.markSynced(reply.providerTraceId(), now, sent.splitDelivery());
         tx.save(next, current.version());
-        eventJournal.emit(tx, SYSTEM, "WechatShippingSynced", next);
+        eventJournal.emit(tx, SYSTEM, OutboxEventType.WECHAT_SHIPPING_SYNCED, next);
         if (current.repairRequiredAfterUpload()) {
             tx.save(next.updateCorrectedTracking(next.expressCompany(), next.trackingNo(), now), next.version());
         } else if (!sent.allDelivered() && goodsDispatched(order)) {
@@ -210,15 +219,16 @@ public final class WechatShippingSyncCases {
     }
 
     public WechatShippingSync retry(Actor financeOperator, String key, ScalarRequests.WechatShippingRetry command) {
-        return commandKernel.write(financeOperator, "RetryWechatShippingSync", key, command, WechatShippingSync.class,
-                tx -> authorization.platform(tx, financeOperator, "platform.payment.verify"),
+        return commandKernel.write(financeOperator, CommandId.WECHAT_SHIPPING_RETRY, key, command,
+                WechatShippingSync.class,
+                tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
                 tx -> {
                     require(configured(), PaymentErrorCode.WECHAT_SHIPPING_NOT_CONFIGURED);
                     var current = tx.getForUpdate(WechatShippingSync.class,
                             Checks.text(command.syncId(), "WECHAT_SHIPPING_SYNC", 100));
                     var reset = current.resetForRetry(runtime.now());
                     tx.save(reset, current.version());
-                    eventJournal.emit(tx, financeOperator, "WechatShippingRetryQueued", reset);
+                    eventJournal.emit(tx, financeOperator, OutboxEventType.WECHAT_SHIPPING_RETRY_QUEUED, reset);
                     return reset;
                 });
     }
@@ -281,7 +291,7 @@ public final class WechatShippingSyncCases {
         var now = runtime.now();
         var unknown = attempted.awaitVerification(now);
         tx.save(unknown, attempted.version());
-        eventJournal.emit(tx, SYSTEM, "WechatShippingSyncDead", unknown);
+        eventJournal.emit(tx, SYSTEM, OutboxEventType.WECHAT_SHIPPING_SYNC_DEAD, unknown);
         if (Boolean.FALSE.equals(unknown.lastUploadAllDelivered()) && goodsDispatched(order)
                 && siblingsSynced(tx, OrderShipments.list(tx, order), unknown.shipmentId())) {
             // The partial attempt is unknown; the newly eligible final report is a different command.

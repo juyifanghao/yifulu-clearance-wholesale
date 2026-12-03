@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -58,7 +60,7 @@ final class CartViewProjector {
     private Map<String, Object> projectMerchantGroup(
             ReadRepository tx, String merchantId, List<Cart.Item> merchantItems) {
         var merchant = tx.find(Merchant.class, merchantId);
-        boolean merchantActive = merchant.isPresent() && merchant.get().state().equals("ACTIVE");
+        boolean merchantActive = merchant.isPresent() && merchant.get().isActive();
         String merchantName = tx.find(Storefront.class, merchantId)
                 .map(Storefront::shopName)
                 .orElseGet(() -> merchant.map(Merchant::legalName).orElse(merchantId));
@@ -71,7 +73,7 @@ final class CartViewProjector {
         for (var item : merchantItems) {
             var listingOptional = tx.find(Listing.class, item.listingId());
             var offerOptional = listingOptional
-                    .filter(listing -> listing.scene().equals("WHOLESALE"))
+                    .filter(listing -> listing.sceneEnum() == MarketScene.WHOLESALE)
                     .flatMap(listing -> tx.find(WholesaleOffer.class, listing.targetId()));
             var stockOptional = listingOptional.flatMap(
                     listing -> tx.find(InventoryItem.class, listing.stockId()));
@@ -135,12 +137,12 @@ final class CartViewProjector {
             }
             var listing = tx.find(Listing.class, item.listingId());
             var offer = listing
-                    .filter(lst -> lst.scene().equals("WHOLESALE"))
+                    .filter(lst -> lst.sceneEnum() == MarketScene.WHOLESALE)
                     .flatMap(lst -> tx.find(WholesaleOffer.class, lst.targetId()));
             if (merchantActive
                     && offer.isPresent()
                     && listing.isPresent()
-                    && listing.get().state().equals("PUBLISHED")
+                    && listing.get().isPublished()
                     && merchant.get().categories().contains(offer.get().category())
                     && runtime.validation().categoryAllowed(tx, offer.get().category(), "WHOLESALE")
                     && CatalogDetailHydrator.dropshipSupplierActive(
@@ -165,7 +167,7 @@ final class CartViewProjector {
             boolean unitConflict = false;
             for (var offer : group.getValue()) {
                 int quantity = selectedQuantity.getOrDefault(offer.id(), 0);
-                if (policy.thresholdType().equals("QUANTITY")) {
+                if (policy.thresholdTypeEnum().isQuantity()) {
                     if (!policy.quantityUnit().equals(offer.unit())) {
                         unitConflict = true;
                     } else {
@@ -207,7 +209,7 @@ final class CartViewProjector {
             InventoryItem stock,
             MixedBatchEvaluation mixedEvaluation,
             Map<String, Object> row) {
-        boolean published = merchantActive && listing.state().equals("PUBLISHED");
+        boolean published = merchantActive && listing.stateEnum() == ListingState.PUBLISHED;
         boolean categoryAllowed = merchant.isPresent()
                 && merchant.get().categories().contains(offer.category())
                 && runtime.validation().categoryAllowed(tx, offer.category(), "WHOLESALE");

@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
@@ -66,16 +68,17 @@ public final class ListingLifecycleCases {
     }
 
     public Listing reviewListing(Actor actor, String key, ScalarRequests.ListingReview command) {
-        return commandKernel.write(actor, "ReviewListing", key, command, Listing.class, tx -> {
-            authorization.platformAny(tx, actor, Set.of("platform.clearance.review", "platform.wholesale.review"));
+        return commandKernel.write(actor, CommandId.LISTING_REVIEW, key, command, Listing.class, tx -> {
+            authorization.platformAny(tx, actor,
+                    Set.of(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW, PermissionCatalog.PLATFORM_WHOLESALE_REVIEW));
             var listing = tx.get(Listing.class, command.listingId());
             boolean clearanceScene = listing.sceneEnum() == MarketScene.CLEARANCE;
             authorization.platform(
                     tx,
                     actor,
                     clearanceScene
-                            ? "platform.clearance.review"
-                            : "platform.wholesale.review");
+                            ? PermissionCatalog.PLATFORM_CLEARANCE_REVIEW
+                            : PermissionCatalog.PLATFORM_WHOLESALE_REVIEW);
             require(!authorization.isMerchantMember(tx, actor, listing.merchantId()),
                     CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
             if (command.approve()) {
@@ -149,19 +152,20 @@ public final class ListingLifecycleCases {
                     command.approve() ? "APPROVED" : "REJECTED",
                     command.reason(),
                     content);
-            eventJournal.emit(tx, actor, command.approve() ? "ListingPublished" : "ListingRejected", next);
+            eventJournal.emit(tx, actor,
+                    command.approve() ? OutboxEventType.LISTING_PUBLISHED : OutboxEventType.LISTING_REJECTED, next);
             return next;
         });
     }
 
     public Listing suspendListing(Actor actor, String key, ScalarRequests.ListingSuspend command) {
-        return commandKernel.write(actor, "SuspendListing", key, command, Listing.class, tx -> {
+        return commandKernel.write(actor, CommandId.LISTING_SUSPEND, key, command, Listing.class, tx -> {
             var listing = tx.get(Listing.class, command.listingId());
             String merchantPermission = listing.sceneEnum() == MarketScene.CLEARANCE
-                    ? "merchant.clearance.edit"
-                    : "merchant.wholesale.edit";
+                    ? PermissionCatalog.MERCHANT_CLEARANCE_EDIT
+                    : PermissionCatalog.MERCHANT_WHOLESALE_EDIT;
             if (!authorization.hasMerchantPermission(tx, actor, listing.merchantId(), merchantPermission)) {
-                authorization.platform(tx, actor, "platform.catalog.manage");
+                authorization.platform(tx, actor, PermissionCatalog.PLATFORM_CATALOG_MANAGE);
                 require(!authorization.isMerchantMember(tx, actor, listing.merchantId()),
                         CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
             }
@@ -171,20 +175,22 @@ public final class ListingLifecycleCases {
             var listing = tx.getForUpdate(Listing.class, command.listingId());
             var next = listing.suspend(command.reason());
             tx.save(next, listing.version());
-            eventJournal.emit(tx, actor, "ListingSuspended", next);
+            eventJournal.emit(tx, actor, OutboxEventType.LISTING_SUSPENDED, next);
             return next;
         });
     }
 
     public Listing resubmitListing(Actor actor, String key, ScalarRequests.ListingResubmit command) {
-        return commandKernel.write(actor, "ResubmitListing", key, command, Listing.class, tx -> {
+        return commandKernel.write(actor, CommandId.LISTING_RESUBMIT, key, command, Listing.class, tx -> {
             var listing = tx.get(Listing.class, command.listingId());
             boolean clearanceScene = listing.sceneEnum() == MarketScene.CLEARANCE;
             var merchant = authorization.merchant(
                     tx,
                     actor,
                     listing.merchantId(),
-                    clearanceScene ? "merchant.clearance.edit" : "merchant.wholesale.edit");
+                    clearanceScene
+                            ? PermissionCatalog.MERCHANT_CLEARANCE_EDIT
+                            : PermissionCatalog.MERCHANT_WHOLESALE_EDIT);
             runtime.validation().requireSceneEnabled(listing.scene());
             runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
             if (clearanceScene) {
@@ -228,7 +234,7 @@ public final class ListingLifecycleCases {
             // 2. 绑定最新内容版本并重新进入待审核态
             var next = listing.resubmit(version);
             tx.save(next, listing.version());
-            eventJournal.emit(tx, actor, "ListingResubmitted", next);
+            eventJournal.emit(tx, actor, OutboxEventType.LISTING_RESUBMITTED, next);
             return next;
         });
     }

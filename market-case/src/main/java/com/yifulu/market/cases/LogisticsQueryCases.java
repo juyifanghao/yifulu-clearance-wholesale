@@ -1,4 +1,8 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
+import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
+import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
@@ -80,12 +84,14 @@ public final class LogisticsQueryCases {
             var shipment = tx.get(Shipment.class, Checks.text(shipmentId, "SHIPMENT", 80));
             boolean allowed = shipment.ownerId().equals(trackingViewer.userId())
                     || authorization.hasMerchantAny(tx, trackingViewer, shipment.merchantId(),
-                            Set.of("merchant.order.read", "merchant.order.ship", "merchant.aftersales.read"))
+                            Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP,
+                                    PermissionCatalog.MERCHANT_AFTERSALES_READ))
                     || (shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                             && !shipment.supplierId().isEmpty()
                             && authorization.isActiveSupplierMember(tx, trackingViewer, shipment.supplierId()))
                     || authorization.hasPlatformAny(tx, trackingViewer,
-                            Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"));
+                            Set.of(PermissionCatalog.PLATFORM_ORDER_READ, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE,
+                                    PermissionCatalog.PLATFORM_PAYMENT_VERIFY));
             require(allowed, CommonErrorCode.NOT_FOUND);
             require(shipment.method() == DeliveryMethod.SHIP, FulfillmentErrorCode.PICKUP_HAS_NO_TRACKING);
             var order = tx.get(TradeOrder.class, shipment.orderId());
@@ -100,7 +106,7 @@ public final class LogisticsQueryCases {
                     tail,
                     order.delivery().address(),
                     order.createdAt(),
-                    "RECEIVED".equals(shipment.state()));
+                    shipment.stateEnum() == ShipmentState.RECEIVED);
         });
         require(trackingConfigured(), FulfillmentErrorCode.LOGISTICS_TRACKING_NOT_CONFIGURED);
         return tracking.queryShipment(
@@ -133,15 +139,15 @@ public final class LogisticsQueryCases {
         }
 
         void requireShippable() {
-            require(order.paymentState().equals("PAID"), PaymentErrorCode.PAYMENT_NOT_CONFIRMED);
-            require(order.state().equals("ACTIVE"), TradeErrorCode.ORDER_NOT_FULFILLABLE);
+            require(order.paymentStateEnum() == OrderPaymentState.PAID, PaymentErrorCode.PAYMENT_NOT_CONFIRMED);
+            require(order.stateEnum() == TradeOrderState.ACTIVE, TradeErrorCode.ORDER_NOT_FULFILLABLE);
             require(order.delivery().method() == DeliveryMethod.SHIP, CommonErrorCode.INVALID_DELIVERY);
             require(order.refundBudget().held() == 0, TradeErrorCode.AFTERSALES_BLOCKS_NEW_SHIPMENT);
             require(order.lines().stream().filter(this::handles)
                     .anyMatch(line -> order.shippableQuantity(line.lineId()) > 0),
                     FulfillmentErrorCode.NO_REMAINING_SHIPMENT);
             if (dispatch != null)
-                require(Set.of("PENDING", "PARTIALLY_SHIPPED").contains(dispatch.state()),
+                require(dispatch.isShippable(),
                         FulfillmentErrorCode.DISPATCH_NOT_SHIPPABLE);
         }
     }
@@ -155,7 +161,8 @@ public final class LogisticsQueryCases {
             String requestKey = key == null
                     ? runtime.security().hash(runtime.codec().encode(command) + ":" + context.shippedQuantity())
                     : key;
-            var identity = commandKernel.receiptIdentity(fulfillmentOperator, "IssueWaybill", requestKey, command);
+            var identity = commandKernel.receiptIdentity(fulfillmentOperator, CommandId.ISSUE_WAYBILL, requestKey,
+                    command);
             var prior = tx.findForUpdate(CommandReceipt.class, identity.id());
             if (prior.isPresent()) {
                 var receipt = prior.get();
@@ -239,7 +246,8 @@ public final class LogisticsQueryCases {
         }
         String merchantId = Checks.text(command.merchantId(), "MERCHANT", 80);
         String orderId = Checks.text(command.orderId(), "ORDER", 80);
-        Merchant merchant = authorization.merchant(tx, fulfillmentOperator, merchantId, "merchant.order.ship");
+        Merchant merchant = authorization.merchant(tx, fulfillmentOperator, merchantId,
+                PermissionCatalog.MERCHANT_ORDER_SHIP);
         var order = tx.getForUpdate(TradeOrder.class, orderId);
         require(order.merchantId().equals(merchantId), CommonErrorCode.NOT_FOUND);
         var storefront = tx.find(Storefront.class, merchantId).orElse(null);

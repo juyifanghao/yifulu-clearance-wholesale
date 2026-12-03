@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
+import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
@@ -22,8 +24,9 @@ public record SupplierDispatchView(FulfillmentDispatch dispatch, Map<String, Int
         var pending = new TreeMap<String, Integer>();
         var frozen = new TreeMap<String, Integer>();
         var shippable = new TreeMap<String, Integer>();
-        boolean open = Set.of("PENDING", "PARTIALLY_SHIPPED").contains(dispatch.state())
-                && order.state().equals("ACTIVE") && order.paymentState().equals("PAID") && budget.held() == 0;
+        boolean open = dispatch.isShippable()
+                && order.stateEnum() == TradeOrderState.ACTIVE && order.paymentStateEnum() == OrderPaymentState.PAID
+                && budget.held() == 0;
         for (var line : dispatch.lines()) {
             String id = line.lineId();
             int awaiting = budget.pendingQuantity(id);

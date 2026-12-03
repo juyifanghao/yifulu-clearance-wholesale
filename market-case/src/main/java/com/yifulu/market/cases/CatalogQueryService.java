@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
@@ -75,7 +76,7 @@ public final class CatalogQueryService {
     public Map<String, Object> shop(String merchantId) {
         return runtime.readOnly(tx -> {
             var merchant = tx.get(Merchant.class, merchantId);
-            require(merchant.state().equals("ACTIVE"), CommonErrorCode.NOT_FOUND);
+            require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
             runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
             var storefront = tx.find(Storefront.class, merchant.id());
             var result = new LinkedHashMap<String, Object>();

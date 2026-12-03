@@ -1,4 +1,9 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
+import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
+import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
@@ -46,44 +51,50 @@ public final class InvoiceCases {
     }
 
     public InvoiceProfile saveProfile(Actor profileOwner, String key, ScalarRequests.InvoiceProfileSave command) {
-        return commandKernel.write(profileOwner, "SaveInvoiceProfile", key, command, InvoiceProfile.class, tx -> {
-        }, tx -> {
-            authorization.lockActiveUser(tx, profileOwner);
-            if (command.profileId() == null || command.profileId().isBlank()) {
-                var created = new InvoiceProfile(
-                        runtime.id("invp"), 0, profileOwner.userId(),
-                        command.invoiceType(), command.buyerKind(), command.title(), command.taxId(), command.email(),
-                        command.bankName(), command.bankAccount(), command.registerAddress(), command.registerPhone(),
-                        InvoiceProfileState.ACTIVE.name(), runtime.now());
-                tx.save(created, -1);
-                return created;
-            }
-            var current = tx.getForUpdate(InvoiceProfile.class, command.profileId().strip());
-            authorization.owner(profileOwner, current);
-            var updated = current.update(
-                    command.invoiceType(), command.buyerKind(), command.title(), command.taxId(), command.email(),
-                    command.bankName(), command.bankAccount(), command.registerAddress(), command.registerPhone(),
-                    runtime.now());
-            tx.save(updated, current.version());
-            return updated;
-        });
+        return commandKernel.write(profileOwner, CommandId.INVOICE_PROFILE_SAVE, key, command, InvoiceProfile.class,
+                tx -> {
+                }, tx -> {
+                    authorization.lockActiveUser(tx, profileOwner);
+                    if (command.profileId() == null || command.profileId().isBlank()) {
+                        var created = new InvoiceProfile(
+                                runtime.id("invp"), 0, profileOwner.userId(),
+                                command.invoiceType(), command.buyerKind(), command.title(), command.taxId(),
+                                command.email(),
+                                command.bankName(), command.bankAccount(), command.registerAddress(),
+                                command.registerPhone(),
+                                InvoiceProfileState.ACTIVE.name(), runtime.now());
+                        tx.save(created, -1);
+                        return created;
+                    }
+                    var current = tx.getForUpdate(InvoiceProfile.class, command.profileId().strip());
+                    authorization.owner(profileOwner, current);
+                    var updated = current.update(
+                            command.invoiceType(), command.buyerKind(), command.title(), command.taxId(),
+                            command.email(),
+                            command.bankName(), command.bankAccount(), command.registerAddress(),
+                            command.registerPhone(),
+                            runtime.now());
+                    tx.save(updated, current.version());
+                    return updated;
+                });
     }
 
     public InvoiceProfile deleteProfile(Actor profileOwner, String key, ScalarRequests.InvoiceProfileDelete command) {
-        return commandKernel.write(profileOwner, "DeleteInvoiceProfile", key, command, InvoiceProfile.class, tx -> {
-        }, tx -> {
-            authorization.lockActiveUser(tx, profileOwner);
-            var current = tx.getForUpdate(InvoiceProfile.class,
-                    Checks.text(command.profileId(), "INVOICE_PROFILE", 80));
-            authorization.owner(profileOwner, current);
-            var deleted = current.delete(runtime.now());
-            tx.save(deleted, current.version());
-            return deleted;
-        });
+        return commandKernel.write(profileOwner, CommandId.INVOICE_PROFILE_DELETE, key, command, InvoiceProfile.class,
+                tx -> {
+                }, tx -> {
+                    authorization.lockActiveUser(tx, profileOwner);
+                    var current = tx.getForUpdate(InvoiceProfile.class,
+                            Checks.text(command.profileId(), "INVOICE_PROFILE", 80));
+                    authorization.owner(profileOwner, current);
+                    var deleted = current.delete(runtime.now());
+                    tx.save(deleted, current.version());
+                    return deleted;
+                });
     }
 
     public InvoiceRequest request(Actor buyer, String key, ScalarRequests.InvoiceRequestCreate command) {
-        return commandKernel.write(buyer, "RequestInvoice", key, command, InvoiceRequest.class, tx -> {
+        return commandKernel.write(buyer, CommandId.INVOICE_REQUEST, key, command, InvoiceRequest.class, tx -> {
         }, tx -> {
             // 1. 锁定买家与订单，校验自营归属、已付款、无冻结退款及净可开票金额
             authorization.lockActiveUser(tx, buyer);
@@ -94,8 +105,9 @@ public final class InvoiceCases {
                     ? SellerType.SELF_OPERATED.name().equals(order.sellerType())
                     : merchant.selfOperated();
             require(isSelfOperatedOrder, InvoiceErrorCode.INVOICE_SELF_OPERATED_ONLY);
-            require(order.paymentState().equals("PAID"), TradeErrorCode.ORDER_NOT_PAID);
-            require(!order.state().equals("CANCELLED") && !order.state().equals("PAYMENT_EXCEPTION"),
+            require(order.paymentStateEnum() == OrderPaymentState.PAID, TradeErrorCode.ORDER_NOT_PAID);
+            require(order.stateEnum() != TradeOrderState.CANCELLED
+                    && order.stateEnum() != TradeOrderState.PAYMENT_EXCEPTION,
                     TradeErrorCode.ORDER_NOT_INVOICABLE);
             require(order.refundBudget().held() == 0, PaymentErrorCode.REFUND_IN_PROGRESS_BLOCKS_INVOICE);
             long invoicableCents = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
@@ -156,14 +168,14 @@ public final class InvoiceCases {
                         runtime.now());
                 tx.save(saved, current.version());
             }
-            eventJournal.emit(tx, buyer, "InvoiceRequested", saved);
+            eventJournal.emit(tx, buyer, OutboxEventType.INVOICE_REQUESTED, saved);
             return saved;
         }, (tx, committed) -> authorization.owner(buyer, committed));
     }
 
     public InvoiceRequest issue(Actor invoiceIssuer, String key, ScalarRequests.InvoiceIssue command) {
-        return commandKernel.write(invoiceIssuer, "IssueInvoice", key, command, InvoiceRequest.class,
-                tx -> authorization.platform(tx, invoiceIssuer, "platform.payment.verify"), tx -> {
+        return commandKernel.write(invoiceIssuer, CommandId.INVOICE_ISSUE, key, command, InvoiceRequest.class,
+                tx -> authorization.platform(tx, invoiceIssuer, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     // 1. 按 TradeOrder -> InvoiceRequest 顺序加锁，校验双人复核、待开票状态及净额一致
                     var peek = tx.get(InvoiceRequest.class, Checks.text(command.invoiceId(), "INVOICE", 80));
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
@@ -172,7 +184,7 @@ public final class InvoiceCases {
                             && !authorization.isMerchantMember(tx, invoiceIssuer, current.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     require(current.stateEnum().isRequested(), InvoiceErrorCode.INVOICE_NOT_REQUESTED);
-                    require(order.paymentState().equals("PAID"), TradeErrorCode.ORDER_NOT_PAID);
+                    require(order.paymentStateEnum() == OrderPaymentState.PAID, TradeErrorCode.ORDER_NOT_PAID);
                     require(order.refundBudget().held() == 0, PaymentErrorCode.REFUND_IN_PROGRESS_BLOCKS_INVOICE);
                     long currentNet = Math.subtractExact(order.totalCents(), order.refundBudget().refunded());
                     require(currentNet == current.amountCents(), InvoiceErrorCode.INVOICE_AMOUNT_STALE);
@@ -181,15 +193,15 @@ public final class InvoiceCases {
                     String invoiceNo = Checks.text(command.invoiceNo(), "INVOICE_NO", 80);
                     var file = tx.get(Evidence.class, Checks.text(command.evidenceId(), "INVOICE_EVIDENCE", 80));
                     authorization.owner(invoiceIssuer, file);
-                    require(file.purpose().equals("INVOICE"), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
+                    require(file.purposeEnum() == EvidencePurpose.INVOICE, OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     var issued = current.issue(invoiceNo, file.id(), invoiceIssuer.userId(), runtime.now());
                     InvoiceDocumentBindings.claimNumber(tx, invoiceNo, current);
                     InvoiceDocumentBindings.bind(tx, runtime.codec(), file, current);
                     tx.save(issued, current.version());
-                    eventJournal.emit(tx, invoiceIssuer, "InvoiceIssued", issued);
+                    eventJournal.emit(tx, invoiceIssuer, OutboxEventType.INVOICE_ISSUED, issued);
                     return issued;
                 }, (tx, committed) -> {
-                    authorization.platform(tx, invoiceIssuer, "platform.payment.verify");
+                    authorization.platform(tx, invoiceIssuer, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     require(!committed.ownerId().equals(invoiceIssuer.userId())
                             && !authorization.isMerchantMember(tx, invoiceIssuer, committed.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
@@ -197,8 +209,8 @@ public final class InvoiceCases {
     }
 
     public InvoiceRequest reject(Actor invoiceReviewer, String key, ScalarRequests.InvoiceReject command) {
-        return commandKernel.write(invoiceReviewer, "RejectInvoice", key, command, InvoiceRequest.class,
-                tx -> authorization.platform(tx, invoiceReviewer, "platform.payment.verify"), tx -> {
+        return commandKernel.write(invoiceReviewer, CommandId.INVOICE_REJECT, key, command, InvoiceRequest.class,
+                tx -> authorization.platform(tx, invoiceReviewer, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     var current = tx.getForUpdate(InvoiceRequest.class,
                             Checks.text(command.invoiceId(), "INVOICE", 80));
                     require(!current.ownerId().equals(invoiceReviewer.userId())
@@ -206,10 +218,10 @@ public final class InvoiceCases {
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     var rejected = current.reject(command.reason(), runtime.now());
                     tx.save(rejected, current.version());
-                    eventJournal.emit(tx, invoiceReviewer, "InvoiceRejected", rejected);
+                    eventJournal.emit(tx, invoiceReviewer, OutboxEventType.INVOICE_REJECTED, rejected);
                     return rejected;
                 }, (tx, committed) -> {
-                    authorization.platform(tx, invoiceReviewer, "platform.payment.verify");
+                    authorization.platform(tx, invoiceReviewer, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     require(!committed.ownerId().equals(invoiceReviewer.userId())
                             && !authorization.isMerchantMember(tx, invoiceReviewer, committed.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
@@ -218,9 +230,10 @@ public final class InvoiceCases {
 
     public InvoiceRequest markRedFlushed(Actor invoiceOperator, String key,
             ScalarRequests.InvoiceMarkRedFlushed command) {
-        return commandKernel.write(invoiceOperator, "MarkInvoiceRedFlushed", key, redFlushFingerprint(command),
+        return commandKernel.write(invoiceOperator, CommandId.INVOICE_MARK_RED_FLUSHED, key,
+                redFlushFingerprint(command),
                 InvoiceRequest.class,
-                tx -> authorization.platform(tx, invoiceOperator, "platform.payment.verify"), tx -> {
+                tx -> authorization.platform(tx, invoiceOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     var current = tx.getForUpdate(InvoiceRequest.class,
                             Checks.text(command.invoiceId(), "INVOICE", 80));
                     require(!current.ownerId().equals(invoiceOperator.userId())
@@ -235,7 +248,8 @@ public final class InvoiceCases {
                         if (current.stateEnum().isRedFlushRequired()
                                 || !file.id().equals(current.redFlushEvidenceId()))
                             authorization.owner(invoiceOperator, file);
-                        require(file.purpose().equals("INVOICE"), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
+                        require(file.purposeEnum() == EvidencePurpose.INVOICE,
+                                OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                         redEvidenceId = file.id();
                         document = file;
                     }
@@ -250,11 +264,13 @@ public final class InvoiceCases {
                     }
                     tx.save(flushed, current.version());
                     eventJournal.emit(tx, invoiceOperator,
-                            flushed.stateEnum().isRedFlushed() ? "InvoiceRedFlushed" : "InvoiceRedFlushRegistered",
+                            flushed.stateEnum().isRedFlushed()
+                                    ? OutboxEventType.INVOICE_RED_FLUSHED
+                                    : OutboxEventType.INVOICE_RED_FLUSH_REGISTERED,
                             flushed);
                     return flushed;
                 }, (tx, committed) -> {
-                    authorization.platform(tx, invoiceOperator, "platform.payment.verify");
+                    authorization.platform(tx, invoiceOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     require(!committed.ownerId().equals(invoiceOperator.userId())
                             && !authorization.isMerchantMember(tx, invoiceOperator, committed.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);

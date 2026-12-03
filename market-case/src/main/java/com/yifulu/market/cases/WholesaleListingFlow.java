@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
@@ -39,12 +41,13 @@ final class WholesaleListingFlow {
     MixedBatchPolicy mixed(Actor actor, String key, ScalarRequests.MixedCreate command) {
         return commandKernel.write(
                 actor,
-                "CreateMixedBatchPolicy",
+                CommandId.WHOLESALE_MIXED,
                 key,
                 command,
                 MixedBatchPolicy.class,
                 tx -> {
-                    var merchant = authorization.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create");
+                    var merchant = authorization.merchant(tx, actor, command.merchantId(),
+                            PermissionCatalog.MERCHANT_WHOLESALE_CREATE);
                     runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                 },
@@ -63,7 +66,7 @@ final class WholesaleListingFlow {
                             command.quantityUnit(),
                             true);
                     tx.save(policy, -1);
-                    eventJournal.emit(tx, actor, "MixedBatchPolicyCreated", policy);
+                    eventJournal.emit(tx, actor, OutboxEventType.MIXED_BATCH_POLICY_CREATED, policy);
                     return policy;
                 });
     }
@@ -71,12 +74,13 @@ final class WholesaleListingFlow {
     WholesaleOffer wholesale(Actor actor, String key, Commands.WholesaleCreate command) {
         return commandKernel.write(
                 actor,
-                "CreateWholesaleOffer",
+                CommandId.WHOLESALE_CREATE,
                 key,
                 command,
                 WholesaleOffer.class,
                 tx -> {
-                    var merchant = authorization.merchant(tx, actor, command.merchantId(), "merchant.wholesale.create");
+                    var merchant = authorization.merchant(tx, actor, command.merchantId(),
+                            PermissionCatalog.MERCHANT_WHOLESALE_CREATE);
                     runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                 },
@@ -91,7 +95,7 @@ final class WholesaleListingFlow {
                         var policy = tx.get(MixedBatchPolicy.class, command.mixedGroupId());
                         require(policy.merchantId().equals(command.merchantId()),
                                 WholesaleErrorCode.MIXED_GROUP_MISMATCH);
-                        if (policy.thresholdType().equals("QUANTITY")) {
+                        if (policy.thresholdTypeEnum().isQuantity()) {
                             require(policy.quantityUnit().equals(command.unit()),
                                     WholesaleErrorCode.MIXED_UNIT_MISMATCH);
                         }
@@ -152,7 +156,7 @@ final class WholesaleListingFlow {
                                     null,
                                     offer.id()),
                             -1);
-                    eventJournal.emit(tx, actor, "WholesaleOfferSubmitted", offer);
+                    eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_SUBMITTED, offer);
                     return offer;
                 });
     }
@@ -160,13 +164,14 @@ final class WholesaleListingFlow {
     WholesaleOffer reprice(Actor actor, String key, Commands.Reprice command) {
         return commandKernel.write(
                 actor,
-                "RepriceWholesaleOffer",
+                CommandId.WHOLESALE_REPRICE,
                 key,
                 command,
                 WholesaleOffer.class,
                 tx -> {
                     var offer = tx.get(WholesaleOffer.class, command.offerId());
-                    var merchant = authorization.merchant(tx, actor, offer.merchantId(), "merchant.wholesale.edit");
+                    var merchant = authorization.merchant(tx, actor, offer.merchantId(),
+                            PermissionCatalog.MERCHANT_WHOLESALE_EDIT);
                     runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     runtime.validation().requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
@@ -202,7 +207,7 @@ final class WholesaleListingFlow {
                                     null,
                                     listing.stockId()),
                             listing.version());
-                    eventJournal.emit(tx, actor, "WholesaleOfferChanged", next);
+                    eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_CHANGED, next);
                     return next;
                 });
     }
@@ -210,13 +215,14 @@ final class WholesaleListingFlow {
     WholesaleOffer reviseWholesale(Actor actor, String key, Commands.WholesaleRevise command) {
         return commandKernel.write(
                 actor,
-                "ReviseWholesale",
+                CommandId.WHOLESALE_REVISE,
                 key,
                 command,
                 WholesaleOffer.class,
                 tx -> {
                     var offer = tx.get(WholesaleOffer.class, command.offerId());
-                    var merchant = authorization.merchant(tx, actor, offer.merchantId(), "merchant.wholesale.edit");
+                    var merchant = authorization.merchant(tx, actor, offer.merchantId(),
+                            PermissionCatalog.MERCHANT_WHOLESALE_EDIT);
                     runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     runtime.validation().requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
@@ -269,7 +275,7 @@ final class WholesaleListingFlow {
                                     null,
                                     listing.stockId()),
                             listing.version());
-                    eventJournal.emit(tx, actor, "WholesaleOfferChanged", next);
+                    eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_CHANGED, next);
                     return next;
                 });
     }

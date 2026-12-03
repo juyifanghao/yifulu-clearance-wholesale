@@ -1,5 +1,6 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.cases.CommandId;
 import com.yifulu.market.api.dto.*;
 import com.yifulu.market.cases.SupplierCases;
 import java.util.List;
@@ -10,19 +11,21 @@ public final class SupplierCommandRegistry {
 
     public static List<CommandSpec<?>> commands(SupplierCases suppliers) {
         return List.of(
-                CommandSpec.of("supplier.create", ScalarRequests.SupplierCreate.class, "SupplierCreate",
+                CommandSpec.of(CommandId.SUPPLIER_CREATE, ScalarRequests.SupplierCreate.class, "SupplierCreate",
                         suppliers::create,
                         "merchant.staff.manage", CommandResponses.Supplier.class, CommandResponseMapper::from),
-                CommandSpec.of("supplier.update", ScalarRequests.SupplierUpdate.class, "SupplierUpdate",
+                CommandSpec.of(CommandId.SUPPLIER_UPDATE, ScalarRequests.SupplierUpdate.class, "SupplierUpdate",
                         suppliers::update,
                         "merchant.staff.manage", CommandResponses.Supplier.class, CommandResponseMapper::from),
-                CommandSpec.of("supplier.setState", ScalarRequests.SupplierStateChange.class, "SupplierStateChange",
+                CommandSpec.of(CommandId.SUPPLIER_SET_STATE, ScalarRequests.SupplierStateChange.class,
+                        "SupplierStateChange",
                         suppliers::setState,
                         "merchant.staff.manage", CommandResponses.Supplier.class, CommandResponseMapper::from),
-                CommandSpec.of("supplier.setMembers", ScalarRequests.SupplierMembersSet.class, "SupplierMembersSet",
+                CommandSpec.of(CommandId.SUPPLIER_SET_MEMBERS, ScalarRequests.SupplierMembersSet.class,
+                        "SupplierMembersSet",
                         suppliers::setMembers,
                         "merchant.staff.manage", CommandResponses.Supplier.class, CommandResponseMapper::from),
-                CommandSpec.of("supplier.revokeApiKey", ScalarRequests.SupplierId.class, "SupplierId",
+                CommandSpec.of(CommandId.SUPPLIER_REVOKE_API_KEY, ScalarRequests.SupplierId.class, "SupplierId",
                         suppliers::revokeApiKey,
                         "merchant.staff.manage", CommandResponses.Supplier.class, CommandResponseMapper::from));
     }

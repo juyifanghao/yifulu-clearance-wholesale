@@ -1,10 +1,17 @@
 package com.yifulu.market.domain.fulfillment.model.valobj;
 
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CodedEnum;
+import com.yifulu.market.types.ErrorCode;
 
 /** 微信小程序发货信息异步同步状态。 */
-public enum WechatShippingSyncState {
+public enum WechatShippingSyncState implements CodedEnum {
     PENDING, SYNCED, SKIPPED_NON_WECHAT, SKIPPED_NOT_CONFIGURED, FAILED, DEAD;
+
+    @Override
+    public ErrorCode invalidError() {
+        return FulfillmentErrorCode.INVALID_WECHAT_SHIPPING_STATE;
+    }
 
     public static WechatShippingSyncState parse(String raw) {
         if (raw == null || raw.isBlank()) {

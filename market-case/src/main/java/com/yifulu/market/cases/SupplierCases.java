@@ -1,4 +1,7 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.AuditAction;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
@@ -8,6 +11,7 @@ import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.merchant.model.valobj.SupplierState;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.Checks;
 import java.util.*;
@@ -36,8 +40,8 @@ public final class SupplierCases {
     }
 
     public Supplier create(Actor actor, String key, ScalarRequests.SupplierCreate command) {
-        return commandKernel.write(actor, "CreateSupplier", key, command, Supplier.class,
-                tx -> authorization.merchant(tx, actor, command.merchantId(), "merchant.staff.manage"),
+        return commandKernel.write(actor, CommandId.SUPPLIER_CREATE, key, command, Supplier.class,
+                tx -> authorization.merchant(tx, actor, command.merchantId(), PermissionCatalog.MERCHANT_STAFF_MANAGE),
                 tx -> {
                     var merchant = tx.get(Merchant.class, command.merchantId());
                     require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
@@ -45,37 +49,37 @@ public final class SupplierCases {
                             command.contactName(),
                             command.contactPhone(), SupplierState.ACTIVE.name(), Set.of(), "", "", command.note());
                     tx.save(supplier, -1);
-                    eventJournal.emit(tx, actor, "SupplierCreated", supplier);
+                    eventJournal.emit(tx, actor, OutboxEventType.SUPPLIER_CREATED, supplier);
                     return supplier;
                 });
     }
 
     public Supplier update(Actor actor, String key, ScalarRequests.SupplierUpdate command) {
-        return commandKernel.write(actor, "UpdateSupplier", key, command, Supplier.class,
+        return commandKernel.write(actor, CommandId.SUPPLIER_UPDATE, key, command, Supplier.class,
                 tx -> authorization.merchant(tx, actor, tx.get(Supplier.class, command.supplierId()).merchantId(),
-                        "merchant.staff.manage"),
+                        PermissionCatalog.MERCHANT_STAFF_MANAGE),
                 tx -> {
                     var old = tx.get(Supplier.class, command.supplierId());
                     require(tx.get(Merchant.class, old.merchantId()).isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     var next = old.update(command.name(), command.contactName(), command.contactPhone(),
                             command.note());
                     tx.save(next, old.version());
-                    eventJournal.emit(tx, actor, "SupplierUpdated", next);
+                    eventJournal.emit(tx, actor, OutboxEventType.SUPPLIER_UPDATED, next);
                     return next;
                 });
     }
 
     public Supplier setState(Actor actor, String key, ScalarRequests.SupplierStateChange command) {
-        return commandKernel.write(actor, "ChangeSupplierState", key, command, Supplier.class,
+        return commandKernel.write(actor, CommandId.SUPPLIER_SET_STATE, key, command, Supplier.class,
                 tx -> authorization.merchant(tx, actor, tx.get(Supplier.class, command.supplierId()).merchantId(),
-                        "merchant.staff.manage"),
+                        PermissionCatalog.MERCHANT_STAFF_MANAGE),
                 tx -> {
                     Checks.text(command.reason(), "REASON", 500);
                     var old = tx.get(Supplier.class, command.supplierId());
                     require(tx.get(Merchant.class, old.merchantId()).isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     var next = old.changeState(SupplierState.parse(command.state()), old.note());
                     tx.save(next, old.version());
-                    eventJournal.emit(tx, actor, "SupplierStateChanged", next);
+                    eventJournal.emit(tx, actor, OutboxEventType.SUPPLIER_STATE_CHANGED, next);
                     return next;
                 });
     }
@@ -83,14 +87,14 @@ public final class SupplierCases {
     public Supplier setMembers(Actor actor, String key, ScalarRequests.SupplierMembersSet command) {
         return commandKernel.write(
                 actor,
-                "SetSupplierMembers",
+                CommandId.SUPPLIER_SET_MEMBERS,
                 key,
                 command,
                 Supplier.class,
                 tx -> {
                     var existingSupplier = tx.get(Supplier.class, command.supplierId());
                     authorization.merchant(
-                            tx, actor, existingSupplier.merchantId(), "merchant.staff.manage");
+                            tx, actor, existingSupplier.merchantId(), PermissionCatalog.MERCHANT_STAFF_MANAGE);
                 },
                 tx -> {
                     // 1. 归一化并排序目标操作员清单；新增成员前须确认所属商家处于正常经营态
@@ -115,21 +119,22 @@ public final class SupplierCases {
                     }
                     var next = old.withMembers(sortedMembers);
                     tx.save(next, old.version());
-                    eventJournal.emit(tx, actor, "SupplierMembersChanged", next);
+                    eventJournal.emit(tx, actor, OutboxEventType.SUPPLIER_MEMBERS_CHANGED, next);
                     return next;
                 },
-                (tx, committed) -> authorization.merchant(tx, actor, committed.merchantId(), "merchant.staff.manage"));
+                (tx, committed) -> authorization.merchant(tx, actor, committed.merchantId(),
+                        PermissionCatalog.MERCHANT_STAFF_MANAGE));
     }
 
     public Supplier revokeApiKey(Actor actor, String key, ScalarRequests.SupplierId command) {
-        return commandKernel.write(actor, "RevokeSupplierApiKey", key, command, Supplier.class,
+        return commandKernel.write(actor, CommandId.SUPPLIER_REVOKE_API_KEY, key, command, Supplier.class,
                 tx -> authorization.merchant(tx, actor, tx.get(Supplier.class, command.supplierId()).merchantId(),
-                        "merchant.staff.manage"),
+                        PermissionCatalog.MERCHANT_STAFF_MANAGE),
                 tx -> {
                     var old = tx.get(Supplier.class, command.supplierId());
                     var next = old.revokeApiKey();
                     tx.save(next, old.version());
-                    eventJournal.emit(tx, actor, "SupplierApiKeyRevoked", next);
+                    eventJournal.emit(tx, actor, OutboxEventType.SUPPLIER_API_KEY_REVOKED, next);
                     return next;
                 });
     }
@@ -143,7 +148,7 @@ public final class SupplierCases {
         return runtime.uow().transact(tx -> {
             authorization.user(tx, actor);
             var old = tx.get(Supplier.class, supplierId);
-            authorization.merchant(tx, actor, old.merchantId(), "merchant.staff.manage");
+            authorization.merchant(tx, actor, old.merchantId(), PermissionCatalog.MERCHANT_STAFF_MANAGE);
             require(tx.get(Merchant.class, old.merchantId()).isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
             require(old.active(), MerchantErrorCode.SUPPLIER_DISABLED);
             String rawKey = "supk_" + runtime.security().token();
@@ -152,8 +157,9 @@ public final class SupplierCases {
             var next = old.withApiKey(hash, prefix);
             tx.save(next, old.version());
             tx.save(new AuditEntry(runtime.id("audit"), 0, actor.userId(), next.merchantId(),
-                    "RotateSupplierApiKey", "Supplier", next.id(), "prefix:" + prefix, runtime.now()), -1);
-            eventJournal.emit(tx, actor, "SupplierApiKeyRotated", next);
+                    AuditAction.ROTATE_SUPPLIER_API_KEY.code(), Aggregate.typeCode(Supplier.class), next.id(),
+                    "prefix:" + prefix, runtime.now()), -1);
+            eventJournal.emit(tx, actor, OutboxEventType.SUPPLIER_API_KEY_ROTATED, next);
             var out = new LinkedHashMap<String, Object>();
             out.put("supplierId", next.id());
             out.put("apiKeyPrefix", prefix);

@@ -55,7 +55,7 @@ public final class RefundTargetPolicy {
                 continue;
             var target = other.refundTarget();
             if (target == null) {
-                if (!other.type().equals("RETURN_REFUND")) {
+                if (!other.typeEnum().isReturnRefund()) {
                     legacyUnresolved = true;
                     continue;
                 }

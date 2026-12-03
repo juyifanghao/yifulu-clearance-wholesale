@@ -1,4 +1,6 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
@@ -16,6 +18,7 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceProfileState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
@@ -28,9 +31,6 @@ import com.yifulu.market.types.*;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 public final class IdentityCases {
-    private static final Set<String> UNFINISHED_ORDER_STATES = Set.of(
-            "PENDING_PAYMENT", "CLOSING", "ACTIVE", "PAYMENT_EXCEPTION");
-    private static final Set<String> NON_REJECTED_MERCHANT_STATES = Set.of("ACTIVE", "APPLIED", "SUSPENDED");
     public record LoginResult(String token, String userId, Set<String> platformRoles) {}
     private final CommandKernel commandKernel;
     private final ActorAuthorization actorAuthorization;
@@ -97,9 +97,9 @@ public final class IdentityCases {
         runtime.uow().readOnly(tx -> {
             var ctx = actorAuthorization.accessContext(tx, caller);
             boolean canProvisionStaff = ctx.admin()
-                    || ctx.hasPlatformPermission("platform.role.manage")
+                    || ctx.hasPlatformPermission(PermissionCatalog.PLATFORM_ROLE_MANAGE)
                     || ctx.merchants().values().stream()
-                            .anyMatch(scope -> scope.permissions().contains("merchant.staff.manage"));
+                            .anyMatch(scope -> scope.permissions().contains(PermissionCatalog.MERCHANT_STAFF_MANAGE));
             require(canProvisionStaff, CommonErrorCode.PC_STOREFRONT_DISABLED);
             return null;
         });
@@ -192,7 +192,7 @@ public final class IdentityCases {
         });
     }
     public UserAccount grant(Actor actor, String key, ScalarRequests.RoleChange cmd) {
-        return commandKernel.write(actor, "GrantRoles", key, cmd, UserAccount.class,
+        return commandKernel.write(actor, CommandId.PLATFORM_ROLES, key, cmd, UserAccount.class,
                 tx -> actorAuthorization.role(tx, actor, "ADMIN"), tx -> {
                     require(Set.of("REVIEWER", "FINANCE", "SUPPORT").containsAll(cmd.roles()),
                             IdentityErrorCode.INVALID_PLATFORM_ROLES);
@@ -203,12 +203,12 @@ public final class IdentityCases {
                     require(!actorAuthorization.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"),
                             IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE);
                     authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "", cmd.roles());
-                    eventJournal.emit(tx, actor, "PlatformRolesChanged", user);
+                    eventJournal.emit(tx, actor, OutboxEventType.PLATFORM_ROLES_CHANGED, user);
                     return user;
                 });
     }
     public UserAccount changeStatus(Actor actor, String key, ScalarRequests.UserStatusChange cmd) {
-        return commandKernel.write(actor, "ChangeUserStatus", key, cmd, UserAccount.class,
+        return commandKernel.write(actor, CommandId.PLATFORM_USER_STATUS, key, cmd, UserAccount.class,
                 tx -> actorAuthorization.role(tx, actor, "ADMIN"), tx -> {
                     Checks.text(cmd.reason(), "REASON", 500);
                     require(!actor.userId().equals(cmd.userId()), CommonErrorCode.SELF_DISABLE_FORBIDDEN);
@@ -219,12 +219,13 @@ public final class IdentityCases {
                     var updated = user.setEnabled(cmd.enabled());
                     tx.save(updated, user.version());
                     actorAuthorization.bumpPermissionRevision(tx, RoleScopeType.PLATFORM.name(), "");
-                    eventJournal.emit(tx, actor, cmd.enabled() ? "UserEnabled" : "UserDisabled", updated);
+                    eventJournal.emit(tx, actor,
+                            cmd.enabled() ? OutboxEventType.USER_ENABLED : OutboxEventType.USER_DISABLED, updated);
                     return updated;
                 });
     }
     public UserAccount deleteAccount(Actor actor, String key, ScalarRequests.AccountDelete cmd) {
-        return commandKernel.write(actor, "DeleteAccount", key, cmd, UserAccount.class, tx -> {
+        return commandKernel.write(actor, CommandId.IDENTITY_DELETE_ACCOUNT, key, cmd, UserAccount.class, tx -> {
         }, tx -> {
             // 1. 锁定账号并校验注销前置约束（末位管理员保底、店铺/供应商解绑与买家未完结义务）
             require(cmd != null && "DELETE".equals(cmd.confirmation()), IdentityErrorCode.INVALID_CONFIRMATION);
@@ -254,7 +255,7 @@ public final class IdentityCases {
             }
             var deleted = user.anonymizeDeleted();
             tx.save(deleted, user.version());
-            eventJournal.emit(tx, actor, "AccountDeleted", deleted);
+            eventJournal.emit(tx, actor, OutboxEventType.ACCOUNT_DELETED, deleted);
             return deleted;
         });
     }
@@ -263,7 +264,7 @@ public final class IdentityCases {
         do {
             var page = tx.query(Merchant.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var merchant : page) {
-                if (NON_REJECTED_MERCHANT_STATES.contains(merchant.state()))
+                if (merchant.stateEnum() != MerchantState.REJECTED)
                     return true;
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -275,7 +276,7 @@ public final class IdentityCases {
             for (var binding : page) {
                 if (binding.scopeTypeEnum().isMerchant()
                         && tx.find(Merchant.class, binding.scopeId())
-                                .map(merchant -> NON_REJECTED_MERCHANT_STATES.contains(merchant.state()))
+                                .map(merchant -> merchant.stateEnum() != MerchantState.REJECTED)
                                 .orElse(false)) {
                     return true;
                 }
@@ -299,7 +300,7 @@ public final class IdentityCases {
         do {
             var page = tx.query(TradeOrder.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var tradeOrder : page) {
-                if (UNFINISHED_ORDER_STATES.contains(tradeOrder.state()))
+                if (!tradeOrder.stateEnum().isTerminal())
                     return true;
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -308,7 +309,7 @@ public final class IdentityCases {
         do {
             var page = tx.query(AfterSalesCase.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var af : page) {
-                if (!AfterSalesCase.isTerminal(af.state()))
+                if (!af.isTerminal())
                     return true;
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -317,7 +318,7 @@ public final class IdentityCases {
         do {
             var page = tx.query(RefundOrder.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var refundOrder : page) {
-                if (!refundOrder.state().equals("SUCCEEDED"))
+                if (!refundOrder.isSucceeded())
                     return true;
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -361,23 +362,23 @@ public final class IdentityCases {
         }
         var merOpt = tx.find(Merchant.class, merchantId);
         return merOpt.isPresent()
-                && merOpt.get().state().equals("ACTIVE")
+                && merOpt.get().isActive()
                 && runtime.settings().isSellerTypeAllowed(merOpt.get().sellerType());
     }
     private boolean isActionableQuotation(ReadRepository tx, Quotation quotation, java.time.Instant now) {
-        if (!Set.of("REQUESTED", "ISSUED", "ACCEPTED").contains(quotation.state())) {
+        if (!quotation.stateEnum().isWithdrawable()) {
             return false;
         }
         if (!isClearanceLotAndMerchantActive(tx, quotation.lotId(), quotation.merchantId(), now)) {
             return false;
         }
-        if (quotation.state().equals("REQUESTED")) {
+        if (quotation.stateEnum().isRequested()) {
             return true;
         }
         return quotation.expiresAt() != null && now.isBefore(quotation.expiresAt());
     }
     private boolean isActionableAppointment(ReadRepository tx, Appointment apt, java.time.Instant now) {
-        if (!Set.of("REQUESTED", "ACCEPTED").contains(apt.state())) {
+        if (!apt.stateEnum().isCancellable()) {
             return false;
         }
         if (apt.requestedAt() == null || !now.isBefore(apt.requestedAt())) {
@@ -390,9 +391,9 @@ public final class IdentityCases {
         do {
             var page = tx.query(Quotation.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var quotation : page) {
-                if (Set.of("REQUESTED", "ISSUED", "ACCEPTED").contains(quotation.state())) {
+                if (quotation.stateEnum().isWithdrawable()) {
                     var locked = tx.getForUpdate(Quotation.class, quotation.id());
-                    if (Set.of("REQUESTED", "ISSUED", "ACCEPTED").contains(locked.state())) {
+                    if (locked.stateEnum().isWithdrawable()) {
                         tx.save(locked.withdraw(), locked.version());
                     }
                 }
@@ -403,9 +404,9 @@ public final class IdentityCases {
         do {
             var page = tx.query(Appointment.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var apt : page) {
-                if (Set.of("REQUESTED", "ACCEPTED").contains(apt.state())) {
+                if (apt.stateEnum().isCancellable()) {
                     var locked = tx.getForUpdate(Appointment.class, apt.id());
-                    if (Set.of("REQUESTED", "ACCEPTED").contains(locked.state())) {
+                    if (locked.stateEnum().isCancellable()) {
                         tx.save(locked.cancel(), locked.version());
                     }
                 }

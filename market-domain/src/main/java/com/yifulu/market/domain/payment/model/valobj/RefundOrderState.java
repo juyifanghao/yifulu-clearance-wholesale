@@ -1,10 +1,17 @@
 package com.yifulu.market.domain.payment.model.valobj;
 
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CodedEnum;
+import com.yifulu.market.types.ErrorCode;
 
 /** 退款意图单生命周期状态：待财务复核、渠道执行中、结果未知、渠道异常、已成功、已取消。 */
-public enum RefundOrderState {
+public enum RefundOrderState implements CodedEnum {
     REQUESTED, EXECUTING, UNKNOWN, ABNORMAL, SUCCEEDED, CANCELLED;
+
+    @Override
+    public ErrorCode invalidError() {
+        return PaymentErrorCode.PAYMENT_STATE_CONFLICT;
+    }
 
     public static RefundOrderState parse(String raw) {
         if (raw == null || raw.isBlank()) {
