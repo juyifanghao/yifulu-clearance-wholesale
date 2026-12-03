@@ -1,15 +1,17 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.identity.service.PermissionCatalog;
-import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
-import com.yifulu.market.types.CommonErrorCode;
+import static com.yifulu.market.types.BusinessException.require;
+
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -17,8 +19,15 @@ import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.CommonErrorCode;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -28,17 +37,28 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
-import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.domain.shared.model.valobj.MarketScene;
-import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
-import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
-import java.time.Instant;
-import java.time.ZoneId;
-import static com.yifulu.market.types.BusinessException.require;
 
 /** 平台和商家经营看板的只读聚合。 */
 public final class DashboardQueryService {
     private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final Set<String> DASHBOARD_SCOPES = Set.of("platform", "merchant");
+    private static final Set<String> MERCHANT_CATALOG_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_INVENTORY_READ,
+            PermissionCatalog.MERCHANT_CLEARANCE_CREATE,
+            PermissionCatalog.MERCHANT_CLEARANCE_EDIT,
+            PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
+            PermissionCatalog.MERCHANT_WHOLESALE_EDIT);
+    private static final Set<String> MERCHANT_INVENTORY_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_INVENTORY_READ,
+            PermissionCatalog.MERCHANT_INVENTORY_ADJUST);
+    private static final Set<String> MERCHANT_QUOTE_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_QUOTE_READ,
+            PermissionCatalog.MERCHANT_QUOTE_REPLY);
+    private static final Set<String> MERCHANT_AFTERSALES_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_AFTERSALES_READ,
+            PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
+            PermissionCatalog.MERCHANT_REFUND_REQUEST);
+
     private final ActorAuthorization authorization;
     private final ReadOnlyCaseRuntime runtime;
 
@@ -56,213 +76,380 @@ public final class DashboardQueryService {
      */
     public Map<String, Object> dashboard(Actor actor, String scope, String merchantId, String window) {
         return runtime.readOnly(tx -> {
-            authorization.user(tx, actor);
-            String selectedScope = scope == null || scope.isBlank() ? "platform" : scope;
-            require(Set.of("platform", "merchant").contains(selectedScope),
-                    OperationsErrorCode.INVALID_DASHBOARD_SCOPE);
-            String selectedWindow = window == null || window.isBlank() ? "7d" : window;
-            Instant now = runtime.now();
-            Instant windowStart = switch (selectedWindow) {
-                case "24h" -> now.minusSeconds(86400);
-                case "7d" -> now.minusSeconds(7L * 86400);
-                case "30d" -> now.minusSeconds(30L * 86400);
-                case "all" -> Instant.EPOCH;
-                default -> throw new BusinessException(OperationsErrorCode.INVALID_DASHBOARD_WINDOW);
-            };
-            boolean platform = selectedScope.equals("platform");
-            String merchant = platform ? null : Checks.text(merchantId, "MERCHANT", 80);
-            var permissions = platform
-                    ? authorization.platformPermissions(tx, actor)
-                    : authorization.merchantPermissions(tx, actor, merchant);
-            require(!permissions.isEmpty(), CommonErrorCode.FORBIDDEN);
-            boolean finance = platform
-                    ? permissions.contains(PermissionCatalog.PLATFORM_RECONCILIATION_READ)
-                    : permissions.contains(PermissionCatalog.MERCHANT_ORDER_READ);
-            boolean verify = permissions.contains(PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
-            boolean orderReader = permissions
-                    .contains(platform ? PermissionCatalog.PLATFORM_ORDER_READ : PermissionCatalog.MERCHANT_ORDER_READ);
-            var result = new LinkedHashMap<String, Object>();
-            result.put("scope", selectedScope);
-            result.put("merchantId", platform ? "" : merchant);
-            result.put("window", selectedWindow);
-            result.put("windowStart", windowStart);
-            result.put("generatedAt", now);
-            var definitions = new LinkedHashMap<String, String>();
-            result.put("metricDefinitions", definitions);
-            if (finance || orderReader || verify || permissions.contains(PermissionCatalog.MERCHANT_ORDER_SHIP)) {
-                boolean needAllOrders = orderReader || finance;
-                boolean needMerchantPendingShipments = !platform
-                        && (orderReader || permissions.contains(PermissionCatalog.MERCHANT_ORDER_SHIP));
-                boolean needOrderSummary = needAllOrders || (platform && verify);
-                var projectedTrade = tx.summarizeTradeDashboard(
-                        merchant,
-                        windowStart,
-                        now,
-                        needOrderSummary,
-                        needMerchantPendingShipments,
-                        finance);
-                long exceptionalOrders = 0L;
-                if (projectedTrade.isPresent()) {
-                    var summary = projectedTrade.get();
-                    if (orderReader || finance) {
-                        result.put("ordersCreated", summary.ordersCreated());
-                        result.put("pendingPaymentOrders",
-                                summary.ordersByState().getOrDefault("PENDING_PAYMENT", 0L));
-                        if (!platform) {
-                            result.put("ordersByState", new TreeMap<>(summary.ordersByState()));
-                        }
-                        definitions.put("ordersCreated", "窗口内创建的订单笔数");
-                    }
-                    if (platform && (verify || finance)) {
-                        long closingOrders = summary.ordersByState().getOrDefault("CLOSING", 0L);
-                        exceptionalOrders = summary.ordersByState().getOrDefault("PAYMENT_EXCEPTION", 0L);
-                        result.put("closingOrders", closingOrders);
-                        result.put("paymentExceptions", exceptionalOrders);
-                    }
-                    if (needMerchantPendingShipments) {
-                        result.put("pendingShipments", summary.pendingShipments());
-                    }
-                    if (finance) {
-                        applyProjectedFinancialMetrics(merchant, summary, result, definitions);
-                    }
-                } else {
-                    List<TradeOrder> orders = needAllOrders
-                            ? scanAll(tx, TradeOrder.class, merchant, null)
-                            : (needMerchantPendingShipments
-                                    ? scanAll(tx, TradeOrder.class, merchant, "ACTIVE")
-                                    : List.of());
-                    Map<String, Long> orderStateCounts = !needAllOrders && platform && verify
-                            ? tx.countByState(TradeOrder.class, null)
-                            : Map.of();
-                    if (orderReader || finance) {
-                        result.put("ordersCreated",
-                                orders.stream().filter(order -> inWindow(order.createdAt(), windowStart, now)).count());
-                        result.put("pendingPaymentOrders",
-                                orders.stream().filter(order -> order.stateEnum() == TradeOrderState.PENDING_PAYMENT)
-                                        .count());
-                        if (!platform) {
-                            var orderStates = new TreeMap<String, Long>();
-                            orders.forEach(order -> orderStates.merge(order.state(), 1L, Long::sum));
-                            result.put("ordersByState", orderStates);
-                        }
-                        definitions.put("ordersCreated", "窗口内创建的订单笔数");
-                    }
-                    if (platform && (verify || finance)) {
-                        long closingOrders = needAllOrders
-                                ? orders.stream().filter(order -> order.stateEnum() == TradeOrderState.CLOSING).count()
-                                : orderStateCounts.getOrDefault("CLOSING", 0L);
-                        exceptionalOrders = needAllOrders
-                                ? orders.stream().filter(order -> order.stateEnum().isPaymentException()).count()
-                                : orderStateCounts.getOrDefault("PAYMENT_EXCEPTION", 0L);
-                        result.put("closingOrders", closingOrders);
-                        result.put("paymentExceptions", exceptionalOrders);
-                    }
-                    if (needMerchantPendingShipments) {
-                        result.put("pendingShipments", orders.stream().filter(order -> order.stateEnum().isActive()
-                                && order.refundBudget().held() == 0
-                                && order.lines().stream().anyMatch(line -> order.shippableQuantity(line.lineId()) > 0))
-                                .count());
-                    }
-                    if (finance) {
-                        var succeededRefunds = scanAll(tx, RefundOrder.class, merchant, "SUCCEEDED");
-                        financialMetrics(tx, merchant, orders, succeededRefunds, windowStart, now, result, definitions);
-                    }
-                }
-                if (platform && (finance || verify)) {
-                    long pendingPayments = tx.countByState(PaymentOrder.class, null).getOrDefault("PENDING", 0L);
-                    result.put("pendingPayments", Math.addExact(pendingPayments, exceptionalOrders));
-                    var invoiceCounts = tx.countByState(InvoiceRequest.class, null);
-                    long pendingVerification = invoiceCounts.getOrDefault("RED_FLUSH_PENDING_VERIFICATION", 0L);
-                    long pendingInvoices = Math.addExact(
-                            Math.addExact(
-                                    invoiceCounts.getOrDefault("REQUESTED", 0L),
-                                    invoiceCounts.getOrDefault("RED_FLUSH_REQUIRED", 0L)),
-                            pendingVerification);
-                    if (invoiceCounts.getOrDefault("RED_FLUSHED", 0L) > 0L) {
-                        for (var invoice : scanAll(tx, InvoiceRequest.class, null, "RED_FLUSHED")) {
-                            if (invoice.requiresRedAmountVerification()) {
-                                pendingVerification = Math.incrementExact(pendingVerification);
-                                pendingInvoices = Math.incrementExact(pendingInvoices);
-                            }
-                        }
-                    }
-                    result.put("pendingInvoices", pendingInvoices);
-                    result.put("pendingRedFlushVerifications", pendingVerification);
-                    result.put("pendingBankVouchers",
-                            tx.countByState(PaymentVoucher.class, null).getOrDefault("SUBMITTED", 0L));
-                    var refundCounts = tx.countByState(RefundOrder.class, null);
-                    result.put("pendingRefunds",
-                            refundCounts.getOrDefault("REQUESTED", 0L)
-                                    + refundCounts.getOrDefault("EXECUTING", 0L)
-                                    + refundCounts.getOrDefault("UNKNOWN", 0L)
-                                    + refundCounts.getOrDefault("ABNORMAL", 0L));
-                }
+            var context = initializeDashboardContext(tx, actor, scope, merchantId, window);
+            populateTradeAndFinanceMetrics(context);
+            if (context.platform()) {
+                populatePlatformReconciliationMetrics(context);
+                populatePlatformMerchantMetrics(context);
+                populatePlatformCatalogMetrics(context);
+                populatePlatformAfterSalesMetrics(context);
+            } else {
+                populateMerchantCatalogMetrics(context);
+                populateMerchantInventoryMetrics(context);
+                populateMerchantQuoteAndAppointmentMetrics(context);
+                populateMerchantAfterSalesMetrics(context);
             }
-            if (platform && permissions.contains(PermissionCatalog.PLATFORM_RECONCILIATION_READ)) {
-                result.put("reconciliationMismatches",
-                        openMismatchCount(scanAll(tx, Reconciliation.class, null, null), windowStart, now));
-            }
-            if (platform && permissions.contains(PermissionCatalog.PLATFORM_MERCHANT_REVIEW)) {
-                var merchantCounts = tx.countByState(Merchant.class, null);
-                result.put("pendingMerchantReviews", merchantCounts.getOrDefault("APPLIED", 0L));
-                result.put("activeMerchants", merchantCounts.getOrDefault("ACTIVE", 0L));
-                result.put("suspendedMerchants", merchantCounts.getOrDefault("SUSPENDED", 0L));
-            }
-            boolean clearance = permissions.contains(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW)
-                    || permissions.contains(PermissionCatalog.PLATFORM_CATALOG_MANAGE);
-            boolean wholesale = permissions.contains(PermissionCatalog.PLATFORM_WHOLESALE_REVIEW)
-                    || permissions.contains(PermissionCatalog.PLATFORM_CATALOG_MANAGE);
-            if (platform && (clearance || wholesale)) {
-                var listings = scanAll(tx, Listing.class, null, null).stream()
-                        .filter(row -> row.sceneEnum() == MarketScene.CLEARANCE ? clearance : wholesale).toList();
-                var clearanceLots = clearance ? clearanceLotsById(tx, listings) : Map.<String, ClearanceLot>of();
-                result.put("pendingListingReviews", listingCount(listings, "PENDING_REVIEW"));
-                result.put("suspendedListings", listingCount(listings, "SUSPENDED"));
-                if (clearance)
-                    listingMetrics(result, listings, clearanceLots, now, "CLEARANCE", "pendingClearanceReviews",
-                            "publishedClearanceListings");
-                if (wholesale)
-                    listingMetrics(result, listings, Map.of(), now, "WHOLESALE", "pendingWholesaleReviews",
-                            "publishedWholesaleListings");
-            }
-            if (!platform
-                    && !Collections.disjoint(permissions, Set.of(PermissionCatalog.MERCHANT_INVENTORY_READ,
-                            PermissionCatalog.MERCHANT_CLEARANCE_CREATE,
-                            PermissionCatalog.MERCHANT_CLEARANCE_EDIT, PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
-                            PermissionCatalog.MERCHANT_WHOLESALE_EDIT))) {
-                var listings = scanAll(tx, Listing.class, merchant, null);
-                var clearanceLots = clearanceLotsById(tx, listings);
-                result.put("publishedListings", activePublishedCount(listings, clearanceLots, now));
-                result.put("pendingListings", listingCount(listings, "PENDING_REVIEW"));
-            }
-            if (!platform && !Collections.disjoint(permissions,
-                    Set.of(PermissionCatalog.MERCHANT_INVENTORY_READ, PermissionCatalog.MERCHANT_INVENTORY_ADJUST)))
-                result.put("lowStockItems", scanAll(tx, InventoryItem.class, merchant, null).stream()
-                        .filter(item -> item.available() <= 5).count());
-            if (!platform
-                    && !Collections.disjoint(permissions,
-                            Set.of(PermissionCatalog.MERCHANT_QUOTE_READ, PermissionCatalog.MERCHANT_QUOTE_REPLY))) {
-                var requestedQuotes = scanAll(tx, Quotation.class, merchant, "REQUESTED");
-                result.put("pendingQuotes", actionablePendingQuoteCount(tx, requestedQuotes, now));
-                result.put("pendingAppointments", tx.countByState(
-                        com.yifulu.market.domain.operations.model.aggregate.Appointment.class, merchant)
-                        .getOrDefault("REQUESTED", 0L));
-            }
-            if (platform && permissions.contains(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE))
-                result.put("disputedAfterSales",
-                        tx.countByState(AfterSalesCase.class, null).getOrDefault("DISPUTED", 0L));
-            if (!platform && !Collections.disjoint(permissions,
-                    Set.of(PermissionCatalog.MERCHANT_AFTERSALES_READ, PermissionCatalog.MERCHANT_AFTERSALES_REVIEW,
-                            PermissionCatalog.MERCHANT_REFUND_REQUEST))) {
-                var afterSalesCounts = tx.countByState(AfterSalesCase.class, merchant);
-                result.put("pendingAfterSales",
-                        afterSalesCounts.getOrDefault("APPLIED", 0L)
-                                + afterSalesCounts.getOrDefault("APPROVED", 0L)
-                                + afterSalesCounts.getOrDefault("RETURN_IN_TRANSIT", 0L));
-            }
-            return result;
+            return context.result();
         });
     }
+
+    private DashboardContext initializeDashboardContext(
+            ReadRepository tx,
+            Actor actor,
+            String scope,
+            String merchantId,
+            String window) {
+        authorization.user(tx, actor);
+        String selectedScope = scope == null || scope.isBlank() ? "platform" : scope;
+        require(DASHBOARD_SCOPES.contains(selectedScope), OperationsErrorCode.INVALID_DASHBOARD_SCOPE);
+        String selectedWindow = window == null || window.isBlank() ? "7d" : window;
+        Instant now = runtime.now();
+        Instant windowStart = resolveWindowStart(selectedWindow, now);
+        boolean platform = selectedScope.equals("platform");
+        String merchant = platform ? null : Checks.text(merchantId, "MERCHANT", 80);
+        var permissions = platform
+                ? authorization.platformPermissions(tx, actor)
+                : authorization.merchantPermissions(tx, actor, merchant);
+        require(!permissions.isEmpty(), CommonErrorCode.FORBIDDEN);
+
+        var result = new LinkedHashMap<String, Object>();
+        result.put("scope", selectedScope);
+        result.put("merchantId", platform ? "" : merchant);
+        result.put("window", selectedWindow);
+        result.put("windowStart", windowStart);
+        result.put("generatedAt", now);
+        var definitions = new LinkedHashMap<String, String>();
+        result.put("metricDefinitions", definitions);
+        return new DashboardContext(tx, platform, merchant, windowStart, now, permissions, result, definitions);
+    }
+
+    private static Instant resolveWindowStart(String selectedWindow, Instant now) {
+        return switch (selectedWindow) {
+            case "24h" -> now.minusSeconds(86400);
+            case "7d" -> now.minusSeconds(7L * 86400);
+            case "30d" -> now.minusSeconds(30L * 86400);
+            case "all" -> Instant.EPOCH;
+            default -> throw new BusinessException(OperationsErrorCode.INVALID_DASHBOARD_WINDOW);
+        };
+    }
+
+    private static void populateTradeAndFinanceMetrics(DashboardContext context) {
+        var access = resolveTradePermissions(context);
+        if (!access.hasAnyAccess()) {
+            return;
+        }
+        var projectedTrade = context.tx().summarizeTradeDashboard(
+                context.merchantId(),
+                context.windowStart(),
+                context.now(),
+                access.needsOrderSummary(context.platform()),
+                access.needsMerchantPendingShipments(context.platform()),
+                access.finance());
+        long exceptionalOrders = projectedTrade.isPresent()
+                ? applyProjectedTradeMetrics(context, access, projectedTrade.get())
+                : applyFallbackTradeMetrics(context, access);
+        populatePlatformFinanceQueues(context, access, exceptionalOrders);
+    }
+
+    private static TradePermissions resolveTradePermissions(DashboardContext context) {
+        boolean platform = context.platform();
+        boolean finance = platform
+                ? context.hasPermission(PermissionCatalog.PLATFORM_RECONCILIATION_READ)
+                : context.hasPermission(PermissionCatalog.MERCHANT_ORDER_READ);
+        boolean verify = context.hasPermission(PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
+        boolean orderReader = context.hasPermission(
+                platform ? PermissionCatalog.PLATFORM_ORDER_READ : PermissionCatalog.MERCHANT_ORDER_READ);
+        boolean merchantShip = context.hasPermission(PermissionCatalog.MERCHANT_ORDER_SHIP);
+        return new TradePermissions(finance, verify, orderReader, merchantShip);
+    }
+
+    private static long applyProjectedTradeMetrics(
+            DashboardContext context,
+            TradePermissions access,
+            ReadRepository.TradeDashboardSummary summary) {
+        var result = context.result();
+        if (access.needsOrderMetrics()) {
+            result.put("ordersCreated", summary.ordersCreated());
+            result.put("pendingPaymentOrders", summary.ordersByState().getOrDefault("PENDING_PAYMENT", 0L));
+            if (!context.platform()) {
+                result.put("ordersByState", new TreeMap<>(summary.ordersByState()));
+            }
+            context.definitions().put("ordersCreated", "窗口内创建的订单笔数");
+        }
+        long exceptionalOrders = 0L;
+        if (access.needsPlatformExceptionMetrics(context.platform())) {
+            long closingOrders = summary.ordersByState().getOrDefault("CLOSING", 0L);
+            exceptionalOrders = summary.ordersByState().getOrDefault("PAYMENT_EXCEPTION", 0L);
+            result.put("closingOrders", closingOrders);
+            result.put("paymentExceptions", exceptionalOrders);
+        }
+        if (access.needsMerchantPendingShipments(context.platform())) {
+            result.put("pendingShipments", summary.pendingShipments());
+        }
+        if (access.finance()) {
+            applyProjectedFinancialMetrics(context, summary);
+        }
+        return exceptionalOrders;
+    }
+
+    private static long applyFallbackTradeMetrics(DashboardContext context, TradePermissions access) {
+        boolean needAllOrders = access.needsOrderMetrics();
+        boolean needMerchantPendingShipments = access.needsMerchantPendingShipments(context.platform());
+        List<TradeOrder> orders = loadFallbackOrders(context, needAllOrders, needMerchantPendingShipments);
+        Map<String, Long> orderStateCounts = !needAllOrders && context.platform() && access.verify()
+                ? context.tx().countByState(TradeOrder.class, null)
+                : Map.of();
+        var result = context.result();
+        if (needAllOrders) {
+            result.put("ordersCreated",
+                    orders.stream().filter(order -> inWindow(order.createdAt(), context.windowStart(), context.now()))
+                            .count());
+            result.put("pendingPaymentOrders",
+                    orders.stream().filter(order -> order.stateEnum() == TradeOrderState.PENDING_PAYMENT).count());
+            if (!context.platform()) {
+                var orderStates = new TreeMap<String, Long>();
+                orders.forEach(order -> orderStates.merge(order.state(), 1L, Long::sum));
+                result.put("ordersByState", orderStates);
+            }
+            context.definitions().put("ordersCreated", "窗口内创建的订单笔数");
+        }
+        long exceptionalOrders = 0L;
+        if (access.needsPlatformExceptionMetrics(context.platform())) {
+            long closingOrders = needAllOrders
+                    ? orders.stream().filter(order -> order.stateEnum() == TradeOrderState.CLOSING).count()
+                    : orderStateCounts.getOrDefault("CLOSING", 0L);
+            exceptionalOrders = needAllOrders
+                    ? orders.stream().filter(order -> order.stateEnum().isPaymentException()).count()
+                    : orderStateCounts.getOrDefault("PAYMENT_EXCEPTION", 0L);
+            result.put("closingOrders", closingOrders);
+            result.put("paymentExceptions", exceptionalOrders);
+        }
+        if (needMerchantPendingShipments) {
+            result.put("pendingShipments", countPendingShipments(orders));
+        }
+        if (access.finance()) {
+            var succeededRefunds = scanAll(context.tx(), RefundOrder.class, context.merchantId(), "SUCCEEDED");
+            applyFallbackFinancialMetrics(context, orders, succeededRefunds);
+        }
+        return exceptionalOrders;
+    }
+
+    private static List<TradeOrder> loadFallbackOrders(
+            DashboardContext context,
+            boolean needAllOrders,
+            boolean needMerchantPendingShipments) {
+        if (needAllOrders) {
+            return scanAll(context.tx(), TradeOrder.class, context.merchantId(), null);
+        }
+        if (needMerchantPendingShipments) {
+            return scanAll(context.tx(), TradeOrder.class, context.merchantId(), "ACTIVE");
+        }
+        return List.of();
+    }
+
+    private static long countPendingShipments(List<TradeOrder> orders) {
+        return orders.stream()
+                .filter(order -> order.stateEnum().isActive()
+                        && order.refundBudget().held() == 0
+                        && order.lines().stream().anyMatch(line -> order.shippableQuantity(line.lineId()) > 0))
+                .count();
+    }
+
+    private static void populatePlatformFinanceQueues(
+            DashboardContext context,
+            TradePermissions access,
+            long exceptionalOrders) {
+        if (!access.needsPlatformFinanceQueues(context.platform())) {
+            return;
+        }
+        var tx = context.tx();
+        var result = context.result();
+        long pendingPayments = tx.countByState(PaymentOrder.class, null).getOrDefault("PENDING", 0L);
+        result.put("pendingPayments", Math.addExact(pendingPayments, exceptionalOrders));
+        populatePlatformInvoiceQueues(context);
+        result.put("pendingBankVouchers", tx.countByState(PaymentVoucher.class, null).getOrDefault("SUBMITTED", 0L));
+        var refundCounts = tx.countByState(RefundOrder.class, null);
+        result.put("pendingRefunds",
+                refundCounts.getOrDefault("REQUESTED", 0L)
+                        + refundCounts.getOrDefault("EXECUTING", 0L)
+                        + refundCounts.getOrDefault("UNKNOWN", 0L)
+                        + refundCounts.getOrDefault("ABNORMAL", 0L));
+    }
+
+    private static void populatePlatformInvoiceQueues(DashboardContext context) {
+        var tx = context.tx();
+        var invoiceCounts = tx.countByState(InvoiceRequest.class, null);
+        long pendingVerification = invoiceCounts.getOrDefault("RED_FLUSH_PENDING_VERIFICATION", 0L);
+        long pendingInvoices = Math.addExact(
+                Math.addExact(
+                        invoiceCounts.getOrDefault("REQUESTED", 0L),
+                        invoiceCounts.getOrDefault("RED_FLUSH_REQUIRED", 0L)),
+                pendingVerification);
+        if (invoiceCounts.getOrDefault("RED_FLUSHED", 0L) > 0L) {
+            long unverifiedLegacyRedFlushes = scanAll(tx, InvoiceRequest.class, null, "RED_FLUSHED").stream()
+                    .filter(InvoiceRequest::requiresRedAmountVerification)
+                    .count();
+            pendingVerification = Math.addExact(pendingVerification, unverifiedLegacyRedFlushes);
+            pendingInvoices = Math.addExact(pendingInvoices, unverifiedLegacyRedFlushes);
+        }
+        context.result().put("pendingInvoices", pendingInvoices);
+        context.result().put("pendingRedFlushVerifications", pendingVerification);
+    }
+
+    private static void populatePlatformReconciliationMetrics(DashboardContext context) {
+        if (!context.hasPermission(PermissionCatalog.PLATFORM_RECONCILIATION_READ)) {
+            return;
+        }
+        context.result().put("reconciliationMismatches",
+                openMismatchCount(
+                        scanAll(context.tx(), Reconciliation.class, null, null),
+                        context.windowStart(),
+                        context.now()));
+    }
+
+    private static void populatePlatformMerchantMetrics(DashboardContext context) {
+        if (!context.hasPermission(PermissionCatalog.PLATFORM_MERCHANT_REVIEW)) {
+            return;
+        }
+        var merchantCounts = context.tx().countByState(Merchant.class, null);
+        var result = context.result();
+        result.put("pendingMerchantReviews", merchantCounts.getOrDefault("APPLIED", 0L));
+        result.put("activeMerchants", merchantCounts.getOrDefault("ACTIVE", 0L));
+        result.put("suspendedMerchants", merchantCounts.getOrDefault("SUSPENDED", 0L));
+    }
+
+    private static void populatePlatformCatalogMetrics(DashboardContext context) {
+        boolean clearance = context.hasPermission(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW)
+                || context.hasPermission(PermissionCatalog.PLATFORM_CATALOG_MANAGE);
+        boolean wholesale = context.hasPermission(PermissionCatalog.PLATFORM_WHOLESALE_REVIEW)
+                || context.hasPermission(PermissionCatalog.PLATFORM_CATALOG_MANAGE);
+        if (!clearance && !wholesale) {
+            return;
+        }
+        var listings = scanAll(context.tx(), Listing.class, null, null).stream()
+                .filter(row -> row.sceneEnum() == MarketScene.CLEARANCE ? clearance : wholesale)
+                .toList();
+        var clearanceLots = clearance ? clearanceLotsById(context.tx(), listings) : Map.<String, ClearanceLot>of();
+        var result = context.result();
+        result.put("pendingListingReviews", listingCount(listings, "PENDING_REVIEW"));
+        result.put("suspendedListings", listingCount(listings, "SUSPENDED"));
+        if (clearance) {
+            listingMetrics(result, listings, clearanceLots, context.now(), "CLEARANCE",
+                    "pendingClearanceReviews", "publishedClearanceListings");
+        }
+        if (wholesale) {
+            listingMetrics(result, listings, Map.of(), context.now(), "WHOLESALE",
+                    "pendingWholesaleReviews", "publishedWholesaleListings");
+        }
+    }
+
+    private static void populatePlatformAfterSalesMetrics(DashboardContext context) {
+        if (!context.hasPermission(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE)) {
+            return;
+        }
+        context.result().put("disputedAfterSales",
+                context.tx().countByState(AfterSalesCase.class, null).getOrDefault("DISPUTED", 0L));
+    }
+
+    private static void populateMerchantCatalogMetrics(DashboardContext context) {
+        if (!context.hasAnyPermission(MERCHANT_CATALOG_PERMISSIONS)) {
+            return;
+        }
+        var listings = scanAll(context.tx(), Listing.class, context.merchantId(), null);
+        var clearanceLots = clearanceLotsById(context.tx(), listings);
+        var result = context.result();
+        result.put("publishedListings", activePublishedCount(listings, clearanceLots, context.now()));
+        result.put("pendingListings", listingCount(listings, "PENDING_REVIEW"));
+    }
+
+    private static void populateMerchantInventoryMetrics(DashboardContext context) {
+        if (!context.hasAnyPermission(MERCHANT_INVENTORY_PERMISSIONS)) {
+            return;
+        }
+        long lowStockItems = scanAll(context.tx(), InventoryItem.class, context.merchantId(), null).stream()
+                .filter(item -> item.available() <= 5)
+                .count();
+        context.result().put("lowStockItems", lowStockItems);
+    }
+
+    private static void populateMerchantQuoteAndAppointmentMetrics(DashboardContext context) {
+        if (!context.hasAnyPermission(MERCHANT_QUOTE_PERMISSIONS)) {
+            return;
+        }
+        var tx = context.tx();
+        var requestedQuotes = scanAll(tx, Quotation.class, context.merchantId(), "REQUESTED");
+        var result = context.result();
+        result.put("pendingQuotes", actionablePendingQuoteCount(tx, requestedQuotes, context.now()));
+        result.put("pendingAppointments", tx.countByState(Appointment.class, context.merchantId())
+                .getOrDefault("REQUESTED", 0L));
+    }
+
+    private static void populateMerchantAfterSalesMetrics(DashboardContext context) {
+        if (!context.hasAnyPermission(MERCHANT_AFTERSALES_PERMISSIONS)) {
+            return;
+        }
+        var afterSalesCounts = context.tx().countByState(AfterSalesCase.class, context.merchantId());
+        context.result().put("pendingAfterSales",
+                afterSalesCounts.getOrDefault("APPLIED", 0L)
+                        + afterSalesCounts.getOrDefault("APPROVED", 0L)
+                        + afterSalesCounts.getOrDefault("RETURN_IN_TRANSIT", 0L));
+    }
+
+    private record DashboardContext(
+            ReadRepository tx,
+            boolean platform,
+            String merchantId,
+            Instant windowStart,
+            Instant now,
+            Set<String> permissions,
+            Map<String, Object> result,
+            Map<String, String> definitions) {
+        boolean hasPermission(String permission) {
+            return permissions.contains(permission);
+        }
+
+        boolean hasAnyPermission(Set<String> candidates) {
+            return !Collections.disjoint(permissions, candidates);
+        }
+    }
+
+    private record TradePermissions(
+            boolean finance,
+            boolean verify,
+            boolean orderReader,
+            boolean merchantShip) {
+        boolean hasAnyAccess() {
+            return finance || orderReader || verify || merchantShip;
+        }
+
+        boolean needsOrderMetrics() {
+            return orderReader || finance;
+        }
+
+        boolean needsPlatformExceptionMetrics(boolean platform) {
+            return platform && (verify || finance);
+        }
+
+        boolean needsPlatformFinanceQueues(boolean platform) {
+            return platform && (finance || verify);
+        }
+
+        boolean needsMerchantPendingShipments(boolean platform) {
+            return !platform && (orderReader || merchantShip);
+        }
+
+        boolean needsOrderSummary(boolean platform) {
+            return needsOrderMetrics() || (platform && verify);
+        }
+    }
+
+    private record FinancialTotals(
+            long paidOrders,
+            long paidGmvCents,
+            Map<String, Map<String, Long>> paidByDay,
+            long confirmedPaymentCents,
+            long netPaidCents,
+            long refundedCents) {}
 
     private record StatementScope(String merchant, Instant start, Instant end, String channel, String payee,
             String legacySource) {}
@@ -270,11 +457,13 @@ public final class DashboardQueryService {
     private static long openMismatchCount(List<Reconciliation> reports, Instant start, Instant now) {
         var latest = new HashMap<StatementScope, Reconciliation>();
         for (var report : reports) {
-            if (!inWindow(report.createdAt(), start, now))
+            if (!inWindow(report.createdAt(), start, now)) {
                 continue;
+            }
             String legacySource = report.periodStart() == null ? report.sourceReference() : null;
-            if (report.periodStart() == null && (legacySource == null || legacySource.isBlank()))
+            if (report.periodStart() == null && (legacySource == null || legacySource.isBlank())) {
                 legacySource = report.id();
+            }
             var scope = new StatementScope(report.merchantId(), report.periodStart(), report.periodEnd(),
                     report.channel(), report.payeeRef(), legacySource);
             // Random report IDs carry no chronology. At identical times keep an unresolved mismatch.
@@ -306,25 +495,28 @@ public final class DashboardQueryService {
     private static long activePublishedCount(List<Listing> listings, Map<String, ClearanceLot> clearanceLots,
             Instant now) {
         return listings.stream().filter(row -> {
-            if (!row.isPublished())
+            if (!row.isPublished()) {
                 return false;
-            if (row.sceneEnum() != MarketScene.CLEARANCE)
+            }
+            if (row.sceneEnum() != MarketScene.CLEARANCE) {
                 return true;
+            }
             var lot = clearanceLots.get(row.targetId());
             return lot == null || !lot.isExpired(now);
         }).count();
     }
 
     private static long actionablePendingQuoteCount(ReadRepository tx, List<Quotation> quotes, Instant now) {
-        if (quotes.isEmpty())
+        if (quotes.isEmpty()) {
             return 0L;
+        }
         var lotIds = quotes.stream().map(Quotation::lotId).distinct().toList();
         var lots = tx.findAll(ClearanceLot.class, lotIds);
         var listings = tx.findAll(Listing.class, lotIds);
-        return quotes.stream().filter(q -> {
-            var lot = lots.get(q.lotId());
-            var listing = listings.get(q.lotId());
-            return q.validity(
+        return quotes.stream().filter(quote -> {
+            var lot = lots.get(quote.lotId());
+            var listing = listings.get(quote.lotId());
+            return quote.validity(
                     lot != null,
                     lot != null ? lot.version() : -1L,
                     lot != null ? lot.expiresAt() : null,
@@ -342,12 +534,8 @@ public final class DashboardQueryService {
     }
 
     private static void applyProjectedFinancialMetrics(
-            String merchant,
-            ReadRepository.TradeDashboardSummary summary,
-            Map<String, Object> result,
-            Map<String, String> definitions) {
-        result.put("paidOrders", summary.paidOrders());
-        result.put("paidGmvCents", summary.paidGmvCents());
+            DashboardContext context,
+            ReadRepository.TradeDashboardSummary summary) {
         var daily = new TreeMap<String, Map<String, Long>>();
         summary.paidByDay().forEach((day, total) -> {
             var entry = new TreeMap<String, Long>();
@@ -355,35 +543,40 @@ public final class DashboardQueryService {
             entry.put("paidGmvCents", total.paidGmvCents());
             daily.put(day, entry);
         });
-        result.put("paidByDay", daily);
-        if (merchant == null) {
-            result.put("confirmedPaymentCents", summary.confirmedPaymentCents());
-            definitions.put("confirmedPaymentCents", "按渠道到账时间累计全部成功收款金额（分），含异常迟到款");
-        }
-        result.put("netPaidCents", summary.netPaidCents());
-        definitions.put("netPaidCents", "窗口内正常成交实收减去窗口内正常成交订单成功退款（分）");
-        result.put("refundedCents", summary.refundedCents());
-        definitions.put("paidOrders", "窗口内正常成交且到账的支付笔数");
-        definitions.put("paidGmvCents", "按到账时间累计正常成交实收金额（分），不含异常迟到款");
-        definitions.put("refundedCents", "按外部退款发生时间累计成功退款金额（分）");
+        putFinancialMetrics(
+                context,
+                new FinancialTotals(
+                        summary.paidOrders(),
+                        summary.paidGmvCents(),
+                        daily,
+                        summary.confirmedPaymentCents(),
+                        summary.netPaidCents(),
+                        summary.refundedCents()));
     }
 
-    private void financialMetrics(ReadRepository tx, String merchant, List<TradeOrder> orders,
-            List<RefundOrder> refunds,
-            Instant start, Instant now, Map<String, Object> result, Map<String, String> definitions) {
+    private static void applyFallbackFinancialMetrics(
+            DashboardContext context,
+            List<TradeOrder> orders,
+            List<RefundOrder> refunds) {
         var accepted = new HashMap<String, TradeOrder>();
-        for (var order : orders)
-            if (order.isPaid())
+        for (var order : orders) {
+            if (order.isPaid()) {
                 accepted.put(order.id(), order);
-        long paidCount = 0, paidAmount = 0, confirmedAmount = 0;
+            }
+        }
+        long paidCount = 0;
+        long paidAmount = 0;
+        long confirmedAmount = 0;
         var daily = new TreeMap<String, Map<String, Long>>();
-        for (var payment : scanAll(tx, PaymentOrder.class, merchant, "SUCCEEDED")) {
-            if (!inWindow(payment.paidAt(), start, now))
+        for (var payment : scanAll(context.tx(), PaymentOrder.class, context.merchantId(), "SUCCEEDED")) {
+            if (!inWindow(payment.paidAt(), context.windowStart(), context.now())) {
                 continue;
+            }
             confirmedAmount = Math.addExact(confirmedAmount, payment.amountCents());
             var order = accepted.get(payment.orderId());
-            if (order == null || !order.merchantId().equals(payment.merchantId()))
+            if (order == null || !order.merchantId().equals(payment.merchantId())) {
                 continue;
+            }
             paidCount++;
             paidAmount = Math.addExact(paidAmount, payment.amountCents());
             String day = payment.paidAt().atZone(REPORT_ZONE).toLocalDate().toString();
@@ -391,33 +584,48 @@ public final class DashboardQueryService {
             totals.merge("paidOrders", 1L, Math::addExact);
             totals.merge("paidGmvCents", payment.amountCents(), Math::addExact);
         }
-        result.put("paidOrders", paidCount);
-        result.put("paidGmvCents", paidAmount);
-        result.put("paidByDay", daily);
-        long refundedAmount = 0, netPaid = paidAmount;
+        long refundedAmount = 0;
+        long netPaid = paidAmount;
         for (var refund : refunds) {
-            if (!refund.isSucceeded() || !inWindow(refund.providerRefundedAt() != null
-                    ? refund.providerRefundedAt()
-                    : refund.confirmedAt(), start, now))
+            if (!refund.isSucceeded()) {
                 continue;
+            }
+            Instant effectiveTime = refund.providerRefundedAt() != null
+                    ? refund.providerRefundedAt()
+                    : refund.confirmedAt();
+            if (!inWindow(effectiveTime, context.windowStart(), context.now())) {
+                continue;
+            }
             refundedAmount = Math.addExact(refundedAmount, refund.amountCents());
             var order = accepted.get(refund.orderId());
-            if (order != null && order.merchantId().equals(refund.merchantId()))
+            if (order != null && order.merchantId().equals(refund.merchantId())) {
                 netPaid = Math.subtractExact(netPaid, refund.amountCents());
+            }
         }
-        if (merchant == null) {
-            result.put("confirmedPaymentCents", confirmedAmount);
+        putFinancialMetrics(
+                context,
+                new FinancialTotals(paidCount, paidAmount, daily, confirmedAmount, netPaid, refundedAmount));
+    }
+
+    private static void putFinancialMetrics(DashboardContext context, FinancialTotals totals) {
+        var result = context.result();
+        var definitions = context.definitions();
+        result.put("paidOrders", totals.paidOrders());
+        result.put("paidGmvCents", totals.paidGmvCents());
+        result.put("paidByDay", totals.paidByDay());
+        if (context.merchantId() == null) {
+            result.put("confirmedPaymentCents", totals.confirmedPaymentCents());
             definitions.put("confirmedPaymentCents", "按渠道到账时间累计全部成功收款金额（分），含异常迟到款");
         }
-        result.put("netPaidCents", netPaid);
+        result.put("netPaidCents", totals.netPaidCents());
         definitions.put("netPaidCents", "窗口内正常成交实收减去窗口内正常成交订单成功退款（分）");
-        result.put("refundedCents", refundedAmount);
+        result.put("refundedCents", totals.refundedCents());
         definitions.put("paidOrders", "窗口内正常成交且到账的支付笔数");
         definitions.put("paidGmvCents", "按到账时间累计正常成交实收金额（分），不含异常迟到款");
         definitions.put("refundedCents", "按外部退款发生时间累计成功退款金额（分）");
     }
 
-    private <T extends Aggregate> List<T> scanAll(
+    private static <T extends Aggregate> List<T> scanAll(
             ReadRepository tx,
             Class<T> type,
             String merchantId,
