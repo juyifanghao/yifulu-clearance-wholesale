@@ -1,7 +1,8 @@
 import { toLocalDateTimeInputValue } from "../../domain/dateTime";
 import { resolveFinanceMerchantName } from "../../domain/financeMerchant";
-import { centsToYuanInput, formatMoneyFromCents, parseYuanToCents } from "../../domain/money";
+import { centsToYuanInput, formatMoneyFromCents } from "../../domain/money";
 import { useCallback, useMemo, useState, type FormEvent } from "react";
+import type { CommandsBankVerify } from "../../generated/contracts";
 import { api } from "../../services/api";
 import type {
   HealthStatus,
@@ -10,12 +11,7 @@ import type {
   PlatformVoucherItem,
   ToastMessage,
 } from "../../types";
-import {
-  Drawer,
-  ModalDialog,
-  PresetReasonPills,
-} from "../../components/Overlays";
-import { EvidenceImage } from "../../components/EvidenceImage";
+import { ModalDialog, PresetReasonPills } from "../../components/Overlays";
 import { BankClaimModal } from "../../components/BankClaimModal";
 import { CopyId, EmptyState, Icon, StatusBadge } from "../../components/ui";
 import {
@@ -26,13 +22,13 @@ import {
   formatShanghaiDateTime,
   paymentChannelDisplay,
 } from "../../constants/domainLabels";
-
-const BANK_REJECT_PRESETS = [
-  "企业网银暂未查到对应到账流水，请核实转账状态后重新提交",
-  "上传的转账回单截图模糊，无法识别银行流水号与金额",
-  "水单实付金额与订单应付金额不一致，请核对后联系客服",
-  "收款户名或收款账号填写有误，请核实后重新提交有效回单",
-];
+import { BankVerificationDrawer } from "./BankVerificationDrawer";
+import {
+  createInitialBankVerificationDraft,
+  resolveBankPaymentRowDecision,
+  resolveBankTransferDisabledReason,
+  type BankVerificationTarget,
+} from "./paymentsVerificationModel";
 
 export function PaymentsSection({
   visiblePayments,
@@ -68,16 +64,9 @@ export function PaymentsSection({
   >("ALL");
   const [testModal, setTestModal] = useState<PlatformPaymentItem | null>(null);
   const [testTradeNo, setTestTradeNo] = useState("");
-  const [bankModal, setBankModal] = useState<{
-    payment: PlatformPaymentItem;
-    voucher: PlatformVoucherItem;
-  } | null>(null);
-  const [bankApprove, setBankApprove] = useState(true);
-  const [bankReference, setBankReference] = useState("");
-  const [bankAmountYuan, setBankAmountYuan] = useState("");
-  const [bankReceivedAt, setBankReceivedAt] = useState("");
-  const [initialBankReceivedAt, setInitialBankReceivedAt] = useState("");
-  const [bankNote, setBankNote] = useState("");
+  const [bankModal, setBankModal] = useState<BankVerificationTarget | null>(
+    null,
+  );
 
   const [closeModal, setCloseModal] = useState<PlatformPaymentItem | null>(
     null,
@@ -188,91 +177,43 @@ export function PaymentsSection({
     payment: PlatformPaymentItem,
     voucher: PlatformVoucherItem,
   ) => {
-    const nowInput = toLocalDateTimeInputValue(new Date());
-    setModalError("");
-    setBankApprove(true);
-    setBankReference("");
-    setBankAmountYuan(centsToYuanInput(payment.amountCents));
-    setBankReceivedAt(nowInput);
-    setInitialBankReceivedAt(nowInput);
-    setBankNote("");
-    setBankModal({ payment, voucher });
+    const bankReceivedAt = toLocalDateTimeInputValue(new Date());
+    const bankAmountYuan = centsToYuanInput(payment.amountCents);
+    setBankModal({
+      payment,
+      voucher,
+      initialDraft: createInitialBankVerificationDraft({
+        bankAmountYuan,
+        bankReceivedAt,
+      }),
+    });
   };
 
-  const submitBankVerify = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!bankModal) return;
-    const rawRef = bankReference.trim();
-    const rawNote = bankNote.trim();
-    const effectiveReference = bankApprove
-      ? rawRef
-      : rawNote
-        ? `REJECT:${rawNote}`
-        : rawRef;
-    if (!effectiveReference) {
-      setModalError(
-        bankApprove
-          ? "核验通过请填写企业网银到账回单流水号"
-          : "驳回水单请选择或填写明确的驳回原因",
-      );
-      return;
+  const submitBankVerify = async (
+    payload: CommandsBankVerify,
+    target: BankVerificationTarget,
+  ) => {
+    let orderBecamePaymentException = false;
+    if (api.isLive()) {
+      await api.runCommand("payment.verifyBank", payload);
+      if (payload.approve) {
+        const latestOrd = await api
+          .resource<{ state?: string }>("orders", target.payment.orderId)
+          .catch(() => null);
+        orderBecamePaymentException =
+          latestOrd?.state === "PAYMENT_EXCEPTION";
+      }
+      await onMutated();
     }
-    let verifiedAmountCents: number | null = bankModal.payment.amountCents;
-    let isoReceivedAt: string | null = null;
-    if (bankApprove) {
-      verifiedAmountCents = parseYuanToCents(bankAmountYuan);
-      if (verifiedAmountCents === null || verifiedAmountCents <= 0) {
-        setModalError("请填写大于 0 的银行实收金额（元）");
-        return;
-      }
-      const trimmedReceivedAt = bankReceivedAt.trim();
-      const receivedMs = Date.parse(trimmedReceivedAt);
-      if (!trimmedReceivedAt || Number.isNaN(receivedMs)) {
-        setModalError("请填写有效的银行回单实际到账时间");
-        return;
-      }
-      isoReceivedAt = new Date(receivedMs).toISOString();
-    }
-    setActionBusy(true);
-    setModalError("");
-    try {
-      let orderBecamePaymentException = false;
-      if (api.isLive()) {
-        await api.runCommand("payment.verifyBank", {
-          voucherId: bankModal.voucher.id,
-          approve: bankApprove,
-          bankReference: effectiveReference.slice(0, 160),
-          amountCents: verifiedAmountCents,
-          payeeRef: bankModal.payment.payeeRef,
-          receivedAt: isoReceivedAt,
-          note: rawNote ? rawNote.slice(0, 500) : null,
-        });
-        if (bankApprove) {
-          const latestOrd = await api
-            .resource<{ state?: string }>("orders", bankModal.payment.orderId)
-            .catch(() => null);
-          orderBecamePaymentException =
-            latestOrd?.state === "PAYMENT_EXCEPTION";
-        }
-        await onMutated();
-      }
-      if (!bankApprove) {
-        onNotify("银行转账水单已驳回，已通知买家核实重传", "info");
-      } else if (orderBecamePaymentException) {
-        onNotify(
-          "银行到账已登记，因超过锁库截止时间已转入异常收款（请由另一财务复核退款）",
-          "warning",
-        );
-      } else {
-        onNotify("银行对公转账核验通过，关联订单已入账放行", "success");
-      }
-      setBankModal(null);
-    } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "银行凭证核验失败",
+    if (!payload.approve) {
+      onNotify("银行转账水单已驳回，已通知买家核实重传", "info");
+    } else if (orderBecamePaymentException) {
+      onNotify(
+        "银行到账已登记，因超过锁库截止时间已转入异常收款（请由另一财务复核退款）",
+        "warning",
       );
-    } finally {
-      setActionBusy(false);
+    } else {
+      onNotify("银行对公转账核验通过，关联订单已入账放行", "success");
     }
   };
 
@@ -357,10 +298,10 @@ export function PaymentsSection({
     }
   };
 
-  const bankTransferDisabledReason =
-    api.isLive() && health !== null && health.bankTransfer === false
-      ? "当前环境未启用银行对公转账通道"
-      : undefined;
+  const bankTransferDisabledReason = resolveBankTransferDisabledReason(
+    api.isLive(),
+    health,
+  );
 
   return (
     <>
@@ -424,26 +365,14 @@ export function PaymentsSection({
             (api.isLive() && (!health?.testPayments || health?.liveMode)
               ? "当前未启用测试收款通道"
               : undefined);
-          const showBankVerify =
-            payment.channel === "BANK" &&
-            (payment.state === "PENDING" ||
-              (payment.state === "CLOSED" &&
-                (voucher?.state === "SUBMITTED" || voucher?.state === "CLOSED")));
-          const showBankClaim =
-            payment.channel === "BANK" &&
-            (payment.state === "CLOSED" || payment.state === "PENDING") &&
-            (!voucher ||
-              (voucher.state !== "SUBMITTED" &&
-                !(payment.state === "CLOSED" && voucher.state === "CLOSED")));
-          const bankDisabledReason = !canVerify
-            ? "当前账号暂无财务核验权限"
-            : blocked
-              ? "不能核验本人或所属商家的转账凭证"
-              : !voucher ||
-                  (voucher.state !== "SUBMITTED" &&
-                    !(payment.state === "CLOSED" && voucher.state === "CLOSED"))
-                ? "买家尚未提交转账水单"
-                : bankTransferDisabledReason;
+          const { showBankVerify, showBankClaim, bankDisabledReason } =
+            resolveBankPaymentRowDecision({
+              payment,
+              voucher,
+              canVerify,
+              isMakerCheckerBlocked: blocked,
+              bankTransferDisabledReason,
+            });
           return (
             <div className="data-tr" key={payment.id}>
               <span>
@@ -656,205 +585,12 @@ export function PaymentsSection({
       </ModalDialog>
 
       {/* Bank Voucher Verification Right Drawer */}
-      <Drawer
-        open={Boolean(bankModal)}
-        width="lg"
-        dirty={Boolean(
-          bankModal &&
-            (bankReference.trim() ||
-              bankNote.trim() ||
-              bankReceivedAt !== initialBankReceivedAt ||
-              bankAmountYuan.trim() !==
-                centsToYuanInput(bankModal.payment.amountCents)),
-        )}
-        busy={actionBusy}
-        title="核验银行对公转账水单"
-        subtitle={
-          bankModal
-            ? `收款商家：${resolveFinanceMerchantName(bankModal.payment, merchantNames)} · 应到账 ${formatMoneyFromCents(bankModal.payment.amountCents)}`
-            : undefined
-        }
-        onClose={() => !actionBusy && setBankModal(null)}
-        footer={
-          bankModal ? (
-            <>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={actionBusy}
-                onClick={() => setBankModal(null)}
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                form="bank-verify-form"
-                className={`btn ${bankApprove ? "btn-primary" : "btn-danger"}`}
-                disabled={actionBusy}
-              >
-                {actionBusy
-                  ? "提交核验中…"
-                  : bankApprove
-                    ? "确认到账并放行订单"
-                    : "确认驳回转账水单"}
-              </button>
-            </>
-          ) : null
-        }
-      >
-        {bankModal && (
-          <form id="bank-verify-form" onSubmit={submitBankVerify}>
-            <div className="section-tip">
-              <Icon name="shield" size={17} />
-              <span>核对网银实收后确认</span>
-            </div>
-
-            {bankModal.voucher.evidenceIds.length > 0 && (
-              <div className="mb-14">
-                {bankModal.voucher.evidenceIds.map((evId, idx) => (
-                  <EvidenceImage
-                    key={evId}
-                    evidenceId={evId}
-                    alt={`银行转账水单 ${idx + 1}`}
-                    label={`银行回单 ${bankModal.voucher.evidenceIds.length > 1 ? `#${idx + 1}` : ""}`}
-                    className="mb-10"
-                  />
-                ))}
-              </div>
-            )}
-
-            <dl className="detail-kv-grid mb-14">
-              <div>
-                <dt>水单凭证编号</dt>
-                <dd>
-                  <CopyId id={bankModal.voucher.id} />
-                </dd>
-              </div>
-              <div>
-                <dt>收款单 / 关联订单</dt>
-                <dd className="inline-badge-dd">
-                  <CopyId id={bankModal.payment.id} />
-                  <span>/</span>
-                  <CopyId id={bankModal.payment.orderId} />
-                </dd>
-              </div>
-              <div>
-                <dt>应到账金额</dt>
-                <dd>
-                  <strong className="price-text">
-                    {formatMoneyFromCents(bankModal.payment.amountCents)}
-                  </strong>
-                </dd>
-              </div>
-              <div>
-                <dt>收款结算户</dt>
-                <dd className="inline-badge-dd">
-                  <span>{formatPayeeAccount(bankModal.payment.payeeRef)}</span>
-                  <CopyId id={bankModal.payment.payeeRef} />
-                </dd>
-              </div>
-              <div className="full">
-                <dt>买家汇款附言 / 备注</dt>
-                <dd>{bankModal.voucher.payerNote || "未填写附言"}</dd>
-              </div>
-            </dl>
-
-            <div className="segmented modal-segmented">
-              <button
-                type="button"
-                className={bankApprove ? "selected" : ""}
-                onClick={() => {
-                  setBankApprove(true);
-                  setModalError("");
-                }}
-              >
-                核验到账通过
-              </button>
-              <button
-                type="button"
-                className={!bankApprove ? "selected" : ""}
-                onClick={() => {
-                  setBankApprove(false);
-                  setModalError("");
-                }}
-              >
-                驳回转账水单
-              </button>
-            </div>
-
-            {bankApprove ? (
-              <div className="form-grid mt-14">
-                <label className="form-field">
-                  <span>
-                    企业网银回单流水号 <em>*</em>
-                  </span>
-                  <input
-                    value={bankReference}
-                    onChange={(e) => setBankReference(e.target.value)}
-                    placeholder="请输入银行实际入账流水号"
-                  />
-                </label>
-                <label className="form-field">
-                  <span>
-                    银行实收金额（元） <em>*</em>
-                  </span>
-                  <input
-                    value={bankAmountYuan}
-                    onChange={(e) => setBankAmountYuan(e.target.value)}
-                    placeholder="0.00"
-                  />
-                </label>
-                <label className="form-field">
-                  <span>
-                    银行回单实际到账时间 <em>*</em>
-                  </span>
-                  <input
-                    type="datetime-local"
-                    step={1}
-                    value={bankReceivedAt}
-                    onChange={(e) => setBankReceivedAt(e.target.value)}
-                  />
-                </label>
-                <label className="form-field">
-                  <span>财务核对备注（选填）</span>
-                  <input
-                    value={bankNote}
-                    onChange={(e) => setBankNote(e.target.value)}
-                    placeholder="记录到账银行或核对摘要"
-                  />
-                </label>
-              </div>
-            ) : (
-              <div className="mt-14">
-                <PresetReasonPills
-                  options={BANK_REJECT_PRESETS}
-                  value={bankNote}
-                  onSelect={setBankNote}
-                  label="常见驳回原因："
-                />
-                <label className="form-field mt-10">
-                  <span>
-                    水单驳回说明 <em>*</em>
-                  </span>
-                  <textarea
-                    rows={3}
-                    value={bankNote}
-                    onChange={(e) => setBankNote(e.target.value)}
-                    placeholder="请说明未到账、金额不符或回单不清晰等具体原因，便于买家重传"
-                  />
-                </label>
-              </div>
-            )}
-
-            {modalError && (
-              <div className="form-error">
-                <Icon name="alert" size={15} />
-                <span>{modalError}</span>
-              </div>
-            )}
-          </form>
-        )}
-      </Drawer>
+      <BankVerificationDrawer
+        target={bankModal}
+        merchantNames={merchantNames}
+        onClose={() => setBankModal(null)}
+        onSubmitVerify={submitBankVerify}
+      />
 
       {/* Close Unpaid Order Modal (payment.closeUnpaid) */}
       <ModalDialog
