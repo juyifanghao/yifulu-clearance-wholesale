@@ -19,6 +19,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     private final JdbcKeyRotation rotation;
     private final AutoCloseable closer;
     private volatile boolean catalogReady;
+    private volatile boolean dashboardReady;
     public JdbcUnitOfWork(ConnectionFactory factory, Codec codec) {
         this(factory, codec, AggregateEnvelopeCipher.defaultDevCipher(codec), null);
     }
@@ -50,6 +51,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     public void prepareCatalog() {
         try (var connection = factory.open()) {
             ensureCatalogReady(connection);
+            ensureDashboardReady(connection);
         } catch (SQLException e) {
             throw sqlError(e);
         }
@@ -60,6 +62,21 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
             catalogReady = true;
         }
     }
+    private void ensureDashboardReady(Connection connection) throws SQLException {
+        if (!dashboardReady) {
+            try {
+                if (DashboardProjectionRebuild.ensureReady(connection, snapshots)) {
+                    dashboardReady = true;
+                }
+            } catch (SQLException e) {
+                // Read-only backup verification accounts cannot execute backfill writes; fall back to snapshot scan.
+                if (e.getErrorCode() == 1290 || e.getErrorCode() == 1142) {
+                    return;
+                }
+                throw e;
+            }
+        }
+    }
     private static final int MAX_DEADLOCK_RETRIES = 3;
     @Override
     public <T> T transact(Function<Repository, T> work) {
@@ -68,6 +85,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
             boolean committed = false;
             try (var connection = openWriteConnection()) {
                 ensureCatalogReady(connection);
+                ensureDashboardReady(connection);
                 connection.setAutoCommit(false);
                 connection.setReadOnly(false);
                 connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
@@ -161,6 +179,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
         try (var connection = factory.open()) {
             if (catalog)
                 ensureCatalogReady(connection);
+            ensureDashboardReady(connection);
             connection.setAutoCommit(false);
             connection.setReadOnly(true);
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);

@@ -72,46 +72,79 @@ public final class DashboardQueryService {
                 boolean needAllOrders = orderReader || finance;
                 boolean needMerchantPendingShipments = !platform
                         && (orderReader || permissions.contains("merchant.order.ship"));
-                List<TradeOrder> orders = needAllOrders
-                        ? scanAll(tx, TradeOrder.class, merchant, null)
-                        : (needMerchantPendingShipments
-                                ? scanAll(tx, TradeOrder.class, merchant, "ACTIVE")
-                                : List.of());
-                Map<String, Long> orderStateCounts = !needAllOrders && platform && verify
-                        ? tx.countByState(TradeOrder.class, null)
-                        : Map.of();
-                if (orderReader || finance) {
-                    result.put("ordersCreated",
-                            orders.stream().filter(order -> inWindow(order.createdAt(), windowStart, now)).count());
-                    result.put("pendingPaymentOrders",
-                            orders.stream().filter(order -> order.state().equals("PENDING_PAYMENT")).count());
-                    if (!platform) {
-                        var orderStates = new TreeMap<String, Long>();
-                        orders.forEach(order -> orderStates.merge(order.state(), 1L, Long::sum));
-                        result.put("ordersByState", orderStates);
-                    }
-                    definitions.put("ordersCreated", "窗口内创建的订单笔数");
-                }
+                boolean needOrderSummary = needAllOrders || (platform && verify);
+                var projectedTrade = tx.summarizeTradeDashboard(
+                        merchant,
+                        windowStart,
+                        now,
+                        needOrderSummary,
+                        needMerchantPendingShipments,
+                        finance);
                 long exceptionalOrders = 0L;
-                if (platform && (verify || finance)) {
-                    long closingOrders = needAllOrders
-                            ? orders.stream().filter(order -> order.state().equals("CLOSING")).count()
-                            : orderStateCounts.getOrDefault("CLOSING", 0L);
-                    exceptionalOrders = needAllOrders
-                            ? orders.stream().filter(order -> order.state().equals("PAYMENT_EXCEPTION")).count()
-                            : orderStateCounts.getOrDefault("PAYMENT_EXCEPTION", 0L);
-                    result.put("closingOrders", closingOrders);
-                    result.put("paymentExceptions", exceptionalOrders);
-                }
-                if (needMerchantPendingShipments) {
-                    result.put("pendingShipments", orders.stream().filter(order -> order.state().equals("ACTIVE")
-                            && order.refundBudget().held() == 0
-                            && order.lines().stream().anyMatch(line -> order.shippableQuantity(line.lineId()) > 0))
-                            .count());
-                }
-                if (finance) {
-                    var succeededRefunds = scanAll(tx, RefundOrder.class, merchant, "SUCCEEDED");
-                    financialMetrics(tx, merchant, orders, succeededRefunds, windowStart, now, result, definitions);
+                if (projectedTrade.isPresent()) {
+                    var summary = projectedTrade.get();
+                    if (orderReader || finance) {
+                        result.put("ordersCreated", summary.ordersCreated());
+                        result.put("pendingPaymentOrders",
+                                summary.ordersByState().getOrDefault("PENDING_PAYMENT", 0L));
+                        if (!platform) {
+                            result.put("ordersByState", new TreeMap<>(summary.ordersByState()));
+                        }
+                        definitions.put("ordersCreated", "窗口内创建的订单笔数");
+                    }
+                    if (platform && (verify || finance)) {
+                        long closingOrders = summary.ordersByState().getOrDefault("CLOSING", 0L);
+                        exceptionalOrders = summary.ordersByState().getOrDefault("PAYMENT_EXCEPTION", 0L);
+                        result.put("closingOrders", closingOrders);
+                        result.put("paymentExceptions", exceptionalOrders);
+                    }
+                    if (needMerchantPendingShipments) {
+                        result.put("pendingShipments", summary.pendingShipments());
+                    }
+                    if (finance) {
+                        applyProjectedFinancialMetrics(merchant, summary, result, definitions);
+                    }
+                } else {
+                    List<TradeOrder> orders = needAllOrders
+                            ? scanAll(tx, TradeOrder.class, merchant, null)
+                            : (needMerchantPendingShipments
+                                    ? scanAll(tx, TradeOrder.class, merchant, "ACTIVE")
+                                    : List.of());
+                    Map<String, Long> orderStateCounts = !needAllOrders && platform && verify
+                            ? tx.countByState(TradeOrder.class, null)
+                            : Map.of();
+                    if (orderReader || finance) {
+                        result.put("ordersCreated",
+                                orders.stream().filter(order -> inWindow(order.createdAt(), windowStart, now)).count());
+                        result.put("pendingPaymentOrders",
+                                orders.stream().filter(order -> order.state().equals("PENDING_PAYMENT")).count());
+                        if (!platform) {
+                            var orderStates = new TreeMap<String, Long>();
+                            orders.forEach(order -> orderStates.merge(order.state(), 1L, Long::sum));
+                            result.put("ordersByState", orderStates);
+                        }
+                        definitions.put("ordersCreated", "窗口内创建的订单笔数");
+                    }
+                    if (platform && (verify || finance)) {
+                        long closingOrders = needAllOrders
+                                ? orders.stream().filter(order -> order.state().equals("CLOSING")).count()
+                                : orderStateCounts.getOrDefault("CLOSING", 0L);
+                        exceptionalOrders = needAllOrders
+                                ? orders.stream().filter(order -> order.state().equals("PAYMENT_EXCEPTION")).count()
+                                : orderStateCounts.getOrDefault("PAYMENT_EXCEPTION", 0L);
+                        result.put("closingOrders", closingOrders);
+                        result.put("paymentExceptions", exceptionalOrders);
+                    }
+                    if (needMerchantPendingShipments) {
+                        result.put("pendingShipments", orders.stream().filter(order -> order.state().equals("ACTIVE")
+                                && order.refundBudget().held() == 0
+                                && order.lines().stream().anyMatch(line -> order.shippableQuantity(line.lineId()) > 0))
+                                .count());
+                    }
+                    if (finance) {
+                        var succeededRefunds = scanAll(tx, RefundOrder.class, merchant, "SUCCEEDED");
+                        financialMetrics(tx, merchant, orders, succeededRefunds, windowStart, now, result, definitions);
+                    }
                 }
                 if (platform && (finance || verify)) {
                     long pendingPayments = tx.countByState(PaymentOrder.class, null).getOrDefault("PENDING", 0L);
@@ -280,6 +313,33 @@ public final class DashboardQueryService {
         var scoped = listings.stream().filter(row -> row.scene().equals(scene)).toList();
         result.put(pendingKey, listingCount(scoped, "PENDING_REVIEW"));
         result.put(publishedKey, activePublishedCount(scoped, clearanceLots, now));
+    }
+
+    private static void applyProjectedFinancialMetrics(
+            String merchant,
+            ReadRepository.TradeDashboardSummary summary,
+            Map<String, Object> result,
+            Map<String, String> definitions) {
+        result.put("paidOrders", summary.paidOrders());
+        result.put("paidGmvCents", summary.paidGmvCents());
+        var daily = new TreeMap<String, Map<String, Long>>();
+        summary.paidByDay().forEach((day, total) -> {
+            var entry = new TreeMap<String, Long>();
+            entry.put("paidOrders", total.paidOrders());
+            entry.put("paidGmvCents", total.paidGmvCents());
+            daily.put(day, entry);
+        });
+        result.put("paidByDay", daily);
+        if (merchant == null) {
+            result.put("confirmedPaymentCents", summary.confirmedPaymentCents());
+            definitions.put("confirmedPaymentCents", "按渠道到账时间累计全部成功收款金额（分），含异常迟到款");
+        }
+        result.put("netPaidCents", summary.netPaidCents());
+        definitions.put("netPaidCents", "窗口内正常成交实收减去窗口内正常成交订单成功退款（分）");
+        result.put("refundedCents", summary.refundedCents());
+        definitions.put("paidOrders", "窗口内正常成交且到账的支付笔数");
+        definitions.put("paidGmvCents", "按到账时间累计正常成交实收金额（分），不含异常迟到款");
+        definitions.put("refundedCents", "按外部退款发生时间累计成功退款金额（分）");
     }
 
     private void financialMetrics(ReadRepository tx, String merchant, List<TradeOrder> orders,

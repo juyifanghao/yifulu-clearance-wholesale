@@ -50,6 +50,7 @@ final class JdbcRepository extends JdbcQueries implements Repository {
             }
             BusinessException.require(snapshotWrite.executeUpdate() == 1, "VERSION_CONFLICT");
             JdbcCatalogProjection.sync(connection, this, aggregate);
+            JdbcDashboardProjection.sync(connection, aggregate);
         } catch (SQLException e) {
             throw sqlError(e);
         }

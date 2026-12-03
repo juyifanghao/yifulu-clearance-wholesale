@@ -1,9 +1,22 @@
 package com.yifulu.market.domain.shared;
 
+import java.time.Instant;
 import java.util.*;
 
 /** 只读仓储能力；查询代码不得依赖写方法或唯一认领。 */
 public interface ReadRepository {
+    record DailyPaidTotal(long paidOrders, long paidGmvCents) {}
+
+    record TradeDashboardSummary(
+            long ordersCreated,
+            Map<String, Long> ordersByState,
+            long pendingShipments,
+            long paidOrders,
+            long paidGmvCents,
+            long confirmedPaymentCents,
+            Map<String, DailyPaidTotal> paidByDay,
+            long refundedCents,
+            long netPaidCents) {}
     <T extends Aggregate> Optional<T> find(Class<T> type, String id);
 
     default <T extends Aggregate> T get(Class<T> type, String id) {
@@ -104,5 +117,18 @@ public interface ReadRepository {
 
     default Optional<String> claimOwner(String namespace, String key) {
         throw new UnsupportedOperationException("CLAIM_OWNER_UNSUPPORTED");
+    }
+
+    /**
+     * 经营看板交易与财务窗口汇总（由关系型无 PII 投影表提供 SQL 下推；无投影实现时返回 empty 回退快照扫描）。
+     */
+    default Optional<TradeDashboardSummary> summarizeTradeDashboard(
+            String merchantId,
+            Instant windowStart,
+            Instant windowEnd,
+            boolean includeOrders,
+            boolean includePendingShipments,
+            boolean includeFinance) {
+        return Optional.empty();
     }
 }
