@@ -105,6 +105,25 @@ class JdbcQueries implements CatalogReadRepository {
         return Map.copyOf(counts);
     }
     @Override
+    public <T extends Aggregate> Map<String, Long> countByState(Class<T> type, String merchantId) {
+        String sql = merchantId == null
+                ? "SELECT aggregate_state,COUNT(*) FROM aggregate_snapshot WHERE aggregate_type=? GROUP BY aggregate_state"
+                : "SELECT aggregate_state,COUNT(*) FROM aggregate_snapshot WHERE aggregate_type=? AND merchant_id=? GROUP BY aggregate_state";
+        var counts = new HashMap<String, Long>();
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, AggregateTypes.name(type));
+            if (merchantId != null)
+                statement.setString(2, merchantId);
+            try (var rows = statement.executeQuery()) {
+                while (rows.next())
+                    counts.put(rows.getString(1), rows.getLong(2));
+            }
+        } catch (SQLException e) {
+            throw sqlError(e);
+        }
+        return Map.copyOf(counts);
+    }
+    @Override
     public <T extends Aggregate> List<T> query(Class<T> type, Query aggregateQuery) {
         String typeName = AggregateTypes.name(type);
         StringBuilder sql = new StringBuilder(

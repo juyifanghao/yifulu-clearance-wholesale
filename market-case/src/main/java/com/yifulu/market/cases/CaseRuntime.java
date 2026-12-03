@@ -1,29 +1,17 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.UnitOfWork;
-import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
-import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
-import com.yifulu.market.types.Codec;
-import java.time.Clock;
-import java.time.Instant;
+import java.util.function.Function;
 
-/** 用例运行期基础设施能力（ID、时钟、工作单元、编解码、安全、配置、前置校验与诊断日志）。 */
-public interface CaseRuntime {
+/** 写用例与后台任务运行期能力：在只读能力基础上额外提供 ID 生成与写事务工作单元。 */
+public interface CaseRuntime extends ReadOnlyCaseRuntime {
     String id(String prefix);
-
-    Instant now();
 
     UnitOfWork uow();
 
-    Codec codec();
-
-    SecurityPort security();
-
-    Clock clock();
-
-    Settings settings();
-
-    CommandValidation validation();
-
-    DiagnosticLogPort log();
+    @Override
+    default <T> T readOnly(Function<ReadRepository, T> work) {
+        return uow().readOnly(work);
+    }
 }

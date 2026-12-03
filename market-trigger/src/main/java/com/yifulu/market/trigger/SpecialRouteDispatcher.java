@@ -62,7 +62,7 @@ final class SpecialRouteDispatcher {
     }
 
     Response dispatchAuthenticated(Request request, Actor actor, String requestId, boolean commandWrite,
-            Supplier<CaseSupport.CommandExecutionOutcome> txOutcomeSupplier) {
+            Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
         if ("POST".equals(request.method()) && request.path().startsWith("/api/wechat/")) {
             return handleWechatRoute(request, actor, requestId, commandWrite, txOutcomeSupplier);
         }
@@ -82,7 +82,7 @@ final class SpecialRouteDispatcher {
     }
 
     private Response handleWechatRoute(Request request, Actor actor, String requestId, boolean commandWrite,
-            Supplier<CaseSupport.CommandExecutionOutcome> txOutcomeSupplier) {
+            Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
         if (wechat == null) {
             throw new BusinessException("WECHAT_PAY_NOT_CONFIGURED");
         }
@@ -189,7 +189,7 @@ final class SpecialRouteDispatcher {
     }
 
     private Response dispatchFulfillmentAndSupplierRoutes(Request request, Actor actor, String requestId,
-            Supplier<CaseSupport.CommandExecutionOutcome> txOutcomeSupplier) {
+            Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
         String method = request.method();
         String path = request.path();
         if ("POST".equals(method) && path.startsWith("/api/suppliers/") && path.endsWith("/api-key")) {

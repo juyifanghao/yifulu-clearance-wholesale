@@ -3,7 +3,8 @@ package com.yifulu.market.trigger;
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.HttpData;
-import com.yifulu.market.cases.CaseSupport;
+import com.yifulu.market.cases.CommandExecutionOutcome;
+import com.yifulu.market.cases.TxOutcome;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
 import java.nio.charset.StandardCharsets;
@@ -118,19 +119,19 @@ final class HttpStatusMapper {
     }
 
     static Response okCommand(Codec codec, HttpData value, String requestId,
-            CaseSupport.CommandExecutionOutcome outcome) {
-        var resolved = outcome != null && outcome.txOutcome() == CaseSupport.TxOutcome.COMMITTED
+            CommandExecutionOutcome outcome) {
+        var resolved = outcome != null && outcome.txOutcome() == TxOutcome.COMMITTED
                 ? outcome
-                : CaseSupport.CommandExecutionOutcome.committed(false);
+                : CommandExecutionOutcome.committed(false);
         return json(codec, 200,
                 HttpEnvelope.commandSuccess(requestId, value, resolved.txOutcome().name(), resolved.replayed()));
     }
 
     static Response okCommand(Codec codec, SpecialContract endpoint, Object source, String requestId,
-            CaseSupport.CommandExecutionOutcome outcome) {
-        var resolved = outcome != null && outcome.txOutcome() == CaseSupport.TxOutcome.COMMITTED
+            CommandExecutionOutcome outcome) {
+        var resolved = outcome != null && outcome.txOutcome() == TxOutcome.COMMITTED
                 ? outcome
-                : CaseSupport.CommandExecutionOutcome.committed(false);
+                : CommandExecutionOutcome.committed(false);
         return json(codec, 200, HttpEnvelope.commandProject(requestId, endpoint.response, source,
                 resolved.txOutcome().name(), resolved.replayed()));
     }

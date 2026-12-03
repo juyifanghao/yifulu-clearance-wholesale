@@ -40,7 +40,7 @@ final class ResourceListEnricher {
             "merchant.inventory.read", "merchant.inventory.adjust");
 
     private final ActorAuthorization authorization;
-    private final CaseRuntime runtime;
+    private final ReadOnlyCaseRuntime runtime;
     private final ResourceMaskingPolicy maskingPolicy;
 
     ResourceListEnricher(CaseSupport caseSupport, ResourceMaskingPolicy maskingPolicy) {
@@ -48,7 +48,7 @@ final class ResourceListEnricher {
     }
 
     ResourceListEnricher(
-            ActorAuthorization authorization, CaseRuntime runtime, ResourceMaskingPolicy maskingPolicy) {
+            ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, ResourceMaskingPolicy maskingPolicy) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.maskingPolicy = Objects.requireNonNull(maskingPolicy, "maskingPolicy");

@@ -41,6 +41,19 @@ public interface ReadRepository {
         return Map.copyOf(counts);
     }
 
+    /** Counts rows grouped by aggregate_state within an optional merchant scope without decoding payloads. */
+    default <T extends Aggregate> Map<String, Long> countByState(Class<T> type, String merchantId) {
+        var counts = new HashMap<String, Long>();
+        String cursor = null;
+        do {
+            var rows = query(type, new Repository.Query(null, merchantId, null, cursor, 200));
+            for (var row : rows)
+                counts.merge(row.state(), 1L, Long::sum);
+            cursor = rows.size() == 200 ? rows.get(rows.size() - 1).id() : null;
+        } while (cursor != null);
+        return Map.copyOf(counts);
+    }
+
     record NewestEntry<T extends Aggregate>(T item, long updatedAtMs, String cursor) {
         public NewestEntry(T item, long updatedAtMs) {
             this(item, updatedAtMs, updatedAtMs + ":" + item.id());

@@ -12,9 +12,7 @@ public interface Repository extends ReadRepository {
         }
     }
     /** 显式行级排他锁读取（仅用于高竞争热写聚合，如库存/订单/资金/购物车）；禁止对共享基础资料滥用锁读。 */
-    default <T extends Aggregate> Optional<T> findForUpdate(Class<T> type, String id) {
-        return find(type, id);
-    }
+    <T extends Aggregate> Optional<T> findForUpdate(Class<T> type, String id);
     default <T extends Aggregate> T getForUpdate(Class<T> type, String id) {
         return findForUpdate(type, id)
                 .orElseThrow(() -> new com.yifulu.market.types.BusinessException("NOT_FOUND"));

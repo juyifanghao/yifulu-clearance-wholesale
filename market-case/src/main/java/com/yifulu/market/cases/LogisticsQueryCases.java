@@ -170,14 +170,14 @@ public final class LogisticsQueryCases {
             return new WaybillReservation(identity.id(), context.request(), null);
         });
         if (issue.replay() != null) {
-            commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(true));
+            commandKernel.recordCommandOutcome(CommandExecutionOutcome.committed(true));
             return issue.replay();
         }
         WaybillPort.WaybillResult issued;
         try {
             issued = waybill.create(issue.request(), issue.reference());
         } catch (RuntimeException unavailable) {
-            commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
+            commandKernel.recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
             var unknown = new BusinessException("WAYBILL_OUTCOME_UNKNOWN");
             unknown.addSuppressed(unavailable);
             runtime.log().warn(
@@ -201,7 +201,7 @@ public final class LogisticsQueryCases {
             waybillRequest(tx, fulfillmentOperator, command);
             return issued;
         });
-        commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(false));
+        commandKernel.recordCommandOutcome(CommandExecutionOutcome.committed(false));
         return finalResult;
     }
 

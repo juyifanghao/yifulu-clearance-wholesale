@@ -74,7 +74,7 @@ final class SupplierDropshipFlow {
         String normalizedId = supplierId.strip();
         byte[] candidateHash = runtime.security().hash(rawApiKey.strip()).getBytes(StandardCharsets.UTF_8);
         String receiptId = runtime.security().hash("SUPPLIER_API\n" + normalizedId + "\n" + extNo);
-        var receipt = new CaseSupport.ReceiptIdentity(receiptId, fingerprint);
+        var receipt = new ReceiptIdentity(receiptId, fingerprint);
         Actor apiActor = new Actor("supplier:" + normalizedId);
         return commandKernel.writeWithIdentity(
                 apiActor,

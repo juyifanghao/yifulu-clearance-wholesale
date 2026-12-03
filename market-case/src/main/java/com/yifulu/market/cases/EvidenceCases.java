@@ -68,7 +68,7 @@ public final class EvidenceCases {
             return commandKernel.priorResult(tx, receipt, Evidence.class);
         });
         if (prior.isPresent()) {
-            commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(true));
+            commandKernel.recordCommandOutcome(CommandExecutionOutcome.committed(true));
             return prior.get();
         }
         require(!purpose.requiresPdf() || (pdf && command.mediaType().equals("application/pdf")),
@@ -98,12 +98,12 @@ public final class EvidenceCases {
                         failure.addSuppressed(cleanupFailure);
                 }
                 if (failure instanceof BusinessException bex && CaseSupport.isDefiniteActionRejection(bex)) {
-                    commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.REJECTED_OUTCOME);
+                    commandKernel.recordCommandOutcome(CommandExecutionOutcome.REJECTED_OUTCOME);
                 } else {
-                    commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
+                    commandKernel.recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
                 }
             } else {
-                commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
+                commandKernel.recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
             }
             throw failure;
         }
@@ -111,7 +111,7 @@ public final class EvidenceCases {
         boolean replayed = !result.id().equals(evidenceId);
         if (replayed)
             discardUnreferencedFile(evidenceId, storageKey);
-        commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(replayed));
+        commandKernel.recordCommandOutcome(CommandExecutionOutcome.committed(replayed));
         return result;
     }
 

@@ -33,7 +33,27 @@ import org.junit.jupiter.api.Test;
  */
 @AnalyzeClasses(packages = "com.yifulu.market", importOptions = ImportOption.DoNotIncludeTests.class)
 class CodeHygieneArchitectureTest {
-    private static final int MAX_COHESIVE_AGGREGATE_FIELDS = 12;
+    private static final int MAX_NON_HEADER_SCALAR_FIELDS = 12;
+    private static final Set<String> AGGREGATE_HEADER_FIELD_NAMES = Set.of(
+            "id", "version", "ownerId", "merchantId", "state");
+    private static final Set<String> BARE_SCALAR_TYPE_NAMES = Set.of(
+            "boolean",
+            "byte",
+            "short",
+            "int",
+            "long",
+            "float",
+            "double",
+            "char",
+            "java.lang.String",
+            "java.lang.Boolean",
+            "java.lang.Byte",
+            "java.lang.Short",
+            "java.lang.Integer",
+            "java.lang.Long",
+            "java.lang.Float",
+            "java.lang.Double",
+            "java.lang.Character");
 
     /** Frozen nested-member allowlists for legacy mega-container classes. */
     private static final Map<String, Set<String>> FROZEN_CONTAINER_NESTED_ALLOWLISTS = Map.of(
@@ -205,23 +225,17 @@ class CodeHygieneArchitectureTest {
     /** Frozen legacy nested aggregates (emptied after splitting Records into 8 top-level files). */
     private static final Set<String> FROZEN_LEGACY_NESTED_AGGREGATES = Set.of();
 
-    /** Frozen legacy aggregates currently declaring more than 12 non-static instance fields. */
-    private static final Set<String> FROZEN_WIDE_AGGREGATES = Set.of(
-            "com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase",
-            "com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot",
-            "com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch",
-            "com.yifulu.market.domain.fulfillment.model.aggregate.Shipment",
-            "com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync",
-            "com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile",
-            "com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest",
-            "com.yifulu.market.domain.operations.model.aggregate.OutboxEvent",
-            "com.yifulu.market.domain.operations.model.aggregate.Reconciliation",
-            "com.yifulu.market.domain.payment.model.aggregate.PaymentOrder",
-            "com.yifulu.market.domain.payment.model.aggregate.RefundOrder",
-            "com.yifulu.market.domain.quotation.model.aggregate.Quotation",
-            "com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote",
-            "com.yifulu.market.domain.trade.model.aggregate.TradeOrder",
-            "com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer");
+    /**
+     * Frozen legacy aggregates currently declaring more than 12 non-header bare scalar (primitive/String) fields.
+     *
+     * <p>Each entry ratchets the exact current bare-scalar ceiling so legacy aggregates cannot silently
+     * accumulate new primitive sprawl, while cohesive Value Objects / domain enums / collections are never penalized.
+     */
+    private static final Map<String, Integer> FROZEN_SCALAR_HEAVY_AGGREGATE_CEILINGS = Map.of(
+            "com.yifulu.market.domain.fulfillment.model.aggregate.Shipment", 13,
+            "com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync", 15,
+            "com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest", 20,
+            "com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer", 13);
 
     /** Legacy case classes still exposing public instance fields. */
     private static final Set<String> FROZEN_PUBLIC_FIELD_CASE_CLASSES = Set.of(
@@ -247,12 +261,12 @@ class CodeHygieneArchitectureTest {
             .that(concreteAggregate())
             .should(beTopLevelClassUnlessAllowlisted(FROZEN_LEGACY_NESTED_AGGREGATES));
 
-    /** Rule 4: New concrete Aggregate implementations must stay within the 12-field cohesion budget. */
+    /** Rule 4: Concrete Aggregates stay within the non-header bare-scalar budget (encouraging VO cohesion). */
     @ArchTest
     static final ArchRule new_aggregates_stay_within_cohesive_field_budget = classes()
             .that(concreteAggregate())
-            .should(declareAtMostInstanceFieldsUnlessAllowlisted(MAX_COHESIVE_AGGREGATE_FIELDS,
-                    FROZEN_WIDE_AGGREGATES));
+            .should(declareAtMostNonHeaderScalarFields(MAX_NON_HEADER_SCALAR_FIELDS,
+                    FROZEN_SCALAR_HEAVY_AGGREGATE_CEILINGS));
 
     /** Rule 5: Case classes other than legacy CaseSupport must not declare public non-static fields. */
     @ArchTest
@@ -357,24 +371,25 @@ class CodeHygieneArchitectureTest {
         };
     }
 
-    private static ArchCondition<JavaClass> declareAtMostInstanceFieldsUnlessAllowlisted(
-            int maxFields, Set<String> wideAggregateAllowlist) {
+    private static ArchCondition<JavaClass> declareAtMostNonHeaderScalarFields(
+            int defaultMaxScalars, Map<String, Integer> frozenLegacyCeilings) {
         return new ArchCondition<>(
-                "declare at most " + maxFields + " non-static fields unless in frozen wide-aggregate allowlist") {
+                "declare at most " + defaultMaxScalars
+                        + " non-header bare scalar fields (or stay within ratcheted legacy ceiling)") {
             @Override
             public void check(JavaClass item, ConditionEvents events) {
-                if (wideAggregateAllowlist.contains(item.getName())) {
-                    return;
-                }
-                long instanceFieldCount = item.getFields().stream()
+                int budget = frozenLegacyCeilings.getOrDefault(item.getName(), defaultMaxScalars);
+                long bareScalarCount = item.getFields().stream()
                         .filter(field -> !field.getModifiers().contains(JavaModifier.STATIC)
                                 && !field.getModifiers().contains(JavaModifier.SYNTHETIC))
+                        .filter(field -> !AGGREGATE_HEADER_FIELD_NAMES.contains(field.getName()))
+                        .filter(field -> BARE_SCALAR_TYPE_NAMES.contains(field.getRawType().getName()))
                         .count();
-                if (instanceFieldCount > maxFields) {
+                if (bareScalarCount > budget) {
                     events.add(SimpleConditionEvent.violated(item,
-                            "Aggregate " + item.getName() + " declares " + instanceFieldCount
-                                    + " non-static instance fields (budget <= " + maxFields
-                                    + "); group related attributes into cohesive Value Objects"));
+                            "Aggregate " + item.getName() + " declares " + bareScalarCount
+                                    + " non-header bare scalar fields (budget <= " + budget
+                                    + "); group related primitive/String attributes into cohesive Value Objects"));
                 }
             }
         };
@@ -469,7 +484,7 @@ class CodeHygieneArchitectureTest {
     }
 
     @Test
-    void aggregateFieldBudgetRuleRejectsMoreThanTwelveInstanceFieldsAndIgnoresStaticFields() {
+    void aggregateFieldBudgetRuleRejectsBareScalarSprawlAllowsCohesiveVosAndRatchetsLegacyCeiling() {
         JavaClasses bloatedFixture = new ClassFileImporter().importClasses(BloatedAggregate.class);
 
         AssertionError violation = assertThrows(AssertionError.class,
@@ -477,8 +492,19 @@ class CodeHygieneArchitectureTest {
         assertTrue(violation.getMessage().contains("BloatedAggregate"));
         assertTrue(violation.getMessage().contains("13"));
 
+        // CohesiveAggregate has 16 total instance fields (5 Aggregate headers + 7 bare scalars + 4 VOs) -> allowed.
         JavaClasses cohesiveFixture = new ClassFileImporter().importClasses(CohesiveAggregate.class);
         new_aggregates_stay_within_cohesive_field_budget.check(cohesiveFixture);
+
+        // Frozen legacy ceiling allows exact match (13) and rejects growth beyond frozen ceiling (12).
+        classes().that(concreteAggregate())
+                .should(declareAtMostNonHeaderScalarFields(
+                        MAX_NON_HEADER_SCALAR_FIELDS, Map.of(BloatedAggregate.class.getName(), 13)))
+                .check(bloatedFixture);
+        assertThrows(AssertionError.class, () -> classes().that(concreteAggregate())
+                .should(declareAtMostNonHeaderScalarFields(
+                        MAX_NON_HEADER_SCALAR_FIELDS, Map.of(BloatedAggregate.class.getName(), 12)))
+                .check(bloatedFixture));
     }
 
     @Test
@@ -519,34 +545,45 @@ class CodeHygieneArchitectureTest {
 
     private record NestedBadAggregate(String id, long version) implements Aggregate {}
 
+    private record SampleValueObject(String code, long amountCents) {}
+
     private record BloatedAggregate(
             String id,
             long version,
-            String field03,
-            String field04,
-            String field05,
-            String field06,
-            String field07,
-            String field08,
-            String field09,
-            String field10,
-            String field11,
-            String field12,
-            String field13) implements Aggregate {}
+            String ownerId,
+            String merchantId,
+            String state,
+            String scalar01,
+            String scalar02,
+            String scalar03,
+            String scalar04,
+            String scalar05,
+            String scalar06,
+            String scalar07,
+            String scalar08,
+            String scalar09,
+            String scalar10,
+            String scalar11,
+            String scalar12,
+            long scalar13) implements Aggregate {}
 
     private record CohesiveAggregate(
             String id,
             long version,
-            String field03,
-            String field04,
-            String field05,
-            String field06,
-            String field07,
-            String field08,
-            String field09,
-            String field10,
-            String field11,
-            String field12) implements Aggregate {
+            String ownerId,
+            String merchantId,
+            String state,
+            String scalar01,
+            String scalar02,
+            String scalar03,
+            String scalar04,
+            String scalar05,
+            String scalar06,
+            long scalar07,
+            SampleValueObject vo01,
+            SampleValueObject vo02,
+            SampleValueObject vo03,
+            java.time.Instant createdAt) implements Aggregate {
         public static final String IGNORED_STATIC_CONSTANT = "STATIC_DOES_NOT_COUNT";
     }
 

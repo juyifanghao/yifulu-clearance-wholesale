@@ -85,13 +85,13 @@ public final class CommandReceiptQueryService {
     private static final Map<String, Entry> REGISTRY = buildRegistry();
 
     private final ActorAuthorization authorization;
-    private final CaseRuntime runtime;
+    private final ReadOnlyCaseRuntime runtime;
 
     public CommandReceiptQueryService(CaseSupport support) {
         this(support, support);
     }
 
-    public CommandReceiptQueryService(ActorAuthorization authorization, CaseRuntime runtime) {
+    public CommandReceiptQueryService(ActorAuthorization authorization, ReadOnlyCaseRuntime runtime) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
@@ -105,7 +105,7 @@ public final class CommandReceiptQueryService {
                 ? null
                 : Checks.text(optionalQuoteId, "CHECKOUT_QUOTE_ID", 100);
 
-        return runtime.uow().readOnly(tx -> {
+        return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             preCheckAuthority(tx, actor, entry);
 

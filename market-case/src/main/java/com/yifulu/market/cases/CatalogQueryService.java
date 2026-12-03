@@ -23,7 +23,7 @@ public final class CatalogQueryService {
     private static final int CATALOG_PAGE_LIMIT = 100;
 
     private final ActorAuthorization authorization;
-    private final CaseRuntime runtime;
+    private final ReadOnlyCaseRuntime runtime;
     private final CatalogUnitOfWork catalogReads;
     private final CatalogDetailHydrator detailHydrator;
     private final CartViewProjector cartViewProjector;
@@ -33,7 +33,7 @@ public final class CatalogQueryService {
     }
 
     public CatalogQueryService(
-            ActorAuthorization authorization, CaseRuntime runtime, CatalogUnitOfWork catalogReads) {
+            ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, CatalogUnitOfWork catalogReads) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.catalogReads = Objects.requireNonNull(catalogReads, "catalogReads");
@@ -45,7 +45,7 @@ public final class CatalogQueryService {
         if (scene != null && !scene.isBlank()) {
             runtime.validation().requireSceneEnabled(scene);
         }
-        return runtime.uow().readOnly(tx -> {
+        return runtime.readOnly(tx -> {
             var categories = new LinkedHashMap<String, Category>();
             var defaults = new ArrayList<>(runtime.settings().categories());
             Collections.sort(defaults);
@@ -72,7 +72,7 @@ public final class CatalogQueryService {
     }
 
     public Map<String, Object> shop(String merchantId) {
-        return runtime.uow().readOnly(tx -> {
+        return runtime.readOnly(tx -> {
             var merchant = tx.get(Merchant.class, merchantId);
             require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
             runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
@@ -166,7 +166,7 @@ public final class CatalogQueryService {
     }
 
     public Cart cart(Actor actor) {
-        return runtime.uow().readOnly(tx -> {
+        return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             return tx.find(Cart.class, actor.userId())
                     .orElse(new Cart(actor.userId(), -1, actor.userId(), List.of()));
@@ -174,7 +174,7 @@ public final class CatalogQueryService {
     }
 
     public Map<String, Object> cartView(Actor actor) {
-        return runtime.uow().readOnly(tx -> {
+        return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             var cart = tx.find(Cart.class, actor.userId())
                     .orElse(new Cart(actor.userId(), -1, actor.userId(), List.of()));

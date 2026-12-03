@@ -242,7 +242,7 @@ public final class ApiRouter {
         caseSupport.log.warn(logEvent, requestFields(requestId, synthetic, actorId, httpStatus, code, startNanos));
         return HttpStatusMapper.withRequestId(
                 HttpStatusMapper.isCommandWriteRoute(method, path)
-                        ? commandError(httpStatus, code, requestId, CaseSupport.TxOutcome.UNKNOWN.name())
+                        ? commandError(httpStatus, code, requestId, TxOutcome.UNKNOWN.name())
                         : error(httpStatus, code, requestId),
                 requestId);
     }
@@ -265,7 +265,7 @@ public final class ApiRouter {
                     return HttpStatusMapper.withRequestId(
                             commandWrite
                                     ? commandError(413, "REQUEST_TOO_LARGE", requestId,
-                                            CaseSupport.TxOutcome.UNKNOWN.name())
+                                            TxOutcome.UNKNOWN.name())
                                     : error(413, "REQUEST_TOO_LARGE", requestId),
                             requestId);
                 }
@@ -305,7 +305,7 @@ public final class ApiRouter {
                         requestFields(requestId, request, actorRef[0], 400, "INVALID_REQUEST", startNanos));
                 return HttpStatusMapper.withRequestId(
                         commandWrite
-                                ? commandError(400, "INVALID_REQUEST", requestId, CaseSupport.TxOutcome.UNKNOWN.name())
+                                ? commandError(400, "INVALID_REQUEST", requestId, TxOutcome.UNKNOWN.name())
                                 : error(400, "INVALID_REQUEST", requestId),
                         requestId);
             } catch (RuntimeException unexpected) {
@@ -313,7 +313,7 @@ public final class ApiRouter {
                 caseSupport.log.error("http.internal_error", fields, unexpected);
                 return HttpStatusMapper.withRequestId(
                         commandWrite
-                                ? commandError(500, "INTERNAL_ERROR", requestId, CaseSupport.TxOutcome.UNKNOWN.name())
+                                ? commandError(500, "INTERNAL_ERROR", requestId, TxOutcome.UNKNOWN.name())
                                 : error(500, "INTERNAL_ERROR", requestId),
                         requestId);
             }
@@ -321,7 +321,7 @@ public final class ApiRouter {
     }
 
     private Response dispatchCommand(Request request, Actor actor, String requestId, boolean routePreflighted,
-            Supplier<CaseSupport.CommandExecutionOutcome> txOutcomeSupplier) {
+            Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
         String commandName = request.path().substring(14);
         var handler = handlers.get(commandName);
         if (handler == null) {

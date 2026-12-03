@@ -32,7 +32,7 @@ public final class ResourceQueryService {
             "invoices", "reviews", "audit", "reconciliation", "shipments", "dispatches");
 
     private final ActorAuthorization authorization;
-    private final CaseRuntime runtime;
+    private final ReadOnlyCaseRuntime runtime;
     private final ReadAccessPolicy access;
     private final ResourceMaskingPolicy maskingPolicy;
     private final ResourceListEnricher listEnricher;
@@ -41,7 +41,8 @@ public final class ResourceQueryService {
         this(support, support, access);
     }
 
-    public ResourceQueryService(ActorAuthorization authorization, CaseRuntime runtime, ReadAccessPolicy access) {
+    public ResourceQueryService(
+            ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, ReadAccessPolicy access) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.access = Objects.requireNonNull(access, "access");
@@ -60,7 +61,7 @@ public final class ResourceQueryService {
 
     public <T> T resource(Actor actor, String kind, String id, Function<Aggregate, T> visible,
             Function<TradeOrder, T> restrictedOrder, Function<SupplierDispatchView, T> dispatchView) {
-        return runtime.uow().readOnly(tx -> {
+        return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(kind).type();
             Aggregate target = tx.get(type, id);
@@ -97,7 +98,7 @@ public final class ResourceQueryService {
 
     ReadPage list(Actor actor, String view, String scope, String merchantId, String supplierId, String cursor,
             String state, String orderId, boolean enrich, Function<SupplierDispatchView, ?> dispatchView) {
-        return runtime.uow().readOnly(tx -> {
+        return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(view).type();
             var listScope = access.listScope(tx, actor, view, scope, merchantId, supplierId);
@@ -144,7 +145,7 @@ public final class ResourceQueryService {
     }
 
     public RefundPoolAvailability afterSalesPools(Actor buyer, String orderId) {
-        return runtime.uow().readOnly(tx -> {
+        return runtime.readOnly(tx -> {
             authorization.user(tx, buyer);
             var order = tx.get(TradeOrder.class, orderId);
             authorization.owner(buyer, order);

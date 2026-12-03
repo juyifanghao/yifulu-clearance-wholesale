@@ -67,6 +67,17 @@ final class RepositoryContract {
             return null;
         }));
 
+        // --- exclusive locking read (findForUpdate / getForUpdate) -----------------------------
+        InventoryItem locked = db.transact(tx -> {
+            var present = tx.findForUpdate(InventoryItem.class, prefix + "-stock");
+            assertTrue(present.isPresent());
+            assertTrue(tx.findForUpdate(InventoryItem.class, prefix + "-missing-stock").isEmpty());
+            return tx.getForUpdate(InventoryItem.class, prefix + "-stock");
+        });
+        assertEquals(1L, locked.version());
+        assertEquals(3, locked.reserved());
+        assertCode("NOT_FOUND", () -> db.transact(tx -> tx.getForUpdate(InventoryItem.class, prefix + "-missing")));
+
         // --- owner filter + id cursor ordering -------------------------------------------------
         for (char c : new char[]{'c', 'a', 'b'}) {
             String id = prefix + "-receipt-" + c;
@@ -97,6 +108,13 @@ final class RepositoryContract {
         List<String> newEvents = db.readOnly(tx -> ids(tx.query(OutboxEvent.class,
                 new Repository.Query(null, merchant, "NEW", null, 10))));
         assertEquals(List.of(prefix + "-evt-new"), newEvents);
+
+        // --- state aggregation without payload decoding ----------------------------------------
+        var merchantStateCounts = db.readOnly(tx -> tx.countByState(OutboxEvent.class, merchant));
+        assertEquals(Map.of("NEW", 1L, "SENT", 1L), merchantStateCounts);
+        var globalStateCounts = db.readOnly(tx -> tx.countByState(OutboxEvent.class, null));
+        assertTrue(globalStateCounts.getOrDefault("NEW", 0L) >= 2L);
+        assertTrue(globalStateCounts.getOrDefault("SENT", 0L) >= 1L);
 
         // --- newest-first pagination -----------------------------------------------------------
         db.transact(tx -> {
