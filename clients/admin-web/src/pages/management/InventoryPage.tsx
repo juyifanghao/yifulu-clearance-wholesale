@@ -14,6 +14,7 @@ import {
   money,
 } from "../../components/ui";
 import { ProductThumb } from "../../components/ProductThumb";
+import { buildInventoryKpiSummary } from "../../domain/managementConsole";
 
 const STOCK_REASON_PRESETS = [
   "日常入库补货",
@@ -84,20 +85,12 @@ export function InventoryPage({
     return true;
   });
 
-  const readableProducts = scopedProducts.filter((p) => !p.stockRestricted);
-  const allRestricted =
-    scopedProducts.length > 0 && readableProducts.length === 0;
-  const available = readableProducts.reduce(
-    (sum, product) => sum + product.stock,
-    0,
-  );
-  const totalSold = readableProducts.reduce(
-    (sum, product) => sum + product.sold,
-    0,
-  );
-  const warnings = readableProducts.filter(
-    (product) => product.stock <= warningLine,
-  ).length;
+  const kpi = buildInventoryKpiSummary({
+    products,
+    modeTab,
+    warningLine,
+    hasMoreProducts,
+  });
 
   const openAdjustModal = (product: Product) => {
     setAdjustError("");
@@ -159,44 +152,74 @@ export function InventoryPage({
   return (
     <div className="list-page">
       <PageTitle title="库存与预警管理" />
+      {kpi.partialNotice && (
+        <div className="section-tip tip-orange section-tip-bar" role="status">
+          <div className="section-tip-body">
+            <Icon name="alert" size={16} />
+            <span>{kpi.partialNotice}</span>
+          </div>
+          {onLoadMoreProducts && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={loadingMoreProducts}
+              onClick={onLoadMoreProducts}
+            >
+              {loadingMoreProducts ? "正在加载…" : "立即加载更多商品"}
+            </button>
+          )}
+        </div>
+      )}
       <div className="inventory-cards">
         <div>
           <span>可售库存总量</span>
-          <b>{allRestricted ? "—" : available.toLocaleString()}</b>
-          {allRestricted && <small>无库存查看权限</small>}
+          <b>
+            {kpi.allRestricted ? "—" : kpi.availableStock.toLocaleString()}
+          </b>
+          {kpi.availableStockNote && <small>{kpi.availableStockNote}</small>}
         </div>
         <div>
           <span>低库存预警</span>
-          <b className={warnings > 0 ? "warn-text" : undefined}>{warnings}</b>
-          <small>≤ {warningLine} 件</small>
+          <b
+            className={
+              !kpi.allRestricted && kpi.lowStockWarnings > 0
+                ? "warn-text"
+                : undefined
+            }
+          >
+            {kpi.allRestricted ? "—" : kpi.lowStockWarnings}
+          </b>
+          <small>{kpi.lowStockNote}</small>
         </div>
         <div>
-          <span>在管商品数</span>
-          <b>{scopedProducts.length}</b>
-          <small>
-            批发 {products.filter((p) => p.mode === "wholesale").length} · 清仓{" "}
-            {products.filter((p) => p.mode === "clearance").length}
-          </small>
+          <span>{kpi.managedCountTitle}</span>
+          <b>{kpi.managedCountDisplay}</b>
+          <small>{kpi.managedCountNote}</small>
         </div>
         <div>
           <span>累计已售</span>
-          <b>{totalSold.toLocaleString()}</b>
+          <b>{kpi.allRestricted ? "—" : kpi.totalSold.toLocaleString()}</b>
+          {kpi.totalSoldNote && <small>{kpi.totalSoldNote}</small>}
         </div>
       </div>
 
       <div className="table-card">
         <div className="table-tabs large-tabs">
           {[
-            { key: "all" as const, label: "全部商品", count: products.length },
+            {
+              key: "all" as const,
+              label: "全部商品",
+              count: kpi.allTabCountDisplay,
+            },
             {
               key: "wholesale" as const,
               label: "批发商品",
-              count: products.filter((p) => p.mode === "wholesale").length,
+              count: String(kpi.wholesaleCount),
             },
             {
               key: "clearance" as const,
               label: "清仓批次",
-              count: products.filter((p) => p.mode === "clearance").length,
+              count: String(kpi.clearanceCount),
             },
           ].map((item) => (
             <button
@@ -334,11 +357,18 @@ export function InventoryPage({
         {visible.length === 0 && (
           <EmptyState
             title="没有匹配的库存商品"
-            desc="调整板块标签、关键词或库存筛选条件试试"
+            desc={
+              kpi.isPartial
+                ? `当前已加载的 ${kpi.loadedTotalCount} 款商品中暂无匹配项，可点击「加载更多商品」继续排查后续分页`
+                : "调整板块标签、关键词或库存筛选条件试试"
+            }
           />
         )}
         {hasMoreProducts && onLoadMoreProducts && (
           <div className="table-load-more-bar">
+            <span className="muted-text">
+              已加载 {kpi.loadedTotalCount} 款商品，仍有更多未加载
+            </span>
             <button
               type="button"
               className="btn btn-secondary btn-xs"

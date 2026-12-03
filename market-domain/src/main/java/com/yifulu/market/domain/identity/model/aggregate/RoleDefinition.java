@@ -6,6 +6,7 @@ import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.types.Checks;
+import java.util.Objects;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 
@@ -21,7 +22,9 @@ public record RoleDefinition(String id, long version, String scopeType, String s
         Checks.text(code, "ROLE_CODE", 80);
         Checks.text(name, "ROLE_NAME", 120);
         require(code.matches("[A-Z][A-Z0-9_.-]{1,79}"), IdentityErrorCode.INVALID_ROLE_CODE);
-        require(permissions != null && PermissionCatalog.ALL.containsAll(permissions),
+        require(permissions != null
+                && permissions.stream().allMatch(Objects::nonNull)
+                && PermissionCatalog.ALL.containsAll(permissions),
                 IdentityErrorCode.UNKNOWN_PERMISSION_CODE);
         permissions = Set.copyOf(permissions);
     }

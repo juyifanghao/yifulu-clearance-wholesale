@@ -5,6 +5,7 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.Repository;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -12,25 +13,41 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 final class WechatCompensationJob {
+    static final String LEASE_WECHAT_SWEEP = "job:wechat.sweep";
+
     private final java.util.concurrent.locks.ReentrantLock sweepLock = new java.util.concurrent.locks.ReentrantLock();
     private final CaseRuntime runtime;
     private final WechatPayPort port;
     private final Consumer<PaymentOrder> reconcilePayment;
     private final BiConsumer<RefundOrder, PaymentOrder> reconcileRefund;
+    private final JobLeaseCoordinator leaseCoordinator;
+    private final Duration leaseTtl;
 
     WechatCompensationJob(CaseRuntime runtime, WechatPayPort port, Consumer<PaymentOrder> reconcilePayment,
             BiConsumer<RefundOrder, PaymentOrder> reconcileRefund) {
+        this(runtime, port, reconcilePayment, reconcileRefund, JobLeaseCoordinator.DEFAULT_TTL);
+    }
+
+    WechatCompensationJob(CaseRuntime runtime, WechatPayPort port, Consumer<PaymentOrder> reconcilePayment,
+            BiConsumer<RefundOrder, PaymentOrder> reconcileRefund, Duration leaseTtl) {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.port = port;
         this.reconcilePayment = reconcilePayment;
         this.reconcileRefund = reconcileRefund;
+        this.leaseCoordinator = new JobLeaseCoordinator(this.runtime);
+        this.leaseTtl = Objects.requireNonNull(leaseTtl, "leaseTtl");
     }
-    /** 持久化意图扫描，可被多实例重复执行；外部原单号幂等、本地事务/CAS去重。只扫描已获财务授权(EXECUTING/UNKNOWN)的微信退款，绝不绕过审批触发 REQUESTED 退款。 */
+
+    /** 持久化意图扫描，可被多实例重复执行；数据库调度租约互斥 + 外部原单号幂等 + 本地事务/CAS去重。只扫描已获财务授权(EXECUTING/UNKNOWN)的微信退款，绝不绕过审批触发 REQUESTED 退款。 */
     Map<String, Integer> sweep() {
         if (!sweepLock.tryLock())
-            return Map.of("checked", 0, "failures", 0, "abnormalRefunds", countAbnormal());
+            return Map.of("checked", 0, "failures", 0, "abnormalRefunds", 0);
         try {
-            return reconcileDue();
+            return leaseCoordinator.tryRunWithLease(
+                    LEASE_WECHAT_SWEEP,
+                    leaseTtl,
+                    this::reconcileDue,
+                    () -> Map.of("checked", 0, "failures", 0, "abnormalRefunds", 0));
         } finally {
             sweepLock.unlock();
         }

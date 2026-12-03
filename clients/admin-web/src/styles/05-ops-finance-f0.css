@@ -518,9 +518,25 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 12px;
   padding: 12px 16px;
   border-top: 1px solid #e2e8f0;
   background: #f8fafc;
+}
+
+.section-tip-bar {
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.section-tip-body {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1;
+  min-width: 240px;
 }
 
 .finance-subfilter-bar {

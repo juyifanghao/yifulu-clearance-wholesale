@@ -10,6 +10,7 @@ import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.Checks;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -153,8 +154,10 @@ public final class RefundTargetPolicy {
         var postReceipt = new TreeMap<String, Integer>();
         var inTransit = new TreeMap<String, Integer>();
         var shipmentByLine = new TreeMap<String, String>();
+        require(quantities != null && !quantities.isEmpty(), TradeErrorCode.EMPTY_REFUND);
         for (var item : quantities.entrySet()) {
             String lineId = item.getKey();
+            require(lineId != null, TradeErrorCode.INVALID_ORDER_LINE);
             int requested = Checks.qty(item.getValue());
             var historical = balances.get(lineId);
             var computed = computeLine(order, active, historical, lineId);

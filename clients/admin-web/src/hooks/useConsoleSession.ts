@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { backofficeWorkspacesForUser, workspacesForUser } from "../domain/accessControl";
 import { api } from "../services/api";
+import {
+  SESSION_CLEARED_EVENT,
+  SESSION_EXPIRED_EVENT,
+  resolveSessionClearedReason,
+  type SessionClearedReason,
+} from "../services/sessionGuard";
 import type { LiveUser, Workspace } from "../types";
 
 const platformRoleNameMap: Record<string, string> = {
@@ -123,15 +129,25 @@ export function useConsoleSession(pcStorefrontEnabled: boolean) {
   return { resetSession, availableWorkspaces, logout, liveUser, setLiveUser, sessionChecking, currentMerchant, selectedMerchantId, setSelectedMerchantId };
 }
 
-export function useConsoleSessionExpiry(resetSession: () => void, onSessionExpired: () => void) {
-  const expire = useEffectEvent(() => {
+export function useConsoleSessionExpiry(
+  resetSession: () => void,
+  onSessionExpired: (reason: SessionClearedReason) => void,
+) {
+  const handleSessionEnded = useEffectEvent((reason: SessionClearedReason) => {
     resetSession();
-    onSessionExpired();
+    onSessionExpired(reason);
   });
 
   useEffect(() => {
-    const expired = () => expire();
-    window.addEventListener("market-auth-expired", expired);
-    return () => window.removeEventListener("market-auth-expired", expired);
+    const expired = (event: Event) =>
+      handleSessionEnded(resolveSessionClearedReason(event, "expired"));
+    const cleared = (event: Event) =>
+      handleSessionEnded(resolveSessionClearedReason(event, "account_deleted"));
+    window.addEventListener(SESSION_EXPIRED_EVENT, expired);
+    window.addEventListener(SESSION_CLEARED_EVENT, cleared);
+    return () => {
+      window.removeEventListener(SESSION_EXPIRED_EVENT, expired);
+      window.removeEventListener(SESSION_CLEARED_EVENT, cleared);
+    };
   }, []);
 }

@@ -167,6 +167,9 @@ public final class RecordJsonCodec implements Codec {
 
     @Override
     public <T> T convert(Object value, Class<T> type) {
+        if (value == null && type != Object.class) {
+            throw rejectNullForType(type);
+        }
         return castResult(convertType(value, type, false), type);
     }
 
@@ -207,13 +210,23 @@ public final class RecordJsonCodec implements Codec {
                 return out;
             }
             if (raw == List.class || raw == Set.class) {
-                if (!(value instanceof List<?> l))
+                if (!(value instanceof List<?> rawElements))
                     throw new BusinessException(CodecErrorCode.JSON_EXPECTED_LIST);
-                Collection<Object> out = raw == Set.class ? new LinkedHashSet<>() : new ArrayList<>();
-                l.forEach(x -> out.add(convertType(x, args[0], snapshotMode)));
-                if (raw == Set.class && out.size() != l.size())
+                Collection<Object> convertedElements = raw == Set.class ? new LinkedHashSet<>() : new ArrayList<>();
+                rawElements.forEach(rawItem -> {
+                    if (!snapshotMode && rawItem == null && args[0] != Object.class) {
+                        throw rejectNullForType(args[0]);
+                    }
+                    Object element = convertType(rawItem, args[0], snapshotMode);
+                    if (!snapshotMode && element == null && args[0] instanceof Class<?> enumClass
+                            && enumClass.isEnum()) {
+                        throw invalidEnumException(enumClass);
+                    }
+                    convertedElements.add(element);
+                });
+                if (raw == Set.class && convertedElements.size() != rawElements.size())
                     throw new BusinessException(CodecErrorCode.DUPLICATE_SET_VALUE);
-                return out;
+                return convertedElements;
             }
             throw new BusinessException(CodecErrorCode.UNSUPPORTED_GENERIC_TYPE);
         }
@@ -238,14 +251,7 @@ public final class RecordJsonCodec implements Codec {
                     return constant;
                 }
             }
-            if (constants != null && constants.length > 0 && constants[0] instanceof CodedEnum coded) {
-                ErrorCode invalidError = coded.invalidError();
-                if (invalidError != null) {
-                    throw new BusinessException(invalidError);
-                }
-                throw new BusinessException(coded.invalidCode());
-            }
-            throw new BusinessException("INVALID_ENUM_" + targetClass.getSimpleName().toUpperCase(Locale.ROOT));
+            throw invalidEnumException(targetClass);
         }
         if (targetClass == boolean.class || targetClass == Boolean.class) {
             if (!(value instanceof Boolean))
@@ -318,6 +324,52 @@ public final class RecordJsonCodec implements Codec {
             }
         }
         throw new BusinessException(CodecErrorCode.UNSUPPORTED_JSON_TYPE);
+    }
+
+    private static BusinessException rejectNullForType(Type expectedType) {
+        if (expectedType instanceof ParameterizedType parameterized) {
+            Class<?> raw = (Class<?>) parameterized.getRawType();
+            if (List.class.isAssignableFrom(raw) || Set.class.isAssignableFrom(raw)) {
+                return new BusinessException(CodecErrorCode.JSON_EXPECTED_LIST);
+            }
+            if (Map.class.isAssignableFrom(raw)) {
+                return new BusinessException(CodecErrorCode.JSON_EXPECTED_MAP);
+            }
+            return new BusinessException(CodecErrorCode.JSON_EXPECTED_OBJECT);
+        }
+        if (expectedType instanceof Class<?> targetClass) {
+            if (targetClass.isPrimitive()) {
+                return new BusinessException(CodecErrorCode.JSON_REQUIRED_PRIMITIVE);
+            }
+            if (List.class.isAssignableFrom(targetClass) || Set.class.isAssignableFrom(targetClass)) {
+                return new BusinessException(CodecErrorCode.JSON_EXPECTED_LIST);
+            }
+            if (Map.class.isAssignableFrom(targetClass)) {
+                return new BusinessException(CodecErrorCode.JSON_EXPECTED_MAP);
+            }
+            if (targetClass == String.class || targetClass.isEnum()) {
+                return new BusinessException(CodecErrorCode.JSON_EXPECTED_STRING);
+            }
+            if (targetClass == Boolean.class) {
+                return new BusinessException(CodecErrorCode.JSON_EXPECTED_BOOLEAN);
+            }
+            if (Number.class.isAssignableFrom(targetClass)) {
+                return new BusinessException(CodecErrorCode.JSON_INTEGER_REQUIRED);
+            }
+        }
+        return new BusinessException(CodecErrorCode.JSON_EXPECTED_OBJECT);
+    }
+
+    private static BusinessException invalidEnumException(Class<?> targetClass) {
+        Object[] constants = targetClass.getEnumConstants();
+        if (constants != null && constants.length > 0 && constants[0] instanceof CodedEnum coded) {
+            ErrorCode invalidError = coded.invalidError();
+            if (invalidError != null) {
+                return new BusinessException(invalidError);
+            }
+            return new BusinessException(coded.invalidCode());
+        }
+        return new BusinessException("INVALID_ENUM_" + targetClass.getSimpleName().toUpperCase(Locale.ROOT));
     }
 
     private static BusinessException unknownFieldException(String key) {

@@ -2,3 +2,89 @@
 .seg-btn{flex:1;text-align:center;padding:14rpx 12rpx;border-radius:10rpx;background:#f7f8fa;border:2rpx solid #e5e6eb;font-size:24rpx;color:#555}
 .seg-btn.active{background:#fff3e8;border-color:#ff6a00;color:#ff6a00;font-weight:600}
 .seg-btn.disabled{opacity:0.45}
+
+.invoice-history {
+  margin-top: 14rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 14rpx;
+  background: #f7f8fa;
+  border: 1rpx solid #eceef2;
+}
+
+.invoice-history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10rpx;
+}
+
+.invoice-history-title {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.invoice-history-toggle {
+  font-size: 22rpx;
+  color: #ff5000;
+}
+
+.invoice-history-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16rpx;
+  padding: 12rpx 0;
+  border-top: 1rpx solid #eceef2;
+}
+
+.invoice-history-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.invoice-history-no {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+
+.invoice-history-code {
+  font-size: 23rpx;
+  color: #1f2329;
+  word-break: break-all;
+}
+
+.invoice-history-sub {
+  margin-top: 4rpx;
+  word-break: break-all;
+}
+
+.invoice-history-pdf {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0 20rpx;
+  height: 54rpx;
+  line-height: 54rpx;
+  font-size: 22rpx;
+  white-space: nowrap;
+}
+
+.invoice-history-empty {
+  padding: 8rpx 0;
+}
+
+.row.invoice-actions {
+  gap: 12rpx;
+}
+
+.row.invoice-actions > button {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0 22rpx;
+  height: 60rpx;
+  line-height: 60rpx;
+  font-size: 24rpx;
+  white-space: nowrap;
+}

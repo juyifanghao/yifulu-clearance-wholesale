@@ -50,4 +50,8 @@ public enum MerchantState implements CodedEnum {
     public boolean allowsMemberGrant() {
         return this == APPLIED || this == ACTIVE;
     }
+
+    public boolean reservesPayeeRef() {
+        return this == ACTIVE || this == SUSPENDED;
+    }
 }

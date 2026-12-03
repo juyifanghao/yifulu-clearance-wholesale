@@ -54,14 +54,34 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         refundCasesBeforeDispatch = refundCasesBeforeDispatch == null
                 ? Set.of()
                 : Set.copyOf(refundCasesBeforeDispatch);
+        require(quantities != null && !quantities.isEmpty(), SharedDomainErrorCode.EMPTY_SHIPMENT);
+        for (var entry : quantities.entrySet()) {
+            require(entry.getKey() != null, FulfillmentErrorCode.INVALID_SHIPMENT_LINE);
+            Checks.qty(entry.getValue());
+        }
         quantities = Map.copyOf(quantities);
-        received = Map.copyOf(received);
-        inTransitRefunded = inTransitRefunded == null ? Map.of() : Map.copyOf(inTransitRefunded);
+        if (received == null) {
+            received = Map.of();
+        } else {
+            for (var entry : received.entrySet()) {
+                require(entry.getKey() != null, FulfillmentErrorCode.INVALID_SHIPMENT_LINE);
+                require(entry.getValue() != null && entry.getValue() >= 0,
+                        FulfillmentErrorCode.INVALID_RECEIPT_QUANTITY);
+            }
+            received = Map.copyOf(received);
+        }
+        if (inTransitRefunded == null) {
+            inTransitRefunded = Map.of();
+        } else {
+            for (var entry : inTransitRefunded.entrySet()) {
+                require(entry.getKey() != null && entry.getValue() != null,
+                        FulfillmentErrorCode.INVALID_SHIPMENT_REFUND_QUANTITY);
+            }
+            inTransitRefunded = Map.copyOf(inTransitRefunded);
+        }
         for (var refund : inTransitRefunded.entrySet())
             require(refund.getValue() > 0 && refund.getValue() <= quantities.getOrDefault(refund.getKey(), 0)
                     - received.getOrDefault(refund.getKey(), 0), FulfillmentErrorCode.INVALID_SHIPMENT_REFUND_QUANTITY);
-        require(!quantities.isEmpty(), SharedDomainErrorCode.EMPTY_SHIPMENT);
-        quantities.values().forEach(Checks::qty);
         fulfillmentMode = fulfillmentMode == null ? FulfillmentMode.COMPANY_WAREHOUSE : fulfillmentMode;
         supplierId = supplierId == null ? "" : supplierId.strip();
         dispatchId = dispatchId == null ? "" : dispatchId.strip();
@@ -123,11 +143,11 @@ public record Shipment(String id, long version, String ownerId, String merchantI
     /** 接口使用累计值而非增量。重复同值是无变化，减少累计值拒绝。 */
     public Receipt receive(Map<String, Integer> cumulative) {
         require(method == DeliveryMethod.SHIP, FulfillmentErrorCode.PICKUP_REQUIRES_HANDOVER);
-        require(!cumulative.isEmpty(), FulfillmentErrorCode.EMPTY_RECEIPT);
+        require(cumulative != null && !cumulative.isEmpty(), FulfillmentErrorCode.EMPTY_RECEIPT);
         var next = new TreeMap<>(received);
         var delta = new TreeMap<String, Integer>();
         cumulative.forEach((line, qty) -> {
-            require(quantities.containsKey(line), FulfillmentErrorCode.INVALID_SHIPMENT_LINE);
+            require(line != null && quantities.containsKey(line), FulfillmentErrorCode.INVALID_SHIPMENT_LINE);
             int old = received.getOrDefault(line, 0);
             require(qty != null && qty >= old && qty <= quantities.get(line),
                     FulfillmentErrorCode.INVALID_RECEIPT_QUANTITY);
@@ -150,8 +170,12 @@ public record Shipment(String id, long version, String ownerId, String merchantI
     }
     public Shipment refundInTransit(Map<String, Integer> delta) {
         require(method == DeliveryMethod.SHIP, SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
+        require(delta != null && !delta.isEmpty(), FulfillmentErrorCode.INVALID_SHIPMENT_REFUND_QUANTITY);
         var refunds = new TreeMap<>(inTransitRefunded);
-        delta.forEach((line, qty) -> refunds.merge(line, Checks.qty(qty), Math::addExact));
+        delta.forEach((line, qty) -> {
+            require(line != null && quantities.containsKey(line), FulfillmentErrorCode.INVALID_SHIPMENT_LINE);
+            refunds.merge(line, Checks.qty(qty), Math::addExact);
+        });
         boolean settled = quantities.entrySet().stream().allMatch(line -> received.getOrDefault(line.getKey(), 0)
                 + refunds.getOrDefault(line.getKey(), 0) == line.getValue());
         ShipmentState nextState = settled
@@ -176,10 +200,11 @@ public record Shipment(String id, long version, String ownerId, String merchantI
     }
     public Shipment handover(Map<String, Integer> delta, Instant now) {
         require(isReadyForPickup(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
-        require(now.isBefore(pickupExpiresAt), FulfillmentErrorCode.PICKUP_CODE_EXPIRED);
-        require(!delta.isEmpty(), SharedDomainErrorCode.OVER_RECEIPT);
+        require(now != null && now.isBefore(pickupExpiresAt), FulfillmentErrorCode.PICKUP_CODE_EXPIRED);
+        require(delta != null && !delta.isEmpty(), SharedDomainErrorCode.OVER_RECEIPT);
         var next = new TreeMap<>(received);
         delta.forEach((line, count) -> {
+            require(line != null, FulfillmentErrorCode.INVALID_SHIPMENT_LINE);
             int prior = received.getOrDefault(line, 0);
             require(count != null && count > 0 && count <= quantities.getOrDefault(line, 0) - prior,
                     SharedDomainErrorCode.OVER_RECEIPT);
@@ -211,13 +236,15 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 int cut = cancelledQuantityEntry.getValue() == null ? 0 : cancelledQuantityEntry.getValue();
                 if (cut <= 0)
                     continue;
-                int oldQty = nextQty.getOrDefault(cancelledQuantityEntry.getKey(), 0);
-                require(cut <= oldQty - received.getOrDefault(cancelledQuantityEntry.getKey(), 0),
+                String line = cancelledQuantityEntry.getKey();
+                require(line != null, FulfillmentErrorCode.INVALID_SHIPMENT_LINE);
+                int oldQty = nextQty.getOrDefault(line, 0);
+                require(cut <= oldQty - received.getOrDefault(line, 0),
                         FulfillmentErrorCode.SHIPMENT_CANCEL_EXCEEDS_QUANTITY);
                 if (cut == oldQty)
-                    nextQty.remove(cancelledQuantityEntry.getKey());
+                    nextQty.remove(line);
                 else
-                    nextQty.put(cancelledQuantityEntry.getKey(), oldQty - cut);
+                    nextQty.put(line, oldQty - cut);
                 changed = true;
             }
         }

@@ -13,8 +13,8 @@ public record Disclosure(String condition, String defects, Integer manufactureYe
         condition = DisclosureCondition.parse(condition).name();
         Checks.text(defects, "DEFECTS", 2000);
         Checks.text(publicLocation, "LOCATION", 200);
+        require(images != null && !images.isEmpty() && images.size() <= 12, SharedDomainErrorCode.IMAGES_REQUIRED);
         images = List.copyOf(images);
-        require(!images.isEmpty() && images.size() <= 12, SharedDomainErrorCode.IMAGES_REQUIRED);
         images.forEach(x -> Checks.text(x, "IMAGE", 200));
         Checks.text(handoverTerms, "HANDOVER_TERMS", 2000);
         Checks.text(afterSalesTerms, "AFTERSALES_TERMS", 2000);

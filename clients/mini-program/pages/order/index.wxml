@@ -112,7 +112,8 @@
       </block>
       <text wx:if="{{item.awaitingRefundReview}}">部分商品的历史退款正在核实包裹归属</text>
       <button wx:if="{{item.canReceive}}" class="primary" data-id="{{item.id}}" bindtap="receive" disabled="{{busy}}">确认收货</button>
-      <button wx:if="{{item.isPickup && item.state === 'READY' && item.pickupQty > 0}}" class="primary" data-id="{{item.id}}" bindtap="code" disabled="{{busy}}">待核销 {{item.pickupQty}} 件 · 查看提货码</button>
+      <view wx:if="{{item.isPickup && item.state === 'READY' && item.pickupExpired}}" class="note">自提有效期已过，请联系商家延期后再提货</view>
+      <button wx:elif="{{item.isPickup && item.state === 'READY' && item.pickupQty > 0}}" class="primary" data-id="{{item.id}}" bindtap="code" disabled="{{busy}}">待核销 {{item.pickupQty}} 件 · 查看提货码</button>
     </view>
 
     <view class="card">
@@ -268,11 +269,11 @@
             <text class="copy-pill" data-text="{{invoice.invoiceNo}}" data-label="发票号码已复制" bindtap="copyText">复制</text>
           </view>
         </view>
-        <view wx:if="{{invoice.rejectReason}}" class="error" style="margin-top:8rpx">
-          驳回原因：{{invoice.rejectReason}}
+        <view wx:if="{{invoice.rejectReasonText}}" class="error" style="margin-top:8rpx">
+          驳回原因：{{invoice.rejectReasonText}}
         </view>
-        <view wx:if="{{invoice.redFlushReason || invoice.redFlushInvoiceNo}}" class="note" style="margin-top:8rpx">
-          {{(invoice.state === 'ISSUED' || invoice.state === 'REQUESTED' || invoice.state === 'REJECTED') ? '历史红冲记录（对应原蓝票）：' : '红冲说明：'}}{{invoice.redFlushReason || ''}}{{invoice.redFlushInvoiceNo ? (((invoice.state === 'ISSUED' || invoice.state === 'REQUESTED' || invoice.state === 'REJECTED') ? '（历史红字发票号：' : '（红字发票号：') + invoice.redFlushInvoiceNo + '）') : ''}}
+        <view wx:if="{{invoice.redFlushReasonText || invoice.redFlushInvoiceNo}}" class="note" style="margin-top:8rpx">
+          {{(invoice.state === 'ISSUED' || invoice.state === 'REQUESTED' || invoice.state === 'REJECTED') ? '历史红冲记录（对应原蓝票）：' : '红冲说明：'}}{{invoice.redFlushReasonText || ''}}{{invoice.redFlushInvoiceNo ? (((invoice.state === 'ISSUED' || invoice.state === 'REQUESTED' || invoice.state === 'REJECTED') ? '（历史红字发票号：' : '（红字发票号：') + invoice.redFlushInvoiceNo + '）') : ''}}
         </view>
         <view wx:if="{{invoice.isRedFlushedResubmit}}" class="kv" style="margin-top:6rpx">
           <text class="k">可开票金额</text>

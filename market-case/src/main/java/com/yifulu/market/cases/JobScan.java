@@ -57,7 +57,7 @@ final class JobScan {
                 });
             } catch (BusinessException conflict) {
                 // Another scheduler advanced this hint. Its position is also a valid resume point.
-                if (!conflict.code().equals("UNIQUE_CLAIM_CONFLICT"))
+                if (!JobLeaseCoordinator.isLeaseContention(conflict))
                     throw conflict;
             }
         }

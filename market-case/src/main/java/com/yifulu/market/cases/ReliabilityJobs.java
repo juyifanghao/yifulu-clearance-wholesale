@@ -14,13 +14,20 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
+import com.yifulu.market.types.BusinessException;
+import java.time.Duration;
 import java.util.function.Consumer;
 /** 可信调度器入口，不接受客户端操作者伪造。持久化本地通知，不冒充已集成 MQ。 */
 public final class ReliabilityJobs {
+    public static final String LEASE_DISPATCH = "job:dispatch";
+    public static final String LEASE_EXPIRE = "job:expire";
+
     private final EventJournal eventJournal;
     private final CaseRuntime runtime;
     private final PaymentCases payments;
     private final Consumer<OutboxEvent> beforeDelivery;
+    private final JobLeaseCoordinator leaseCoordinator;
+    private final Duration leaseTtl;
     private WechatShippingSyncCases wechatShipping;
 
     public void attachWechatShipping(WechatShippingSyncCases service) {
@@ -48,12 +55,28 @@ public final class ReliabilityJobs {
             CaseRuntime runtime,
             PaymentCases payments,
             Consumer<OutboxEvent> beforeDelivery) {
+        this(eventJournal, runtime, payments, beforeDelivery, JobLeaseCoordinator.DEFAULT_TTL);
+    }
+
+    public ReliabilityJobs(
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            PaymentCases payments,
+            Consumer<OutboxEvent> beforeDelivery,
+            Duration leaseTtl) {
         this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.payments = payments;
         this.beforeDelivery = beforeDelivery;
+        this.leaseCoordinator = new JobLeaseCoordinator(this.runtime);
+        this.leaseTtl = Objects.requireNonNull(leaseTtl, "leaseTtl");
     }
+
     public synchronized int dispatch() {
+        return leaseCoordinator.tryRunWithLease(LEASE_DISPATCH, leaseTtl, this::dispatchUnderLease, () -> 0);
+    }
+
+    private int dispatchUnderLease() {
         var now = runtime.now();
         var ids = new ArrayList<String>();
         for (OutboxEventState state : List.of(OutboxEventState.NEW, OutboxEventState.DEAD)) {
@@ -81,7 +104,7 @@ public final class ReliabilityJobs {
                                 .ifPresent(merchant -> recipients.add(merchant.ownerId()));
                     for (String user : recipients) {
                         String inboxId = runtime.security().hash(outboxEvent.id() + ":" + user);
-                        if (tx.find(InboxEntry.class, inboxId).isEmpty())
+                        if (tx.findForUpdate(InboxEntry.class, inboxId).isEmpty())
                             tx.save(new InboxEntry(inboxId, 0, user, outboxEvent.merchantId(), outboxEvent.eventType(),
                                     outboxEvent.aggregateId(),
                                     outboxEvent.occurredAt()), -1);
@@ -94,6 +117,10 @@ public final class ReliabilityJobs {
                 if (sent)
                     delivered++;
             } catch (RuntimeException error) {
+                if (error instanceof BusinessException conflict && JobLeaseCoordinator.isLeaseContention(conflict)) {
+                    runtime.log().warn("job.outbox.delivery_contended", Map.of("outboxEventId", id), conflict);
+                    continue;
+                }
                 runtime.log().error("job.outbox.delivery_failed", Map.of("outboxEventId", id), error);
                 try {
                     runtime.uow().transact(tx -> {
@@ -109,7 +136,12 @@ public final class ReliabilityJobs {
         }
         return delivered;
     }
+
     public synchronized int expire() {
+        return leaseCoordinator.tryRunWithLease(LEASE_EXPIRE, leaseTtl, this::expireUnderLease, () -> 0);
+    }
+
+    private int expireUnderLease() {
         int changed = 0;
         for (String targetState : List.of("PENDING_PAYMENT", "CLOSING")) {
             String cursor = null;

@@ -280,6 +280,9 @@ export const AUDIT_COMMAND_LABEL: Record<string, string> = {
   ResubmitListing: "商品修改重新提审",
   SaveCategory: "维护平台商品类目",
   AdjustStock: "库存盘点调整",
+  RecordLegacyStocktake: "登记历史旧库存盘点核准",
+  VerifyLegacyFulfillment: "核验历史履约在途库存归属",
+  VerifyLegacyRestockUnit: "核验历史旧返仓库存额度",
   ChangeCart: "更新采购进货单",
   BatchChangeCart: "批量更新采购进货单",
   PreviewCheckout: "生成结算预览单",
@@ -289,12 +292,22 @@ export const AUDIT_COMMAND_LABEL: Record<string, string> = {
   CreatePaymentOrder: "发起订单付款单",
   SubmitPaymentVoucher: "提交银行转账水单",
   VerifyBankReceipt: "核验银行转账水单",
+  ClaimBankPayment: "无水单直认银行到账流水",
   ConfirmTestPayment: "确认测试收款入账",
+  WechatPaymentVerified: "微信支付到账核验确认",
+  WechatOrderClosed: "微信未付订单查单关闭",
+  WechatRefundAuthorized: "财务审批授权微信原路退款",
+  WechatRefundVerified: "微信原路退款成功核验",
+  WechatRefundAbnormal: "微信原路退款终态异常登记",
+  WechatAbnormalRefundResolvedOffline: "微信异常退款线下打款收口",
   ReverseLatePayment: "登记逾期异常收款退回",
   CreateShipment: "订单发货/自提备货",
   SupplierPortalShip: "代发供应商回传发货",
+  SupplierApiShip: "供应商接口回调回传发货",
   CorrectShipmentTracking: "更正包裹物流单号",
+  ExtendPickup: "延长门店自提有效期",
   VerifyPickupCode: "核销门店自提码",
+  IssueWaybill: "申请电子面单号",
   ConfirmGoodsReceipt: "买家确认收货",
   RetryWechatShippingSync: "重试微信发货同步",
   RequestClearanceQuote: "发起清仓议价申请",
@@ -303,13 +316,17 @@ export const AUDIT_COMMAND_LABEL: Record<string, string> = {
   WithdrawClearanceQuote: "撤回清仓询价单",
   RequestViewingAppointment: "发起现场看货预约",
   ReplyViewingAppointment: "回复看货预约申请",
+  CancelViewingAppointment: "取消现场看货预约",
   OpenAfterSalesCase: "发起售后申请",
   ReviewAfterSales: "售后审核与平台裁决",
   DisputeAfterSales: "申请平台介入仲裁",
   WithdrawAfterSales: "买家撤回售后申请",
   SubmitReturnShipment: "回填买家退货单号",
   InspectReturnedGoods: "退货签收与验货确认",
+  AttributeRefundSource: "核定历史售后退款库存来源",
+  AttributeHistoricalRefund: "核定历史多包裹在途退款归属",
   RequestRefund: "生成售后退款单",
+  CancelRefundOrder: "取消待执行售后退款单",
   ConfirmRefundFact: "确认退款执行完成",
   ReconcilePaymentStatement: "发起渠道账单核对",
   SaveInvoiceProfile: "保存发票抬头档案",
@@ -322,6 +339,7 @@ export const AUDIT_COMMAND_LABEL: Record<string, string> = {
   UpdateSupplier: "更新代发供应商档案",
   ChangeSupplierState: "变更代发供应商状态",
   SetSupplierMembers: "维护供应商协同账号",
+  RotateSupplierApiKey: "签发或轮换供应商接口密钥",
   RevokeSupplierApiKey: "吊销供应商接口密钥",
   GrantRoles: "分配平台预置岗位",
   ChangeUserStatus: "变更账号启用状态",
@@ -330,6 +348,7 @@ export const AUDIT_COMMAND_LABEL: Record<string, string> = {
   UpdateRole: "更新自定义角色权限",
   ChangeRoleBinding: "变更成员角色绑定",
   UploadEvidence: "上传业务资质或凭证",
+  ReencryptSensitiveAggregates: "敏感数据在线重加密轮换",
 };
 
 export const AUDIT_TARGET_LABEL: Record<string, string> = {
@@ -342,12 +361,14 @@ export const AUDIT_TARGET_LABEL: Record<string, string> = {
   MixedBatchPolicy: "混批规则",
   Category: "商品类目",
   InventoryItem: "商品库存",
+  StockReservation: "库存锁定记录",
   Cart: "进货单",
   CheckoutQuote: "结算报价",
   TradeOrder: "交易订单",
   PaymentOrder: "收款单",
   PaymentVoucher: "银行水单",
   Shipment: "物流包裹",
+  FulfillmentDispatch: "代发履约派单",
   WechatShippingSync: "微信发货同步",
   Quotation: "议价单",
   Appointment: "看货预约",
@@ -361,13 +382,49 @@ export const AUDIT_TARGET_LABEL: Record<string, string> = {
   RoleDefinition: "权限角色",
   RoleBinding: "角色绑定",
   Evidence: "附件凭证",
+  ReviewRecord: "业务审核记录",
+  AggregateSnapshot: "敏感聚合快照",
+};
+
+export const AUDIT_GROUPS = [
+  "商家与准入",
+  "商品与类目",
+  "财务与开票",
+  "权限与账号",
+  "系统与安全",
+  "交易与订单",
+] as const;
+
+export type AuditGroup = (typeof AUDIT_GROUPS)[number];
+
+export const classifyAuditGroup = (cmd: string): AuditGroup => {
+  if (/Reencrypt|Encrypt|KeyRotation|SystemJob|Maintenance/.test(cmd)) {
+    return "系统与安全";
+  }
+  if (/Merchant|Storefront|PickupPoint|Supplier/.test(cmd)) {
+    return "商家与准入";
+  }
+  if (/Listing|Clearance|Wholesale|Mixed|Category|Stock|LegacyFulfillment|LegacyRestock/.test(cmd)) {
+    return "商品与类目";
+  }
+  if (/Payment|Voucher|BankReceipt|Refund|Reconcile|Invoice|WechatShipping/.test(cmd)) {
+    return "财务与开票";
+  }
+  if (/Role|GrantRoles|UserStatus|DeleteAccount/.test(cmd)) {
+    return "权限与账号";
+  }
+  return "交易与订单";
 };
 
 export const humanizeAuditCommand = (cmd: string): string =>
-  AUDIT_COMMAND_LABEL[cmd] ?? cmd;
+  Object.prototype.hasOwnProperty.call(AUDIT_COMMAND_LABEL, cmd)
+    ? AUDIT_COMMAND_LABEL[cmd]
+    : cmd;
 
 export const humanizeAuditTarget = (targetType: string): string =>
-  AUDIT_TARGET_LABEL[targetType] ?? (targetType || "业务对象");
+  Object.prototype.hasOwnProperty.call(AUDIT_TARGET_LABEL, targetType)
+    ? AUDIT_TARGET_LABEL[targetType]
+    : targetType || "业务对象";
 
 export { PLATFORM_PERM_GROUPS, MERCHANT_PERM_GROUPS } from "../domain/accessControl";
 

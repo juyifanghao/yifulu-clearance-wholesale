@@ -18,6 +18,15 @@ final class JdbcRepository extends JdbcQueries implements Repository {
         this.locking = locking;
     }
 
+    JdbcRepository(
+            Connection connection,
+            JdbcSnapshotMapper snapshots,
+            boolean locking,
+            Runnable onDashboardDrift) {
+        super(connection, snapshots, onDashboardDrift);
+        this.locking = locking;
+    }
+
     private static long nextUpdatedAtMillis() {
         long now = System.currentTimeMillis();
         return LAST_UPDATED_AT_MS.updateAndGet(prev -> Math.max(now, prev + 1L));
@@ -37,6 +46,7 @@ final class JdbcRepository extends JdbcQueries implements Repository {
         String sql = expected == -1
                 ? "INSERT INTO aggregate_snapshot(owner_id,merchant_id,aggregate_state,version,payload,payload_schema_version,updated_at_ms,aggregate_type,aggregate_id) VALUES(?,?,?,?,?,?,?,?,?)"
                 : "UPDATE aggregate_snapshot SET owner_id=?,merchant_id=?,aggregate_state=?,version=?,payload=?,payload_schema_version=?,updated_at_ms=? WHERE aggregate_type=? AND aggregate_id=? AND version=? AND payload_schema_version BETWEEN 1 AND ?";
+        long updatedAtMs = nextUpdatedAtMillis();
         try (var snapshotWrite = connection.prepareStatement(sql)) {
             snapshotWrite.setString(1, aggregate.ownerId());
             snapshotWrite.setString(2, aggregate.merchantId());
@@ -44,7 +54,7 @@ final class JdbcRepository extends JdbcQueries implements Repository {
             snapshotWrite.setLong(4, aggregate.version());
             snapshotWrite.setString(5, snapshots.encode(aggregate));
             snapshotWrite.setInt(6, AggregateTypes.PAYLOAD_SCHEMA_VERSION);
-            snapshotWrite.setLong(7, nextUpdatedAtMillis());
+            snapshotWrite.setLong(7, updatedAtMs);
             snapshotWrite.setString(8, AggregateTypes.name(aggregate.getClass()));
             snapshotWrite.setString(9, aggregate.id());
             if (expected != -1) {
@@ -53,7 +63,7 @@ final class JdbcRepository extends JdbcQueries implements Repository {
             }
             BusinessException.require(snapshotWrite.executeUpdate() == 1, CommonErrorCode.VERSION_CONFLICT);
             JdbcCatalogProjection.sync(connection, this, aggregate);
-            JdbcDashboardProjection.sync(connection, aggregate);
+            JdbcDashboardProjection.sync(connection, aggregate, aggregate.version(), updatedAtMs);
         } catch (SQLException e) {
             throw sqlError(e);
         }

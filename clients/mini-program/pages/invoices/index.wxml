@@ -58,33 +58,36 @@
         <text class="k">开具时间</text>
         <text class="v">{{item.issuedText}}</text>
       </view>
-      <view wx:if="{{item.rejectReason}}" class="error" style="margin-top:10rpx">
-        驳回原因：{{item.rejectReason}}
+      <view wx:if="{{item.rejectReasonText}}" class="error" style="margin-top:10rpx">
+        驳回原因：{{item.rejectReasonText}}
       </view>
-      <view wx:if="{{item.redFlushReason || item.redFlushInvoiceNo}}" class="note" style="margin-top:10rpx">
-        {{(item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '历史红冲记录（对应原蓝票）：' : '红冲说明：'}}{{item.redFlushReason || ''}}{{item.redFlushInvoiceNo ? (((item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '（历史红字发票号：' : '（红字发票号：') + item.redFlushInvoiceNo + '）') : ''}}
+      <view wx:if="{{item.redFlushReasonText || item.redFlushInvoiceNo}}" class="note" style="margin-top:10rpx">
+        {{(item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '历史红冲记录（对应原蓝票）：' : '红冲说明：'}}{{item.redFlushReasonText || ''}}{{item.redFlushInvoiceNo ? (((item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '（历史红字发票号：' : '（红字发票号：') + item.redFlushInvoiceNo + '）') : ''}}
       </view>
-      <view class="row" style="margin-top:12rpx">
-        <button wx:if="{{!item.historyOpen && (item.invoiceNo || item.redFlushInvoiceNo || item.history.length)}}" class="secondary" size="mini" data-id="{{item.id}}" bindtap="openHistory" disabled="{{busy}}">查看票据历史</button>
-        <view wx:if="{{item.historyOpen}}">
-          <view wx:for="{{item.history}}" wx:for-item="doc" wx:key="archivePosition">
-            <text>{{doc.number === doc.blueInvoiceNo ? '蓝票 ' + doc.number : '红票 ' + doc.number + '（对应原蓝字票 ' + doc.blueInvoiceNo + '）'}}</text>
-            <button wx:if="{{doc.evidenceId}}" class="secondary" size="mini" data-evidence-id="{{doc.evidenceId}}" bindtap="openPdf">查看 PDF</button>
-          </view>
-          <text wx:if="{{!item.history.length}}">暂无历史票据</text>
+      <view wx:if="{{item.historyOpen}}" class="invoice-history">
+        <view class="invoice-history-head">
+          <text class="invoice-history-title">票据历史</text>
+          <text class="invoice-history-toggle" data-id="{{item.id}}" bindtap="closeHistory">收起</text>
         </view>
-        <button wx:if="{{item.evidenceId}}" class="primary" size="mini" data-evidence-id="{{item.evidenceId}}" bindtap="openPdf" disabled="{{busy}}">
-          查看电子发票
-        </button>
-        <button wx:if="{{item.redFlushEvidenceId}}" class="secondary" size="mini" data-evidence-id="{{item.redFlushEvidenceId}}" bindtap="openPdf" disabled="{{busy}}">
-          {{(item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '查看历史红字发票' : '查看红字发票'}}
-        </button>
-        <button wx:if="{{item.canResubmit}}" class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">
-          重新开票
-        </button>
-        <button wx:elif="{{item.state === 'RED_FLUSHED'}}" class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">
-          查看订单
-        </button>
+        <view wx:for="{{item.history}}" wx:for-item="doc" wx:key="archivePosition" class="invoice-history-item">
+          <view class="invoice-history-meta">
+            <view class="invoice-history-no">
+              <text class="tag {{doc.number === doc.blueInvoiceNo ? 'tag-blue' : 'tag-red'}}">{{doc.number === doc.blueInvoiceNo ? '蓝票' : '红票'}}</text>
+              <text class="mono invoice-history-code">{{doc.number}}</text>
+            </view>
+            <view wx:if="{{doc.number !== doc.blueInvoiceNo && doc.blueInvoiceNo}}" class="muted invoice-history-sub">对应原蓝字票：{{doc.blueInvoiceNo}}</view>
+          </view>
+          <button wx:if="{{doc.evidenceId}}" class="secondary invoice-history-pdf" size="mini" data-evidence-id="{{doc.evidenceId}}" bindtap="openPdf" disabled="{{busy}}">查看 PDF</button>
+        </view>
+        <view wx:if="{{!item.history.length}}" class="muted invoice-history-empty">暂无历史票据</view>
+      </view>
+      <view class="row invoice-actions" style="margin-top:12rpx">
+        <button wx:if="{{!item.historyOpen && (item.invoiceNo || item.redFlushInvoiceNo || item.history.length)}}" class="secondary" size="mini" data-id="{{item.id}}" bindtap="openHistory" disabled="{{busy}}">查看票据历史</button>
+        <button wx:elif="{{item.historyOpen}}" class="secondary" size="mini" data-id="{{item.id}}" bindtap="closeHistory" disabled="{{busy}}">收起票据历史</button>
+        <button wx:if="{{item.evidenceId}}" class="primary" size="mini" data-evidence-id="{{item.evidenceId}}" bindtap="openPdf" disabled="{{busy}}">查看电子发票</button>
+        <button wx:if="{{item.redFlushEvidenceId}}" class="secondary" size="mini" data-evidence-id="{{item.redFlushEvidenceId}}" bindtap="openPdf" disabled="{{busy}}">{{(item.state === 'ISSUED' || item.state === 'REQUESTED' || item.state === 'REJECTED') ? '查看历史红字发票' : '查看红字发票'}}</button>
+        <button wx:if="{{item.canResubmit}}" class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">重新开票</button>
+        <button wx:elif="{{item.state === 'RED_FLUSHED'}}" class="secondary" size="mini" data-order-id="{{item.orderId}}" bindtap="openOrder" disabled="{{busy}}">查看订单</button>
       </view>
     </view>
   </block>
