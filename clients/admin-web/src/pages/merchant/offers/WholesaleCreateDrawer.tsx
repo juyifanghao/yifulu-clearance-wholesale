@@ -1,6 +1,5 @@
-import { centsToYuan, parseYuanToCents, parseOptionalYuanToCents } from "../../../domain/money";
 import { useEffect, useMemo, useState } from "react";
-import { Icon, formatCategory, shortCode } from "../../../components/ui";
+import { Icon, formatCategory } from "../../../components/ui";
 import { api } from "../../../services/api";
 import type {
   CategoryOption,
@@ -27,14 +26,33 @@ import {
   type BatchSkuRow,
   type WholesaleSavedDraft,
   WHOLESALE_UNIT_PILLS,
-  makeIdempotencyKey,
   readSavedWholesaleDraft,
   writeSavedWholesaleDraft,
   clearSavedWholesaleDraft,
   formatDiscountTag,
   formatMixedPolicySummary,
-  makeBatchRow,
 } from "./offerHelpers";
+import {
+  MAX_BATCH_SPEC_DIMENSIONS,
+  addBatchDimension,
+  appendEmptyBatchRow,
+  buildCreatedWholesaleOfferPair,
+  buildWholesaleDraftSnapshot,
+  createInitialBatchRows,
+  duplicateBatchRow,
+  markBatchRowFailed,
+  markBatchRowSubmitting,
+  markBatchRowSucceeded,
+  patchBatchRow,
+  removeBatchDimension,
+  removeBatchRowById,
+  restoreBatchRowsFromDraft,
+  summarizeBatchRows,
+  validateAndBuildBatchRowPlans,
+  validateSharedWholesaleFields,
+  validateSingleWholesaleFields,
+} from "./wholesaleCreateModel";
+import { WholesaleVariantEditor } from "./WholesaleVariantEditor";
 
 export function WholesaleCreateDrawer({
   merchantId,
@@ -139,17 +157,17 @@ export function WholesaleCreateDrawer({
 
   // Batch Variant Matrix state
   const [batchSpecKeys, setBatchSpecKeys] = useState<string[]>(() =>
-    seed?.specKeys && seed.specKeys.length > 0 ? seed.specKeys : ["规格"],
+    seed?.specKeys && seed.specKeys.length > 0
+      ? seed.specKeys.slice(0, MAX_BATCH_SPEC_DIMENSIONS)
+      : ["规格"],
   );
   const [newSpecDimInput, setNewSpecDimInput] = useState("");
   const [batchRows, setBatchRows] = useState<BatchSkuRow[]>(() => {
     const keys =
-      seed?.specKeys && seed.specKeys.length > 0 ? seed.specKeys : ["规格"];
-    const prefix = `SKU-${baseCodeSeed}`;
-    return [
-      makeBatchRow(prefix, 0, keys),
-      makeBatchRow(prefix, 1, keys),
-    ];
+      seed?.specKeys && seed.specKeys.length > 0
+        ? seed.specKeys.slice(0, MAX_BATCH_SPEC_DIMENSIONS)
+        : ["规格"];
+    return createInitialBatchRows(`SKU-${baseCodeSeed}`, keys);
   });
 
   const [fulfillmentMode, setFulfillmentMode] = useState<FulfillmentMode>(
@@ -223,40 +241,35 @@ export function WholesaleCreateDrawer({
   useEffect(() => {
     if (!userEdited || !merchantId) return;
     const timer = window.setTimeout(() => {
-      writeSavedWholesaleDraft(merchantId, {
-        savedAt: new Date().toISOString(),
-        publishMode,
-        category,
-        title,
-        appendSpecToTitle,
-        spuId,
-        skuCode,
-        unit,
-        minOrderQty,
-        purchaseStep,
-        tiers,
-        specs,
-        batchSpecKeys,
-        batchRows: batchRows
-          .filter((r) => r.status !== "SUCCESS")
-          .map((r) => ({
-            specValues: r.specValues,
-            skuCode: r.skuCode,
-            overrideBasePriceYuan: r.overrideBasePriceYuan,
-            stock: r.stock,
-            supplierSkuCode: r.supplierSkuCode,
-          })),
-        mixedGroupId,
-        fulfillmentMode,
-        supplierId,
-        supplierSkuCode,
-        supplierCostYuan,
-        deliveryMethods: Array.from(deliveryMethods),
-        deliveryFeeYuan,
-        initialStock,
-        description,
-        images: images.map((img) => ({ id: img.id, name: img.name ?? "" })),
-      });
+      writeSavedWholesaleDraft(
+        merchantId,
+        buildWholesaleDraftSnapshot({
+          savedAt: new Date().toISOString(),
+          publishMode,
+          category,
+          title,
+          appendSpecToTitle,
+          spuId,
+          skuCode,
+          unit,
+          minOrderQty,
+          purchaseStep,
+          tiers,
+          specs,
+          batchSpecKeys,
+          batchRows,
+          mixedGroupId,
+          fulfillmentMode,
+          supplierId,
+          supplierSkuCode,
+          supplierCostYuan,
+          deliveryMethods,
+          deliveryFeeYuan,
+          initialStock,
+          description,
+          images,
+        }),
+      );
     }, 350);
     return () => window.clearTimeout(timer);
   }, [
@@ -301,14 +314,17 @@ export function WholesaleCreateDrawer({
     if (d.purchaseStep) setPurchaseStep(d.purchaseStep);
     if (d.tiers?.length) setTiers(d.tiers);
     if (d.specs?.length) setSpecs(d.specs);
-    if (d.batchSpecKeys?.length) setBatchSpecKeys(d.batchSpecKeys);
+    const restoredSpecKeys = d.batchSpecKeys?.length
+      ? d.batchSpecKeys.slice(0, MAX_BATCH_SPEC_DIMENSIONS)
+      : ["规格"];
+    if (d.batchSpecKeys?.length) setBatchSpecKeys(restoredSpecKeys);
     if (d.batchRows?.length) {
-      const keys = d.batchSpecKeys?.length ? d.batchSpecKeys : ["规格"];
       setBatchRows(
-        d.batchRows.map((row, idx) => ({
-          ...makeBatchRow(`SKU-${baseCodeSeed}`, idx, keys, row),
-          skuCode: row.skuCode || `SKU-${baseCodeSeed}-0${idx + 1}`,
-        })),
+        restoreBatchRowsFromDraft(
+          d.batchRows,
+          restoredSpecKeys,
+          `SKU-${baseCodeSeed}`,
+        ),
       );
     }
     setMixedGroupId(d.mixedGroupId ?? "");
@@ -440,51 +456,25 @@ export function WholesaleCreateDrawer({
 
   // Batch Matrix Row Helpers
   const addBatchSpecDimension = () => {
-    const trimmed = newSpecDimInput.trim();
-    if (!trimmed) return;
-    if (batchSpecKeys.includes(trimmed)) {
-      setError(`规格维度「${trimmed}」已存在`);
-      return;
-    }
-    if (batchSpecKeys.length >= 4) {
-      setError("批量矩阵最多设置 4 个规格维度");
+    const result = addBatchDimension(batchSpecKeys, batchRows, newSpecDimInput);
+    if (result.status === "EMPTY") return;
+    if (result.status === "ERROR") {
+      setError(result.error);
       return;
     }
     markEdited();
     setError("");
-    const nextKeys = [...batchSpecKeys, trimmed];
-    setBatchSpecKeys(nextKeys);
-    setBatchRows((prev) =>
-      prev.map((row) =>
-        row.status === "SUCCESS"
-          ? row
-          : {
-              ...row,
-              idempotencyKey: makeIdempotencyKey(),
-              specValues: { ...row.specValues, [trimmed]: "" },
-            },
-      ),
-    );
+    setBatchSpecKeys(result.nextKeys);
+    setBatchRows(result.nextRows);
     setNewSpecDimInput("");
   };
 
   const removeBatchSpecDimension = (dimKey: string) => {
-    if (batchSpecKeys.length <= 1) return;
-    if (batchRows.some((r) => r.status === "SUCCESS")) return;
+    const result = removeBatchDimension(batchSpecKeys, batchRows, dimKey);
+    if (!result.changed) return;
     markEdited();
-    const nextKeys = batchSpecKeys.filter((k) => k !== dimKey);
-    setBatchSpecKeys(nextKeys);
-    setBatchRows((prev) =>
-      prev.map((row) => {
-        const copy = { ...row.specValues };
-        delete copy[dimKey];
-        return {
-          ...row,
-          idempotencyKey: makeIdempotencyKey(),
-          specValues: copy,
-        };
-      }),
-    );
+    setBatchSpecKeys(result.nextKeys);
+    setBatchRows(result.nextRows);
   };
 
   const updateBatchRow = (
@@ -492,307 +482,85 @@ export function WholesaleCreateDrawer({
     updater: (row: BatchSkuRow) => Partial<BatchSkuRow>,
   ) => {
     markEdited();
-    setBatchRows((prev) =>
-      prev.map((row) => {
-        if (row.rowId !== rowId || row.status === "SUCCESS") return row;
-        return {
-          ...row,
-          ...updater(row),
-          idempotencyKey: makeIdempotencyKey(),
-          status: "IDLE",
-          errorMsg: "",
-        };
-      }),
-    );
+    setBatchRows((prev) => patchBatchRow(prev, rowId, updater));
   };
 
   const handleAddEmptyBatchRow = () => {
     markEdited();
-    setBatchRows((prev) => [
-      ...prev,
-      makeBatchRow(`SKU-${baseCodeSeed}`, prev.length, batchSpecKeys),
-    ]);
+    setBatchRows((prev) =>
+      appendEmptyBatchRow(prev, `SKU-${baseCodeSeed}`, batchSpecKeys),
+    );
   };
 
   const handleCopyPreviousBatchRow = (sourceIndex?: number) => {
     markEdited();
-    setBatchRows((prev) => {
-      const idx =
-        typeof sourceIndex === "number" ? sourceIndex : prev.length - 1;
-      const source = prev[idx];
-      if (!source) {
-        return [
-          ...prev,
-          makeBatchRow(`SKU-${baseCodeSeed}`, prev.length, batchSpecKeys),
-        ];
-      }
-      return [
-        ...prev,
-        makeBatchRow(`SKU-${baseCodeSeed}`, prev.length, batchSpecKeys, {
-          specValues: { ...source.specValues },
-          overrideBasePriceYuan: source.overrideBasePriceYuan,
-          stock: source.stock,
-          supplierSkuCode: source.supplierSkuCode,
-        }),
-      ];
-    });
+    setBatchRows((prev) =>
+      duplicateBatchRow(
+        prev,
+        `SKU-${baseCodeSeed}`,
+        batchSpecKeys,
+        sourceIndex,
+      ),
+    );
   };
 
   const handleRemoveBatchRow = (rowId: string) => {
     markEdited();
-    setBatchRows((prev) =>
-      prev.length <= 1 ? prev : prev.filter((row) => row.rowId !== rowId),
-    );
+    setBatchRows((prev) => removeBatchRowById(prev, rowId));
   };
 
   const basePriceNum = Number.parseFloat(tiers[0]?.unitPrice ?? "0");
 
-  const validateSharedFields = (): {
-    moq: number;
-    step: number;
-    feeCents: number;
-    resolvedCostCents: number | null;
-    activeMethods: DeliveryMethod[];
-    parsedTiers: Array<{
-      threshold: number;
-      unitPriceCents: number;
-      unitPrice: number;
-    }>;
-  } | null => {
-    if (!canCreate) {
-      setError("当前账号无权发布批发商品或商家未处于营业状态");
-      return null;
-    }
-    if (!category || /[\u4e00-\u9fa5]/.test(category)) {
-      setError("请选择有效的商品分类");
-      return null;
-    }
-    if (!title.trim()) {
-      setError("请填写批发商品标题");
-      return null;
-    }
-    if (!spuId.trim()) {
-      setError("请填写同款款号");
-      return null;
-    }
-    if (!unit.trim()) {
-      setError("请填写计价单位（如：件、箱、包）");
-      return null;
-    }
-    if (
-      selectedMixedPolicy?.thresholdType === "QUANTITY" &&
-      selectedMixedPolicy.quantityUnit &&
-      unit.trim() !== selectedMixedPolicy.quantityUnit
-    ) {
-      setError(
-        `所选混批规则要求计价单位统一为「${selectedMixedPolicy.quantityUnit}」`,
-      );
-      return null;
-    }
-    const moq = Number(minOrderQty);
-    const step = Number(purchaseStep);
-    const feeCents = parseOptionalYuanToCents(deliveryFeeYuan);
-    if (!Number.isInteger(moq) || moq < 1) {
-      setError("最小起批量必须为大于等于 1 的整数");
-      return null;
-    }
-    if (!Number.isInteger(step) || step < 1) {
-      setError("加购步长必须为大于等于 1 的整数");
-      return null;
-    }
-    if (feeCents === null || Number(deliveryFeeYuan) < 0) {
-      setError("运费金额不能为负数");
-      return null;
-    }
-    if (fulfillmentMode === "SUPPLIER_DROPSHIP" && !supplierId.trim()) {
-      setError("请选择合作代发供应商");
-      return null;
-    }
-    const hasCost = fulfillmentMode === "SUPPLIER_DROPSHIP" && supplierCostYuan.trim();
-    const resolvedCostCents = hasCost ? parseYuanToCents(supplierCostYuan) : null;
-    if (hasCost && (resolvedCostCents === null || resolvedCostCents < 0)) {
-      setError("请填写有效的代发结算底价");
-      return null;
-    }
-    const activeMethods: DeliveryMethod[] =
-      fulfillmentMode === "SUPPLIER_DROPSHIP"
-        ? ["SHIP"]
-        : Array.from(deliveryMethods);
-    if (activeMethods.length === 0) {
-      setError("请至少选择一种交付方式（快递发货 / 到店自提）");
-      return null;
-    }
-    if (images.length === 0) {
-      setError("请至少上传 1 张商品实拍图");
-      return null;
-    }
-
-    const parsedTiers: Array<{
-      threshold: number;
-      unitPriceCents: number;
-      unitPrice: number;
-    }> = [];
-    for (let i = 0; i < tiers.length; i += 1) {
-      const th = i === 0 ? 1 : Number(tiers[i].threshold);
-      const cents = parseYuanToCents(tiers[i].unitPrice);
-      if (!Number.isInteger(th) || th < 1) {
-        setError(`第 ${i + 1} 档起订数量必须为正整数`);
-        return null;
-      }
-      if (cents === null || cents <= 0) {
-        setError(`第 ${i + 1} 档单价必须大于 0`);
-        return null;
-      }
-      if (i > 0 && th <= parsedTiers[i - 1].threshold) {
-        setError("阶梯起订数量必须严格递增");
-        return null;
-      }
-      if (i > 0 && cents > parsedTiers[i - 1].unitPriceCents) {
-        setError("阶梯单价不能高于前一档");
-        return null;
-      }
-      parsedTiers.push({
-        threshold: th,
-        unitPriceCents: cents,
-        unitPrice: centsToYuan(cents),
-      });
-    }
-
-    return {
-      moq,
-      step,
-      feeCents,
-      resolvedCostCents,
-      activeMethods,
-      parsedTiers,
-    };
-  };
-
-  const buildCreatedPair = (params: {
-    createdId: string;
-    effectiveSpuId: string;
-    effectiveSkuCode: string;
-    effectiveTitle: string;
-    effectiveDesc: string;
-    specsRecord: Record<string, string>;
-    rowTiers: Array<{
-      threshold: number;
-      unitPriceCents: number;
-      unitPrice: number;
-    }>;
-    moq: number;
-    step: number;
-    stock: number;
-    feeCents: number;
-    activeMethods: DeliveryMethod[];
-    effectiveSupplierSku: string;
-    resolvedCostCents: number | null;
-  }): { product: Product; detail: MerchantWholesaleDetail } => {
-    const specsText = Object.entries(params.specsRecord)
-      .map(([k, v]) => `${k}：${v}`)
-      .join(" · ");
-    const detail: MerchantWholesaleDetail = {
-      id: params.createdId,
-      version: 0,
-      merchantId,
-      spuId: params.effectiveSpuId,
-      skuCode: params.effectiveSkuCode,
-      title: params.effectiveTitle,
+  const validateSharedFields = () => {
+    const result = validateSharedWholesaleFields({
+      canCreate,
       category,
-      unit: unit.trim(),
-      minOrderQty: params.moq,
-      purchaseStep: params.step,
-      tiers: params.rowTiers.map((t) => ({
-        threshold: t.threshold,
-        unitPriceCents: t.unitPriceCents,
-      })),
-      mixedGroupId: mixedGroupId.trim(),
-      deliveryMethods: params.activeMethods,
-      deliveryFeeCents: params.feeCents,
-      description: params.effectiveDesc,
-      images: images.map((img) => img.id),
-      specs: params.specsRecord,
+      title,
+      spuId,
+      unit,
+      selectedMixedPolicy,
+      minOrderQty,
+      purchaseStep,
+      deliveryFeeYuan,
       fulfillmentMode,
-      supplierId:
-        fulfillmentMode === "SUPPLIER_DROPSHIP" ? supplierId.trim() : "",
-      supplierSkuCode:
-        fulfillmentMode === "SUPPLIER_DROPSHIP"
-          ? params.effectiveSupplierSku
-          : "",
-      supplierCostCents: params.resolvedCostCents,
-    };
-    const product: Product = {
-      id: params.createdId,
-      listingId: params.createdId,
-      stockId: params.createdId,
-      offerId: params.createdId,
-      offerVersion: 0,
-      listingVersion: 0,
-      contentVersion: 0,
-      inventoryVersion: 0,
-      title: params.effectiveTitle,
-      mode: "wholesale",
-      status: "PENDING_REVIEW",
-      merchantId,
-      merchantName,
-      category,
-      price:
-        params.rowTiers[params.rowTiers.length - 1]?.unitPrice ??
-        params.rowTiers[0].unitPrice,
-      stock: params.stock,
-      sold: 0,
-      updatedAt: "刚刚",
-      cover: params.effectiveTitle.slice(0, 1) || "品",
-      accent: "mint",
-      minOrderQty: params.moq,
-      purchaseStep: params.step,
-      skuCount: 1,
-      skuCode: params.effectiveSkuCode,
-      specs: specsText,
-      unit: unit.trim(),
-      tiers: params.rowTiers.map((t) => ({
-        threshold: t.threshold,
-        unitPrice: t.unitPrice,
-      })),
-      quoteStatus: "PENDING",
-      stockSource:
-        fulfillmentMode === "SUPPLIER_DROPSHIP" ? "DROPSHIP" : "SELF",
-      evidenceId: images[0]?.id,
-      imageUrl: images[0]?.previewUrl,
-    };
-    return { product, detail };
+      supplierId,
+      supplierCostYuan,
+      deliveryMethods,
+      imageCount: images.length,
+      tiers,
+    });
+    if (!result.ok) {
+      setError(result.error);
+      return null;
+    }
+    return result.value;
   };
 
   const submitSingle = async () => {
     const shared = validateSharedFields();
     if (!shared) return;
-    if (!skuCode.trim()) {
-      setError("请填写唯一的规格货号");
+    const singleResult = validateSingleWholesaleFields({
+      spuId,
+      skuCode,
+      title,
+      unit,
+      description,
+      initialStock,
+      specs,
+      moq: shared.moq,
+    });
+    if (!singleResult.ok) {
+      setError(singleResult.error);
       return;
     }
-    const stock = Number(initialStock);
-    if (!Number.isInteger(stock) || stock < 0 || stock > 1_000_000) {
-      setError("初始库存必须为 0 - 1,000,000 之间的整数");
-      return;
-    }
-    const specsRecord: Record<string, string> = {};
-    for (const pair of specs) {
-      const k = pair.key.trim();
-      const v = pair.value.trim();
-      if (!k && !v) continue;
-      if (!k || !v) {
-        setError("商品规格项需同时填写规格名与规格值，或清空整行");
-        return;
-      }
-      specsRecord[k] = v;
-    }
-
-    const effectiveSpuId = spuId.trim();
-    const effectiveSkuCode = skuCode.trim();
-    const effectiveTitle = title.trim();
-    const effectiveDesc =
-      description.trim() ||
-      `${effectiveTitle}，${shared.moq}${unit.trim()}起批，品质直供`;
+    const {
+      effectiveSpuId,
+      effectiveSkuCode,
+      effectiveTitle,
+      effectiveDesc,
+      specsRecord,
+      stock,
+    } = singleResult.value;
 
     setError("");
     setSubmitting(true);
@@ -833,7 +601,15 @@ export function WholesaleCreateDrawer({
         }
       }
 
-      const pair = buildCreatedPair({
+      const pair = buildCreatedWholesaleOfferPair({
+        merchantId,
+        merchantName,
+        category,
+        unit,
+        mixedGroupId,
+        fulfillmentMode,
+        supplierId,
+        images,
         createdId,
         effectiveSpuId,
         effectiveSkuCode,
@@ -871,103 +647,33 @@ export function WholesaleCreateDrawer({
     }
 
     // Pre-validate every pending row before firing network calls
-    const overridePrices = new Map<string, number>();
-    const seenSkuCodes = new Set<string>(
-      batchRows
-        .filter((r) => r.status === "SUCCESS")
-        .map((r) => r.skuCode.trim().toUpperCase()),
-    );
-    for (let idx = 0; idx < batchRows.length; idx += 1) {
-      const row = batchRows[idx];
-      if (row.status === "SUCCESS") continue;
-      const rowLabel = `第 ${idx + 1} 行规格`;
-      const code = row.skuCode.trim();
-      if (!code) {
-        setError(`${rowLabel}：请填写店内规格货号`);
-        return;
-      }
-      if (seenSkuCodes.has(code.toUpperCase())) {
-        setError(`${rowLabel}：规格货号「${code}」与同批其他行重复`);
-        return;
-      }
-      seenSkuCodes.add(code.toUpperCase());
-
-      const hasAnySpec = batchSpecKeys.some(
-        (k) => (row.specValues[k] ?? "").trim().length > 0,
-      );
-      if (!hasAnySpec) {
-        setError(`${rowLabel}：请至少填写一项规格属性值`);
-        return;
-      }
-      const stockNum = Number(row.stock);
-      if (!Number.isInteger(stockNum) || stockNum < 0 || stockNum > 1_000_000) {
-        setError(`${rowLabel}：初始库存必须为 0 - 1,000,000 的整数`);
-        return;
-      }
-      if (row.overrideBasePriceYuan.trim()) {
-        const overCents = parseYuanToCents(row.overrideBasePriceYuan);
-        if (overCents === null || overCents <= 0) {
-          setError(`${rowLabel}：独立首档价必须大于 0 元`);
-          return;
-        }
-        overridePrices.set(row.rowId, overCents);
-      }
+    const plansResult = validateAndBuildBatchRowPlans({
+      batchRows,
+      batchSpecKeys,
+      title,
+      appendSpecToTitle,
+      description,
+      unit,
+      supplierSkuCode,
+      shared,
+    });
+    if (!plansResult.ok) {
+      setError(plansResult.error);
+      return;
     }
 
     setError("");
     setSubmitting(true);
     const effectiveSpuId = spuId.trim();
+    const alreadySucceededCount = batchRows.filter(
+      (r) => r.status === "SUCCESS",
+    ).length;
     let newlySucceeded = 0;
     let failedCount = 0;
 
     try {
-      for (const row of batchRows) {
-        if (row.status === "SUCCESS") continue;
-
-        setBatchRows((prev) =>
-          prev.map((item) =>
-            item.rowId === row.rowId
-              ? { ...item, status: "SUBMITTING", errorMsg: "" }
-              : item,
-          ),
-        );
-
-        const specsRecord: Record<string, string> = {};
-        const specParts: string[] = [];
-        for (const dimKey of batchSpecKeys) {
-          const val = (row.specValues[dimKey] ?? "").trim();
-          if (dimKey.trim() && val) {
-            specsRecord[dimKey.trim()] = val;
-            specParts.push(val);
-          }
-        }
-
-        const effectiveTitle =
-          appendSpecToTitle && specParts.length > 0
-            ? `${title.trim()} ${specParts.join(" ")}`
-            : title.trim();
-        const effectiveDesc =
-          description.trim() ||
-          `${effectiveTitle}，${shared.moq}${unit.trim()}起批，品质直供`;
-        const effectiveSkuCode = row.skuCode.trim();
-        const stockNum = Number(row.stock);
-
-        let rowTiers = shared.parsedTiers;
-        const overCents = overridePrices.get(row.rowId);
-        if (overCents !== undefined) {
-          rowTiers = shared.parsedTiers.map((t, tIdx) => {
-            const nextCents =
-              tIdx === 0 ? overCents : Math.min(t.unitPriceCents, overCents);
-            return {
-              threshold: t.threshold,
-              unitPriceCents: nextCents,
-              unitPrice: centsToYuan(nextCents),
-            };
-          });
-        }
-
-        const rowSupplierSku =
-          row.supplierSkuCode.trim() || supplierSkuCode.trim();
+      for (const plan of plansResult.value) {
+        setBatchRows((prev) => markBatchRowSubmitting(prev, plan.rowId));
 
         try {
           let createdId = `off_${Date.now()}_${Math.random()
@@ -978,22 +684,22 @@ export function WholesaleCreateDrawer({
               {
                 merchantId,
                 spuId: effectiveSpuId,
-                skuCode: effectiveSkuCode,
-                title: effectiveTitle,
+                skuCode: plan.effectiveSkuCode,
+                title: plan.effectiveTitle,
                 category,
                 unit: unit.trim(),
                 minOrderQty: shared.moq,
                 purchaseStep: shared.step,
-                tiers: rowTiers.map((t) => ({
+                tiers: plan.rowTiers.map((t) => ({
                   threshold: t.threshold,
                   unitPriceCents: t.unitPriceCents,
                 })),
                 mixedGroupId: mixedGroupId.trim(),
-                specs: specsRecord,
+                specs: plan.specsRecord,
                 deliveryMethods: shared.activeMethods,
                 deliveryFeeCents: shared.feeCents,
-                stock: stockNum,
-                description: effectiveDesc,
+                stock: plan.stock,
+                description: plan.effectiveDesc,
                 images: images.map((img) => img.id),
                 fulfillmentMode,
                 supplierId:
@@ -1001,71 +707,61 @@ export function WholesaleCreateDrawer({
                     ? supplierId.trim()
                     : "",
                 supplierSkuCode:
-                  fulfillmentMode === "SUPPLIER_DROPSHIP" ? rowSupplierSku : "",
+                  fulfillmentMode === "SUPPLIER_DROPSHIP"
+                    ? plan.effectiveSupplierSku
+                    : "",
                 supplierCostCents: shared.resolvedCostCents,
               },
-              row.idempotencyKey,
+              plan.idempotencyKey,
             );
             if (res && typeof (res as { id?: string }).id === "string") {
               createdId = (res as { id: string }).id;
             }
           }
 
-          const pair = buildCreatedPair({
+          const pair = buildCreatedWholesaleOfferPair({
+            merchantId,
+            merchantName,
+            category,
+            unit,
+            mixedGroupId,
+            fulfillmentMode,
+            supplierId,
+            images,
             createdId,
             effectiveSpuId,
-            effectiveSkuCode,
-            effectiveTitle,
-            effectiveDesc,
-            specsRecord,
-            rowTiers,
+            effectiveSkuCode: plan.effectiveSkuCode,
+            effectiveTitle: plan.effectiveTitle,
+            effectiveDesc: plan.effectiveDesc,
+            specsRecord: plan.specsRecord,
+            rowTiers: plan.rowTiers,
             moq: shared.moq,
             step: shared.step,
-            stock: stockNum,
+            stock: plan.stock,
             feeCents: shared.feeCents,
             activeMethods: shared.activeMethods,
-            effectiveSupplierSku: rowSupplierSku,
+            effectiveSupplierSku: plan.effectiveSupplierSku,
             resolvedCostCents: shared.resolvedCostCents,
           });
           onBatchItemCreated(pair.product, pair.detail);
           newlySucceeded += 1;
           setBatchRows((prev) =>
-            prev.map((item) =>
-              item.rowId === row.rowId
-                ? {
-                    ...item,
-                    status: "SUCCESS",
-                    errorMsg: "",
-                    createdOfferId: createdId,
-                  }
-                : item,
-            ),
+            markBatchRowSucceeded(prev, plan.rowId, createdId),
           );
         } catch (rowCause) {
           failedCount += 1;
           const msg = formatMerchantError(rowCause, "该规格提交未成功");
-          setBatchRows((prev) =>
-            prev.map((item) =>
-              item.rowId === row.rowId
-                ? { ...item, status: "FAILED", errorMsg: msg }
-                : item,
-            ),
-          );
+          setBatchRows((prev) => markBatchRowFailed(prev, plan.rowId, msg));
         }
       }
 
+      const totalPublished = alreadySucceededCount + newlySucceeded;
       if (failedCount === 0) {
-        const totalPublished =
-          batchRows.filter((r) => r.status === "SUCCESS").length +
-          newlySucceeded;
         clearSavedWholesaleDraft(merchantId);
         await onCompleted(totalPublished, true);
       } else {
         setError(
-          `已发布 ${
-            batchRows.filter((r) => r.status === "SUCCESS").length +
-            newlySucceeded
-          } 个规格，仍有 ${failedCount} 个未通过。修正红框项后可点击底部按钮重试。`,
+          `已发布 ${totalPublished} 个规格，仍有 ${failedCount} 个未通过。修正红框项后可点击底部按钮重试。`,
         );
       }
     } finally {
@@ -1073,13 +769,11 @@ export function WholesaleCreateDrawer({
     }
   };
 
-  const succeededBatchCount = batchRows.filter(
-    (r) => r.status === "SUCCESS",
-  ).length;
-  const failedBatchCount = batchRows.filter(
-    (r) => r.status === "FAILED",
-  ).length;
-  const pendingBatchCount = batchRows.length - succeededBatchCount;
+  const {
+    succeededCount: succeededBatchCount,
+    failedCount: failedBatchCount,
+    pendingCount: pendingBatchCount,
+  } = summarizeBatchRows(batchRows);
 
   return (
     <SupplierDrawer
@@ -1572,225 +1266,25 @@ export function WholesaleCreateDrawer({
             )}
           </div>
         ) : (
-          <div className="quote-editor-section">
-            <div className="quote-tier-heading">
-              <b>批量添加规格（{batchRows.length} 个）</b>
-              {failedBatchCount > 0 && (
-                <small>修正标红行后可单独重试</small>
-              )}
-            </div>
-
-            <div className="batch-dim-bar">
-              <div className="member-tag-list">
-                {batchSpecKeys.map((dim) => (
-                  <span className="member-tag-chip" key={dim}>
-                    <b>{dim}</b>
-                    {batchSpecKeys.length > 1 && succeededBatchCount === 0 && (
-                      <button
-                        type="button"
-                        onClick={() => removeBatchSpecDimension(dim)}
-                        aria-label={`移除维度${dim}`}
-                      >
-                        <Icon name="close" size={12} />
-                      </button>
-                    )}
-                  </span>
-                ))}
-              </div>
-              {batchSpecKeys.length < 4 && succeededBatchCount === 0 && (
-                <div className="batch-dim-add">
-                  <input
-                    value={newSpecDimInput}
-                    onChange={(e) => setNewSpecDimInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        addBatchSpecDimension();
-                      }
-                    }}
-                    placeholder="新增规格维度（如：层数 / 颜色）"
-                    aria-label="新增规格维度名称"
-                  />
-                  <button
-                    type="button"
-                    className="supplier-outline-button supplier-btn-xs"
-                    onClick={addBatchSpecDimension}
-                  >
-                    + 添加维度
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="batch-sku-matrix">
-              {batchRows.map((row, rowIdx) => {
-                const locked =
-                  row.status === "SUCCESS" || row.status === "SUBMITTING";
-                return (
-                  <div
-                    className={`batch-sku-row is-${row.status.toLowerCase()}`}
-                    key={row.rowId}
-                  >
-                    <div className="batch-sku-row-head">
-                      <span className="batch-sku-index">
-                        规格 #{rowIdx + 1}
-                      </span>
-                      <span className="batch-sku-status">
-                        {row.status === "SUCCESS" && (
-                          <i className="supplier-status-pill tone-green">
-                            <Icon name="check" size={12} /> 已发布{" "}
-                            {row.createdOfferId
-                              ? `#${shortCode(row.createdOfferId, 6)}`
-                              : ""}
-                          </i>
-                        )}
-                        {row.status === "SUBMITTING" && (
-                          <i className="supplier-status-pill tone-blue">
-                            提交中…
-                          </i>
-                        )}
-                        {row.status === "FAILED" && (
-                          <i className="supplier-status-pill tone-red">
-                            <Icon name="alert" size={12} />{" "}
-                            {row.errorMsg || "提交失败"}
-                          </i>
-                        )}
-                        {row.status === "IDLE" && (
-                          <i className="supplier-status-pill tone-gray">
-                            待提交
-                          </i>
-                        )}
-                      </span>
-                      <div className="batch-sku-row-tools">
-                        <button
-                          type="button"
-                          className="link-action-btn"
-                          disabled={submitting}
-                          onClick={() => handleCopyPreviousBatchRow(rowIdx)}
-                        >
-                          复制本行
-                        </button>
-                        <button
-                          type="button"
-                          className="quote-tier-delete"
-                          disabled={locked || batchRows.length <= 1 || submitting}
-                          onClick={() => handleRemoveBatchRow(row.rowId)}
-                          aria-label={`删除第${rowIdx + 1}行规格`}
-                        >
-                          <Icon name="close" size={14} />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="batch-sku-fields">
-                      {batchSpecKeys.map((dimKey) => (
-                        <label className="supplier-form-field" key={dimKey}>
-                          <span>
-                            {dimKey} <em>*</em>
-                          </span>
-                          <input
-                            value={row.specValues[dimKey] ?? ""}
-                            readOnly={locked}
-                            onChange={(e) =>
-                              updateBatchRow(row.rowId, (curr) => ({
-                                specValues: {
-                                  ...curr.specValues,
-                                  [dimKey]: e.target.value,
-                                },
-                              }))
-                            }
-                            placeholder={`填写${dimKey}`}
-                          />
-                        </label>
-                      ))}
-                      <label className="supplier-form-field">
-                        <span>
-                          SKU 货号 <em>*</em>
-                        </span>
-                        <input
-                          value={row.skuCode}
-                          readOnly={locked}
-                          onChange={(e) =>
-                            updateBatchRow(row.rowId, () => ({
-                              skuCode: e.target.value,
-                            }))
-                          }
-                          placeholder="店内唯一货号"
-                        />
-                      </label>
-                      <label className="supplier-form-field">
-                        <span>独立首档价（选填）</span>
-                        <div className="supplier-prefix-input">
-                          <i>¥</i>
-                          <input
-                            value={row.overrideBasePriceYuan}
-                            readOnly={locked}
-                            inputMode="decimal"
-                            onChange={(e) =>
-                              updateBatchRow(row.rowId, () => ({
-                                overrideBasePriceYuan: e.target.value,
-                              }))
-                            }
-                            placeholder={`默认 ${tiers[0]?.unitPrice || "—"}`}
-                          />
-                        </div>
-                      </label>
-                      <label className="supplier-form-field">
-                        <span>
-                          初始库存（{unit || "件"}） <em>*</em>
-                        </span>
-                        <input
-                          value={row.stock}
-                          readOnly={locked}
-                          inputMode="numeric"
-                          onChange={(e) =>
-                            updateBatchRow(row.rowId, () => ({
-                              stock: e.target.value,
-                            }))
-                          }
-                        />
-                      </label>
-                      {fulfillmentMode === "SUPPLIER_DROPSHIP" && (
-                        <label className="supplier-form-field">
-                          <span>厂家货号（选填）</span>
-                          <input
-                            value={row.supplierSkuCode}
-                            readOnly={locked}
-                            onChange={(e) =>
-                              updateBatchRow(row.rowId, () => ({
-                                supplierSkuCode: e.target.value,
-                              }))
-                            }
-                            placeholder={supplierSkuCode || "对应厂家SKU"}
-                          />
-                        </label>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="batch-matrix-actions">
-              <button
-                type="button"
-                className="quote-add-tier"
-                disabled={submitting || batchRows.length >= 30}
-                onClick={handleAddEmptyBatchRow}
-              >
-                <Icon name="plus" size={15} />
-                新增空白规格行
-              </button>
-              <button
-                type="button"
-                className="supplier-outline-button"
-                disabled={submitting || batchRows.length >= 30}
-                onClick={() => handleCopyPreviousBatchRow()}
-              >
-                复制上一行
-              </button>
-            </div>
-          </div>
+          <WholesaleVariantEditor
+            batchSpecKeys={batchSpecKeys}
+            batchRows={batchRows}
+            newSpecDimInput={newSpecDimInput}
+            defaultBasePriceYuan={tiers[0]?.unitPrice ?? ""}
+            unit={unit}
+            fulfillmentMode={fulfillmentMode}
+            defaultSupplierSkuCode={supplierSkuCode}
+            submitting={submitting}
+            succeededBatchCount={succeededBatchCount}
+            failedBatchCount={failedBatchCount}
+            onNewSpecDimInputChange={setNewSpecDimInput}
+            onAddDimension={addBatchSpecDimension}
+            onRemoveDimension={removeBatchSpecDimension}
+            onUpdateRow={updateBatchRow}
+            onAddEmptyRow={handleAddEmptyBatchRow}
+            onCopyRow={handleCopyPreviousBatchRow}
+            onRemoveRow={handleRemoveBatchRow}
+          />
         )}
 
         <div className="quote-editor-section">
