@@ -20,10 +20,18 @@ type WxHeaders = Record<string, string>;
 type WxNavigate = { url: string } & WxCallbacks;
 
 declare const wx: {
-  getStorageSync(key: string): unknown;
+  getStorageSync<T = any>(key: string): T;
   getStorageInfoSync?(): { keys: string[]; currentSize?: number; limitSize?: number };
   setStorageSync(key: string, value: unknown): void;
   removeStorageSync(key: string): void;
+  onNeedPrivacyAuthorization?(
+    callback: (
+      resolve: (result: { event: "agree" | "disagree"; buttonId?: string }) => void,
+      eventInfo?: { referrer?: string },
+    ) => void,
+  ): void;
+  openPrivacyContract?(options?: WxCallbacks): void;
+  login(options: WxCallbacks<{ code: string; errMsg?: string }>): void;
   request<T = unknown>(options: {
     url: string;
     method?: WxMethod;
@@ -31,6 +39,13 @@ declare const wx: {
     header?: WxHeaders;
     timeout?: number;
   } & WxCallbacks<{ statusCode: number; data: T }>): void;
+  requestPayment(options: {
+    timeStamp: string;
+    nonceStr: string;
+    package: string;
+    signType: string;
+    paySign: string;
+  } & WxCallbacks): void;
   uploadFile(options: { url: string; filePath: string; name: string; header?: WxHeaders }
     & WxCallbacks<{ statusCode: number; data: string }>): void;
   downloadFile(options: { url: string; header?: WxHeaders } & WxCallbacks<WxDownload>): void;
@@ -40,14 +55,39 @@ declare const wx: {
     & WxCallbacks<{ tempFiles: { tempFilePath: string; size: number }[] }>): void;
   chooseImage(options: { count?: number; sizeType?: ("original" | "compressed")[] }
     & WxCallbacks<{ tempFilePaths: string[] }>): void;
+  previewImage(options: { urls: string[]; current?: string } & WxCallbacks): void;
+  chooseAddress?(options: WxCallbacks<{
+    userName?: string;
+    telNumber?: string;
+    provinceName?: string;
+    cityName?: string;
+    countyName?: string;
+    detailInfo?: string;
+  }>): void;
+  chooseInvoiceTitle?(options: WxCallbacks<{
+    type?: string | number;
+    title?: string;
+    taxNumber?: string;
+    companyAddress?: string;
+    telephone?: string;
+    bankName?: string;
+    bankAccount?: string;
+  }>): void;
   getFileSystemManager(): { readFileSync(filePath: string): ArrayBuffer };
   arrayBufferToBase64(buffer: ArrayBuffer): string;
   navigateTo(options: WxNavigate): void;
   redirectTo(options: WxNavigate): void;
   switchTab(options: WxNavigate): void;
   navigateBack(options?: { delta?: number } & WxCallbacks): void;
-  showToast(options: { title: string; icon?: "none" | "success" | "loading" | "error" }): void;
-  showModal(options: { title?: string; content?: string } & WxCallbacks<{ confirm: boolean; cancel: boolean }>): void;
+  showToast(options: { title: string; icon?: "none" | "success" | "loading" | "error"; duration?: number } & WxCallbacks): void;
+  showModal(options: {
+    title?: string;
+    content?: string;
+    showCancel?: boolean;
+    cancelText?: string;
+    confirmText?: string;
+    confirmColor?: string;
+  } & WxCallbacks<{ confirm: boolean; cancel: boolean }>): void;
   setTabBarBadge(options: { index: number; text: string }): void;
   removeTabBarBadge(options: { index: number }): void;
   setClipboardData(options: { data: string } & WxCallbacks): void;
@@ -56,8 +96,16 @@ declare const wx: {
   makePhoneCall(options: { phoneNumber: string } & WxCallbacks): void;
 };
 
-declare function Page<T extends object>(definition: T): void;
-declare function App<T extends object>(definition: T): void;
-declare function Component<T extends object>(definition: T): void;
-declare function getApp<T extends object = Record<string, unknown>>(): T;
+declare function Page<T extends Record<string, any>>(
+  definition: T & ThisType<T & { setData(patch: Record<string, any>, callback?: () => void): void }>,
+): void;
+declare function App<T extends Record<string, any>>(definition: T & ThisType<T>): void;
+declare function Component<T extends Record<string, any>>(
+  definition: T & ThisType<T & {
+    setData(patch: Record<string, any>, callback?: () => void): void;
+    properties: Record<string, any>;
+    triggerEvent(name: string, detail?: any): void;
+  }>,
+): void;
+declare function getApp<T extends Record<string, any> = Record<string, any>>(): T;
 declare function getCurrentPages(): { route: string; options: Record<string, string> }[];

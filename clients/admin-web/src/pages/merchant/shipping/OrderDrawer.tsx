@@ -19,6 +19,7 @@ import {
   deliveryDisplayLabel,
   formatReceiverCopyText,
   quantityToShip,
+  resolveOrderShipmentValidation,
   warehouseLines,
   type DrawerMode,
 } from "./shippingHelpers";
@@ -152,15 +153,7 @@ export function OrderDrawer({
       [shipmentId]: { loading: true, error: "" },
     }));
     try {
-      const res = (await api.loadShipmentTracking(shipmentId)) as {
-        provider?: string;
-        state?: string;
-        events?: Array<{
-          time?: string;
-          description?: string;
-          location?: string;
-        }>;
-      };
+      const res = await api.loadShipmentTracking(shipmentId);
       setTrackingMap((prev) => ({
         ...prev,
         [shipmentId]: {
@@ -221,29 +214,21 @@ export function OrderDrawer({
         return;
       }
     }
-    if (order.delivery === "物流") {
-      if (!carrier.trim()) {
-        setError("请选择或填写承运物流公司");
-        return;
-      }
-      if (!trackingNo.trim()) {
-        setError("请填写真实物流单号");
-        return;
-      }
-    } else {
-      if (!pickupLocation.trim()) {
-        setError("请填写自提地点");
-        return;
-      }
-      if (new Date(pickupExpiresAt).getTime() <= Date.now()) {
-        setError("自提有效期必须晚于当前时间");
-        return;
-      }
+    const shipmentCheck = resolveOrderShipmentValidation({
+      delivery: order.delivery,
+      carrier,
+      trackingNo,
+      pickupLocation,
+      pickupExpiresAt,
+    });
+    if (shipmentCheck.error) {
+      setError(shipmentCheck.error);
+      return;
     }
     setError("");
     setBusy(true);
     try {
-      const expiresIso = new Date(pickupExpiresAt).toISOString();
+      const expiresIso = shipmentCheck.pickupExpiresIso;
       const resolvedCarrier = carrier.trim();
       const resolvedCode = resolveCarrierCode(resolvedCarrier);
       const updated = await shipMerchantOrder(order, {
@@ -274,7 +259,7 @@ export function OrderDrawer({
               fulfillmentMode: "COMPANY_WAREHOUSE",
               supplierId: "",
               pickupLocation: pickupLocation.trim(),
-              pickupExpiresAt: expiresIso,
+              pickupExpiresAt: expiresIso ?? "",
               state: "READY",
             }
           : undefined;

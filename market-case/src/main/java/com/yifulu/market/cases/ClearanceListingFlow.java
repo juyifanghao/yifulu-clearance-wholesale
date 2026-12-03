@@ -42,20 +42,22 @@ final class ClearanceListingFlow {
                 command,
                 ClearanceLot.class,
                 tx -> {
-                    var merchant = authorization.merchant(tx, actor, command.merchantId(),
+                    Merchant merchant = authorization.merchant(tx, actor, command.merchantId(),
                             PermissionCatalog.MERCHANT_CLEARANCE_CREATE);
-                    runtime.validation().requireSceneEnabled(MarketScene.CLEARANCE.name());
-                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+                    CommandValidation validation = runtime.validation();
+                    validation.requireSceneEnabled(MarketScene.CLEARANCE.name());
+                    validation.requireSellerTypeAllowed(merchant.sellerType());
                 },
                 tx -> {
                     // 1. 校验清仓板块、商家经营资质、类目、有效期、实拍图与代发供应商
-                    runtime.validation().requireSceneEnabled(MarketScene.CLEARANCE.name());
-                    var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
+                    CommandValidation validation = runtime.validation();
+                    validation.requireSceneEnabled(MarketScene.CLEARANCE.name());
+                    Merchant merchant = tx.getForUpdate(Merchant.class, command.merchantId());
                     merchant.sell(command.category());
-                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
-                    runtime.validation().requireCategory(tx, command.category(), MarketScene.CLEARANCE.name());
+                    validation.requireSellerTypeAllowed(merchant.sellerType());
+                    validation.requireCategory(tx, command.category(), MarketScene.CLEARANCE.name());
                     require(runtime.now().isBefore(command.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
-                    runtime.validation().productImages(tx, actor, command.disclosure().images());
+                    validation.productImages(tx, actor, command.disclosure().images());
                     ListingLifecycleCases.validateSupplier(
                             tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
                     // 2. 构造清仓批次、独占物理资产并初始化库存与待审核挂牌

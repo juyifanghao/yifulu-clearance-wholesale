@@ -6,7 +6,7 @@ import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.types.Checks;
-import java.util.*;
+import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 数据库中的角色定义；权限码仍由 PermissionCatalog 约束。 */

@@ -530,9 +530,11 @@ Page({
     });
   },
   receive(e) {
-    const shipment = this.data.shipments.find(
-      (x) => x.id === e.currentTarget.dataset.id,
+    const shipments = Array.isArray(this.data.shipments) ? this.data.shipments : [];
+    const shipment = shipments.find(
+      (x) => x && x.id === e.currentTarget.dataset.id,
     );
+    if (!shipment) return Promise.resolve();
     return run(this, async () => {
       const confirm = await new Promise((resolve) =>
         wx.showModal({
@@ -554,15 +556,20 @@ Page({
     this.setData({ pickup: "" });
     return run(this, async () => {
       const id = e.currentTarget.dataset.id;
-      const parcel = this.data.shipments.find((shipment) => shipment.id === id);
+      const shipments = Array.isArray(this.data.shipments) ? this.data.shipments : [];
+      const parcel = shipments.find((shipment) => shipment && shipment.id === id);
       if (!parcel || !parcel.pickupQty || parcel.pickupExpired) return;
       const value = await api.request("/api/pickup-code/" + id);
       this.setData({ pickup: value.code, pickupParcel: parcel.shortNo });
     });
   },
   history(e) {
-    const line = this.data.order.lines.find(
-      (x) => x.lineId === e.currentTarget.dataset.id,
+    const lines =
+      this.data.order && Array.isArray(this.data.order.lines)
+        ? this.data.order.lines
+        : [];
+    const line = lines.find(
+      (x) => x && x.lineId === e.currentTarget.dataset.id,
     );
     if (!line || !line.disclosureSnapshot) return;
     try {

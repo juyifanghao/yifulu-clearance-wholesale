@@ -3,11 +3,15 @@ import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.LinePricing;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 已持久化的短期结算快照。不是锁货，提交时必须复核所有绑定版本。 */
 @AggregateCode("CheckoutQuote")

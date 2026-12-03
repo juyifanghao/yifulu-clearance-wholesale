@@ -3,7 +3,10 @@ package com.yifulu.market.trigger;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
 import java.math.BigDecimal;
-import java.util.*;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 /** HTTP projections of frozen JSON documents. Route context selects the producer's shape. */
 final class HistoricalSnapshot {

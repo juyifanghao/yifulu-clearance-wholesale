@@ -3,11 +3,14 @@ import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.Checks;
+import java.util.Collections;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
-import com.yifulu.market.domain.identity.service.PermissionCatalog;
-import com.yifulu.market.types.*;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /**
  * 经营主体，不是强制的企业买家身份。members 仅保留旧快照迁移，运行时授权统一来自 RoleBinding。
@@ -34,12 +37,6 @@ public record Merchant(String id, long version, String ownerId, String legalName
     }
     public Merchant(String id, long version, String ownerId, String legalName, String qualificationRef,
             Set<String> categories, Map<String, Set<String>> members, String state, String reason,
-            String payeeRef, boolean selfOperated, String rawSellerType) {
-        this(id, version, ownerId, legalName, qualificationRef, categories, members, state, reason, payeeRef,
-                selfOperated, SellerType.fromNullable(rawSellerType));
-    }
-    public Merchant(String id, long version, String ownerId, String legalName, String qualificationRef,
-            Set<String> categories, Map<String, Set<String>> members, String state, String reason,
             String payeeRef, boolean selfOperated) {
         this(id, version, ownerId, legalName, qualificationRef, categories, members, state, reason, payeeRef,
                 selfOperated, (SellerType) null);
@@ -47,15 +44,6 @@ public record Merchant(String id, long version, String ownerId, String legalName
     @Override
     public String merchantId() {
         return id;
-    }
-    @Deprecated
-    public boolean permitted(String userId, String permission) {
-        return ownerId.equals(userId)
-                || PermissionCatalog.merchantAllows(members.getOrDefault(userId, Set.of()), permission);
-    }
-    @Deprecated
-    public Set<String> permissions(String userId) {
-        return PermissionCatalog.merchant(members.getOrDefault(userId, Set.of()), ownerId.equals(userId));
     }
     public MerchantState stateEnum() {
         return MerchantState.parse(state);
@@ -77,9 +65,6 @@ public record Merchant(String id, long version, String ownerId, String legalName
                 (approved ? MerchantState.ACTIVE : MerchantState.REJECTED).name(), note, receivingRef,
                 nextType == SellerType.SELF_OPERATED, nextType);
     }
-    public Merchant review(boolean approved, String note, String receivingRef, String approvedSellerType) {
-        return review(approved, note, receivingRef, SellerType.fromNullable(approvedSellerType));
-    }
     public Merchant review(boolean approved, String note, String receivingRef) {
         return review(approved, note, receivingRef, (SellerType) null);
     }
@@ -90,9 +75,6 @@ public record Merchant(String id, long version, String ownerId, String legalName
         require(nextSellerType != sellerType, MerchantErrorCode.SELLER_TYPE_UNCHANGED);
         return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members, state, note,
                 payeeRef, nextSellerType == SellerType.SELF_OPERATED, nextSellerType);
-    }
-    public Merchant changeSellerType(String nextSellerType, String note) {
-        return changeSellerType(SellerType.parse(nextSellerType), note);
     }
     public Merchant resubmit(String qualifiedRef, Set<String> requestedCategories) {
         require(stateEnum().isResubmittable(), SharedDomainErrorCode.INVALID_MERCHANT_STATE);
@@ -110,17 +92,5 @@ public record Merchant(String id, long version, String ownerId, String legalName
         Checks.text(note, "REASON", 500);
         return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, members,
                 MerchantState.ACTIVE.name(), note, payeeRef, selfOperated, sellerType);
-    }
-    @Deprecated
-    public Merchant member(String userId, Set<String> roles) {
-        require(Set.of("CATALOG", "FULFILLMENT", "AFTERSALES").containsAll(roles),
-                MerchantErrorCode.INVALID_MERCHANT_ROLE);
-        var map = new TreeMap<>(members);
-        if (roles.isEmpty())
-            map.remove(userId);
-        else
-            map.put(userId, roles);
-        return new Merchant(id, version + 1, ownerId, legalName, qualificationRef, categories, map, state, reason,
-                payeeRef, selfOperated, sellerType);
     }
 }

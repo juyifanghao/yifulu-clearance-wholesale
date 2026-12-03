@@ -149,8 +149,6 @@ const PAID_ACTIVE_STATUS_CODES: ReadonlySet<OrderStatusCode> = new Set([
 ]);
 
 export const isOrderPendingPayment = (order: StatusInput) => resolveOrderStatusCode(order) === "PENDING_PAYMENT";
-export const isOrderClosing = (order: StatusInput) => resolveOrderStatusCode(order) === "CLOSING";
-export const isOrderPaymentException = (order: StatusInput) => resolveOrderStatusCode(order) === "PAYMENT_EXCEPTION";
 export const isOrderClosed = (order: StatusInput) => resolveOrderStatusCode(order) === "CLOSED";
 export const isOrderCompleted = (order: StatusInput) => resolveOrderStatusCode(order) === "COMPLETED";
 export const isOrderToShip = (order: StatusInput) => resolveOrderStatusCode(order) === "TO_SHIP";
@@ -160,8 +158,6 @@ export const isOrderAwaitingShipment = (order: StatusInput) => isOrderToShip(ord
 export const isOrderShippedOrInTransit = (order: StatusInput) => ["SHIPPED", "IN_TRANSIT"].includes(resolveOrderStatusCode(order));
 export const isOrderInFulfillment = (order: StatusInput) =>
   ["TO_SHIP", "PARTIALLY_SHIPPED", "SHIPPED", "IN_TRANSIT", "PENDING_RECEIPT"].includes(resolveOrderStatusCode(order));
-export const isOrderIssue = (order: StatusInput) =>
-  ORDER_STATUS_TO_PLATFORM_TAB[resolveOrderStatusCode(order)] === "EXCEPTION";
 export const isOrderClosedOrIssue = (order: StatusInput) => {
   const code = resolveOrderStatusCode(order);
   return code === "CLOSED" || ORDER_STATUS_TO_PLATFORM_TAB[code] === "EXCEPTION";
@@ -169,10 +165,6 @@ export const isOrderClosedOrIssue = (order: StatusInput) => {
 
 export function getOrderStatusTone(order: StatusInput): OrderStatusTone {
   return ORDER_STATUS_TONES[resolveOrderStatusCode(order)];
-}
-
-export function platformOrderTabForStatusCode(code: OrderStatusCode): PlatformOrderBucketTab {
-  return ORDER_STATUS_TO_PLATFORM_TAB[code];
 }
 
 export function matchesPlatformOrderTab(order: StatusInput, tab: PlatformOrderTab): boolean {

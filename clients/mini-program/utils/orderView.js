@@ -199,8 +199,27 @@ function calcAfterSalesAmountText(x) {
 }
 
 function buildSnapshotView(line) {
-  const snap = JSON.parse(line.disclosureSnapshot);
-  const disc = snap && snap.disclosure ? snap.disclosure : null;
+  if (!line || !line.disclosureSnapshot) {
+    return {
+      title: (line && line.title) || "",
+      fields: [],
+      assets: [],
+      text: "下单时无额外补充说明",
+      images: [],
+    };
+  }
+  const parsed = JSON.parse(line.disclosureSnapshot);
+  const snap =
+    parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : null;
+  const disc =
+    snap &&
+    snap.disclosure &&
+    typeof snap.disclosure === "object" &&
+    !Array.isArray(snap.disclosure)
+      ? snap.disclosure
+      : null;
   const fields = [];
   if (disc) {
     if (disc.condition) {
@@ -248,11 +267,13 @@ function buildSnapshotView(line) {
     }
   }
   const assets = Array.isArray(snap && snap.assets)
-    ? snap.assets.map((a) => ({
-        name: a.name || "清单货品",
-        quantity: a.quantity || 1,
-        unit: a.unit || "件",
-      }))
+    ? snap.assets
+        .filter((a) => a && typeof a === "object")
+        .map((a) => ({
+          name: a.name || "清单货品",
+          quantity: a.quantity || 1,
+          unit: a.unit || "件",
+        }))
     : [];
   const imgs =
     disc && Array.isArray(disc.images)

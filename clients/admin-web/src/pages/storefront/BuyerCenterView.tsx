@@ -906,6 +906,10 @@ export function BuyerCenterView({
                       isPickup ? "门店备货" : "商家发货",
                       "签收完结",
                     ];
+                    const existingIssuedEvidenceId =
+                      existingInv?.state === "ISSUED"
+                        ? existingInv.evidenceId
+                        : undefined;
 
                     return (
                       <article
@@ -1298,14 +1302,13 @@ export function BuyerCenterView({
                               order.state !== "CLOSED" && (
                                 <>
                                   {isSelfOperated &&
-                                    (existingInv?.state === "ISSUED" &&
-                                    existingInv.evidenceId ? (
+                                    (existingIssuedEvidenceId && existingInv ? (
                                       <button
                                         type="button"
                                         className="sf-btn sf-btn-outline sf-btn-sm"
                                         onClick={() =>
                                           void storefrontApi.downloadEvidenceFile(
-                                            existingInv.evidenceId!,
+                                            existingIssuedEvidenceId,
                                             `电子发票-${existingInv.invoiceNo || shortDocNo(order.id)}.pdf`,
                                           )
                                         }
@@ -2207,6 +2210,8 @@ export function BuyerCenterView({
                           : st.label;
 
                       const docSummary = describeInvoiceSummary(inv);
+                      const issuedEvidenceId =
+                        inv.state === "ISSUED" ? inv.evidenceId : undefined;
 
                       return (
                         <div key={inv.id} className="sf-profile-card">
@@ -2254,13 +2259,13 @@ export function BuyerCenterView({
                             currentState={inv.state}
                             currentInvoiceNo={inv.invoiceNo} />}
                           <div className="sf-inv-record-actions">
-                            {inv.state === "ISSUED" && inv.evidenceId && (
+                            {issuedEvidenceId && (
                               <button
                                 type="button"
                                 className="sf-btn sf-btn-outline sf-btn-sm"
                                 onClick={() =>
                                   void storefrontApi.downloadEvidenceFile(
-                                    inv.evidenceId!,
+                                    issuedEvidenceId,
                                     `电子发票-${inv.invoiceNo || shortDocNo(inv.orderId)}.pdf`,
                                   )
                                 }

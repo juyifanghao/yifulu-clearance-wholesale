@@ -40,6 +40,7 @@ export function TrackingDetailModal({
   }, [shipment, onClose]);
 
   if (!shipment) return null;
+  const trackingNo = shipment.trackingNo;
 
   return (
     <div className="sf-modal-backdrop" onClick={onClose}>
@@ -70,11 +71,11 @@ export function TrackingDetailModal({
             <div>
               <span>运单编号：</span>
               <b>{shipment.trackingNo || "—"}</b>
-              {shipment.trackingNo && (
+              {trackingNo && (
                 <button
                   type="button"
                   className="sf-copy-mini"
-                  onClick={() => onCopy(shipment.trackingNo!, "快递运单号")}
+                  onClick={() => onCopy(trackingNo, "快递运单号")}
                 >
                   复制单号
                 </button>

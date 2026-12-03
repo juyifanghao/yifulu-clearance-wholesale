@@ -1,5 +1,5 @@
 package com.yifulu.market.domain.trade.model.valobj;
-import com.yifulu.market.types.*;
+import com.yifulu.market.types.Checks;
 /** 结算行价格命中规则与计算依据，供买家、商家及审计核对阶梯价、混批豁免或清仓议价规则。 */
 public record LinePricing(String lineId, String listingId, String scene, String ruleCode,
         int quantity, int minOrderQty, int purchaseStep, int matchedTierThreshold,

@@ -1,19 +1,30 @@
 package com.yifulu.market.infrastructure.adapter.port.wechat;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayJsonMaps;
 import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
-import com.yifulu.market.types.*;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.Codec;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.*;
 import java.nio.charset.StandardCharsets;
-import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
-import java.util.*;
 
 /**
  * 微信小程序发货信息录入 HTTP 适配器（支持 Wire 注入用于离线契约测试）。
@@ -75,7 +86,6 @@ public final class WechatShippingAdapter implements WechatShippingPort {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public UploadResult upload(UploadCommand uploadCommand) {
         BusinessException.require(configured(), PaymentErrorCode.WECHAT_SHIPPING_NOT_CONFIGURED);
         Checks.text(uploadCommand.transactionId(), "TRANSACTION_ID", 120);
@@ -111,16 +121,21 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         return first;
     }
 
-    @SuppressWarnings("unchecked")
     private UploadResult sendUpload(String accessToken, String encodedPayload) {
         String encodedToken = URLEncoder.encode(accessToken, StandardCharsets.UTF_8);
         var resp = wire.send("POST", UPLOAD_URL + encodedToken, Map.of("Content-Type", "application/json"),
                 encodedPayload);
         BusinessException.require(resp.status() == 200, "WECHAT_SHIPPING_HTTP_" + resp.status());
-        var parsed = (Map<String, Object>) codec.parse(resp.body());
-        int errCode = parsed.get("errcode") instanceof Number n ? n.intValue() : -1;
-        String errMsg = parsed.get("errmsg") instanceof String s ? s : "unknown";
-        String traceId = parsed.get("rid") instanceof String s ? s : "";
+        var parsed = GatewayJsonMaps.parseObject(codec, resp.body(), GatewayErrorCode.WECHAT_SHIPPING_UNAVAILABLE);
+        Object rawErrCode = parsed.get("errcode");
+        if (rawErrCode != null && !(rawErrCode instanceof Number)) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_SHIPPING_UNAVAILABLE);
+        }
+        int errCode = rawErrCode instanceof Number codeNumber ? codeNumber.intValue() : -1;
+        String errMsg = GatewayJsonMaps.optionalString(parsed, "errmsg", "unknown",
+                GatewayErrorCode.WECHAT_SHIPPING_UNAVAILABLE);
+        String traceId = GatewayJsonMaps.optionalString(parsed, "rid", "",
+                GatewayErrorCode.WECHAT_SHIPPING_UNAVAILABLE);
         return new UploadResult(errCode == 0, errCode, errMsg, traceId);
     }
 
@@ -134,7 +149,6 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         return accessToken(true);
     }
 
-    @SuppressWarnings("unchecked")
     private synchronized String accessToken(boolean forceRefresh) {
         Instant now = clock.instant();
         if (!forceRefresh && cachedToken != null && now.isBefore(tokenExpiresAt.minusSeconds(120))) {
@@ -147,12 +161,15 @@ public final class WechatShippingAdapter implements WechatShippingPort {
                 "force_refresh", forceRefresh));
         var resp = wire.send("POST", TOKEN_URL, Map.of("Content-Type", "application/json"), reqBody);
         BusinessException.require(resp.status() == 200, "WECHAT_TOKEN_HTTP_" + resp.status());
-        var parsed = (Map<String, Object>) codec.parse(resp.body());
-        Object token = parsed.get("access_token");
-        BusinessException.require(token instanceof String && !((String) token).isBlank(),
+        var parsed = GatewayJsonMaps.parseObject(codec, resp.body(), GatewayErrorCode.WECHAT_TOKEN_UNAVAILABLE);
+        String token = GatewayJsonMaps.requiredString(parsed, "access_token",
                 GatewayErrorCode.WECHAT_TOKEN_UNAVAILABLE);
-        long ttl = parsed.get("expires_in") instanceof Number n ? n.longValue() : 7200L;
-        cachedToken = (String) token;
+        Object rawExpiresIn = parsed.get("expires_in");
+        if (rawExpiresIn != null && !(rawExpiresIn instanceof Number)) {
+            throw new BusinessException(GatewayErrorCode.WECHAT_TOKEN_UNAVAILABLE);
+        }
+        long ttl = rawExpiresIn instanceof Number ttlNumber ? ttlNumber.longValue() : 7200L;
+        cachedToken = token;
         tokenExpiresAt = now.plusSeconds(Math.max(300L, ttl));
         return cachedToken;
     }

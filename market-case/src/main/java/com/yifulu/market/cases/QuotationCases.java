@@ -53,14 +53,16 @@ public final class QuotationCases {
                 },
                 tx -> {
                     authorization.lockActiveUser(tx, buyer);
-                    runtime.validation().requireSceneEnabled("CLEARANCE");
-                    var lot = tx.get(ClearanceLot.class, command.lotId());
+                    CommandValidation validation = runtime.validation();
+                    validation.requireSceneEnabled("CLEARANCE");
+                    ClearanceLot lot = tx.get(ClearanceLot.class, command.lotId());
                     tx.get(Listing.class, lot.id()).purchasable();
-                    var merchant = tx.get(Merchant.class, lot.merchantId());
+                    Merchant merchant = tx.get(Merchant.class, lot.merchantId());
                     merchant.sell(lot.category());
-                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
-                    runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
-                    requireActiveDropshipSupplier(tx, lot);
+                    validation.requireSellerTypeAllowed(merchant.sellerType());
+                    validation.requireCategory(tx, lot.category(), "CLEARANCE");
+                    validation.requireActiveDropshipSupplier(
+                            tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
                     require(lot.negotiable(), QuotationErrorCode.NEGOTIATION_DISABLED);
                     lot.total(command.quantity());
                     require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
@@ -103,21 +105,23 @@ public final class QuotationCases {
                             CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
                 },
                 tx -> {
-                    runtime.validation().requireSceneEnabled("CLEARANCE");
-                    var quotePeek = tx.get(Quotation.class, command.quotationId());
+                    CommandValidation validation = runtime.validation();
+                    validation.requireSceneEnabled("CLEARANCE");
+                    Quotation quotePeek = tx.get(Quotation.class, command.quotationId());
                     require(!merchantOperator.userId().equals(quotePeek.ownerId()),
                             CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
                     authorization.lockActiveUser(tx, new Actor(quotePeek.ownerId()));
-                    var quote = tx.getForUpdate(Quotation.class, command.quotationId());
+                    Quotation quote = tx.getForUpdate(Quotation.class, command.quotationId());
                     require(!merchantOperator.userId().equals(quote.ownerId()),
                             CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
-                    var lot = tx.get(ClearanceLot.class, quote.lotId());
+                    ClearanceLot lot = tx.get(ClearanceLot.class, quote.lotId());
                     tx.get(Listing.class, lot.id()).purchasable();
-                    var merchant = tx.get(Merchant.class, lot.merchantId());
+                    Merchant merchant = tx.get(Merchant.class, lot.merchantId());
                     merchant.sell(lot.category());
-                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
-                    runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
-                    requireActiveDropshipSupplier(tx, lot);
+                    validation.requireSellerTypeAllowed(merchant.sellerType());
+                    validation.requireCategory(tx, lot.category(), "CLEARANCE");
+                    validation.requireActiveDropshipSupplier(
+                            tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
                     require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     require(quote.lotVersion() == lot.version(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
                     var next = quote.issue(command.goodsCents(), command.expiresAt(), runtime.now());
@@ -146,16 +150,18 @@ public final class QuotationCases {
                 },
                 tx -> {
                     authorization.lockActiveUser(tx, buyer);
-                    runtime.validation().requireSceneEnabled("CLEARANCE");
-                    var quote = tx.getForUpdate(Quotation.class, command.quotationId());
-                    var lot = tx.get(ClearanceLot.class, quote.lotId());
+                    CommandValidation validation = runtime.validation();
+                    validation.requireSceneEnabled("CLEARANCE");
+                    Quotation quote = tx.getForUpdate(Quotation.class, command.quotationId());
+                    ClearanceLot lot = tx.get(ClearanceLot.class, quote.lotId());
                     tx.get(Listing.class, lot.id()).purchasable();
-                    var merchant = tx.get(Merchant.class, quote.merchantId());
+                    Merchant merchant = tx.get(Merchant.class, quote.merchantId());
                     require(merchant.stateEnum() == MerchantState.ACTIVE, MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     merchant.sell(lot.category());
-                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
-                    runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
-                    requireActiveDropshipSupplier(tx, lot);
+                    validation.requireSellerTypeAllowed(merchant.sellerType());
+                    validation.requireCategory(tx, lot.category(), "CLEARANCE");
+                    validation.requireActiveDropshipSupplier(
+                            tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
                     require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     require(quote.lotVersion() == lot.version(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
                     var next = quote.accept(runtime.now());
@@ -193,14 +199,5 @@ public final class QuotationCases {
                     eventJournal.emit(tx, actor, OutboxEventType.CLEARANCE_QUOTE_WITHDRAWN, next);
                     return next;
                 });
-    }
-
-    private static void requireActiveDropshipSupplier(ReadRepository tx, ClearanceLot lot) {
-        if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
-            var supplier = tx.find(Supplier.class, lot.supplierId())
-                    .orElseThrow(() -> new BusinessException(MerchantErrorCode.SUPPLIER_DISABLED));
-            require(supplier.merchantId().equals(lot.merchantId()) && supplier.active(),
-                    MerchantErrorCode.SUPPLIER_DISABLED);
-        }
     }
 }

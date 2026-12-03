@@ -70,7 +70,8 @@ class GovernanceAndQueryNarrowInterfaceTest {
                 DashboardQueryService.class,
                 IdentityQueryService.class,
                 SupplierReconciliationQueryService.class,
-                ReadAccessPolicy.class);
+                ReadAccessPolicy.class,
+                QueryFacade.class);
 
         for (Class<?> target : allMigrated) {
             for (Field field : target.getDeclaredFields()) {
@@ -100,7 +101,8 @@ class GovernanceAndQueryNarrowInterfaceTest {
                 DashboardQueryService.class,
                 IdentityQueryService.class,
                 SupplierReconciliationQueryService.class,
-                ReadAccessPolicy.class);
+                ReadAccessPolicy.class,
+                QueryFacade.class);
         for (Class<?> target : noCommandKernel) {
             assertNoFieldOfType(target, CommandKernel.class);
         }
@@ -118,7 +120,8 @@ class GovernanceAndQueryNarrowInterfaceTest {
                 DashboardQueryService.class,
                 IdentityQueryService.class,
                 SupplierReconciliationQueryService.class,
-                ReadAccessPolicy.class);
+                ReadAccessPolicy.class,
+                QueryFacade.class);
         for (Class<?> target : noEventJournal) {
             assertNoFieldOfType(target, EventJournal.class);
         }
@@ -135,7 +138,8 @@ class GovernanceAndQueryNarrowInterfaceTest {
                 DashboardQueryService.class,
                 IdentityQueryService.class,
                 SupplierReconciliationQueryService.class,
-                ReadAccessPolicy.class);
+                ReadAccessPolicy.class,
+                QueryFacade.class);
         for (Class<?> target : readOnlyQueryClasses) {
             assertNoFieldOfType(target, CaseRuntime.class);
             assertNoFieldOfType(target, UnitOfWork.class);

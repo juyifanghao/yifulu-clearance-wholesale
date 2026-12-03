@@ -1,6 +1,7 @@
 package com.yifulu.market.infrastructure.adapter.port.logistics;
 
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayJsonMaps;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
 import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory.Wire;
 import com.yifulu.market.types.BusinessException;
@@ -38,7 +39,6 @@ final class HttpJsonTrackingAdapter implements LogisticsTrackingPort {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public TrackingResult query(String carrierCode, String trackingNo, String receiverPhoneTail) {
         var payload = Map.of(
                 "carrierCode", carrierCode == null ? "" : carrierCode,
@@ -48,20 +48,28 @@ final class HttpJsonTrackingAdapter implements LogisticsTrackingPort {
                 Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey),
                 codec.encode(payload));
         BusinessException.require(response.status() == 200, GatewayErrorCode.LOGISTICS_TRACKING_UNAVAILABLE);
-        var parsed = (Map<String, Object>) codec.parse(response.body());
-        String state = parsed.get("state") instanceof String stateText ? stateText : "IN_TRANSIT";
+        var parsed = GatewayJsonMaps.parseObject(codec, response.body(),
+                GatewayErrorCode.LOGISTICS_TRACKING_UNAVAILABLE);
+        String rawState = GatewayJsonMaps.optionalString(parsed, "state", "IN_TRANSIT",
+                GatewayErrorCode.LOGISTICS_TRACKING_UNAVAILABLE);
+        String state = rawState.isBlank() ? "IN_TRANSIT" : rawState;
         var events = new ArrayList<TrackingEvent>();
-        if (parsed.get("events") instanceof List<?> rawList) {
+        Object rawEvents = parsed.get("events");
+        if (rawEvents != null) {
+            if (!(rawEvents instanceof List<?> rawList)) {
+                throw new BusinessException(GatewayErrorCode.LOGISTICS_TRACKING_UNAVAILABLE);
+            }
             for (Object item : rawList) {
-                if (item instanceof Map<?, ?> eventMap) {
-                    Instant eventTime = eventMap.get("time") instanceof String timestamp
-                            ? Instant.parse(timestamp)
-                            : clock.instant();
-                    String status = eventMap.get("status") instanceof String statusText ? statusText : "INFO";
-                    String description = eventMap.get("description") instanceof String descText ? descText : "";
-                    String location = eventMap.get("location") instanceof String locationText ? locationText : "";
-                    events.add(new TrackingEvent(eventTime, status, description, location));
-                }
+                var eventMap = GatewayJsonMaps.asObject(item, GatewayErrorCode.LOGISTICS_TRACKING_UNAVAILABLE);
+                Instant eventTime = GatewayJsonMaps.parseInstant(eventMap.get("time"), clock.instant(),
+                        GatewayErrorCode.LOGISTICS_TRACKING_UNAVAILABLE);
+                String status = GatewayJsonMaps.optionalString(eventMap, "status", "INFO",
+                        GatewayErrorCode.LOGISTICS_TRACKING_UNAVAILABLE);
+                String description = GatewayJsonMaps.optionalString(eventMap, "description", "",
+                        GatewayErrorCode.LOGISTICS_TRACKING_UNAVAILABLE);
+                String location = GatewayJsonMaps.optionalString(eventMap, "location", "",
+                        GatewayErrorCode.LOGISTICS_TRACKING_UNAVAILABLE);
+                events.add(new TrackingEvent(eventTime, status, description, location));
             }
         }
         return new TrackingResult("HTTP_JSON", carrierCode, trackingNo, state, events, clock.instant());

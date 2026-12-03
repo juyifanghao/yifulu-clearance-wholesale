@@ -6,9 +6,12 @@ import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentDispatchStat
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
-import java.util.*;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import static com.yifulu.market.types.BusinessException.require;
 
 /**
@@ -105,7 +108,7 @@ public record FulfillmentDispatch(
 
     public DispatchLine line(String lineId) {
         return lines.stream().filter(l -> l.lineId().equals(lineId)).findFirst()
-                .orElseThrow(() -> new com.yifulu.market.types.BusinessException("DISPATCH_LINE_NOT_FOUND"));
+                .orElseThrow(() -> new BusinessException(FulfillmentErrorCode.INVALID_SHIPMENT_LINE));
     }
 
     public FulfillmentDispatch recordShipped(Map<String, Integer> delta) {

@@ -147,7 +147,12 @@ public final class EvidenceCases {
         } catch (RuntimeException verificationFailure) {
             if (verificationFailure != originalFailure)
                 originalFailure.addSuppressed(verificationFailure);
-            runtime.log().warn("evidence.publication_unknown", Map.of("evidenceId", evidenceId));
+            runtime.log().warn(
+                    "evidence.publication_unknown",
+                    Map.of(
+                            "evidenceId", evidenceId,
+                            "failureType", verificationFailure.getClass().getSimpleName()),
+                    verificationFailure);
             return PublicationOutcome.UNKNOWN;
         }
     }

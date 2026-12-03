@@ -46,10 +46,11 @@ final class WholesaleListingFlow {
                 command,
                 MixedBatchPolicy.class,
                 tx -> {
-                    var merchant = authorization.merchant(tx, actor, command.merchantId(),
+                    Merchant merchant = authorization.merchant(tx, actor, command.merchantId(),
                             PermissionCatalog.MERCHANT_WHOLESALE_CREATE);
-                    runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
-                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+                    CommandValidation validation = runtime.validation();
+                    validation.requireSceneEnabled(MarketScene.WHOLESALE.name());
+                    validation.requireSellerTypeAllowed(merchant.sellerType());
                 },
                 tx -> {
                     runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
@@ -79,10 +80,11 @@ final class WholesaleListingFlow {
                 command,
                 WholesaleOffer.class,
                 tx -> {
-                    var merchant = authorization.merchant(tx, actor, command.merchantId(),
+                    Merchant merchant = authorization.merchant(tx, actor, command.merchantId(),
                             PermissionCatalog.MERCHANT_WHOLESALE_CREATE);
-                    runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
-                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+                    CommandValidation validation = runtime.validation();
+                    validation.requireSceneEnabled(MarketScene.WHOLESALE.name());
+                    validation.requireSellerTypeAllowed(merchant.sellerType());
                 },
                 tx -> {
                     // 1. 校验批发板块、商家资质、类目、混批规则、库存与代发供应商

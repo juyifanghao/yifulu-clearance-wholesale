@@ -1,14 +1,19 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
+import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.shared.Repository;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeSet;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
-import java.util.*;
 import java.util.function.Consumer;
 /** 可信调度器入口，不接受客户端操作者伪造。持久化本地通知，不冒充已集成 MQ。 */
 public final class ReliabilityJobs {
@@ -25,7 +30,7 @@ public final class ReliabilityJobs {
     private static final Actor SYSTEM = new Actor("system-scheduler");
 
     public ReliabilityJobs(CaseSupport caseSupport, PaymentCases payments) {
-        this(caseSupport, payments, e -> {
+        this(caseSupport, payments, ignoredEvent -> {
         });
     }
 
@@ -34,7 +39,7 @@ public final class ReliabilityJobs {
     }
 
     public ReliabilityJobs(EventJournal eventJournal, CaseRuntime runtime, PaymentCases payments) {
-        this(eventJournal, runtime, payments, e -> {
+        this(eventJournal, runtime, payments, ignoredEvent -> {
         });
     }
 
@@ -92,9 +97,9 @@ public final class ReliabilityJobs {
                 runtime.log().error("job.outbox.delivery_failed", Map.of("outboxEventId", id), error);
                 try {
                     runtime.uow().transact(tx -> {
-                        var e = tx.getForUpdate(OutboxEvent.class, id);
-                        if (e.isDeliverable() && !e.nextAttemptAt().isAfter(runtime.now()))
-                            tx.save(e.failed(runtime.now()), e.version());
+                        OutboxEvent lockedEvent = tx.getForUpdate(OutboxEvent.class, id);
+                        if (lockedEvent.isDeliverable() && !lockedEvent.nextAttemptAt().isAfter(runtime.now()))
+                            tx.save(lockedEvent.failed(runtime.now()), lockedEvent.version());
                         return null;
                     });
                 } catch (RuntimeException markError) {
@@ -118,8 +123,8 @@ public final class ReliabilityJobs {
                 for (String id : ids) {
                     JobProgress.advanced();
                     try {
-                        boolean did = runtime.uow().transact(tx -> {
-                            var order = tx.getForUpdate(TradeOrder.class, id);
+                        boolean transitioned = runtime.uow().transact(tx -> {
+                            TradeOrder order = tx.getForUpdate(TradeOrder.class, id);
                             if (!order.state().equals(targetState) || !runtime.now().isAfter(order.expiresAt()))
                                 return false;
                             var existingPayment = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
@@ -142,14 +147,14 @@ public final class ReliabilityJobs {
                             }
                             if (targetState.equals("PENDING_PAYMENT")
                                     && existingPayment.get().isPending()) {
-                                var closing = order.closing();
+                                TradeOrder closing = order.closing();
                                 tx.save(closing, order.version());
                                 eventJournal.emit(tx, SYSTEM, OutboxEventType.ORDER_CLOSE_REQUESTED, closing);
                                 return true;
                             }
                             return false;
                         });
-                        if (did)
+                        if (transitioned)
                             changed++;
                     } catch (RuntimeException error) {
                         runtime.log().error("job.expire.order_failed", Map.of("orderId", id), error);

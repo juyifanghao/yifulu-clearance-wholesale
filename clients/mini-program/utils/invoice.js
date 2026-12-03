@@ -17,7 +17,13 @@ function emptyInvoiceForm() {
 
 function invoiceStateClass(st) {
   if (st === "ISSUED") return "tag-green";
-  if (st === "REJECTED" || st === "RED_FLUSH_REQUIRED") return "tag-red";
+  if (
+    st === "REJECTED" ||
+    st === "RED_FLUSH_REQUIRED" ||
+    st === "RED_FLUSH_PENDING"
+  ) {
+    return "tag-red";
+  }
   if (st === "RED_FLUSHED") return "tag-gray";
   return "tag-orange";
 }
