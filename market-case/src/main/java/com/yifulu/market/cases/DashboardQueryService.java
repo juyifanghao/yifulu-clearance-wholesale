@@ -24,19 +24,19 @@ import static com.yifulu.market.types.BusinessException.require;
 public final class DashboardQueryService {
     private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Shanghai");
     private final ActorAuthorization authorization;
-    private final CaseRuntime runtime;
+    private final ReadOnlyCaseRuntime runtime;
 
     public DashboardQueryService(CaseSupport support) {
         this(support, support);
     }
 
-    public DashboardQueryService(ActorAuthorization authorization, CaseRuntime runtime) {
+    public DashboardQueryService(ActorAuthorization authorization, ReadOnlyCaseRuntime runtime) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     public Map<String, Object> dashboard(Actor actor, String scope, String merchantId, String window) {
-        return runtime.uow().readOnly(tx -> {
+        return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             String selectedScope = scope == null || scope.isBlank() ? "platform" : scope;
             require(Set.of("platform", "merchant").contains(selectedScope), "INVALID_DASHBOARD_SCOPE");
@@ -69,7 +69,17 @@ public final class DashboardQueryService {
             var definitions = new LinkedHashMap<String, String>();
             result.put("metricDefinitions", definitions);
             if (finance || orderReader || verify || permissions.contains("merchant.order.ship")) {
-                var orders = scanAll(tx, TradeOrder.class, merchant, null);
+                boolean needAllOrders = orderReader || finance;
+                boolean needMerchantPendingShipments = !platform
+                        && (orderReader || permissions.contains("merchant.order.ship"));
+                List<TradeOrder> orders = needAllOrders
+                        ? scanAll(tx, TradeOrder.class, merchant, null)
+                        : (needMerchantPendingShipments
+                                ? scanAll(tx, TradeOrder.class, merchant, "ACTIVE")
+                                : List.of());
+                Map<String, Long> orderStateCounts = !needAllOrders && platform && verify
+                        ? tx.countByState(TradeOrder.class, null)
+                        : Map.of();
                 if (orderReader || finance) {
                     result.put("ordersCreated",
                             orders.stream().filter(order -> inWindow(order.createdAt(), windowStart, now)).count());
@@ -82,43 +92,55 @@ public final class DashboardQueryService {
                     }
                     definitions.put("ordersCreated", "窗口内创建的订单笔数");
                 }
+                long exceptionalOrders = 0L;
                 if (platform && (verify || finance)) {
-                    result.put("closingOrders",
-                            orders.stream().filter(order -> order.state().equals("CLOSING")).count());
-                    result.put("paymentExceptions",
-                            orders.stream().filter(order -> order.state().equals("PAYMENT_EXCEPTION")).count());
+                    long closingOrders = needAllOrders
+                            ? orders.stream().filter(order -> order.state().equals("CLOSING")).count()
+                            : orderStateCounts.getOrDefault("CLOSING", 0L);
+                    exceptionalOrders = needAllOrders
+                            ? orders.stream().filter(order -> order.state().equals("PAYMENT_EXCEPTION")).count()
+                            : orderStateCounts.getOrDefault("PAYMENT_EXCEPTION", 0L);
+                    result.put("closingOrders", closingOrders);
+                    result.put("paymentExceptions", exceptionalOrders);
                 }
-                if (!platform && (orderReader || permissions.contains("merchant.order.ship"))) {
+                if (needMerchantPendingShipments) {
                     result.put("pendingShipments", orders.stream().filter(order -> order.state().equals("ACTIVE")
                             && order.refundBudget().held() == 0
                             && order.lines().stream().anyMatch(line -> order.shippableQuantity(line.lineId()) > 0))
                             .count());
                 }
-                var refunds = finance || verify
-                        ? scanAll(tx, RefundOrder.class, merchant, null)
-                        : List.<RefundOrder>of();
-                if (finance)
-                    financialMetrics(tx, merchant, orders, refunds, windowStart, now, result, definitions);
+                if (finance) {
+                    var succeededRefunds = scanAll(tx, RefundOrder.class, merchant, "SUCCEEDED");
+                    financialMetrics(tx, merchant, orders, succeededRefunds, windowStart, now, result, definitions);
+                }
                 if (platform && (finance || verify)) {
-                    long pendingPayments = scanAll(tx, PaymentOrder.class, null, "PENDING").size();
-                    long exceptionalOrders = orders.stream().filter(order -> order.state().equals("PAYMENT_EXCEPTION"))
-                            .count();
+                    long pendingPayments = tx.countByState(PaymentOrder.class, null).getOrDefault("PENDING", 0L);
                     result.put("pendingPayments", Math.addExact(pendingPayments, exceptionalOrders));
-                    long pendingInvoices = 0, pendingVerification = 0;
-                    for (var invoice : scanAll(tx, InvoiceRequest.class, null, null)) {
-                        boolean requiresVerification = invoice.requiresRedAmountVerification();
-                        if (requiresVerification)
-                            pendingVerification++;
-                        if (requiresVerification || invoice.state().equals("REQUESTED")
-                                || invoice.state().equals("RED_FLUSH_REQUIRED"))
-                            pendingInvoices++;
+                    var invoiceCounts = tx.countByState(InvoiceRequest.class, null);
+                    long pendingVerification = invoiceCounts.getOrDefault("RED_FLUSH_PENDING_VERIFICATION", 0L);
+                    long pendingInvoices = Math.addExact(
+                            Math.addExact(
+                                    invoiceCounts.getOrDefault("REQUESTED", 0L),
+                                    invoiceCounts.getOrDefault("RED_FLUSH_REQUIRED", 0L)),
+                            pendingVerification);
+                    if (invoiceCounts.getOrDefault("RED_FLUSHED", 0L) > 0L) {
+                        for (var invoice : scanAll(tx, InvoiceRequest.class, null, "RED_FLUSHED")) {
+                            if (invoice.requiresRedAmountVerification()) {
+                                pendingVerification = Math.incrementExact(pendingVerification);
+                                pendingInvoices = Math.incrementExact(pendingInvoices);
+                            }
+                        }
                     }
                     result.put("pendingInvoices", pendingInvoices);
                     result.put("pendingRedFlushVerifications", pendingVerification);
-                    result.put("pendingBankVouchers", scanAll(tx, PaymentVoucher.class, null, "SUBMITTED").size());
-                    result.put("pendingRefunds", refunds.stream().filter(
-                            refund -> Set.of("REQUESTED", "EXECUTING", "UNKNOWN", "ABNORMAL").contains(refund.state()))
-                            .count());
+                    result.put("pendingBankVouchers",
+                            tx.countByState(PaymentVoucher.class, null).getOrDefault("SUBMITTED", 0L));
+                    var refundCounts = tx.countByState(RefundOrder.class, null);
+                    result.put("pendingRefunds",
+                            refundCounts.getOrDefault("REQUESTED", 0L)
+                                    + refundCounts.getOrDefault("EXECUTING", 0L)
+                                    + refundCounts.getOrDefault("UNKNOWN", 0L)
+                                    + refundCounts.getOrDefault("ABNORMAL", 0L));
                 }
             }
             if (platform && permissions.contains("platform.reconciliation.read")) {
@@ -126,12 +148,10 @@ public final class DashboardQueryService {
                         openMismatchCount(scanAll(tx, Reconciliation.class, null, null), windowStart, now));
             }
             if (platform && permissions.contains("platform.merchant.review")) {
-                var merchants = scanAll(tx, Merchant.class, null, null);
-                result.put("pendingMerchantReviews",
-                        merchants.stream().filter(row -> row.state().equals("APPLIED")).count());
-                result.put("activeMerchants", merchants.stream().filter(row -> row.state().equals("ACTIVE")).count());
-                result.put("suspendedMerchants",
-                        merchants.stream().filter(row -> row.state().equals("SUSPENDED")).count());
+                var merchantCounts = tx.countByState(Merchant.class, null);
+                result.put("pendingMerchantReviews", merchantCounts.getOrDefault("APPLIED", 0L));
+                result.put("activeMerchants", merchantCounts.getOrDefault("ACTIVE", 0L));
+                result.put("suspendedMerchants", merchantCounts.getOrDefault("SUSPENDED", 0L));
             }
             boolean clearance = permissions.contains("platform.clearance.review")
                     || permissions.contains("platform.catalog.manage");
@@ -166,17 +186,21 @@ public final class DashboardQueryService {
                     && !Collections.disjoint(permissions, Set.of("merchant.quote.read", "merchant.quote.reply"))) {
                 var requestedQuotes = scanAll(tx, Quotation.class, merchant, "REQUESTED");
                 result.put("pendingQuotes", actionablePendingQuoteCount(tx, requestedQuotes, now));
-                result.put("pendingAppointments",
-                        scanAll(tx, com.yifulu.market.domain.operations.model.aggregate.Appointment.class,
-                                merchant, "REQUESTED").size());
+                result.put("pendingAppointments", tx.countByState(
+                        com.yifulu.market.domain.operations.model.aggregate.Appointment.class, merchant)
+                        .getOrDefault("REQUESTED", 0L));
             }
             if (platform && permissions.contains("platform.aftersales.decide"))
-                result.put("disputedAfterSales", scanAll(tx, AfterSalesCase.class, null, "DISPUTED").size());
+                result.put("disputedAfterSales",
+                        tx.countByState(AfterSalesCase.class, null).getOrDefault("DISPUTED", 0L));
             if (!platform && !Collections.disjoint(permissions,
-                    Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request")))
-                result.put("pendingAfterSales", scanAll(tx, AfterSalesCase.class, merchant, null).stream()
-                        .filter(row -> Set.of("APPLIED", "APPROVED", "RETURN_IN_TRANSIT").contains(row.state()))
-                        .count());
+                    Set.of("merchant.aftersales.read", "merchant.aftersales.review", "merchant.refund.request"))) {
+                var afterSalesCounts = tx.countByState(AfterSalesCase.class, merchant);
+                result.put("pendingAfterSales",
+                        afterSalesCounts.getOrDefault("APPLIED", 0L)
+                                + afterSalesCounts.getOrDefault("APPROVED", 0L)
+                                + afterSalesCounts.getOrDefault("RETURN_IN_TRANSIT", 0L));
+            }
             return result;
         });
     }

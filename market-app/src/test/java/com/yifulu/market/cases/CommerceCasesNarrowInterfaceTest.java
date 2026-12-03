@@ -326,7 +326,7 @@ class CommerceCasesNarrowInterfaceTest {
         public <T extends Aggregate> T writeWithIdentity(
                 Actor actor,
                 String command,
-                CaseSupport.ReceiptIdentity receipt,
+                ReceiptIdentity receipt,
                 Class<T> type,
                 Consumer<ReadRepository> authenticate,
                 Consumer<ReadRepository> guard,
@@ -337,13 +337,13 @@ class CommerceCasesNarrowInterfaceTest {
         }
 
         @Override
-        public CaseSupport.ReceiptIdentity receiptIdentity(Actor actor, String command, String key, Object payload) {
-            return new CaseSupport.ReceiptIdentity(actor.userId() + ":" + command + ":" + key, "fp");
+        public ReceiptIdentity receiptIdentity(Actor actor, String command, String key, Object payload) {
+            return new ReceiptIdentity(actor.userId() + ":" + command + ":" + key, "fp");
         }
 
         @Override
         public <T extends Aggregate> Optional<T> priorResult(
-                ReadRepository tx, CaseSupport.ReceiptIdentity receipt, Class<T> type) {
+                ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
             return Optional.empty();
         }
 
@@ -353,14 +353,14 @@ class CommerceCasesNarrowInterfaceTest {
                 Actor actor,
                 String command,
                 String key,
-                CaseSupport.ReceiptIdentity receipt,
+                ReceiptIdentity receipt,
                 Class<T> type,
                 Function<Repository, T> action) {
             return action.apply(tx);
         }
 
         @Override
-        public void recordCommandOutcome(CaseSupport.CommandExecutionOutcome outcome) {
+        public void recordCommandOutcome(CommandExecutionOutcome outcome) {
         }
 
         @Override

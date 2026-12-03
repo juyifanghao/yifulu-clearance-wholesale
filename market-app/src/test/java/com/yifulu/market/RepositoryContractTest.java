@@ -4,6 +4,8 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.FileUnitOfWork;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
+import com.yifulu.market.domain.shared.Repository;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
@@ -11,6 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Runs the shared storage contract against the in-memory and file-backed implementations. */
@@ -46,6 +50,25 @@ class RepositoryContractTest {
             assertEquals(7, db.readOnly(tx -> tx.get(InventoryItem.class, "restart-stock")).available());
             assertEquals(Optional.of("owner"), db.readOnly(tx -> tx.claimOwner("restart", "key")));
             assertTrue(Files.isRegularFile(file));
+        }
+    }
+
+    @Test
+    void findForUpdateIsRequiredContractMethodAndRejectedInReadOnlyTx() throws Exception {
+        Method findForUpdate = Repository.class.getMethod("findForUpdate", Class.class, String.class);
+        assertFalse(
+                findForUpdate.isDefault(),
+                "Repository.findForUpdate must remain abstract so adapters cannot silently fall back to unlocked find()");
+
+        try (var db = new MemoryUnitOfWork()) {
+            db.transact(tx -> {
+                tx.save(new InventoryItem("ro-lock-stock", 0, "m", 5, 0, 0, true), -1);
+                return null;
+            });
+            UnsupportedOperationException ex = assertThrows(
+                    UnsupportedOperationException.class,
+                    () -> db.readCatalog(tx -> ((Repository) tx).findForUpdate(InventoryItem.class, "ro-lock-stock")));
+            assertEquals("READ_ONLY_TRANSACTION", ex.getMessage());
         }
     }
 }

@@ -27,13 +27,13 @@ final class CartViewProjector {
             Map<String, MixedBatchPolicy> satisfiedPolicies,
             Map<String, List<WholesaleOffer>> selectedGroupOffers) {}
 
-    private final CaseRuntime runtime;
+    private final ReadOnlyCaseRuntime runtime;
 
     CartViewProjector(CaseSupport caseSupport) {
-        this((CaseRuntime) caseSupport);
+        this((ReadOnlyCaseRuntime) caseSupport);
     }
 
-    CartViewProjector(CaseRuntime runtime) {
+    CartViewProjector(ReadOnlyCaseRuntime runtime) {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 

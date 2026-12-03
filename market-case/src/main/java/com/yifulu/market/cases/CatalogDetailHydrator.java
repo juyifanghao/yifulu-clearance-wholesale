@@ -60,13 +60,13 @@ final class CatalogDetailHydrator {
         }
     }
 
-    private final CaseRuntime runtime;
+    private final ReadOnlyCaseRuntime runtime;
 
     CatalogDetailHydrator(CaseSupport caseSupport) {
-        this((CaseRuntime) caseSupport);
+        this((ReadOnlyCaseRuntime) caseSupport);
     }
 
-    CatalogDetailHydrator(CaseRuntime runtime) {
+    CatalogDetailHydrator(ReadOnlyCaseRuntime runtime) {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 

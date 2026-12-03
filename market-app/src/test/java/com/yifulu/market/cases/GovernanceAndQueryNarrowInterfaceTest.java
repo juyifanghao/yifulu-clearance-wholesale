@@ -123,13 +123,46 @@ class GovernanceAndQueryNarrowInterfaceTest {
             assertNoFieldOfType(target, EventJournal.class);
         }
 
-        // 纯授权策略只依赖 ActorAuthorization；纯目录水化/投影与微信补偿仅依赖 CaseRuntime
-        assertNoFieldOfType(ReadAccessPolicy.class, CaseRuntime.class);
-        assertNoFieldOfType(ResourceMaskingPolicy.class, CaseRuntime.class);
+        // 纯授权策略只依赖 ActorAuthorization；全部只读查询服务与读协作者不得持有写态 CaseRuntime / UnitOfWork
+        List<Class<?>> readOnlyQueryClasses = List.of(
+                CatalogQueryService.class,
+                CatalogDetailHydrator.class,
+                CartViewProjector.class,
+                ResourceQueryService.class,
+                ResourceListEnricher.class,
+                ResourceMaskingPolicy.class,
+                CommandReceiptQueryService.class,
+                DashboardQueryService.class,
+                IdentityQueryService.class,
+                SupplierReconciliationQueryService.class,
+                ReadAccessPolicy.class);
+        for (Class<?> target : readOnlyQueryClasses) {
+            assertNoFieldOfType(target, CaseRuntime.class);
+            assertNoFieldOfType(target, UnitOfWork.class);
+        }
+        assertNoFieldOfType(ReadAccessPolicy.class, ReadOnlyCaseRuntime.class);
+        assertNoFieldOfType(ResourceMaskingPolicy.class, ReadOnlyCaseRuntime.class);
         assertNoFieldOfType(CatalogDetailHydrator.class, ActorAuthorization.class);
         assertNoFieldOfType(CartViewProjector.class, ActorAuthorization.class);
         assertNoFieldOfType(WechatCompensationJob.class, ActorAuthorization.class);
         assertNoFieldOfType(ReliabilityJobs.class, ActorAuthorization.class);
+
+        // 窄接口不得反向依赖具体实现类 CaseSupport；ReadOnlyCaseRuntime 不得暴露写事务 UnitOfWork
+        for (var method : CommandKernel.class.getDeclaredMethods()) {
+            assertFalse(
+                    method.getReturnType().getName().contains("CaseSupport"),
+                    "CommandKernel return type must not reference CaseSupport: " + method);
+            for (Class<?> paramType : method.getParameterTypes()) {
+                assertFalse(
+                        paramType.getName().contains("CaseSupport"),
+                        "CommandKernel parameter type must not reference CaseSupport: " + method);
+            }
+        }
+        for (var method : ReadOnlyCaseRuntime.class.getDeclaredMethods()) {
+            assertFalse(
+                    UnitOfWork.class.isAssignableFrom(method.getReturnType()),
+                    "ReadOnlyCaseRuntime must not expose write-capable UnitOfWork: " + method);
+        }
     }
 
     @Test
@@ -334,7 +367,7 @@ class GovernanceAndQueryNarrowInterfaceTest {
         public <T extends Aggregate> T writeWithIdentity(
                 Actor actor,
                 String command,
-                CaseSupport.ReceiptIdentity receipt,
+                ReceiptIdentity receipt,
                 Class<T> type,
                 Consumer<ReadRepository> authenticate,
                 Consumer<ReadRepository> guard,
@@ -345,13 +378,13 @@ class GovernanceAndQueryNarrowInterfaceTest {
         }
 
         @Override
-        public CaseSupport.ReceiptIdentity receiptIdentity(Actor actor, String command, String key, Object payload) {
-            return new CaseSupport.ReceiptIdentity(actor.userId() + ":" + command + ":" + key, "fp");
+        public ReceiptIdentity receiptIdentity(Actor actor, String command, String key, Object payload) {
+            return new ReceiptIdentity(actor.userId() + ":" + command + ":" + key, "fp");
         }
 
         @Override
         public <T extends Aggregate> Optional<T> priorResult(
-                ReadRepository tx, CaseSupport.ReceiptIdentity receipt, Class<T> type) {
+                ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
             return Optional.empty();
         }
 
@@ -361,14 +394,14 @@ class GovernanceAndQueryNarrowInterfaceTest {
                 Actor actor,
                 String command,
                 String key,
-                CaseSupport.ReceiptIdentity receipt,
+                ReceiptIdentity receipt,
                 Class<T> type,
                 Function<Repository, T> action) {
             return action.apply(tx);
         }
 
         @Override
-        public void recordCommandOutcome(CaseSupport.CommandExecutionOutcome outcome) {
+        public void recordCommandOutcome(CommandExecutionOutcome outcome) {
         }
 
         @Override

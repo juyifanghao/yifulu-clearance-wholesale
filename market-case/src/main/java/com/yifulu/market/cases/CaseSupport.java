@@ -17,20 +17,6 @@ import java.util.function.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 用例工作单元：授权复核 -> 幂等回执 -> 领域操作 -> 审计/事件 -> 一次提交。 */
 public final class CaseSupport implements CommandKernel, ActorAuthorization, EventJournal, CaseRuntime {
-    public enum TxOutcome {
-        COMMITTED, REJECTED, UNKNOWN
-    }
-
-    public record CommandExecutionOutcome(TxOutcome txOutcome, boolean replayed) {
-        public static final CommandExecutionOutcome UNKNOWN_OUTCOME = new CommandExecutionOutcome(TxOutcome.UNKNOWN,
-                false);
-        public static final CommandExecutionOutcome REJECTED_OUTCOME = new CommandExecutionOutcome(TxOutcome.REJECTED,
-                false);
-
-        public static CommandExecutionOutcome committed(boolean replayed) {
-            return new CommandExecutionOutcome(TxOutcome.COMMITTED, replayed);
-        }
-    }
 
     public static final class CommandOutcomeScope implements AutoCloseable {
         private final CommandOutcomeScope previous;
@@ -363,7 +349,6 @@ public final class CaseSupport implements CommandKernel, ActorAuthorization, Eve
             throw ex;
         }
     }
-    public record ReceiptIdentity(String id, String fingerprint) {}
 
     @Override
     public ReceiptIdentity receiptIdentity(Actor actor, String command, String key, Object payload) {

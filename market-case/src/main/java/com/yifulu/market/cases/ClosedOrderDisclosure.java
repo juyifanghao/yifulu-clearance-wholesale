@@ -8,12 +8,17 @@ public enum ClosedOrderDisclosure {
     OWNER, PAYMENT_VERIFIER, RECONCILIATION_READER;
 
     public static ClosedOrderDisclosure forReader(CaseSupport support, Actor actor, TradeOrder order) {
-        return support.uow.readOnly(tx -> {
-            support.user(tx, actor);
+        return forReader(support, support, actor, order);
+    }
+
+    public static ClosedOrderDisclosure forReader(
+            ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, Actor actor, TradeOrder order) {
+        return runtime.readOnly(tx -> {
+            authorization.user(tx, actor);
             if (order.ownerId().equals(actor.userId()))
                 return OWNER;
-            support.platform(tx, actor, "platform.payment.verify");
-            return support.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
+            authorization.platform(tx, actor, "platform.payment.verify");
+            return authorization.hasPlatformPermission(tx, actor, "platform.reconciliation.read")
                     ? RECONCILIATION_READER
                     : PAYMENT_VERIFIER;
         });

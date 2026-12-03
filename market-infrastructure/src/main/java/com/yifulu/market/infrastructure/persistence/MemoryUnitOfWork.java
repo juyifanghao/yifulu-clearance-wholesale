@@ -69,6 +69,13 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
             return Optional.ofNullable(type.cast(data.get(key(type, id))));
         }
         @Override
+        public <T extends Aggregate> Optional<T> findForUpdate(Class<T> type, String id) {
+            if (readOnly)
+                throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
+            // 外层 transact() 为 synchronized 单进程串行，显式实现避免默认回退静默丢锁语义。
+            return find(type, id);
+        }
+        @Override
         public <T extends Aggregate> Map<String, Long> countByMerchant(Class<T> type, Set<String> merchantIds,
                 String state) {
             Objects.requireNonNull(state);
@@ -78,6 +85,15 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
                     if (type.isInstance(row) && state.equals(row.state()) && merchantIds.contains(row.merchantId()))
                         counts.merge(row.merchantId(), 1L, Long::sum);
                 }
+            return Map.copyOf(counts);
+        }
+        @Override
+        public <T extends Aggregate> Map<String, Long> countByState(Class<T> type, String merchantId) {
+            var counts = new HashMap<String, Long>();
+            for (var row : data.values()) {
+                if (type.isInstance(row) && (merchantId == null || merchantId.equals(row.merchantId())))
+                    counts.merge(row.state(), 1L, Long::sum);
+            }
             return Map.copyOf(counts);
         }
         public <T extends Aggregate> List<T> query(Class<T> type, Query q) {

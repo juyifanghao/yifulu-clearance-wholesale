@@ -14,19 +14,19 @@ import java.util.*;
 /** 按供应商汇总代发订单明细与参考结算成本，支撑第一阶段线下对账（CSV/JSON 导出）。 */
 public final class SupplierReconciliationQueryService {
     private final ActorAuthorization authorization;
-    private final CaseRuntime runtime;
+    private final ReadOnlyCaseRuntime runtime;
 
     public SupplierReconciliationQueryService(CaseSupport support) {
         this(support, support);
     }
 
-    public SupplierReconciliationQueryService(ActorAuthorization authorization, CaseRuntime runtime) {
+    public SupplierReconciliationQueryService(ActorAuthorization authorization, ReadOnlyCaseRuntime runtime) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     public Map<String, Object> report(Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
-        return runtime.uow().readOnly(tx -> {
+        return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             String resolvedMerchant = blank(merchantId);
             String resolvedSupplier = blank(supplierId);

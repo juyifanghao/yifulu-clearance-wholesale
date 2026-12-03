@@ -4725,6 +4725,12 @@ public final class CoreVerification {
                             return tx.find(type, id);
                         }
                         @Override
+                        public <A extends Aggregate> Optional<A> findForUpdate(Class<A> type, String id) {
+                            if (type == TradeOrder.class)
+                                metrics[5]++;
+                            return tx.findForUpdate(type, id);
+                        }
+                        @Override
                         public <A extends Aggregate> Map<String, A> findAll(Class<A> type, Collection<String> ids) {
                             if (type == TradeOrder.class)
                                 metrics[5]++;

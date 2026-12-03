@@ -6,19 +6,19 @@ import java.util.*;
 /** 当前身份与可进入工作空间。 */
 public final class IdentityQueryService {
     private final ActorAuthorization authorization;
-    private final CaseRuntime runtime;
+    private final ReadOnlyCaseRuntime runtime;
 
     public IdentityQueryService(CaseSupport support) {
         this(support, support);
     }
 
-    public IdentityQueryService(ActorAuthorization authorization, CaseRuntime runtime) {
+    public IdentityQueryService(ActorAuthorization authorization, ReadOnlyCaseRuntime runtime) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     public Map<String, Object> me(Actor actor) {
-        return runtime.uow().readOnly(tx -> {
+        return runtime.readOnly(tx -> {
             var context = authorization.accessContext(tx, actor);
             var merchants = new ArrayList<Map<String, Object>>();
             context.merchants().values().forEach(merchant -> merchants.add(Map.of(
