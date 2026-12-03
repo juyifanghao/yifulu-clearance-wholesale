@@ -11,29 +11,48 @@ import java.util.*;
 import java.util.function.Consumer;
 /** 可信调度器入口，不接受客户端操作者伪造。持久化本地通知，不冒充已集成 MQ。 */
 public final class ReliabilityJobs {
-    private final CaseSupport caseSupport;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
     private final PaymentCases payments;
     private final Consumer<OutboxEvent> beforeDelivery;
     private WechatShippingSyncCases wechatShipping;
+
     public void attachWechatShipping(WechatShippingSyncCases service) {
         this.wechatShipping = service;
     }
+
     private static final Actor SYSTEM = new Actor("system-scheduler");
+
     public ReliabilityJobs(CaseSupport caseSupport, PaymentCases payments) {
         this(caseSupport, payments, e -> {
         });
     }
+
     public ReliabilityJobs(CaseSupport caseSupport, PaymentCases payments, Consumer<OutboxEvent> beforeDelivery) {
-        this.caseSupport = caseSupport;
+        this(caseSupport, caseSupport, payments, beforeDelivery);
+    }
+
+    public ReliabilityJobs(EventJournal eventJournal, CaseRuntime runtime, PaymentCases payments) {
+        this(eventJournal, runtime, payments, e -> {
+        });
+    }
+
+    public ReliabilityJobs(
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            PaymentCases payments,
+            Consumer<OutboxEvent> beforeDelivery) {
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.payments = payments;
         this.beforeDelivery = beforeDelivery;
     }
     public synchronized int dispatch() {
-        var now = caseSupport.now();
+        var now = runtime.now();
         var ids = new ArrayList<String>();
         for (OutboxEventState state : List.of(OutboxEventState.NEW, OutboxEventState.DEAD)) {
             // DEAD belongs to the local transactional inbox/outbox only. Its retry cannot call a channel.
-            var rows = JobScan.due(caseSupport.uow, OutboxEvent.class, state.name(), now, OutboxEvent::nextAttemptAt,
+            var rows = JobScan.due(runtime.uow(), OutboxEvent.class, state.name(), now, OutboxEvent::nextAttemptAt,
                     state.isNew() ? 100 : 10, 500);
             rows.forEach(row -> ids.add(row.id()));
         }
@@ -41,10 +60,10 @@ public final class ReliabilityJobs {
         for (String id : ids) {
             JobProgress.advanced();
             try {
-                boolean sent = caseSupport.uow.transact(tx -> {
+                boolean sent = runtime.uow().transact(tx -> {
                     var outboxEvent = tx.getForUpdate(OutboxEvent.class, id);
                     if (!outboxEvent.isDeliverable()
-                            || outboxEvent.nextAttemptAt().isAfter(caseSupport.now()))
+                            || outboxEvent.nextAttemptAt().isAfter(runtime.now()))
                         return false;
                     beforeDelivery.accept(outboxEvent);
                     var recipients = new TreeSet<String>();
@@ -55,7 +74,7 @@ public final class ReliabilityJobs {
                         tx.find(Merchant.class, outboxEvent.merchantId())
                                 .ifPresent(merchant -> recipients.add(merchant.ownerId()));
                     for (String user : recipients) {
-                        String inboxId = caseSupport.security.hash(outboxEvent.id() + ":" + user);
+                        String inboxId = runtime.security().hash(outboxEvent.id() + ":" + user);
                         if (tx.find(InboxEntry.class, inboxId).isEmpty())
                             tx.save(new InboxEntry(inboxId, 0, user, outboxEvent.merchantId(), outboxEvent.eventType(),
                                     outboxEvent.aggregateId(),
@@ -69,16 +88,16 @@ public final class ReliabilityJobs {
                 if (sent)
                     delivered++;
             } catch (RuntimeException error) {
-                caseSupport.log.error("job.outbox.delivery_failed", Map.of("outboxEventId", id), error);
+                runtime.log().error("job.outbox.delivery_failed", Map.of("outboxEventId", id), error);
                 try {
-                    caseSupport.uow.transact(tx -> {
+                    runtime.uow().transact(tx -> {
                         var e = tx.getForUpdate(OutboxEvent.class, id);
-                        if (e.isDeliverable() && !e.nextAttemptAt().isAfter(caseSupport.now()))
-                            tx.save(e.failed(caseSupport.now()), e.version());
+                        if (e.isDeliverable() && !e.nextAttemptAt().isAfter(runtime.now()))
+                            tx.save(e.failed(runtime.now()), e.version());
                         return null;
                     });
                 } catch (RuntimeException markError) {
-                    caseSupport.log.error("job.outbox.mark_failed_error", Map.of("outboxEventId", id), markError);
+                    runtime.log().error("job.outbox.mark_failed_error", Map.of("outboxEventId", id), markError);
                 }
             }
         }
@@ -90,24 +109,24 @@ public final class ReliabilityJobs {
             String cursor = null;
             do {
                 final String after = cursor;
-                var page = caseSupport.uow.readOnly(tx -> tx.query(TradeOrder.class,
+                var page = runtime.uow().readOnly(tx -> tx.query(TradeOrder.class,
                         new Repository.Query(null, null, targetState, after, 100)));
                 JobProgress.advanced();
-                var ids = page.stream().filter(tradeOrder -> caseSupport.now().isAfter(tradeOrder.expiresAt()))
+                var ids = page.stream().filter(tradeOrder -> runtime.now().isAfter(tradeOrder.expiresAt()))
                         .map(TradeOrder::id).toList();
                 for (String id : ids) {
                     JobProgress.advanced();
                     try {
-                        boolean did = caseSupport.uow.transact(tx -> {
+                        boolean did = runtime.uow().transact(tx -> {
                             var order = tx.getForUpdate(TradeOrder.class, id);
-                            if (!order.state().equals(targetState) || !caseSupport.now().isAfter(order.expiresAt()))
+                            if (!order.state().equals(targetState) || !runtime.now().isAfter(order.expiresAt()))
                                 return false;
                             var existingPayment = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
                             if (existingPayment.isEmpty() || existingPayment.get().state().equals("CLOSED")) {
                                 payments.cancelAndRelease(tx, SYSTEM, order);
                                 return true;
                             }
-                            if (existingPayment.get().channel().equals("TEST") && !caseSupport.settings.liveMode()
+                            if (existingPayment.get().channel().equals("TEST") && !runtime.settings().liveMode()
                                     && existingPayment.get().state().equals("PENDING")) {
                                 tx.save(existingPayment.get().close(), existingPayment.get().version());
                                 payments.cancelAndRelease(tx, SYSTEM, order);
@@ -124,7 +143,7 @@ public final class ReliabilityJobs {
                                     && existingPayment.get().state().equals("PENDING")) {
                                 var closing = order.closing();
                                 tx.save(closing, order.version());
-                                caseSupport.emit(tx, SYSTEM, "OrderCloseRequested", closing);
+                                eventJournal.emit(tx, SYSTEM, "OrderCloseRequested", closing);
                                 return true;
                             }
                             return false;
@@ -132,7 +151,7 @@ public final class ReliabilityJobs {
                         if (did)
                             changed++;
                     } catch (RuntimeException error) {
-                        caseSupport.log.error("job.expire.order_failed", Map.of("orderId", id), error);
+                        runtime.log().error("job.expire.order_failed", Map.of("orderId", id), error);
                     }
                 }
                 cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -146,25 +165,25 @@ public final class ReliabilityJobs {
         String afterId = null;
         do {
             final String after = afterId;
-            var page = caseSupport.uow.readOnly(
+            var page = runtime.uow().readOnly(
                     tx -> tx.query(AfterSalesCase.class, new Repository.Query(null, null, targetState, after, 100)));
             JobProgress.advanced();
             var ids = page.stream()
-                    .filter(afterSalesCase -> afterSalesCase.windowExpired(caseSupport.now()))
+                    .filter(afterSalesCase -> afterSalesCase.windowExpired(runtime.now()))
                     .map(AfterSalesCase::id)
                     .toList();
             for (String id : ids)
                 try {
                     JobProgress.advanced();
-                    caseSupport.uow.transact(tx -> {
+                    runtime.uow().transact(tx -> {
                         var peek = tx.get(AfterSalesCase.class, id);
                         var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                         var afterSalesCase = tx.getForUpdate(AfterSalesCase.class, id);
                         if (afterSalesCase.state().equals(targetState)
-                                && afterSalesCase.windowExpired(caseSupport.now())) {
+                                && afterSalesCase.windowExpired(runtime.now())) {
                             tx.save(order.budget(order.refundBudget().release(afterSalesCase.allocation())),
                                     order.version());
-                            var entry = new AfterSalesCase.TimelineEntry(caseSupport.now(), SYSTEM.userId(), "SYSTEM",
+                            var entry = new AfterSalesCase.TimelineEntry(runtime.now(), SYSTEM.userId(), "SYSTEM",
                                     targetState.equals("REJECTED")
                                             ? AfterSalesCase.ACTION_APPEAL_TIMEOUT_CLOSED
                                             : AfterSalesCase.ACTION_RETURN_TIMEOUT_CLOSED,
@@ -172,12 +191,12 @@ public final class ReliabilityJobs {
                                     targetState.equals("REJECTED") ? "申诉期届满自动关闭并释放退款预算" : "同意退货后七天未寄回，关闭售后并释放退款预算");
                             var closed = afterSalesCase.withdraw(entry);
                             tx.save(closed, afterSalesCase.version());
-                            caseSupport.emit(tx, SYSTEM, "AfterSalesClosed", closed);
+                            eventJournal.emit(tx, SYSTEM, "AfterSalesClosed", closed);
                         }
                         return null;
                     });
                 } catch (RuntimeException error) {
-                    caseSupport.log.error("job.expire.aftersales_failed", Map.of("afterSalesId", id), error);
+                    runtime.log().error("job.expire.aftersales_failed", Map.of("afterSalesId", id), error);
                 }
             afterId = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (afterId != null);

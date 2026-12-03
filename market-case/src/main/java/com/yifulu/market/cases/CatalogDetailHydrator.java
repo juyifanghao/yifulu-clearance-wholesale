@@ -60,10 +60,14 @@ final class CatalogDetailHydrator {
         }
     }
 
-    private final CaseSupport caseSupport;
+    private final CaseRuntime runtime;
 
     CatalogDetailHydrator(CaseSupport caseSupport) {
-        this.caseSupport = Objects.requireNonNull(caseSupport);
+        this((CaseRuntime) caseSupport);
+    }
+
+    CatalogDetailHydrator(CaseRuntime runtime) {
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     ReadRepository newPageFacts(ReadRepository source) {
@@ -72,11 +76,11 @@ final class CatalogDetailHydrator {
 
     Map<String, Object> hydrateDetail(CatalogReadRepository tx, String id) {
         var listing = tx.get(Listing.class, id);
-        caseSupport.requireSceneEnabled(listing.scene());
+        runtime.validation().requireSceneEnabled(listing.scene());
         listing.purchasable();
         var merchant = tx.get(Merchant.class, listing.merchantId());
         require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
-        caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+        runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
         var legacyAvailability = new ArrayList<LegacyAvailability>(1);
         var result = publicView(tx, listing, legacyAvailability);
         require(result != null, "NOT_FOUND");
@@ -91,12 +95,12 @@ final class CatalogDetailHydrator {
 
     Map<String, Object> publicView(
             ReadRepository tx, Listing listing, List<LegacyAvailability> legacyAvailability) {
-        if (!"PUBLISHED".equals(listing.state()) || !caseSupport.settings.isSceneEnabled(listing.scene())) {
+        if (!"PUBLISHED".equals(listing.state()) || !runtime.settings().isSceneEnabled(listing.scene())) {
             return null;
         }
         var stock = tx.get(InventoryItem.class, listing.stockId());
         var merchant = tx.get(Merchant.class, listing.merchantId());
-        if (!"ACTIVE".equals(merchant.state()) || !caseSupport.settings.isSellerTypeAllowed(merchant.sellerType())) {
+        if (!"ACTIVE".equals(merchant.state()) || !runtime.settings().isSellerTypeAllowed(merchant.sellerType())) {
             return null;
         }
         var result = new LinkedHashMap<String, Object>();
@@ -173,9 +177,9 @@ final class CatalogDetailHydrator {
             List<LegacyAvailability> legacyAvailability) {
         var lot = tx.get(ClearanceLot.class, listing.targetId());
         if (listing.contentVersion() != lot.version()
-                || !caseSupport.now().isBefore(lot.expiresAt())
+                || !runtime.now().isBefore(lot.expiresAt())
                 || !merchant.categories().contains(lot.category())
-                || !caseSupport.categoryAllowed(tx, lot.category(), "CLEARANCE")
+                || !runtime.validation().categoryAllowed(tx, lot.category(), "CLEARANCE")
                 || !dropshipSupplierActive(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId())) {
             return null;
         }
@@ -209,7 +213,7 @@ final class CatalogDetailHydrator {
         var offer = tx.get(WholesaleOffer.class, listing.targetId());
         if (listing.contentVersion() != offer.version()
                 || !merchant.categories().contains(offer.category())
-                || !caseSupport.categoryAllowed(tx, offer.category(), "WHOLESALE")
+                || !runtime.validation().categoryAllowed(tx, offer.category(), "WHOLESALE")
                 || !dropshipSupplierActive(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId())) {
             return null;
         }
@@ -249,7 +253,7 @@ final class CatalogDetailHydrator {
                     spuId,
                     null,
                     null,
-                    caseSupport.now(),
+                    runtime.now(),
                     siblingCursor,
                     batchLimit));
             siblingIds.addAll(pageIds);
@@ -278,7 +282,7 @@ final class CatalogDetailHydrator {
                 continue;
             }
             if (!merchant.categories().contains(offer.category())
-                    || !caseSupport.categoryAllowed(tx, offer.category(), "WHOLESALE")
+                    || !runtime.validation().categoryAllowed(tx, offer.category(), "WHOLESALE")
                     || !dropshipSupplierActive(
                             tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId())) {
                 continue;

@@ -5,15 +5,21 @@ import java.util.*;
 
 /** 当前身份与可进入工作空间。 */
 public final class IdentityQueryService {
-    private final CaseSupport caseSupport;
+    private final ActorAuthorization authorization;
+    private final CaseRuntime runtime;
 
     public IdentityQueryService(CaseSupport support) {
-        this.caseSupport = support;
+        this(support, support);
+    }
+
+    public IdentityQueryService(ActorAuthorization authorization, CaseRuntime runtime) {
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     public Map<String, Object> me(Actor actor) {
-        return caseSupport.uow.readOnly(tx -> {
-            var context = caseSupport.accessContext(tx, actor);
+        return runtime.uow().readOnly(tx -> {
+            var context = authorization.accessContext(tx, actor);
             var merchants = new ArrayList<Map<String, Object>>();
             context.merchants().values().forEach(merchant -> merchants.add(Map.of(
                     "id", merchant.merchantId(),

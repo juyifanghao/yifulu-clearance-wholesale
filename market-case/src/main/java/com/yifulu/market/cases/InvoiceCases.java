@@ -11,14 +11,29 @@ import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.types.Checks;
 import java.util.LinkedHashMap;
+import java.util.Objects;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 自营订单开票用例：买家抬头维护、开票申请、财务开具/驳回、退款后红冲核销闭环。 */
 public final class InvoiceCases {
-    private final CaseSupport caseSupport;
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization authorization;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
 
     public InvoiceCases(CaseSupport support) {
-        this.caseSupport = support;
+        this(support, support, support, support);
+    }
+
+    public InvoiceCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     public static String invoiceIdForOrder(String orderId) {
@@ -26,49 +41,49 @@ public final class InvoiceCases {
     }
 
     public InvoiceProfile saveProfile(Actor profileOwner, String key, ScalarRequests.InvoiceProfileSave command) {
-        return caseSupport.write(profileOwner, "SaveInvoiceProfile", key, command, InvoiceProfile.class, tx -> {
+        return commandKernel.write(profileOwner, "SaveInvoiceProfile", key, command, InvoiceProfile.class, tx -> {
         }, tx -> {
-            caseSupport.lockActiveUser(tx, profileOwner);
+            authorization.lockActiveUser(tx, profileOwner);
             if (command.profileId() == null || command.profileId().isBlank()) {
                 var created = new InvoiceProfile(
-                        caseSupport.id("invp"), 0, profileOwner.userId(),
+                        runtime.id("invp"), 0, profileOwner.userId(),
                         command.invoiceType(), command.buyerKind(), command.title(), command.taxId(), command.email(),
                         command.bankName(), command.bankAccount(), command.registerAddress(), command.registerPhone(),
-                        InvoiceProfileState.ACTIVE.name(), caseSupport.now());
+                        InvoiceProfileState.ACTIVE.name(), runtime.now());
                 tx.save(created, -1);
                 return created;
             }
             var current = tx.getForUpdate(InvoiceProfile.class, command.profileId().strip());
-            caseSupport.owner(profileOwner, current);
+            authorization.owner(profileOwner, current);
             var updated = current.update(
                     command.invoiceType(), command.buyerKind(), command.title(), command.taxId(), command.email(),
                     command.bankName(), command.bankAccount(), command.registerAddress(), command.registerPhone(),
-                    caseSupport.now());
+                    runtime.now());
             tx.save(updated, current.version());
             return updated;
         });
     }
 
     public InvoiceProfile deleteProfile(Actor profileOwner, String key, ScalarRequests.InvoiceProfileDelete command) {
-        return caseSupport.write(profileOwner, "DeleteInvoiceProfile", key, command, InvoiceProfile.class, tx -> {
+        return commandKernel.write(profileOwner, "DeleteInvoiceProfile", key, command, InvoiceProfile.class, tx -> {
         }, tx -> {
-            caseSupport.lockActiveUser(tx, profileOwner);
+            authorization.lockActiveUser(tx, profileOwner);
             var current = tx.getForUpdate(InvoiceProfile.class,
                     Checks.text(command.profileId(), "INVOICE_PROFILE", 80));
-            caseSupport.owner(profileOwner, current);
-            var deleted = current.delete(caseSupport.now());
+            authorization.owner(profileOwner, current);
+            var deleted = current.delete(runtime.now());
             tx.save(deleted, current.version());
             return deleted;
         });
     }
 
     public InvoiceRequest request(Actor buyer, String key, ScalarRequests.InvoiceRequestCreate command) {
-        return caseSupport.write(buyer, "RequestInvoice", key, command, InvoiceRequest.class, tx -> {
+        return commandKernel.write(buyer, "RequestInvoice", key, command, InvoiceRequest.class, tx -> {
         }, tx -> {
             // 1. 锁定买家与订单，校验自营归属、已付款、无冻结退款及净可开票金额
-            caseSupport.lockActiveUser(tx, buyer);
+            authorization.lockActiveUser(tx, buyer);
             var order = tx.getForUpdate(TradeOrder.class, Checks.text(command.orderId(), "ORDER", 80));
-            caseSupport.owner(buyer, order);
+            authorization.owner(buyer, order);
             var merchant = tx.get(Merchant.class, order.merchantId());
             boolean isSelfOperatedOrder = !order.sellerType().isBlank()
                     ? SellerType.SELF_OPERATED.name().equals(order.sellerType())
@@ -93,7 +108,7 @@ public final class InvoiceCases {
             String registerPhone;
             if (command.profileId() != null && !command.profileId().isBlank()) {
                 var profile = tx.get(InvoiceProfile.class, command.profileId().strip());
-                caseSupport.owner(buyer, profile);
+                authorization.owner(buyer, profile);
                 require(profile.isActive(), "INVOICE_PROFILE_DELETED");
                 invoiceType = profile.invoiceType();
                 buyerKind = profile.buyerKind();
@@ -125,7 +140,7 @@ public final class InvoiceCases {
                         invoiceId, buyer.userId(), order.merchantId(), order.id(), invoicableCents,
                         invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress,
                         registerPhone,
-                        caseSupport.now());
+                        runtime.now());
                 tx.save(saved, -1);
             } else {
                 var current = existing.get();
@@ -133,23 +148,23 @@ public final class InvoiceCases {
                         invoicableCents,
                         invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress,
                         registerPhone,
-                        caseSupport.now());
+                        runtime.now());
                 tx.save(saved, current.version());
             }
-            caseSupport.emit(tx, buyer, "InvoiceRequested", saved);
+            eventJournal.emit(tx, buyer, "InvoiceRequested", saved);
             return saved;
-        }, (tx, committed) -> caseSupport.owner(buyer, committed));
+        }, (tx, committed) -> authorization.owner(buyer, committed));
     }
 
     public InvoiceRequest issue(Actor invoiceIssuer, String key, ScalarRequests.InvoiceIssue command) {
-        return caseSupport.write(invoiceIssuer, "IssueInvoice", key, command, InvoiceRequest.class,
-                tx -> caseSupport.platform(tx, invoiceIssuer, "platform.payment.verify"), tx -> {
+        return commandKernel.write(invoiceIssuer, "IssueInvoice", key, command, InvoiceRequest.class,
+                tx -> authorization.platform(tx, invoiceIssuer, "platform.payment.verify"), tx -> {
                     // 1. 按 TradeOrder -> InvoiceRequest 顺序加锁，校验双人复核、待开票状态及净额一致
                     var peek = tx.get(InvoiceRequest.class, Checks.text(command.invoiceId(), "INVOICE", 80));
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var current = tx.getForUpdate(InvoiceRequest.class, peek.id());
                     require(!current.ownerId().equals(invoiceIssuer.userId())
-                            && !caseSupport.isMerchantMember(tx, invoiceIssuer, current.merchantId()),
+                            && !authorization.isMerchantMember(tx, invoiceIssuer, current.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
                     require(current.stateEnum().isRequested(), "INVOICE_NOT_REQUESTED");
                     require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
@@ -160,51 +175,51 @@ public final class InvoiceCases {
                     // 2. 校验电子发票 PDF 凭证归属，占用票号与附件并落库
                     String invoiceNo = Checks.text(command.invoiceNo(), "INVOICE_NO", 80);
                     var file = tx.get(Evidence.class, Checks.text(command.evidenceId(), "INVOICE_EVIDENCE", 80));
-                    caseSupport.owner(invoiceIssuer, file);
+                    authorization.owner(invoiceIssuer, file);
                     require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
-                    var issued = current.issue(invoiceNo, file.id(), invoiceIssuer.userId(), caseSupport.now());
+                    var issued = current.issue(invoiceNo, file.id(), invoiceIssuer.userId(), runtime.now());
                     InvoiceDocumentBindings.claimNumber(tx, invoiceNo, current);
-                    InvoiceDocumentBindings.bind(tx, caseSupport.codec, file, current);
+                    InvoiceDocumentBindings.bind(tx, runtime.codec(), file, current);
                     tx.save(issued, current.version());
-                    caseSupport.emit(tx, invoiceIssuer, "InvoiceIssued", issued);
+                    eventJournal.emit(tx, invoiceIssuer, "InvoiceIssued", issued);
                     return issued;
                 }, (tx, committed) -> {
-                    caseSupport.platform(tx, invoiceIssuer, "platform.payment.verify");
+                    authorization.platform(tx, invoiceIssuer, "platform.payment.verify");
                     require(!committed.ownerId().equals(invoiceIssuer.userId())
-                            && !caseSupport.isMerchantMember(tx, invoiceIssuer, committed.merchantId()),
+                            && !authorization.isMerchantMember(tx, invoiceIssuer, committed.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
                 });
     }
 
     public InvoiceRequest reject(Actor invoiceReviewer, String key, ScalarRequests.InvoiceReject command) {
-        return caseSupport.write(invoiceReviewer, "RejectInvoice", key, command, InvoiceRequest.class,
-                tx -> caseSupport.platform(tx, invoiceReviewer, "platform.payment.verify"), tx -> {
+        return commandKernel.write(invoiceReviewer, "RejectInvoice", key, command, InvoiceRequest.class,
+                tx -> authorization.platform(tx, invoiceReviewer, "platform.payment.verify"), tx -> {
                     var current = tx.getForUpdate(InvoiceRequest.class,
                             Checks.text(command.invoiceId(), "INVOICE", 80));
                     require(!current.ownerId().equals(invoiceReviewer.userId())
-                            && !caseSupport.isMerchantMember(tx, invoiceReviewer, current.merchantId()),
+                            && !authorization.isMerchantMember(tx, invoiceReviewer, current.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
-                    var rejected = current.reject(command.reason(), caseSupport.now());
+                    var rejected = current.reject(command.reason(), runtime.now());
                     tx.save(rejected, current.version());
-                    caseSupport.emit(tx, invoiceReviewer, "InvoiceRejected", rejected);
+                    eventJournal.emit(tx, invoiceReviewer, "InvoiceRejected", rejected);
                     return rejected;
                 }, (tx, committed) -> {
-                    caseSupport.platform(tx, invoiceReviewer, "platform.payment.verify");
+                    authorization.platform(tx, invoiceReviewer, "platform.payment.verify");
                     require(!committed.ownerId().equals(invoiceReviewer.userId())
-                            && !caseSupport.isMerchantMember(tx, invoiceReviewer, committed.merchantId()),
+                            && !authorization.isMerchantMember(tx, invoiceReviewer, committed.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
                 });
     }
 
     public InvoiceRequest markRedFlushed(Actor invoiceOperator, String key,
             ScalarRequests.InvoiceMarkRedFlushed command) {
-        return caseSupport.write(invoiceOperator, "MarkInvoiceRedFlushed", key, redFlushFingerprint(command),
+        return commandKernel.write(invoiceOperator, "MarkInvoiceRedFlushed", key, redFlushFingerprint(command),
                 InvoiceRequest.class,
-                tx -> caseSupport.platform(tx, invoiceOperator, "platform.payment.verify"), tx -> {
+                tx -> authorization.platform(tx, invoiceOperator, "platform.payment.verify"), tx -> {
                     var current = tx.getForUpdate(InvoiceRequest.class,
                             Checks.text(command.invoiceId(), "INVOICE", 80));
                     require(!current.ownerId().equals(invoiceOperator.userId())
-                            && !caseSupport.isMerchantMember(tx, invoiceOperator, current.merchantId()),
+                            && !authorization.isMerchantMember(tx, invoiceOperator, current.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
                     // 1. 校验红票附件用途及归属（首次登记或更换附件时要求财务本人上传）
                     String redNo = Checks.text(command.redFlushInvoiceNo(), "RED_FLUSH_INVOICE_NO", 80);
@@ -214,7 +229,7 @@ public final class InvoiceCases {
                         var file = tx.get(Evidence.class, command.redFlushEvidenceId().strip());
                         if (current.stateEnum().isRedFlushRequired()
                                 || !file.id().equals(current.redFlushEvidenceId()))
-                            caseSupport.owner(invoiceOperator, file);
+                            authorization.owner(invoiceOperator, file);
                         require(file.purpose().equals("INVOICE"), "WRONG_EVIDENCE_PURPOSE");
                         redEvidenceId = file.id();
                         document = file;
@@ -222,21 +237,21 @@ public final class InvoiceCases {
                     // 2. 推进红冲状态；首次从待红冲进入时声明红票号与附件唯一占用
                     var flushed = current.markRedFlushed(redNo, redEvidenceId, command.actualRedAmountCents(),
                             invoiceOperator.userId(),
-                            caseSupport.now());
+                            runtime.now());
                     if (current.stateEnum().isRedFlushRequired()) {
                         InvoiceDocumentBindings.claimNumber(tx, redNo, current);
                         if (document != null)
-                            InvoiceDocumentBindings.bind(tx, caseSupport.codec, document, current);
+                            InvoiceDocumentBindings.bind(tx, runtime.codec(), document, current);
                     }
                     tx.save(flushed, current.version());
-                    caseSupport.emit(tx, invoiceOperator,
+                    eventJournal.emit(tx, invoiceOperator,
                             flushed.stateEnum().isRedFlushed() ? "InvoiceRedFlushed" : "InvoiceRedFlushRegistered",
                             flushed);
                     return flushed;
                 }, (tx, committed) -> {
-                    caseSupport.platform(tx, invoiceOperator, "platform.payment.verify");
+                    authorization.platform(tx, invoiceOperator, "platform.payment.verify");
                     require(!committed.ownerId().equals(invoiceOperator.userId())
-                            && !caseSupport.isMerchantMember(tx, invoiceOperator, committed.merchantId()),
+                            && !authorization.isMerchantMember(tx, invoiceOperator, committed.merchantId()),
                             "MAKER_CHECKER_REQUIRED");
                 });
     }

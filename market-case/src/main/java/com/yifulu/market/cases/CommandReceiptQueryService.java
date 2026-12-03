@@ -84,10 +84,16 @@ public final class CommandReceiptQueryService {
 
     private static final Map<String, Entry> REGISTRY = buildRegistry();
 
-    private final CaseSupport support;
+    private final ActorAuthorization authorization;
+    private final CaseRuntime runtime;
 
     public CommandReceiptQueryService(CaseSupport support) {
-        this.support = support;
+        this(support, support);
+    }
+
+    public CommandReceiptQueryService(ActorAuthorization authorization, CaseRuntime runtime) {
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     public Map<String, Object> query(Actor actor, String httpCommand, String key, String optionalQuoteId) {
@@ -99,13 +105,13 @@ public final class CommandReceiptQueryService {
                 ? null
                 : Checks.text(optionalQuoteId, "CHECKOUT_QUOTE_ID", 100);
 
-        return support.uow.readOnly(tx -> {
-            support.user(tx, actor);
+        return runtime.uow().readOnly(tx -> {
+            authorization.user(tx, actor);
             preCheckAuthority(tx, actor, entry);
 
-            String receiptId = support.security.hash(
+            String receiptId = runtime.security().hash(
                     actor.userId() + "\n" + entry.internalCommand() + "\n" + idempotencyKey);
-            Instant serverNow = support.now();
+            Instant serverNow = runtime.now();
             var priorOpt = tx.find(CommandReceipt.class, receiptId);
 
             if (priorOpt.isEmpty()) {
@@ -121,7 +127,7 @@ public final class CommandReceiptQueryService {
                 throw new BusinessException("IDEMPOTENCY_TYPE_CONFLICT");
             }
 
-            Aggregate committed = support.codec.decodeReceipt(prior.resultJson(), entry.resultType());
+            Aggregate committed = runtime.codec().decodeReceipt(prior.resultJson(), entry.resultType());
             verifyCommittedAuthority(tx, actor, entry, committed);
 
             String state = committed.state();
@@ -143,29 +149,29 @@ public final class CommandReceiptQueryService {
             case SELF, OWNER_OR_MERCHANT_ANY, EVIDENCE -> {
                 // Active authenticated account may query own receipts; committed record re-checks exact scope.
             }
-            case PLATFORM_ADMIN -> support.role(tx, actor, "ADMIN");
-            case PLATFORM_ANY -> support.platformAny(tx, actor, entry.platformPermissions());
+            case PLATFORM_ADMIN -> authorization.role(tx, actor, "ADMIN");
+            case PLATFORM_ANY -> authorization.platformAny(tx, actor, entry.platformPermissions());
             case MERCHANT_ANY -> require(hasAnyMerchantPermission(tx, actor, entry.merchantPermissions()), "FORBIDDEN");
-            case SUPPLIER_MEMBER -> require(!support.activeSupplierIds(tx, actor).isEmpty(), "FORBIDDEN");
+            case SUPPLIER_MEMBER -> require(!authorization.activeSupplierIds(tx, actor).isEmpty(), "FORBIDDEN");
             case MERCHANT_OR_PLATFORM -> {
-                boolean allowed = support.hasPlatformAny(tx, actor, entry.platformPermissions())
+                boolean allowed = authorization.hasPlatformAny(tx, actor, entry.platformPermissions())
                         || hasAnyMerchantPermission(tx, actor, entry.merchantPermissions());
                 require(allowed, "FORBIDDEN");
             }
             case MERCHANT_OR_SUPPLIER -> {
                 boolean allowed = hasAnyMerchantPermission(tx, actor, entry.merchantPermissions())
-                        || !support.activeSupplierIds(tx, actor).isEmpty();
+                        || !authorization.activeSupplierIds(tx, actor).isEmpty();
                 require(allowed, "FORBIDDEN");
             }
             case ROLE_SCOPE -> {
-                boolean allowed = support.platformRoles(tx, actor).contains("ADMIN")
+                boolean allowed = authorization.platformRoles(tx, actor).contains("ADMIN")
                         || hasAnyMerchantPermission(tx, actor, Set.of("merchant.staff.manage"));
                 require(allowed, "FORBIDDEN");
             }
-            case LISTING_REVIEW -> support.platformAny(tx, actor,
+            case LISTING_REVIEW -> authorization.platformAny(tx, actor,
                     Set.of("platform.clearance.review", "platform.wholesale.review"));
             case LISTING_SUSPEND -> {
-                boolean allowed = support.hasPlatformPermission(tx, actor, "platform.catalog.manage")
+                boolean allowed = authorization.hasPlatformPermission(tx, actor, "platform.catalog.manage")
                         || hasAnyMerchantPermission(tx, actor,
                                 Set.of("merchant.clearance.edit", "merchant.wholesale.edit"));
                 require(allowed, "FORBIDDEN");
@@ -182,20 +188,20 @@ public final class CommandReceiptQueryService {
                 if (committed instanceof UserAccount ua) {
                     require(ua.id().equals(actor.userId()), "FORBIDDEN");
                 } else if (!committed.ownerId().isBlank()) {
-                    support.owner(actor, committed);
+                    authorization.owner(actor, committed);
                 }
             }
-            case PLATFORM_ADMIN -> support.role(tx, actor, "ADMIN");
-            case PLATFORM_ANY -> support.platformAny(tx, actor, entry.platformPermissions());
+            case PLATFORM_ADMIN -> authorization.role(tx, actor, "ADMIN");
+            case PLATFORM_ANY -> authorization.platformAny(tx, actor, entry.platformPermissions());
             case MERCHANT_ANY -> {
                 String merchantId = committed.merchantId();
                 require(!merchantId.isBlank(), "FORBIDDEN");
-                support.merchantAny(tx, actor, merchantId, entry.merchantPermissions());
+                authorization.merchantAny(tx, actor, merchantId, entry.merchantPermissions());
             }
             case SUPPLIER_MEMBER -> {
                 if (committed instanceof Shipment sh && sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                         && sh.supplierId() != null && !sh.supplierId().isBlank()) {
-                    require(support.isActiveSupplierMember(tx, actor, sh.supplierId()), "FORBIDDEN");
+                    require(authorization.isActiveSupplierMember(tx, actor, sh.supplierId()), "FORBIDDEN");
                 } else {
                     throw new BusinessException("FORBIDDEN");
                 }
@@ -206,21 +212,22 @@ public final class CommandReceiptQueryService {
                 }
                 String merchantId = committed.merchantId();
                 require(!merchantId.isBlank()
-                        && support.hasMerchantAny(tx, actor, merchantId, entry.merchantPermissions()), "FORBIDDEN");
+                        && authorization.hasMerchantAny(tx, actor, merchantId, entry.merchantPermissions()),
+                        "FORBIDDEN");
             }
             case MERCHANT_OR_PLATFORM -> {
-                boolean platformOk = support.hasPlatformAny(tx, actor, entry.platformPermissions());
+                boolean platformOk = authorization.hasPlatformAny(tx, actor, entry.platformPermissions());
                 boolean merchantOk = !committed.merchantId().isBlank()
-                        && support.hasMerchantAny(tx, actor, committed.merchantId(), entry.merchantPermissions());
+                        && authorization.hasMerchantAny(tx, actor, committed.merchantId(), entry.merchantPermissions());
                 require(platformOk || merchantOk, "FORBIDDEN");
             }
             case MERCHANT_OR_SUPPLIER -> {
                 if (committed instanceof Shipment sh) {
                     boolean merchantOk = !sh.merchantId().isBlank()
-                            && support.hasMerchantAny(tx, actor, sh.merchantId(), entry.merchantPermissions());
+                            && authorization.hasMerchantAny(tx, actor, sh.merchantId(), entry.merchantPermissions());
                     boolean supplierOk = sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                             && sh.supplierId() != null && !sh.supplierId().isBlank()
-                            && support.isActiveSupplierMember(tx, actor, sh.supplierId());
+                            && authorization.isActiveSupplierMember(tx, actor, sh.supplierId());
                     require(merchantOk || supplierOk, "FORBIDDEN");
                 } else {
                     throw new BusinessException("FORBIDDEN");
@@ -228,9 +235,9 @@ public final class CommandReceiptQueryService {
             }
             case ROLE_SCOPE -> {
                 if (committed.merchantId().isBlank()) {
-                    support.role(tx, actor, "ADMIN");
+                    authorization.role(tx, actor, "ADMIN");
                 } else {
-                    support.merchant(tx, actor, committed.merchantId(), "merchant.staff.manage");
+                    authorization.merchant(tx, actor, committed.merchantId(), "merchant.staff.manage");
                 }
             }
             case LISTING_REVIEW -> {
@@ -238,15 +245,15 @@ public final class CommandReceiptQueryService {
                 String perm = listing.scene().equals("CLEARANCE")
                         ? "platform.clearance.review"
                         : "platform.wholesale.review";
-                support.platform(tx, actor, perm);
+                authorization.platform(tx, actor, perm);
             }
             case LISTING_SUSPEND -> {
                 Listing listing = (Listing) committed;
                 String merchantPerm = listing.scene().equals("CLEARANCE")
                         ? "merchant.clearance.edit"
                         : "merchant.wholesale.edit";
-                boolean allowed = support.hasPlatformPermission(tx, actor, "platform.catalog.manage")
-                        || support.hasMerchantPermission(tx, actor, listing.merchantId(), merchantPerm);
+                boolean allowed = authorization.hasPlatformPermission(tx, actor, "platform.catalog.manage")
+                        || authorization.hasMerchantPermission(tx, actor, listing.merchantId(), merchantPerm);
                 require(allowed, "FORBIDDEN");
             }
             case LISTING_RESUBMIT -> {
@@ -254,22 +261,23 @@ public final class CommandReceiptQueryService {
                 String merchantPerm = listing.scene().equals("CLEARANCE")
                         ? "merchant.clearance.edit"
                         : "merchant.wholesale.edit";
-                support.merchant(tx, actor, listing.merchantId(), merchantPerm);
+                authorization.merchant(tx, actor, listing.merchantId(), merchantPerm);
             }
             case EVIDENCE -> {
                 Evidence evidence = (Evidence) committed;
-                support.owner(actor, evidence);
+                authorization.owner(actor, evidence);
                 if ("WAREHOUSE_RECEIPT".equals(evidence.purpose())) {
-                    support.platform(tx, actor, "platform.aftersales.decide");
+                    authorization.platform(tx, actor, "platform.aftersales.decide");
                 } else if ("INVOICE".equals(evidence.purpose())) {
-                    support.platformAny(tx, actor, Set.of("platform.payment.verify", "platform.reconciliation.read"));
+                    authorization.platformAny(tx, actor,
+                            Set.of("platform.payment.verify", "platform.reconciliation.read"));
                 }
             }
         }
     }
 
     private boolean hasAnyMerchantPermission(ReadRepository tx, Actor actor, Set<String> required) {
-        var ctx = support.accessContext(tx, actor);
+        var ctx = authorization.accessContext(tx, actor);
         for (var scope : ctx.merchants().values()) {
             for (var perm : required) {
                 if (scope.permissions().contains(perm)) {

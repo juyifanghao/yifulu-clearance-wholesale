@@ -18,6 +18,7 @@ import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -30,16 +31,22 @@ public final class ResourceQueryService {
             "orders", "payments", "vouchers", "refunds", "aftersales",
             "invoices", "reviews", "audit", "reconciliation", "shipments", "dispatches");
 
-    private final CaseSupport caseSupport;
+    private final ActorAuthorization authorization;
+    private final CaseRuntime runtime;
     private final ReadAccessPolicy access;
     private final ResourceMaskingPolicy maskingPolicy;
     private final ResourceListEnricher listEnricher;
 
     public ResourceQueryService(CaseSupport support, ReadAccessPolicy access) {
-        this.caseSupport = support;
-        this.access = access;
-        this.maskingPolicy = new ResourceMaskingPolicy(support);
-        this.listEnricher = new ResourceListEnricher(support, this.maskingPolicy);
+        this(support, support, access);
+    }
+
+    public ResourceQueryService(ActorAuthorization authorization, CaseRuntime runtime, ReadAccessPolicy access) {
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.access = Objects.requireNonNull(access, "access");
+        this.maskingPolicy = new ResourceMaskingPolicy(this.authorization);
+        this.listEnricher = new ResourceListEnricher(this.authorization, this.runtime, this.maskingPolicy);
     }
 
     public Aggregate resource(Actor actor, String kind, String id) {
@@ -53,13 +60,13 @@ public final class ResourceQueryService {
 
     public <T> T resource(Actor actor, String kind, String id, Function<Aggregate, T> visible,
             Function<TradeOrder, T> restrictedOrder, Function<SupplierDispatchView, T> dispatchView) {
-        return caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, actor);
+        return runtime.uow().readOnly(tx -> {
+            authorization.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(kind).type();
             Aggregate target = tx.get(type, id);
             access.authorizeResource(tx, actor, target, kind);
             if (target instanceof InvoiceRequest invoice) {
-                return visible.apply(InvoiceDocumentBindings.withArchivedDocuments(tx, caseSupport.codec, invoice));
+                return visible.apply(InvoiceDocumentBindings.withArchivedDocuments(tx, runtime.codec(), invoice));
             }
             if (target instanceof TradeOrder order) {
                 return maskingPolicy.projectOrderResource(tx, actor, order, visible, restrictedOrder);
@@ -90,8 +97,8 @@ public final class ResourceQueryService {
 
     ReadPage list(Actor actor, String view, String scope, String merchantId, String supplierId, String cursor,
             String state, String orderId, boolean enrich, Function<SupplierDispatchView, ?> dispatchView) {
-        return caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, actor);
+        return runtime.uow().readOnly(tx -> {
+            authorization.user(tx, actor);
             Class<? extends Aggregate> type = ReadView.of(view).type();
             var listScope = access.listScope(tx, actor, view, scope, merchantId, supplierId);
             String filterOrderId = blank(orderId);
@@ -106,11 +113,11 @@ public final class ResourceQueryService {
 
             boolean filterReviewerScene = view.equals("listings")
                     && "platform".equals(scope)
-                    && !caseSupport.hasPlatformPermission(tx, actor, "platform.catalog.manage");
+                    && !authorization.hasPlatformPermission(tx, actor, "platform.catalog.manage");
             boolean clearanceAllowed = filterReviewerScene
-                    && caseSupport.hasPlatformPermission(tx, actor, "platform.clearance.review");
+                    && authorization.hasPlatformPermission(tx, actor, "platform.clearance.review");
             boolean wholesaleAllowed = filterReviewerScene
-                    && caseSupport.hasPlatformPermission(tx, actor, "platform.wholesale.review");
+                    && authorization.hasPlatformPermission(tx, actor, "platform.wholesale.review");
 
             Predicate<Aggregate> predicate = row -> {
                 if (filterReviewerScene) {
@@ -137,17 +144,17 @@ public final class ResourceQueryService {
     }
 
     public RefundPoolAvailability afterSalesPools(Actor buyer, String orderId) {
-        return caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, buyer);
+        return runtime.uow().readOnly(tx -> {
+            authorization.user(tx, buyer);
             var order = tx.get(TradeOrder.class, orderId);
-            caseSupport.owner(buyer, order);
+            authorization.owner(buyer, order);
             com.yifulu.market.types.BusinessException.require(order.paymentState().equals("PAID"), "ORDER_NOT_PAID");
             var active = AfterSalesCases.listOpenCasesForOrder(tx, order);
             var shipments = !order.shipped().isEmpty() ? OrderShipments.list(tx, order) : List.<Shipment>of();
             var balances = new TreeMap<String, TransitRefundBalance>();
             for (var line : order.lines()) {
                 balances.put(line.lineId(),
-                        OrderShipments.refundBalance(tx, caseSupport.codec, order, shipments, line.lineId()));
+                        OrderShipments.refundBalance(tx, runtime.codec(), order, shipments, line.lineId()));
             }
             return RefundTargetPolicy.availability(order, active, balances);
         });
@@ -158,7 +165,7 @@ public final class ResourceQueryService {
             Function<SupplierDispatchView, ?> dispatchView) {
         Set<String> allowedSuppliers = (supplierId != null && !supplierId.isBlank())
                 ? Set.of(supplierId.strip())
-                : caseSupport.activeSupplierIds(tx, actor);
+                : authorization.activeSupplierIds(tx, actor);
         if (view.equals("dispatches")) {
             var page = scanFiltered(tx, FulfillmentDispatch.class, ownerId, null, state, cursor, DEFAULT_PAGE_LIMIT,
                     newestFirst,

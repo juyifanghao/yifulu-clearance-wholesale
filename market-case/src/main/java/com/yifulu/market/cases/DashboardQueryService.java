@@ -23,19 +23,25 @@ import static com.yifulu.market.types.BusinessException.require;
 /** 平台和商家经营看板的只读聚合。 */
 public final class DashboardQueryService {
     private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Shanghai");
-    private final CaseSupport caseSupport;
+    private final ActorAuthorization authorization;
+    private final CaseRuntime runtime;
 
     public DashboardQueryService(CaseSupport support) {
-        this.caseSupport = support;
+        this(support, support);
+    }
+
+    public DashboardQueryService(ActorAuthorization authorization, CaseRuntime runtime) {
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     public Map<String, Object> dashboard(Actor actor, String scope, String merchantId, String window) {
-        return caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, actor);
+        return runtime.uow().readOnly(tx -> {
+            authorization.user(tx, actor);
             String selectedScope = scope == null || scope.isBlank() ? "platform" : scope;
             require(Set.of("platform", "merchant").contains(selectedScope), "INVALID_DASHBOARD_SCOPE");
             String selectedWindow = window == null || window.isBlank() ? "7d" : window;
-            Instant now = caseSupport.now();
+            Instant now = runtime.now();
             Instant windowStart = switch (selectedWindow) {
                 case "24h" -> now.minusSeconds(86400);
                 case "7d" -> now.minusSeconds(7L * 86400);
@@ -46,8 +52,8 @@ public final class DashboardQueryService {
             boolean platform = selectedScope.equals("platform");
             String merchant = platform ? null : Checks.text(merchantId, "MERCHANT", 80);
             var permissions = platform
-                    ? caseSupport.platformPermissions(tx, actor)
-                    : caseSupport.merchantPermissions(tx, actor, merchant);
+                    ? authorization.platformPermissions(tx, actor)
+                    : authorization.merchantPermissions(tx, actor, merchant);
             require(!permissions.isEmpty(), "FORBIDDEN");
             boolean finance = platform
                     ? permissions.contains("platform.reconciliation.read")

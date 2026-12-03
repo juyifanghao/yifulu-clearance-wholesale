@@ -27,10 +27,14 @@ final class CartViewProjector {
             Map<String, MixedBatchPolicy> satisfiedPolicies,
             Map<String, List<WholesaleOffer>> selectedGroupOffers) {}
 
-    private final CaseSupport caseSupport;
+    private final CaseRuntime runtime;
 
     CartViewProjector(CaseSupport caseSupport) {
-        this.caseSupport = Objects.requireNonNull(caseSupport);
+        this((CaseRuntime) caseSupport);
+    }
+
+    CartViewProjector(CaseRuntime runtime) {
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     Map<String, Object> project(ReadRepository tx, Cart cart) {
@@ -138,7 +142,7 @@ final class CartViewProjector {
                     && listing.isPresent()
                     && listing.get().state().equals("PUBLISHED")
                     && merchant.get().categories().contains(offer.get().category())
-                    && caseSupport.categoryAllowed(tx, offer.get().category(), "WHOLESALE")
+                    && runtime.validation().categoryAllowed(tx, offer.get().category(), "WHOLESALE")
                     && CatalogDetailHydrator.dropshipSupplierActive(
                             tx, merchantId, offer.get().fulfillmentMode(), offer.get().supplierId())) {
                 selectedQuantity.put(offer.get().id(), item.quantity());
@@ -206,7 +210,7 @@ final class CartViewProjector {
         boolean published = merchantActive && listing.state().equals("PUBLISHED");
         boolean categoryAllowed = merchant.isPresent()
                 && merchant.get().categories().contains(offer.category())
-                && caseSupport.categoryAllowed(tx, offer.category(), "WHOLESALE");
+                && runtime.validation().categoryAllowed(tx, offer.category(), "WHOLESALE");
         boolean supplierActive = CatalogDetailHydrator.dropshipSupplierActive(
                 tx, merchantId, offer.fulfillmentMode(), offer.supplierId());
         long unitCents = offer.tierPrice(item.quantity());
@@ -220,9 +224,9 @@ final class CartViewProjector {
                         .get(offer.mixedGroupId())
                         .waivesSkuMinimumFor(
                                 selectedGroupOffers.getOrDefault(offer.mixedGroupId(), List.of()).size());
-        boolean sceneEnabled = caseSupport.settings.isSceneEnabled("WHOLESALE");
+        boolean sceneEnabled = runtime.settings().isSceneEnabled("WHOLESALE");
         boolean sellerTypeAllowed = merchant.isPresent()
-                && caseSupport.settings.isSellerTypeAllowed(merchant.get().sellerType());
+                && runtime.settings().isSellerTypeAllowed(merchant.get().sellerType());
         String status = resolveLineStatus(
                 sceneEnabled,
                 merchantActive,

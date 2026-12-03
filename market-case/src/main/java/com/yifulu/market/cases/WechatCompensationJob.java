@@ -10,14 +10,19 @@ import java.util.function.Consumer;
 
 final class WechatCompensationJob {
     private final java.util.concurrent.locks.ReentrantLock sweepLock = new java.util.concurrent.locks.ReentrantLock();
-    private final CaseSupport support;
+    private final CaseRuntime runtime;
     private final WechatPayPort port;
     private final Consumer<PaymentOrder> reconcilePayment;
     private final BiConsumer<RefundOrder, PaymentOrder> reconcileRefund;
 
     WechatCompensationJob(CaseSupport support, WechatPayPort port, Consumer<PaymentOrder> reconcilePayment,
             BiConsumer<RefundOrder, PaymentOrder> reconcileRefund) {
-        this.support = support;
+        this((CaseRuntime) support, port, reconcilePayment, reconcileRefund);
+    }
+
+    WechatCompensationJob(CaseRuntime runtime, WechatPayPort port, Consumer<PaymentOrder> reconcilePayment,
+            BiConsumer<RefundOrder, PaymentOrder> reconcileRefund) {
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.port = port;
         this.reconcilePayment = reconcilePayment;
         this.reconcileRefund = reconcileRefund;
@@ -35,7 +40,7 @@ final class WechatCompensationJob {
 
     private Map<String, Integer> reconcileDue() {
         int checked = 0, failures = 0;
-        var payments = JobScan.due(support.uow, PaymentOrder.class, "PENDING", support.now(),
+        var payments = JobScan.due(runtime.uow(), PaymentOrder.class, "PENDING", runtime.now(),
                 ignored -> java.time.Instant.EPOCH, 20, 20);
         for (var payment : payments) {
             JobProgress.advanced();
@@ -45,35 +50,35 @@ final class WechatCompensationJob {
                     checked++;
                 }
             } catch (RuntimeException error) {
-                support.log.error("job.wechat_reconcile.payment_failed", Map.of("paymentId", payment.id()), error);
+                runtime.log().error("job.wechat_reconcile.payment_failed", Map.of("paymentId", payment.id()), error);
                 failures++;
             }
         }
         for (String state : List.of("EXECUTING", "UNKNOWN")) {
-            var refunds = JobScan.due(support.uow, RefundOrder.class, state, support.now(),
+            var refunds = JobScan.due(runtime.uow(), RefundOrder.class, state, runtime.now(),
                     ignored -> java.time.Instant.EPOCH, 20, 20);
             for (var refund : refunds) {
                 JobProgress.advanced();
                 try {
-                    var payment = support.uow.readOnly(tx -> tx.get(PaymentOrder.class, refund.paymentId()));
+                    var payment = runtime.uow().readOnly(tx -> tx.get(PaymentOrder.class, refund.paymentId()));
                     if (!payment.channel().equals("WECHAT")
                             || !port.configured(payment.merchantId(), payment.payeeRef()))
                         continue;
                     reconcileRefund.accept(refund, payment);
                     checked++;
                 } catch (RuntimeException error) {
-                    support.log.error("job.wechat_reconcile.refund_failed", Map.of("refundId", refund.id()), error);
+                    runtime.log().error("job.wechat_reconcile.refund_failed", Map.of("refundId", refund.id()), error);
                     failures++;
                 }
             }
         }
         int abnormalRefunds = countAbnormal();
         if (abnormalRefunds > 0)
-            support.log.warn("wechat.refund.abnormal_pending", Map.of("abnormalRefunds", abnormalRefunds));
+            runtime.log().warn("wechat.refund.abnormal_pending", Map.of("abnormalRefunds", abnormalRefunds));
         return Map.of("checked", checked, "failures", failures, "abnormalRefunds", abnormalRefunds);
     }
     private int countAbnormal() {
-        return support.uow.readOnly(tx -> {
+        return runtime.uow().readOnly(tx -> {
             int count = 0;
             String cursor = null;
             do {
