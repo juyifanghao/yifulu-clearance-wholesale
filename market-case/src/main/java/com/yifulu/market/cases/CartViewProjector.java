@@ -1,13 +1,13 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.shared.model.valobj.MarketScene;
-import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
@@ -23,11 +23,103 @@ import java.util.Optional;
 /** 买家进货车视图与批发阶梯价/混批门槛预检投影。 */
 final class CartViewProjector {
     private static final int MAX_CHECKOUT_LINES = 50;
+    private static final String STATUS_OK = "OK";
+    private static final String STATUS_UNPUBLISHED = "UNPUBLISHED";
+    private static final String UNAVAILABLE_LINE_TITLE = "已失效商品";
+
+    private sealed interface CartLineView permits PricedCartLine, UnavailableCartLine {
+        String listingId();
+
+        String merchantId();
+
+        int quantity();
+
+        long seenVersion();
+
+        boolean selected();
+
+        String title();
+
+        boolean purchasable();
+
+        String statusCode();
+    }
+
+    private record UnavailableCartLine(
+            String listingId,
+            String merchantId,
+            int quantity,
+            long seenVersion,
+            boolean selected,
+            String title,
+            boolean purchasable,
+            String statusCode) implements CartLineView {
+        static UnavailableCartLine of(String merchantId, Cart.Item item) {
+            return new UnavailableCartLine(
+                    item.listingId(),
+                    merchantId,
+                    item.quantity(),
+                    item.seenVersion(),
+                    Boolean.TRUE.equals(item.selected()),
+                    UNAVAILABLE_LINE_TITLE,
+                    false,
+                    STATUS_UNPUBLISHED);
+        }
+    }
+
+    private record PricedCartLine(
+            String listingId,
+            String merchantId,
+            int quantity,
+            long seenVersion,
+            boolean selected,
+            String title,
+            String skuCode,
+            String spuId,
+            Map<String, String> specs,
+            String unit,
+            int minOrderQty,
+            int purchaseStep,
+            int matchedTierThreshold,
+            long unitPriceCents,
+            long lineSubtotalCents,
+            int available,
+            String mixedGroupId,
+            boolean purchasable,
+            boolean versionChanged,
+            String statusCode) implements CartLineView {
+        boolean isCheckoutReady() {
+            return STATUS_OK.equals(statusCode);
+        }
+    }
+
+    private record MixedBatchProgress(
+            String mixedGroupId,
+            String thresholdType,
+            long minimum,
+            long current,
+            long shortfall,
+            boolean satisfied,
+            boolean waiveSkuMinimum,
+            boolean skuMinimumWaived,
+            String quantityUnit,
+            boolean unitConflict) {}
 
     private record MixedBatchEvaluation(
-            List<Map<String, Object>> mixedProgress,
+            List<MixedBatchProgress> mixedProgress,
             Map<String, MixedBatchPolicy> satisfiedPolicies,
             Map<String, List<WholesaleOffer>> selectedGroupOffers) {}
+
+    private record MerchantGroupView(
+            String merchantId,
+            String merchantName,
+            String sellerType,
+            boolean merchantActive,
+            List<CartLineView> lines,
+            List<MixedBatchProgress> mixedProgress,
+            int selectedCount,
+            long selectedGoodsCents,
+            boolean canCheckout) {}
 
     private final ReadOnlyCaseRuntime runtime;
 
@@ -44,10 +136,9 @@ final class CartViewProjector {
         for (var item : cart.items()) {
             byMerchant.computeIfAbsent(item.merchantId(), ignored -> new ArrayList<>()).add(item);
         }
-        var groups = new ArrayList<Map<String, Object>>(byMerchant.size());
-        for (var entry : byMerchant.entrySet()) {
-            groups.add(projectMerchantGroup(tx, entry.getKey(), entry.getValue()));
-        }
+        var groups = byMerchant.entrySet().stream()
+                .map(entry -> exportMerchantGroup(projectMerchantGroup(tx, entry.getKey(), entry.getValue())))
+                .toList();
         var result = new LinkedHashMap<String, Object>();
         result.put("id", cart.id());
         result.put("version", cart.version());
@@ -57,70 +148,49 @@ final class CartViewProjector {
         return result;
     }
 
-    private Map<String, Object> projectMerchantGroup(
+    private MerchantGroupView projectMerchantGroup(
             ReadRepository tx, String merchantId, List<Cart.Item> merchantItems) {
-        var merchant = tx.find(Merchant.class, merchantId);
+        Optional<Merchant> merchant = tx.find(Merchant.class, merchantId);
         boolean merchantActive = merchant.isPresent() && merchant.get().isActive();
         String merchantName = tx.find(Storefront.class, merchantId)
                 .map(Storefront::shopName)
                 .orElseGet(() -> merchant.map(Merchant::legalName).orElse(merchantId));
-        var mixedEvaluation = evaluateMixedGroups(tx, merchantId, merchant, merchantActive, merchantItems);
+        MixedBatchEvaluation mixedEvaluation = evaluateMixedGroups(
+                tx, merchantId, merchant, merchantActive, merchantItems);
 
-        var lines = new ArrayList<Map<String, Object>>(merchantItems.size());
+        var lines = new ArrayList<CartLineView>(merchantItems.size());
         int selectedCount = 0;
         long selectedGoodsCents = 0;
         boolean allSelectedValid = true;
         for (var item : merchantItems) {
-            var listingOptional = tx.find(Listing.class, item.listingId());
-            var offerOptional = listingOptional
-                    .filter(listing -> listing.sceneEnum() == MarketScene.WHOLESALE)
-                    .flatMap(listing -> tx.find(WholesaleOffer.class, listing.targetId()));
-            var stockOptional = listingOptional.flatMap(
-                    listing -> tx.find(InventoryItem.class, listing.stockId()));
-            var row = new LinkedHashMap<String, Object>();
-            row.put("listingId", item.listingId());
-            row.put("merchantId", merchantId);
-            row.put("quantity", item.quantity());
-            row.put("seenVersion", item.seenVersion());
-            row.put("selected", item.selected());
-            if (offerOptional.isEmpty() || listingOptional.isEmpty() || stockOptional.isEmpty()) {
-                row.put("title", "已失效商品");
-                row.put("purchasable", false);
-                row.put("statusCode", "UNPUBLISHED");
-                if (Boolean.TRUE.equals(item.selected())) {
-                    allSelectedValid = false;
+            CartLineView line = projectLine(tx, merchantId, merchant, merchantActive, item, mixedEvaluation);
+            if (line instanceof PricedCartLine priced) {
+                if (priced.selected()) {
+                    selectedCount++;
+                    selectedGoodsCents = Checks.addAmount(selectedGoodsCents, priced.lineSubtotalCents());
+                    if (!priced.isCheckoutReady()) {
+                        allSelectedValid = false;
+                    }
                 }
-                lines.add(row);
-                continue;
+            } else if (line.selected()) {
+                allSelectedValid = false;
             }
-            var offer = offerOptional.get();
-            var listing = listingOptional.get();
-            var stock = stockOptional.get();
-            long subtotal = populateLine(
-                    tx, merchantId, merchant, merchantActive, item, listing, offer, stock, mixedEvaluation, row);
-            if (Boolean.TRUE.equals(item.selected())) {
-                selectedCount++;
-                selectedGoodsCents = Checks.addAmount(selectedGoodsCents, subtotal);
-                if (!"OK".equals(row.get("statusCode"))) {
-                    allSelectedValid = false;
-                }
-            }
-            lines.add(row);
+            lines.add(line);
         }
 
-        var group = new LinkedHashMap<String, Object>();
-        group.put("merchantId", merchantId);
-        group.put("merchantName", merchantName);
-        group.put(
-                "sellerType",
-                merchant.map(groupMerchant -> groupMerchant.sellerType().name()).orElse(SellerType.MERCHANT.name()));
-        group.put("merchantActive", merchantActive);
-        group.put("lines", lines);
-        group.put("mixedProgress", mixedEvaluation.mixedProgress());
-        group.put("selectedCount", selectedCount);
-        group.put("selectedGoodsCents", selectedGoodsCents);
-        group.put("canCheckout", selectedCount > 0 && selectedCount <= MAX_CHECKOUT_LINES && allSelectedValid);
-        return group;
+        String sellerType = merchant
+                .map(groupMerchant -> groupMerchant.sellerType().name())
+                .orElse(SellerType.MERCHANT.name());
+        return new MerchantGroupView(
+                merchantId,
+                merchantName,
+                sellerType,
+                merchantActive,
+                lines,
+                mixedEvaluation.mixedProgress(),
+                selectedCount,
+                selectedGoodsCents,
+                selectedCount > 0 && selectedCount <= MAX_CHECKOUT_LINES && allSelectedValid);
     }
 
     private MixedBatchEvaluation evaluateMixedGroups(
@@ -135,8 +205,8 @@ final class CartViewProjector {
             if (!Boolean.TRUE.equals(item.selected())) {
                 continue;
             }
-            var listing = tx.find(Listing.class, item.listingId());
-            var offer = listing
+            Optional<Listing> listing = tx.find(Listing.class, item.listingId());
+            Optional<WholesaleOffer> offer = listing
                     .filter(lst -> lst.sceneEnum() == MarketScene.WHOLESALE)
                     .flatMap(lst -> tx.find(WholesaleOffer.class, lst.targetId()));
             if (merchantActive
@@ -155,14 +225,14 @@ final class CartViewProjector {
                 }
             }
         }
-        var mixedProgress = new ArrayList<Map<String, Object>>();
+        var mixedProgress = new ArrayList<MixedBatchProgress>();
         var satisfiedPolicies = new HashMap<String, MixedBatchPolicy>();
         for (var group : selectedGroupOffers.entrySet()) {
-            var policyOptional = tx.find(MixedBatchPolicy.class, group.getKey());
+            Optional<MixedBatchPolicy> policyOptional = tx.find(MixedBatchPolicy.class, group.getKey());
             if (policyOptional.isEmpty() || !policyOptional.get().enabled()) {
                 continue;
             }
-            var policy = policyOptional.get();
+            MixedBatchPolicy policy = policyOptional.get();
             long current = 0;
             boolean unitConflict = false;
             for (var offer : group.getValue()) {
@@ -182,45 +252,55 @@ final class CartViewProjector {
             if (satisfied) {
                 satisfiedPolicies.put(policy.id(), policy);
             }
-            var progress = new LinkedHashMap<String, Object>();
-            progress.put("mixedGroupId", policy.id());
-            progress.put("thresholdType", policy.thresholdType());
-            progress.put("minimum", policy.minimum());
-            progress.put("current", current);
-            progress.put("shortfall", satisfied ? 0L : Math.max(0L, policy.minimum() - current));
-            progress.put("satisfied", satisfied);
-            progress.put("waiveSkuMinimum", policy.waiveSkuMinimum());
-            progress.put("skuMinimumWaived", skuMinimumWaived);
-            progress.put("quantityUnit", policy.quantityUnit());
-            progress.put("unitConflict", unitConflict);
-            mixedProgress.add(progress);
+            long shortfall = satisfied ? 0L : Math.max(0L, policy.minimum() - current);
+            mixedProgress.add(new MixedBatchProgress(
+                    policy.id(),
+                    policy.thresholdType(),
+                    policy.minimum(),
+                    current,
+                    shortfall,
+                    satisfied,
+                    policy.waiveSkuMinimum(),
+                    skuMinimumWaived,
+                    policy.quantityUnit(),
+                    unitConflict));
         }
         return new MixedBatchEvaluation(mixedProgress, satisfiedPolicies, selectedGroupOffers);
     }
 
-    private long populateLine(
+    private CartLineView projectLine(
             ReadRepository tx,
             String merchantId,
             Optional<Merchant> merchant,
             boolean merchantActive,
             Cart.Item item,
-            Listing listing,
-            WholesaleOffer offer,
-            InventoryItem stock,
-            MixedBatchEvaluation mixedEvaluation,
-            Map<String, Object> row) {
+            MixedBatchEvaluation mixedEvaluation) {
+        Optional<Listing> listingOptional = tx.find(Listing.class, item.listingId());
+        Optional<WholesaleOffer> offerOptional = listingOptional
+                .filter(listing -> listing.sceneEnum() == MarketScene.WHOLESALE)
+                .flatMap(listing -> tx.find(WholesaleOffer.class, listing.targetId()));
+        Optional<InventoryItem> stockOptional = listingOptional
+                .flatMap(listing -> tx.find(InventoryItem.class, listing.stockId()));
+        if (offerOptional.isEmpty() || listingOptional.isEmpty() || stockOptional.isEmpty()) {
+            return UnavailableCartLine.of(merchantId, item);
+        }
+        WholesaleOffer offer = offerOptional.get();
+        Listing listing = listingOptional.get();
+        InventoryItem stock = stockOptional.get();
         boolean published = merchantActive && listing.stateEnum() == ListingState.PUBLISHED;
         boolean categoryAllowed = merchant.isPresent()
                 && merchant.get().categories().contains(offer.category())
                 && runtime.validation().categoryAllowed(tx, offer.category(), "WHOLESALE");
         boolean supplierActive = CatalogDetailHydrator.dropshipSupplierActive(
                 tx, merchantId, offer.fulfillmentMode(), offer.supplierId());
-        long unitCents = offer.tierPrice(item.quantity());
+        WholesaleOffer.Tier matchedTier = offer.matchedTier(item.quantity());
+        long unitCents = matchedTier.unitPriceCents();
         long subtotal = Checks.multiplyAmount(unitCents, item.quantity());
         var satisfiedPolicies = mixedEvaluation.satisfiedPolicies();
         var selectedGroupOffers = mixedEvaluation.selectedGroupOffers();
+        boolean selected = Boolean.TRUE.equals(item.selected());
         boolean waive = !offer.mixedGroupId().isBlank()
-                && Boolean.TRUE.equals(item.selected())
+                && selected
                 && satisfiedPolicies.containsKey(offer.mixedGroupId())
                 && satisfiedPolicies
                         .get(offer.mixedGroupId())
@@ -241,29 +321,33 @@ final class CartViewProjector {
                 offer,
                 satisfiedPolicies,
                 waive);
-        row.put("title", offer.title());
-        row.put("skuCode", offer.skuCode());
-        row.put("spuId", offer.spuId());
-        row.put("specs", offer.specs());
-        row.put("unit", offer.unit());
-        row.put("minOrderQty", offer.minOrderQty());
-        row.put("purchaseStep", offer.purchaseStep());
-        row.put("matchedTierThreshold", offer.matchedTier(item.quantity()).threshold());
-        row.put("unitPriceCents", unitCents);
-        row.put("lineSubtotalCents", subtotal);
-        row.put("available", stock.available());
-        row.put("mixedGroupId", offer.mixedGroupId());
-        row.put(
-                "purchasable",
-                published
-                        && categoryAllowed
-                        && supplierActive
-                        && sceneEnabled
-                        && sellerTypeAllowed
-                        && stock.available() >= item.quantity());
-        row.put("versionChanged", offer.version() != item.seenVersion());
-        row.put("statusCode", status);
-        return subtotal;
+        boolean purchasable = published
+                && categoryAllowed
+                && supplierActive
+                && sceneEnabled
+                && sellerTypeAllowed
+                && stock.available() >= item.quantity();
+        return new PricedCartLine(
+                item.listingId(),
+                merchantId,
+                item.quantity(),
+                item.seenVersion(),
+                selected,
+                offer.title(),
+                offer.skuCode(),
+                offer.spuId(),
+                offer.specs(),
+                offer.unit(),
+                offer.minOrderQty(),
+                offer.purchaseStep(),
+                matchedTier.threshold(),
+                unitCents,
+                subtotal,
+                stock.available(),
+                offer.mixedGroupId(),
+                purchasable,
+                offer.version() != item.seenVersion(),
+                status);
     }
 
     private static String resolveLineStatus(
@@ -288,7 +372,7 @@ final class CartViewProjector {
             return "SELLER_TYPE_NOT_ENABLED";
         }
         if (!published) {
-            return "UNPUBLISHED";
+            return STATUS_UNPUBLISHED;
         }
         if (!categoryAllowed) {
             return "CATEGORY_NOT_ALLOWED";
@@ -312,6 +396,67 @@ final class CartViewProjector {
                 : (item.quantity() - offer.minOrderQty()) % offer.purchaseStep()) != 0) {
             return "INVALID_PURCHASE_STEP";
         }
-        return "OK";
+        return STATUS_OK;
+    }
+
+    private static Map<String, Object> exportMerchantGroup(MerchantGroupView group) {
+        var groupFields = new LinkedHashMap<String, Object>();
+        groupFields.put("merchantId", group.merchantId());
+        groupFields.put("merchantName", group.merchantName());
+        groupFields.put("sellerType", group.sellerType());
+        groupFields.put("merchantActive", group.merchantActive());
+        groupFields.put("lines", group.lines().stream().map(CartViewProjector::exportLine).toList());
+        groupFields.put(
+                "mixedProgress",
+                group.mixedProgress().stream().map(CartViewProjector::exportMixedProgress).toList());
+        groupFields.put("selectedCount", group.selectedCount());
+        groupFields.put("selectedGoodsCents", group.selectedGoodsCents());
+        groupFields.put("canCheckout", group.canCheckout());
+        return groupFields;
+    }
+
+    private static Map<String, Object> exportLine(CartLineView line) {
+        var row = new LinkedHashMap<String, Object>();
+        row.put("listingId", line.listingId());
+        row.put("merchantId", line.merchantId());
+        row.put("quantity", line.quantity());
+        row.put("seenVersion", line.seenVersion());
+        row.put("selected", line.selected());
+        row.put("title", line.title());
+        if (line instanceof PricedCartLine priced) {
+            row.put("skuCode", priced.skuCode());
+            row.put("spuId", priced.spuId());
+            row.put("specs", priced.specs());
+            row.put("unit", priced.unit());
+            row.put("minOrderQty", priced.minOrderQty());
+            row.put("purchaseStep", priced.purchaseStep());
+            row.put("matchedTierThreshold", priced.matchedTierThreshold());
+            row.put("unitPriceCents", priced.unitPriceCents());
+            row.put("lineSubtotalCents", priced.lineSubtotalCents());
+            row.put("available", priced.available());
+            row.put("mixedGroupId", priced.mixedGroupId());
+            row.put("purchasable", priced.purchasable());
+            row.put("versionChanged", priced.versionChanged());
+            row.put("statusCode", priced.statusCode());
+            return row;
+        }
+        row.put("purchasable", line.purchasable());
+        row.put("statusCode", line.statusCode());
+        return row;
+    }
+
+    private static Map<String, Object> exportMixedProgress(MixedBatchProgress progress) {
+        var progressFields = new LinkedHashMap<String, Object>();
+        progressFields.put("mixedGroupId", progress.mixedGroupId());
+        progressFields.put("thresholdType", progress.thresholdType());
+        progressFields.put("minimum", progress.minimum());
+        progressFields.put("current", progress.current());
+        progressFields.put("shortfall", progress.shortfall());
+        progressFields.put("satisfied", progress.satisfied());
+        progressFields.put("waiveSkuMinimum", progress.waiveSkuMinimum());
+        progressFields.put("skuMinimumWaived", progress.skuMinimumWaived());
+        progressFields.put("quantityUnit", progress.quantityUnit());
+        progressFields.put("unitConflict", progress.unitConflict());
+        return progressFields;
     }
 }
