@@ -109,6 +109,45 @@ public final class BadStaticWildcard {}
             with self.assertRaises(AssertionError):
                 delivery.check_production_java_wildcard_imports(pathlib.Path(tmp))
 
+    def test_text_block_with_escaped_triple_quotes_does_not_false_positive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pkg = root / "market-domain/src/main/java/com/yifulu/market/domain/sample"
+            pkg.mkdir(parents=True)
+            (pkg / "EscapedBlockClean.java").write_text(
+                'package com.yifulu.market.domain.sample;\n'
+                'public final class EscapedBlockClean {\n'
+                '    private static final String DOC = """\n'
+                '        escaped delimiter: \\"""\n'
+                '        import java.util.*;\n'
+                '        line-continued \\\n'
+                '        import static java.util.Objects.*;\n'
+                '        """;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            delivery.check_production_java_wildcard_imports(root)
+
+    def test_escaped_triple_quotes_in_annotation_cannot_smuggle_real_wildcard_import(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pkg = root / "market-domain/src/main/java/com/yifulu/market/domain/sample"
+            pkg.mkdir(parents=True)
+            (pkg / "package-info.java").write_text(
+                '@SuppressWarnings("""\n'
+                '  \\"""\n'
+                '  """)\n'
+                'package com.yifulu.market.domain.sample;\n'
+                'import java.util.*;\n'
+                '// """\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(AssertionError) as ctx:
+                delivery.check_production_java_wildcard_imports(root)
+            msg = str(ctx.exception)
+            self.assertIn("package-info.java:5", msg)
+            self.assertIn("import java.util.*;", msg)
+
     def test_real_repository_passes_zero_wildcard_imports(self) -> None:
         delivery.check_production_java_wildcard_imports(ROOT)
 

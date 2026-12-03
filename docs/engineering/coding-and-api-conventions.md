@@ -81,7 +81,7 @@
 
 - **受控枚举分层归属**：
   - `market-types`：`CommonErrorCode`（通用校验、认证鉴权、并发/幂等冲突）；
-  - `market-domain`：`domain.<子域>.model.valobj.*ErrorCode`（13 个子域错误码枚举，由 `CaseErrorCodeBootstrap` 统一注册至 `ErrorCodeRegistry`）；
+  - `market-domain`：`domain.<子域>.model.valobj.*ErrorCode`（14 个领域错误码枚举（含 `SharedDomainErrorCode` 与 13 个业务子域），由 `CaseErrorCodeBootstrap` 统一注册至 `ErrorCodeRegistry`）；
   - `market-trigger` / `market-infrastructure`：`TransportErrorCode`、`CodecErrorCode`、`PersistenceErrorCode`、`GatewayErrorCode`；
   - **红线**：`market-{api,domain,case,trigger}` **严禁**新增静态裸字符串 `new BusinessException("...")` 或 `require(..., "...")`（由 [ErrorCodeGovernanceTest.java](../../market-app/src/test/java/com/yifulu/market/verification/ErrorCodeGovernanceTest.java) 扫描拦截，仅允许微信 HTTP 状态码等运行期动态拼接前缀走显式分类分支）。
 - **显式 `ErrorCategory` HTTP 状态码映射（零子串猜测）**：每个 `ErrorCode` 显式声明 `ErrorCategory`（默认 `UNPROCESSABLE`），由 [HttpStatusMapper.java](../../market-trigger/src/main/java/com/yifulu/market/trigger/HttpStatusMapper.java) 精确映射 HTTP 状态码（不再根据 `"FORBIDDEN"` / `"CONFLICT"` / `"NOT_CONFIGURED"` 子串猜测）：

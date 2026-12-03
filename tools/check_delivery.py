@@ -298,7 +298,7 @@ def check_web_package_hygiene():
 
 
 JAVA_COMMENT_OR_LITERAL_RE = re.compile(
-    r'"""[\s\S]*?"""'
+    r'"""(?:\\[\s\S]|"(?!"")|[^"\\])*"""'
     r'|"(?:\\.|[^"\\\r\n])*"'
     r"|'(?:\\.|[^'\\\r\n])*'"
     r'|/\*[\s\S]*?\*/'
