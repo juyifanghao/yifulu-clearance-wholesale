@@ -139,6 +139,14 @@ export function useCheckoutQuotePreview({
     setError,
   ]);
 
+  useEffect(() => {
+    contactRef.current = contact;
+  }, [contact, contactRef]);
+
+  useEffect(() => {
+    detailsRef.current = details;
+  }, [details, detailsRef]);
+
   const currentSignature = useMemo(
     () =>
       buildCheckoutQuoteSignature({

@@ -188,49 +188,7 @@ export function CheckoutModal({
     );
   }, [activeDetails, canPickup, shop]);
 
-  const {
-    quote,
-    quotedSignature,
-    currentSignature,
-    priceDiffNotice,
-    cartChangeNotice,
-    previewLoading,
-    negotiatedQuoteFailure,
-    pricingLines,
-    displayGoodsCents,
-    displayFreightCents,
-    displayTotalCents,
-    requestServerPreview,
-    syncFromLatestCartAndRePreview,
-    fallbackToListingPrice,
-    triggerBlurPreview,
-    clearQuote,
-    clearDiffNotices,
-    resetQuoteState,
-  } = useCheckoutQuotePreview({
-    step,
-    fromCart,
-    initLoading,
-    blockedUnavailableMessage,
-    initLoadError,
-    activeSelections,
-    activeSelectionsRef,
-    setActiveSelections,
-    details,
-    detailsRef,
-    shopPickupAddress: shop?.pickupAddress,
-    method,
-    pickupPointId,
-    pickupPointCount: pickupPoints.length,
-    contact,
-    contactRef,
-    setError,
-    onListingUnavailableBlocked: handleListingUnavailableBlocked,
-    onCartSynced,
-    onReturnToCart,
-    onNotify,
-    onClose,
-  });
+  const resetQuoteStateRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     if (initialOrder) {
@@ -310,7 +268,7 @@ export function CheckoutModal({
     setDetails([]);
     setShop(null);
     setError("");
-    resetQuoteState();
+    resetQuoteStateRef.current();
 
     const localSaved = readUserAddressBook(user?.id);
 
@@ -394,7 +352,55 @@ export function CheckoutModal({
     return () => {
       cancelled = true;
     };
-  }, [initialOrder, resetQuoteState, selections, user]);
+  }, [initialOrder, selections, user]);
+
+  const {
+    quote,
+    quotedSignature,
+    currentSignature,
+    priceDiffNotice,
+    cartChangeNotice,
+    previewLoading,
+    negotiatedQuoteFailure,
+    pricingLines,
+    displayGoodsCents,
+    displayFreightCents,
+    displayTotalCents,
+    requestServerPreview,
+    syncFromLatestCartAndRePreview,
+    fallbackToListingPrice,
+    triggerBlurPreview,
+    clearQuote,
+    clearDiffNotices,
+    resetQuoteState,
+  } = useCheckoutQuotePreview({
+    step,
+    fromCart,
+    initLoading,
+    blockedUnavailableMessage,
+    initLoadError,
+    activeSelections,
+    activeSelectionsRef,
+    setActiveSelections,
+    details,
+    detailsRef,
+    shopPickupAddress: shop?.pickupAddress,
+    method,
+    pickupPointId,
+    pickupPointCount: pickupPoints.length,
+    contact,
+    contactRef,
+    setError,
+    onListingUnavailableBlocked: handleListingUnavailableBlocked,
+    onCartSynced,
+    onReturnToCart,
+    onNotify,
+    onClose,
+  });
+
+  useEffect(() => {
+    resetQuoteStateRef.current = resetQuoteState;
+  }, [resetQuoteState]);
 
   const handleFallbackToListingPrice = useCallback(async () => {
     const plainSelections = stripNegotiatedQuotations(
