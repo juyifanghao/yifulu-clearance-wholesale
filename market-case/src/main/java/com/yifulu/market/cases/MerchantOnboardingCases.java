@@ -17,17 +17,56 @@ import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.ReadRepository;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicReference;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 商家准入、卖家身份类型、店铺资料、自提网点、类目与成员管理。 */
 public final class MerchantOnboardingCases {
+    /**
+     * 存量商家收款户唯一占位回填报告。
+     *
+     * <p>{@code duplicateMerchantGroups} 的键为规范化收款户的 SHA-256 摘要（严禁记录明文 PII），
+     * 值为共享该收款户的在营/暂停存量 {@code merchantId} 升序不可变列表（{@code size >= 2}）。
+     */
+    public record PayeeBackfillReport(
+            int backfilledClaims,
+            int quarantinedConflicts,
+            Map<String, List<String>> duplicateMerchantGroups) {
+        public static final PayeeBackfillReport EMPTY = new PayeeBackfillReport(0, 0, Map.of());
+
+        public PayeeBackfillReport {
+            if (backfilledClaims < 0 || quarantinedConflicts < 0) {
+                throw new IllegalArgumentException("Backfill counts must be non-negative");
+            }
+            Objects.requireNonNull(duplicateMerchantGroups, "duplicateMerchantGroups");
+            var normalized = new TreeMap<String, List<String>>();
+            for (Map.Entry<String, List<String>> entry : duplicateMerchantGroups.entrySet()) {
+                String claimKey = Objects.requireNonNull(entry.getKey(), "claimKey");
+                List<String> ids = Objects.requireNonNull(entry.getValue(), "merchantIds")
+                        .stream()
+                        .map(id -> Objects.requireNonNull(id, "merchantId"))
+                        .sorted()
+                        .distinct()
+                        .toList();
+                if (ids.size() < 2) {
+                    throw new IllegalArgumentException(
+                            "Duplicate merchant group must contain at least 2 merchantIds: " + claimKey);
+                }
+                normalized.put(claimKey, ids);
+            }
+            duplicateMerchantGroups = Collections.unmodifiableMap(normalized);
+        }
+    }
+
     private static final Set<String> PICKUP_POINT_PERMISSIONS = Set.of(PermissionCatalog.MERCHANT_SHOP_EDIT,
             PermissionCatalog.MERCHANT_ORDER_SHIP,
             PermissionCatalog.MERCHANT_PICKUP_VERIFY);
@@ -55,11 +94,18 @@ public final class MerchantOnboardingCases {
     }
 
     /**
-     * 为存量/预置在营与暂停商家幂等回填收款账户唯一占位。
+     * 为存量/预置在营与暂停商家幂等回填收款账户唯一占位，并返回本次隔离的冲突分组报告。
      * 先在只读快照中筛查差异；无待回填数据时零写事务、零锁表。
      */
-    public void backfillLegacyPayeeClaims() {
-        MerchantPayeeBindings.backfillLegacyClaims(runtime.uow(), runtime.security());
+    public PayeeBackfillReport backfillLegacyPayeeClaims() {
+        return MerchantPayeeBindings.backfillLegacyClaims(runtime.uow(), runtime.security(), runtime.log());
+    }
+
+    /**
+     * 按需只读巡检存量在营与暂停商家中的重复收款账户分组（即使版本标记已完成回填仍可识别）。
+     */
+    public Map<String, List<String>> inspectDuplicatePayeeGroups() {
+        return MerchantPayeeBindings.findDuplicateHistoricalGroups(runtime.uow(), runtime.security());
     }
 
     public Merchant apply(Actor actor, String key, ScalarRequests.MerchantApply command) {
@@ -108,7 +154,8 @@ public final class MerchantOnboardingCases {
     }
 
     public Merchant reviewMerchant(Actor actor, String key, Commands.MerchantReview command) {
-        return commandKernel.write(actor, CommandId.MERCHANT_REVIEW, key, command, Merchant.class, tx -> {
+        var backfillReport = new AtomicReference<>(PayeeBackfillReport.EMPTY);
+        Merchant reviewed = commandKernel.write(actor, CommandId.MERCHANT_REVIEW, key, command, Merchant.class, tx -> {
             actorAuthorization.platform(tx, actor, PermissionCatalog.PLATFORM_MERCHANT_REVIEW);
             var merchant = tx.get(Merchant.class, command.merchantId());
             require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()),
@@ -129,7 +176,8 @@ public final class MerchantOnboardingCases {
                     normalizedPayee,
                     command.sellerType());
             if (command.approve()) {
-                MerchantPayeeBindings.claim(tx, runtime.security(), normalizedPayee, merchant.id());
+                backfillReport.set(
+                        MerchantPayeeBindings.claim(tx, runtime.security(), normalizedPayee, merchant.id()));
             }
             tx.save(next, merchant.version());
             if (command.approve() && tx.find(Storefront.class, merchant.id()).isEmpty()) {
@@ -163,6 +211,8 @@ public final class MerchantOnboardingCases {
             require(!actorAuthorization.isMerchantMember(tx, actor, committed.id()),
                     CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
         });
+        MerchantPayeeBindings.emitDuplicateWarnings(runtime.log(), backfillReport.get());
+        return reviewed;
     }
 
     public Merchant changeSellerType(Actor actor, String key, Commands.MerchantSellerTypeChange command) {

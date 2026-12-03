@@ -1,13 +1,20 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.cases.MerchantOnboardingCases.PayeeBackfillReport;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 
 /**
  * 商家收款主体（payeeRef）唯一占位与存量回填守卫。
@@ -17,7 +24,7 @@ import java.util.TreeMap;
  * <ul>
  *   <li>先抢占版本标记再扫描回填，确保 MySQL 并发首次写入串行化且无锁序死锁；</li>
  *   <li>按排序后的 {@code claimKey} 聚合历史商家，将存量重复收款户收敛为 {@code !ambiguous}，
- *       既不拖垮无关商家准入，也继续以 409 {@code UNIQUE_CLAIM_CONFLICT} 拦截后续复用。</li>
+ *       记录脱敏冲突商家分组日志与回填报告，既不拖垮无关商家准入，也继续以 409 {@code UNIQUE_CLAIM_CONFLICT} 拦截后续复用。</li>
  * </ul>
  */
 final class MerchantPayeeBindings {
@@ -25,7 +32,17 @@ final class MerchantPayeeBindings {
     static final String INDEX_NAMESPACE = "merchantPayeeArchive";
     static final String INDEX_VERSION = "merchants-v1";
     static final String CONFLICT = "!ambiguous";
+    static final String DUPLICATE_DETECTED_EVENT = "merchant.payee_backfill.duplicate_detected";
     private static final int PAGE_SIZE = 200;
+
+    private record ReconcileResult(boolean backfilledSingle, List<String> newlyQuarantinedMerchants) {
+        static final ReconcileResult NO_CHANGE = new ReconcileResult(false, List.of());
+        static final ReconcileResult BACKFILLED_SINGLE = new ReconcileResult(true, List.of());
+
+        static ReconcileResult quarantined(List<String> merchantIds) {
+            return new ReconcileResult(false, merchantIds);
+        }
+    }
 
     private MerchantPayeeBindings() {
     }
@@ -34,52 +51,89 @@ final class MerchantPayeeBindings {
         return security.hash(rawPayeeRef.strip().toUpperCase(Locale.ROOT));
     }
 
-    static void claim(Repository tx, SecurityPort security, String normalizedPayeeRef, String merchantId) {
-        ensureIndexed(tx, security);
+    static PayeeBackfillReport claim(
+            Repository tx, SecurityPort security, String normalizedPayeeRef, String merchantId) {
+        PayeeBackfillReport report = ensureIndexed(tx, security);
         tx.claim(NAMESPACE, claimKey(security, normalizedPayeeRef), merchantId);
+        return report;
     }
 
-    static void backfillLegacyClaims(UnitOfWork uow, SecurityPort security) {
+    static PayeeBackfillReport backfillLegacyClaims(
+            UnitOfWork uow, SecurityPort security, DiagnosticLogPort log) {
         boolean needsWrite = uow.readOnly(tx -> {
             if (tx.claimOwner(INDEX_NAMESPACE, INDEX_VERSION).isPresent()) {
                 return false;
             }
-            Map<String, String> historicalOwners = collectHistoricalOwners(tx, security);
-            for (var entry : historicalOwners.entrySet()) {
+            Map<String, List<String>> historicalGroups = collectHistoricalGroups(tx, security);
+            for (Map.Entry<String, List<String>> entry : historicalGroups.entrySet()) {
                 if (needsReconcile(tx, entry.getKey(), entry.getValue())) {
                     return true;
                 }
             }
-            return false;
+            return !historicalGroups.isEmpty();
         });
         if (!needsWrite) {
-            return;
+            return PayeeBackfillReport.EMPTY;
         }
-        uow.transact(tx -> {
-            ensureIndexed(tx, security);
-            return null;
+        PayeeBackfillReport report = uow.transact(tx -> ensureIndexed(tx, security));
+        emitDuplicateWarnings(log, report);
+        return report;
+    }
+
+    static Map<String, List<String>> findDuplicateHistoricalGroups(UnitOfWork uow, SecurityPort security) {
+        return uow.readOnly(tx -> {
+            Map<String, List<String>> historicalGroups = collectHistoricalGroups(tx, security);
+            var duplicates = new TreeMap<String, List<String>>();
+            for (Map.Entry<String, List<String>> entry : historicalGroups.entrySet()) {
+                List<String> colliding = resolveCollidingMerchants(tx, entry.getKey(), entry.getValue());
+                if (colliding.size() >= 2) {
+                    duplicates.put(entry.getKey(), colliding);
+                }
+            }
+            return Collections.unmodifiableMap(duplicates);
         });
     }
 
-    static void ensureIndexed(Repository tx, SecurityPort security) {
-        if (tx.claimOwner(INDEX_NAMESPACE, INDEX_VERSION).isPresent()) {
+    static void emitDuplicateWarnings(DiagnosticLogPort log, PayeeBackfillReport report) {
+        if (log == null || report == null || report.duplicateMerchantGroups().isEmpty()) {
             return;
         }
-        tx.claim(INDEX_NAMESPACE, INDEX_VERSION, INDEX_VERSION);
-        Map<String, String> historicalOwners = collectHistoricalOwners(tx, security);
-        for (var entry : historicalOwners.entrySet()) {
-            reconcileHistoricalClaim(tx, entry.getKey(), entry.getValue());
+        for (Map.Entry<String, List<String>> entry : report.duplicateMerchantGroups().entrySet()) {
+            log.warn(
+                    DUPLICATE_DETECTED_EVENT,
+                    Map.of("claimKey", entry.getKey(), "merchantIds", entry.getValue()));
         }
     }
 
-    private static Map<String, String> collectHistoricalOwners(ReadRepository tx, SecurityPort security) {
-        var owners = new TreeMap<String, String>();
+    static PayeeBackfillReport ensureIndexed(Repository tx, SecurityPort security) {
+        if (tx.claimOwner(INDEX_NAMESPACE, INDEX_VERSION).isPresent()) {
+            return PayeeBackfillReport.EMPTY;
+        }
+        tx.claim(INDEX_NAMESPACE, INDEX_VERSION, INDEX_VERSION);
+        Map<String, List<String>> historicalGroups = collectHistoricalGroups(tx, security);
+        int backfilledClaims = 0;
+        int quarantinedConflicts = 0;
+        var duplicateGroups = new TreeMap<String, List<String>>();
+        for (Map.Entry<String, List<String>> entry : historicalGroups.entrySet()) {
+            ReconcileResult result = reconcileHistoricalGroup(tx, entry.getKey(), entry.getValue());
+            if (result.backfilledSingle()) {
+                backfilledClaims++;
+            } else if (!result.newlyQuarantinedMerchants().isEmpty()) {
+                quarantinedConflicts++;
+                duplicateGroups.put(entry.getKey(), result.newlyQuarantinedMerchants());
+            }
+        }
+        return new PayeeBackfillReport(backfilledClaims, quarantinedConflicts, duplicateGroups);
+    }
+
+    private static Map<String, List<String>> collectHistoricalGroups(ReadRepository tx, SecurityPort security) {
+        var groups = new TreeMap<String, List<String>>();
         String cursor = null;
         do {
             // 按主键 (aggregate_type, aggregate_id) 单序扫描，避免 READ COMMITTED 下
             // ACTIVE <-> SUSPENDED 并发切换在按 state 分段扫描间隙漏扫存量商家。
-            var page = tx.query(Merchant.class, new Repository.Query(null, null, null, cursor, PAGE_SIZE));
-            for (var merchant : page) {
+            List<Merchant> page = tx.query(Merchant.class, new Repository.Query(null, null, null, cursor, PAGE_SIZE));
+            for (Merchant merchant : page) {
                 if (!merchant.stateEnum().reservesPayeeRef()) {
                     continue;
                 }
@@ -87,15 +141,37 @@ final class MerchantPayeeBindings {
                     continue;
                 }
                 String key = claimKey(security, merchant.payeeRef());
-                owners.merge(key, merchant.id(), (previous, next) -> previous.equals(next) ? previous : CONFLICT);
+                groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(merchant.id());
             }
             cursor = page.size() == PAGE_SIZE ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
-        return owners;
+
+        var frozen = new TreeMap<String, List<String>>();
+        for (Map.Entry<String, List<String>> entry : groups.entrySet()) {
+            frozen.put(entry.getKey(), entry.getValue().stream().sorted().distinct().toList());
+        }
+        return frozen;
     }
 
-    private static boolean needsReconcile(ReadRepository tx, String key, String desiredOwner) {
-        var previous = tx.claimOwner(NAMESPACE, key);
+    private static List<String> resolveCollidingMerchants(
+            ReadRepository tx, String key, List<String> groupMerchantIds) {
+        Optional<String> previous = tx.claimOwner(NAMESPACE, key);
+        if (previous.isEmpty() || CONFLICT.equals(previous.get())) {
+            return groupMerchantIds;
+        }
+        String existingOwner = previous.get();
+        if (groupMerchantIds.contains(existingOwner)) {
+            return groupMerchantIds;
+        }
+        return Stream.concat(groupMerchantIds.stream(), Stream.of(existingOwner))
+                .sorted()
+                .distinct()
+                .toList();
+    }
+
+    private static boolean needsReconcile(ReadRepository tx, String key, List<String> merchantIds) {
+        String desiredOwner = merchantIds.size() == 1 ? merchantIds.get(0) : CONFLICT;
+        Optional<String> previous = tx.claimOwner(NAMESPACE, key);
         if (previous.isEmpty()) {
             return true;
         }
@@ -103,17 +179,25 @@ final class MerchantPayeeBindings {
         return !existingOwner.equals(desiredOwner) && !CONFLICT.equals(existingOwner);
     }
 
-    private static void reconcileHistoricalClaim(Repository tx, String key, String desiredOwner) {
-        var previous = tx.claimOwner(NAMESPACE, key);
+    private static ReconcileResult reconcileHistoricalGroup(Repository tx, String key, List<String> merchantIds) {
+        String desiredOwner = merchantIds.size() == 1 ? merchantIds.get(0) : CONFLICT;
+        Optional<String> previous = tx.claimOwner(NAMESPACE, key);
         if (previous.isEmpty()) {
             tx.claim(NAMESPACE, key, desiredOwner);
-            return;
+            return CONFLICT.equals(desiredOwner)
+                    ? ReconcileResult.quarantined(merchantIds)
+                    : ReconcileResult.BACKFILLED_SINGLE;
         }
         String existingOwner = previous.get();
         if (existingOwner.equals(desiredOwner) || CONFLICT.equals(existingOwner)) {
-            return;
+            return ReconcileResult.NO_CHANGE;
         }
+        List<String> colliding = Stream.concat(merchantIds.stream(), Stream.of(existingOwner))
+                .sorted()
+                .distinct()
+                .toList();
         tx.releaseClaim(NAMESPACE, key, existingOwner);
         tx.claim(NAMESPACE, key, CONFLICT);
+        return ReconcileResult.quarantined(colliding);
     }
 }
