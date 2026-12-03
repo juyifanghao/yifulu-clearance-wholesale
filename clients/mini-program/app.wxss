@@ -809,87 +809,7 @@ navigator.link,
   opacity: 0.72;
 }
 
-/* 商品详情页：轮播 + 阶梯价高亮横幅 + 底部动作栏 */
-.gallery-wrap {
-  position: relative;
-  border-radius: 20rpx;
-  overflow: hidden;
-  background: #ffffff;
-}
-
-.swiper {
-  height: 620rpx;
-  background: #ffffff;
-}
-
-.swiper image {
-  width: 100%;
-  height: 620rpx;
-  border-radius: 0;
-}
-
-.no-image {
-  height: 300rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #a6adb4;
-  background: #ffffff;
-  border-radius: 20rpx;
-}
-
-.tier-banner {
-  background: linear-gradient(135deg, #ff5000 0%, #ff7700 100%);
-  color: #ffffff;
-  border-radius: 20rpx 20rpx 0 0;
-  padding: 20rpx 24rpx;
-  margin-top: 16rpx;
-}
-
-.tier-banner-clearance {
-  background: linear-gradient(135deg, #e02e24 0%, #ff5000 100%);
-}
-
-.tier-strip {
-  display: flex;
-  gap: 12rpx;
-}
-
-.tier-box {
-  flex: 1;
-  padding: 12rpx 14rpx;
-  border-radius: 14rpx;
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.tier-box.on {
-  background: #ffffff;
-  color: #ff5000;
-}
-
-.tier-box-price {
-  font-size: 32rpx;
-  font-weight: 800;
-}
-
-.tier-box-qty {
-  font-size: 21rpx;
-  opacity: 0.9;
-  margin-top: 2rpx;
-}
-
-.tier-box.on .tier-box-qty {
-  color: #6e737d;
-}
-
-.price-panel {
-  background: #ffffff;
-  border-radius: 0 0 20rpx 20rpx;
-  padding: 22rpx 24rpx 24rpx;
-  margin-bottom: 16rpx;
-  box-shadow: 0 4rpx 18rpx rgba(15, 23, 42, 0.04);
-}
-
+/* 通用键值行、箭头与货物清单行 */
 .kv {
   display: flex;
   padding: 14rpx 0;
@@ -931,30 +851,6 @@ navigator.link,
   font-size: 24rpx;
 }
 
-.bottom-bar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  background: #ffffff;
-  border-top: 1rpx solid #eceef2;
-  padding: 14rpx 20rpx;
-  padding-bottom: calc(14rpx + env(safe-area-inset-bottom));
-  z-index: 15;
-  box-shadow: 0 -4rpx 20rpx rgba(15, 23, 42, 0.05);
-}
-
-.bar-icon {
-  width: 96rpx;
-  text-align: center;
-  font-size: 22rpx;
-  color: #4e5969;
-  font-weight: 500;
-  padding: 4rpx 0;
-}
-
 .bar-icon-mark {
   font-size: 28rpx;
   line-height: 1.1;
@@ -962,23 +858,7 @@ navigator.link,
   color: #1f2329;
 }
 
-.bar-actions {
-  flex: 1;
-  display: flex;
-  gap: 12rpx;
-  justify-content: flex-end;
-  margin-left: 8rpx;
-}
-
-.bar-actions .btn {
-  flex: 1;
-  height: 76rpx;
-  line-height: 76rpx;
-  border-radius: 38rpx;
-  font-size: 27rpx;
-}
-
-/* 规格弹层 */
+/* 底部弹层 */
 .sheet-mask {
   position: fixed;
   left: 0;
@@ -1002,21 +882,6 @@ navigator.link,
   overflow-y: auto;
 }
 
-.sheet-head {
-  display: flex;
-  margin-bottom: 20rpx;
-  padding-right: 52rpx;
-}
-
-.sheet-thumb {
-  width: 156rpx;
-  height: 156rpx;
-  border-radius: 16rpx;
-  background: #f2f3f5;
-  margin-right: 20rpx;
-  flex: none;
-}
-
 .sheet-close {
   position: absolute;
   right: 24rpx;
@@ -1025,35 +890,6 @@ navigator.link,
   font-size: 40rpx;
   line-height: 1;
   padding: 6rpx 12rpx;
-}
-
-.spec-name {
-  font-size: 26rpx;
-  font-weight: 700;
-  margin: 18rpx 0 10rpx;
-}
-
-.spec-value {
-  display: inline-block;
-  padding: 10rpx 26rpx;
-  margin: 0 14rpx 14rpx 0;
-  border-radius: 12rpx;
-  background: #f5f6f8;
-  border: 2rpx solid transparent;
-  font-size: 24rpx;
-  color: #1f2329;
-}
-
-.spec-value.on {
-  background: #fff3eb;
-  border-color: #ff5000;
-  color: #ff5000;
-  font-weight: 600;
-}
-
-.spec-value.off {
-  color: #b4bac3;
-  text-decoration: line-through;
 }
 
 /* 数量步进器 */
@@ -1092,13 +928,6 @@ navigator.link,
   background: transparent;
   border: 0;
   font-weight: 600;
-}
-
-.qty-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin: 16rpx 0;
 }
 
 .hint {
@@ -1663,160 +1492,6 @@ navigator.link,
   border-radius: 50%;
 }
 
-/* 详情页：轮播计数器、1688 阶梯凑单横条、底部矢量级图标与清仓抽屉 */
-.gallery-counter {
-  position: absolute;
-  right: 20rpx;
-  bottom: 20rpx;
-  padding: 4rpx 18rpx;
-  border-radius: 24rpx;
-  background: rgba(15, 23, 42, 0.55);
-  color: #ffffff;
-  font-size: 22rpx;
-  font-weight: 600;
-}
-
-.tier-unlock-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12rpx;
-  background: linear-gradient(90deg, #fff3eb 0%, #ffefe3 100%);
-  border: 1rpx solid #ffd2b8;
-  border-radius: 14rpx;
-  padding: 14rpx 18rpx;
-  margin-top: 14rpx;
-}
-
-.tier-unlock-text {
-  font-size: 23rpx;
-  color: #9e3600;
-  font-weight: 600;
-  flex: 1;
-}
-
-.tier-unlock-cta {
-  padding: 6rpx 18rpx;
-  border-radius: 24rpx;
-  background: #ff5000;
-  color: #ffffff;
-  font-size: 22rpx;
-  font-weight: 700;
-  flex: none;
-}
-
-.tier-best-bar {
-  background: #e8ffea;
-  color: #009a29;
-  font-size: 22rpx;
-  font-weight: 600;
-  border-radius: 12rpx;
-  padding: 10rpx 16rpx;
-  margin-top: 12rpx;
-}
-
-.bar-icon {
-  position: relative;
-  width: 98rpx;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  font-size: 20rpx;
-  color: #4e5969;
-  font-weight: 500;
-  padding: 2rpx 0;
-}
-
-.bar-icon-box {
-  width: 40rpx;
-  height: 36rpx;
-  position: relative;
-  margin-bottom: 4rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.css-icon-shop {
-  width: 32rpx;
-  height: 26rpx;
-  border: 3rpx solid #1f2329;
-  border-radius: 4rpx;
-  position: relative;
-  box-sizing: border-box;
-}
-
-.css-icon-shop::before {
-  content: "";
-  position: absolute;
-  left: -5rpx;
-  right: -5rpx;
-  top: -8rpx;
-  height: 8rpx;
-  background: #1f2329;
-  border-radius: 4rpx 4rpx 0 0;
-}
-
-.css-icon-shop::after {
-  content: "";
-  position: absolute;
-  left: 9rpx;
-  bottom: 0;
-  width: 8rpx;
-  height: 10rpx;
-  border: 2rpx solid #ff5000;
-  border-bottom: 0;
-}
-
-.css-icon-cart {
-  width: 30rpx;
-  height: 20rpx;
-  border: 3rpx solid #1f2329;
-  border-radius: 4rpx;
-  position: relative;
-  box-sizing: border-box;
-}
-
-.css-icon-cart::before {
-  content: "";
-  position: absolute;
-  left: -9rpx;
-  top: -7rpx;
-  width: 9rpx;
-  height: 3rpx;
-  background: #1f2329;
-}
-
-.css-icon-cart::after {
-  content: "";
-  position: absolute;
-  left: 3rpx;
-  bottom: -9rpx;
-  width: 6rpx;
-  height: 6rpx;
-  border-radius: 50%;
-  background: #ff5000;
-  box-shadow: 14rpx 0 0 #ff5000;
-}
-
-.bar-badge {
-  position: absolute;
-  top: -4rpx;
-  right: 10rpx;
-  min-width: 30rpx;
-  height: 30rpx;
-  line-height: 30rpx;
-  padding: 0 8rpx;
-  border-radius: 16rpx;
-  background: #e02e24;
-  color: #ffffff;
-  font-size: 19rpx;
-  font-weight: 700;
-  text-align: center;
-  box-sizing: border-box;
-}
-
 /* 进货车：店铺全选与一键调量胶囊 */
 .group-head-left {
   display: flex;
@@ -2341,26 +2016,4 @@ navigator.link,
   border-bottom: 0;
   border-radius: 14rpx 14rpx 0 0;
   box-sizing: border-box;
-}
-
-.css-icon-eye {
-  width: 32rpx;
-  height: 20rpx;
-  border: 3rpx solid #1f2329;
-  border-radius: 50%;
-  position: relative;
-  box-sizing: border-box;
-}
-
-.css-icon-eye::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 8rpx;
-  height: 8rpx;
-  margin-left: -4rpx;
-  margin-top: -4rpx;
-  border-radius: 50%;
-  background: #1f2329;
 }
