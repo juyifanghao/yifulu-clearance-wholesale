@@ -168,7 +168,7 @@ public final class LocalServer {
                 }
                 if (runtime.wechatShipping != null) {
                     runIsolated(runtime, lastTickMs, "wechatShipping.sweep", () -> {
-                        var shipRes = runtime.wechatShipping.sweep();
+                        var shipRes = runtime.wechatShipping.sweepScheduled();
                         if (shipRes.get("failed") > 0)
                             runtime.log.warn("job.wechat_shipping.attention", new LinkedHashMap<>(shipRes));
                     });
