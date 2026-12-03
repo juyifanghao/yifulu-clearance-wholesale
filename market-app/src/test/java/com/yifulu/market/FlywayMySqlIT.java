@@ -70,7 +70,7 @@ class FlywayMySqlIT {
         // 1) 存量 V1~V4 数据库自动按 market_schema_history=4 接管，二次迁移幂等无副作用
         try (HikariDataSource existingPool = pool(baseJdbcUrl, user, password)) {
             MigrateResult first = MarketFlywayMigrator.migrate(existingPool, log, "classpath:db/migration");
-            assertEquals("6", first.targetSchemaVersion == null ? "6" : first.targetSchemaVersion);
+            assertEquals("7", first.targetSchemaVersion == null ? "7" : first.targetSchemaVersion);
 
             MigrateResult second = MarketFlywayMigrator.migrate(existingPool, log, "classpath:db/migration");
             assertEquals(0, second.migrationsExecuted);
@@ -101,8 +101,8 @@ class FlywayMySqlIT {
                 // 3) 全新空白库冷启动执行 V1 -> V2 -> V3 -> V4
                 try (HikariDataSource coldPool = pool(prefixUrl + coldDb + querySuffix, user, password)) {
                     MigrateResult coldRes = MarketFlywayMigrator.migrate(coldPool, log, "classpath:db/migration");
-                    assertEquals(6, coldRes.migrationsExecuted);
-                    assertEquals("6", coldRes.targetSchemaVersion);
+                    assertEquals(7, coldRes.migrationsExecuted);
+                    assertEquals("7", coldRes.targetSchemaVersion);
                     assertTrue(columnExists(coldPool, "aggregate_snapshot", "payload_schema_version"));
                     assertTrue(columnExists(coldPool, "aggregate_snapshot", "updated_at_ms"));
                     var uow = new JdbcUnitOfWork(coldPool, new RecordJsonCodec());
@@ -139,8 +139,8 @@ class FlywayMySqlIT {
                                 "ALTER TABLE unique_claim DROP PRIMARY KEY, ADD PRIMARY KEY(claim_namespace,claim_key)");
                     }
                     MigrateResult upgRes = MarketFlywayMigrator.migrate(v2Pool, log, "classpath:db/migration");
-                    assertEquals(4, upgRes.migrationsExecuted);
-                    assertEquals("6", upgRes.targetSchemaVersion);
+                    assertEquals(5, upgRes.migrationsExecuted);
+                    assertEquals("7", upgRes.targetSchemaVersion);
                     assertTrue(columnExists(v2Pool, "aggregate_snapshot", "payload_schema_version"));
                     assertTrue(columnExists(v2Pool, "aggregate_snapshot", "updated_at_ms"));
                     try (var connection = v2Pool.getConnection(); var sql = connection.createStatement()) {
@@ -197,8 +197,8 @@ class FlywayMySqlIT {
                     }
 
                     MigrateResult upgV3Res = MarketFlywayMigrator.migrate(v3Pool, log, "classpath:db/migration");
-                    assertEquals(3, upgV3Res.migrationsExecuted);
-                    assertEquals("6", upgV3Res.targetSchemaVersion);
+                    assertEquals(4, upgV3Res.migrationsExecuted);
+                    assertEquals("7", upgV3Res.targetSchemaVersion);
                     assertTrue(columnExists(v3Pool, "aggregate_snapshot", "updated_at_ms"));
                     try (var conn = v3Pool.getConnection(); var st = conn.createStatement()) {
                         assertEquals(1, scalar(st,
@@ -275,8 +275,8 @@ class FlywayMySqlIT {
                         }
                         MigrateResult healed = MarketFlywayMigrator.migrate(partialV3Pool, log,
                                 "classpath:db/migration");
-                        assertEquals(4, healed.migrationsExecuted);
-                        assertEquals("6", healed.targetSchemaVersion);
+                        assertEquals(5, healed.migrationsExecuted);
+                        assertEquals("7", healed.targetSchemaVersion);
                         assertTrue(columnExists(partialV3Pool, "aggregate_snapshot", "updated_at_ms"));
                     }
 
@@ -358,8 +358,8 @@ class FlywayMySqlIT {
                 assertEquals(0, scalar(st, "SELECT COUNT(*) FROM flyway_schema_history WHERE version='4'"));
 
                 var recovered = MarketFlywayMigrator.migrate(ds, DiagnosticLogPort.NOOP, migrations);
-                assertEquals(3, recovered.migrationsExecuted);
-                assertEquals("6", recovered.targetSchemaVersion);
+                assertEquals(4, recovered.migrationsExecuted);
+                assertEquals("7", recovered.targetSchemaVersion);
                 assertEquals(Map.of(
                         "ix_type_updated", firstIndex.get("ix_type_updated"),
                         "ix_owner_updated", "aggregate_type:A,owner_id:A,updated_at_ms:D,aggregate_id:A",

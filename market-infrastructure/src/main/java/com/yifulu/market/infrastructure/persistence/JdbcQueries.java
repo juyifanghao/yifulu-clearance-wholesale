@@ -124,6 +124,27 @@ class JdbcQueries implements CatalogReadRepository {
         return Map.copyOf(counts);
     }
     @Override
+    public Optional<TradeDashboardSummary> summarizeTradeDashboard(
+            String merchantId,
+            java.time.Instant windowStart,
+            java.time.Instant windowEnd,
+            boolean includeOrders,
+            boolean includePendingShipments,
+            boolean includeFinance) {
+        try {
+            return JdbcDashboardProjection.summarize(
+                    connection,
+                    merchantId,
+                    windowStart,
+                    windowEnd,
+                    includeOrders,
+                    includePendingShipments,
+                    includeFinance);
+        } catch (SQLException e) {
+            throw sqlError(e);
+        }
+    }
+    @Override
     public <T extends Aggregate> List<T> query(Class<T> type, Query aggregateQuery) {
         String typeName = AggregateTypes.name(type);
         StringBuilder sql = new StringBuilder(

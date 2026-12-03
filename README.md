@@ -125,7 +125,7 @@ docker compose up --build -d
 
 Compose创建**全新**`yifulu_market_test`数据库，MySQL端口默认仅绑定本机3307、应用8080。数据库初始化SQL只在新数据卷首次启动执行。使用已存在的数据卷时需人工确认schema；不要指望反复启动容器会重新迁移。
 
-需要自行启动MySQL时，按`db/migration/V1`至`V6`顺序执行全部迁移，设置：
+需要自行启动MySQL时，按`db/migration/V1`至`V7`顺序执行全部迁移，设置：
 
 ```text
 STORE_BACKEND=mysql
