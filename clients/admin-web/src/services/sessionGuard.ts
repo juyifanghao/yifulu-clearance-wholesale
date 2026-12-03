@@ -1,6 +1,15 @@
 const PRIMARY_TOKEN_KEY = "yifulu.market.console.token";
 const LEGACY_TOKEN_KEY = "market.console.token";
 
+export const SESSION_EXPIRED_EVENT = "market-auth-expired";
+export const SESSION_CLEARED_EVENT = "market-auth-cleared";
+
+export type SessionClearedReason = "expired" | "account_deleted";
+
+export interface SessionClearedEventDetail {
+  reason: SessionClearedReason;
+}
+
 export interface SessionSnapshot {
   epoch: number;
   token: string;
@@ -80,7 +89,42 @@ export function handleUnauthorizedForSnapshot(
     // Keep session reset resilient
   }
   if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
-    window.dispatchEvent(new CustomEvent("market-auth-expired"));
+    window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
   }
   return true;
+}
+
+export function resolveSessionClearedReason(
+  event: Event,
+  fallback: SessionClearedReason = "expired",
+): SessionClearedReason {
+  const detail = (
+    event as CustomEvent<Partial<SessionClearedEventDetail> | null>
+  ).detail;
+  if (detail?.reason === "account_deleted" || detail?.reason === "expired") {
+    return detail.reason;
+  }
+  return fallback;
+}
+
+export function shouldNotifySessionExpired(
+  reason: SessionClearedReason,
+): boolean {
+  return reason === "expired";
+}
+
+/**
+ * Broadcasts an intentional, non-401 session teardown (e.g., self-service account deletion)
+ * so UI layers reset user/cart/workspace state without showing a contradictory 401 expiry warning.
+ */
+export function dispatchSessionCleared(
+  reason: Exclude<SessionClearedReason, "expired"> = "account_deleted",
+): void {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(
+      new CustomEvent<SessionClearedEventDetail>(SESSION_CLEARED_EVENT, {
+        detail: { reason },
+      }),
+    );
+  }
 }

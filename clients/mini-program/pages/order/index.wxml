@@ -112,7 +112,8 @@
       </block>
       <text wx:if="{{item.awaitingRefundReview}}">部分商品的历史退款正在核实包裹归属</text>
       <button wx:if="{{item.canReceive}}" class="primary" data-id="{{item.id}}" bindtap="receive" disabled="{{busy}}">确认收货</button>
-      <button wx:if="{{item.isPickup && item.state === 'READY' && item.pickupQty > 0}}" class="primary" data-id="{{item.id}}" bindtap="code" disabled="{{busy}}">待核销 {{item.pickupQty}} 件 · 查看提货码</button>
+      <view wx:if="{{item.isPickup && item.state === 'READY' && item.pickupExpired}}" class="note">自提有效期已过，请联系商家延期后再提货</view>
+      <button wx:elif="{{item.isPickup && item.state === 'READY' && item.pickupQty > 0}}" class="primary" data-id="{{item.id}}" bindtap="code" disabled="{{busy}}">待核销 {{item.pickupQty}} 件 · 查看提货码</button>
     </view>
 
     <view class="card">

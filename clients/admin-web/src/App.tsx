@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import { api } from "./services/api";
+import { shouldNotifySessionExpired } from "./services/sessionGuard";
 import type { PlatformSection, SearchSeed, Workspace } from "./types";
 import { useConsoleSession, useConsoleSessionExpiry, formatPlatformRole, formatMerchantRole } from "./hooks/useConsoleSession";
 import { useConsoleToasts } from "./hooks/useConsoleToasts";
@@ -221,11 +222,13 @@ export default function App() {
     workspace, liveUser, sessionChecking, currentMerchant, access, dashboardWindow, notify, onRedirect,
   });
 
-  useConsoleSessionExpiry(resetSession, () => {
+  useConsoleSessionExpiry(resetSession, (reason) => {
     bumpWorkspaceEpoch();
     clearLiveDatasets();
     setSection("dashboard");
-    notify("登录会话已过期，请重新登录", "warning");
+    if (shouldNotifySessionExpired(reason)) {
+      notify("登录会话已过期，请重新登录", "warning");
+    }
   });
 
   const changeWorkspace = useCallback(

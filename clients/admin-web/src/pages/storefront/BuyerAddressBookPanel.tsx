@@ -11,6 +11,7 @@ import {
 import { SfIcon } from "./StorefrontIcons";
 import { InlinePopconfirm } from "./StorefrontWidgets";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
+import { dispatchSessionCleared } from "../../services/sessionGuard";
 
 export function BuyerAddressBookPanel({
   userId,
@@ -353,7 +354,7 @@ export function BuyerAddressBookPanel({
                       }
                       setSavedList([]);
                       onNotify("账号已完成永久注销，会话与进货单已清除", "info");
-                      window.dispatchEvent(new CustomEvent("market-auth-expired"));
+                      dispatchSessionCleared("account_deleted");
                     } catch (cause) {
                       setDeleteError(
                         translateStorefrontError(cause, "当前账号暂无法注销"),

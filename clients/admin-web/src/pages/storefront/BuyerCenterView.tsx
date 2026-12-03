@@ -31,6 +31,11 @@ import {
   resolveQuoteValidity,
 } from "../../domain/clearanceValidity";
 import {
+  isActivePickupCodeCandidate,
+  isPickupShipmentExpired,
+  selectPrefetchablePickupShipments,
+} from "../../domain/pickupCodeValidity";
+import {
   afterSalesStateInfo,
   afterSalesTimelineLabel,
   afterSalesTypeLabelOf,
@@ -174,6 +179,12 @@ export function BuyerCenterView({
     existingInvoice?: InvoiceRequestItem | null;
   } | null>(null);
   const [afOrder, setAfOrder] = useState<BuyerOrder | null>(null);
+
+  useEffect(() => {
+    setTrackingTarget(null);
+    setInvoiceModalTarget(null);
+    setAfOrder(null);
+  }, [activeTab]);
 
   // After-sales follow-up state (return goods / dispute)
   const [returnTargetId, setReturnTargetId] = useState("");
@@ -336,8 +347,11 @@ export function BuyerCenterView({
         if (!isCurrent(epoch)) return;
       }
 
-      const readyPickupShipments = loadedShipments.filter(
-        (s) => s.method === "PICKUP" && s.state === "READY",
+      const prefetchNowMs = Date.now();
+      const readyPickupShipments = selectPrefetchablePickupShipments(
+        loadedShipments,
+        loadedOrders,
+        prefetchNowMs,
       );
       if (readyPickupShipments.length > 0) {
         const codeEntries = await Promise.allSettled(
@@ -617,20 +631,25 @@ export function BuyerCenterView({
   ).length;
   useEffect(() => {
     setQuoteNowMs(Date.now());
-  }, [quotes]);
+  }, [quotes, shipments]);
 
   useEffect(() => {
     const delay = nextExpiryDelayMs(
-      quotes.flatMap((q) => {
-        const v = resolveQuoteValidity(q, quoteNowMs);
-        return v.actionable ? [q.expiresAt, q._lot?.expiresAt] : [];
-      }),
+      [
+        ...quotes.flatMap((q) => {
+          const v = resolveQuoteValidity(q, quoteNowMs);
+          return v.actionable ? [q.expiresAt, q._lot?.expiresAt] : [];
+        }),
+        ...shipments
+          .filter((s) => isActivePickupCodeCandidate(s, quoteNowMs))
+          .map((s) => s.pickupExpiresAt),
+      ],
       quoteNowMs,
     );
     if (delay === null) return;
     const timer = window.setTimeout(() => setQuoteNowMs(Date.now()), delay);
     return () => window.clearTimeout(timer);
-  }, [quotes, quoteNowMs]);
+  }, [quotes, shipments, quoteNowMs]);
 
   const issuedQuoteCount = quotes.filter((q) => {
     const v = resolveQuoteValidity(q, quoteNowMs);
@@ -1073,17 +1092,30 @@ export function BuyerCenterView({
 
                         {orderShipments.map((sh) => {
                           const code = pickupCodes[sh.id];
+                          const pickupExpired = isPickupShipmentExpired(
+                            sh,
+                            quoteNowMs,
+                          );
                           const receipt = receiptQuantities(order, orderShipments, sh);
                           const pickupQty = heldRefundCents > 0 ? 0 : Object.entries(receipt.cumulative)
                             .reduce((sum, [line, qty]) => sum + qty - (sh.received?.[line] ?? 0), 0);
                           return (
                             <div key={sh.id} className="sf-shipment-strip">
                               {sh.method === "PICKUP" && sh.state === "READY" ? (
-                                <div className="sf-pickup-code-card">
+                                <div
+                                  className={`sf-pickup-code-card${pickupExpired ? " sf-pickup-code-card-expired" : ""}`}
+                                >
                                   <div className="sf-pickup-code-left">
-                                    <span className="sf-pickup-code-badge">
-                                      {code && pickupQty > 0 ? `本次可提 ${pickupQty} 件`
-                                        : pickupQty > 0 ? "取码核实本次可提数量" : "当前暂无可提数量"}
+                                    <span
+                                      className={`sf-pickup-code-badge${pickupExpired ? " sf-pickup-code-badge-expired" : ""}`}
+                                    >
+                                      {pickupExpired
+                                        ? "自提已过期"
+                                        : code && pickupQty > 0
+                                          ? `本次可提 ${pickupQty} 件`
+                                          : pickupQty > 0
+                                            ? "取码核实本次可提数量"
+                                            : "当前暂无可提数量"}
                                     </span>
                                     <p>
                                       提货点：
@@ -1091,12 +1123,14 @@ export function BuyerCenterView({
                                         order.delivery?.pickupPointName ||
                                         order.delivery?.address}
                                     </p>
-                                    {receipt.blocked.length > 0 && <small>其余待核实件数暂不可提</small>}
+                                    {!pickupExpired && receipt.blocked.length > 0 && (
+                                      <small>其余待核实件数暂不可提</small>
+                                    )}
                                     {sh.pickupExpiresAt && (
                                       <small>
-                                        请在{" "}
-                                        {formatDateTime(sh.pickupExpiresAt)}{" "}
-                                        前到店核销
+                                        {pickupExpired
+                                          ? `原提货截止 ${formatDateTime(sh.pickupExpiresAt)} 已过，请联系商家延期后再到店核销`
+                                          : `请在 ${formatDateTime(sh.pickupExpiresAt)} 前到店核销`}
                                       </small>
                                     )}
                                   </div>
@@ -1104,7 +1138,11 @@ export function BuyerCenterView({
                                     <span className="sf-pickup-code-label">
                                       8位自提核销码
                                     </span>
-                                    {pickupQty === 0 ? null : code ? (
+                                    {pickupExpired ? (
+                                      <span className="sf-pickup-expired-note">
+                                        提货码已失效
+                                      </span>
+                                    ) : pickupQty === 0 ? null : code ? (
                                       <div className="sf-pickup-digits">
                                         <strong>{formatSpacedCode(code)}</strong>
                                         <button

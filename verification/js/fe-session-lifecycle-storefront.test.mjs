@@ -1173,3 +1173,440 @@ test("FIFO cap enforcement across MAX_PENDING_COMMAND_KEYS (200), MAX_PENDING_ST
   assert.equal(await fetchAuthorizedEvidenceUrl("ev_cap_0"), "blob:test-1");
   assert.equal(retriedEv0, 1);
 });
+
+test("Issue #179: self-service account deletion broadcasts market-auth-cleared without 401 expiry warning while genuine 401 still warns", async (t) => {
+  const { readFileSync } = await import("node:fs");
+  const { act, createElement } = admin("react");
+  const { createRoot } = admin("react-dom/client");
+
+  const storage = new Map();
+  const dispatchedTypes = [];
+  const originalDescriptors = [
+    "sessionStorage",
+    "window",
+    "IS_REACT_ACT_ENVIRONMENT",
+  ].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  const originalEnvLive = process.env.VITE_LIVE_MODE;
+  process.env.VITE_LIVE_MODE = "true";
+
+  const host = new EventTarget();
+  host.HTMLIFrameElement = class {};
+  const origDispatch = host.dispatchEvent.bind(host);
+  host.dispatchEvent = (event) => {
+    dispatchedTypes.push(event.type);
+    return origDispatch(event);
+  };
+  const doc = Object.assign(new EventTarget(), { nodeType: 9, defaultView: host });
+  const container = Object.assign(new EventTarget(), {
+    nodeType: 1,
+    tagName: "DIV",
+    ownerDocument: doc,
+  });
+
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (k) => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
+      clear: () => storage.clear(),
+    },
+  });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: host });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  const server = await createServer({
+    configFile: false,
+    logLevel: "silent",
+    server: { middlewareMode: true, ws: false },
+    appType: "custom",
+    optimizeDeps: { noDiscovery: true },
+  });
+  const runner = createServerModuleRunner(server.environments.ssr);
+  const root = createRoot(container);
+
+  t.after(async () => {
+    act(() => root.unmount());
+    await runner.close();
+    await server.close();
+    if (originalEnvLive === undefined) {
+      delete process.env.VITE_LIVE_MODE;
+    } else {
+      process.env.VITE_LIVE_MODE = originalEnvLive;
+    }
+    for (const [key, desc] of originalDescriptors) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete globalThis[key];
+    }
+  });
+
+  const apiMod = await runner.import(srcPath("services/api.ts"));
+  const guardMod = await runner.import(srcPath("services/sessionGuard.ts"));
+  const hookMod = await runner.import(srcPath("hooks/useConsoleSession.ts"));
+  const storefrontMod = await runner.import(
+    srcPath("pages/storefront/storefrontApi.ts"),
+  );
+
+  const fetchMock = t.mock.method(globalThis, "fetch");
+  fetchMock.mock.mockImplementationOnce(async () =>
+    Response.json({
+      data: {
+        token: "tok_del_179",
+        user: { id: "u_del_179", login: "buyer179", platformRoles: [], merchants: [{ id: "m1" }] },
+      },
+    }),
+  );
+  await apiMod.api.login("buyer179", "pw");
+
+  const notifications = [];
+  const cleanupCalls = [];
+  let sessionState;
+  const activeUser = {
+    id: "u_del_179",
+    login: "buyer179",
+    platformRoles: [],
+    merchants: [{ id: "m1" }],
+  };
+  t.mock.method(apiMod.api, "me", async () => activeUser);
+
+  function Harness() {
+    const session = hookMod.useConsoleSession(true);
+    hookMod.useConsoleSessionExpiry(session.resetSession, (reason) => {
+      cleanupCalls.push(reason);
+      if (guardMod.shouldNotifySessionExpired(reason)) {
+        notifications.push("登录会话已过期，请重新登录");
+      }
+    });
+    sessionState = session;
+    return null;
+  }
+
+  await act(async () => {
+    root.render(createElement(Harness));
+  });
+  assert.equal(sessionState.liveUser?.id, "u_del_179");
+  assert.equal(sessionState.selectedMerchantId, "m1");
+
+  // Capture a pre-deletion snapshot to also verify late 401 suppression after account deletion
+  const staleSnapshot = guardMod.captureSessionSnapshot();
+
+  // 1. Complete self-service account deletion: clears session + dispatches market-auth-cleared
+  fetchMock.mock.mockImplementationOnce(async () =>
+    Response.json({
+      data: { id: "u_del_179", enabled: false },
+      txOutcome: "COMMITTED",
+    }),
+  );
+  await storefrontMod.storefrontApi.deleteAccount("DELETE");
+  notifications.push("账号已完成永久注销，会话与进货单已清除");
+  act(() => {
+    guardMod.dispatchSessionCleared("account_deleted");
+  });
+
+  assert.deepEqual(dispatchedTypes, [guardMod.SESSION_CLEARED_EVENT]);
+  assert.equal(apiMod.api.hasSession(), false);
+  assert.equal(sessionState.liveUser, null);
+  assert.equal(sessionState.selectedMerchantId, "");
+  assert.deepEqual(cleanupCalls, ["account_deleted"]);
+  assert.deepEqual(notifications, ["账号已完成永久注销，会话与进货单已清除"]);
+
+  // Late 401 from pre-deletion request must be suppressed and not emit expiry toast
+  assert.equal(guardMod.handleUnauthorizedForSnapshot(staleSnapshot), false);
+  assert.deepEqual(dispatchedTypes, [guardMod.SESSION_CLEARED_EVENT]);
+  assert.deepEqual(notifications, ["账号已完成永久注销，会话与进货单已清除"]);
+
+  // 2. Genuine 401 session expiration STILL emits market-auth-expired and shows warning toast
+  fetchMock.mock.mockImplementationOnce(async () =>
+    Response.json({
+      data: {
+        token: "tok_exp_179",
+        user: { id: "u_exp_179", login: "buyerExp", platformRoles: [], merchants: [] },
+      },
+    }),
+  );
+  await apiMod.api.login("buyerExp", "pw");
+  act(() => {
+    sessionState.setLiveUser({
+      id: "u_exp_179",
+      login: "buyerExp",
+      platformRoles: [],
+      merchants: [],
+    });
+  });
+
+  fetchMock.mock.mockImplementationOnce(async () =>
+    Response.json({ code: "UNAUTHORIZED" }, { status: 401 }),
+  );
+  await act(async () => {
+    await assert.rejects(storefrontMod.storefrontApi.loadCart(), { status: 401 });
+  });
+
+  assert.deepEqual(dispatchedTypes, [
+    guardMod.SESSION_CLEARED_EVENT,
+    guardMod.SESSION_EXPIRED_EVENT,
+  ]);
+  assert.equal(sessionState.liveUser, null);
+  assert.deepEqual(cleanupCalls, ["account_deleted", "expired"]);
+  assert.deepEqual(notifications, [
+    "账号已完成永久注销，会话与进货单已清除",
+    "登录会话已过期，请重新登录",
+  ]);
+
+  // Guard static wiring so BuyerAddressBookPanel cannot regress back to market-auth-expired
+  const panelSrc = readFileSync(
+    srcPath("pages/storefront/BuyerAddressBookPanel.tsx"),
+    "utf8",
+  );
+  assert.equal(panelSrc.includes('CustomEvent("market-auth-expired")'), false);
+  assert.ok(panelSrc.includes('dispatchSessionCleared("account_deleted")'));
+});
+
+test("Issue #180: popstate and hashchange close open checkout/drawer/modal overlays cleanly while preserving deep-link mount restoration and normal checkout", async (t) => {
+  const { readFileSync } = await import("node:fs");
+  const { act, createElement, useRef, useState } = admin("react");
+  const { createRoot } = admin("react-dom/client");
+
+  const originalDescriptors = ["window", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [
+    key,
+    Object.getOwnPropertyDescriptor(globalThis, key),
+  ]);
+  const replaceCalls = [];
+  const host = new EventTarget();
+  host.HTMLIFrameElement = class {};
+  host.location = { hash: "#market/product/lot_180" };
+  host.history = {
+    replaceState: (_state, _title, url) => {
+      replaceCalls.push(String(url));
+      host.location.hash = String(url);
+    },
+    pushState: (_state, _title, url) => {
+      host.location.hash = String(url);
+    },
+  };
+  const doc = Object.assign(new EventTarget(), { nodeType: 9, defaultView: host });
+  const container = Object.assign(new EventTarget(), {
+    nodeType: 1,
+    tagName: "DIV",
+    ownerDocument: doc,
+  });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: host });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  const { module: syncMod } = await runnerImport(
+    srcPath("pages/storefront/useStorefrontLocationSync.ts"),
+    { configFile: false },
+  );
+  const root = createRoot(container);
+
+  t.after(() => {
+    act(() => root.unmount());
+    for (const [key, desc] of originalDescriptors) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete globalThis[key];
+    }
+  });
+
+  let apiRef;
+  function RouteHarness() {
+    const suppressMountResetRef = useRef(true);
+    const initialRawHashRef = useRef("#market/product/lot_180");
+    const [pageView, setPageView] = useState("product");
+    const [buyerTab, setBuyerTab] = useState("orders");
+    const [checkoutState, setCheckoutState] = useState({
+      selections: [{ listingId: "lot_180", quantity: 2 }],
+      fromCart: false,
+    });
+    const [cartOpen, setCartOpen] = useState(true);
+    const [openShopModal, setOpenShopModal] = useState(true);
+    const [authOpen, setAuthOpen] = useState(false);
+
+    syncMod.useStorefrontLocationSync({
+      suppressMountResetRef,
+      initialRawHashRef,
+      onDismissOverlays: () => {
+        setCheckoutState(null);
+        setCartOpen(false);
+        setOpenShopModal(false);
+        setAuthOpen(false);
+      },
+      onApplyRoute: (parsed) => {
+        setPageView(parsed.view);
+        if (parsed.view === "buyer-center") {
+          setBuyerTab(parsed.buyerTab);
+        }
+      },
+    });
+
+    apiRef = {
+      pageView,
+      buyerTab,
+      checkoutState,
+      cartOpen,
+      openShopModal,
+      authOpen,
+      setCheckoutState,
+      setCartOpen,
+      setOpenShopModal,
+      setAuthOpen,
+    };
+    return null;
+  }
+
+  act(() => {
+    root.render(createElement(RouteHarness));
+  });
+
+  // 1. Initial mount suppression restores #market/product/lot_180 without closing overlays
+  host.location.hash = "#market";
+  act(() => {
+    host.dispatchEvent(new Event("hashchange"));
+  });
+  assert.deepEqual(replaceCalls, ["#market/product/lot_180"]);
+  assert.equal(host.location.hash, "#market/product/lot_180");
+  assert.equal(apiRef.pageView, "product");
+  assert.ok(apiRef.checkoutState !== null);
+
+  // 2. Browser Back (popstate) from #market/product/lot_180 -> #market dismisses checkout backdrop & drawers
+  host.location.hash = "#market";
+  act(() => {
+    host.dispatchEvent(new Event("popstate"));
+  });
+  assert.equal(apiRef.pageView, "market");
+  assert.equal(apiRef.checkoutState, null);
+  assert.equal(apiRef.cartOpen, false);
+  assert.equal(apiRef.openShopModal, false);
+
+  // 3. Re-opening CheckoutModal for normal checkout stays open until user navigates away
+  act(() => {
+    apiRef.setCheckoutState({ selections: [{ listingId: "lot_181", quantity: 5 }], fromCart: true });
+    apiRef.setAuthOpen(true);
+  });
+  assert.deepEqual(apiRef.checkoutState, {
+    selections: [{ listingId: "lot_181", quantity: 5 }],
+    fromCart: true,
+  });
+
+  // 4. Direct URL hash edit to #market/buyer/addresses (hashchange) closes checkout & auth overlays
+  host.location.hash = "#market/buyer/addresses";
+  act(() => {
+    host.dispatchEvent(new Event("hashchange"));
+  });
+  assert.equal(apiRef.pageView, "buyer-center");
+  assert.equal(apiRef.buyerTab, "addresses");
+  assert.equal(apiRef.checkoutState, null);
+  assert.equal(apiRef.authOpen, false);
+
+  // 5. Non-storefront workspace hash (#merchant) returns null without throwing
+  assert.equal(
+    syncMod.syncStorefrontFromHash("#merchant", {
+      suppressMountResetRef: { current: false },
+      initialRawHashRef: { current: "#market" },
+      onDismissOverlays: () => {
+        throw new Error("should not run for non-storefront workspace hash");
+      },
+      onApplyRoute: () => {
+        throw new Error("should not run for non-storefront workspace hash");
+      },
+    }),
+    null,
+  );
+
+  // Verify StorefrontApp wires useStorefrontLocationSync with setCheckoutState(null)
+  const appSrc = readFileSync(
+    srcPath("pages/storefront/StorefrontApp.tsx"),
+    "utf8",
+  );
+  assert.ok(appSrc.includes("useStorefrontLocationSync"));
+  assert.ok(appSrc.includes("onDismissOverlays: dismissTransientOverlays"));
+});
+
+test("Issue #181: expired or ineligible READY pickup shipments are excluded from /api/pickup-code prefetch across Web and Mini-Program", async () => {
+  const { module: pickupMod } = await runnerImport(
+    srcPath("domain/pickupCodeValidity.ts"),
+    { configFile: false },
+  );
+  const miniOrderView = admin("../mini-program/utils/orderView.js");
+
+  const NOW = Date.parse("2026-12-03T12:00:00.000Z");
+  const PAST = "2026-12-03T11:59:59.000Z";
+  const EXACT_NOW = "2026-12-03T12:00:00.000Z";
+  const FUTURE = "2026-12-03T12:00:01.000Z";
+
+  // 1. Boundary parity with backend PickupHandoverFlow: runtime.now().isBefore(pickupExpiresAt)
+  const expiredReady = { id: "s_exp", orderId: "o_active", method: "PICKUP", state: "READY", pickupExpiresAt: PAST, quantities: { l1: 2 }, received: {} };
+  const boundaryReady = { id: "s_eq", orderId: "o_active", method: "PICKUP", state: "READY", pickupExpiresAt: EXACT_NOW, quantities: { l1: 2 }, received: {} };
+  const validReady = { id: "s_ok", orderId: "o_active", method: "PICKUP", state: "READY", pickupExpiresAt: FUTURE, quantities: { l1: 2 }, received: {} };
+  const missingExpiry = { id: "s_null", orderId: "o_active", method: "PICKUP", state: "READY", pickupExpiresAt: null, quantities: { l1: 2 }, received: {} };
+  const invalidExpiry = { id: "s_bad", orderId: "o_active", method: "PICKUP", state: "READY", pickupExpiresAt: "not-a-timestamp", quantities: { l1: 2 }, received: {} };
+  const receivedPast = { id: "s_done", orderId: "o_active", method: "PICKUP", state: "RECEIVED", pickupExpiresAt: PAST, quantities: { l1: 2 }, received: { l1: 2 } };
+  const shipFuture = { id: "s_ship", orderId: "o_active", method: "SHIP", state: "READY", pickupExpiresAt: FUTURE, quantities: { l1: 2 }, received: {} };
+
+  assert.equal(pickupMod.isPickupShipmentExpired(expiredReady, NOW), true);
+  assert.equal(pickupMod.isPickupShipmentExpired(boundaryReady, NOW), true);
+  assert.equal(pickupMod.isPickupShipmentExpired(validReady, NOW), false);
+  assert.equal(pickupMod.isPickupShipmentExpired(missingExpiry, NOW), false);
+  assert.equal(pickupMod.isPickupShipmentExpired(invalidExpiry, NOW), false);
+  assert.equal(pickupMod.isPickupShipmentExpired(receivedPast, NOW), false);
+  assert.equal(pickupMod.isPickupShipmentExpired(shipFuture, NOW), false);
+
+  assert.equal(pickupMod.isActivePickupCodeCandidate(expiredReady, NOW), false);
+  assert.equal(pickupMod.isActivePickupCodeCandidate(boundaryReady, NOW), false);
+  assert.equal(pickupMod.isActivePickupCodeCandidate(validReady, NOW), true);
+  assert.equal(pickupMod.isActivePickupCodeCandidate(missingExpiry, NOW), false);
+  assert.equal(pickupMod.isActivePickupCodeCandidate(invalidExpiry, NOW), false);
+  assert.equal(pickupMod.isActivePickupCodeCandidate(receivedPast, NOW), false);
+  assert.equal(pickupMod.isActivePickupCodeCandidate(shipFuture, NOW), false);
+
+  // Mini-program parity check
+  assert.equal(miniOrderView.isPickupShipmentExpired(expiredReady, NOW), true);
+  assert.equal(miniOrderView.isPickupShipmentExpired(boundaryReady, NOW), true);
+  assert.equal(miniOrderView.isPickupShipmentExpired(validReady, NOW), false);
+  assert.equal(miniOrderView.isPickupShipmentExpired(missingExpiry, NOW), false);
+  assert.equal(miniOrderView.isPickupShipmentExpired(invalidExpiry, NOW), false);
+  assert.equal(miniOrderView.isPickupShipmentExpired(receivedPast, NOW), false);
+
+  // Verify Array.prototype.map(decorateShipment) does not misinterpret index as timestamp
+  const decorated = [
+    { id: "s_mp_past", method: "PICKUP", state: "READY", pickupExpiresAt: "2020-01-01T00:00:00Z" },
+    { id: "s_mp_future", method: "PICKUP", state: "READY", pickupExpiresAt: "2099-01-01T00:00:00Z" },
+  ].map(miniOrderView.decorateShipment);
+  assert.equal(decorated[0].pickupExpired, true);
+  assert.equal(decorated[0].stateText, "自提已过期");
+  assert.equal(decorated[1].pickupExpired, false);
+  assert.equal(decorated[1].stateText, "已备妥待自提");
+
+  // 2. Order-aware prefetch filter excludes held refunds, inactive orders, and zero remaining pickup qty
+  const heldOrderPickup = { id: "s_held", orderId: "o_held", method: "PICKUP", state: "READY", pickupExpiresAt: FUTURE, quantities: { l1: 2 }, received: {} };
+  const cancelledOrderPickup = { id: "s_cancel", orderId: "o_cancel", method: "PICKUP", state: "READY", pickupExpiresAt: FUTURE, quantities: { l1: 2 }, received: {} };
+  const frozenPickup = { id: "s_frozen", orderId: "o_frozen", method: "PICKUP", state: "READY", pickupExpiresAt: FUTURE, quantities: { l1: 2 }, received: {} };
+  const orphanOrderPickup = { id: "s_orphan", orderId: "o_unloaded", method: "PICKUP", state: "READY", pickupExpiresAt: FUTURE, quantities: { l1: 2 }, received: {} };
+
+  const orders = [
+    { id: "o_active", state: "ACTIVE", refundBudget: { held: 0 } },
+    { id: "o_held", state: "ACTIVE", refundBudget: { held: 500 } },
+    { id: "o_cancel", state: "CANCELLED", refundBudget: { held: 0 } },
+    { id: "o_frozen", state: "ACTIVE", refundBudget: { held: 0, frozenByShipment: { s_frozen: { l1: 2 } } } },
+  ];
+
+  const selected = pickupMod.selectPrefetchablePickupShipments(
+    [
+      expiredReady,
+      boundaryReady,
+      validReady,
+      missingExpiry,
+      invalidExpiry,
+      receivedPast,
+      shipFuture,
+      heldOrderPickup,
+      cancelledOrderPickup,
+      frozenPickup,
+      orphanOrderPickup,
+    ],
+    orders,
+    NOW,
+  );
+  assert.deepEqual(
+    selected.map((s) => s.id),
+    ["s_ok", "s_orphan"],
+  );
+});

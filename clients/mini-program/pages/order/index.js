@@ -555,7 +555,7 @@ Page({
     return run(this, async () => {
       const id = e.currentTarget.dataset.id;
       const parcel = this.data.shipments.find((shipment) => shipment.id === id);
-      if (!parcel || !parcel.pickupQty) return;
+      if (!parcel || !parcel.pickupQty || parcel.pickupExpired) return;
       const value = await api.request("/api/pickup-code/" + id);
       this.setData({ pickup: value.code, pickupParcel: parcel.shortNo });
     });
