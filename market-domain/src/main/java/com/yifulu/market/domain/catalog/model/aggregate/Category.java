@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.catalog.model.aggregate;
 
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
@@ -28,16 +29,17 @@ public record Category(
 
     public Category {
         Checks.text(code, "CATEGORY_CODE", 40);
-        require(code.matches("[A-Z][A-Z0-9_]{1,39}"), "INVALID_CATEGORY_CODE");
-        require(id != null && id.equals(code), "CATEGORY_ID_MISMATCH");
+        require(code.matches("[A-Z][A-Z0-9_]{1,39}"), CatalogErrorCode.INVALID_CATEGORY_CODE);
+        require(id != null && id.equals(code), CatalogErrorCode.CATEGORY_ID_MISMATCH);
         Checks.text(name, "CATEGORY_NAME", 80);
         parentCode = parentCode == null ? "" : parentCode.strip();
         if (!parentCode.isEmpty()) {
-            require(parentCode.matches("[A-Z][A-Z0-9_]{1,39}") && !parentCode.equals(code), "INVALID_PARENT_CATEGORY");
+            require(parentCode.matches("[A-Z][A-Z0-9_]{1,39}") && !parentCode.equals(code),
+                    CatalogErrorCode.INVALID_PARENT_CATEGORY);
         }
-        require(scenes != null && !scenes.isEmpty(), "INVALID_CATEGORY_SCENE");
+        require(scenes != null && !scenes.isEmpty(), CatalogErrorCode.INVALID_CATEGORY_SCENE);
         scenes = Set.copyOf(scenes);
-        require(sortOrder >= 0 && sortOrder <= 100_000, "INVALID_SORT_ORDER");
+        require(sortOrder >= 0 && sortOrder <= 100_000, CatalogErrorCode.INVALID_SORT_ORDER);
     }
 
     @Override

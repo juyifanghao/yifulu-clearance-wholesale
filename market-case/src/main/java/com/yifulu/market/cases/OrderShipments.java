@@ -6,6 +6,8 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.domain.aftersales.service.HistoricalParcelRefunds;
 import java.time.Instant;
 import java.util.*;
@@ -170,10 +172,10 @@ final class OrderShipments {
     static ParcelChronology historicalSourceChronology(ReadRepository tx, TradeOrder order, AfterSalesCase after,
             List<Shipment> shipments) {
         var refund = tx.get(RefundOrder.class, "refund_" + after.id());
-        com.yifulu.market.types.BusinessException.require("SUCCEEDED".equals(refund.state())
+        BusinessException.require("SUCCEEDED".equals(refund.state())
                 && after.id().equals(refund.afterSalesId()) && order.id().equals(refund.orderId())
                 && order.merchantId().equals(refund.merchantId()) && order.ownerId().equals(refund.ownerId()),
-                "REFUND_FACT_MISMATCH");
+                PaymentErrorCode.REFUND_FACT_MISMATCH);
         var ids = new HashSet<String>();
         for (var parcel : shipments)
             if (!parcel.refundCasesBeforeDispatch().contains(after.id()))

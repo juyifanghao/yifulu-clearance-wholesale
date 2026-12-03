@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.valobj.StocktakeIdentities;
@@ -76,7 +78,7 @@ public final class LegacyStockReview {
             var orders = tx.findAll(TradeOrder.class, confirmed.stream().map(AfterSalesCase::orderId).toList());
             for (var source : confirmed) {
                 var order = orders.get(source.orderId());
-                require(order != null, "NOT_FOUND");
+                require(order != null, CommonErrorCode.NOT_FOUND);
                 if (!order.scene().equals("CLEARANCE") || !merchant.equals(order.merchantId()))
                     continue;
                 source.allocation().quantities().forEach((line, quantity) -> {
@@ -113,7 +115,7 @@ public final class LegacyStockReview {
                 if (Collections.disjoint(hold.quantities().keySet(), stocksWithSales))
                     continue;
                 var order = orders.get(hold.id());
-                require(order != null, "NOT_FOUND");
+                require(order != null, CommonErrorCode.NOT_FOUND);
                 for (var line : order.lines()) {
                     if (stocksWithSales.contains(line.stockId()) && hold.quantities().containsKey(line.stockId())) {
                         var history = histories.get(line.stockId());
@@ -179,7 +181,7 @@ public final class LegacyStockReview {
     }
 
     static void requireSaleAllowed(ReadRepository tx, InventoryItem item) {
-        require(!legacyStockReviewRequired(tx, item), "LEGACY_STOCK_REVIEW_REQUIRED");
+        require(!legacyStockReviewRequired(tx, item), InventoryErrorCode.LEGACY_STOCK_REVIEW_REQUIRED);
     }
 
     private static boolean openLine(TradeOrder order, String stockId) {
@@ -209,7 +211,7 @@ public final class LegacyStockReview {
             return;
         for (String id : new TreeSet<>(stockIds))
             require(!requiresOrderReview(tx, order, tx.getForUpdate(InventoryItem.class, id)),
-                    "LEGACY_FULFILLMENT_REVIEW_REQUIRED");
+                    InventoryErrorCode.LEGACY_FULFILLMENT_REVIEW_REQUIRED);
     }
 
     static int warehouseDemand(TradeOrder order, String stockId) {
@@ -234,7 +236,7 @@ public final class LegacyStockReview {
                     new Repository.Query(operator, stock.merchantId(), null, cursor, 200));
             for (var order : ownOrders)
                 require(order.lines().stream().noneMatch(line -> line.stockId().equals(stock.id())),
-                        "SELF_ARBITRATION_FORBIDDEN");
+                        CommonErrorCode.SELF_ARBITRATION_FORBIDDEN);
             cursor = ownOrders.size() == 200 ? ownOrders.get(ownOrders.size() - 1).id() : null;
         } while (cursor != null);
     }
@@ -270,9 +272,9 @@ public final class LegacyStockReview {
 
     static InventoryItem count(ReadRepository tx, InventoryItem item, int countedOnHand, Manifest manifest,
             com.yifulu.market.types.Codec codec) {
-        require(countedOnHand >= 0 && countedOnHand <= 1_000_000, "INVALID_STOCK_COUNT");
+        require(countedOnHand >= 0 && countedOnHand <= 1_000_000, InventoryErrorCode.INVALID_STOCK_COUNT);
         var prior = item.legacyStocktake();
-        require(prior != null || legacyStockReviewRequired(tx, item), "NO_LEGACY_STOCK_REVIEW");
+        require(prior != null || legacyStockReviewRequired(tx, item), InventoryErrorCode.NO_LEGACY_STOCK_REVIEW);
         var pending = new TreeSet<String>();
         long[] paidAtWarehouse = {0};
         long[] pendingDemand = {0};
@@ -333,13 +335,14 @@ public final class LegacyStockReview {
         presentCredits.addAll(manifest.fresh());
         var outstanding = new TreeSet<>(verified);
         outstanding.addAll(manifest.fresh());
-        require(outstanding.size() <= item.refundRestockQuota(), "LEGACY_STOCKTAKE_LIMIT");
+        require(outstanding.size() <= item.refundRestockQuota(), InventoryErrorCode.LEGACY_STOCKTAKE_LIMIT);
         // A missing A is a book loss. A separately identified return B is physically here,
         // but neither saleable nor available for a buyer's commitment before its intake.
         int general = countedOnHand - manifest.newReturns().size() - presentCredits.size();
-        require(named.size() <= general && named.size() <= booked, "LEGACY_STOCKTAKE_LIMIT");
+        require(named.size() <= general && named.size() <= booked, InventoryErrorCode.LEGACY_STOCKTAKE_LIMIT);
         boolean shortage = general < paidAtWarehouse[0] + item.reserved();
-        require(named.isEmpty() || named.size() <= general - paidAtWarehouse[0], "LEGACY_STOCKTAKE_LIMIT");
+        require(named.isEmpty() || named.size() <= general - paidAtWarehouse[0],
+                InventoryErrorCode.LEGACY_STOCKTAKE_LIMIT);
         // onHand already contains reserved. Count an anonymous reservation alongside a named shelf
         // unit only if there is both a separate physical piece and a separate existing book unit.
         long separate = Math.min(booked - named.size(), general - paidAtWarehouse[0] - named.size());
@@ -355,8 +358,8 @@ public final class LegacyStockReview {
         int limit = manifest.newReturns().size();
         require(limit <= item.frozenLegacyRestockQuota()
                 && (manifest.ambiguousReturns() == 0 || ledger.historicalIntakes().size() >= spent),
-                "LEGACY_STOCKTAKE_LIMIT");
-        require(!shortage || limit + presentCredits.size() == 0, "LEGACY_STOCKTAKE_LIMIT");
+                InventoryErrorCode.LEGACY_STOCKTAKE_LIMIT);
+        require(!shortage || limit + presentCredits.size() == 0, InventoryErrorCode.LEGACY_STOCKTAKE_LIMIT);
         long commitments = paidAtWarehouse[0] + item.reserved();
         if (shortage) {
             pending.addAll(currentOrders);

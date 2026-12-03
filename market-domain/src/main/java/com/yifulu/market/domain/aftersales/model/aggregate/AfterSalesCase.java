@@ -1,4 +1,6 @@
 package com.yifulu.market.domain.aftersales.model.aggregate;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
@@ -88,7 +90,7 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
     public static AfterSalesCase open(String id, String ownerId, String merchantId, String orderId,
             AfterSalesType type, RefundBudget.Allocation allocation, String reason, List<String> evidenceIds,
             RefundTarget refundTarget, Instant createdAt, Instant reviewDeadline) {
-        require(type != null, "INVALID_AFTERSALES_TYPE");
+        require(type != null, AfterSalesErrorCode.INVALID_AFTERSALES_TYPE);
         var openedEntry = TimelineEntry.of(createdAt, ownerId, "BUYER", AfterSalesTimelineAction.OPENED,
                 AfterSalesState.APPLIED, reason);
         return new AfterSalesCase(id, 0, ownerId, merchantId, orderId, type.name(), allocation, reason, evidenceIds,
@@ -115,7 +117,7 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
             postReceipt = Map.copyOf(postReceipt);
             inTransit = Map.copyOf(inTransit);
             shipmentByLine = Map.copyOf(shipmentByLine);
-            require(inTransit.keySet().equals(shipmentByLine.keySet()), "INVALID_REFUND_SHIPMENT");
+            require(inTransit.keySet().equals(shipmentByLine.keySet()), SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
         }
     }
     public AfterSalesCase(String id, long version, String ownerId, String merchantId, String orderId, String type,
@@ -138,8 +140,8 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         }
         public static TimelineEntry of(Instant occurredAt, String actorId, String actorRole,
                 AfterSalesTimelineAction action, AfterSalesState targetState, String note) {
-            require(action != null, "INVALID_AFTERSALES_ACTION");
-            require(targetState != null, "INVALID_AFTERSALES_STATE");
+            require(action != null, AfterSalesErrorCode.INVALID_AFTERSALES_ACTION);
+            require(targetState != null, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
             return new TimelineEntry(occurredAt, actorId, actorRole, action.name(), targetState.name(), note);
         }
     }
@@ -158,7 +160,7 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         return result;
     }
     public AfterSalesCase reviewHistoricalParcel(String parcel, String line, int quantity) {
-        require(stateEnum() == AfterSalesState.REFUNDED, "INVALID_AFTERSALES_STATE");
+        require(stateEnum() == AfterSalesState.REFUNDED, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         return new AfterSalesCase(id, version + 1, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
                 state, decisionReason, returnCarrier, returnTracking, createdAt, reviewDeadline, timeline,
                 refundTarget, legacyRestockSource, parcelRefundFact,
@@ -169,12 +171,12 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         settledUnshippedByLine = settledUnshippedByLine == null ? Map.of() : Map.copyOf(settledUnshippedByLine);
         settledUnshippedByLine
                 .forEach((line, qty) -> require(qty > 0 && qty <= allocation.quantities().getOrDefault(line, 0),
-                        "INVALID_REFUND_ALLOCATION"));
+                        AfterSalesErrorCode.INVALID_REFUND_ALLOCATION));
         type = AfterSalesType.parse(type).name();
         state = AfterSalesState.parse(state).name();
         Checks.text(reason, "AFTERSALES_REASON", 1000);
         evidenceIds = List.copyOf(evidenceIds);
-        require(!evidenceIds.isEmpty() && evidenceIds.size() <= 8, "EVIDENCE_REQUIRED");
+        require(!evidenceIds.isEmpty() && evidenceIds.size() <= 8, SharedDomainErrorCode.EVIDENCE_REQUIRED);
         timeline = timeline == null ? List.of() : List.copyOf(timeline);
     }
     public AfterSalesCase(String id, long version, String ownerId, String merchantId, String orderId, String type,
@@ -208,14 +210,14 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
             String returnDisposition) {
         AfterSalesState currentState = stateEnum();
         AfterSalesType currentType = typeEnum();
-        require(currentState.isReviewable(), "INVALID_AFTERSALES_STATE");
+        require(currentState.isReviewable(), AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         Checks.text(note, "DECISION_REASON", 1000);
         boolean disputedReturn = currentType.isReturnRefund()
                 && currentState == AfterSalesState.DISPUTED
                 && returnTracking != null;
         if (returnDisposition != null)
             require(approved && disputedReturn && Set.of("ACCEPT_RETURN", "REQUIRE_RESHIP").contains(returnDisposition),
-                    "INVALID_RETURN_DISPOSITION");
+                    AfterSalesErrorCode.INVALID_RETURN_DISPOSITION);
         boolean acceptReturn = disputedReturn && !"REQUIRE_RESHIP".equals(returnDisposition);
         AfterSalesState target = approved
                 ? (currentType.isReturnRefund() && !acceptReturn
@@ -240,7 +242,7 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         return dispute(note, null);
     }
     public AfterSalesCase dispute(String note, TimelineEntry entry) {
-        require(stateEnum() == AfterSalesState.REJECTED, "INVALID_AFTERSALES_STATE");
+        require(stateEnum() == AfterSalesState.REJECTED, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         Checks.text(note, "DISPUTE_REASON", 1000);
         return copy(AfterSalesState.DISPUTED, note, returnCarrier, returnTracking, reviewDeadline, entry);
     }
@@ -248,9 +250,9 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         return returnGoods(carrier, tracking, null);
     }
     public AfterSalesCase returnGoods(String carrier, String tracking, TimelineEntry entry) {
-        require(stateEnum() == AfterSalesState.RETURN_REQUIRED, "INVALID_AFTERSALES_STATE");
+        require(stateEnum() == AfterSalesState.RETURN_REQUIRED, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         if (entry != null)
-            require(!returnShipmentOverdue(entry.occurredAt()), "RETURN_SHIPMENT_WINDOW_EXPIRED");
+            require(!returnShipmentOverdue(entry.occurredAt()), AfterSalesErrorCode.RETURN_SHIPMENT_WINDOW_EXPIRED);
         Checks.text(carrier, "CARRIER", 80);
         Checks.text(tracking, "TRACKING", 100);
         return copy(AfterSalesState.RETURN_IN_TRANSIT, decisionReason, carrier, tracking, reviewDeadline, entry);
@@ -262,7 +264,7 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         return inspectReturn(true, note, reviewDeadline, entry);
     }
     public AfterSalesCase inspectReturn(boolean approved, String note, Instant appealDeadline, TimelineEntry entry) {
-        require(stateEnum() == AfterSalesState.RETURN_IN_TRANSIT, "INVALID_AFTERSALES_STATE");
+        require(stateEnum() == AfterSalesState.RETURN_IN_TRANSIT, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         Checks.text(note, "INSPECTION", 1000);
         AfterSalesState target = approved ? AfterSalesState.APPROVED : AfterSalesState.REJECTED;
         TimelineEntry actual = entry == null
@@ -276,19 +278,19 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         return refundRequested(null);
     }
     public AfterSalesCase refundRequested(TimelineEntry entry) {
-        require(stateEnum() == AfterSalesState.APPROVED, "AFTERSALES_NOT_APPROVED");
+        require(stateEnum() == AfterSalesState.APPROVED, AfterSalesErrorCode.AFTERSALES_NOT_APPROVED);
         return copy(AfterSalesState.REFUNDING, decisionReason, returnCarrier, returnTracking, reviewDeadline, entry);
     }
     public AfterSalesCase attributeRefund(TimelineEntry entry) {
         require(stateEnum() == AfterSalesState.REFUNDED && typeEnum().isRefundOnly() && refundTarget == null,
-                "INVALID_AFTERSALES_STATE");
+                AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         return copy(stateEnum(), decisionReason, returnCarrier, returnTracking, reviewDeadline, entry);
     }
     public AfterSalesCase withParcelRefundFact(ParcelRefundFact fact) {
         return withSettlementFacts(fact, settledUnshippedByLine);
     }
     public AfterSalesCase withSettlementFacts(ParcelRefundFact fact, Map<String, Integer> creditedUnshipped) {
-        require(stateEnum() == AfterSalesState.REFUNDED, "INVALID_AFTERSALES_STATE");
+        require(stateEnum() == AfterSalesState.REFUNDED, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         return new AfterSalesCase(id, version, ownerId, merchantId, orderId, type, allocation, reason, evidenceIds,
                 state, decisionReason, returnCarrier, returnTracking, createdAt, reviewDeadline, timeline,
                 refundTarget, legacyRestockSource, fact, reviewedParcels, creditedUnshipped);
@@ -297,18 +299,18 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         return refunded(null);
     }
     public AfterSalesCase refunded(TimelineEntry entry) {
-        require(stateEnum() == AfterSalesState.REFUNDING, "INVALID_AFTERSALES_STATE");
+        require(stateEnum() == AfterSalesState.REFUNDING, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         return copy(AfterSalesState.REFUNDED, decisionReason, returnCarrier, returnTracking, reviewDeadline, entry);
     }
     public AfterSalesCase cancelRefund(TimelineEntry entry) {
-        require(stateEnum() == AfterSalesState.REFUNDING, "INVALID_AFTERSALES_STATE");
+        require(stateEnum() == AfterSalesState.REFUNDING, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
         return copy(AfterSalesState.CLOSED, decisionReason, returnCarrier, returnTracking, reviewDeadline, entry);
     }
     public AfterSalesCase withdraw() {
         return withdraw(null);
     }
     public AfterSalesCase withdraw(TimelineEntry entry) {
-        require(stateEnum().isWithdrawable(), "AFTERSALES_CANNOT_WITHDRAW");
+        require(stateEnum().isWithdrawable(), AfterSalesErrorCode.AFTERSALES_CANNOT_WITHDRAW);
         return copy(AfterSalesState.CLOSED, decisionReason, returnCarrier, returnTracking, reviewDeadline, entry);
     }
     public boolean returnShipmentOverdue(Instant now) {

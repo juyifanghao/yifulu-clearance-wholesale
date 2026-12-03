@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.catalog.model.aggregate;
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
@@ -31,25 +32,25 @@ public record Listing(String id, long version, String merchantId, String scene, 
         this(id, version, merchantId, scene, targetId, contentVersion, state, reviewReason, publishedAt, targetId);
     }
     public Listing review(boolean approved, String reason, long expectedContent, Instant now) {
-        require(stateEnum().isReviewable(), "INVALID_LISTING_STATE");
-        require(contentVersion == expectedContent, "CONTENT_VERSION_CONFLICT");
+        require(stateEnum().isReviewable(), CatalogErrorCode.INVALID_LISTING_STATE);
+        require(contentVersion == expectedContent, CatalogErrorCode.CONTENT_VERSION_CONFLICT);
         Checks.text(reason, "REVIEW_REASON", 500);
         return new Listing(id, version + 1, merchantId, scene, targetId, contentVersion,
                 (approved ? ListingState.PUBLISHED : ListingState.REJECTED).name(), reason, approved ? now : null,
                 stockId);
     }
     public Listing suspend(String reason) {
-        require(stateEnum().isPublished(), "INVALID_LISTING_STATE");
+        require(stateEnum().isPublished(), CatalogErrorCode.INVALID_LISTING_STATE);
         Checks.text(reason, "REASON", 500);
         return new Listing(id, version + 1, merchantId, scene, targetId, contentVersion,
                 ListingState.SUSPENDED.name(), reason, publishedAt, stockId);
     }
     public Listing resubmit(long contentVersion) {
-        require(stateEnum().isResubmittable(), "INVALID_LISTING_STATE");
+        require(stateEnum().isResubmittable(), CatalogErrorCode.INVALID_LISTING_STATE);
         return new Listing(id, version + 1, merchantId, scene, targetId, contentVersion,
                 ListingState.PENDING_REVIEW.name(), "", null, stockId);
     }
     public void purchasable() {
-        require(stateEnum().isPublished(), "LISTING_NOT_PUBLISHED");
+        require(stateEnum().isPublished(), CatalogErrorCode.LISTING_NOT_PUBLISHED);
     }
 }

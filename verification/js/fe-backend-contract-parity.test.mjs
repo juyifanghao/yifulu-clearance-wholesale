@@ -31,8 +31,77 @@ function stripJavaComments(source) {
     .replace(/\/\/[^\n]*/g, "");
 }
 
-function extractCodesFromExpression(expr) {
-  // Handle ternary `cond ? "CODE_A" : "CODE_B"` without picking up string literals in `cond`.
+const TRANSPORT_ENVELOPE_CODES = new Set(["INVALID_REQUEST", "REQUEST_TOO_LARGE", "INTERNAL_ERROR"]);
+
+function collectErrorCodeEnumLookup(roots) {
+  const enumMap = new Map();
+  const enumDeclRe = /\benum\s+([A-Z][A-Za-z0-9_]*)\s+implements\s+[^{]*\bErrorCode\b[^{]*\{/g;
+  for (const root of roots) {
+    for (const file of walkJavaFiles(root)) {
+      const clean = stripJavaComments(fs.readFileSync(file, "utf8"));
+      for (const m of clean.matchAll(enumDeclRe)) {
+        const enumName = m[1];
+        const bodyStart = m.index + m[0].length;
+        let depth = 0;
+        let inStr = false;
+        let endIdx = clean.length;
+        for (let i = bodyStart; i < clean.length; i += 1) {
+          const ch = clean[i];
+          if (inStr) {
+            if (ch === "\\") { i += 1; continue; }
+            if (ch === '"') inStr = false;
+          } else if (ch === '"') {
+            inStr = true;
+          } else if (ch === "(" || ch === "{" || ch === "[") {
+            depth += 1;
+          } else if (ch === ")" || ch === "}" || ch === "]") {
+            if (depth === 0 && ch === "}") { endIdx = i; break; }
+            depth = Math.max(0, depth - 1);
+          } else if (ch === ";" && depth === 0) {
+            endIdx = i;
+            break;
+          }
+        }
+        const constSection = clean.slice(bodyStart, endIdx);
+        const entries = [];
+        let start = 0;
+        let d2 = 0;
+        let s2 = false;
+        for (let i = 0; i < constSection.length; i += 1) {
+          const ch = constSection[i];
+          if (s2) {
+            if (ch === "\\") { i += 1; continue; }
+            if (ch === '"') s2 = false;
+          } else if (ch === '"') {
+            s2 = true;
+          } else if (ch === "(" || ch === "{" || ch === "[") {
+            d2 += 1;
+          } else if (ch === ")" || ch === "}" || ch === "]") {
+            d2 = Math.max(0, d2 - 1);
+          } else if (ch === "," && d2 === 0) {
+            entries.push(constSection.slice(start, i).trim());
+            start = i + 1;
+          }
+        }
+        const tail = constSection.slice(start).trim();
+        if (tail) entries.push(tail);
+        for (const entry of entries) {
+          const cm = entry.match(/^([A-Z][A-Z0-9_]+)\s*(?:\(([^)]*)\))?/);
+          if (!cm) continue;
+          const constName = cm[1];
+          const args = (cm[2] ?? "").trim();
+          const strMatch = args.match(/^"([A-Za-z0-9_.-]+)"/);
+          const wireCode = strMatch ? strMatch[1] : constName;
+          enumMap.set(`${enumName}.${constName}`, { wireCode, file });
+        }
+      }
+    }
+  }
+  return enumMap;
+}
+
+function extractCodesFromExpression(expr, enumMap) {
+  // Handle ternary `cond ? CODE_A : CODE_B` without picking up string literals in `cond`.
   const results = [];
   let depth = 0;
   let inStr = false;
@@ -53,34 +122,69 @@ function extractCodesFromExpression(expr) {
   }
   if (qMark !== -1 && colon !== -1) {
     return [
-      ...extractCodesFromExpression(expr.slice(qMark + 1, colon).trim()),
-      ...extractCodesFromExpression(expr.slice(colon + 1).trim()),
+      ...extractCodesFromExpression(expr.slice(qMark + 1, colon).trim(), enumMap),
+      ...extractCodesFromExpression(expr.slice(colon + 1).trim(), enumMap),
     ];
   }
-  // Ignore dynamic string concatenations like "WECHAT_SHIPPING_HTTP_" + code
+  // Ignore dynamic string concatenations like "WECHAT_SHIPPING_HTTP_" + code or "UNKNOWN_FIELD_" + key
   if (/^\s*"[A-Z][A-Z0-9_]*_"\s*\+/.test(expr)) return results;
   for (const match of expr.matchAll(/"([A-Z][A-Z0-9_]{2,})"/g)) {
     results.push(match[1]);
+  }
+  for (const match of expr.matchAll(/\b([A-Z][A-Za-z0-9_]*ErrorCode)\s*\.\s*([A-Z][A-Z0-9_]+)\b/g)) {
+    const key = `${match[1]}.${match[2]}`;
+    const hit = enumMap?.get(key);
+    results.push(hit ? hit.wireCode : match[2]);
   }
   return results;
 }
 
 function extractBackendBusinessErrorCodes() {
   const roots = [
+    path.join(repoRoot, "market-types", "src", "main", "java"),
+    path.join(repoRoot, "market-api", "src", "main", "java"),
     path.join(repoRoot, "market-domain", "src", "main", "java"),
     path.join(repoRoot, "market-case", "src", "main", "java"),
+    path.join(repoRoot, "market-infrastructure", "src", "main", "java"),
     path.join(repoRoot, "market-trigger", "src", "main", "java"),
   ];
+  const enumMap = collectErrorCodeEnumLookup(roots);
   const codes = new Map();
   const record = (code, file) => {
+    if (!code || TRANSPORT_ENVELOPE_CODES.has(code)) return;
     if (!codes.has(code)) codes.set(code, new Set());
     codes.get(code).add(path.basename(file));
   };
+  for (const { wireCode, file } of enumMap.values()) {
+    record(wireCode, file);
+  }
   for (const root of roots) {
     for (const file of walkJavaFiles(root)) {
       const clean = stripJavaComments(fs.readFileSync(file, "utf8"));
-      for (const m of clean.matchAll(/new\s+BusinessException\s*\(\s*"([A-Z][A-Z0-9_]{2,})"\s*\)/g)) {
-        record(m[1], file);
+      for (const m of clean.matchAll(/\bnew\s+BusinessException\s*\(([^;()]*)\)/g)) {
+        for (const code of extractCodesFromExpression(m[1].trim(), enumMap)) {
+          record(code, file);
+        }
+      }
+      if (clean.includes("extends BusinessException")) {
+        for (const m of clean.matchAll(/\bsuper\s*\(([^;()]*)\)/g)) {
+          for (const code of extractCodesFromExpression(m[1].trim(), enumMap)) {
+            record(code, file);
+          }
+        }
+      }
+      if (clean.includes("implements CodedEnum")) {
+        for (const m of clean.matchAll(/invalidCode\s*\(\s*\)\s*\{\s*return\s*"([A-Z][A-Z0-9_]+)"\s*;/g)) {
+          record(m[1], file);
+        }
+        for (const m of clean.matchAll(/(?:invalidError|invalidCode)\s*\(\s*\)\s*\{\s*return\s*([A-Z][A-Za-z0-9_]*ErrorCode\s*\.\s*[A-Z][A-Z0-9_]+)(?:\s*\.\s*code\s*\(\s*\))?\s*;/g)) {
+          for (const code of extractCodesFromExpression(m[1], enumMap)) {
+            record(code, file);
+          }
+        }
+      }
+      if (clean.includes("constraintConflict(")) {
+        record("DATABASE_CONSTRAINT_CONFLICT", file);
       }
       for (const m of clean.matchAll(/(?:BusinessException\.)?\brequire\s*\(/g)) {
         let i = m.index + m[0].length;
@@ -102,7 +206,7 @@ function extractBackendBusinessErrorCodes() {
         }
         if (commas.length > 0) {
           const codeArg = clean.slice(commas[commas.length - 1] + 1, i - 1).trim();
-          for (const code of extractCodesFromExpression(codeArg)) {
+          for (const code of extractCodesFromExpression(codeArg, enumMap)) {
             record(code, file);
           }
         }
@@ -157,6 +261,17 @@ test("Gate A2: buyer-reachable critical error codes are covered in mini-program 
     "OVER_RECEIPT",
     "EMPTY_RECEIPT",
     "CART_CHANGED_REPREVIEW",
+    "DATABASE_RETRYABLE_CONFLICT",
+    "DATABASE_CONSTRAINT_CONFLICT",
+    "IDEMPOTENCY_TYPE_CONFLICT",
+    "INVALID_APPOINTMENT_STATE",
+    "WECHAT_RESULT_UNKNOWN",
+    "WECHAT_IDENTITY_UNAVAILABLE",
+    "INVALID_QUOTE_BINDING",
+    "SECOND_PAYMENT_NEEDS_RECONCILIATION",
+    "DUPLICATE_CART_ITEM",
+    "MIXED_POLICY_DISABLED",
+    "REFUND_IN_PROGRESS",
   ];
   const missing = requiredBuyerCodes.filter((code) => !Object.hasOwn(mpErrors.MESSAGES, code));
   assert.deepEqual(missing, [], `Missing buyer error codes in mini-program/utils/errors.js: ${missing.join(", ")}`);

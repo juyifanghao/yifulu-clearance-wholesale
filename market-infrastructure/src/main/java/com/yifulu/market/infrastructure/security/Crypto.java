@@ -1,4 +1,5 @@
 package com.yifulu.market.infrastructure.security;
+import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.*;
@@ -31,7 +32,7 @@ public final class Crypto {
     }
     public static String password(String raw) {
         Checks.text(raw, "PASSWORD", 200);
-        BusinessException.require(raw.length() >= 12, "PASSWORD_TOO_SHORT");
+        BusinessException.require(raw.length() >= 12, GatewayErrorCode.PASSWORD_TOO_SHORT);
         byte[] salt = new byte[16];
         RANDOM.nextBytes(salt);
         return "pbkdf2-sha256$210000$" + Base64.getEncoder().encodeToString(salt) + "$" + derive(raw, salt, 210000);

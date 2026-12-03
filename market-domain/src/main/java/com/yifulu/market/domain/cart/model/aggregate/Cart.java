@@ -1,4 +1,6 @@
 package com.yifulu.market.domain.cart.model.aggregate;
+import com.yifulu.market.domain.cart.model.valobj.CartErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.*;
 import java.util.*;
@@ -17,8 +19,9 @@ public record Cart(String id, long version, String ownerId, List<Item> items) im
     }
     public Cart {
         items = List.copyOf(items);
-        require(items.size() <= 100, "CART_LIMIT");
-        require(items.stream().map(Item::listingId).distinct().count() == items.size(), "DUPLICATE_CART_ITEM");
+        require(items.size() <= 100, CartErrorCode.CART_LIMIT);
+        require(items.stream().map(Item::listingId).distinct().count() == items.size(),
+                CartErrorCode.DUPLICATE_CART_ITEM);
     }
     public Cart change(String offer, String merchant, int quantity, long seenVersion) {
         return change(offer, merchant, quantity, seenVersion, null);
@@ -42,7 +45,7 @@ public record Cart(String id, long version, String ownerId, List<Item> items) im
                 if (quantity > 0)
                     updated.add(new Item(offer, merchant, quantity, seenVersion, keepSelected));
                 else
-                    require(quantity == 0, "INVALID_QUANTITY");
+                    require(quantity == 0, CommonErrorCode.INVALID_QUANTITY);
             } else
                 updated.add(existing);
         }
@@ -50,7 +53,7 @@ public record Cart(String id, long version, String ownerId, List<Item> items) im
             if (quantity > 0)
                 updated.add(new Item(offer, merchant, quantity, seenVersion, keepSelected));
             else
-                require(quantity == 0, "INVALID_QUANTITY");
+                require(quantity == 0, CommonErrorCode.INVALID_QUANTITY);
         }
         return new Cart(id, version + 1, ownerId, updated);
     }
@@ -58,20 +61,20 @@ public record Cart(String id, long version, String ownerId, List<Item> items) im
         requireCoversSelectedCheckout(null, orderedByListingId);
     }
     public void requireCoversSelectedCheckout(String merchantId, Map<String, Integer> orderedByListingId) {
-        require(orderedByListingId != null && !orderedByListingId.isEmpty(), "CART_CHANGED_REPREVIEW");
+        require(orderedByListingId != null && !orderedByListingId.isEmpty(), CartErrorCode.CART_CHANGED_REPREVIEW);
         var byListing = new HashMap<String, Item>(items.size());
         for (var existing : items) {
             byListing.put(existing.listingId(), existing);
         }
         for (var entry : orderedByListingId.entrySet()) {
             Integer ordered = entry.getValue();
-            require(ordered != null && ordered > 0, "CART_CHANGED_REPREVIEW");
+            require(ordered != null && ordered > 0, CartErrorCode.CART_CHANGED_REPREVIEW);
             var existing = byListing.get(entry.getKey());
             require(existing != null
                     && (merchantId == null || existing.merchantId().equals(merchantId))
                     && Boolean.TRUE.equals(existing.selected())
                     && existing.quantity() >= ordered,
-                    "CART_CHANGED_REPREVIEW");
+                    CartErrorCode.CART_CHANGED_REPREVIEW);
         }
     }
     public Cart deductOrdered(String merchantId, Map<String, Integer> orderedByListingId) {

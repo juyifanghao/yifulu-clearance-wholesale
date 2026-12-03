@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
@@ -28,34 +30,34 @@ public final class AccessPolicy {
 
     public UserAccount user(ReadRepository tx, Actor actor) {
         var user = tx.get(UserAccount.class, actor.userId());
-        require(user.enabled(), "ACCOUNT_DISABLED");
+        require(user.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
         return user;
     }
 
     /** 用户生命周期排他锁：仅用于新建/重开用户义务或修改注销清理范围内的用户私有状态，且必须作为事务内首把行锁获取。 */
     public UserAccount lockActiveUser(Repository tx, Actor actor) {
         var user = tx.getForUpdate(UserAccount.class, actor.userId());
-        require(user.enabled(), "ACCOUNT_DISABLED");
+        require(user.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
         return user;
     }
 
     public void role(ReadRepository tx, Actor actor, String role) {
-        require(platformRoles(tx, actor).contains(role), "FORBIDDEN");
+        require(platformRoles(tx, actor).contains(role), CommonErrorCode.FORBIDDEN);
     }
 
     public void platform(ReadRepository tx, Actor actor, String permission) {
-        require(hasPlatformPermission(tx, actor, permission), "FORBIDDEN");
+        require(hasPlatformPermission(tx, actor, permission), CommonErrorCode.FORBIDDEN);
     }
 
     public void platformAny(ReadRepository tx, Actor actor, Set<String> permissions) {
-        require(hasPlatformAny(tx, actor, permissions), "FORBIDDEN");
+        require(hasPlatformAny(tx, actor, permissions), CommonErrorCode.FORBIDDEN);
     }
 
     /** Caller holds the account lock. Keep the contributing role definitions stable through publication. */
     void requirePlatformAnyForPublication(Repository tx, Actor actor, Set<String> permissions) {
         var granted = dynamicPermissions(tx, actor.userId(), "PLATFORM", "",
                 roleId -> tx.findForUpdate(RoleDefinition.class, roleId));
-        require(permissions.stream().anyMatch(granted::contains), "FORBIDDEN");
+        require(permissions.stream().anyMatch(granted::contains), CommonErrorCode.FORBIDDEN);
     }
 
     public boolean hasPlatformPermission(ReadRepository tx, Actor actor, String permission) {
@@ -86,13 +88,13 @@ public final class AccessPolicy {
 
     public Merchant merchant(ReadRepository tx, Actor actor, String id, String permission) {
         var merchant = tx.get(Merchant.class, id);
-        require(hasMerchantPermission(tx, actor, id, permission), "FORBIDDEN");
+        require(hasMerchantPermission(tx, actor, id, permission), CommonErrorCode.FORBIDDEN);
         return merchant;
     }
 
     public Merchant merchantAny(ReadRepository tx, Actor actor, String id, Set<String> permissions) {
         var merchant = tx.get(Merchant.class, id);
-        require(hasMerchantAny(tx, actor, id, permissions), "FORBIDDEN");
+        require(hasMerchantAny(tx, actor, id, permissions), CommonErrorCode.FORBIDDEN);
         return merchant;
     }
 
@@ -210,8 +212,8 @@ public final class AccessPolicy {
     public Supplier supplier(ReadRepository tx, Actor actor, String supplierId) {
         user(tx, actor);
         var supplier = tx.get(Supplier.class, supplierId);
-        require(supplier.active(), "SUPPLIER_DISABLED");
-        require(supplier.hasMember(actor.userId()), "FORBIDDEN");
+        require(supplier.active(), MerchantErrorCode.SUPPLIER_DISABLED);
+        require(supplier.hasMember(actor.userId()), CommonErrorCode.FORBIDDEN);
         return supplier;
     }
 
@@ -240,7 +242,7 @@ public final class AccessPolicy {
     }
 
     public void owner(Actor actor, Aggregate value) {
-        require(value.ownerId().equals(actor.userId()), "NOT_FOUND");
+        require(value.ownerId().equals(actor.userId()), CommonErrorCode.NOT_FOUND);
     }
 
     private List<RoleBinding> activeBindings(ReadRepository tx, String userId, String scopeType, String scopeId) {

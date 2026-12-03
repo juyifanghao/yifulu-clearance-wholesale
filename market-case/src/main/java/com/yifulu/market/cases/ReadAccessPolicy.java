@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
@@ -159,10 +160,10 @@ public final class ReadAccessPolicy {
         if (view.equals("inbox")) {
             owner = actor.userId();
         } else if (view.equals("invoiceProfiles")) {
-            require(!"platform".equals(scope) && !"merchant".equals(scope), "FORBIDDEN");
+            require(!"platform".equals(scope) && !"merchant".equals(scope), CommonErrorCode.FORBIDDEN);
             owner = actor.userId();
         } else if (view.equals("vouchers") && "merchant".equals(scope)) {
-            throw new BusinessException("FORBIDDEN");
+            throw new BusinessException(CommonErrorCode.FORBIDDEN);
         } else if (view.equals("merchants")) {
             authorization.platform(tx, actor, "platform.merchant.review");
         } else if (view.equals("roles") || view.equals("roleBindings")) {
@@ -173,7 +174,7 @@ public final class ReadAccessPolicy {
                 merchant = Checks.text(merchantId, "MERCHANT", 80);
                 authorization.merchant(tx, actor, merchant, "merchant.staff.manage");
             } else {
-                throw new BusinessException("FORBIDDEN");
+                throw new BusinessException(CommonErrorCode.FORBIDDEN);
             }
         } else if (view.equals("audit")) {
             authorization.platform(tx, actor, "platform.audit.read");
@@ -195,17 +196,17 @@ public final class ReadAccessPolicy {
                 owner = Checks.text(supplierId, "SUPPLIER_ID", 80);
             }
         } else if ("supplier".equals(scope)) {
-            require(Set.of("dispatches", "shipments").contains(view), "FORBIDDEN");
+            require(Set.of("dispatches", "shipments").contains(view), CommonErrorCode.FORBIDDEN);
             if (supplierId != null && !supplierId.isBlank()) {
                 String sid = Checks.text(supplierId, "SUPPLIER_ID", 80);
                 authorization.supplier(tx, actor, sid);
                 if (view.equals("dispatches"))
                     owner = sid;
             } else {
-                require(!authorization.activeSupplierIds(tx, actor).isEmpty(), "FORBIDDEN");
+                require(!authorization.activeSupplierIds(tx, actor).isEmpty(), CommonErrorCode.FORBIDDEN);
             }
         } else {
-            require(!BUYER_VIEWS.contains(view), "FORBIDDEN");
+            require(!BUYER_VIEWS.contains(view), CommonErrorCode.FORBIDDEN);
             owner = actor.userId();
         }
         return new ListScope(owner, merchant);
@@ -225,7 +226,7 @@ public final class ReadAccessPolicy {
                     : authorization.hasMerchantPermission(tx, actor, target.merchantId(), "merchant.staff.manage")) {
                 return;
             }
-            throw new BusinessException("NOT_FOUND");
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         if (kind.equals("listings")) {
             String scenePermission = ((Listing) target).scene().equals("CLEARANCE")
@@ -280,13 +281,13 @@ public final class ReadAccessPolicy {
                 return;
             }
         }
-        throw new BusinessException("NOT_FOUND");
+        throw new BusinessException(CommonErrorCode.NOT_FOUND);
     }
 
     private void platformRead(ReadRepository tx, Actor actor, String view) {
         var rule = MATRIX.get(view);
         if (rule == null || rule.platformList().isEmpty()) {
-            throw new BusinessException("FORBIDDEN");
+            throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }
         authorization.platformAny(tx, actor, rule.platformList());
     }
@@ -294,7 +295,7 @@ public final class ReadAccessPolicy {
     private Set<String> merchantReadPermissions(String kind) {
         var rule = MATRIX.get(kind);
         if (rule == null || rule.merchant().isEmpty()) {
-            throw new BusinessException("FORBIDDEN");
+            throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }
         return rule.merchant();
     }

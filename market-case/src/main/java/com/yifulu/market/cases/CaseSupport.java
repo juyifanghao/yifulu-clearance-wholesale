@@ -48,28 +48,9 @@ public final class CaseSupport implements CommandKernel, ActorAuthorization, Eve
 
     private static final ThreadLocal<CommandOutcomeScope> CURRENT_OUTCOME = new ThreadLocal<>();
 
-    private static final Set<String> NON_DEFINITE_ERROR_CODES = Set.of(
-            "DATABASE_RETRYABLE_CONFLICT",
-            "DATABASE_CONSTRAINT_CONFLICT",
-            "VERSION_CONFLICT",
-            "UNIQUE_CLAIM_CONFLICT",
-            "IDEMPOTENCY_CONFLICT",
-            "IDEMPOTENCY_TYPE_CONFLICT",
-            "PAYMENT_RESULT_UNKNOWN",
-            "WAYBILL_OUTCOME_UNKNOWN",
-            "WECHAT_REFUND_STATE_UNKNOWN",
-            "INTERNAL_ERROR",
-            "RATE_LIMITED",
-            "UNAUTHORIZED",
-            "REQUEST_TIMEOUT",
-            "FORBIDDEN",
-            "ACCOUNT_DISABLED",
-            "SUPPLIER_DISABLED",
-            "MAKER_CHECKER_REQUIRED",
-            "SELF_APPROVAL_FORBIDDEN",
-            "SELF_ARBITRATION_FORBIDDEN",
-            "SELF_DISABLE_FORBIDDEN",
-            "NOT_FOUND");
+    static {
+        CaseErrorCodeBootstrap.ensureRegistered();
+    }
 
     public static CommandOutcomeScope openCommandOutcomeScope() {
         var next = new CommandOutcomeScope(CURRENT_OUTCOME.get());
@@ -93,10 +74,16 @@ public final class CaseSupport implements CommandKernel, ActorAuthorization, Eve
         if (code == null || code.isBlank()) {
             return false;
         }
-        if (NON_DEFINITE_ERROR_CODES.contains(code)) {
+        Optional<ErrorCode> registered = ex.errorCode();
+        if (registered.isPresent()) {
+            return registered.get().definiteRejection();
+        }
+        if ("REQUEST_TIMEOUT".equals(code) || "INTERNAL_ERROR".equals(code)) {
             return false;
         }
-        return !code.startsWith("WECHAT_HTTP_");
+        return !code.startsWith("WECHAT_HTTP_")
+                && !code.startsWith("WECHAT_SHIPPING_HTTP_")
+                && !code.startsWith("WECHAT_TOKEN_HTTP_");
     }
 
     public final UnitOfWork uow;
@@ -315,8 +302,8 @@ public final class CaseSupport implements CommandKernel, ActorAuthorization, Eve
             recordCommandOutcome(CommandExecutionOutcome.committed(replayedFlag[0]));
             return value;
         } catch (BusinessException ex) {
-            if (mayRecover[0] && !ex.code().equals("IDEMPOTENCY_CONFLICT")
-                    && !ex.code().equals("IDEMPOTENCY_TYPE_CONFLICT")) {
+            if (mayRecover[0] && !CommonErrorCode.IDEMPOTENCY_CONFLICT.code().equals(ex.code())
+                    && !CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT.code().equals(ex.code())) {
                 try {
                     var committed = uow.readOnly(tx -> tx.find(CommandReceipt.class, receipt.id()).map(prior -> {
                         authenticate.accept(tx);
@@ -390,13 +377,13 @@ public final class CaseSupport implements CommandKernel, ActorAuthorization, Eve
         }
         T committed = codec.decodeReceipt(prior.resultJson(), type);
         receiptGuard.accept(tx, committed);
-        require(prior.fingerprint().equals(receipt.fingerprint()), "IDEMPOTENCY_CONFLICT");
+        require(prior.fingerprint().equals(receipt.fingerprint()), CommonErrorCode.IDEMPOTENCY_CONFLICT);
         return committed;
     }
 
     private <T extends Aggregate> T replayReceipt(CommandReceipt prior, String fingerprint, Class<T> type) {
-        require(prior.fingerprint().equals(fingerprint), "IDEMPOTENCY_CONFLICT");
-        require(prior.resultType().equals(Aggregate.typeCode(type)), "IDEMPOTENCY_TYPE_CONFLICT");
+        require(prior.fingerprint().equals(fingerprint), CommonErrorCode.IDEMPOTENCY_CONFLICT);
+        require(prior.resultType().equals(Aggregate.typeCode(type)), CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
         return codec.decodeReceipt(prior.resultJson(), type);
     }
     @Override

@@ -1,4 +1,7 @@
 package com.yifulu.market.infrastructure.gateway.wechat;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.infrastructure.config.WechatPayAccountConfig;
 import com.yifulu.market.infrastructure.gateway.dto.WechatPayWireResponse;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
@@ -38,45 +41,46 @@ public final class WechatV3Gateway implements WechatPayPort {
         var parties = new HashSet<String>();
         var wechatReceivers = new HashSet<String>();
         for (WechatPayAccountConfig accountConfig : accountConfigs) {
-            require(Set.of("DIRECT", "PARTNER").contains(accountConfig.mode()), "UNSUPPORTED_WECHAT_MODE");
+            require(Set.of("DIRECT", "PARTNER").contains(accountConfig.mode()),
+                    GatewayErrorCode.UNSUPPORTED_WECHAT_MODE);
             Checks.text(accountConfig.approvalReference(), "FUNDS_APPROVAL_REFERENCE", 300);
             Checks.text(accountConfig.key(), "ACCOUNT_KEY", 80);
-            require(accountConfig.key().matches("[A-Za-z0-9_-]+"), "INVALID_ACCOUNT_KEY");
+            require(accountConfig.key().matches("[A-Za-z0-9_-]+"), GatewayErrorCode.INVALID_ACCOUNT_KEY);
             Checks.text(accountConfig.merchantId(), "MERCHANT_ID", 80);
             Checks.text(accountConfig.payeeRef(), "PAYEE", 120);
-            require(accountConfig.appId().equals(env.get("WECHAT_APP_ID")), "WECHAT_APPID_MISMATCH");
-            require(accountConfig.mchId().matches("[0-9]+"), "INVALID_MCHID");
+            require(accountConfig.appId().equals(env.get("WECHAT_APP_ID")), GatewayErrorCode.WECHAT_APPID_MISMATCH);
+            require(accountConfig.mchId().matches("[0-9]+"), GatewayErrorCode.INVALID_MCHID);
             if (accountConfig.mode().equals("PARTNER")) {
                 Checks.text(accountConfig.spAppId(), "SP_APPID", 80);
                 require(accountConfig.subMchId() != null && accountConfig.subMchId().matches("[0-9]+"),
-                        "INVALID_SUBMCHID");
+                        GatewayErrorCode.INVALID_SUBMCHID);
             }
             for (String url : List.of(accountConfig.paymentNotifyUrl(), accountConfig.refundNotifyUrl())) {
                 URI u = URI.create(url);
                 require(u.getScheme().equals("https") && u.getHost() != null && u.getUserInfo() == null,
-                        "HTTPS_NOTIFY_URL_REQUIRED");
+                        GatewayErrorCode.HTTPS_NOTIFY_URL_REQUIRED);
             }
             require(accountConfig.paymentNotifyUrl().endsWith("/api/wechat/notify/" + accountConfig.key())
                     && accountConfig.refundNotifyUrl().endsWith("/api/wechat/notify/" + accountConfig.key()),
-                    "WECHAT_NOTIFY_PATH_MISMATCH");
+                    GatewayErrorCode.WECHAT_NOTIFY_PATH_MISMATCH);
             String apiKey = env.get(accountConfig.apiV3KeyEnv());
             require(apiKey != null && apiKey.getBytes(StandardCharsets.UTF_8).length == 32,
-                    "WECHAT_API_KEY_NOT_CONFIGURED");
+                    PaymentErrorCode.WECHAT_API_KEY_NOT_CONFIGURED);
             try {
                 var trusted = new HashMap<String, PublicKey>();
                 for (var e : accountConfig.trustedPublicKeyFiles().entrySet())
                     trusted.put(e.getKey(), WechatV3Crypto.publicKey(Files.readString(Path.of(e.getValue()))));
-                require(!trusted.isEmpty(), "WECHAT_PUBLIC_KEY_NOT_CONFIGURED");
+                require(!trusted.isEmpty(), PaymentErrorCode.WECHAT_PUBLIC_KEY_NOT_CONFIGURED);
                 MerchantCredentials credentials = new MerchantCredentials(accountConfig,
                         WechatV3Crypto.privateKey(Files.readString(Path.of(accountConfig.privateKeyFile()))),
                         apiKey, Map.copyOf(trusted));
                 require(accounts.putIfAbsent(accountConfig.key(), credentials) == null
                         && parties.add(accountConfig.merchantId() + ":" + accountConfig.payeeRef()),
-                        "DUPLICATE_ACCOUNT_MAPPING");
+                        GatewayErrorCode.DUPLICATE_ACCOUNT_MAPPING);
                 String receiverKey = accountConfig.mode().equals("DIRECT")
                         ? "DIRECT:" + accountConfig.mchId()
                         : "PARTNER:" + accountConfig.mchId() + ":" + accountConfig.subMchId();
-                require(wechatReceivers.add(receiverKey), "DUPLICATE_WECHAT_RECEIVER");
+                require(wechatReceivers.add(receiverKey), GatewayErrorCode.DUPLICATE_WECHAT_RECEIVER);
             } catch (java.io.IOException e) {
                 throw new IllegalArgumentException("Cannot read configured WeChat key files", e);
             }
@@ -86,13 +90,13 @@ public final class WechatV3Gateway implements WechatPayPort {
         if (!Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED", "false")))
             return new WechatV3Gateway(List.of(), env, codec, clock, httpWire());
         require(env.get("FUNDS_APPROVAL_REF") != null && !env.get("FUNDS_APPROVAL_REF").isBlank(),
-                "FUNDS_APPROVAL_REQUIRED");
+                GatewayErrorCode.FUNDS_APPROVAL_REQUIRED);
         try {
             Object raw = codec.parse(Files.readString(Path.of(env.get("WECHAT_PAY_ACCOUNTS_FILE"))));
             if (!(raw instanceof List<?> list))
                 throw new IllegalArgumentException("Accounts JSON must be an array");
             var accounts = list.stream().map(x -> codec.convert(x, WechatPayAccountConfig.class)).toList();
-            require(!accounts.isEmpty(), "WECHAT_PAY_NOT_CONFIGURED");
+            require(!accounts.isEmpty(), PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
             return new WechatV3Gateway(accounts, env, codec, clock, httpWire());
         } catch (java.io.IOException e) {
             throw new IllegalArgumentException("Cannot load WeChat account configuration", e);
@@ -111,15 +115,15 @@ public final class WechatV3Gateway implements WechatPayPort {
                                 ? HttpRequest.BodyPublishers.noBody()
                                 : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
                 var response = client.send(b.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-                require(response.body().length() <= 2_000_000, "WECHAT_RESPONSE_TOO_LARGE");
+                require(response.body().length() <= 2_000_000, GatewayErrorCode.WECHAT_RESPONSE_TOO_LARGE);
                 var h = new HashMap<String, String>();
                 response.headers().map().forEach((k, v) -> h.put(k.toLowerCase(Locale.ROOT), v.get(0)));
                 return new WechatPayWireResponse(response.statusCode(), h, response.body());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new BusinessException("WECHAT_RESULT_UNKNOWN");
+                throw new BusinessException(PaymentErrorCode.WECHAT_RESULT_UNKNOWN);
             } catch (java.io.IOException e) {
-                throw new BusinessException("WECHAT_RESULT_UNKNOWN");
+                throw new BusinessException(PaymentErrorCode.WECHAT_RESULT_UNKNOWN);
             }
         };
     }
@@ -130,7 +134,7 @@ public final class WechatV3Gateway implements WechatPayPort {
     private MerchantCredentials account(String merchant, String payee) {
         return accounts.values().stream()
                 .filter(x -> x.spec().merchantId().equals(merchant) && x.spec().payeeRef().equals(payee)).findFirst()
-                .orElseThrow(() -> new BusinessException("WECHAT_PAY_NOT_CONFIGURED"));
+                .orElseThrow(() -> new BusinessException(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED));
     }
     private String prefix(MerchantCredentials credentials) {
         return credentials.spec().mode().equals("PARTNER") ? "/v3/pay/partner/transactions" : "/v3/pay/transactions";
@@ -159,7 +163,7 @@ public final class WechatV3Gateway implements WechatPayPort {
                 : "?sp_mchid=" + accountConfig.mchId() + "&sub_mchid=" + accountConfig.subMchId();
     }
     private static String token(String input) {
-        require(input != null && input.matches("[A-Za-z0-9_-]{1,64}"), "INVALID_PROVIDER_ORDER_NO");
+        require(input != null && input.matches("[A-Za-z0-9_-]{1,64}"), GatewayErrorCode.INVALID_PROVIDER_ORDER_NO);
         return input;
     }
     private Map<String, Object> call(MerchantCredentials credentials, String method, String path,
@@ -186,7 +190,7 @@ public final class WechatV3Gateway implements WechatPayPort {
     }
     public Prepay prepay(PayRequest request) {
         var credentials = account(request.merchantId(), request.payeeRef());
-        require(request.expiresAt().isAfter(clock.instant().plusSeconds(60)), "ORDER_NOT_PAYABLE");
+        require(request.expiresAt().isAfter(clock.instant().plusSeconds(60)), TradeErrorCode.ORDER_NOT_PAYABLE);
         var payload = parties(credentials, true);
         payload.put("description", request.description());
         payload.put("out_trade_no", token(request.outTradeNo()));
@@ -234,36 +238,39 @@ public final class WechatV3Gateway implements WechatPayPort {
     }
     public Notification notification(String key, Map<String, String> headers, String body) {
         var credentials = accounts.get(key);
-        require(credentials != null, "WECHAT_ACCOUNT_NOT_CONFIGURED");
+        require(credentials != null, PaymentErrorCode.WECHAT_ACCOUNT_NOT_CONFIGURED);
         WechatV3Crypto.verify(credentials.trusted(), headers, body, clock);
         var envelope = map(codec.parse(body));
         String event = string(envelope, "event_type"), id = string(envelope, "id");
         var resource = map(envelope.get("resource"));
-        require("AEAD_AES_256_GCM".equals(resource.get("algorithm")), "WECHAT_ALGORITHM_UNSUPPORTED");
+        require("AEAD_AES_256_GCM".equals(resource.get("algorithm")), GatewayErrorCode.WECHAT_ALGORITHM_UNSUPPORTED);
         var data = map(codec.parse(WechatV3Crypto.decrypt(credentials.apiKey(), string(resource, "nonce"),
                 (String) resource.get("associated_data"), string(resource, "ciphertext"))));
         if (event.equals("TRANSACTION.SUCCESS"))
             return new Notification(id, event, payment(credentials, data), null);
         if (event.startsWith("REFUND.")) {
             if (credentials.spec().mode().equals("DIRECT"))
-                require(credentials.spec().mchId().equals(data.get("mchid")), "WECHAT_ACCOUNT_MISMATCH");
+                require(credentials.spec().mchId().equals(data.get("mchid")), GatewayErrorCode.WECHAT_ACCOUNT_MISMATCH);
             else
                 require(credentials.spec().mchId().equals(data.get("sp_mchid"))
-                        && credentials.spec().subMchId().equals(data.get("sub_mchid")), "WECHAT_ACCOUNT_MISMATCH");
+                        && credentials.spec().subMchId().equals(data.get("sub_mchid")),
+                        GatewayErrorCode.WECHAT_ACCOUNT_MISMATCH);
             return new Notification(id, event, null, refundFact(credentials, data));
         }
-        throw new BusinessException("WECHAT_EVENT_UNSUPPORTED");
+        throw new BusinessException(GatewayErrorCode.WECHAT_EVENT_UNSUPPORTED);
     }
     private PaymentFact payment(MerchantCredentials credentials, Map<String, Object> channelPayload) {
         var accountConfig = credentials.spec();
         if (accountConfig.mode().equals("DIRECT"))
             require(accountConfig.appId().equals(channelPayload.get("appid"))
-                    && accountConfig.mchId().equals(channelPayload.get("mchid")), "WECHAT_ACCOUNT_MISMATCH");
+                    && accountConfig.mchId().equals(channelPayload.get("mchid")),
+                    GatewayErrorCode.WECHAT_ACCOUNT_MISMATCH);
         else
             require(accountConfig.mchId().equals(channelPayload.get("sp_mchid"))
                     && accountConfig.subMchId().equals(channelPayload.get("sub_mchid"))
                     && accountConfig.spAppId().equals(channelPayload.get("sp_appid"))
-                    && accountConfig.appId().equals(channelPayload.get("sub_appid")), "WECHAT_ACCOUNT_MISMATCH");
+                    && accountConfig.appId().equals(channelPayload.get("sub_appid")),
+                    GatewayErrorCode.WECHAT_ACCOUNT_MISMATCH);
         String state = string(channelPayload, "trade_state");
         boolean succeeded = state.equals("SUCCESS");
         Map<String, Object> amount = channelPayload.get("amount") instanceof Map<?, ?>
@@ -290,9 +297,11 @@ public final class WechatV3Gateway implements WechatPayPort {
         var accountConfig = credentials.spec();
         // 退款 API 应答不保证包含 mchid；回调若包含则必须与当前受信账户一致。
         if (channelPayload.containsKey("mchid"))
-            require(accountConfig.mchId().equals(channelPayload.get("mchid")), "WECHAT_ACCOUNT_MISMATCH");
+            require(accountConfig.mchId().equals(channelPayload.get("mchid")),
+                    GatewayErrorCode.WECHAT_ACCOUNT_MISMATCH);
         if (channelPayload.containsKey("sub_mchid"))
-            require(accountConfig.subMchId().equals(channelPayload.get("sub_mchid")), "WECHAT_ACCOUNT_MISMATCH");
+            require(accountConfig.subMchId().equals(channelPayload.get("sub_mchid")),
+                    GatewayErrorCode.WECHAT_ACCOUNT_MISMATCH);
         var amount = map(channelPayload.get("amount"));
         String state = channelPayload.containsKey("refund_status")
                 ? string(channelPayload, "refund_status")
@@ -311,18 +320,18 @@ public final class WechatV3Gateway implements WechatPayPort {
         Object raw = channelPayload.get("success_time");
         if (raw == null || (raw instanceof String s && s.isBlank())) {
             if (succeeded) {
-                throw new BusinessException("WECHAT_RESPONSE_INVALID");
+                throw new BusinessException(GatewayErrorCode.WECHAT_RESPONSE_INVALID);
             }
             return null;
         }
         if (!(raw instanceof String s)) {
-            throw new BusinessException("WECHAT_RESPONSE_INVALID");
+            throw new BusinessException(GatewayErrorCode.WECHAT_RESPONSE_INVALID);
         }
         return parseWechatTime(s);
     }
     private static Instant parseWechatTime(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("WECHAT_RESPONSE_INVALID");
+            throw new BusinessException(GatewayErrorCode.WECHAT_RESPONSE_INVALID);
         }
         try {
             return java.time.OffsetDateTime.parse(raw).toInstant();
@@ -330,7 +339,7 @@ public final class WechatV3Gateway implements WechatPayPort {
             try {
                 return Instant.parse(raw);
             } catch (java.time.format.DateTimeParseException second) {
-                throw new BusinessException("WECHAT_RESPONSE_INVALID");
+                throw new BusinessException(GatewayErrorCode.WECHAT_RESPONSE_INVALID);
             }
         }
     }
@@ -341,7 +350,7 @@ public final class WechatV3Gateway implements WechatPayPort {
     }
     private static String string(Map<String, Object> m, String key) {
         Object v = m.get(key);
-        require(v instanceof String && !((String) v).isBlank(), "WECHAT_RESPONSE_INVALID");
+        require(v instanceof String && !((String) v).isBlank(), GatewayErrorCode.WECHAT_RESPONSE_INVALID);
         return (String) v;
     }
     private static String optionalString(Map<String, Object> payload, String key) {
@@ -349,14 +358,14 @@ public final class WechatV3Gateway implements WechatPayPort {
         if (rawValue == null) {
             return null;
         }
-        require(rawValue instanceof String, "WECHAT_RESPONSE_INVALID");
+        require(rawValue instanceof String, GatewayErrorCode.WECHAT_RESPONSE_INVALID);
         return (String) rawValue;
     }
     private static long number(Map<String, Object> m, String key) {
         try {
             return new java.math.BigDecimal(m.get(key).toString()).longValueExact();
         } catch (Exception e) {
-            throw new BusinessException("WECHAT_RESPONSE_INVALID");
+            throw new BusinessException(GatewayErrorCode.WECHAT_RESPONSE_INVALID);
         }
     }
 }

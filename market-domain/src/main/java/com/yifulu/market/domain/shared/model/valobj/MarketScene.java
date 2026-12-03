@@ -1,5 +1,7 @@
 package com.yifulu.market.domain.shared.model.valobj;
 
+import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 import java.util.Collection;
@@ -11,8 +13,8 @@ public enum MarketScene implements CodedEnum {
     CLEARANCE, WHOLESALE;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_SCENE";
+    public ErrorCode invalidError() {
+        return CommonErrorCode.INVALID_SCENE;
     }
 
     public static MarketScene parse(String raw) {

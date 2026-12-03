@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.identity.model.aggregate;
 
+import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.AggregateCode;
@@ -21,8 +22,8 @@ public record PermissionRevision(
         RoleScopeType parsedScope = RoleScopeType.parse(scopeType);
         scopeType = parsedScope.name();
         scopeId = parsedScope.normalizeScopeId(scopeId);
-        require(revision >= 1, "INVALID_PERMISSION_REVISION");
-        require(updatedAt != null, "TIMESTAMP_REQUIRED");
+        require(revision >= 1, IdentityErrorCode.INVALID_PERMISSION_REVISION);
+        require(updatedAt != null, IdentityErrorCode.TIMESTAMP_REQUIRED);
     }
 
     public RoleScopeType scopeTypeEnum() {
@@ -30,7 +31,7 @@ public record PermissionRevision(
     }
 
     public static String keyOf(RoleScopeType scopeType, String scopeId) {
-        require(scopeType != null, "INVALID_ROLE_SCOPE");
+        require(scopeType != null, IdentityErrorCode.INVALID_ROLE_SCOPE);
         return scopeType.isMerchant()
                 ? RoleScopeType.MERCHANT.name() + ":" + scopeType.normalizeScopeId(scopeId)
                 : RoleScopeType.PLATFORM.name();

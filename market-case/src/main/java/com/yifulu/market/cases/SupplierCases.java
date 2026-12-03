@@ -1,4 +1,6 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
@@ -38,7 +40,7 @@ public final class SupplierCases {
                 tx -> authorization.merchant(tx, actor, command.merchantId(), "merchant.staff.manage"),
                 tx -> {
                     var merchant = tx.get(Merchant.class, command.merchantId());
-                    require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     var supplier = new Supplier(runtime.id("sup"), 0, merchant.id(), command.name(),
                             command.contactName(),
                             command.contactPhone(), SupplierState.ACTIVE.name(), Set.of(), "", "", command.note());
@@ -54,7 +56,7 @@ public final class SupplierCases {
                         "merchant.staff.manage"),
                 tx -> {
                     var old = tx.get(Supplier.class, command.supplierId());
-                    require(tx.get(Merchant.class, old.merchantId()).isActive(), "MERCHANT_NOT_ACTIVE");
+                    require(tx.get(Merchant.class, old.merchantId()).isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     var next = old.update(command.name(), command.contactName(), command.contactPhone(),
                             command.note());
                     tx.save(next, old.version());
@@ -70,7 +72,7 @@ public final class SupplierCases {
                 tx -> {
                     Checks.text(command.reason(), "REASON", 500);
                     var old = tx.get(Supplier.class, command.supplierId());
-                    require(tx.get(Merchant.class, old.merchantId()).isActive(), "MERCHANT_NOT_ACTIVE");
+                    require(tx.get(Merchant.class, old.merchantId()).isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     var next = old.changeState(SupplierState.parse(command.state()), old.note());
                     tx.save(next, old.version());
                     eventJournal.emit(tx, actor, "SupplierStateChanged", next);
@@ -101,13 +103,14 @@ public final class SupplierCases {
                     }
                     boolean addingNewMember = !old.memberUserIds().containsAll(sortedMembers);
                     if (addingNewMember) {
-                        require(tx.get(Merchant.class, old.merchantId()).isActive(), "MERCHANT_NOT_ACTIVE");
+                        require(tx.get(Merchant.class, old.merchantId()).isActive(),
+                                MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     }
                     // 2. 按用户 ID 升序加锁校验账号启用态，再更新供应商成员集合
                     for (String uid : sortedMembers) {
                         var account = tx.getForUpdate(UserAccount.class, uid);
                         if (!old.hasMember(uid)) {
-                            require(account.enabled(), "ACCOUNT_DISABLED");
+                            require(account.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
                         }
                     }
                     var next = old.withMembers(sortedMembers);
@@ -141,8 +144,8 @@ public final class SupplierCases {
             authorization.user(tx, actor);
             var old = tx.get(Supplier.class, supplierId);
             authorization.merchant(tx, actor, old.merchantId(), "merchant.staff.manage");
-            require(tx.get(Merchant.class, old.merchantId()).isActive(), "MERCHANT_NOT_ACTIVE");
-            require(old.active(), "SUPPLIER_DISABLED");
+            require(tx.get(Merchant.class, old.merchantId()).isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
+            require(old.active(), MerchantErrorCode.SUPPLIER_DISABLED);
             String rawKey = "supk_" + runtime.security().token();
             String prefix = rawKey.substring(0, Math.min(12, rawKey.length()));
             String hash = runtime.security().hash(rawKey);

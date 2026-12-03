@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.inventory.model.aggregate;
+import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.inventory.model.valobj.StockReservationState;
 import com.yifulu.market.domain.shared.*;
 import java.time.Instant;
@@ -19,9 +20,9 @@ public record StockReservation(String id, long version, String ownerId, String m
         var candidates = new TreeMap<String, Set<String>>();
         if (stocktakeCandidates != null)
             stocktakeCandidates.forEach((stockId, identities) -> candidates.put(stockId, Set.copyOf(identities)));
-        require(quantities.keySet().containsAll(candidates.keySet()), "RESERVATION_MISMATCH");
+        require(quantities.keySet().containsAll(candidates.keySet()), InventoryErrorCode.RESERVATION_MISMATCH);
         stocktakeCandidates = Map.copyOf(candidates);
-        require(!quantities.isEmpty(), "EMPTY_RESERVATION");
+        require(!quantities.isEmpty(), InventoryErrorCode.EMPTY_RESERVATION);
         quantities.values().forEach(com.yifulu.market.types.Checks::qty);
         state = StockReservationState.parse(state).name();
     }
@@ -41,17 +42,17 @@ public record StockReservation(String id, long version, String ownerId, String m
         return stateEnum().isTerminal();
     }
     public StockReservation confirm() {
-        require(isReserved(), "RESERVATION_NOT_ACTIVE");
+        require(isReserved(), InventoryErrorCode.RESERVATION_NOT_ACTIVE);
         return new StockReservation(id, version + 1, ownerId, merchantId, quantities, expiresAt,
                 StockReservationState.CONFIRMED.name(), stocktakeCandidates);
     }
     public StockReservation release() {
-        require(isReserved(), "RESERVATION_NOT_ACTIVE");
+        require(isReserved(), InventoryErrorCode.RESERVATION_NOT_ACTIVE);
         return new StockReservation(id, version + 1, ownerId, merchantId, quantities, expiresAt,
                 StockReservationState.RELEASED.name(), stocktakeCandidates);
     }
     public StockReservation extendDeadline(Instant candidateExpiresAt) {
-        require(isReserved(), "RESERVATION_NOT_ACTIVE");
+        require(isReserved(), InventoryErrorCode.RESERVATION_NOT_ACTIVE);
         com.yifulu.market.types.Checks.notNull(candidateExpiresAt, "EXPIRES_AT");
         if (!candidateExpiresAt.isAfter(expiresAt))
             return this;

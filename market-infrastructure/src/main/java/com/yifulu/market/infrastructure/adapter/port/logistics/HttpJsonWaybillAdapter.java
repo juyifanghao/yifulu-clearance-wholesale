@@ -1,5 +1,6 @@
 package com.yifulu.market.infrastructure.adapter.port.logistics;
 
+import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory.Wire;
 import com.yifulu.market.types.BusinessException;
@@ -45,7 +46,7 @@ final class HttpJsonWaybillAdapter implements WaybillPort {
         if (requestReference != null)
             headers.put("Idempotency-Key", requestReference);
         var response = wire.send("POST", endpoint + "/create", headers, codec.encode(request));
-        BusinessException.require(response.status() == 200, "WAYBILL_PROVIDER_UNAVAILABLE");
+        BusinessException.require(response.status() == 200, GatewayErrorCode.WAYBILL_PROVIDER_UNAVAILABLE);
         var parsed = (Map<String, Object>) codec.parse(response.body());
         String waybillId = Checks.text((String) parsed.get("waybillId"), "WAYBILL_ID", 100);
         String trackingNo = Checks.text((String) parsed.get("trackingNo"), "TRACKING_NO", 100);
@@ -61,6 +62,7 @@ final class HttpJsonWaybillAdapter implements WaybillPort {
         var response = wire.send("POST", endpoint + "/cancel",
                 Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey),
                 codec.encode(Map.of("waybillId", waybillId, "reason", reason == null ? "" : reason)));
-        BusinessException.require(response.status() == 200 || response.status() == 204, "WAYBILL_PROVIDER_UNAVAILABLE");
+        BusinessException.require(response.status() == 200 || response.status() == 204,
+                GatewayErrorCode.WAYBILL_PROVIDER_UNAVAILABLE);
     }
 }

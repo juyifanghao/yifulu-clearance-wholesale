@@ -1,5 +1,10 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
@@ -59,20 +64,20 @@ public final class AppointmentCases {
                     runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
                     if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
                         var supplier = tx.find(Supplier.class, lot.supplierId())
-                                .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
+                                .orElseThrow(() -> new BusinessException(MerchantErrorCode.SUPPLIER_DISABLED));
                         require(supplier.merchantId().equals(lot.merchantId()) && supplier.active(),
-                                "SUPPLIER_DISABLED");
+                                MerchantErrorCode.SUPPLIER_DISABLED);
                     }
                     var stock = tx.get(InventoryItem.class, listing.stockId());
                     require(stock.available() > 0,
                             lot.saleMode().equals("TAKE_ALL") && stock.sold() > 0
-                                    ? "LOT_ALREADY_SOLD"
-                                    : "OUT_OF_STOCK");
-                    require(runtime.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+                                    ? (ErrorCode) CatalogErrorCode.LOT_ALREADY_SOLD
+                                    : InventoryErrorCode.OUT_OF_STOCK);
+                    require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     require(
                             command.requestedAt().isAfter(runtime.now())
                                     && command.requestedAt().isBefore(lot.expiresAt()),
-                            "INVALID_APPOINTMENT_TIME");
+                            OperationsErrorCode.INVALID_APPOINTMENT_TIME);
                     Checks.text(command.message(), "MESSAGE", 1000);
                     var appointment = new Appointment(
                             runtime.id("apt"),
@@ -112,7 +117,7 @@ public final class AppointmentCases {
                     var merchant = tx.get(Merchant.class, old.merchantId());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     if (command.accept()) {
-                        require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                        require(merchant.state().equals("ACTIVE"), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     }
                     var appointment = old.respond(command.accept(), command.reply());
                     tx.save(appointment, old.version());

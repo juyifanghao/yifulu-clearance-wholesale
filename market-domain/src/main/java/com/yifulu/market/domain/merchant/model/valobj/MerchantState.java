@@ -1,5 +1,7 @@
 package com.yifulu.market.domain.merchant.model.valobj;
 
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +10,13 @@ public enum MerchantState implements CodedEnum {
     APPLIED, ACTIVE, REJECTED, SUSPENDED;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_MERCHANT_STATE";
+    public ErrorCode invalidError() {
+        return SharedDomainErrorCode.INVALID_MERCHANT_STATE;
     }
 
     public static MerchantState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_MERCHANT_STATE");
+            throw new BusinessException(SharedDomainErrorCode.INVALID_MERCHANT_STATE);
         }
         String normalized = raw.strip();
         for (MerchantState value : values()) {
@@ -22,7 +24,7 @@ public enum MerchantState implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_MERCHANT_STATE");
+        throw new BusinessException(SharedDomainErrorCode.INVALID_MERCHANT_STATE);
     }
 
     public boolean isActive() {

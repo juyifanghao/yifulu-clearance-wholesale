@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.operations.model.aggregate;
 
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import static com.yifulu.market.types.BusinessException.require;
 
 import com.yifulu.market.domain.operations.model.valobj.AppointmentState;
@@ -29,7 +30,7 @@ public record Appointment(
     }
 
     public Appointment respond(boolean accept, String replyText) {
-        require(AppointmentState.isRequested(state), "APPOINTMENT_ALREADY_REPLIED");
+        require(AppointmentState.isRequested(state), OperationsErrorCode.APPOINTMENT_ALREADY_REPLIED);
         Checks.text(replyText, "REPLY", 1000);
         AppointmentState nextState = accept ? AppointmentState.ACCEPTED : AppointmentState.DECLINED;
         return new Appointment(id, version + 1, ownerId, merchantId, lotId, requestedAt, message,
@@ -37,7 +38,7 @@ public record Appointment(
     }
 
     public Appointment cancel() {
-        require(stateEnum().isCancellable(), "INVALID_APPOINTMENT_STATE");
+        require(stateEnum().isCancellable(), OperationsErrorCode.INVALID_APPOINTMENT_STATE);
         return new Appointment(id, version + 1, ownerId, merchantId, lotId, requestedAt, message,
                 AppointmentState.CANCELLED.name(), reply);
     }

@@ -1,4 +1,9 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
@@ -57,13 +62,14 @@ public final class MerchantOnboardingCases {
                             && !actorAuthorization.platformRoles(tx, actor).contains("ADMIN")) {
                         throw new com.yifulu.market.types.BusinessException("SELLER_TYPE_NOT_ENABLED");
                     }
-                    require(command.categories() != null && !command.categories().isEmpty(), "CATEGORY_NOT_ALLOWED");
+                    require(command.categories() != null && !command.categories().isEmpty(),
+                            MerchantErrorCode.CATEGORY_NOT_ALLOWED);
                     for (String category : command.categories()) {
                         runtime.validation().requireCategory(tx, category, null);
                     }
                     var proof = tx.get(Evidence.class, command.qualificationRef());
                     actorAuthorization.owner(actor, proof);
-                    require(proof.purpose().equals("QUALIFICATION"), "WRONG_EVIDENCE_PURPOSE");
+                    require(proof.purpose().equals("QUALIFICATION"), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     String id = runtime.id("mer");
                     tx.claim("merchantOwner", actor.userId(), id);
                     var merchant = new Merchant(
@@ -89,7 +95,8 @@ public final class MerchantOnboardingCases {
         return commandKernel.write(actor, "ReviewMerchant", key, command, Merchant.class, tx -> {
             actorAuthorization.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
-            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
+            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()),
+                    CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
         }, tx -> {
             // 1. 锁定商家聚合；审核通过时校验并独占收款账户引用与核定卖家类型
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
@@ -136,7 +143,8 @@ public final class MerchantOnboardingCases {
             return next;
         }, (tx, committed) -> {
             actorAuthorization.platform(tx, actor, "platform.merchant.review");
-            require(!actorAuthorization.isMerchantMember(tx, actor, committed.id()), "SELF_APPROVAL_FORBIDDEN");
+            require(!actorAuthorization.isMerchantMember(tx, actor, committed.id()),
+                    CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
         });
     }
 
@@ -144,7 +152,8 @@ public final class MerchantOnboardingCases {
         return commandKernel.write(actor, "ChangeMerchantSellerType", key, command, Merchant.class, tx -> {
             actorAuthorization.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
-            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
+            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()),
+                    CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
         }, tx -> {
             runtime.validation().requireSellerTypeAllowed(command.sellerType());
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
@@ -182,8 +191,9 @@ public final class MerchantOnboardingCases {
             runtime.validation().evidence(tx, actor, List.of(command.qualificationRef()));
             require(
                     tx.get(Evidence.class, command.qualificationRef()).purpose().equals("QUALIFICATION"),
-                    "WRONG_EVIDENCE_PURPOSE");
-            require(command.categories() != null && !command.categories().isEmpty(), "CATEGORY_NOT_ALLOWED");
+                    OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
+            require(command.categories() != null && !command.categories().isEmpty(),
+                    MerchantErrorCode.CATEGORY_NOT_ALLOWED);
             for (String category : command.categories()) {
                 runtime.validation().requireCategory(tx, category, null);
             }
@@ -198,7 +208,8 @@ public final class MerchantOnboardingCases {
         return commandKernel.write(actor, "SuspendMerchant", key, command, Merchant.class, tx -> {
             actorAuthorization.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
-            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
+            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()),
+                    CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
         }, tx -> {
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
             var next = merchant.suspend(command.reason());
@@ -222,7 +233,8 @@ public final class MerchantOnboardingCases {
         return commandKernel.write(actor, "RestoreMerchant", key, command, Merchant.class, tx -> {
             actorAuthorization.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
-            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
+            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()),
+                    CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
             runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
         }, tx -> {
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
@@ -254,7 +266,7 @@ public final class MerchantOnboardingCases {
                 tx -> actorAuthorization.merchant(tx, actor, command.merchantId(), "merchant.shop.edit"),
                 tx -> {
                     var merchant = tx.get(Merchant.class, command.merchantId());
-                    require(merchant.stateEnum().allowsStorefrontEdit(), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.stateEnum().allowsStorefrontEdit(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     var existing = tx.find(Storefront.class, merchant.id());
                     if (command.logoRef() != null
                             && !command.logoRef().isBlank()
@@ -300,7 +312,7 @@ public final class MerchantOnboardingCases {
                         PICKUP_POINT_PERMISSIONS),
                 tx -> {
                     var merchant = tx.get(Merchant.class, command.merchantId());
-                    require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     var point = new PickupPoint(
                             runtime.id("pp"),
                             0,
@@ -333,7 +345,7 @@ public final class MerchantOnboardingCases {
                 tx -> {
                     var existing = tx.get(PickupPoint.class, command.pickupPointId());
                     var merchant = tx.get(Merchant.class, existing.merchantId());
-                    require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     boolean nextEnabled = command.enabled() == null ? existing.enabled() : command.enabled();
                     var next = existing.update(
                             command.name(),
@@ -364,17 +376,17 @@ public final class MerchantOnboardingCases {
                         visitedCodes.add(command.code());
                         String cursorCode = normalizedParent;
                         while (!cursorCode.isEmpty()) {
-                            require(visitedCodes.add(cursorCode), "CATEGORY_CYCLE_DETECTED");
+                            require(visitedCodes.add(cursorCode), CatalogErrorCode.CATEGORY_CYCLE_DETECTED);
                             var persistedParent = tx.find(Category.class, cursorCode);
                             if (persistedParent.isPresent()) {
                                 var parentCat = persistedParent.get();
                                 if (command.enabled()) {
-                                    require(parentCat.enabled(), "PARENT_CATEGORY_NOT_FOUND");
+                                    require(parentCat.enabled(), CatalogErrorCode.PARENT_CATEGORY_NOT_FOUND);
                                 }
                                 cursorCode = parentCat.parentCode();
                             } else {
                                 require(runtime.settings().categories().contains(cursorCode),
-                                        "PARENT_CATEGORY_NOT_FOUND");
+                                        CatalogErrorCode.PARENT_CATEGORY_NOT_FOUND);
                                 cursorCode = "";
                             }
                         }
@@ -415,7 +427,7 @@ public final class MerchantOnboardingCases {
                             "merchant.staff.manage");
                     Set<String> desiredRoles = command.roles() == null ? Set.of() : Set.copyOf(command.roles());
                     if (!desiredRoles.isEmpty()) {
-                        require(merchant.stateEnum().allowsMemberGrant(), "MERCHANT_NOT_ACTIVE");
+                        require(merchant.stateEnum().allowsMemberGrant(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     }
                     validateMemberSubsetGrant(tx, actor, merchant, command.userId(), desiredRoles);
                 },
@@ -425,13 +437,14 @@ public final class MerchantOnboardingCases {
                     var targetUser = tx.getForUpdate(
                             com.yifulu.market.domain.identity.model.aggregate.UserAccount.class, command.userId());
                     if (!desiredRoles.isEmpty()) {
-                        require(targetUser.enabled(), "ACCOUNT_DISABLED");
+                        require(targetUser.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
                     }
                     var merchant = tx.get(Merchant.class, command.merchantId());
                     if (!desiredRoles.isEmpty()) {
-                        require(merchant.stateEnum().allowsMemberGrant(), "MERCHANT_NOT_ACTIVE");
+                        require(merchant.stateEnum().allowsMemberGrant(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     }
-                    require(!merchant.ownerId().equals(command.userId()), "CANNOT_CHANGE_MERCHANT_OWNER");
+                    require(!merchant.ownerId().equals(command.userId()),
+                            MerchantErrorCode.CANNOT_CHANGE_MERCHANT_OWNER);
                     // 2. 校验子集授权无越权后替换商家预设岗位绑定
                     validateMemberSubsetGrant(tx, actor, merchant, command.userId(), desiredRoles);
                     authorization.replacePresetRoles(
@@ -450,18 +463,18 @@ public final class MerchantOnboardingCases {
         if (merchant.ownerId().equals(actor.userId())) {
             return;
         }
-        require(!targetUserId.equals(actor.userId()), "SELF_ROLE_BINDING_FORBIDDEN");
+        require(!targetUserId.equals(actor.userId()), CommonErrorCode.SELF_ROLE_BINDING_FORBIDDEN);
         var held = actorAuthorization.merchantPermissions(tx, actor, merchant.id());
         for (String code : desiredRoles) {
-            require(PermissionCatalog.isPreset("MERCHANT", code), "INVALID_ROLE_CODE");
+            require(PermissionCatalog.isPreset("MERCHANT", code), IdentityErrorCode.INVALID_ROLE_CODE);
             require(held.containsAll(PermissionCatalog.preset("MERCHANT", code)),
-                    "PRIVILEGE_ESCALATION_FORBIDDEN");
+                    CommonErrorCode.PRIVILEGE_ESCALATION_FORBIDDEN);
         }
         if (tx.find(com.yifulu.market.domain.identity.model.aggregate.UserAccount.class, targetUserId).isPresent()) {
             for (String existingCode : actorAuthorization.merchantRolesForUser(tx, targetUserId, merchant.id())) {
                 if (PermissionCatalog.isPreset("MERCHANT", existingCode) && !desiredRoles.contains(existingCode)) {
                     require(held.containsAll(PermissionCatalog.preset("MERCHANT", existingCode)),
-                            "PRIVILEGE_ESCALATION_FORBIDDEN");
+                            CommonErrorCode.PRIVILEGE_ESCALATION_FORBIDDEN);
                 }
             }
         }

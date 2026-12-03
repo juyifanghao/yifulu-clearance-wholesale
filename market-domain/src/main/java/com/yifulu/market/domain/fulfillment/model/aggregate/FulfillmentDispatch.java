@@ -1,5 +1,7 @@
 package com.yifulu.market.domain.fulfillment.model.aggregate;
 
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentDispatchState;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -66,8 +68,9 @@ public record FulfillmentDispatch(
         Checks.text(supplierId, "SUPPLIER_ID", 80);
         MarketScene.parse(scene);
         lines = List.copyOf(lines);
-        require(!lines.isEmpty() && lines.size() <= 50, "INVALID_DISPATCH_LINES");
-        require(lines.stream().map(DispatchLine::lineId).distinct().count() == lines.size(), "DUPLICATE_DISPATCH_LINE");
+        require(!lines.isEmpty() && lines.size() <= 50, FulfillmentErrorCode.INVALID_DISPATCH_LINES);
+        require(lines.stream().map(DispatchLine::lineId).distinct().count() == lines.size(),
+                FulfillmentErrorCode.DUPLICATE_DISPATCH_LINE);
         Checks.text(receiver, "RECEIVER", 80);
         Checks.text(phone, "PHONE", 40);
         Checks.text(address, "ADDRESS", 500);
@@ -77,7 +80,8 @@ public record FulfillmentDispatch(
         for (var line : lines) {
             int s = shipped.getOrDefault(line.lineId(), 0);
             int cancelled = refunded.getOrDefault(line.lineId(), 0);
-            require(s >= 0 && cancelled >= 0 && s <= line.quantity() - cancelled, "DISPATCH_FULFILLMENT_INVARIANT");
+            require(s >= 0 && cancelled >= 0 && s <= line.quantity() - cancelled,
+                    FulfillmentErrorCode.DISPATCH_FULFILLMENT_INVARIANT);
         }
         Checks.notNull(createdAt, "CREATED_AT");
     }
@@ -109,15 +113,16 @@ public record FulfillmentDispatch(
     }
 
     public FulfillmentDispatch recordShipped(Map<String, Integer> delta, Map<String, Integer> refundedQty) {
-        require(isShippable(), "DISPATCH_NOT_SHIPPABLE");
-        require(delta != null && !delta.isEmpty(), "EMPTY_SHIPMENT");
+        require(isShippable(), FulfillmentErrorCode.DISPATCH_NOT_SHIPPABLE);
+        require(delta != null && !delta.isEmpty(), SharedDomainErrorCode.EMPTY_SHIPMENT);
         var lineRefunds = refundsForDispatch(refundedQty);
         var next = new TreeMap<>(shipped);
         for (var e : delta.entrySet()) {
             var line = line(e.getKey());
             Checks.qty(e.getValue());
             int total = next.getOrDefault(line.lineId(), 0) + e.getValue();
-            require(total <= line.quantity() - lineRefunds.getOrDefault(line.lineId(), 0), "SHIP_EXCEEDS_DISPATCH");
+            require(total <= line.quantity() - lineRefunds.getOrDefault(line.lineId(), 0),
+                    FulfillmentErrorCode.SHIP_EXCEEDS_DISPATCH);
             next.put(line.lineId(), total);
         }
         boolean done = lines.stream()

@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -181,7 +182,7 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
     private static void reserve(Map<String, Integer> physical, String source, int quantity) {
         if (quantity > 0) {
             int left = physical.getOrDefault(source, 0) - quantity;
-            require(left >= 0, "INCONSISTENT_HISTORICAL_REFUND");
+            require(left >= 0, TradeErrorCode.INCONSISTENT_HISTORICAL_REFUND);
             physical.put(source, left);
         }
     }

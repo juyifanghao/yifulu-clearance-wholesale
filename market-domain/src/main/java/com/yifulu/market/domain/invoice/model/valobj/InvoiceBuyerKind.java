@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.invoice.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum InvoiceBuyerKind implements CodedEnum {
     ENTERPRISE, PERSONAL;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_INVOICE_BUYER_KIND";
+    public ErrorCode invalidError() {
+        return InvoiceErrorCode.INVALID_INVOICE_BUYER_KIND;
     }
 
     public static InvoiceBuyerKind parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_INVOICE_BUYER_KIND");
+            throw new BusinessException(InvoiceErrorCode.INVALID_INVOICE_BUYER_KIND);
         }
         String normalized = raw.strip();
         for (InvoiceBuyerKind value : values()) {
@@ -22,7 +23,7 @@ public enum InvoiceBuyerKind implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_INVOICE_BUYER_KIND");
+        throw new BusinessException(InvoiceErrorCode.INVALID_INVOICE_BUYER_KIND);
     }
 
     public boolean isEnterprise() {

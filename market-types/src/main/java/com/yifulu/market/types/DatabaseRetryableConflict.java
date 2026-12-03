@@ -10,7 +10,7 @@ public final class DatabaseRetryableConflict extends BusinessException {
     private int cleanupFailures;
 
     public DatabaseRetryableConflict(SQLException cause) {
-        super("DATABASE_RETRYABLE_CONFLICT");
+        super(CommonErrorCode.DATABASE_RETRYABLE_CONFLICT);
         initCause(cause);
         String state = cause.getSQLState();
         sqlState = state != null && state.matches("[A-Z0-9]{5}") ? state : "UNKNOWN";
@@ -25,12 +25,15 @@ public final class DatabaseRetryableConflict extends BusinessException {
     public String sqlState() {
         return sqlState;
     }
+
     public int vendorCode() {
         return vendorCode;
     }
+
     public int attempts() {
         return attempts;
     }
+
     public int cleanupFailures() {
         return cleanupFailures;
     }

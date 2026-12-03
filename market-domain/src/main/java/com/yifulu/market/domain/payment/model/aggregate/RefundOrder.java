@@ -1,4 +1,6 @@
 package com.yifulu.market.domain.payment.model.aggregate;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.domain.shared.*;
@@ -13,7 +15,7 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
         Instant providerRefundedAt, String settlementChannel, String providerStatus) implements Aggregate {
     public RefundOrder {
         Checks.amount(amountCents);
-        BusinessException.require(amountCents > 0, "INVALID_REFUND_AMOUNT");
+        BusinessException.require(amountCents > 0, PaymentErrorCode.INVALID_REFUND_AMOUNT);
         state = RefundOrderState.parse(state).name();
         requestedBy = requestedBy == null ? "" : requestedBy.strip();
         if (!requestedBy.isEmpty()) {
@@ -23,9 +25,9 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
                 ? null
                 : Checks.text(authorizedBy, "APPROVER", 100);
         if (authorizedBy != null) {
-            BusinessException.require(!ownerId.equals(authorizedBy), "MAKER_CHECKER_REQUIRED");
+            BusinessException.require(!ownerId.equals(authorizedBy), CommonErrorCode.MAKER_CHECKER_REQUIRED);
             BusinessException.require(requestedBy.isEmpty() || !requestedBy.equals(authorizedBy),
-                    "MAKER_CHECKER_REQUIRED");
+                    CommonErrorCode.MAKER_CHECKER_REQUIRED);
         }
         settlementChannel = settlementChannel == null ? "" : settlementChannel.strip().toUpperCase(Locale.ROOT);
         if (!settlementChannel.isEmpty()) {
@@ -86,11 +88,12 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
                 RefundOrderState.REQUESTED.name(), null, null, maker, null, null, null, "", "");
     }
     public RefundOrder authorize(String approverId, Instant now) {
-        BusinessException.require(isRequested(), "REFUND_NOT_REQUESTED");
+        BusinessException.require(isRequested(), PaymentErrorCode.REFUND_NOT_REQUESTED);
         String checker = Checks.text(approverId, "APPROVER", 100);
         Checks.notNull(now, "AUTHORIZED_AT");
-        BusinessException.require(!ownerId.equals(checker), "MAKER_CHECKER_REQUIRED");
-        BusinessException.require(requestedBy.isEmpty() || !requestedBy.equals(checker), "MAKER_CHECKER_REQUIRED");
+        BusinessException.require(!ownerId.equals(checker), CommonErrorCode.MAKER_CHECKER_REQUIRED);
+        BusinessException.require(requestedBy.isEmpty() || !requestedBy.equals(checker),
+                CommonErrorCode.MAKER_CHECKER_REQUIRED);
         return new RefundOrder(id, version + 1, ownerId, merchantId, orderId, paymentId, afterSalesId, amountCents,
                 RefundOrderState.EXECUTING.name(), providerRefundNo, confirmedAt, requestedBy, checker, now,
                 providerRefundedAt, settlementChannel, providerStatus);
@@ -103,13 +106,14 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
     }
     public RefundOrder confirm(String ref, long amount, Instant now, String approverId, Instant occurredAt,
             String resolvedSettlementChannel) {
-        BusinessException.require(stateEnum().isConfirmableManually(), "REFUND_ALREADY_CONFIRMED");
+        BusinessException.require(stateEnum().isConfirmableManually(), PaymentErrorCode.REFUND_ALREADY_CONFIRMED);
         String checker = Checks.text(approverId, "APPROVER", 100);
         Checks.notNull(now, "CONFIRMED_AT");
         Instant effectiveRefundedAt = occurredAt != null ? occurredAt : now;
-        BusinessException.require(!ownerId.equals(checker), "MAKER_CHECKER_REQUIRED");
-        BusinessException.require(requestedBy.isEmpty() || !requestedBy.equals(checker), "MAKER_CHECKER_REQUIRED");
-        BusinessException.require(amount == amountCents, "REFUND_FACT_MISMATCH");
+        BusinessException.require(!ownerId.equals(checker), CommonErrorCode.MAKER_CHECKER_REQUIRED);
+        BusinessException.require(requestedBy.isEmpty() || !requestedBy.equals(checker),
+                CommonErrorCode.MAKER_CHECKER_REQUIRED);
+        BusinessException.require(amount == amountCents, PaymentErrorCode.REFUND_FACT_MISMATCH);
         String normalizedRef = Checks.text(ref, "REFUND_REFERENCE", 160);
         String nextAuthorizedBy = isRequested() || authorizedBy == null ? checker : authorizedBy;
         Instant nextAuthorizedAt = isRequested() || authorizedAt == null ? now : authorizedAt;
@@ -124,18 +128,18 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
         return confirmChannel(ref, amount, now, now);
     }
     public RefundOrder confirmChannel(String ref, long amount, Instant now, Instant occurredAt) {
-        BusinessException.require(!isRequested(), "REFUND_APPROVAL_REQUIRED");
-        BusinessException.require(stateEnum().isConfirmableByChannel(), "REFUND_ALREADY_CONFIRMED");
+        BusinessException.require(!isRequested(), PaymentErrorCode.REFUND_APPROVAL_REQUIRED);
+        BusinessException.require(stateEnum().isConfirmableByChannel(), PaymentErrorCode.REFUND_ALREADY_CONFIRMED);
         Checks.notNull(now, "CONFIRMED_AT");
         Instant effectiveRefundedAt = occurredAt != null ? occurredAt : now;
-        BusinessException.require(amount == amountCents, "REFUND_FACT_MISMATCH");
+        BusinessException.require(amount == amountCents, PaymentErrorCode.REFUND_FACT_MISMATCH);
         String normalizedRef = Checks.text(ref, "REFUND_REFERENCE", 160);
         return new RefundOrder(id, version + 1, ownerId, merchantId, orderId, paymentId, afterSalesId, amountCents,
                 RefundOrderState.SUCCEEDED.name(), normalizedRef, now, requestedBy, authorizedBy, authorizedAt,
                 effectiveRefundedAt, settlementChannel, "SUCCESS");
     }
     public RefundOrder unknown() {
-        BusinessException.require(stateEnum().isInFlight(), "REFUND_APPROVAL_REQUIRED");
+        BusinessException.require(stateEnum().isInFlight(), PaymentErrorCode.REFUND_APPROVAL_REQUIRED);
         return new RefundOrder(id, version + 1, ownerId, merchantId, orderId, paymentId, afterSalesId, amountCents,
                 RefundOrderState.UNKNOWN.name(), providerRefundNo, confirmedAt, requestedBy, authorizedBy, authorizedAt,
                 providerRefundedAt, settlementChannel, "UNKNOWN");
@@ -144,7 +148,7 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
         return abnormal("ABNORMAL");
     }
     public RefundOrder abnormal(String nextProviderStatus) {
-        BusinessException.require(stateEnum().isConfirmableByChannel(), "REFUND_APPROVAL_REQUIRED");
+        BusinessException.require(stateEnum().isConfirmableByChannel(), PaymentErrorCode.REFUND_APPROVAL_REQUIRED);
         String resolvedStatus = nextProviderStatus == null || nextProviderStatus.isBlank()
                 ? "ABNORMAL"
                 : nextProviderStatus.strip().toUpperCase(Locale.ROOT);
@@ -156,11 +160,11 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
         return isRequested() || (isAbnormal() && providerStatus.equals("CLOSED"));
     }
     public RefundOrder cancel(String operatorId, Instant now) {
-        BusinessException.require(!isSucceeded(), "REFUND_ALREADY_CONFIRMED");
-        BusinessException.require(cancellable(), "REFUND_CANCEL_STATE_CONFLICT");
+        BusinessException.require(!isSucceeded(), PaymentErrorCode.REFUND_ALREADY_CONFIRMED);
+        BusinessException.require(cancellable(), PaymentErrorCode.REFUND_CANCEL_STATE_CONFLICT);
         String checker = Checks.text(operatorId, "APPROVER", 100);
         Checks.notNull(now, "CONFIRMED_AT");
-        BusinessException.require(!ownerId.equals(checker), "MAKER_CHECKER_REQUIRED");
+        BusinessException.require(!ownerId.equals(checker), CommonErrorCode.MAKER_CHECKER_REQUIRED);
         return new RefundOrder(id, version + 1, ownerId, merchantId, orderId, paymentId, afterSalesId, amountCents,
                 RefundOrderState.CANCELLED.name(), providerRefundNo, confirmedAt, requestedBy, authorizedBy,
                 authorizedAt, providerRefundedAt, settlementChannel, providerStatus);

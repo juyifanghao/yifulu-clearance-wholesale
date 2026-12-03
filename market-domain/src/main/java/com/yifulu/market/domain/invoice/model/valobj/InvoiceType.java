@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.invoice.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum InvoiceType implements CodedEnum {
     NORMAL, SPECIAL;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_INVOICE_TYPE";
+    public ErrorCode invalidError() {
+        return InvoiceErrorCode.INVALID_INVOICE_TYPE;
     }
 
     public static InvoiceType parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_INVOICE_TYPE");
+            throw new BusinessException(InvoiceErrorCode.INVALID_INVOICE_TYPE);
         }
         String normalized = raw.strip();
         for (InvoiceType value : values()) {
@@ -22,7 +23,7 @@ public enum InvoiceType implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_INVOICE_TYPE");
+        throw new BusinessException(InvoiceErrorCode.INVALID_INVOICE_TYPE);
     }
 
     public boolean isNormal() {

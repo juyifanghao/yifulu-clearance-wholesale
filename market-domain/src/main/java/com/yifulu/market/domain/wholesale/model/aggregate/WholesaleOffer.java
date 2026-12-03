@@ -1,4 +1,7 @@
 package com.yifulu.market.domain.wholesale.model.aggregate;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
@@ -17,7 +20,7 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         public Tier {
             Checks.qty(threshold);
             Checks.amount(unitPriceCents);
-            require(unitPriceCents > 0, "PRICE_MUST_BE_POSITIVE");
+            require(unitPriceCents > 0, SharedDomainErrorCode.PRICE_MUST_BE_POSITIVE);
         }
     }
     public WholesaleOffer {
@@ -31,23 +34,25 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         Checks.qty(minOrderQty);
         Checks.qty(purchaseStep);
         tiers = List.copyOf(tiers);
-        require(!tiers.isEmpty() && tiers.size() <= 30, "INVALID_TIERS");
-        require(tiers.get(0).threshold() == 1, "FIRST_TIER_MUST_START_AT_ONE");
+        require(!tiers.isEmpty() && tiers.size() <= 30, WholesaleErrorCode.INVALID_TIERS);
+        require(tiers.get(0).threshold() == 1, WholesaleErrorCode.FIRST_TIER_MUST_START_AT_ONE);
         for (int i = 1; i < tiers.size(); i++) {
-            require(tiers.get(i).threshold() > tiers.get(i - 1).threshold(), "TIERS_NOT_STRICTLY_INCREASING");
-            require(tiers.get(i).unitPriceCents() <= tiers.get(i - 1).unitPriceCents(), "TIER_PRICE_INCREASE");
+            require(tiers.get(i).threshold() > tiers.get(i - 1).threshold(),
+                    WholesaleErrorCode.TIERS_NOT_STRICTLY_INCREASING);
+            require(tiers.get(i).unitPriceCents() <= tiers.get(i - 1).unitPriceCents(),
+                    WholesaleErrorCode.TIER_PRICE_INCREASE);
         }
         mixedGroupId = mixedGroupId == null ? "" : mixedGroupId;
-        require(deliveryMethods != null && !deliveryMethods.isEmpty(), "INVALID_DELIVERY");
+        require(deliveryMethods != null && !deliveryMethods.isEmpty(), CommonErrorCode.INVALID_DELIVERY);
         deliveryMethods = Set.copyOf(deliveryMethods);
         Checks.amount(deliveryFeeCents);
         Checks.text(description, "DESCRIPTION", 3000);
         images = List.copyOf(images);
-        require(!images.isEmpty() && images.size() <= 12, "IMAGES_REQUIRED");
+        require(!images.isEmpty() && images.size() <= 12, SharedDomainErrorCode.IMAGES_REQUIRED);
         if (specs == null || specs.isEmpty())
             specs = Map.of();
         else {
-            require(specs.size() <= 10, "TOO_MANY_SPECS");
+            require(specs.size() <= 10, WholesaleErrorCode.TOO_MANY_SPECS);
             var normalized = new TreeMap<String, String>();
             specs.forEach((k, v) -> normalized.put(Checks.text(k, "SPEC_NAME", 40), Checks.text(v, "SPEC_VALUE", 80)));
             specs = Collections.unmodifiableMap(normalized);
@@ -59,11 +64,12 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
             Checks.text(supplierSkuCode, "SUPPLIER_SKU_CODE", 80);
         if (fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP) {
             Checks.text(supplierId, "SUPPLIER_ID", 80);
-            require(!deliveryMethods.contains(DeliveryMethod.PICKUP), "DROPSHIP_PICKUP_NOT_SUPPORTED");
+            require(!deliveryMethods.contains(DeliveryMethod.PICKUP),
+                    SharedDomainErrorCode.DROPSHIP_PICKUP_NOT_SUPPORTED);
         } else {
-            require(supplierId.isEmpty(), "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
-            require(supplierSkuCode.isEmpty(), "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
-            require(supplierCostCents == null, "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
+            require(supplierId.isEmpty(), SharedDomainErrorCode.WAREHOUSE_SUPPLIER_NOT_ALLOWED);
+            require(supplierSkuCode.isEmpty(), SharedDomainErrorCode.WAREHOUSE_SUPPLIER_NOT_ALLOWED);
+            require(supplierCostCents == null, SharedDomainErrorCode.WAREHOUSE_SUPPLIER_NOT_ALLOWED);
         }
         if (supplierCostCents != null)
             Checks.amount(supplierCostCents);
@@ -110,10 +116,10 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
     public long unitPrice(int quantity, boolean waiveMinimum) {
         Checks.qty(quantity);
         if (waiveMinimum)
-            require(quantity % purchaseStep == 0, "INVALID_PURCHASE_STEP");
+            require(quantity % purchaseStep == 0, WholesaleErrorCode.INVALID_PURCHASE_STEP);
         else {
-            require(quantity >= minOrderQty, "BELOW_MINIMUM");
-            require((quantity - minOrderQty) % purchaseStep == 0, "INVALID_PURCHASE_STEP");
+            require(quantity >= minOrderQty, WholesaleErrorCode.BELOW_MINIMUM);
+            require((quantity - minOrderQty) % purchaseStep == 0, WholesaleErrorCode.INVALID_PURCHASE_STEP);
         }
         return tierPrice(quantity);
     }

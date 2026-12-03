@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -49,9 +51,9 @@ public final class EvidenceCases {
         try {
             bytes = Base64.getDecoder().decode(command.base64());
         } catch (IllegalArgumentException invalidBase64) {
-            throw new BusinessException("INVALID_FILE_ENCODING");
+            throw new BusinessException(OperationsErrorCode.INVALID_FILE_ENCODING);
         }
-        require(bytes.length > 8 && bytes.length <= 2 * 1024 * 1024, "FILE_SIZE_LIMIT");
+        require(bytes.length > 8 && bytes.length <= 2 * 1024 * 1024, OperationsErrorCode.FILE_SIZE_LIMIT);
         boolean png = bytes[0] == (byte) 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 && bytes[4] == 13
                 && bytes[5] == 10 && bytes[6] == 26 && bytes[7] == 10;
         boolean jpeg = bytes[0] == (byte) 255 && bytes[1] == (byte) 216 && bytes[2] == (byte) 255;
@@ -59,7 +61,7 @@ public final class EvidenceCases {
         require((command.mediaType().equals("image/png") && png) || (command.mediaType().equals("image/jpeg") && jpeg)
                 || (purpose.allowsPdf()
                         && command.mediaType().equals("application/pdf") && pdf),
-                "UNSUPPORTED_FILE_TYPE");
+                OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
         String checksum = runtime.security().hashBytes(bytes);
         var receipt = commandKernel.receiptIdentity(actor, "UploadEvidence", key,
                 Map.of("hash", checksum, "purpose", purpose.name(), "mediaType", command.mediaType()));
@@ -72,7 +74,7 @@ public final class EvidenceCases {
             return prior.get();
         }
         require(!purpose.requiresPdf() || (pdf && command.mediaType().equals("application/pdf")),
-                "UNSUPPORTED_FILE_TYPE");
+                OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
 
         String evidenceId = runtime.id("file");
         String storageKey = blobs.store(evidenceId, bytes);
@@ -192,7 +194,7 @@ public final class EvidenceCases {
                                 actor, invoice.merchantId(), Set.of("merchant.order.read")))
                         .isPresent();
             }
-            require(allowed, "NOT_FOUND");
+            require(allowed, CommonErrorCode.NOT_FOUND);
             return evidence;
         });
     }
@@ -202,38 +204,42 @@ public final class EvidenceCases {
             var listing = tx.get(com.yifulu.market.domain.catalog.model.aggregate.Listing.class, listingId);
             listing.purchasable();
             var merchant = tx.get(Merchant.class, listing.merchantId());
-            require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
+            require(merchant.state().equals("ACTIVE"), CommonErrorCode.NOT_FOUND);
             require(runtime.settings().isSceneEnabled(listing.scene())
                     && runtime.settings().isSellerTypeAllowed(merchant.sellerType()),
-                    "NOT_FOUND");
+                    CommonErrorCode.NOT_FOUND);
             List<String> imageIds;
             if (listing.scene().equals("CLEARANCE")) {
                 var lot = tx.get(com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot.class,
                         listing.targetId());
-                require(runtime.now().isBefore(lot.expiresAt()), "NOT_FOUND");
+                require(runtime.now().isBefore(lot.expiresAt()), CommonErrorCode.NOT_FOUND);
                 require(merchant.categories().contains(lot.category())
-                        && runtime.validation().categoryAllowed(tx, lot.category(), "CLEARANCE"), "NOT_FOUND");
+                        && runtime.validation().categoryAllowed(tx, lot.category(), "CLEARANCE"),
+                        CommonErrorCode.NOT_FOUND);
                 if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
                     var supplier = tx.find(Supplier.class, lot.supplierId())
-                            .orElseThrow(() -> new BusinessException("NOT_FOUND"));
-                    require(supplier.merchantId().equals(listing.merchantId()) && supplier.active(), "NOT_FOUND");
+                            .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+                    require(supplier.merchantId().equals(listing.merchantId()) && supplier.active(),
+                            CommonErrorCode.NOT_FOUND);
                 }
                 imageIds = lot.disclosure().images();
             } else {
                 var offer = tx.get(com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer.class,
                         listing.targetId());
                 require(merchant.categories().contains(offer.category())
-                        && runtime.validation().categoryAllowed(tx, offer.category(), "WHOLESALE"), "NOT_FOUND");
+                        && runtime.validation().categoryAllowed(tx, offer.category(), "WHOLESALE"),
+                        CommonErrorCode.NOT_FOUND);
                 if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
                     var supplier = tx.find(Supplier.class, offer.supplierId())
-                            .orElseThrow(() -> new BusinessException("NOT_FOUND"));
-                    require(supplier.merchantId().equals(listing.merchantId()) && supplier.active(), "NOT_FOUND");
+                            .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+                    require(supplier.merchantId().equals(listing.merchantId()) && supplier.active(),
+                            CommonErrorCode.NOT_FOUND);
                 }
                 imageIds = offer.images();
             }
-            require(imageIds.contains(evidenceId), "NOT_FOUND");
+            require(imageIds.contains(evidenceId), CommonErrorCode.NOT_FOUND);
             var evidence = tx.get(Evidence.class, evidenceId);
-            require(evidence.purposeEnum().isProduct(), "NOT_FOUND");
+            require(evidence.purposeEnum().isProduct(), CommonErrorCode.NOT_FOUND);
             return evidence;
         });
     }
@@ -250,15 +256,15 @@ public final class EvidenceCases {
                                     "merchant.aftersales.read", "merchant.aftersales.review"))
                     || authorization.hasPlatformAny(tx, actor,
                             Set.of("platform.order.read", "platform.aftersales.decide")),
-                    "NOT_FOUND");
+                    CommonErrorCode.NOT_FOUND);
             boolean linked = false;
             for (var line : order.lines()) {
                 if (snapshotImages(order.scene(), line.disclosureSnapshot()).contains(evidenceId))
                     linked = true;
             }
-            require(linked, "NOT_FOUND");
+            require(linked, CommonErrorCode.NOT_FOUND);
             var evidence = tx.get(Evidence.class, evidenceId);
-            require(evidence.purposeEnum().isProduct(), "NOT_FOUND");
+            require(evidence.purposeEnum().isProduct(), CommonErrorCode.NOT_FOUND);
             return evidence;
         });
     }

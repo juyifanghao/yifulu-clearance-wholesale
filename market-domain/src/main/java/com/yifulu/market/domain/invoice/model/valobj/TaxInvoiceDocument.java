@@ -11,8 +11,8 @@ public record TaxInvoiceDocument(String number, String blueInvoiceNo, String evi
         Objects.requireNonNull(number);
         Objects.requireNonNull(blueInvoiceNo);
         Objects.requireNonNull(registeredAt);
-        require(amountCents == null || amountCents > 0, "INVOICE_AMOUNT_INVALID");
-        require((verifiedBy == null) == (verifiedAt == null), "INVALID_INVOICE_VERIFICATION");
+        require(amountCents == null || amountCents > 0, InvoiceErrorCode.INVOICE_AMOUNT_INVALID);
+        require((verifiedBy == null) == (verifiedAt == null), InvoiceErrorCode.INVALID_INVOICE_VERIFICATION);
     }
 
     public boolean isRed() {

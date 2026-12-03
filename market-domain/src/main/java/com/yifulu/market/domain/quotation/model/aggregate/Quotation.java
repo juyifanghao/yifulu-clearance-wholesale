@@ -1,4 +1,6 @@
 package com.yifulu.market.domain.quotation.model.aggregate;
+import com.yifulu.market.domain.quotation.model.valobj.QuotationErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.quotation.model.valobj.QuotationState;
 import com.yifulu.market.domain.quotation.model.valobj.QuotationValidity;
 import com.yifulu.market.domain.shared.*;
@@ -20,32 +22,33 @@ public record Quotation(String id, long version, String ownerId, String merchant
         return QuotationState.parse(state);
     }
     public Quotation issue(long amount, Instant expiry, Instant now) {
-        require(stateEnum().isIssuable(), "INVALID_QUOTE_STATE");
+        require(stateEnum().isIssuable(), QuotationErrorCode.INVALID_QUOTE_STATE);
         Checks.amount(amount);
-        require(amount > 0, "PRICE_MUST_BE_POSITIVE");
-        require(amount >= quantity, "QUOTE_BELOW_MIN_UNIT_PRICE");
-        require(expiry.isAfter(now) && !expiry.isAfter(now.plusSeconds(7 * 86400)), "INVALID_QUOTE_EXPIRY");
+        require(amount > 0, SharedDomainErrorCode.PRICE_MUST_BE_POSITIVE);
+        require(amount >= quantity, QuotationErrorCode.QUOTE_BELOW_MIN_UNIT_PRICE);
+        require(expiry.isAfter(now) && !expiry.isAfter(now.plusSeconds(7 * 86400)),
+                QuotationErrorCode.INVALID_QUOTE_EXPIRY);
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity, amount,
                 message, QuotationState.ISSUED.name(), expiry, null);
     }
     public Quotation accept(Instant now) {
-        require(stateEnum().isIssued() && now.isBefore(expiresAt), "QUOTE_EXPIRED_OR_UNAVAILABLE");
+        require(stateEnum().isIssued() && now.isBefore(expiresAt), QuotationErrorCode.QUOTE_EXPIRED_OR_UNAVAILABLE);
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity,
                 goodsTotalCents, message, QuotationState.ACCEPTED.name(), expiresAt, null);
     }
     public void validate(String buyer, String lot, long contentVersion, String mode, int units, Instant now) {
-        require(ownerId.equals(buyer), "QUOTE_NOT_OWNED");
+        require(ownerId.equals(buyer), QuotationErrorCode.QUOTE_NOT_OWNED);
         require(lotId.equals(lot) && lotVersion == contentVersion && saleMode.equals(mode) && quantity == units,
-                "QUOTE_SCOPE_MISMATCH");
-        require(stateEnum().isAccepted() && now.isBefore(expiresAt), "QUOTE_EXPIRED_OR_UNAVAILABLE");
+                QuotationErrorCode.QUOTE_SCOPE_MISMATCH);
+        require(stateEnum().isAccepted() && now.isBefore(expiresAt), QuotationErrorCode.QUOTE_EXPIRED_OR_UNAVAILABLE);
     }
     public Quotation consume(String order) {
-        require(stateEnum().isAccepted(), "QUOTE_ALREADY_USED");
+        require(stateEnum().isAccepted(), QuotationErrorCode.QUOTE_ALREADY_USED);
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity,
                 goodsTotalCents, message, QuotationState.CONSUMED.name(), expiresAt, order);
     }
     public Quotation withdraw() {
-        require(stateEnum().isWithdrawable(), "INVALID_QUOTE_STATE");
+        require(stateEnum().isWithdrawable(), QuotationErrorCode.INVALID_QUOTE_STATE);
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity,
                 goodsTotalCents, message, QuotationState.WITHDRAWN.name(), expiresAt, null);
     }

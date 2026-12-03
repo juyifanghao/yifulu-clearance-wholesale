@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.trade.model.aggregate;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.LinePricing;
@@ -18,7 +19,7 @@ public record CheckoutQuote(String id, long version, String ownerId, String merc
         Checks.amount(goodsCents);
         Checks.amount(freightCents);
         Checks.amount(totalCents);
-        require(Checks.addAmount(goodsCents, freightCents) == totalCents, "ORDER_AMOUNT_MISMATCH");
+        require(Checks.addAmount(goodsCents, freightCents) == totalCents, TradeErrorCode.ORDER_AMOUNT_MISMATCH);
         lines = List.copyOf(lines);
         pricingBreakdown = pricingBreakdown == null ? List.of() : List.copyOf(pricingBreakdown);
         boundVersions = Collections.unmodifiableMap(new TreeMap<>(boundVersions));

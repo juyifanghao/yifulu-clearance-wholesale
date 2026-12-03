@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.wholesale.model.aggregate;
+import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.types.*;
 import java.util.*;
@@ -8,8 +9,8 @@ import static com.yifulu.market.types.BusinessException.require;
 public record MixedBatchPolicy(String id, long version, String merchantId, String thresholdType, long minimum,
         boolean waiveSkuMinimum, String quantityUnit, boolean enabled) implements Aggregate {
     public MixedBatchPolicy {
-        require(Set.of("QUANTITY", "AMOUNT").contains(thresholdType), "INVALID_MIXED_THRESHOLD");
-        require(minimum > 0, "INVALID_MIXED_MINIMUM");
+        require(Set.of("QUANTITY", "AMOUNT").contains(thresholdType), WholesaleErrorCode.INVALID_MIXED_THRESHOLD);
+        require(minimum > 0, WholesaleErrorCode.INVALID_MIXED_MINIMUM);
         Checks.amount(minimum);
         if (thresholdType.equals("QUANTITY"))
             Checks.text(quantityUnit, "MIXED_UNIT", 30);
@@ -19,21 +20,22 @@ public record MixedBatchPolicy(String id, long version, String merchantId, Strin
     }
 
     public void validate(List<WholesaleOffer> offers, Map<String, Integer> quantityByOfferId) {
-        require(enabled, "MIXED_POLICY_DISABLED");
-        require(!offers.isEmpty(), "EMPTY_MIXED_GROUP");
+        require(enabled, WholesaleErrorCode.MIXED_POLICY_DISABLED);
+        require(!offers.isEmpty(), WholesaleErrorCode.EMPTY_MIXED_GROUP);
         boolean skuMinimumWaived = waivesSkuMinimumFor(offers.size());
         long groupThresholdTotal = 0;
         for (var offer : offers) {
-            require(merchantId.equals(offer.merchantId()) && id.equals(offer.mixedGroupId()), "MIXED_GROUP_MISMATCH");
+            require(merchantId.equals(offer.merchantId()) && id.equals(offer.mixedGroupId()),
+                    WholesaleErrorCode.MIXED_GROUP_MISMATCH);
             int quantity = quantityByOfferId.get(offer.id());
             long unitPriceCents = offer.unitPrice(quantity, skuMinimumWaived);
             if (thresholdType.equals("QUANTITY")) {
-                require(quantityUnit.equals(offer.unit()), "MIXED_UNIT_MISMATCH");
+                require(quantityUnit.equals(offer.unit()), WholesaleErrorCode.MIXED_UNIT_MISMATCH);
                 groupThresholdTotal = Checks.addAmount(groupThresholdTotal, quantity);
             } else
                 groupThresholdTotal = Checks.addAmount(groupThresholdTotal,
                         Checks.multiplyAmount(unitPriceCents, quantity));
         }
-        require(groupThresholdTotal >= minimum, "MIXED_THRESHOLD_NOT_MET");
+        require(groupThresholdTotal >= minimum, WholesaleErrorCode.MIXED_THRESHOLD_NOT_MET);
     }
 }

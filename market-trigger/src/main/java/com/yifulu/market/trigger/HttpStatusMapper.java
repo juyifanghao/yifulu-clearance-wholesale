@@ -3,14 +3,20 @@ package com.yifulu.market.trigger;
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.HttpData;
+import com.yifulu.market.cases.CaseErrorCodeBootstrap;
 import com.yifulu.market.cases.CommandExecutionOutcome;
 import com.yifulu.market.cases.TxOutcome;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
+import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.types.ErrorCategory;
+import com.yifulu.market.types.ErrorCode;
+import com.yifulu.market.types.ErrorCodeRegistry;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -24,6 +30,11 @@ final class HttpStatusMapper {
     private static final Map<String, String> JSON_SECURITY_HEADERS = Map.of(
             "Cache-Control", "no-store",
             "X-Content-Type-Options", "nosniff");
+
+    static {
+        CaseErrorCodeBootstrap.ensureRegistered();
+        ErrorCodeRegistry.register(TransportErrorCode.values());
+    }
 
     private HttpStatusMapper() {
     }
@@ -90,7 +101,7 @@ final class HttpStatusMapper {
         Map<String, String> safeHeaders = headers == null ? Map.of() : headers;
         String auth = safeHeaders.getOrDefault("authorization", "");
         if (!auth.startsWith("Bearer ")) {
-            throw new BusinessException("UNAUTHORIZED");
+            throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
         }
         return auth.substring(7);
     }
@@ -148,18 +159,24 @@ final class HttpStatusMapper {
         return new Response(status, "application/json; charset=utf-8", envelope.encode(codec), JSON_SECURITY_HEADERS);
     }
 
+    static int httpStatus(BusinessException failure) {
+        if (failure == null) {
+            return 422;
+        }
+        Optional<ErrorCode> registered = failure.errorCode();
+        if (registered.isPresent()) {
+            return categoryStatus(registered.get().category());
+        }
+        return httpStatus(failure.code());
+    }
+
     static int httpStatus(String errorCode) {
         if (errorCode == null || errorCode.isBlank()) {
             return 422;
         }
-        if ("INVALID_REQUEST".equals(errorCode)) {
-            return 400;
-        }
-        if ("REQUEST_TOO_LARGE".equals(errorCode)) {
-            return 413;
-        }
-        if ("INTERNAL_ERROR".equals(errorCode)) {
-            return 500;
+        Optional<ErrorCode> registered = ErrorCodeRegistry.find(errorCode);
+        if (registered.isPresent()) {
+            return categoryStatus(registered.get().category());
         }
         return businessStatus(errorCode);
     }
@@ -168,33 +185,31 @@ final class HttpStatusMapper {
         if (code == null || code.isBlank()) {
             return 422;
         }
-        if (code.startsWith("UNKNOWN_FIELD")
-                || code.startsWith("INVALID_RECORD_")
-                || code.startsWith("INVALID_ENUM_")) {
-            return 422;
-        }
-        if ("RATE_LIMITED".equals(code)) {
-            return 429;
-        }
-        if ("UNAUTHORIZED".equals(code) || "INVALID_CREDENTIALS".equals(code)) {
-            return 401;
-        }
-        if ("NOT_FOUND".equals(code)) {
-            return 404;
-        }
-        if (code.contains("FORBIDDEN") || "MAKER_CHECKER_REQUIRED".equals(code) || "ACCOUNT_DISABLED".equals(code)
-                || "SUPPLIER_DISABLED".equals(code) || "PC_STOREFRONT_DISABLED".equals(code)) {
-            return 403;
-        }
-        if (code.contains("CONFLICT") || code.contains("REPREVIEW") || "OUT_OF_STOCK".equals(code)
-                || "IDEMPOTENCY_CONFLICT".equals(code) || "ACCOUNT_HAS_ACTIVE_OBLIGATIONS".equals(code)
-                || "LAST_ADMIN_CANNOT_BE_REMOVED".equals(code)
-                || "MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE".equals(code)) {
-            return 409;
-        }
-        if (code.endsWith("NOT_CONFIGURED") || "PAYMENT_CHANNEL_NOT_ENABLED".equals(code)) {
-            return 503;
+        Optional<ErrorCode> registered = ErrorCodeRegistry.find(code);
+        if (registered.isPresent()) {
+            ErrorCategory category = registered.get().category();
+            if (category == ErrorCategory.BAD_REQUEST
+                    || category == ErrorCategory.PAYLOAD_TOO_LARGE
+                    || category == ErrorCategory.INTERNAL) {
+                return 422;
+            }
+            return categoryStatus(category);
         }
         return 422;
+    }
+
+    private static int categoryStatus(ErrorCategory category) {
+        return switch (category) {
+            case BAD_REQUEST -> 400;
+            case UNAUTHORIZED -> 401;
+            case FORBIDDEN -> 403;
+            case NOT_FOUND -> 404;
+            case CONFLICT -> 409;
+            case PAYLOAD_TOO_LARGE -> 413;
+            case UNPROCESSABLE -> 422;
+            case RATE_LIMITED -> 429;
+            case SERVICE_UNAVAILABLE -> 503;
+            case INTERNAL -> 500;
+        };
     }
 }

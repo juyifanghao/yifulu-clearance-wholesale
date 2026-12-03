@@ -1,5 +1,7 @@
 package com.yifulu.market.domain.shared.model.valobj;
 
+import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +10,13 @@ public enum FulfillmentMode implements CodedEnum {
     COMPANY_WAREHOUSE, SUPPLIER_DROPSHIP;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_FULFILLMENT_MODE";
+    public ErrorCode invalidError() {
+        return CommonErrorCode.INVALID_FULFILLMENT_MODE;
     }
 
     public static FulfillmentMode parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_FULFILLMENT_MODE");
+            throw new BusinessException(CommonErrorCode.INVALID_FULFILLMENT_MODE);
         }
         String normalized = raw.strip();
         for (FulfillmentMode value : values()) {
@@ -22,7 +24,7 @@ public enum FulfillmentMode implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_FULFILLMENT_MODE");
+        throw new BusinessException(CommonErrorCode.INVALID_FULFILLMENT_MODE);
     }
 
     public static FulfillmentMode fromNullable(String raw) {

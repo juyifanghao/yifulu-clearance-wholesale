@@ -8,7 +8,7 @@ public enum PaymentOrderState {
 
     public static PaymentOrderState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("PAYMENT_STATE_CONFLICT");
+            throw new BusinessException(PaymentErrorCode.PAYMENT_STATE_CONFLICT);
         }
         String normalized = raw.strip();
         for (PaymentOrderState value : values()) {
@@ -16,7 +16,7 @@ public enum PaymentOrderState {
                 return value;
             }
         }
-        throw new BusinessException("PAYMENT_STATE_CONFLICT");
+        throw new BusinessException(PaymentErrorCode.PAYMENT_STATE_CONFLICT);
     }
 
     public boolean isPending() {

@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.operations.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 import java.util.Optional;
@@ -9,8 +10,8 @@ public enum EvidencePurpose implements CodedEnum {
     QUALIFICATION, PRODUCT, PAYMENT, AFTERSALES, INVOICE, WAREHOUSE_RECEIPT;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_EVIDENCE_PURPOSE";
+    public ErrorCode invalidError() {
+        return OperationsErrorCode.INVALID_EVIDENCE_PURPOSE;
     }
 
     public static Optional<EvidencePurpose> tryParse(String raw) {
@@ -27,7 +28,7 @@ public enum EvidencePurpose implements CodedEnum {
     }
 
     public static EvidencePurpose parse(String raw) {
-        return tryParse(raw).orElseThrow(() -> new BusinessException("INVALID_EVIDENCE_PURPOSE"));
+        return tryParse(raw).orElseThrow(() -> new BusinessException(OperationsErrorCode.INVALID_EVIDENCE_PURPOSE));
     }
 
     public boolean isQualification() {

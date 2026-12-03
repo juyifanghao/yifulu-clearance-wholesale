@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.catalog.model.valobj;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.types.*;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
@@ -12,13 +13,13 @@ public record Disclosure(String condition, String defects, Integer manufactureYe
         Checks.text(defects, "DEFECTS", 2000);
         Checks.text(publicLocation, "LOCATION", 200);
         images = List.copyOf(images);
-        require(!images.isEmpty() && images.size() <= 12, "IMAGES_REQUIRED");
+        require(!images.isEmpty() && images.size() <= 12, SharedDomainErrorCode.IMAGES_REQUIRED);
         images.forEach(x -> Checks.text(x, "IMAGE", 200));
         Checks.text(handoverTerms, "HANDOVER_TERMS", 2000);
         Checks.text(afterSalesTerms, "AFTERSALES_TERMS", 2000);
         Checks.text(policyVersion, "POLICY_VERSION", 80);
         if (manufactureYear != null)
-            require(manufactureYear >= 1900 && manufactureYear <= 2100, "INVALID_YEAR");
+            require(manufactureYear >= 1900 && manufactureYear <= 2100, CatalogErrorCode.INVALID_YEAR);
         ownershipDeclaration = ownershipDeclaration == null || ownershipDeclaration.isBlank()
                 ? "商家承诺对处置资产享有合法处分权且无权属争议"
                 : Checks.text(ownershipDeclaration, "OWNERSHIP_DECLARATION", 500);

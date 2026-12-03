@@ -7,7 +7,9 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
 import java.util.*;
 
@@ -44,7 +46,7 @@ public final class SupplierReconciliationQueryService {
             }
 
             if (from != null && to != null) {
-                com.yifulu.market.types.BusinessException.require(!to.isBefore(from), "INVALID_TIME_RANGE");
+                BusinessException.require(!to.isBefore(from), CommonErrorCode.INVALID_TIME_RANGE);
             }
 
             var supplierNames = new HashMap<String, String>();

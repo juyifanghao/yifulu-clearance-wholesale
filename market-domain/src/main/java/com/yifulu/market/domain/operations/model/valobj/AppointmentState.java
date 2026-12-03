@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.operations.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 import java.util.Optional;
@@ -9,8 +10,8 @@ public enum AppointmentState implements CodedEnum {
     REQUESTED, ACCEPTED, DECLINED, CANCELLED;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_APPOINTMENT_STATE";
+    public ErrorCode invalidError() {
+        return OperationsErrorCode.INVALID_APPOINTMENT_STATE;
     }
 
     public static Optional<AppointmentState> tryParse(String raw) {
@@ -27,7 +28,7 @@ public enum AppointmentState implements CodedEnum {
     }
 
     public static AppointmentState parse(String raw) {
-        return tryParse(raw).orElseThrow(() -> new BusinessException("INVALID_APPOINTMENT_STATE"));
+        return tryParse(raw).orElseThrow(() -> new BusinessException(OperationsErrorCode.INVALID_APPOINTMENT_STATE));
     }
 
     /** 非抛异常判定是否为待回复状态，避免回复接口错误码静态可达链混入取消状态错误码。 */

@@ -1,5 +1,6 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.BusinessException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -44,14 +45,14 @@ public final class LruRateLimiter {
             evictIfNeeded(minute);
             entries.put(key, new Window(minute, 1));
             if (1 > maxPerMinute) {
-                throw new BusinessException("RATE_LIMITED");
+                throw new BusinessException(CommonErrorCode.RATE_LIMITED);
             }
             return;
         }
         int nextCount = existing.minute() == minute ? existing.count() + 1 : 1;
         entries.put(key, new Window(minute, nextCount));
         if (nextCount > maxPerMinute) {
-            throw new BusinessException("RATE_LIMITED");
+            throw new BusinessException(CommonErrorCode.RATE_LIMITED);
         }
     }
 
@@ -133,11 +134,11 @@ public final class LruRateLimiter {
             if (list != null) {
                 list.removeIf(slot -> nowMs - slot.timestampMs >= windowMs);
                 if (list.size() >= maxFailures) {
-                    throw new BusinessException("RATE_LIMITED");
+                    throw new BusinessException(CommonErrorCode.RATE_LIMITED);
                 }
             } else {
                 if (maxFailures <= 0) {
-                    throw new BusinessException("RATE_LIMITED");
+                    throw new BusinessException(CommonErrorCode.RATE_LIMITED);
                 }
                 evictIfNeeded(nowMs);
                 list = new ArrayList<>(Math.min(maxFailures, 8));

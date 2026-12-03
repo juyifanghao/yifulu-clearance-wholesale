@@ -1,4 +1,5 @@
 package com.yifulu.market.domain.identity.model.aggregate;
+import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
@@ -19,8 +20,9 @@ public record RoleDefinition(String id, long version, String scopeType, String s
         scopeId = parsedScope.normalizeScopeId(scopeId);
         Checks.text(code, "ROLE_CODE", 80);
         Checks.text(name, "ROLE_NAME", 120);
-        require(code.matches("[A-Z][A-Z0-9_.-]{1,79}"), "INVALID_ROLE_CODE");
-        require(permissions != null && PermissionCatalog.ALL.containsAll(permissions), "UNKNOWN_PERMISSION_CODE");
+        require(code.matches("[A-Z][A-Z0-9_.-]{1,79}"), IdentityErrorCode.INVALID_ROLE_CODE);
+        require(permissions != null && PermissionCatalog.ALL.containsAll(permissions),
+                IdentityErrorCode.UNKNOWN_PERMISSION_CODE);
         permissions = Set.copyOf(permissions);
     }
 

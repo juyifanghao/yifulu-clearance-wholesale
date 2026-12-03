@@ -1,4 +1,6 @@
 package com.yifulu.market.domain.trade.model.aggregate;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
@@ -19,14 +21,15 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         RefundBudget refundBudget, Instant createdAt, Instant expiresAt, String sellerType) implements Aggregate {
     public TradeOrder {
         lines = List.copyOf(lines);
-        require(!lines.isEmpty() && lines.size() <= 50, "INVALID_ORDER_LINES");
-        require(lines.stream().map(OrderLine::lineId).distinct().count() == lines.size(), "DUPLICATE_ORDER_LINE");
+        require(!lines.isEmpty() && lines.size() <= 50, TradeErrorCode.INVALID_ORDER_LINES);
+        require(lines.stream().map(OrderLine::lineId).distinct().count() == lines.size(),
+                TradeErrorCode.DUPLICATE_ORDER_LINE);
         Checks.amount(goodsCents);
         Checks.amount(freightCents);
         Checks.amount(totalCents);
         require(lines.stream().mapToLong(OrderLine::goodsCents).reduce(0L, Checks::addAmount) == goodsCents,
-                "ORDER_AMOUNT_MISMATCH");
-        require(Checks.addAmount(goodsCents, freightCents) == totalCents, "ORDER_AMOUNT_MISMATCH");
+                TradeErrorCode.ORDER_AMOUNT_MISMATCH);
+        require(Checks.addAmount(goodsCents, freightCents) == totalCents, TradeErrorCode.ORDER_AMOUNT_MISMATCH);
         MarketScene.parse(scene);
         state = TradeOrderState.parse(state).name();
         paymentState = OrderPaymentState.parse(paymentState).name();
@@ -39,9 +42,10 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
             int u = refundBudget.unshippedRefundedQty().getOrDefault(line.lineId(), 0);
             int t = refundBudget.inTransitRefundedQty().getOrDefault(line.lineId(), 0);
             require(s >= 0 && u >= 0 && t >= 0 && s + u <= line.quantity() && r >= 0 && r + t <= s,
-                    "FULFILLMENT_INVARIANT");
+                    SharedDomainErrorCode.FULFILLMENT_INVARIANT);
         }
-        require(Checks.addAmount(refundBudget.held(), refundBudget.refunded()) <= totalCents, "REFUND_AMOUNT_EXCEEDED");
+        require(Checks.addAmount(refundBudget.held(), refundBudget.refunded()) <= totalCents,
+                SharedDomainErrorCode.REFUND_AMOUNT_EXCEEDED);
     }
     public TradeOrder(String id, long version, String ownerId, String merchantId, String scene,
             List<OrderLine> lines,
@@ -64,7 +68,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         return paymentStateEnum().isPaid();
     }
     public void requirePaid() {
-        require(isPaid(), "ORDER_NOT_PAID");
+        require(isPaid(), TradeErrorCode.ORDER_NOT_PAID);
     }
     /** 仅整单未发货且申请全量剩余未发件数退款时，才允许一并退还运费。 */
     public void requireEligibleForFreightRefund(Map<String, Integer> requestedQuantities) {
@@ -74,11 +78,12 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                         requestedQuantities.getOrDefault(orderLine.lineId(), 0),
                         orderLine.quantity()
                                 - refundBudget.unshippedRefundedQty().getOrDefault(orderLine.lineId(), 0)));
-        require(allLinesUnshipped && fullRemainingRequested, "FREIGHT_REFUND_REQUIRES_FULL_UNSHIPPED_ORDER");
+        require(allLinesUnshipped && fullRemainingRequested,
+                TradeErrorCode.FREIGHT_REFUND_REQUIRES_FULL_UNSHIPPED_ORDER);
     }
     public OrderLine line(String id) {
         return lines.stream().filter(x -> x.lineId().equals(id)).findFirst()
-                .orElseThrow(() -> new BusinessException("INVALID_ORDER_LINE"));
+                .orElseThrow(() -> new BusinessException(TradeErrorCode.INVALID_ORDER_LINE));
     }
     private TradeOrder copy(TradeOrderState nextState, OrderPaymentState nextPaymentState,
             Map<String, Integer> nextShipped, Map<String, Integer> nextReceived, RefundBudget budget) {
@@ -90,11 +95,12 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         return stateEnum().isPayableWindow() && !paidAt.isAfter(expiresAt);
     }
     public TradeOrder paid() {
-        require(stateEnum().isPayableWindow() && paymentStateEnum().isUnpaid(), "ORDER_NOT_PAYABLE");
+        require(stateEnum().isPayableWindow() && paymentStateEnum().isUnpaid(), TradeErrorCode.ORDER_NOT_PAYABLE);
         return copy(TradeOrderState.ACTIVE, OrderPaymentState.PAID, shipped, received, refundBudget);
     }
     public TradeOrder extendDeadline(Instant candidateExpiresAt) {
-        require(stateEnum() == TradeOrderState.PENDING_PAYMENT && paymentStateEnum().isUnpaid(), "ORDER_NOT_PAYABLE");
+        require(stateEnum() == TradeOrderState.PENDING_PAYMENT && paymentStateEnum().isUnpaid(),
+                TradeErrorCode.ORDER_NOT_PAYABLE);
         Checks.notNull(candidateExpiresAt, "EXPIRES_AT");
         if (!candidateExpiresAt.isAfter(expiresAt))
             return this;
@@ -103,16 +109,16 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 candidateExpiresAt, sellerType);
     }
     public TradeOrder paymentException() {
-        require(!isPaid(), "ORDER_ALREADY_PAID");
+        require(!isPaid(), TradeErrorCode.ORDER_ALREADY_PAID);
         return copy(TradeOrderState.PAYMENT_EXCEPTION, OrderPaymentState.CAPTURED_EXCEPTION, shipped, received,
                 refundBudget);
     }
     public TradeOrder closing() {
-        require(stateEnum() == TradeOrderState.PENDING_PAYMENT, "ORDER_NOT_CANCELLABLE");
+        require(stateEnum() == TradeOrderState.PENDING_PAYMENT, TradeErrorCode.ORDER_NOT_CANCELLABLE);
         return copy(TradeOrderState.CLOSING, paymentStateEnum(), shipped, received, refundBudget);
     }
     public TradeOrder cancel() {
-        require(stateEnum().isPayableWindow() && paymentStateEnum().isUnpaid(), "ORDER_NOT_CANCELLABLE");
+        require(stateEnum().isPayableWindow() && paymentStateEnum().isUnpaid(), TradeErrorCode.ORDER_NOT_CANCELLABLE);
         return copy(TradeOrderState.CANCELLED, paymentStateEnum(), shipped, received, refundBudget);
     }
     public int shippableQuantity(String lineId) {
@@ -127,13 +133,13 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         return Math.max(0, Math.min(outstanding, parcelOutstanding - refundBudget.frozenAt(lineId, shipmentId)));
     }
     public TradeOrder ship(Map<String, Integer> quantities) {
-        require(stateEnum().isActive() && isPaid(), "ORDER_NOT_FULFILLABLE");
-        require(refundBudget.held() == 0, "AFTERSALES_BLOCKS_NEW_SHIPMENT");
-        require(!quantities.isEmpty(), "EMPTY_SHIPMENT");
+        require(stateEnum().isActive() && isPaid(), TradeErrorCode.ORDER_NOT_FULFILLABLE);
+        require(refundBudget.held() == 0, TradeErrorCode.AFTERSALES_BLOCKS_NEW_SHIPMENT);
+        require(!quantities.isEmpty(), SharedDomainErrorCode.EMPTY_SHIPMENT);
         var next = new TreeMap<>(shipped);
         quantities.forEach((id, qty) -> {
             Checks.qty(qty);
-            require(qty <= shippableQuantity(id), "OVERSHIP");
+            require(qty <= shippableQuantity(id), TradeErrorCode.OVERSHIP);
             int total = Math.addExact(next.getOrDefault(id, 0), qty);
             next.put(id, total);
         });
@@ -143,7 +149,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         require(refundBudget.pendingAttribution().isEmpty() || delta.entrySet().stream()
                 .noneMatch(entry -> entry.getValue() != null && entry.getValue() > 0
                         && refundBudget.pendingQuantity(entry.getKey()) > 0),
-                "HISTORICAL_REFUND_SOURCE_REQUIRED");
+                TradeErrorCode.HISTORICAL_REFUND_SOURCE_REQUIRED);
         return receiveChecked(delta);
     }
     public TradeOrder receiveDelta(Map<String, Integer> delta, String parcelId, Map<String, Integer> quantities,
@@ -151,21 +157,22 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         delta.forEach((line, count) -> {
             int outstanding = quantities.getOrDefault(line, 0) - priorReceived.getOrDefault(line, 0)
                     - parcelRefunds.getOrDefault(line, 0);
-            require(count != null && count <= receivableQuantity(line, parcelId, outstanding), "OVER_RECEIPT");
+            require(count != null && count <= receivableQuantity(line, parcelId, outstanding),
+                    SharedDomainErrorCode.OVER_RECEIPT);
         });
         return receiveChecked(delta);
     }
     private TradeOrder receiveChecked(Map<String, Integer> delta) {
-        require(stateEnum().isActive(), "ORDER_NOT_ACTIVE");
+        require(stateEnum().isActive(), TradeErrorCode.ORDER_NOT_ACTIVE);
         requirePaid();
-        require(refundBudget.held() == 0, "AFTERSALES_BLOCKS_RECEIPT");
+        require(refundBudget.held() == 0, TradeErrorCode.AFTERSALES_BLOCKS_RECEIPT);
         var next = new TreeMap<>(received);
         delta.forEach((id, qty) -> {
-            require(qty != null && qty >= 0, "NEGATIVE_RECEIPT_DELTA");
+            require(qty != null && qty >= 0, TradeErrorCode.NEGATIVE_RECEIPT_DELTA);
             line(id);
             int total = Math.addExact(next.getOrDefault(id, 0), qty);
             int maxReceivable = shipped.getOrDefault(id, 0) - refundBudget.inTransitRefundedQty().getOrDefault(id, 0);
-            require(total <= maxReceivable, "OVER_RECEIPT");
+            require(total <= maxReceivable, SharedDomainErrorCode.OVER_RECEIPT);
             next.put(id, total);
         });
         boolean complete = refundBudget.pendingAttribution().isEmpty() && lines.stream()
@@ -186,7 +193,8 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                     line(id);
                     int updated = nextShipped.getOrDefault(id, 0) - cut;
                     require(updated >= received.getOrDefault(id, 0)
-                            + budget.inTransitRefundedQty().getOrDefault(id, 0), "FULFILLMENT_INVARIANT");
+                            + budget.inTransitRefundedQty().getOrDefault(id, 0),
+                            SharedDomainErrorCode.FULFILLMENT_INVARIANT);
                     if (updated == 0)
                         nextShipped.remove(id);
                     else
@@ -205,7 +213,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
     }
     public TradeOrder exceptionRefunded(RefundBudget budget) {
         require(stateEnum().isPaymentException() && budget.refunded() == totalCents && budget.held() == 0,
-                "EXCEPTION_REFUND_INCOMPLETE");
+                TradeErrorCode.EXCEPTION_REFUND_INCOMPLETE);
         return copy(TradeOrderState.CANCELLED, OrderPaymentState.REFUNDED_EXCEPTION, shipped, received, budget);
     }
     public String fulfillmentState() {

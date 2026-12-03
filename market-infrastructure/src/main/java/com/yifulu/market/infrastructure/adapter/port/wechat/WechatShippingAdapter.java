@@ -1,4 +1,6 @@
 package com.yifulu.market.infrastructure.adapter.port.wechat;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
 import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
@@ -75,7 +77,7 @@ public final class WechatShippingAdapter implements WechatShippingPort {
     @Override
     @SuppressWarnings("unchecked")
     public UploadResult upload(UploadCommand uploadCommand) {
-        BusinessException.require(configured(), "WECHAT_SHIPPING_NOT_CONFIGURED");
+        BusinessException.require(configured(), PaymentErrorCode.WECHAT_SHIPPING_NOT_CONFIGURED);
         Checks.text(uploadCommand.transactionId(), "TRANSACTION_ID", 120);
         Checks.text(uploadCommand.payerOpenId(), "PAYER_OPENID", 120);
 
@@ -147,7 +149,8 @@ public final class WechatShippingAdapter implements WechatShippingPort {
         BusinessException.require(resp.status() == 200, "WECHAT_TOKEN_HTTP_" + resp.status());
         var parsed = (Map<String, Object>) codec.parse(resp.body());
         Object token = parsed.get("access_token");
-        BusinessException.require(token instanceof String && !((String) token).isBlank(), "WECHAT_TOKEN_UNAVAILABLE");
+        BusinessException.require(token instanceof String && !((String) token).isBlank(),
+                GatewayErrorCode.WECHAT_TOKEN_UNAVAILABLE);
         long ttl = parsed.get("expires_in") instanceof Number n ? n.longValue() : 7200L;
         cachedToken = (String) token;
         tokenExpiresAt = now.plusSeconds(Math.max(300L, ttl));
@@ -169,9 +172,9 @@ public final class WechatShippingAdapter implements WechatShippingPort {
                 return new GatewayHttpResponse(r.statusCode(), r.body());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new BusinessException("WECHAT_SHIPPING_UNAVAILABLE");
+                throw new BusinessException(GatewayErrorCode.WECHAT_SHIPPING_UNAVAILABLE);
             } catch (IOException e) {
-                throw new BusinessException("WECHAT_SHIPPING_UNAVAILABLE");
+                throw new BusinessException(GatewayErrorCode.WECHAT_SHIPPING_UNAVAILABLE);
             }
         };
     }

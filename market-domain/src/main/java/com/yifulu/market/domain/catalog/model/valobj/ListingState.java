@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.catalog.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 
@@ -8,13 +9,13 @@ public enum ListingState implements CodedEnum {
     PENDING_REVIEW, REJECTED, PUBLISHED, SUSPENDED;
 
     @Override
-    public String invalidCode() {
-        return "INVALID_LISTING_STATE";
+    public ErrorCode invalidError() {
+        return CatalogErrorCode.INVALID_LISTING_STATE;
     }
 
     public static ListingState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_LISTING_STATE");
+            throw new BusinessException(CatalogErrorCode.INVALID_LISTING_STATE);
         }
         String normalized = raw.strip();
         for (ListingState value : values()) {
@@ -22,7 +23,7 @@ public enum ListingState implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_LISTING_STATE");
+        throw new BusinessException(CatalogErrorCode.INVALID_LISTING_STATE);
     }
 
     public boolean isPendingReview() {

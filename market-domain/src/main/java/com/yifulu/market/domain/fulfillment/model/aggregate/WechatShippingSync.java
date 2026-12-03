@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.fulfillment.model.aggregate;
 
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.fulfillment.model.valobj.WechatShippingSyncState;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -41,12 +42,12 @@ public record WechatShippingSync(
         Checks.text(shipmentId, "SHIPMENT", 80);
         paymentId = paymentId == null ? "" : paymentId.strip();
         transactionId = transactionId == null ? "" : transactionId.strip();
-        require(logisticsType == 1 || logisticsType == 4, "INVALID_WECHAT_LOGISTICS_TYPE");
+        require(logisticsType == 1 || logisticsType == 4, FulfillmentErrorCode.INVALID_WECHAT_LOGISTICS_TYPE);
         expressCompany = expressCompany == null ? "" : expressCompany.strip();
         trackingNo = trackingNo == null ? "" : trackingNo.strip();
         WechatShippingSyncState parsedState = WechatShippingSyncState.parse(state);
         state = parsedState.name();
-        require(attempts >= 0, "INVALID_ATTEMPTS");
+        require(attempts >= 0, FulfillmentErrorCode.INVALID_ATTEMPTS);
         lastError = lastError == null ? "" : lastError.strip();
         providerTraceId = providerTraceId == null ? "" : providerTraceId.strip();
         Checks.notNull(nextAttemptAt, "NEXT_ATTEMPT_AT");
@@ -165,7 +166,7 @@ public record WechatShippingSync(
 
     public WechatShippingSync beginUpload(boolean splitDelivery, Boolean allDelivered, Instant now) {
         require(!uploadInProgress() && isDeliverable() && !nextAttemptAt.isAfter(now),
-                "WECHAT_SHIPPING_NOT_RETRYABLE");
+                FulfillmentErrorCode.WECHAT_SHIPPING_NOT_RETRYABLE);
         return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
                 transactionId, logisticsType, expressCompany, trackingNo, WechatShippingSyncState.PENDING.name(),
                 attempts, UPLOAD_ATTEMPT + (version + 1), providerTraceId, now.plusSeconds(300), syncedAt, now,
@@ -182,14 +183,14 @@ public record WechatShippingSync(
 
     /** The order was still partially fulfilled immediately before the completing refund. */
     public WechatShippingSync recordPartialAttempt() {
-        require(hasUnclassifiedAttempt(), "WECHAT_SHIPPING_NOT_RETRYABLE");
+        require(hasUnclassifiedAttempt(), FulfillmentErrorCode.WECHAT_SHIPPING_NOT_RETRYABLE);
         return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
                 transactionId, logisticsType, expressCompany, trackingNo, state, attempts, lastError, providerTraceId,
                 nextAttemptAt, syncedAt, updatedAt, payerOpenId, reportedSplitDelivery, false, finalReportOnly);
     }
 
     public WechatShippingSync awaitVerification(Instant now) {
-        require(uploadInProgress(), "WECHAT_SHIPPING_NOT_RETRYABLE");
+        require(uploadInProgress(), FulfillmentErrorCode.WECHAT_SHIPPING_NOT_RETRYABLE);
         return new WechatShippingSync(id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId,
                 transactionId, logisticsType, expressCompany, trackingNo, WechatShippingSyncState.DEAD.name(),
                 attempts + 1, VERIFY_RESULT, providerTraceId, now, syncedAt, now, payerOpenId, reportedSplitDelivery,
@@ -206,7 +207,7 @@ public record WechatShippingSync(
     }
 
     public WechatShippingSync requireRepairAfterUpload() {
-        require(uploadInProgress(), "WECHAT_SHIPPING_NOT_RETRYABLE");
+        require(uploadInProgress(), FulfillmentErrorCode.WECHAT_SHIPPING_NOT_RETRYABLE);
         return keepReservation(repairRequiredAfterUpload() ? lastError : lastError + REPAIR);
     }
 
@@ -221,7 +222,7 @@ public record WechatShippingSync(
         return markSynced(traceId, now, reportedSplitDelivery);
     }
     public WechatShippingSync markSynced(String traceId, Instant now, boolean splitDelivery) {
-        require(isDeliverable(), "WECHAT_SHIPPING_NOT_RETRYABLE");
+        require(isDeliverable(), FulfillmentErrorCode.WECHAT_SHIPPING_NOT_RETRYABLE);
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, WechatShippingSyncState.SYNCED.name(), attempts + 1, "",
@@ -230,7 +231,7 @@ public record WechatShippingSync(
     }
 
     public WechatShippingSync markFailed(String error, Instant now) {
-        require(isDeliverable(), "WECHAT_SHIPPING_NOT_RETRYABLE");
+        require(isDeliverable(), FulfillmentErrorCode.WECHAT_SHIPPING_NOT_RETRYABLE);
         int nextAttempts = attempts + 1;
         WechatShippingSyncState nextState = nextAttempts >= 8
                 ? WechatShippingSyncState.DEAD
@@ -252,7 +253,7 @@ public record WechatShippingSync(
 
     public WechatShippingSync resetForRetry(Instant now) {
         require(!uploadInProgress() && (stateEnum().isManuallyResettable() || waitingForFinalReport()),
-                "WECHAT_SHIPPING_NOT_RETRYABLE");
+                FulfillmentErrorCode.WECHAT_SHIPPING_NOT_RETRYABLE);
         return new WechatShippingSync(
                 id, version + 1, buyerUserId, merchantId, orderId, shipmentId, paymentId, transactionId,
                 logisticsType, expressCompany, trackingNo, WechatShippingSyncState.PENDING.name(), 0, "",

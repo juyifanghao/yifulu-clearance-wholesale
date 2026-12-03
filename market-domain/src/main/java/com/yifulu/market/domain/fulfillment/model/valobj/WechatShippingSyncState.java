@@ -8,7 +8,7 @@ public enum WechatShippingSyncState {
 
     public static WechatShippingSyncState parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_WECHAT_SHIPPING_STATE");
+            throw new BusinessException(FulfillmentErrorCode.INVALID_WECHAT_SHIPPING_STATE);
         }
         String normalized = raw.strip();
         for (WechatShippingSyncState value : values()) {
@@ -16,7 +16,7 @@ public enum WechatShippingSyncState {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_WECHAT_SHIPPING_STATE");
+        throw new BusinessException(FulfillmentErrorCode.INVALID_WECHAT_SHIPPING_STATE);
     }
 
     public boolean isPending() {

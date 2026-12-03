@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
@@ -87,7 +88,7 @@ public enum ReadView {
     public static ReadView of(String value) {
         var result = BY_NAME.get(value);
         if (result == null) {
-            throw new BusinessException("NOT_FOUND");
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         return result;
     }

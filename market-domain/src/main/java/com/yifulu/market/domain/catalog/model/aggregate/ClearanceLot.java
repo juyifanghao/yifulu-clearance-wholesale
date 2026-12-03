@@ -1,4 +1,7 @@
 package com.yifulu.market.domain.catalog.model.aggregate;
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.shared.*;
@@ -33,16 +36,16 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         ClearanceSaleMode parsedSaleMode = ClearanceSaleMode.parse(saleMode);
         saleMode = parsedSaleMode.name();
         assets = List.copyOf(assets);
-        require(!assets.isEmpty() && assets.size() <= 100, "INVALID_ASSET_LINES");
+        require(!assets.isEmpty() && assets.size() <= 100, CatalogErrorCode.INVALID_ASSET_LINES);
         require(assets.stream()
                 .map(asset -> asset.assetRef().strip().toUpperCase(Locale.ROOT))
                 .distinct()
-                .count() == assets.size(), "DUPLICATE_ASSET");
-        require(!parsedSaleMode.isPiece() || assets.size() == 1, "PIECE_REQUIRES_HOMOGENEOUS_ASSET");
+                .count() == assets.size(), CatalogErrorCode.DUPLICATE_ASSET);
+        require(!parsedSaleMode.isPiece() || assets.size() == 1, CatalogErrorCode.PIECE_REQUIRES_HOMOGENEOUS_ASSET);
         Checks.amount(unitOrLotPriceCents);
-        require(unitOrLotPriceCents > 0, "PRICE_MUST_BE_POSITIVE");
+        require(unitOrLotPriceCents > 0, SharedDomainErrorCode.PRICE_MUST_BE_POSITIVE);
         Checks.notNull(disclosure, "DISCLOSURE");
-        require(deliveryMethods != null && !deliveryMethods.isEmpty(), "INVALID_DELIVERY");
+        require(deliveryMethods != null && !deliveryMethods.isEmpty(), CommonErrorCode.INVALID_DELIVERY);
         deliveryMethods = Set.copyOf(deliveryMethods);
         Checks.amount(deliveryFeeCents);
         Checks.notNull(expiresAt, "EXPIRY");
@@ -53,11 +56,12 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
             Checks.text(supplierSkuCode, "SUPPLIER_SKU_CODE", 80);
         if (fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP) {
             Checks.text(supplierId, "SUPPLIER_ID", 80);
-            require(!deliveryMethods.contains(DeliveryMethod.PICKUP), "DROPSHIP_PICKUP_NOT_SUPPORTED");
+            require(!deliveryMethods.contains(DeliveryMethod.PICKUP),
+                    SharedDomainErrorCode.DROPSHIP_PICKUP_NOT_SUPPORTED);
         } else {
-            require(supplierId.isEmpty(), "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
-            require(supplierSkuCode.isEmpty(), "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
-            require(supplierCostCents == null, "WAREHOUSE_SUPPLIER_NOT_ALLOWED");
+            require(supplierId.isEmpty(), SharedDomainErrorCode.WAREHOUSE_SUPPLIER_NOT_ALLOWED);
+            require(supplierSkuCode.isEmpty(), SharedDomainErrorCode.WAREHOUSE_SUPPLIER_NOT_ALLOWED);
+            require(supplierCostCents == null, SharedDomainErrorCode.WAREHOUSE_SUPPLIER_NOT_ALLOWED);
         }
         if (supplierCostCents != null)
             Checks.amount(supplierCostCents);
@@ -113,7 +117,7 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
 
     public long total(int units) {
         Checks.qty(units);
-        require(!saleModeEnum().isTakeAll() || units == 1, "TAKE_ALL_REQUIRES_ONE_LOT");
+        require(!saleModeEnum().isTakeAll() || units == 1, CatalogErrorCode.TAKE_ALL_REQUIRES_ONE_LOT);
         return new Money(unitOrLotPriceCents).multiply(units).cents();
     }
 }

@@ -1,4 +1,6 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -49,7 +51,7 @@ public final class ReconciliationCases {
 
     public Reconciliation reconcile(Actor actor, String idempotencyKey, ScalarRequests.Reconcile command) {
         Checks.text(idempotencyKey, "IDEMPOTENCY_KEY", 100);
-        require(command != null, "INVALID_RECONCILE_REQUEST");
+        require(command != null, OperationsErrorCode.INVALID_RECONCILE_REQUEST);
         String receiptId = runtime.security().hash(actor.userId() + "\nReconcilePaymentStatement\n" + idempotencyKey);
         ReconSnapshot readSnapshot = runtime.uow().readOnly(tx -> {
             authorization.user(tx, actor);
@@ -89,22 +91,23 @@ public final class ReconciliationCases {
     private ReconSnapshot computeReconciliation(ReadRepository tx, ScalarRequests.Reconcile command) {
         tx.get(Merchant.class, command.merchantId());
         String sourceRef = Checks.text(command.sourceReference(), "STATEMENT_SOURCE", 300);
-        require(command.rows() != null && command.rows().size() <= STATEMENT_ROW_LIMIT, "STATEMENT_ROW_LIMIT");
+        require(command.rows() != null && command.rows().size() <= STATEMENT_ROW_LIMIT,
+                OperationsErrorCode.STATEMENT_ROW_LIMIT);
         Instant periodStart = command.periodStart();
         Instant periodEnd = command.periodEnd();
-        require((periodStart == null) == (periodEnd == null), "INVALID_RECONCILIATION_WINDOW");
+        require((periodStart == null) == (periodEnd == null), OperationsErrorCode.INVALID_RECONCILIATION_WINDOW);
         boolean windowed = periodStart != null;
         if (windowed) {
             require(
                     periodStart.isBefore(periodEnd)
                             && Duration.between(periodStart, periodEnd).compareTo(MAX_RECONCILIATION_WINDOW) <= 0,
-                    "INVALID_RECONCILIATION_WINDOW");
+                    OperationsErrorCode.INVALID_RECONCILIATION_WINDOW);
         }
         String filterChannel = normalizeReconcileChannel(command.channel());
         String filterPayee = normalizePayeeRef(command.payeeRef());
         boolean hasExplicitLedgerEntry = false;
         for (var row : command.rows()) {
-            require(row != null, "INVALID_STATEMENT_ROW");
+            require(row != null, OperationsErrorCode.INVALID_STATEMENT_ROW);
             Checks.amount(row.paidCents());
             Checks.amount(row.refundedCents());
             String entryType = normalizeEntryType(row.entryType());
@@ -113,11 +116,12 @@ public final class ReconciliationCases {
             String rowChannel = normalizeReconcileChannel(row.channel());
             String rowPayee = normalizePayeeRef(row.payeeRef());
             if (filterChannel != null && rowChannel != null)
-                require(filterChannel.equals(rowChannel), "STATEMENT_CHANNEL_MISMATCH");
+                require(filterChannel.equals(rowChannel), OperationsErrorCode.STATEMENT_CHANNEL_MISMATCH);
             if (filterPayee != null && rowPayee != null)
-                require(filterPayee.equals(rowPayee), "STATEMENT_PAYEE_MISMATCH");
+                require(filterPayee.equals(rowPayee), OperationsErrorCode.STATEMENT_PAYEE_MISMATCH);
             if (windowed && row.occurredAt() != null) {
-                require(inWindow(row.occurredAt(), periodStart, periodEnd), "STATEMENT_ROW_OUT_OF_WINDOW");
+                require(inWindow(row.occurredAt(), periodStart, periodEnd),
+                        OperationsErrorCode.STATEMENT_ROW_OUT_OF_WINDOW);
             }
         }
         boolean ledgerMode = windowed || hasExplicitLedgerEntry;
@@ -137,7 +141,7 @@ public final class ReconciliationCases {
         var externalRows = new StatementMatching(command.rows().size());
         for (var row : command.rows()) {
             String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
-            require(row.refundedCents() <= row.paidCents(), "STATEMENT_AMOUNT_INVALID");
+            require(row.refundedCents() <= row.paidCents(), OperationsErrorCode.STATEMENT_AMOUNT_INVALID);
             String effectiveChannel = effectiveScope(normalizeReconcileChannel(row.channel()), filterChannel);
             String effectivePayee = effectiveScope(normalizePayeeRef(row.payeeRef()), filterPayee);
             externalRows.addSummary(effectiveChannel, effectivePayee, tradeNo, row.paidCents(), row.refundedCents());
@@ -180,17 +184,20 @@ public final class ReconciliationCases {
             String effectivePayee = effectiveScope(normalizePayeeRef(row.payeeRef()), filterPayee);
             switch (entryType) {
                 case "PAYMENT" -> {
-                    require(row.paidCents() > 0 && row.refundedCents() == 0, "STATEMENT_AMOUNT_INVALID");
+                    require(row.paidCents() > 0 && row.refundedCents() == 0,
+                            OperationsErrorCode.STATEMENT_AMOUNT_INVALID);
                     String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
                     externalPayments.addLedgerEntry(effectiveChannel, effectivePayee, tradeNo, row.paidCents());
                 }
                 case "REFUND" -> {
-                    require(row.refundedCents() > 0 && row.paidCents() == 0, "STATEMENT_AMOUNT_INVALID");
+                    require(row.refundedCents() > 0 && row.paidCents() == 0,
+                            OperationsErrorCode.STATEMENT_AMOUNT_INVALID);
                     String refundNo = resolveRefundReference(row);
                     externalRefunds.addLedgerEntry(effectiveChannel, effectivePayee, refundNo, row.refundedCents());
                 }
                 default -> {
-                    require(row.paidCents() > 0 || row.refundedCents() > 0, "STATEMENT_AMOUNT_INVALID");
+                    require(row.paidCents() > 0 || row.refundedCents() > 0,
+                            OperationsErrorCode.STATEMENT_AMOUNT_INVALID);
                     if (row.refundedCents() == 0) {
                         String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
                         externalPayments.addLedgerEntry(effectiveChannel, effectivePayee, tradeNo, row.paidCents());
@@ -292,7 +299,7 @@ public final class ReconciliationCases {
         if (trimmed == null)
             return null;
         String upper = trimmed.toUpperCase(Locale.ROOT);
-        require(RECONCILE_CHANNELS.contains(upper), "INVALID_PAYMENT_CHANNEL");
+        require(RECONCILE_CHANNELS.contains(upper), PaymentErrorCode.INVALID_PAYMENT_CHANNEL);
         return upper;
     }
 
@@ -306,7 +313,7 @@ public final class ReconciliationCases {
         if (trimmed == null)
             return "SUMMARY";
         String upper = trimmed.toUpperCase(Locale.ROOT);
-        require(STATEMENT_ENTRY_TYPES.contains(upper), "INVALID_STATEMENT_ENTRY_TYPE");
+        require(STATEMENT_ENTRY_TYPES.contains(upper), OperationsErrorCode.INVALID_STATEMENT_ENTRY_TYPE);
         return upper;
     }
 

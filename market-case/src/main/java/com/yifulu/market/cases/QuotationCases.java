@@ -1,5 +1,9 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.domain.quotation.model.valobj.QuotationErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
@@ -54,9 +58,9 @@ public final class QuotationCases {
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
                     requireActiveDropshipSupplier(tx, lot);
-                    require(lot.negotiable(), "NEGOTIATION_DISABLED");
+                    require(lot.negotiable(), QuotationErrorCode.NEGOTIATION_DISABLED);
                     lot.total(command.quantity());
-                    require(runtime.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+                    require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     var quote = new Quotation(
                             runtime.id("quote"),
                             0,
@@ -92,15 +96,18 @@ public final class QuotationCases {
                             merchantOperator,
                             quote.merchantId(),
                             "merchant.quote.reply");
-                    require(!merchantOperator.userId().equals(quote.ownerId()), "SELF_APPROVAL_FORBIDDEN");
+                    require(!merchantOperator.userId().equals(quote.ownerId()),
+                            CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
                 },
                 tx -> {
                     runtime.validation().requireSceneEnabled("CLEARANCE");
                     var quotePeek = tx.get(Quotation.class, command.quotationId());
-                    require(!merchantOperator.userId().equals(quotePeek.ownerId()), "SELF_APPROVAL_FORBIDDEN");
+                    require(!merchantOperator.userId().equals(quotePeek.ownerId()),
+                            CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
                     authorization.lockActiveUser(tx, new Actor(quotePeek.ownerId()));
                     var quote = tx.getForUpdate(Quotation.class, command.quotationId());
-                    require(!merchantOperator.userId().equals(quote.ownerId()), "SELF_APPROVAL_FORBIDDEN");
+                    require(!merchantOperator.userId().equals(quote.ownerId()),
+                            CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
                     var lot = tx.get(ClearanceLot.class, quote.lotId());
                     tx.get(Listing.class, lot.id()).purchasable();
                     var merchant = tx.get(Merchant.class, lot.merchantId());
@@ -108,8 +115,8 @@ public final class QuotationCases {
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
                     requireActiveDropshipSupplier(tx, lot);
-                    require(runtime.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
-                    require(quote.lotVersion() == lot.version(), "CONTENT_VERSION_CONFLICT");
+                    require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
+                    require(quote.lotVersion() == lot.version(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
                     var next = quote.issue(command.goodsCents(), command.expiresAt(), runtime.now());
                     tx.save(next, quote.version());
                     eventJournal.emit(tx, merchantOperator, "ClearanceQuoteIssued", next);
@@ -117,7 +124,8 @@ public final class QuotationCases {
                 },
                 (tx, committed) -> {
                     authorization.merchant(tx, merchantOperator, committed.merchantId(), "merchant.quote.reply");
-                    require(!merchantOperator.userId().equals(committed.ownerId()), "SELF_APPROVAL_FORBIDDEN");
+                    require(!merchantOperator.userId().equals(committed.ownerId()),
+                            CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
                 });
     }
 
@@ -139,13 +147,13 @@ public final class QuotationCases {
                     var lot = tx.get(ClearanceLot.class, quote.lotId());
                     tx.get(Listing.class, lot.id()).purchasable();
                     var merchant = tx.get(Merchant.class, quote.merchantId());
-                    require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
+                    require(merchant.state().equals("ACTIVE"), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
                     merchant.sell(lot.category());
                     runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
                     requireActiveDropshipSupplier(tx, lot);
-                    require(runtime.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
-                    require(quote.lotVersion() == lot.version(), "CONTENT_VERSION_CONFLICT");
+                    require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
+                    require(quote.lotVersion() == lot.version(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
                     var next = quote.accept(runtime.now());
                     tx.save(next, quote.version());
                     eventJournal.emit(tx, buyer, "ClearanceQuoteAccepted", next);
@@ -185,8 +193,9 @@ public final class QuotationCases {
     private static void requireActiveDropshipSupplier(ReadRepository tx, ClearanceLot lot) {
         if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
             var supplier = tx.find(Supplier.class, lot.supplierId())
-                    .orElseThrow(() -> new BusinessException("SUPPLIER_DISABLED"));
-            require(supplier.merchantId().equals(lot.merchantId()) && supplier.active(), "SUPPLIER_DISABLED");
+                    .orElseThrow(() -> new BusinessException(MerchantErrorCode.SUPPLIER_DISABLED));
+            require(supplier.merchantId().equals(lot.merchantId()) && supplier.active(),
+                    MerchantErrorCode.SUPPLIER_DISABLED);
         }
     }
 }

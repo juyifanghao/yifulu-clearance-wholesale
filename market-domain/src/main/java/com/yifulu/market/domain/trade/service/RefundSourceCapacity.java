@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.trade.service;
 
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget.PendingLine;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
@@ -83,7 +84,7 @@ public record RefundSourceCapacity(Map<String, Integer> physical, List<PendingLi
                 }
             }
         }
-        require(remaining == 0, "REFUND_HOLD_MISMATCH");
+        require(remaining == 0, TradeErrorCode.REFUND_HOLD_MISMATCH);
         return cancelled;
     }
 
@@ -109,7 +110,7 @@ public record RefundSourceCapacity(Map<String, Integer> physical, List<PendingLi
                 demand = Math.addExact(demand, claim.quantity());
             }
             addClaim(subject, quantity, candidates);
-            require(graph.send(start, end, demand) == demand, "INCONSISTENT_HISTORICAL_REFUND");
+            require(graph.send(start, end, demand) == demand, TradeErrorCode.INCONSISTENT_HISTORICAL_REFUND);
         }
 
         private void addClaim(int node, int quantity, Map<String, Integer> candidates) {

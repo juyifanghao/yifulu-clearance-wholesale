@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.aftersales.model.valobj;
 
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 import java.util.Arrays;
@@ -15,13 +16,13 @@ public enum AfterSalesTimelineAction implements CodedEnum {
             .collect(Collectors.toUnmodifiableSet());
 
     @Override
-    public String invalidCode() {
-        return "INVALID_AFTERSALES_ACTION";
+    public ErrorCode invalidError() {
+        return AfterSalesErrorCode.INVALID_AFTERSALES_ACTION;
     }
 
     public static AfterSalesTimelineAction parse(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new BusinessException("INVALID_AFTERSALES_ACTION");
+            throw new BusinessException(AfterSalesErrorCode.INVALID_AFTERSALES_ACTION);
         }
         String normalized = raw.strip();
         for (AfterSalesTimelineAction value : values()) {
@@ -29,7 +30,7 @@ public enum AfterSalesTimelineAction implements CodedEnum {
                 return value;
             }
         }
-        throw new BusinessException("INVALID_AFTERSALES_ACTION");
+        throw new BusinessException(AfterSalesErrorCode.INVALID_AFTERSALES_ACTION);
     }
 
     public static Set<String> codes() {

@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
@@ -100,7 +101,7 @@ public final class CommandReceiptQueryService {
         String command = Checks.text(httpCommand, "COMMAND", 100);
         String idempotencyKey = Checks.text(key, "IDEMPOTENCY_KEY", 100);
         Entry entry = REGISTRY.get(command);
-        require(entry != null, "UNKNOWN_COMMAND");
+        require(entry != null, CommonErrorCode.UNKNOWN_COMMAND);
         String quoteId = optionalQuoteId == null || optionalQuoteId.isBlank()
                 ? null
                 : Checks.text(optionalQuoteId, "CHECKOUT_QUOTE_ID", 100);
@@ -121,10 +122,10 @@ public final class CommandReceiptQueryService {
             }
 
             CommandReceipt prior = priorOpt.get();
-            require(prior.ownerId().equals(actor.userId()), "FORBIDDEN");
+            require(prior.ownerId().equals(actor.userId()), CommonErrorCode.FORBIDDEN);
             String expectedTypeCode = Aggregate.typeCode(entry.resultType());
             if (!expectedTypeCode.equals(prior.resultType())) {
-                throw new BusinessException("IDEMPOTENCY_TYPE_CONFLICT");
+                throw new BusinessException(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
             }
 
             Aggregate committed = runtime.codec().decodeReceipt(prior.resultJson(), entry.resultType());
@@ -151,22 +152,24 @@ public final class CommandReceiptQueryService {
             }
             case PLATFORM_ADMIN -> authorization.role(tx, actor, "ADMIN");
             case PLATFORM_ANY -> authorization.platformAny(tx, actor, entry.platformPermissions());
-            case MERCHANT_ANY -> require(hasAnyMerchantPermission(tx, actor, entry.merchantPermissions()), "FORBIDDEN");
-            case SUPPLIER_MEMBER -> require(!authorization.activeSupplierIds(tx, actor).isEmpty(), "FORBIDDEN");
+            case MERCHANT_ANY ->
+                require(hasAnyMerchantPermission(tx, actor, entry.merchantPermissions()), CommonErrorCode.FORBIDDEN);
+            case SUPPLIER_MEMBER ->
+                require(!authorization.activeSupplierIds(tx, actor).isEmpty(), CommonErrorCode.FORBIDDEN);
             case MERCHANT_OR_PLATFORM -> {
                 boolean allowed = authorization.hasPlatformAny(tx, actor, entry.platformPermissions())
                         || hasAnyMerchantPermission(tx, actor, entry.merchantPermissions());
-                require(allowed, "FORBIDDEN");
+                require(allowed, CommonErrorCode.FORBIDDEN);
             }
             case MERCHANT_OR_SUPPLIER -> {
                 boolean allowed = hasAnyMerchantPermission(tx, actor, entry.merchantPermissions())
                         || !authorization.activeSupplierIds(tx, actor).isEmpty();
-                require(allowed, "FORBIDDEN");
+                require(allowed, CommonErrorCode.FORBIDDEN);
             }
             case ROLE_SCOPE -> {
                 boolean allowed = authorization.platformRoles(tx, actor).contains("ADMIN")
                         || hasAnyMerchantPermission(tx, actor, Set.of("merchant.staff.manage"));
-                require(allowed, "FORBIDDEN");
+                require(allowed, CommonErrorCode.FORBIDDEN);
             }
             case LISTING_REVIEW -> authorization.platformAny(tx, actor,
                     Set.of("platform.clearance.review", "platform.wholesale.review"));
@@ -174,11 +177,11 @@ public final class CommandReceiptQueryService {
                 boolean allowed = authorization.hasPlatformPermission(tx, actor, "platform.catalog.manage")
                         || hasAnyMerchantPermission(tx, actor,
                                 Set.of("merchant.clearance.edit", "merchant.wholesale.edit"));
-                require(allowed, "FORBIDDEN");
+                require(allowed, CommonErrorCode.FORBIDDEN);
             }
             case LISTING_RESUBMIT -> require(
                     hasAnyMerchantPermission(tx, actor, Set.of("merchant.clearance.edit", "merchant.wholesale.edit")),
-                    "FORBIDDEN");
+                    CommonErrorCode.FORBIDDEN);
         }
     }
 
@@ -186,7 +189,7 @@ public final class CommandReceiptQueryService {
         switch (entry.authMode()) {
             case SELF -> {
                 if (committed instanceof UserAccount ua) {
-                    require(ua.id().equals(actor.userId()), "FORBIDDEN");
+                    require(ua.id().equals(actor.userId()), CommonErrorCode.FORBIDDEN);
                 } else if (!committed.ownerId().isBlank()) {
                     authorization.owner(actor, committed);
                 }
@@ -195,15 +198,16 @@ public final class CommandReceiptQueryService {
             case PLATFORM_ANY -> authorization.platformAny(tx, actor, entry.platformPermissions());
             case MERCHANT_ANY -> {
                 String merchantId = committed.merchantId();
-                require(!merchantId.isBlank(), "FORBIDDEN");
+                require(!merchantId.isBlank(), CommonErrorCode.FORBIDDEN);
                 authorization.merchantAny(tx, actor, merchantId, entry.merchantPermissions());
             }
             case SUPPLIER_MEMBER -> {
                 if (committed instanceof Shipment sh && sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                         && sh.supplierId() != null && !sh.supplierId().isBlank()) {
-                    require(authorization.isActiveSupplierMember(tx, actor, sh.supplierId()), "FORBIDDEN");
+                    require(authorization.isActiveSupplierMember(tx, actor, sh.supplierId()),
+                            CommonErrorCode.FORBIDDEN);
                 } else {
-                    throw new BusinessException("FORBIDDEN");
+                    throw new BusinessException(CommonErrorCode.FORBIDDEN);
                 }
             }
             case OWNER_OR_MERCHANT_ANY -> {
@@ -213,13 +217,13 @@ public final class CommandReceiptQueryService {
                 String merchantId = committed.merchantId();
                 require(!merchantId.isBlank()
                         && authorization.hasMerchantAny(tx, actor, merchantId, entry.merchantPermissions()),
-                        "FORBIDDEN");
+                        CommonErrorCode.FORBIDDEN);
             }
             case MERCHANT_OR_PLATFORM -> {
                 boolean platformOk = authorization.hasPlatformAny(tx, actor, entry.platformPermissions());
                 boolean merchantOk = !committed.merchantId().isBlank()
                         && authorization.hasMerchantAny(tx, actor, committed.merchantId(), entry.merchantPermissions());
-                require(platformOk || merchantOk, "FORBIDDEN");
+                require(platformOk || merchantOk, CommonErrorCode.FORBIDDEN);
             }
             case MERCHANT_OR_SUPPLIER -> {
                 if (committed instanceof Shipment sh) {
@@ -228,9 +232,9 @@ public final class CommandReceiptQueryService {
                     boolean supplierOk = sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                             && sh.supplierId() != null && !sh.supplierId().isBlank()
                             && authorization.isActiveSupplierMember(tx, actor, sh.supplierId());
-                    require(merchantOk || supplierOk, "FORBIDDEN");
+                    require(merchantOk || supplierOk, CommonErrorCode.FORBIDDEN);
                 } else {
-                    throw new BusinessException("FORBIDDEN");
+                    throw new BusinessException(CommonErrorCode.FORBIDDEN);
                 }
             }
             case ROLE_SCOPE -> {
@@ -254,7 +258,7 @@ public final class CommandReceiptQueryService {
                         : "merchant.wholesale.edit";
                 boolean allowed = authorization.hasPlatformPermission(tx, actor, "platform.catalog.manage")
                         || authorization.hasMerchantPermission(tx, actor, listing.merchantId(), merchantPerm);
-                require(allowed, "FORBIDDEN");
+                require(allowed, CommonErrorCode.FORBIDDEN);
             }
             case LISTING_RESUBMIT -> {
                 Listing listing = (Listing) committed;

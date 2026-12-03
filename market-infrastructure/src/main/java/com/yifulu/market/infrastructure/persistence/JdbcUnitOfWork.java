@@ -241,7 +241,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     }
     private static RuntimeException sqlError(SQLException sqlException, int attempt) {
         if (sqlException.getSQLState() != null && sqlException.getSQLState().startsWith("23"))
-            return constraintConflict("DATABASE_CONSTRAINT_CONFLICT", sqlException);
+            return constraintConflict(CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, sqlException);
         if (sqlException.getErrorCode() == 1213 || sqlException.getErrorCode() == 1205) {
             var conflict = new DatabaseRetryableConflict(sqlException);
             recordTransactionExit(conflict, attempt);
@@ -250,7 +250,7 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
         return new IllegalStateException(
                 "Database operation failed; check server-side SQLState " + sqlException.getSQLState(), sqlException);
     }
-    static BusinessException constraintConflict(String code, SQLException failure) {
+    static BusinessException constraintConflict(ErrorCode code, SQLException failure) {
         var conflict = new BusinessException(code);
         // Duplicate-key diagnostics may contain the claim value. Retain only the driver classification.
         conflict.initCause(

@@ -1,5 +1,6 @@
 package com.yifulu.market.domain.payment.service;
 
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import java.util.*;
@@ -122,13 +123,14 @@ public final class StatementMatching {
         void add(Entry row) {
             String channel = row.channel;
             String payeeRef = row.payeeRef;
-            require(globalWildcard == null, "DUPLICATE_STATEMENT_ROW");
+            require(globalWildcard == null, PaymentErrorCode.DUPLICATE_STATEMENT_ROW);
             if (channel == null && payeeRef == null) {
-                require(!hasAnyRow, "DUPLICATE_STATEMENT_ROW");
+                require(!hasAnyRow, PaymentErrorCode.DUPLICATE_STATEMENT_ROW);
                 globalWildcard = row;
             } else if (channel != null && payeeRef == null) {
                 require((payeeWildcards == null || payeeWildcards.isEmpty())
-                        && (seenChannels == null || !seenChannels.contains(channel)), "DUPLICATE_STATEMENT_ROW");
+                        && (seenChannels == null || !seenChannels.contains(channel)),
+                        PaymentErrorCode.DUPLICATE_STATEMENT_ROW);
                 if (channelWildcards == null)
                     channelWildcards = new HashMap<>(4);
                 if (seenChannels == null)
@@ -137,7 +139,8 @@ public final class StatementMatching {
                 seenChannels.add(channel);
             } else if (channel == null) {
                 require((channelWildcards == null || channelWildcards.isEmpty())
-                        && (seenPayees == null || !seenPayees.contains(payeeRef)), "DUPLICATE_STATEMENT_ROW");
+                        && (seenPayees == null || !seenPayees.contains(payeeRef)),
+                        PaymentErrorCode.DUPLICATE_STATEMENT_ROW);
                 if (payeeWildcards == null)
                     payeeWildcards = new HashMap<>(4);
                 if (seenPayees == null)
@@ -148,7 +151,8 @@ public final class StatementMatching {
                 var pair = new ScopePair(channel, payeeRef);
                 require((channelWildcards == null || !channelWildcards.containsKey(channel))
                         && (payeeWildcards == null || !payeeWildcards.containsKey(payeeRef))
-                        && (exactRows == null || !exactRows.containsKey(pair)), "DUPLICATE_STATEMENT_ROW");
+                        && (exactRows == null || !exactRows.containsKey(pair)),
+                        PaymentErrorCode.DUPLICATE_STATEMENT_ROW);
                 if (exactRows == null)
                     exactRows = new HashMap<>(4);
                 if (seenChannels == null)

@@ -1,4 +1,8 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
@@ -82,8 +86,8 @@ public final class LogisticsQueryCases {
                             && authorization.isActiveSupplierMember(tx, trackingViewer, shipment.supplierId()))
                     || authorization.hasPlatformAny(tx, trackingViewer,
                             Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"));
-            require(allowed, "NOT_FOUND");
-            require(shipment.method() == DeliveryMethod.SHIP, "PICKUP_HAS_NO_TRACKING");
+            require(allowed, CommonErrorCode.NOT_FOUND);
+            require(shipment.method() == DeliveryMethod.SHIP, FulfillmentErrorCode.PICKUP_HAS_NO_TRACKING);
             var order = tx.get(TradeOrder.class, shipment.orderId());
             String phone = order.delivery().phone();
             String tail = phone != null && phone.length() >= 4 ? phone.substring(phone.length() - 4) : "";
@@ -98,7 +102,7 @@ public final class LogisticsQueryCases {
                     order.createdAt(),
                     "RECEIVED".equals(shipment.state()));
         });
-        require(trackingConfigured(), "LOGISTICS_TRACKING_NOT_CONFIGURED");
+        require(trackingConfigured(), FulfillmentErrorCode.LOGISTICS_TRACKING_NOT_CONFIGURED);
         return tracking.queryShipment(
                 input.carrier(),
                 input.trackingNo(),
@@ -129,15 +133,16 @@ public final class LogisticsQueryCases {
         }
 
         void requireShippable() {
-            require(order.paymentState().equals("PAID"), "PAYMENT_NOT_CONFIRMED");
-            require(order.state().equals("ACTIVE"), "ORDER_NOT_FULFILLABLE");
-            require(order.delivery().method() == DeliveryMethod.SHIP, "INVALID_DELIVERY");
-            require(order.refundBudget().held() == 0, "AFTERSALES_BLOCKS_NEW_SHIPMENT");
+            require(order.paymentState().equals("PAID"), PaymentErrorCode.PAYMENT_NOT_CONFIRMED);
+            require(order.state().equals("ACTIVE"), TradeErrorCode.ORDER_NOT_FULFILLABLE);
+            require(order.delivery().method() == DeliveryMethod.SHIP, CommonErrorCode.INVALID_DELIVERY);
+            require(order.refundBudget().held() == 0, TradeErrorCode.AFTERSALES_BLOCKS_NEW_SHIPMENT);
             require(order.lines().stream().filter(this::handles)
                     .anyMatch(line -> order.shippableQuantity(line.lineId()) > 0),
-                    "NO_REMAINING_SHIPMENT");
+                    FulfillmentErrorCode.NO_REMAINING_SHIPMENT);
             if (dispatch != null)
-                require(Set.of("PENDING", "PARTIALLY_SHIPPED").contains(dispatch.state()), "DISPATCH_NOT_SHIPPABLE");
+                require(Set.of("PENDING", "PARTIALLY_SHIPPED").contains(dispatch.state()),
+                        FulfillmentErrorCode.DISPATCH_NOT_SHIPPABLE);
         }
     }
 
@@ -154,8 +159,8 @@ public final class LogisticsQueryCases {
             var prior = tx.findForUpdate(CommandReceipt.class, identity.id());
             if (prior.isPresent()) {
                 var receipt = prior.get();
-                require(receipt.fingerprint().equals(identity.fingerprint()), "IDEMPOTENCY_CONFLICT");
-                require(receipt.resultType().equals("WaybillResult"), "WAYBILL_OUTCOME_UNKNOWN");
+                require(receipt.fingerprint().equals(identity.fingerprint()), CommonErrorCode.IDEMPOTENCY_CONFLICT);
+                require(receipt.resultType().equals("WaybillResult"), FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN);
                 return new WaybillReservation(identity.id(), null,
                         runtime.codec().decode(receipt.resultJson(), WaybillPort.WaybillResult.class));
             }
@@ -163,7 +168,7 @@ public final class LogisticsQueryCases {
             var stocks = context.order().lines().stream().filter(context::handles)
                     .map(OrderLine::stockId).collect(java.util.stream.Collectors.toSet());
             LegacyStockReview.requireFulfillmentAllowed(tx, context.order(), stocks);
-            require(waybillConfigured(), "WAYBILL_NOT_CONFIGURED");
+            require(waybillConfigured(), FulfillmentErrorCode.WAYBILL_NOT_CONFIGURED);
             tx.save(new CommandReceipt(identity.id(), 0, fulfillmentOperator.userId(), "IssueWaybill",
                     identity.fingerprint(),
                     "WaybillPending", runtime.codec().encode(command), runtime.now()), -1);
@@ -178,7 +183,7 @@ public final class LogisticsQueryCases {
             issued = waybill.create(issue.request(), issue.reference());
         } catch (RuntimeException unavailable) {
             commandKernel.recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
-            var unknown = new BusinessException("WAYBILL_OUTCOME_UNKNOWN");
+            var unknown = new BusinessException(FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN);
             unknown.addSuppressed(unavailable);
             runtime.log().warn(
                     "waybill.issue.unknown",
@@ -216,7 +221,7 @@ public final class LogisticsQueryCases {
             String dispId = Checks.text(dispatchId, "DISPATCH", 80);
             var supplier = authorization.supplier(tx, fulfillmentOperator, supId);
             var dispatch = tx.get(FulfillmentDispatch.class, dispId);
-            require(dispatch.supplierId().equals(supId), "NOT_FOUND");
+            require(dispatch.supplierId().equals(supId), CommonErrorCode.NOT_FOUND);
             var order = tx.getForUpdate(TradeOrder.class, dispatch.orderId());
             String itemSummary = dispatch.lines().get(0).title()
                     + (dispatch.lines().size() > 1 ? " 等" + dispatch.lines().size() + "款代发商品" : "");
@@ -236,7 +241,7 @@ public final class LogisticsQueryCases {
         String orderId = Checks.text(command.orderId(), "ORDER", 80);
         Merchant merchant = authorization.merchant(tx, fulfillmentOperator, merchantId, "merchant.order.ship");
         var order = tx.getForUpdate(TradeOrder.class, orderId);
-        require(order.merchantId().equals(merchantId), "NOT_FOUND");
+        require(order.merchantId().equals(merchantId), CommonErrorCode.NOT_FOUND);
         var storefront = tx.find(Storefront.class, merchantId).orElse(null);
         String senderName = storefront != null && !storefront.shopName().isBlank()
                 ? storefront.shopName()

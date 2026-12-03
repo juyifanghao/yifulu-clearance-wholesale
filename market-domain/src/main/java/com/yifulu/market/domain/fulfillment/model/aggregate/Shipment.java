@@ -1,4 +1,7 @@
 package com.yifulu.market.domain.fulfillment.model.aggregate;
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -43,7 +46,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
             "E_WAYBILL");
     public record Receipt(Shipment shipment, Map<String, Integer> delta) {}
     public Shipment {
-        require(method != null, "INVALID_DELIVERY");
+        require(method != null, CommonErrorCode.INVALID_DELIVERY);
         refundCasesBeforeDispatch = refundCasesBeforeDispatch == null
                 ? Set.of()
                 : Set.copyOf(refundCasesBeforeDispatch);
@@ -52,14 +55,14 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         inTransitRefunded = inTransitRefunded == null ? Map.of() : Map.copyOf(inTransitRefunded);
         for (var refund : inTransitRefunded.entrySet())
             require(refund.getValue() > 0 && refund.getValue() <= quantities.getOrDefault(refund.getKey(), 0)
-                    - received.getOrDefault(refund.getKey(), 0), "INVALID_SHIPMENT_REFUND_QUANTITY");
-        require(!quantities.isEmpty(), "EMPTY_SHIPMENT");
+                    - received.getOrDefault(refund.getKey(), 0), FulfillmentErrorCode.INVALID_SHIPMENT_REFUND_QUANTITY);
+        require(!quantities.isEmpty(), SharedDomainErrorCode.EMPTY_SHIPMENT);
         quantities.values().forEach(Checks::qty);
         fulfillmentMode = fulfillmentMode == null ? FulfillmentMode.COMPANY_WAREHOUSE : fulfillmentMode;
         supplierId = supplierId == null ? "" : supplierId.strip();
         dispatchId = dispatchId == null ? "" : dispatchId.strip();
         trackingSource = trackingSource == null || trackingSource.isBlank() ? "OPS_MANUAL" : trackingSource.strip();
-        require(TRACKING_SOURCES.contains(trackingSource), "INVALID_TRACKING_SOURCE");
+        require(TRACKING_SOURCES.contains(trackingSource), FulfillmentErrorCode.INVALID_TRACKING_SOURCE);
         carrierCode = carrierCode == null ? "" : carrierCode.strip();
         if (!carrierCode.isEmpty())
             Checks.text(carrierCode, "CARRIER_CODE", 40);
@@ -67,7 +70,8 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         if (!externalShipmentNo.isEmpty())
             Checks.text(externalShipmentNo, "EXTERNAL_SHIPMENT_NO", 100);
         trackingCorrectionCount = trackingCorrectionCount == null ? 0 : trackingCorrectionCount;
-        require(trackingCorrectionCount >= 0 && trackingCorrectionCount <= 1, "INVALID_CORRECTION_COUNT");
+        require(trackingCorrectionCount >= 0 && trackingCorrectionCount <= 1,
+                FulfillmentErrorCode.INVALID_CORRECTION_COUNT);
         previousCarrier = previousCarrier == null ? "" : previousCarrier.strip();
         previousTrackingNo = previousTrackingNo == null ? "" : previousTrackingNo.strip();
         state = ShipmentState.parse(state).name();
@@ -114,15 +118,17 @@ public record Shipment(String id, long version, String ownerId, String merchantI
     }
     /** 接口使用累计值而非增量。重复同值是无变化，减少累计值拒绝。 */
     public Receipt receive(Map<String, Integer> cumulative) {
-        require(method == DeliveryMethod.SHIP, "PICKUP_REQUIRES_HANDOVER");
-        require(!cumulative.isEmpty(), "EMPTY_RECEIPT");
+        require(method == DeliveryMethod.SHIP, FulfillmentErrorCode.PICKUP_REQUIRES_HANDOVER);
+        require(!cumulative.isEmpty(), FulfillmentErrorCode.EMPTY_RECEIPT);
         var next = new TreeMap<>(received);
         var delta = new TreeMap<String, Integer>();
         cumulative.forEach((line, qty) -> {
-            require(quantities.containsKey(line), "INVALID_SHIPMENT_LINE");
+            require(quantities.containsKey(line), FulfillmentErrorCode.INVALID_SHIPMENT_LINE);
             int old = received.getOrDefault(line, 0);
-            require(qty != null && qty >= old && qty <= quantities.get(line), "INVALID_RECEIPT_QUANTITY");
-            require(qty <= quantities.get(line) - inTransitRefunded.getOrDefault(line, 0), "OVER_RECEIPT");
+            require(qty != null && qty >= old && qty <= quantities.get(line),
+                    FulfillmentErrorCode.INVALID_RECEIPT_QUANTITY);
+            require(qty <= quantities.get(line) - inTransitRefunded.getOrDefault(line, 0),
+                    SharedDomainErrorCode.OVER_RECEIPT);
             next.put(line, qty);
             delta.put(line, qty - old);
         });
@@ -139,7 +145,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 refundCasesBeforeDispatch), delta);
     }
     public Shipment refundInTransit(Map<String, Integer> delta) {
-        require(method == DeliveryMethod.SHIP, "INVALID_REFUND_SHIPMENT");
+        require(method == DeliveryMethod.SHIP, SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
         var refunds = new TreeMap<>(inTransitRefunded);
         delta.forEach((line, qty) -> refunds.merge(line, Checks.qty(qty), Math::addExact));
         boolean settled = quantities.entrySet().stream().allMatch(line -> received.getOrDefault(line.getKey(), 0)
@@ -165,13 +171,14 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         return outstanding;
     }
     public Shipment handover(Map<String, Integer> delta, Instant now) {
-        require(isReadyForPickup(), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
-        require(now.isBefore(pickupExpiresAt), "PICKUP_CODE_EXPIRED");
-        require(!delta.isEmpty(), "OVER_RECEIPT");
+        require(isReadyForPickup(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
+        require(now.isBefore(pickupExpiresAt), FulfillmentErrorCode.PICKUP_CODE_EXPIRED);
+        require(!delta.isEmpty(), SharedDomainErrorCode.OVER_RECEIPT);
         var next = new TreeMap<>(received);
         delta.forEach((line, count) -> {
             int prior = received.getOrDefault(line, 0);
-            require(count != null && count > 0 && count <= quantities.getOrDefault(line, 0) - prior, "OVER_RECEIPT");
+            require(count != null && count > 0 && count <= quantities.getOrDefault(line, 0) - prior,
+                    SharedDomainErrorCode.OVER_RECEIPT);
             next.put(line, prior + count);
         });
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, next, carrier,
@@ -182,9 +189,9 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 refundCasesBeforeDispatch);
     }
     public Shipment extendPickup(Instant expiresAt, Instant now) {
-        require(isReadyForPickup(), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+        require(isReadyForPickup(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
         require(expiresAt != null && expiresAt.isAfter(now) && expiresAt.isAfter(pickupExpiresAt),
-                "INVALID_PICKUP_EXPIRY");
+                FulfillmentErrorCode.INVALID_PICKUP_EXPIRY);
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
                 carrier, trackingNo, pickupLocation, expiresAt, pickupHash, state, fulfillmentMode, supplierId,
                 dispatchId, trackingSource, carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier,
@@ -192,7 +199,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
     }
     /** 退款只扣未交接数量。已有核销的包裹在剩余件数退完时保留实际交接记录。 */
     public Shipment reduceOrCancelReadyPickup(Map<String, Integer> cancelledQty) {
-        require(isReadyForPickup(), "PICKUP_ALREADY_USED_OR_UNAVAILABLE");
+        require(isReadyForPickup(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
         var nextQty = new TreeMap<>(quantities);
         boolean changed = false;
         if (cancelledQty != null) {
@@ -202,7 +209,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                     continue;
                 int oldQty = nextQty.getOrDefault(cancelledQuantityEntry.getKey(), 0);
                 require(cut <= oldQty - received.getOrDefault(cancelledQuantityEntry.getKey(), 0),
-                        "SHIPMENT_CANCEL_EXCEEDS_QUANTITY");
+                        FulfillmentErrorCode.SHIPMENT_CANCEL_EXCEEDS_QUANTITY);
                 if (cut == oldQty)
                     nextQty.remove(cancelledQuantityEntry.getKey());
                 else
@@ -228,9 +235,9 @@ public record Shipment(String id, long version, String ownerId, String merchantI
     }
     /** 买家签收前最多允许更正一次物流单号并保留原单号快照。 */
     public Shipment correctTracking(String newCarrier, String newCarrierCode, String newTrackingNo) {
-        require(method == DeliveryMethod.SHIP, "PICKUP_NO_TRACKING");
-        require(stateEnum().isTrackingEditable(), "SHIPMENT_TRACKING_LOCKED");
-        require(trackingCorrectionCount < 1, "TRACKING_CORRECTION_LIMIT_REACHED");
+        require(method == DeliveryMethod.SHIP, FulfillmentErrorCode.PICKUP_NO_TRACKING);
+        require(stateEnum().isTrackingEditable(), FulfillmentErrorCode.SHIPMENT_TRACKING_LOCKED);
+        require(trackingCorrectionCount < 1, FulfillmentErrorCode.TRACKING_CORRECTION_LIMIT_REACHED);
         String resolvedCarrier = Checks.text(newCarrier, "CARRIER", 80);
         String resolvedTracking = Checks.text(newTrackingNo, "TRACKING", 100);
         String resolvedCode;
@@ -242,7 +249,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
             resolvedCode = carrierCode.isEmpty() ? inferCarrierCode(resolvedCarrier) : carrierCode;
         }
         require(!resolvedCarrier.equals(carrier) || !resolvedTracking.equals(trackingNo)
-                || !resolvedCode.equals(carrierCode), "TRACKING_UNCHANGED");
+                || !resolvedCode.equals(carrierCode), FulfillmentErrorCode.TRACKING_UNCHANGED);
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
                 resolvedCarrier, resolvedTracking, pickupLocation, pickupExpiresAt, pickupHash, state,
                 fulfillmentMode, supplierId, dispatchId, trackingSource, resolvedCode, externalShipmentNo,

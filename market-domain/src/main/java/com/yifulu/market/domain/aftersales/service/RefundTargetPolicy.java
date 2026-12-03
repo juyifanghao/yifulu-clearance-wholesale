@@ -1,5 +1,8 @@
 package com.yifulu.market.domain.aftersales.service;
 
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
+import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase.RefundTarget;
 import com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability;
@@ -137,9 +140,11 @@ public final class RefundTargetPolicy {
             Map<String, TransitRefundBalance> balances,
             Map<String, Integer> quantities, String type, String pool, String shipmentId) {
         boolean returned = type.equals("RETURN_REFUND");
-        require(pool == null || Set.of("PRE_RECEIPT", "POST_RECEIPT").contains(pool), "INVALID_REFUND_POOL");
-        require(!returned || shipmentId == null && !"PRE_RECEIPT".equals(pool), "INVALID_REFUND_POOL");
-        require(shipmentId == null || !"POST_RECEIPT".equals(pool), "INVALID_REFUND_SHIPMENT");
+        require(pool == null || Set.of("PRE_RECEIPT", "POST_RECEIPT").contains(pool),
+                AfterSalesErrorCode.INVALID_REFUND_POOL);
+        require(!returned || shipmentId == null && !"PRE_RECEIPT".equals(pool),
+                AfterSalesErrorCode.INVALID_REFUND_POOL);
+        require(shipmentId == null || !"POST_RECEIPT".equals(pool), SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
         var unshipped = new TreeMap<String, Integer>();
         var postReceipt = new TreeMap<String, Integer>();
         var inTransit = new TreeMap<String, Integer>();
@@ -149,17 +154,19 @@ public final class RefundTargetPolicy {
             int requested = Checks.qty(item.getValue());
             var historical = balances.get(lineId);
             var computed = computeLine(order, active, historical, lineId);
-            require(!computed.legacyUnresolved(), "HISTORICAL_REFUND_TARGET_UNRESOLVED");
+            require(!computed.legacyUnresolved(), AfterSalesErrorCode.HISTORICAL_REFUND_TARGET_UNRESOLVED);
             int availablePost = computed.availablePost();
             int availableUnshipped = computed.availableUnshipped();
             var remainingByShipment = computed.remainingByShipment();
             boolean hasPre = availableUnshipped > 0 || !remainingByShipment.isEmpty();
             require(returned || pool != null || shipmentId != null || !hasPre || availablePost <= 0,
-                    "AFTERSALES_POOL_REQUIRED");
+                    AfterSalesErrorCode.AFTERSALES_POOL_REQUIRED);
             if (returned || "POST_RECEIPT".equals(pool)
                     || pool == null && shipmentId == null && !hasPre && availablePost > 0) {
                 require(requested <= availablePost,
-                        returned ? "RETURN_QUANTITY_EXCEEDS_RECEIPT" : "REFUND_QUANTITY_EXCEEDED");
+                        returned
+                                ? (ErrorCode) AfterSalesErrorCode.RETURN_QUANTITY_EXCEEDS_RECEIPT
+                                : SharedDomainErrorCode.REFUND_QUANTITY_EXCEEDED);
                 postReceipt.put(lineId, requested);
                 continue;
             }
@@ -170,13 +177,16 @@ public final class RefundTargetPolicy {
             int fromTransit = requested - fromUnshipped;
             if (fromTransit == 0)
                 continue;
-            require(shipmentId != null || remainingByShipment.size() <= 1, "REFUND_SHIPMENT_REQUIRED");
+            require(shipmentId != null || remainingByShipment.size() <= 1,
+                    AfterSalesErrorCode.REFUND_SHIPMENT_REQUIRED);
             String selected = shipmentId == null && !remainingByShipment.isEmpty()
                     ? remainingByShipment.firstKey()
                     : shipmentId;
             require(selected != null && remainingByShipment.containsKey(selected),
-                    shipmentId == null ? "REFUND_QUANTITY_EXCEEDED" : "INVALID_REFUND_SHIPMENT");
-            require(fromTransit <= remainingByShipment.get(selected), "REFUND_QUANTITY_EXCEEDED");
+                    shipmentId == null
+                            ? SharedDomainErrorCode.REFUND_QUANTITY_EXCEEDED
+                            : SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
+            require(fromTransit <= remainingByShipment.get(selected), SharedDomainErrorCode.REFUND_QUANTITY_EXCEEDED);
             inTransit.put(lineId, fromTransit);
             shipmentByLine.put(lineId, selected);
         }
