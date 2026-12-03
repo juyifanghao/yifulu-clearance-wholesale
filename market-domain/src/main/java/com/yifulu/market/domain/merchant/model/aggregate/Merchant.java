@@ -53,7 +53,7 @@ public record Merchant(String id, long version, String ownerId, String legalName
     }
     public void sell(String category) {
         require(isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
-        require(categories.contains(category), MerchantErrorCode.CATEGORY_NOT_ALLOWED);
+        require(category != null && categories.contains(category), MerchantErrorCode.CATEGORY_NOT_ALLOWED);
     }
     public Merchant review(boolean approved, String note, String receivingRef, SellerType approvedSellerType) {
         require(stateEnum().isReviewable(), SharedDomainErrorCode.INVALID_MERCHANT_STATE);

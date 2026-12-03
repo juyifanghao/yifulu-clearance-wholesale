@@ -61,9 +61,10 @@ public final class EvidenceCases {
                 && bytes[5] == 10 && bytes[6] == 26 && bytes[7] == 10;
         boolean jpeg = bytes[0] == (byte) 255 && bytes[1] == (byte) 216 && bytes[2] == (byte) 255;
         boolean pdf = bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46 && bytes[4] == 0x2D;
-        require((command.mediaType().equals("image/png") && png) || (command.mediaType().equals("image/jpeg") && jpeg)
+        require(("image/png".equals(command.mediaType()) && png)
+                || ("image/jpeg".equals(command.mediaType()) && jpeg)
                 || (purpose.allowsPdf()
-                        && command.mediaType().equals("application/pdf") && pdf),
+                        && "application/pdf".equals(command.mediaType()) && pdf),
                 OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
         String checksum = runtime.security().hashBytes(bytes);
         var receipt = commandKernel.receiptIdentity(actor, CommandId.EVIDENCE_UPLOAD, key,

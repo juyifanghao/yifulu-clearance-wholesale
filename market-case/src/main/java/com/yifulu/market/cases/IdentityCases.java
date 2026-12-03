@@ -200,7 +200,9 @@ public final class IdentityCases {
     public UserAccount grant(Actor actor, String key, ScalarRequests.RoleChange cmd) {
         return commandKernel.write(actor, CommandId.PLATFORM_ROLES, key, cmd, UserAccount.class,
                 tx -> actorAuthorization.role(tx, actor, "ADMIN"), tx -> {
-                    require(Set.of("REVIEWER", "FINANCE", "SUPPORT").containsAll(cmd.roles()),
+                    require(cmd.roles() != null
+                            && cmd.roles().stream().allMatch(Objects::nonNull)
+                            && Set.of("REVIEWER", "FINANCE", "SUPPORT").containsAll(cmd.roles()),
                             IdentityErrorCode.INVALID_PLATFORM_ROLES);
                     var user = tx.getForUpdate(UserAccount.class, cmd.userId());
                     if (!cmd.roles().isEmpty()) {

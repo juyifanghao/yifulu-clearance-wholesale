@@ -75,7 +75,8 @@ public final class AppointmentCases {
                                     : InventoryErrorCode.OUT_OF_STOCK);
                     require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     require(
-                            command.requestedAt().isAfter(runtime.now())
+                            command.requestedAt() != null
+                                    && command.requestedAt().isAfter(runtime.now())
                                     && command.requestedAt().isBefore(lot.expiresAt()),
                             OperationsErrorCode.INVALID_APPOINTMENT_TIME);
                     Checks.text(command.message(), "MESSAGE", 1000);

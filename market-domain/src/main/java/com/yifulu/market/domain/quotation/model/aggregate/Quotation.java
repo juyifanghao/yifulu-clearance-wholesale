@@ -27,7 +27,7 @@ public record Quotation(String id, long version, String ownerId, String merchant
         Checks.amount(amount);
         require(amount > 0, SharedDomainErrorCode.PRICE_MUST_BE_POSITIVE);
         require(amount >= quantity, QuotationErrorCode.QUOTE_BELOW_MIN_UNIT_PRICE);
-        require(expiry.isAfter(now) && !expiry.isAfter(now.plusSeconds(7 * 86400)),
+        require(expiry != null && expiry.isAfter(now) && !expiry.isAfter(now.plusSeconds(7 * 86400)),
                 QuotationErrorCode.INVALID_QUOTE_EXPIRY);
         return new Quotation(id, version + 1, ownerId, merchantId, lotId, lotVersion, saleMode, quantity, amount,
                 message, QuotationState.ISSUED.name(), expiry, null);
