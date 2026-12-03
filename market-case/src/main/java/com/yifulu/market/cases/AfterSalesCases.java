@@ -120,9 +120,11 @@ public final class AfterSalesCases {
                             ? OrderShipments.list(tx, order)
                             : List.<Shipment>of();
                     var balances = new TreeMap<String, TransitRefundBalance>();
-                    for (String lineId : command.quantities().keySet())
+                    for (String lineId : command.quantities().keySet()) {
+                        require(lineId != null, TradeErrorCode.INVALID_ORDER_LINE);
                         balances.put(lineId,
                                 OrderShipments.refundBalance(tx, runtime.codec(), order, shipments, lineId));
+                    }
                     AfterSalesCase.RefundTarget target = RefundTargetPolicy.reserve(
                             order, activeCases, balances, command.quantities(),
                             afterSalesType.name(),

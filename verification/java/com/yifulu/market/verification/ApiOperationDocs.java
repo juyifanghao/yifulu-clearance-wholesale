@@ -761,7 +761,8 @@ final class ApiOperationDocs {
                         "仅自有仓（`COMPANY_WAREHOUSE`）商品行由商家直接发货；供应商一件代发（`SUPPLIER_DROPSHIP`）行必须由被指派供应商通过 `dispatch.ship` 或开放 API 发货。",
                         "发货件数不得超过扣除未发货已退件数后的净应发余量。",
                         "若为微信支付订单，发货事件将通过 Outbox 异步触发微信发货信息上传同步。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "ORDER_NOT_FULFILLABLE", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "ORDER_NOT_FULFILLABLE", "EMPTY_SHIPMENT", "INVALID_QUANTITY",
+                        "INVALID_REQUEST"),
                 "返回新建的发货包裹或待自提单（`Shipment`）。",
                 Map.of("orderId", "ord_001", "quantities", Map.of("1", 20), "carrier", "顺丰速运", "carrierCode", "SF",
                         "trackingNo", "SF16882026113001", "pickupExpiresAt", "2026-12-07T10:00:00Z"),
@@ -771,7 +772,8 @@ final class ApiOperationDocs {
                 "合作代发供应商门户成员针对分配给本供应商的代发派单（`FulfillmentDispatch`）提交承运商、运单号及本次实发各行数量。",
                 "需要为该派单指定供应商的当前启用成员", List.of(),
                 List.of("供应商仅能操作归属本供应商且处于启用状态的派单，发货数量受派单实时可发余量（`shippableQty`）约束。"),
-                List.of("FORBIDDEN", "SUPPLIER_DISABLED", "NOT_FOUND", "DISPATCH_NOT_SHIPPABLE", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "SUPPLIER_DISABLED", "NOT_FOUND", "DISPATCH_NOT_SHIPPABLE", "EMPTY_SHIPMENT",
+                        "INVALID_QUANTITY", "INVALID_REQUEST"),
                 "返回新建的代发包裹（`Shipment`）。");
 
         cmd("shipment.correctTracking", "签收前更正包裹快递单号（限更正一次）", F11 + "/商家发货与自提",
@@ -820,7 +822,8 @@ final class ApiOperationDocs {
                 "采购买家针对已发出的快递包裹按订单行提交累计实收件数（`cumulative`），完成包裹部分或全部签收并推进订单履约进度。",
                 "需要有效 Bearer 会话令牌（仅限订单与包裹所属买家本人）", List.of(),
                 List.of("累计签收件数单调不减，且上限自动扣除在途已退件数（防止先退货退款又全量确认收货造成双倍损失）。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "ORDER_NOT_ACTIVE", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "ORDER_NOT_ACTIVE", "EMPTY_RECEIPT", "INVALID_RECEIPT_QUANTITY",
+                        "INVALID_SHIPMENT_LINE", "INVALID_REQUEST"),
                 "返回更新签收数量后的包裹详情。",
                 Map.of("shipmentId", "shp_001", "cumulative", Map.of("1", 20)), null);
 
@@ -1069,7 +1072,8 @@ final class ApiOperationDocs {
                 "以 `(supplierId, externalShipmentNo)` 作为天然业务幂等键：相同外部发货单号与相同载荷重试（含数据库锁冲突后的只读回执恢复）返回原包裹回执；同外部单号异参返回 `409 IDEMPOTENCY_CONFLICT`。",
                 List.of("派单必须归属当前认证供应商且对应订单为快递交付方式。", "供应商被停用或密钥被轮换/吊销后，首次调用与历史重放均立即拒绝。"),
                 List.of("UNAUTHORIZED", "SUPPLIER_DISABLED", "NOT_FOUND", "IDEMPOTENCY_CONFLICT",
-                        "DATABASE_RETRYABLE_CONFLICT", "DISPATCH_NOT_SHIPPABLE", "INVALID_REQUEST"),
+                        "DATABASE_RETRYABLE_CONFLICT", "DISPATCH_NOT_SHIPPABLE", "EMPTY_SHIPMENT", "INVALID_QUANTITY",
+                        "INVALID_REQUEST"),
                 "返回已创建的代发包裹详情（`CommandResponsesShipment`）。",
                 Map.of("dispatchId", "dsp_001", "externalShipmentNo", "ERP_SHP_20261130_01", "carrier", "中通快递",
                         "carrierCode", "ZTO", "trackingNo", "ZTO7890123456", "quantities", Map.of("1", 30)),

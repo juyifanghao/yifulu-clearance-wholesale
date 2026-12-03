@@ -143,9 +143,10 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
     public TradeOrder ship(Map<String, Integer> quantities) {
         require(stateEnum().isActive() && isPaid(), TradeErrorCode.ORDER_NOT_FULFILLABLE);
         require(refundBudget.held() == 0, TradeErrorCode.AFTERSALES_BLOCKS_NEW_SHIPMENT);
-        require(!quantities.isEmpty(), SharedDomainErrorCode.EMPTY_SHIPMENT);
+        require(quantities != null && !quantities.isEmpty(), SharedDomainErrorCode.EMPTY_SHIPMENT);
         var next = new TreeMap<>(shipped);
         quantities.forEach((id, qty) -> {
+            require(id != null, TradeErrorCode.INVALID_ORDER_LINE);
             Checks.qty(qty);
             require(qty <= shippableQuantity(id), TradeErrorCode.OVERSHIP);
             int total = Math.addExact(next.getOrDefault(id, 0), qty);
@@ -154,17 +155,22 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         return copy(stateEnum(), paymentStateEnum(), next, received, refundBudget);
     }
     public TradeOrder receiveDelta(Map<String, Integer> delta) {
+        require(delta != null, TradeErrorCode.NEGATIVE_RECEIPT_DELTA);
         require(refundBudget.pendingAttribution().isEmpty() || delta.entrySet().stream()
-                .noneMatch(entry -> entry.getValue() != null && entry.getValue() > 0
+                .noneMatch(entry -> entry.getKey() != null && entry.getValue() != null && entry.getValue() > 0
                         && refundBudget.pendingQuantity(entry.getKey()) > 0),
                 TradeErrorCode.HISTORICAL_REFUND_SOURCE_REQUIRED);
         return receiveChecked(delta);
     }
     public TradeOrder receiveDelta(Map<String, Integer> delta, String parcelId, Map<String, Integer> quantities,
             Map<String, Integer> priorReceived, Map<String, Integer> parcelRefunds) {
+        require(delta != null, TradeErrorCode.NEGATIVE_RECEIPT_DELTA);
         delta.forEach((line, count) -> {
-            int outstanding = quantities.getOrDefault(line, 0) - priorReceived.getOrDefault(line, 0)
-                    - parcelRefunds.getOrDefault(line, 0);
+            require(line != null, TradeErrorCode.INVALID_ORDER_LINE);
+            int shippedQty = quantities == null ? 0 : quantities.getOrDefault(line, 0);
+            int receivedQty = priorReceived == null ? 0 : priorReceived.getOrDefault(line, 0);
+            int refundedQty = parcelRefunds == null ? 0 : parcelRefunds.getOrDefault(line, 0);
+            int outstanding = shippedQty - receivedQty - refundedQty;
             require(count != null && count <= receivableQuantity(line, parcelId, outstanding),
                     SharedDomainErrorCode.OVER_RECEIPT);
         });
@@ -174,8 +180,10 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         require(stateEnum().isActive(), TradeErrorCode.ORDER_NOT_ACTIVE);
         requirePaid();
         require(refundBudget.held() == 0, TradeErrorCode.AFTERSALES_BLOCKS_RECEIPT);
+        require(delta != null, TradeErrorCode.NEGATIVE_RECEIPT_DELTA);
         var next = new TreeMap<>(received);
         delta.forEach((id, qty) -> {
+            require(id != null, TradeErrorCode.INVALID_ORDER_LINE);
             require(qty != null && qty >= 0, TradeErrorCode.NEGATIVE_RECEIPT_DELTA);
             line(id);
             int total = Math.addExact(next.getOrDefault(id, 0), qty);
