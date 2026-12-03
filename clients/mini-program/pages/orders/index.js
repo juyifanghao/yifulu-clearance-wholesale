@@ -1,4 +1,5 @@
 const ui = require("../../utils/ui");
+const { resolveQuoteValidity } = require("../../utils/clearanceValidity");
 const { api, run, money, state } = ui;
 
 const STATUS_TABS = [
@@ -140,17 +141,18 @@ Page({
     this.load(false);
   },
   loadHubBadges() {
-    if (!api || typeof api.all !== "function") return;
-    Promise.all([
+    if (!api || typeof api.all !== "function") return Promise.resolve();
+    return Promise.all([
       Promise.resolve()
-        .then(() => api.all("quotes"))
+        .then(() => api.all("quotes", { enrich: "true" }))
         .catch(() => []),
       Promise.resolve()
         .then(() => api.all("aftersales"))
         .catch(() => []),
     ]).then(([quotes, aftersales]) => {
+      const nowMs = Date.now();
       const quoteBadge = (quotes || []).filter(
-        (q) => q && (q.state === "ISSUED" || q.state === "ACCEPTED"),
+        (q) => q && resolveQuoteValidity(q, nowMs).canOrder,
       ).length;
       const aftersalesBadge = (aftersales || []).filter(
         (a) =>

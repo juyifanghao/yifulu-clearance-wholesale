@@ -1,9 +1,15 @@
-import { centsToYuan, parseYuanToCents } from "../../../domain/money";
 import {
+  centsToYuan,
+  multiplyYuanQtyToCents,
+  parseYuanToCents,
+} from "../../../domain/money";
+import { parseShanghaiInputTime } from "../../../domain/dateTime";
+import {
+  parseIsoTimestampMs,
   resolveClearanceLotState,
   type ClearanceLotEffectiveState,
 } from "../../../domain/clearanceValidity";
-import type { Product } from "../../../types";
+import type { Product, Quote } from "../../../types";
 import type { ClearanceLotRecord } from "../merchantApi";
 
 export type LotTab =
@@ -170,3 +176,51 @@ export const fallbackMockLots = (
       inventoryVersion: item.inventoryVersion ?? 0,
       imageUrl: item.imageUrl,
     }));
+
+export function resolveQuoteReplyExpiryMs(
+  quote: Pick<Quote, "expires" | "expiresAtIso">,
+  nowMs = Date.now(),
+): number {
+  const maximum = nowMs + 7 * 86400_000 - 120_000;
+  const isoMs = parseIsoTimestampMs(quote.expiresAtIso);
+  const candidateMs =
+    typeof isoMs === "number" && Number.isFinite(isoMs)
+      ? isoMs
+      : parseShanghaiInputTime((quote.expires ?? "").replace(" ", "T"));
+  if (
+    Number.isFinite(candidateMs) &&
+    candidateMs > nowMs &&
+    candidateMs <= maximum
+  ) {
+    return candidateMs;
+  }
+  return Math.min(maximum, nowMs + 3 * 86400_000);
+}
+
+export function computeQuoteReplyPreview(
+  unitPriceInput: string,
+  quantity: number,
+  referencePrice: number,
+): {
+  goodsCents: number;
+  totalYuan: number;
+  discountFold: string;
+} {
+  const unitCents = parseYuanToCents(unitPriceInput);
+  const goodsCents = multiplyYuanQtyToCents(unitPriceInput, quantity);
+  if (
+    unitCents === null ||
+    unitCents <= 0 ||
+    goodsCents === null ||
+    goodsCents <= 0
+  ) {
+    return { goodsCents: 0, totalYuan: 0, discountFold: "" };
+  }
+  const validUnitYuan = centsToYuan(unitCents);
+  const totalYuan = centsToYuan(goodsCents);
+  const discountFold =
+    referencePrice > 0 && validUnitYuan > 0 && validUnitYuan < referencePrice
+      ? ((validUnitYuan / referencePrice) * 10).toFixed(1).replace(/\.0$/, "")
+      : "";
+  return { goodsCents, totalYuan, discountFold };
+}

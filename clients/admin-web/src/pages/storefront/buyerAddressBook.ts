@@ -1,3 +1,4 @@
+import { isRecord } from "../../services/apiBoundary";
 import type { BuyerOrder, SavedBuyerAddress } from "./storefrontTypes";
 
 export function addressStorageKeyOf(userId: string): string {
@@ -19,18 +20,17 @@ export function readUserAddressBook(
   try {
     const raw = localStorage.getItem(addressStorageKeyOf(userId));
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter(
         (x): x is SavedBuyerAddress =>
-          Boolean(
-            x &&
-              typeof x === "object" &&
-              typeof (x as SavedBuyerAddress).receiver === "string" &&
-              typeof (x as SavedBuyerAddress).phone === "string" &&
-              typeof (x as SavedBuyerAddress).address === "string",
-          ),
+          isRecord(x) &&
+          typeof x.id === "string" &&
+          x.id.trim().length > 0 &&
+          typeof x.receiver === "string" &&
+          typeof x.phone === "string" &&
+          typeof x.address === "string",
       )
       .slice(0, 12);
   } catch {

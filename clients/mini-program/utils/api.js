@@ -213,7 +213,7 @@ function go(targetUrl, options = {}) {
   return wx.navigateTo({ url: targetUrl });
 }
 /**
- * @template [T=unknown]
+ * @template [T=any]
  * @param {string} path
  * @param {WxMethod} [method]
  * @param {unknown} [data]
@@ -410,14 +410,19 @@ async function all(view, extra = {}) {
     const qs = Object.keys(query)
       .map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(query[k]))
       .join("&");
-    /** @type {{items: unknown[], nextCursor?: string}} */
+    /** @type {{items?: any[], nextCursor?: string} | null} */
     const page = await request("/api/query?" + qs);
-    items.push(...page.items);
-    if (!page.nextCursor) return items;
+    const list = page && Array.isArray(page.items) ? page.items : [];
+    items.push(...list);
+    if (!page || !page.nextCursor) return items;
     cursor = page.nextCursor;
   }
   throw new Error("记录较多，仅展示近期记录");
 }
+/**
+ * @param {string} purpose
+ * @returns {Promise<{id: string, tempFilePath: string}>}
+ */
 async function upload(purpose) {
   const chosen = await new Promise((resolve, reject) =>
     wx.chooseMedia({
@@ -437,6 +442,7 @@ async function upload(purpose) {
   if (data[0] === 0x89 && data[1] === 0x50) mediaType = "image/png";
   else if (data[0] === 0xff && data[1] === 0xd8) mediaType = "image/jpeg";
   else throw new Error("仅支持上传 JPG 或 PNG 格式图片");
+  /** @type {{id: string}} */
   const uploaded = await command(
     "evidence.upload",
     { mediaType, base64: wx.arrayBufferToBase64(bytes), purpose },

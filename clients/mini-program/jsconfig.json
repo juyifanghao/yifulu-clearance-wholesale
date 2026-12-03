@@ -15,8 +15,11 @@
   },
   "include": [
     "types/**/*.d.ts",
-    "utils/**/*.js",
+    "app.js",
     "config.js",
-    "generated/commands.js"
+    "generated/commands.js",
+    "utils/**/*.js",
+    "components/**/*.js",
+    "pages/**/*.js"
   ]
 }

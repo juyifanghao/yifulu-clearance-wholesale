@@ -99,6 +99,8 @@ function buildDisclosureView(opts) {
 }
 
 Page({
+  /** @type {number | null} */
+  _previewTimer: null,
   data: {
     selections: [],
     fromCart: false,
