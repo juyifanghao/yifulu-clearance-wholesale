@@ -33,17 +33,32 @@ import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 双场景定价 + 一单一商家一场景 + 结算快照确认。 */
 public final class CheckoutCases {
-    private final CaseSupport caseSupport;
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization authorization;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
     private final Function<Repository, CheckoutStockRepository> stockRepository;
 
     public CheckoutCases(CaseSupport caseSupport, Function<Repository, CheckoutStockRepository> stockRepository) {
+        this(caseSupport, caseSupport, caseSupport, caseSupport, stockRepository);
+    }
+
+    public CheckoutCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            Function<Repository, CheckoutStockRepository> stockRepository) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.stockRepository = stockRepository;
-        this.caseSupport = caseSupport;
     }
     public CheckoutQuote preview(Actor buyer, String idempotencyKey, Commands.Preview command) {
-        return caseSupport.write(buyer, "PreviewCheckout", idempotencyKey, command, CheckoutQuote.class, tx -> {
+        return commandKernel.write(buyer, "PreviewCheckout", idempotencyKey, command, CheckoutQuote.class, tx -> {
         }, tx -> {
-            caseSupport.lockActiveUser(tx, buyer);
+            authorization.lockActiveUser(tx, buyer);
             require(command.selections() != null && !command.selections().isEmpty()
                     && command.selections().size() <= 50,
                     "INVALID_SELECTIONS");
@@ -76,21 +91,21 @@ public final class CheckoutCases {
             require(listings.stream().map(Listing::merchantId).distinct().count() == 1, "ONE_MERCHANT_PER_ORDER");
             require(listings.stream().map(Listing::scene).distinct().count() == 1, "ONE_SCENE_PER_ORDER");
             String merchantId = listings.get(0).merchantId(), scene = listings.get(0).scene();
-            caseSupport.requireSceneEnabled(scene);
+            runtime.validation().requireSceneEnabled(scene);
             if (fromCart) {
                 require(!scene.equals("CLEARANCE"), "CLEARANCE_DIRECT_BUY_ONLY");
                 previewCart.requireCoversSelectedCheckout(merchantId, requestedByListing);
             }
             var merchant = tx.get(Merchant.class, merchantId);
             require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
-            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+            runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
             Checks.text(merchant.payeeRef(), "PAYEE_REF", 120);
             var versions = new TreeMap<String, Long>();
             versions.put("merchant:" + merchantId, merchant.version());
             var lines = new ArrayList<OrderLine>();
             var pricing = new ArrayList<LinePricing>();
             var freight = new CheckoutFreight();
-            Instant expiry = caseSupport.now().plus(caseSupport.settings.quoteTtl());
+            Instant expiry = runtime.now().plus(runtime.settings().quoteTtl());
             if (scene.equals("CLEARANCE")) {
                 require(sortedSelections.size() == 1, "ONE_CLEARANCE_LOT_PER_ORDER");
                 var selection = sortedSelections.get(0);
@@ -98,8 +113,8 @@ public final class CheckoutCases {
                 LegacyStockReview.requireSaleAllowed(tx, tx.get(InventoryItem.class, listing.stockId()));
                 var lot = tx.get(ClearanceLot.class, listing.targetId());
                 merchant.sell(lot.category());
-                caseSupport.requireCategory(tx, lot.category(), "CLEARANCE");
-                require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+                runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
+                require(runtime.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
                 require(lot.deliveryMethods().contains(command.delivery().method()), "DELIVERY_NOT_SUPPORTED");
                 require(listing.contentVersion() == lot.version(), "CONTENT_VERSION_CONFLICT");
                 if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
@@ -113,7 +128,7 @@ public final class CheckoutCases {
                 if (!quotationId.isBlank()) {
                     var quotation = tx.get(Quotation.class, quotationId);
                     quotation.validate(buyer.userId(), lot.id(), lot.version(), lot.saleMode(), selection.quantity(),
-                            caseSupport.now());
+                            runtime.now());
                     goodsTotalCents = quotation.goodsTotalCents();
                     versions.put("quotation:" + quotation.id(), quotation.version());
                     if (quotation.expiresAt().isBefore(expiry))
@@ -123,7 +138,7 @@ public final class CheckoutCases {
                     expiry = lot.expiresAt();
                 var line = new OrderLine(lot.id(), listing.id(), listing.stockId(), lot.version(), lot.title(),
                         selection.quantity(), goodsTotalCents, CheckoutPricing.clearanceBasis(lot, quotationId),
-                        caseSupport.codec.encode(lot.publicDisclosureMap()), quotationId, lot.fulfillmentMode(),
+                        runtime.codec().encode(lot.publicDisclosureMap()), quotationId, lot.fulfillmentMode(),
                         lot.supplierId(), lot.supplierSkuCode(), lot.supplierCostCents());
                 lines.add(line);
                 pricing.add(CheckoutPricing.clearanceBreakdown(lot, line));
@@ -141,7 +156,7 @@ public final class CheckoutCases {
                     var listing = listings.get(i);
                     var offer = tx.get(WholesaleOffer.class, listing.targetId());
                     merchant.sell(offer.category());
-                    caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+                    runtime.validation().requireCategory(tx, offer.category(), "WHOLESALE");
                     require(listing.contentVersion() == offer.version(), "CONTENT_VERSION_CONFLICT");
                     require(offer.deliveryMethods().contains(command.delivery().method()), "DELIVERY_NOT_SUPPORTED");
                     if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
@@ -177,7 +192,7 @@ public final class CheckoutCases {
                     long goodsCents = new Money(unitPriceCents).multiply(quantity).cents();
                     var line = new OrderLine(offer.id(), offerListing.id(), offerListing.stockId(), offer.version(),
                             offer.title(), quantity, goodsCents, "SKU_TIER_UNIT_" + unitPriceCents,
-                            caseSupport.codec.encode(offer.publicDisclosureMap()), "", offer.fulfillmentMode(),
+                            runtime.codec().encode(offer.publicDisclosureMap()), "", offer.fulfillmentMode(),
                             offer.supplierId(), offer.supplierSkuCode(), offer.supplierCostCents());
                     lines.add(line);
                     pricing.add(CheckoutPricing.wholesaleBreakdown(offer, line, tier, skuMinimumWaived));
@@ -230,22 +245,22 @@ public final class CheckoutCases {
             }
             long goodsTotalCents = lines.stream().mapToLong(OrderLine::goodsCents).reduce(0L, Checks::addAmount);
             long freightCents = freight.totalCents(resolvedDelivery.method());
-            var quote = new CheckoutQuote(caseSupport.id("checkout"), 0, buyer.userId(), merchantId, scene, lines,
+            var quote = new CheckoutQuote(runtime.id("checkout"), 0, buyer.userId(), merchantId, scene, lines,
                     pricing,
                     resolvedDelivery, goodsTotalCents, freightCents, Checks.addAmount(goodsTotalCents, freightCents),
                     versions, merchant.payeeRef(),
                     expiry, Boolean.TRUE.equals(command.fromCart()), merchant.sellerType().name());
             tx.save(quote, -1);
-            caseSupport.emit(tx, buyer, "CheckoutPriceQuoted", quote);
+            eventJournal.emit(tx, buyer, "CheckoutPriceQuoted", quote);
             return quote;
         }, (tx, committed) -> {
             // Historical preview receipt replay enforces current ownership/account-active only;
             // mutable scene/sellerType switches gate NEW execution inside action.
-            caseSupport.owner(buyer, committed);
+            authorization.owner(buyer, committed);
         });
     }
     public TradeOrder place(Actor buyer, String idempotencyKey, ScalarRequests.PlaceOrder command) {
-        return caseSupport.write(
+        return commandKernel.write(
                 buyer,
                 "PlaceTradeOrder",
                 idempotencyKey,
@@ -253,13 +268,13 @@ public final class CheckoutCases {
                 TradeOrder.class,
                 tx -> {
                     var quote = tx.get(CheckoutQuote.class, command.checkoutQuoteId());
-                    caseSupport.owner(buyer, quote);
+                    authorization.owner(buyer, quote);
                 },
                 tx -> {
-                    caseSupport.lockActiveUser(tx, buyer);
+                    authorization.lockActiveUser(tx, buyer);
                     var quote = tx.get(CheckoutQuote.class, command.checkoutQuoteId());
-                    caseSupport.requireSceneEnabled(quote.scene());
-                    require(caseSupport.now().isBefore(quote.expiresAt()), "CHECKOUT_QUOTE_EXPIRED");
+                    runtime.validation().requireSceneEnabled(quote.scene());
+                    require(runtime.now().isBefore(quote.expiresAt()), "CHECKOUT_QUOTE_EXPIRED");
                     Map<String, Integer> orderedByListing = null;
                     if (quote.fromCart()) {
                         orderedByListing = new HashMap<>(quote.lines().size());
@@ -304,8 +319,8 @@ public final class CheckoutCases {
                     validateBoundVersions(tx, quote, true);
                     var merchant = tx.get(Merchant.class, quote.merchantId());
                     require(merchant.state().equals("ACTIVE"), "MERCHANT_NOT_ACTIVE");
-                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
-                    String orderId = caseSupport.id("ord");
+                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+                    String orderId = runtime.id("ord");
                     tx.claim("checkoutQuote", quote.id(), orderId);
                     var inventory = stockRepository.apply(tx);
                     var stocktakeCandidates = new TreeMap<String, Set<String>>();
@@ -325,14 +340,14 @@ public final class CheckoutCases {
                             var lot = tx.get(ClearanceLot.class, listing.targetId());
                             require(lot.version() == line.contentVersion(), "CHECKOUT_CHANGED_REPREVIEW");
                             merchant.sell(lot.category());
-                            caseSupport.requireCategory(tx, lot.category(), "CLEARANCE");
-                            require(caseSupport.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
+                            runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
+                            require(runtime.now().isBefore(lot.expiresAt()), "LISTING_EXPIRED");
                             lot.total(line.quantity());
                         } else {
                             var offer = tx.get(WholesaleOffer.class, listing.targetId());
                             require(offer.version() == line.contentVersion(), "CHECKOUT_CHANGED_REPREVIEW");
                             merchant.sell(offer.category());
-                            caseSupport.requireCategory(tx, offer.category(), "WHOLESALE");
+                            runtime.validation().requireCategory(tx, offer.category(), "WHOLESALE");
                         }
                         inventory.reserve(item, line.quantity());
                         var candidates = item.stocktakeSaleCandidates();
@@ -343,21 +358,21 @@ public final class CheckoutCases {
                             var quotation = tx.getForUpdate(Quotation.class, line.quotationId());
                             var lot = tx.get(ClearanceLot.class, listing.targetId());
                             quotation.validate(buyer.userId(), lot.id(), lot.version(), lot.saleMode(), line.quantity(),
-                                    caseSupport.now());
+                                    runtime.now());
                             tx.claim("quotationUse", quotation.id(), orderId);
                             var consumedQuotation = quotation.consume(orderId);
                             tx.save(consumedQuotation, quotation.version());
                         }
                     }
                     validateBoundVersions(tx, quote, false);
-                    Instant deadline = caseSupport.now().plus(caseSupport.settings.reservationTtl());
+                    Instant deadline = runtime.now().plus(runtime.settings().reservationTtl());
                     String resolvedSellerType = !quote.sellerType().isBlank()
                             ? quote.sellerType()
                             : merchant.sellerType().name();
                     var order = new TradeOrder(orderId, 0, buyer.userId(), merchant.id(), quote.scene(), quote.lines(),
                             quote.goodsCents(), quote.freightCents(), quote.totalCents(), quote.delivery(),
                             quote.payeeRef(), "PENDING_PAYMENT", "UNPAID", Map.of(), Map.of(), RefundBudget.empty(),
-                            caseSupport.now(), deadline, resolvedSellerType);
+                            runtime.now(), deadline, resolvedSellerType);
                     tx.save(new StockReservation(orderId, 0, buyer.userId(), merchant.id(), reservedQuantityByStockId,
                             deadline,
                             "RESERVED", stocktakeCandidates), -1);
@@ -367,15 +382,15 @@ public final class CheckoutCases {
                                 .orElseThrow(() -> new BusinessException("CART_CHANGED_REPREVIEW"));
                         var nextCart = lockedCart.deductOrdered(quote.merchantId(), orderedByListing);
                         tx.save(nextCart, lockedCart.version());
-                        caseSupport.emit(tx, buyer, "CartUpdated", nextCart);
+                        eventJournal.emit(tx, buyer, "CartUpdated", nextCart);
                     }
-                    caseSupport.emit(tx, buyer,
+                    eventJournal.emit(tx, buyer,
                             quote.scene().equals("CLEARANCE") ? "ClearanceStockReserved" : "WholesaleStockReserved",
                             order);
-                    caseSupport.emit(tx, buyer, "TradeOrderCreated", order);
+                    eventJournal.emit(tx, buyer, "TradeOrderCreated", order);
                     return order;
                 },
-                (tx, committed) -> caseSupport.owner(buyer, committed));
+                (tx, committed) -> authorization.owner(buyer, committed));
     }
     private static void validateBoundVersions(ReadRepository tx, CheckoutQuote quote, boolean includeQuotation) {
         for (var entry : quote.boundVersions().entrySet()) {

@@ -27,22 +27,38 @@ import com.yifulu.market.types.Checks;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 库存调整。 */
 public final class InventoryCases {
-    private final CaseSupport caseSupport;
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization authorization;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
 
     public InventoryCases(CaseSupport support) {
-        this.caseSupport = support;
+        this(support, support, support, support);
+    }
+
+    public InventoryCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     public InventoryItem verifyLegacyRestockUnit(Actor operator, String key, VerifyLegacyRestockUnit command) {
-        return caseSupport.write(operator, "VerifyLegacyRestockUnit", key, command, InventoryItem.class, tx -> {
-            caseSupport.platform(tx, operator, "platform.aftersales.decide");
+        return commandKernel.write(operator, "VerifyLegacyRestockUnit", key, command, InventoryItem.class, tx -> {
+            authorization.platform(tx, operator, "platform.aftersales.decide");
             var source = tx.get(AfterSalesCase.class, command.afterSalesId());
             require(!source.ownerId().equals(operator.userId())
-                    && !caseSupport.isMerchantMember(tx, operator, source.merchantId()), "SELF_ARBITRATION_FORBIDDEN");
+                    && !authorization.isMerchantMember(tx, operator, source.merchantId()),
+                    "SELF_ARBITRATION_FORBIDDEN");
         }, tx -> {
             // 1. 校验历史返仓售后来源、清仓订单行、返仓件号与冻结额度
             var source = tx.get(AfterSalesCase.class, command.afterSalesId());
@@ -68,7 +84,7 @@ public final class InventoryCases {
             LegacyStockReview.requireSaleAllowed(tx, inventory);
             var identity = unitIdentity(inventory.merchantId(), source.id(), line.lineId(), unit, tag);
             var next = inventory.verifyLegacyRestockUnit(identity.pair());
-            var verificationId = caseSupport.id("unit");
+            var verificationId = runtime.id("unit");
             tx.claim("legacyRestockSourceUnit", identity.source(), verificationId);
             tx.claim("legacyRestockPhysicalUnit", identity.physical(), verificationId);
             tx.save(next, inventory.version());
@@ -80,12 +96,12 @@ public final class InventoryCases {
                 if (!listing.isSuspended())
                     restartConditionReview(tx, operator, inventory);
             }
-            caseSupport.recordReview(tx, operator, inventory.merchantId(), "InventoryItem", inventory.id(),
+            eventJournal.recordReview(tx, operator, inventory.merchantId(), "InventoryItem", inventory.id(),
                     next.version(),
                     "LEGACY_RESTOCK_UNIT_VERIFIED", reason, Map.of("orderId", order.id(), "afterSalesId", source.id(),
                             "lineId", line.lineId(), "unitNumber", unit, "physicalUnitRef", tag,
                             "physicalEvidenceId", proof.id(), "originalEvidenceIds", source.evidenceIds()));
-            caseSupport.emit(tx, operator, "LegacyRestockUnitVerified", next);
+            eventJournal.emit(tx, operator, "LegacyRestockUnitVerified", next);
             return next;
         });
     }
@@ -101,15 +117,15 @@ public final class InventoryCases {
                 listing.targetId(), revised.version(), ListingState.SUSPENDED.name(), "找回清仓实物，须重新核验成色后送审",
                 listing.publishedAt(), listing.stockId());
         tx.save(suspended, listing.version());
-        caseSupport.emit(tx, operator, "ListingSuspended", suspended);
+        eventJournal.emit(tx, operator, "ListingSuspended", suspended);
     }
 
     private record UnitIdentity(String source, String physical, String pair) {}
 
     private UnitIdentity unitIdentity(String merchant, String source, String line, int unit, String tag) {
-        String sourceKey = caseSupport.security.hash(caseSupport.codec.encode(List.of(source, line, unit)));
-        String physicalKey = caseSupport.security.hash(caseSupport.codec.encode(List.of(merchant, tag)));
-        return new UnitIdentity(sourceKey, physicalKey, caseSupport.security.hash(sourceKey + ":" + physicalKey));
+        String sourceKey = runtime.security().hash(runtime.codec().encode(List.of(source, line, unit)));
+        String physicalKey = runtime.security().hash(runtime.codec().encode(List.of(merchant, tag)));
+        return new UnitIdentity(sourceKey, physicalKey, runtime.security().hash(sourceKey + ":" + physicalKey));
     }
 
     private LegacyStockReview.Manifest inspectManifest(Repository tx, InventoryItem stock,
@@ -232,7 +248,7 @@ public final class InventoryCases {
             for (var review : rows) {
                 if (!"AfterSalesCase".equals(review.targetType()) || !source.id().equals(review.targetId()))
                     continue;
-                if (caseSupport.codec.parse(review.snapshotJson()) instanceof Map<?, ?> fact
+                if (runtime.codec().parse(review.snapshotJson()) instanceof Map<?, ?> fact
                         && line.equals(fact.get("lineId")) && fact.get("source") instanceof String origin
                         && ("UNSHIPPED".equals(origin) || order.delivery().method() == DeliveryMethod.PICKUP
                                 && !"RECEIVED".equals(origin))
@@ -265,7 +281,7 @@ public final class InventoryCases {
                     .orElseThrow(() -> new BusinessException("INVALID_RESTOCK_EVIDENCE"));
             require(unit.unitNumber() > 0 && unit.unitNumber() <= asset.quantity()
                     && unit.batchReceiptVerified()
-                    && tx.claimOwner("physicalAsset", caseSupport.security.hash(lot.merchantId() + ":" + ref))
+                    && tx.claimOwner("physicalAsset", runtime.security().hash(lot.merchantId() + ":" + ref))
                             .filter(lot.id()::equals).isPresent(),
                     "INVALID_RESTOCK_EVIDENCE");
             var receipt = tx.get(Evidence.class, unit.originalEvidenceId());
@@ -293,7 +309,7 @@ public final class InventoryCases {
         if (whole) {
             require(found.size() == lot.assets().stream().mapToLong(ClearanceLot.AssetLine::quantity).sum(),
                     "INVALID_RESTOCK_EVIDENCE");
-            String booking = (unresolved ? "U:" : "O:") + caseSupport.security.hash(caseSupport.codec.encode(found));
+            String booking = (unresolved ? "U:" : "O:") + runtime.security().hash(runtime.codec().encode(found));
             for (String tag : tags)
                 tx.claim("legacyPhysicalBooking", tag, booking);
             return Set.of(booking);
@@ -302,9 +318,9 @@ public final class InventoryCases {
     }
 
     private void stockReviewAccess(ReadRepository tx, Actor operator, String stockId) {
-        caseSupport.platform(tx, operator, "platform.aftersales.decide");
+        authorization.platform(tx, operator, "platform.aftersales.decide");
         var item = tx.get(InventoryItem.class, stockId);
-        require(!caseSupport.isMerchantMember(tx, operator, item.merchantId()), "SELF_ARBITRATION_FORBIDDEN");
+        require(!authorization.isMerchantMember(tx, operator, item.merchantId()), "SELF_ARBITRATION_FORBIDDEN");
     }
 
     private void validateStocktake(Repository tx, Actor operator, InventoryItem stock, long expectedVersion,
@@ -317,7 +333,7 @@ public final class InventoryCases {
     }
 
     public InventoryItem recordLegacyStocktake(Actor operator, String key, RecordLegacyStocktake command) {
-        return caseSupport.write(operator, "RecordLegacyStocktake", key, command.fingerprintFields(),
+        return commandKernel.write(operator, "RecordLegacyStocktake", key, command.fingerprintFields(),
                 InventoryItem.class,
                 tx -> {
                     stockReviewAccess(tx, operator, command.stockId());
@@ -328,7 +344,7 @@ public final class InventoryCases {
                     validateStocktake(tx, operator, stock, command.expectedVersion(), command.physicalEvidenceId(),
                             command.reason());
                     var manifest = inspectManifest(tx, stock, command);
-                    var next = LegacyStockReview.count(tx, stock, command.countedOnHand(), manifest, caseSupport.codec);
+                    var next = LegacyStockReview.count(tx, stock, command.countedOnHand(), manifest, runtime.codec());
                     var previous = stock.legacyStocktake();
                     var priorLedger = previous == null || previous.units() == null
                             ? null
@@ -342,7 +358,7 @@ public final class InventoryCases {
                         restartConditionReview(tx, operator, stock);
                     }
                     tx.save(next, stock.version());
-                    caseSupport.recordReview(tx, operator, stock.merchantId(), "InventoryItem", stock.id(),
+                    eventJournal.recordReview(tx, operator, stock.merchantId(), "InventoryItem", stock.id(),
                             next.version(),
                             "LEGACY_STOCKTAKE_RECORDED", command.reason(),
                             Map.of("physicalEvidenceId", command.physicalEvidenceId(),
@@ -351,13 +367,13 @@ public final class InventoryCases {
                                     stock.onHand(), "reserved",
                                     stock.reserved(), "correctedOnHand", next.onHand(), "releaseLimit",
                                     next.legacyStocktake().releaseLimit()));
-                    caseSupport.emit(tx, operator, "LegacyStocktakeRecorded", next);
+                    eventJournal.emit(tx, operator, "LegacyStocktakeRecorded", next);
                     return next;
                 });
     }
 
     public InventoryItem verifyLegacyFulfillment(Actor operator, String key, VerifyLegacyFulfillment command) {
-        return caseSupport.write(operator, "VerifyLegacyFulfillment", key, command, InventoryItem.class, tx -> {
+        return commandKernel.write(operator, "VerifyLegacyFulfillment", key, command, InventoryItem.class, tx -> {
             stockReviewAccess(tx, operator, command.stockId());
             var order = tx.get(TradeOrder.class, command.orderId());
             require(!order.ownerId().equals(operator.userId()), "SELF_ARBITRATION_FORBIDDEN");
@@ -377,16 +393,16 @@ public final class InventoryCases {
             require(needed <= count.orderUnitsRemaining(), "LEGACY_STOCKTAKE_LIMIT");
             var next = stock.recordStocktake(stock.onHand(), count.clearOrder(order.id(), needed));
             tx.save(next, stock.version());
-            caseSupport.recordReview(tx, operator, stock.merchantId(), "InventoryItem", stock.id(), next.version(),
+            eventJournal.recordReview(tx, operator, stock.merchantId(), "InventoryItem", stock.id(), next.version(),
                     "LEGACY_FULFILLMENT_VERIFIED", command.reason(), Map.of("orderId", order.id(),
                             "physicalEvidenceId", command.physicalEvidenceId(), "warehouseQuantity", needed));
-            caseSupport.emit(tx, operator, "LegacyFulfillmentVerified", next);
+            eventJournal.emit(tx, operator, "LegacyFulfillmentVerified", next);
             return next;
         });
     }
 
     public InventoryItem stock(Actor actor, String key, ScalarRequests.StockAdjust command) {
-        return caseSupport.write(
+        return commandKernel.write(
                 actor,
                 "AdjustStock",
                 key,
@@ -394,16 +410,16 @@ public final class InventoryCases {
                 InventoryItem.class,
                 tx -> {
                     var item = tx.get(InventoryItem.class, command.stockId());
-                    var merchant = caseSupport.merchant(tx, actor, item.merchantId(), "merchant.inventory.adjust");
+                    var merchant = authorization.merchant(tx, actor, item.merchantId(), "merchant.inventory.adjust");
                     require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
-                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                 },
                 tx -> {
                     Checks.text(command.reason(), "ADJUSTMENT_REASON", 500);
                     var item = tx.getForUpdate(InventoryItem.class, command.stockId());
                     var merchant = tx.get(Merchant.class, item.merchantId());
                     require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
-                    caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
                     require(item.version() == command.expectedVersion(), "VERSION_CONFLICT");
                     if (command.delta() < 0 && !item.replenishable()) {
                         var lotOpt = tx.find(ClearanceLot.class, item.id());
@@ -413,7 +429,7 @@ public final class InventoryCases {
                     }
                     var next = item.adjust(command.delta());
                     tx.save(next, item.version());
-                    caseSupport.emit(tx, actor, "StockAdjusted", next);
+                    eventJournal.emit(tx, actor, "StockAdjusted", next);
                     return next;
                 });
     }
