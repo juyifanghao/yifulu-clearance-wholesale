@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
@@ -7,6 +9,8 @@ const admin = createRequire(
   new URL("../../clients/admin-web/package.json", import.meta.url),
 );
 const { runnerImport } = await import(pathToFileURL(admin.resolve("vite")));
+const React = admin("react");
+const { renderToStaticMarkup } = admin("react-dom/server");
 
 const clearanceSource = new URL(
   "../../clients/admin-web/src/pages/merchant/clearance/clearanceHelpers.ts",
@@ -14,6 +18,14 @@ const clearanceSource = new URL(
 );
 const shippingSource = new URL(
   "../../clients/admin-web/src/pages/merchant/shipping/shippingHelpers.ts",
+  import.meta.url,
+);
+const managementHelpersSource = new URL(
+  "../../clients/admin-web/src/domain/managementConsole.ts",
+  import.meta.url,
+);
+const domainLabelsSource = new URL(
+  "../../clients/admin-web/src/constants/domainLabels.ts",
   import.meta.url,
 );
 
@@ -25,6 +37,56 @@ const { module: shipping } = await runnerImport(
   fileURLToPath(shippingSource),
   { configFile: false },
 );
+const { module: managementHelpers } = await runnerImport(
+  fileURLToPath(managementHelpersSource),
+  { configFile: false },
+);
+const { module: domainLabels } = await runnerImport(
+  fileURLToPath(domainLabelsSource),
+  { configFile: false },
+);
+
+async function loadManagementPages() {
+  const src = fileURLToPath(
+    new URL("../../clients/admin-web/src/", import.meta.url),
+  ).replaceAll("\\", "/");
+  const entry = "virtual:management-console-pages-test";
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: { getItem: () => null },
+  });
+  try {
+    return (
+      await runnerImport(entry, {
+        configFile: false,
+        plugins: [
+          {
+            name: "management-console-pages-test-entry",
+            resolveId(id) {
+              if (id === entry) return "\0" + entry;
+            },
+            load(id) {
+              if (id === "\0" + entry) {
+                return [
+                  `export { MerchantsPage } from "/@fs/${src}pages/management/MerchantsPage.tsx";`,
+                  `export { SettingsPage } from "/@fs/${src}pages/management/SettingsPage.tsx";`,
+                  `export { InventoryPage } from "/@fs/${src}pages/management/InventoryPage.tsx";`,
+                ].join("\n");
+              }
+            },
+          },
+        ],
+      })
+    ).module;
+  } finally {
+    if (storage) Object.defineProperty(globalThis, "sessionStorage", storage);
+    else delete globalThis.sessionStorage;
+  }
+}
+
+const { MerchantsPage, SettingsPage, InventoryPage } =
+  await loadManagementPages();
 
 test("clearanceHelpers: constants and conditionLabel resolve known codes and fall back for unknown/empty", () => {
   assert.equal(clearance.CONDITION_OPTIONS.length, 5);
@@ -738,4 +800,370 @@ test("shippingHelpers: shouldApplyAutoTabAfterRefresh applies auto-tab only when
   applyRefreshAutoTab(batch2CapturedEpoch, afterBatch2);
   assert.equal(afterBatch2.state, "COMPLETED");
   assert.equal(activeTab, "DONE");
+});
+
+test("issue #177 managementHelpers: formatMerchantFulfillmentSummary handles all statuses and pickup counts truthfully", () => {
+  // ACTIVE
+  assert.deepEqual(
+    managementHelpers.formatMerchantFulfillmentSummary({
+      status: "ACTIVE",
+      pickupPointCount: 0,
+    }),
+    { label: "全国快递直发", paused: false },
+  );
+  assert.deepEqual(
+    managementHelpers.formatMerchantFulfillmentSummary({
+      status: "ACTIVE",
+      pickupPointCount: 3,
+    }),
+    { label: "3 家自提门店", paused: false },
+  );
+
+  // SUSPENDED (counterexample for #177: must NEVER display "待准入开通")
+  const suspendedNoPickup = managementHelpers.formatMerchantFulfillmentSummary({
+    status: "SUSPENDED",
+    pickupPointCount: 0,
+  });
+  assert.deepEqual(suspendedNoPickup, {
+    label: "全国快递直发（已暂停）",
+    paused: true,
+  });
+  assert.ok(!suspendedNoPickup.label.includes("待准入开通"));
+
+  assert.deepEqual(
+    managementHelpers.formatMerchantFulfillmentSummary({
+      status: "SUSPENDED",
+      pickupPointCount: 2,
+    }),
+    { label: "2 家自提门店（已暂停）", paused: true },
+  );
+
+  // PENDING and raw backend APPLIED
+  assert.deepEqual(
+    managementHelpers.formatMerchantFulfillmentSummary({
+      status: "PENDING",
+      pickupPointCount: 0,
+    }),
+    { label: "待准入开通", paused: false },
+  );
+  assert.deepEqual(
+    managementHelpers.formatMerchantFulfillmentSummary({
+      status: "APPLIED",
+      pickupPointCount: undefined,
+    }),
+    { label: "待准入开通", paused: false },
+  );
+  assert.deepEqual(
+    managementHelpers.formatMerchantFulfillmentSummary({
+      status: "PENDING",
+      pickupPointCount: 1,
+    }),
+    { label: "1 家自提门店（待准入）", paused: false },
+  );
+
+  // REJECTED (distinct from 待准入开通)
+  assert.deepEqual(
+    managementHelpers.formatMerchantFulfillmentSummary({
+      status: "REJECTED",
+      pickupPointCount: 0,
+    }),
+    { label: "未开通（已驳回）", paused: false },
+  );
+  assert.deepEqual(
+    managementHelpers.formatMerchantFulfillmentSummary({
+      status: "REJECTED",
+      pickupPointCount: 1,
+    }),
+    { label: "1 家自提门店（已驳回）", paused: false },
+  );
+
+  // Invalid / negative pickupPointCount sanitized safely
+  assert.deepEqual(
+    managementHelpers.formatMerchantFulfillmentSummary({
+      status: "SUSPENDED",
+      pickupPointCount: -2,
+    }),
+    { label: "全国快递直发（已暂停）", paused: true },
+  );
+});
+
+test("issue #177 MerchantsPage SSR: suspended merchants never show 待准入开通", () => {
+  const suspendedMerchants = [
+    {
+      id: "mer_susp_1",
+      name: "暂停快递商家",
+      owner: "账号 A",
+      category: "五金工具",
+      status: "SUSPENDED",
+      sellerType: "MERCHANT",
+      products: 12,
+      paidAmount: 0,
+      pickupPointCount: 0,
+      joinedAt: "2026-10-01",
+      logo: "暂",
+    },
+    {
+      id: "mer_susp_2",
+      name: "暂停自提商家",
+      owner: "账号 B",
+      category: "百货",
+      status: "SUSPENDED",
+      sellerType: "FACTORY",
+      products: 5,
+      paidAmount: 1000,
+      pickupPointCount: 2,
+      joinedAt: "2026-10-02",
+      logo: "提",
+    },
+  ];
+  const html = renderToStaticMarkup(
+    React.createElement(MerchantsPage, { merchants: suspendedMerchants }),
+  );
+  assert.ok(html.includes("全国快递直发（已暂停）"));
+  assert.ok(html.includes("2 家自提门店（已暂停）"));
+  assert.ok(!html.includes("待准入开通"));
+});
+
+test("issue #178 domainLabels & SettingsPage: PII rotation and every backend audit command/target are localized and grouped", () => {
+  // Specific #178 regression checks
+  assert.equal(
+    domainLabels.humanizeAuditCommand("ReencryptSensitiveAggregates"),
+    "敏感数据在线重加密轮换",
+  );
+  assert.equal(
+    domainLabels.humanizeAuditTarget("AggregateSnapshot"),
+    "敏感聚合快照",
+  );
+  assert.equal(
+    domainLabels.classifyAuditGroup("ReencryptSensitiveAggregates"),
+    "系统与安全",
+  );
+  assert.notEqual(
+    domainLabels.classifyAuditGroup("ReencryptSensitiveAggregates"),
+    "交易与订单",
+  );
+
+  // Sibling classification fixes
+  assert.equal(domainLabels.classifyAuditGroup("DeleteAccount"), "权限与账号");
+  assert.equal(domainLabels.classifyAuditGroup("VerifyBankReceipt"), "财务与开票");
+  assert.equal(domainLabels.classifyAuditGroup("ClaimBankPayment"), "财务与开票");
+  assert.equal(domainLabels.classifyAuditGroup("WechatPaymentVerified"), "财务与开票");
+  assert.equal(domainLabels.classifyAuditGroup("WechatRefundAuthorized"), "财务与开票");
+  assert.equal(domainLabels.classifyAuditGroup("WechatRefundVerified"), "财务与开票");
+  assert.equal(domainLabels.classifyAuditGroup("WechatRefundAbnormal"), "财务与开票");
+  assert.equal(
+    domainLabels.classifyAuditGroup("WechatAbnormalRefundResolvedOffline"),
+    "财务与开票",
+  );
+  assert.equal(domainLabels.classifyAuditGroup("RotateSupplierApiKey"), "商家与准入");
+  assert.equal(domainLabels.classifyAuditGroup("VerifyLegacyFulfillment"), "商品与类目");
+  assert.equal(domainLabels.classifyAuditGroup("VerifyLegacyRestockUnit"), "商品与类目");
+  assert.equal(domainLabels.classifyAuditGroup("RecordLegacyStocktake"), "商品与类目");
+
+  // Prototype-key safety on audit humanizers
+  assert.equal(domainLabels.humanizeAuditCommand("constructor"), "constructor");
+  assert.equal(domainLabels.humanizeAuditTarget("toString"), "toString");
+  assert.equal(domainLabels.humanizeAuditTarget(""), "业务对象");
+
+  // Backend parity gate: every CommandId / AuditAction command & AuditEntry targetType must be mapped in Chinese
+  const marketCaseDir = fileURLToPath(
+    new URL("../../market-case/src/main/java", import.meta.url),
+  );
+  const commandIdPath = fileURLToPath(
+    new URL("../../market-case/src/main/java/com/yifulu/market/cases/CommandId.java", import.meta.url),
+  );
+  const auditActionPath = fileURLToPath(
+    new URL(
+      "../../market-domain/src/main/java/com/yifulu/market/domain/operations/model/valobj/AuditAction.java",
+      import.meta.url,
+    ),
+  );
+  const walkJava = (dir) =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return walkJava(full);
+      return entry.name.endsWith(".java") ? [full] : [];
+    });
+
+  const backendCommands = new Set();
+  const commandIdSrc = fs.readFileSync(commandIdPath, "utf8");
+  const commandIdBody = commandIdSrc.slice(
+    commandIdSrc.indexOf("public enum CommandId"),
+    commandIdSrc.indexOf("private static final Map"),
+  );
+  for (const m of commandIdBody.matchAll(
+    /[A-Z0-9_]+\s*\(\s*(?:null|"[^"]+")\s*,\s*"([A-Z][A-Za-z0-9]+)"\s*\)/g,
+  )) {
+    backendCommands.add(m[1]);
+  }
+  const auditActionSrc = fs.readFileSync(auditActionPath, "utf8");
+  for (const m of auditActionSrc.matchAll(/[A-Z0-9_]+\s*\(\s*"([A-Z][A-Za-z0-9]+)"\s*\)/g)) {
+    backendCommands.add(m[1]);
+  }
+
+  const backendTargets = new Set(["AggregateSnapshot"]);
+  for (const file of walkJava(marketCaseDir)) {
+    const src = fs.readFileSync(file, "utf8");
+    for (const m of src.matchAll(
+      /commandKernel\.(?:write|writeWithIdentity|executeWithReceipt)\s*\(([^;]{1,800})\)/gs,
+    )) {
+      const clsMatch = m[1].match(/\b([A-Z][A-Za-z0-9]+)\.class\b/);
+      if (clsMatch) {
+        backendTargets.add(clsMatch[1]);
+      }
+    }
+  }
+
+  assert.ok(backendCommands.size >= 85, `Expected >=85 backend audit commands, got ${backendCommands.size}`);
+  const missingCommands = [...backendCommands].filter(
+    (cmd) =>
+      !Object.prototype.hasOwnProperty.call(domainLabels.AUDIT_COMMAND_LABEL, cmd) ||
+      domainLabels.humanizeAuditCommand(cmd) === cmd,
+  );
+  assert.deepEqual(
+    missingCommands,
+    [],
+    `Unlocalized backend audit commands: ${missingCommands.join(", ")}`,
+  );
+
+  const missingTargets = [...backendTargets].filter(
+    (tgt) =>
+      !Object.prototype.hasOwnProperty.call(domainLabels.AUDIT_TARGET_LABEL, tgt) ||
+      domainLabels.humanizeAuditTarget(tgt) === tgt,
+  );
+  assert.deepEqual(
+    missingTargets,
+    [],
+    `Unlocalized backend audit targets: ${missingTargets.join(", ")}`,
+  );
+
+  // Every backend command must classify into one of the filterable AUDIT_GROUPS
+  const validGroups = new Set(domainLabels.AUDIT_GROUPS);
+  for (const cmd of backendCommands) {
+    const group = domainLabels.classifyAuditGroup(cmd);
+    assert.ok(validGroups.has(group), `${cmd} classified into unknown group ${group}`);
+  }
+
+  // SettingsPage SSR filter dropdown exposes 系统与安全 and preserves 权限与账号
+  const settingsHtml = renderToStaticMarkup(
+    React.createElement(SettingsPage, {
+      isPlatform: true,
+      access: {
+        kind: "authenticated",
+        scope: "platform",
+        userId: "usr_admin",
+        platformRoles: ["ADMIN"],
+        permissions: ["platform.audit.read"],
+        memberMerchantIds: [],
+      },
+    }),
+  );
+  assert.ok(settingsHtml.includes("系统与安全"));
+  assert.ok(settingsHtml.includes("权限与账号"));
+});
+
+test("issue #182 managementHelpers & InventoryPage: partial pagination discloses loaded scope and offers quick-load", () => {
+  const makeProducts = (count) =>
+    Array.from({ length: count }, (_, idx) => ({
+      id: `prd_${idx + 1}`,
+      title: `测试商品 ${idx + 1}`,
+      category: "HARDWARE",
+      mode: idx % 4 === 0 ? "clearance" : "wholesale",
+      price: 100,
+      stock: idx < 3 ? 2 : 40,
+      sold: 10,
+      status: "PUBLISHED",
+      merchantId: "mer_1",
+      merchantName: "测试商家",
+      stockRestricted: false,
+    }));
+
+  const page1 = makeProducts(100);
+
+  // Partial dataset (hasMoreProducts = true)
+  const partialAll = managementHelpers.buildInventoryKpiSummary({
+    products: page1,
+    modeTab: "all",
+    warningLine: 5,
+    hasMoreProducts: true,
+  });
+  assert.equal(partialAll.isPartial, true);
+  assert.equal(partialAll.loadedTotalCount, 100);
+  assert.equal(partialAll.lowStockWarnings, 3);
+  assert.equal(partialAll.managedCountTitle, "已加载商品数");
+  assert.equal(partialAll.managedCountDisplay, "100+");
+  assert.equal(partialAll.allTabCountDisplay, "100+");
+  assert.ok(partialAll.partialNotice?.includes("当前仅统计已加载的 100 款商品"));
+  assert.ok(partialAll.lowStockNote.includes("仅统计已加载分页"));
+  assert.ok(partialAll.availableStockNote?.includes("仅统计已加载 100 款"));
+  assert.ok(partialAll.totalSoldNote?.includes("仅统计已加载 100 款"));
+  assert.ok(partialAll.managedCountNote.includes("还有更多"));
+
+  // Partial dataset on filtered modeTab avoids speculative "+" on filtered subset count
+  const partialWholesale = managementHelpers.buildInventoryKpiSummary({
+    products: page1,
+    modeTab: "wholesale",
+    warningLine: 5,
+    hasMoreProducts: true,
+  });
+  assert.equal(partialWholesale.scopedCount, 75);
+  assert.equal(partialWholesale.managedCountDisplay, "75");
+  assert.ok(partialWholesale.partialNotice?.includes("100 款商品"));
+
+  // Complete dataset (hasMoreProducts = false): exact totals, zero partial warning noise
+  const complete = managementHelpers.buildInventoryKpiSummary({
+    products: page1,
+    modeTab: "all",
+    warningLine: 5,
+    hasMoreProducts: false,
+  });
+  assert.equal(complete.isPartial, false);
+  assert.equal(complete.managedCountTitle, "在管商品数");
+  assert.equal(complete.managedCountDisplay, "100");
+  assert.equal(complete.allTabCountDisplay, "100");
+  assert.equal(complete.partialNotice, null);
+  assert.equal(complete.availableStockNote, null);
+  assert.equal(complete.totalSoldNote, null);
+  assert.equal(complete.lowStockNote, "≤ 5 件");
+  assert.equal(complete.managedCountNote, "批发 75 · 清仓 25");
+
+  // Restricted inventory permission keeps honest restriction notes
+  const restricted = managementHelpers.buildInventoryKpiSummary({
+    products: page1.slice(0, 5).map((p) => ({ ...p, stockRestricted: true })),
+    modeTab: "all",
+    warningLine: 5,
+    hasMoreProducts: true,
+  });
+  assert.equal(restricted.allRestricted, true);
+  assert.equal(restricted.availableStockNote, "无库存查看权限");
+  assert.equal(restricted.lowStockNote, "无库存查看权限");
+  assert.equal(restricted.totalSoldNote, "无库存查看权限");
+
+  // SSR render with hasMoreProducts = true shows top notice + quick-load button + partial KPIs
+  const partialHtml = renderToStaticMarkup(
+    React.createElement(InventoryPage, {
+      products: page1,
+      hasMoreProducts: true,
+      loadingMoreProducts: false,
+      onLoadMoreProducts: () => undefined,
+    }),
+  );
+  assert.ok(partialHtml.includes("当前仅统计已加载的 100 款商品"));
+  assert.ok(partialHtml.includes("立即加载更多商品"));
+  assert.ok(partialHtml.includes("已加载商品数"));
+  assert.ok(partialHtml.includes("100+"));
+  assert.ok(partialHtml.includes("仅统计已加载分页"));
+
+  // SSR render with hasMoreProducts = false shows exact totals without partial banner
+  const completeHtml = renderToStaticMarkup(
+    React.createElement(InventoryPage, {
+      products: page1.slice(0, 20),
+      hasMoreProducts: false,
+      loadingMoreProducts: false,
+      onLoadMoreProducts: () => undefined,
+    }),
+  );
+  assert.ok(!completeHtml.includes("当前仅统计已加载"));
+  assert.ok(!completeHtml.includes("立即加载更多商品"));
+  assert.ok(completeHtml.includes("在管商品数"));
 });
