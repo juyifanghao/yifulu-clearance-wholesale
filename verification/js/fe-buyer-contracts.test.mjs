@@ -19,6 +19,9 @@ const invoiceDomain = await loadDomain("invoicePresentation.ts");
 const errorCatalog = await loadDomain("errorCatalog.ts");
 const listingAvailability = await loadDomain("listingAvailability.ts");
 const mpErrors = createRequire(import.meta.url)("../../clients/mini-program/utils/errors.js");
+const mpListingAvailability = createRequire(import.meta.url)(
+  "../../clients/mini-program/utils/listingAvailability.js",
+);
 
 test("Issue #115: late bank payment exception never renders as pending payment and clearly reports paused fulfillment", () => {
   const sampleA = {
@@ -332,6 +335,103 @@ test("Issue #154: commercial disclosures never fabricate MERCHANT or 认证经�
   assert.doesNotMatch(checkoutSrc, /认证经营主体/);
   assert.doesNotMatch(checkoutSrc, /\?\?\s*"MERCHANT"/);
   assert.doesNotMatch(checkoutSrc, /\|\|\s*"MERCHANT"/);
+});
+
+test("Issue #192: mini-program listingAvailability classifier and three-state buildDisclosureView never mislabel missing sellerType as merchant", () => {
+  // Authoritative unavailable errors vs transient errors
+  for (const unavailable of [
+    { code: "LISTING_NOT_PUBLISHED", status: 422 },
+    { code: "NOT_FOUND", status: 404 },
+    { code: "MERCHANT_NOT_ACTIVE", status: 422 },
+    { code: "INVALID_LISTING_STATE", status: 422 },
+    { code: "LISTING_EXPIRED", status: 422 },
+    { status: 404 },
+  ]) {
+    assert.equal(mpListingAvailability.isListingUnavailableError(unavailable), true);
+  }
+  for (const transient of [
+    { code: "OUT_OF_STOCK", status: 409 },
+    { code: "CHECKOUT_CHANGED_REPREVIEW", status: 409 },
+    { code: "INTERNAL_ERROR", status: 500 },
+    { network: true, message: "网络超时，请重试" },
+    null,
+    undefined,
+  ]) {
+    assert.equal(mpListingAvailability.isListingUnavailableError(transient), false);
+  }
+
+  assert.equal(mpListingAvailability.isListingStatusUnavailable({ state: "SUSPENDED" }), true);
+  assert.equal(mpListingAvailability.isListingStatusUnavailable({ published: false }), true);
+  assert.equal(mpListingAvailability.isListingStatusUnavailable({ state: "PUBLISHED" }), false);
+  assert.equal(mpListingAvailability.isListingStatusUnavailable({ id: "lst_1" }), false);
+
+  // Three-state buildDisclosureView: missing sellerType or empty valid items MUST return null
+  for (const badInput of [
+    null,
+    undefined,
+    { sellerType: "", shopLegalName: "", shopName: "", method: "SHIP" },
+    { sellerType: "   ", method: "SHIP" },
+    { sellerType: "SELF_OPERATED", hasValidItems: false, method: "SHIP" },
+    { sellerType: "MERCHANT", hasValidItems: false, method: "SHIP" },
+  ]) {
+    assert.equal(mpListingAvailability.buildDisclosureView(badInput), null);
+  }
+
+  // Self-operated listing disclosure
+  const selfView = mpListingAvailability.buildDisclosureView({
+    sellerType: "SELF_OPERATED",
+    shopLegalName: "浙江易富路自营供应链有限公司",
+    fulfillmentModes: ["COMPANY_WAREHOUSE"],
+    method: "SHIP",
+    quote: { freightCents: 0 },
+    hasValidItems: true,
+  });
+  assert.ok(selfView);
+  assert.equal(selfView.sellerSubject, "平台自营（浙江易富路自营供应链有限公司）");
+  assert.equal(selfView.fulfillmentSubject, "平台自营发货");
+  assert.equal(selfView.invoiceRule, "支持在线开具电子普票 / 专票");
+  assert.equal(selfView.freightRule, "免运费");
+
+  // Third-party merchant listing disclosure
+  const merchantView = mpListingAvailability.buildDisclosureView({
+    sellerType: "MERCHANT",
+    shopName: "义乌源头厂",
+    fulfillmentModes: ["COMPANY_WAREHOUSE"],
+    method: "SHIP",
+    quote: { freightCents: 1500 },
+    hasValidItems: true,
+  });
+  assert.ok(merchantView);
+  assert.equal(merchantView.sellerSubject, "义乌源头厂（商家直收）");
+  assert.equal(merchantView.fulfillmentSubject, "商家直发");
+  assert.equal(merchantView.invoiceRule, "由卖家开票，请联系商家");
+  assert.equal(merchantView.freightRule, "¥15.00");
+
+  // Source wiring guards for mini-program detail & checkout
+  const mpDetailJs = fs.readFileSync(
+    new URL("../../clients/mini-program/pages/detail/index.js", import.meta.url),
+    "utf8",
+  );
+  const mpDetailWxml = fs.readFileSync(
+    new URL("../../clients/mini-program/pages/detail/index.wxml", import.meta.url),
+    "utf8",
+  );
+  const mpCheckoutJs = fs.readFileSync(
+    new URL("../../clients/mini-program/pages/checkout/index.js", import.meta.url),
+    "utf8",
+  );
+  const mpCheckoutWxml = fs.readFileSync(
+    new URL("../../clients/mini-program/pages/checkout/index.wxml", import.meta.url),
+    "utf8",
+  );
+  assert.match(mpDetailJs, /isListingUnavailableError/);
+  assert.match(mpDetailWxml, /listingUnavailable/);
+  assert.match(mpCheckoutJs, /isListingUnavailableError/);
+  assert.match(mpCheckoutJs, /buildDisclosureView/);
+  assert.doesNotMatch(mpCheckoutJs, /"待结算商品"/);
+  assert.doesNotMatch(mpCheckoutJs, /认证入驻商家/);
+  assert.match(mpCheckoutWxml, /listingUnavailable/);
+  assert.match(mpCheckoutWxml, /contextLoadFailed/);
 });
 
 test("Issue #194 web parity: formatBuyerInvoiceReason strips internal refund_as_* IDs on buyer storefront while keeping finance raw traceability", () => {

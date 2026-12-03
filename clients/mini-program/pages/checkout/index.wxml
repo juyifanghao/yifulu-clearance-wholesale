@@ -20,6 +20,26 @@
     </view>
   </view>
 
+  <view wx:elif="{{listingUnavailable}}" class="state-card">
+    <view class="state-title">当前商品已下架或不可购买</view>
+    <view class="muted">{{blockedReason || '商品尚未上架或已下架，暂不可购买'}}</view>
+    <view class="state-action row-inline" style="justify-content:center">
+      <view wx:if="{{fromCart}}" class="btn btn-primary" bindtap="backCart">返回进货车</view>
+      <view wx:else="" class="btn btn-primary" bindtap="backHome">返回商城首页</view>
+      <view class="btn btn-ghost" bindtap="backPrev">返回上一页</view>
+    </view>
+  </view>
+
+  <view wx:elif="{{contextLoadFailed && !previewItems.length}}" class="state-card">
+    <view class="state-title">商品详情加载失败</view>
+    <view class="muted">{{detailLoadError || '商品详情加载异常，请点击重新加载'}}</view>
+    <view class="state-action row-inline" style="justify-content:center">
+      <view class="btn btn-primary" bindtap="retryLoadContext">重新加载</view>
+      <view wx:if="{{fromCart}}" class="btn btn-ghost" bindtap="backCart">返回进货车</view>
+      <view wx:else="" class="btn btn-ghost" bindtap="backPrev">返回上一页</view>
+    </view>
+  </view>
+
   <block wx:else="">
     <view wx:if="{{detailLoadError}}" class="note" bindtap="retryLoadContext">
       {{detailLoadError}} · 点击重试
@@ -205,8 +225,8 @@
           <view class="muted">{{method === 'PICKUP' ? '门店自提' : '快递物流'}}</view>
         </block>
       </view>
-      <button wx:if="{{negotiatedQuoteFailed && !quote}}" class="primary checkout-submit-btn" bindtap="fallbackToListingPrice" loading="{{busy}}" disabled="{{busy}}">改按挂牌原价</button>
-      <button wx:else="" class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || pendingTx}}">{{pendingTx ? '请先核对原订单' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单'))}}</button>
+      <button wx:if="{{negotiatedQuoteFailed && !quote}}" class="primary checkout-submit-btn" bindtap="fallbackToListingPrice" loading="{{busy}}" disabled="{{busy || listingUnavailable || contextLoading || contextLoadFailed || !previewItems.length}}">改按挂牌原价</button>
+      <button wx:else="" class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || pendingTx || listingUnavailable || contextLoading || contextLoadFailed || !previewItems.length}}">{{pendingTx ? '请先核对原订单' : (contextLoadFailed ? '请先重新加载' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单')))}}</button>
     </view>
   </block>
 </view>

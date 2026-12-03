@@ -1,5 +1,10 @@
 const ui = require("../../utils/ui");
 const { shanghaiDateText } = require("../../utils/format");
+const {
+  isListingUnavailableError,
+  isListingStatusUnavailable,
+  resolveListingUnavailableMessage,
+} = require("../../utils/listingAvailability");
 const { api, run, money, form } = ui;
 
 function tomorrowDate() {
@@ -88,6 +93,8 @@ Page({
     visitTime: "10:00",
     visitAt: "",
     busy: false,
+    listingUnavailable: false,
+    unavailableReason: "",
     error: "",
     errorRef: "",
     authState: "",
@@ -192,9 +199,23 @@ Page({
         !isTakeAll &&
         Number.isInteger(qtyNum) &&
         qtyNum + stepQty <= (x.available || 0),
-      canSubmit: !hint && (x.available || 0) > 0,
+      canSubmit: !hint && (x.available || 0) > 0 && !isListingStatusUnavailable(x),
       activeUnitPriceText: money(unitCents),
       estSubtotalText: money(unitCents * (isTakeAll ? 1 : validQty)),
+    });
+  },
+  enterUnavailableState(cause) {
+    this.setData({
+      listingUnavailable: true,
+      unavailableReason: resolveListingUnavailableMessage(cause),
+      item: null,
+      pickupPoints: [],
+      canSubmit: false,
+      sheetOpen: false,
+      clearanceSheetOpen: false,
+      error: "",
+      errorRef: "",
+      authState: "",
     });
   },
   applyNextTier() {
@@ -205,6 +226,11 @@ Page({
   },
   load(targetId) {
     const listingId = targetId || this.data.id;
+    const isSiblingSwitch =
+      Boolean(targetId) &&
+      Boolean(this.data.id) &&
+      targetId !== this.data.id &&
+      Boolean(this.data.item);
     return run(this, async () => {
       let names = this.data.categoryNames;
       if (!names) {
@@ -216,9 +242,42 @@ Page({
           names = {};
         }
       }
-      const raw = await api.request(
-        "/api/catalog/" + encodeURIComponent(listingId),
-      );
+      let raw;
+      try {
+        raw = await api.request(
+          "/api/catalog/" + encodeURIComponent(listingId),
+        );
+      } catch (err) {
+        if (isListingUnavailableError(err)) {
+          if (isSiblingSwitch) {
+            const nextSiblings = (this.data.siblingList || []).map((s) =>
+              s.listingId === listingId
+                ? Object.assign({}, s, { available: 0, soldOut: true })
+                : s,
+            );
+            this.setData({
+              siblingList: nextSiblings,
+              error: "所选规格已下架，请选择其他规格",
+              errorRef: "",
+            });
+            return;
+          }
+          this.enterUnavailableState(err);
+          return;
+        }
+        throw err;
+      }
+      if (!raw || isListingStatusUnavailable(raw)) {
+        if (isSiblingSwitch) {
+          this.setData({
+            error: "所选规格已下架，请选择其他规格",
+            errorRef: "",
+          });
+          return;
+        }
+        this.enterUnavailableState({ code: "LISTING_NOT_PUBLISHED" });
+        return;
+      }
       const decorated = Object.assign({}, ui.decorateListing(raw, names), {
         freightText:
           raw.deliveryFeeCents > 0
@@ -250,6 +309,8 @@ Page({
           : [];
       this.setData({
         id: raw.id,
+        listingUnavailable: false,
+        unavailableReason: "",
         pickupPoints,
         images: ui.images(raw),
         swiperIndex: 0,
@@ -358,28 +419,101 @@ Page({
   openCart() {
     ui.go("/pages/cart/index");
   },
+  backHome() {
+    ui.go("/pages/home/index");
+  },
+  backPrev() {
+    if (typeof wx.navigateBack === "function") {
+      wx.navigateBack({
+        fail: () => {
+          ui.go("/pages/home/index");
+        },
+      });
+      return;
+    }
+    ui.go("/pages/home/index");
+  },
   buy() {
-    if (!api.requireLogin()) return;
+    if (!api.requireLogin()) return Promise.resolve();
+    if (this.data.busy) return Promise.resolve();
+    if (
+      this.data.listingUnavailable ||
+      !this.data.item ||
+      isListingStatusUnavailable(this.data.item)
+    ) {
+      this.enterUnavailableState({ code: "LISTING_NOT_PUBLISHED" });
+      return Promise.resolve();
+    }
     if (!this.data.canSubmit) {
       this.setData({
         error: this.data.qtyHint || "当前商品暂不可购买",
         errorRef: "",
       });
-      return;
+      return Promise.resolve();
     }
-    this.setData({ sheetOpen: false, clearanceSheetOpen: false });
-    wx.setStorageSync("market.checkout.fromCart", false);
-    wx.setStorageSync("market.checkout.selections", [
-      {
-        listingId: this.data.id,
-        quantity: Number(this.data.qty),
-        quotationId: "",
-      },
-    ]);
-    ui.go("/pages/checkout/index");
+    const listingId = this.data.id;
+    const requestedQty = Number(this.data.qty);
+    return run(this, async () => {
+      if (listingId && api && typeof api.request === "function") {
+        let latest;
+        try {
+          latest = await api.request(
+            "/api/catalog/" + encodeURIComponent(listingId),
+          );
+        } catch (err) {
+          if (isListingUnavailableError(err)) {
+            this.enterUnavailableState(err);
+            return;
+          }
+          throw err;
+        }
+        if (!latest || isListingStatusUnavailable(latest)) {
+          this.enterUnavailableState({ code: "LISTING_NOT_PUBLISHED" });
+          return;
+        }
+        const availabilitySoldOut =
+          latest.availability !== undefined &&
+          latest.availability !== "AVAILABLE";
+        const stockDepleted =
+          latest.available !== undefined &&
+          latest.available !== null &&
+          Number(latest.available) <= 0;
+        if (availabilitySoldOut || stockDepleted) {
+          const refreshed = Object.assign({}, this.data.item, latest, {
+            available: Number(latest.available || 0),
+          });
+          this.syncQuantity(requestedQty, refreshed);
+          this.setData({
+            sheetOpen: false,
+            clearanceSheetOpen: false,
+            error: "当前商品暂时无货或暂不可售",
+            errorRef: "",
+          });
+          return;
+        }
+      }
+      this.setData({ sheetOpen: false, clearanceSheetOpen: false });
+      wx.setStorageSync("market.checkout.fromCart", false);
+      wx.setStorageSync("market.checkout.selections", [
+        {
+          listingId,
+          quantity: requestedQty,
+          quotationId: "",
+        },
+      ]);
+      ui.go("/pages/checkout/index");
+    });
   },
   add() {
     if (!api.requireLogin()) return Promise.resolve();
+    if (
+      this.data.listingUnavailable ||
+      !this.data.item ||
+      isListingStatusUnavailable(this.data.item)
+    ) {
+      this.enterUnavailableState({ code: "LISTING_NOT_PUBLISHED" });
+      return Promise.resolve();
+    }
     if (!this.data.canSubmit) {
       this.setData({
         error: this.data.qtyHint || "请调整为符合起批规则的数量",
@@ -388,15 +522,24 @@ Page({
       return Promise.resolve();
     }
     return run(this, async () => {
-      const nextCart = await api.command("cart.batchChange", {
-        items: [
-          {
-            listingId: this.data.id,
-            delta: Number(this.data.qty),
-            selected: true,
-          },
-        ],
-      });
+      let nextCart;
+      try {
+        nextCart = await api.command("cart.batchChange", {
+          items: [
+            {
+              listingId: this.data.id,
+              delta: Number(this.data.qty),
+              selected: true,
+            },
+          ],
+        });
+      } catch (err) {
+        if (isListingUnavailableError(err)) {
+          this.enterUnavailableState(err);
+          return;
+        }
+        throw err;
+      }
       const cartCount = ui.syncCartBadge(nextCart);
       this.setData({ sheetOpen: false, cartCount });
       if (typeof wx.showToast === "function") {
@@ -406,6 +549,14 @@ Page({
   },
   inquire() {
     if (!api.requireLogin()) return Promise.resolve();
+    if (
+      this.data.listingUnavailable ||
+      !this.data.item ||
+      isListingStatusUnavailable(this.data.item)
+    ) {
+      this.enterUnavailableState({ code: "LISTING_NOT_PUBLISHED" });
+      return Promise.resolve();
+    }
     if (!this.data.canSubmit) {
       this.setData({
         error: this.data.qtyHint || "请确认采购数量",
@@ -414,17 +565,33 @@ Page({
       return Promise.resolve();
     }
     return run(this, async () => {
-      await api.command("quotation.request", {
-        lotId: this.data.id,
-        quantity: Number(this.data.qty),
-        message: this.data.message || "申请议价",
-      });
+      try {
+        await api.command("quotation.request", {
+          lotId: this.data.id,
+          quantity: Number(this.data.qty),
+          message: this.data.message || "申请议价",
+        });
+      } catch (err) {
+        if (isListingUnavailableError(err)) {
+          this.enterUnavailableState(err);
+          return;
+        }
+        throw err;
+      }
       this.setData({ clearanceSheetOpen: false });
       ui.go("/pages/quotes/index");
     });
   },
   appointment() {
     if (!api.requireLogin()) return Promise.resolve();
+    if (
+      this.data.listingUnavailable ||
+      !this.data.item ||
+      isListingStatusUnavailable(this.data.item)
+    ) {
+      this.enterUnavailableState({ code: "LISTING_NOT_PUBLISHED" });
+      return Promise.resolve();
+    }
     return run(this, async () => {
       const rawTime =
         this.data.visitAt ||
@@ -438,11 +605,19 @@ Page({
       if (!Number.isFinite(dt.getTime())) {
         throw new Error("请选择预约日期和时间");
       }
-      await api.command("appointment.request", {
-        lotId: this.data.id,
-        requestedAt: dt.toISOString(),
-        message: this.data.message || "预约到仓看货",
-      });
+      try {
+        await api.command("appointment.request", {
+          lotId: this.data.id,
+          requestedAt: dt.toISOString(),
+          message: this.data.message || "预约到仓看货",
+        });
+      } catch (err) {
+        if (isListingUnavailableError(err)) {
+          this.enterUnavailableState(err);
+          return;
+        }
+        throw err;
+      }
       this.setData({ clearanceSheetOpen: false });
       if (typeof wx.showToast === "function") {
         wx.showToast({
