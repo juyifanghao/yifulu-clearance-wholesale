@@ -17,17 +17,31 @@ import com.yifulu.market.types.Checks;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 物流轨迹查询与电子面单取号用例（统一鉴权与 fail-closed 转发）。 */
 public final class LogisticsQueryCases {
-    private final CaseSupport caseSupport;
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization authorization;
+    private final CaseRuntime runtime;
     private final LogisticsTrackingPort tracking;
     private final WaybillPort waybill;
 
     public LogisticsQueryCases(CaseSupport support, LogisticsTrackingPort tracking, WaybillPort waybill) {
-        this.caseSupport = support;
+        this(support, support, support, tracking, waybill);
+    }
+
+    public LogisticsQueryCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            CaseRuntime runtime,
+            LogisticsTrackingPort tracking,
+            WaybillPort waybill) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.tracking = tracking;
         this.waybill = waybill;
     }
@@ -56,16 +70,16 @@ public final class LogisticsQueryCases {
                 String receiverAddress,
                 Instant shippedAt,
                 boolean received) {}
-        var input = caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, trackingViewer);
+        var input = runtime.uow().readOnly(tx -> {
+            authorization.user(tx, trackingViewer);
             var shipment = tx.get(Shipment.class, Checks.text(shipmentId, "SHIPMENT", 80));
             boolean allowed = shipment.ownerId().equals(trackingViewer.userId())
-                    || caseSupport.hasMerchantAny(tx, trackingViewer, shipment.merchantId(),
+                    || authorization.hasMerchantAny(tx, trackingViewer, shipment.merchantId(),
                             Set.of("merchant.order.read", "merchant.order.ship", "merchant.aftersales.read"))
                     || (shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                             && !shipment.supplierId().isEmpty()
-                            && caseSupport.isActiveSupplierMember(tx, trackingViewer, shipment.supplierId()))
-                    || caseSupport.hasPlatformAny(tx, trackingViewer,
+                            && authorization.isActiveSupplierMember(tx, trackingViewer, shipment.supplierId()))
+                    || authorization.hasPlatformAny(tx, trackingViewer,
                             Set.of("platform.order.read", "platform.aftersales.decide", "platform.payment.verify"));
             require(allowed, "NOT_FOUND");
             require(shipment.method() == DeliveryMethod.SHIP, "PICKUP_HAS_NO_TRACKING");
@@ -129,20 +143,20 @@ public final class LogisticsQueryCases {
     public WaybillPort.WaybillResult issueWaybill(Actor fulfillmentOperator, String key,
             ScalarRequests.WaybillIssue command) {
         Checks.notNull(command, "WAYBILL_ISSUE");
-        var issue = caseSupport.uow.transact(tx -> {
-            caseSupport.lockActiveUser(tx, fulfillmentOperator);
+        var issue = runtime.uow().transact(tx -> {
+            authorization.lockActiveUser(tx, fulfillmentOperator);
             var context = waybillRequest(tx, fulfillmentOperator, command);
             String requestKey = key == null
-                    ? caseSupport.security.hash(caseSupport.codec.encode(command) + ":" + context.shippedQuantity())
+                    ? runtime.security().hash(runtime.codec().encode(command) + ":" + context.shippedQuantity())
                     : key;
-            var identity = caseSupport.receiptIdentity(fulfillmentOperator, "IssueWaybill", requestKey, command);
+            var identity = commandKernel.receiptIdentity(fulfillmentOperator, "IssueWaybill", requestKey, command);
             var prior = tx.findForUpdate(CommandReceipt.class, identity.id());
             if (prior.isPresent()) {
                 var receipt = prior.get();
                 require(receipt.fingerprint().equals(identity.fingerprint()), "IDEMPOTENCY_CONFLICT");
                 require(receipt.resultType().equals("WaybillResult"), "WAYBILL_OUTCOME_UNKNOWN");
                 return new WaybillReservation(identity.id(), null,
-                        caseSupport.codec.decode(receipt.resultJson(), WaybillPort.WaybillResult.class));
+                        runtime.codec().decode(receipt.resultJson(), WaybillPort.WaybillResult.class));
             }
             context.requireShippable();
             var stocks = context.order().lines().stream().filter(context::handles)
@@ -151,33 +165,33 @@ public final class LogisticsQueryCases {
             require(waybillConfigured(), "WAYBILL_NOT_CONFIGURED");
             tx.save(new CommandReceipt(identity.id(), 0, fulfillmentOperator.userId(), "IssueWaybill",
                     identity.fingerprint(),
-                    "WaybillPending", caseSupport.codec.encode(command), caseSupport.now()), -1);
+                    "WaybillPending", runtime.codec().encode(command), runtime.now()), -1);
             return new WaybillReservation(identity.id(), context.request(), null);
         });
         if (issue.replay() != null) {
-            caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(true));
+            commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(true));
             return issue.replay();
         }
         WaybillPort.WaybillResult issued;
         try {
             issued = waybill.create(issue.request(), issue.reference());
         } catch (RuntimeException unavailable) {
-            caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
+            commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
             throw new BusinessException("WAYBILL_OUTCOME_UNKNOWN");
         }
-        caseSupport.uow.transact(tx -> {
+        runtime.uow().transact(tx -> {
             var receipt = tx.getForUpdate(CommandReceipt.class, issue.reference());
             tx.save(new CommandReceipt(receipt.id(), receipt.version() + 1, receipt.ownerId(), receipt.command(),
-                    receipt.fingerprint(), "WaybillResult", caseSupport.codec.encode(issued), receipt.createdAt()),
+                    receipt.fingerprint(), "WaybillResult", runtime.codec().encode(issued), receipt.createdAt()),
                     receipt.version());
             return null;
         });
-        var finalResult = caseSupport.uow.transact(tx -> {
-            caseSupport.lockActiveUser(tx, fulfillmentOperator);
+        var finalResult = runtime.uow().transact(tx -> {
+            authorization.lockActiveUser(tx, fulfillmentOperator);
             waybillRequest(tx, fulfillmentOperator, command);
             return issued;
         });
-        caseSupport.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(false));
+        commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.committed(false));
         return finalResult;
     }
 
@@ -190,7 +204,7 @@ public final class LogisticsQueryCases {
         if (!supplierId.isEmpty() || !dispatchId.isEmpty()) {
             String supId = Checks.text(supplierId, "SUPPLIER", 80);
             String dispId = Checks.text(dispatchId, "DISPATCH", 80);
-            var supplier = caseSupport.supplier(tx, fulfillmentOperator, supId);
+            var supplier = authorization.supplier(tx, fulfillmentOperator, supId);
             var dispatch = tx.get(FulfillmentDispatch.class, dispId);
             require(dispatch.supplierId().equals(supId), "NOT_FOUND");
             var order = tx.getForUpdate(TradeOrder.class, dispatch.orderId());
@@ -210,7 +224,7 @@ public final class LogisticsQueryCases {
         }
         String merchantId = Checks.text(command.merchantId(), "MERCHANT", 80);
         String orderId = Checks.text(command.orderId(), "ORDER", 80);
-        Merchant merchant = caseSupport.merchant(tx, fulfillmentOperator, merchantId, "merchant.order.ship");
+        Merchant merchant = authorization.merchant(tx, fulfillmentOperator, merchantId, "merchant.order.ship");
         var order = tx.getForUpdate(TradeOrder.class, orderId);
         require(order.merchantId().equals(merchantId), "NOT_FOUND");
         var storefront = tx.find(Storefront.class, merchantId).orElse(null);

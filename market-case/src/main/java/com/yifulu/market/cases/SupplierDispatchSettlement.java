@@ -24,12 +24,17 @@ final class SupplierDispatchSettlement {
     }
 
     static void onPayment(CaseSupport caseSupport, Repository tx, Actor recordingActor, TradeOrder order) {
+        onPayment(caseSupport, caseSupport, tx, recordingActor, order);
+    }
+
+    static void onPayment(
+            CaseRuntime runtime, EventJournal journal, Repository tx, Actor recordingActor, TradeOrder order) {
         for (var entry : linesBySupplier(order).entrySet()) {
             String supplierId = entry.getKey();
             String claimKey = order.id() + ":" + supplierId;
             if (tx.claimOwner("orderSupplierDispatch", claimKey).isPresent())
                 continue;
-            String dispatchId = caseSupport.id("disp");
+            String dispatchId = runtime.id("disp");
             tx.claim("orderSupplierDispatch", claimKey, dispatchId);
             var dispatchLines = new ArrayList<FulfillmentDispatch.DispatchLine>();
             for (var line : entry.getValue()) {
@@ -40,13 +45,17 @@ final class SupplierDispatchSettlement {
             var dispatch = new FulfillmentDispatch(dispatchId, 0, order.merchantId(), order.id(), supplierId,
                     order.scene(),
                     dispatchLines, order.delivery().receiver(), order.delivery().phone(), order.delivery().address(),
-                    Map.of(), "PENDING", caseSupport.now());
+                    Map.of(), "PENDING", runtime.now());
             tx.save(dispatch, -1);
-            caseSupport.emit(tx, recordingActor, "FulfillmentDispatchCreated", dispatch);
+            journal.emit(tx, recordingActor, "FulfillmentDispatchCreated", dispatch);
         }
     }
 
     static void onRefund(CaseSupport caseSupport, Repository tx, Actor recordingActor, TradeOrder updatedOrder) {
+        onRefund((EventJournal) caseSupport, tx, recordingActor, updatedOrder);
+    }
+
+    static void onRefund(EventJournal journal, Repository tx, Actor recordingActor, TradeOrder updatedOrder) {
         for (String supplierId : linesBySupplier(updatedOrder).keySet()) {
             var dispIdOpt = tx.claimOwner("orderSupplierDispatch", updatedOrder.id() + ":" + supplierId);
             if (dispIdOpt.isEmpty())
@@ -58,7 +67,7 @@ final class SupplierDispatchSettlement {
             var synced = dispatch.syncWithRefunded(updatedOrder.refundBudget().unshippedRefundedQty());
             if (synced != dispatch) {
                 tx.save(synced, dispatch.version());
-                caseSupport.emit(tx, recordingActor, synced.state().equals("CANCELLED")
+                journal.emit(tx, recordingActor, synced.state().equals("CANCELLED")
                         ? "FulfillmentDispatchCancelled"
                         : synced.state().equals("SHIPPED")
                                 ? "FulfillmentDispatchCompleted"

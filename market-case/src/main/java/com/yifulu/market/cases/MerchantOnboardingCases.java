@@ -19,16 +19,31 @@ import static com.yifulu.market.types.BusinessException.require;
 public final class MerchantOnboardingCases {
     private static final Set<String> PICKUP_POINT_PERMISSIONS = Set.of("merchant.shop.edit", "merchant.order.ship",
             "merchant.pickup.verify");
-    private final CaseSupport caseSupport;
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization actorAuthorization;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
     private final AuthorizationCases authorization;
 
     public MerchantOnboardingCases(CaseSupport support, AuthorizationCases authorization) {
-        this.caseSupport = support;
-        this.authorization = authorization;
+        this(support, support, support, support, authorization);
+    }
+
+    public MerchantOnboardingCases(
+            CommandKernel commandKernel,
+            ActorAuthorization actorAuthorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            AuthorizationCases authorization) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.actorAuthorization = Objects.requireNonNull(actorAuthorization, "actorAuthorization");
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
     }
 
     public Merchant apply(Actor actor, String key, ScalarRequests.MerchantApply command) {
-        return caseSupport.write(
+        return commandKernel.write(
                 actor,
                 "ApplyMerchant",
                 key,
@@ -37,19 +52,19 @@ public final class MerchantOnboardingCases {
                 tx -> {
                 },
                 tx -> {
-                    caseSupport.lockActiveUser(tx, actor);
-                    if (caseSupport.settings.allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
-                            && !caseSupport.platformRoles(tx, actor).contains("ADMIN")) {
+                    actorAuthorization.lockActiveUser(tx, actor);
+                    if (runtime.settings().allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
+                            && !actorAuthorization.platformRoles(tx, actor).contains("ADMIN")) {
                         throw new com.yifulu.market.types.BusinessException("SELLER_TYPE_NOT_ENABLED");
                     }
                     require(command.categories() != null && !command.categories().isEmpty(), "CATEGORY_NOT_ALLOWED");
                     for (String category : command.categories()) {
-                        caseSupport.requireCategory(tx, category, null);
+                        runtime.validation().requireCategory(tx, category, null);
                     }
                     var proof = tx.get(Evidence.class, command.qualificationRef());
-                    caseSupport.owner(actor, proof);
+                    actorAuthorization.owner(actor, proof);
                     require(proof.purpose().equals("QUALIFICATION"), "WRONG_EVIDENCE_PURPOSE");
-                    String id = caseSupport.id("mer");
+                    String id = runtime.id("mer");
                     tx.claim("merchantOwner", actor.userId(), id);
                     var merchant = new Merchant(
                             id,
@@ -64,17 +79,17 @@ public final class MerchantOnboardingCases {
                             "",
                             false);
                     tx.save(merchant, -1);
-                    caseSupport.emit(tx, actor, "MerchantApplicationSubmitted", merchant);
+                    eventJournal.emit(tx, actor, "MerchantApplicationSubmitted", merchant);
                     return merchant;
                 },
-                (tx, committed) -> caseSupport.owner(actor, committed));
+                (tx, committed) -> actorAuthorization.owner(actor, committed));
     }
 
     public Merchant reviewMerchant(Actor actor, String key, Commands.MerchantReview command) {
-        return caseSupport.write(actor, "ReviewMerchant", key, command, Merchant.class, tx -> {
-            caseSupport.platform(tx, actor, "platform.merchant.review");
+        return commandKernel.write(actor, "ReviewMerchant", key, command, Merchant.class, tx -> {
+            actorAuthorization.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
-            require(!caseSupport.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
+            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
         }, tx -> {
             // 1. 锁定商家聚合；审核通过时校验并独占收款账户引用与核定卖家类型
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
@@ -82,9 +97,9 @@ public final class MerchantOnboardingCases {
             if (command.approve()) {
                 normalizedPayee = Checks.text(command.payeeRef(), "PAYEE_REF", 120);
                 SellerType resolvedType = command.sellerType() == null ? SellerType.MERCHANT : command.sellerType();
-                caseSupport.requireSellerTypeAllowed(resolvedType);
+                runtime.validation().requireSellerTypeAllowed(resolvedType);
                 tx.claim("merchantPayee",
-                        caseSupport.security.hash(normalizedPayee.toUpperCase(java.util.Locale.ROOT)),
+                        runtime.security().hash(normalizedPayee.toUpperCase(java.util.Locale.ROOT)),
                         merchant.id());
             }
             // 2. 推进商家准入状态、按需初始化默认店铺档案并留存审核快照
@@ -105,9 +120,9 @@ public final class MerchantOnboardingCases {
                         "",
                         "",
                         "",
-                        caseSupport.now()), -1);
+                        runtime.now()), -1);
             }
-            caseSupport.recordReview(
+            eventJournal.recordReview(
                     tx,
                     actor,
                     merchant.id(),
@@ -117,25 +132,25 @@ public final class MerchantOnboardingCases {
                     command.approve() ? "APPROVED" : "REJECTED",
                     command.reason(),
                     merchant);
-            caseSupport.emit(tx, actor, command.approve() ? "MerchantApproved" : "MerchantRejected", next);
+            eventJournal.emit(tx, actor, command.approve() ? "MerchantApproved" : "MerchantRejected", next);
             return next;
         }, (tx, committed) -> {
-            caseSupport.platform(tx, actor, "platform.merchant.review");
-            require(!caseSupport.isMerchantMember(tx, actor, committed.id()), "SELF_APPROVAL_FORBIDDEN");
+            actorAuthorization.platform(tx, actor, "platform.merchant.review");
+            require(!actorAuthorization.isMerchantMember(tx, actor, committed.id()), "SELF_APPROVAL_FORBIDDEN");
         });
     }
 
     public Merchant changeSellerType(Actor actor, String key, Commands.MerchantSellerTypeChange command) {
-        return caseSupport.write(actor, "ChangeMerchantSellerType", key, command, Merchant.class, tx -> {
-            caseSupport.platform(tx, actor, "platform.merchant.review");
+        return commandKernel.write(actor, "ChangeMerchantSellerType", key, command, Merchant.class, tx -> {
+            actorAuthorization.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
-            require(!caseSupport.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
+            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
         }, tx -> {
-            caseSupport.requireSellerTypeAllowed(command.sellerType());
+            runtime.validation().requireSellerTypeAllowed(command.sellerType());
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
             var next = merchant.changeSellerType(command.sellerType(), command.reason());
             tx.save(next, merchant.version());
-            caseSupport.recordReview(
+            eventJournal.recordReview(
                     tx,
                     actor,
                     merchant.id(),
@@ -145,50 +160,50 @@ public final class MerchantOnboardingCases {
                     "SELLER_TYPE_" + next.sellerType(),
                     command.reason(),
                     merchant);
-            caseSupport.emit(tx, actor, "MerchantSellerTypeChanged", next);
+            eventJournal.emit(tx, actor, "MerchantSellerTypeChanged", next);
             return next;
         });
     }
 
     public Merchant resubmitMerchant(Actor actor, String key, ScalarRequests.MerchantResubmit command) {
-        return caseSupport.write(actor, "ResubmitMerchant", key, command, Merchant.class, tx -> {
-            caseSupport.owner(actor, tx.get(Merchant.class, command.merchantId()));
-            if (caseSupport.settings.allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
-                    && !caseSupport.platformRoles(tx, actor).contains("ADMIN")) {
+        return commandKernel.write(actor, "ResubmitMerchant", key, command, Merchant.class, tx -> {
+            actorAuthorization.owner(actor, tx.get(Merchant.class, command.merchantId()));
+            if (runtime.settings().allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
+                    && !actorAuthorization.platformRoles(tx, actor).contains("ADMIN")) {
                 throw new com.yifulu.market.types.BusinessException("SELLER_TYPE_NOT_ENABLED");
             }
         }, tx -> {
-            caseSupport.lockActiveUser(tx, actor);
-            if (caseSupport.settings.allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
-                    && !caseSupport.platformRoles(tx, actor).contains("ADMIN")) {
+            actorAuthorization.lockActiveUser(tx, actor);
+            if (runtime.settings().allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
+                    && !actorAuthorization.platformRoles(tx, actor).contains("ADMIN")) {
                 throw new com.yifulu.market.types.BusinessException("SELLER_TYPE_NOT_ENABLED");
             }
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
-            caseSupport.evidence(tx, actor, List.of(command.qualificationRef()));
+            runtime.validation().evidence(tx, actor, List.of(command.qualificationRef()));
             require(
                     tx.get(Evidence.class, command.qualificationRef()).purpose().equals("QUALIFICATION"),
                     "WRONG_EVIDENCE_PURPOSE");
             require(command.categories() != null && !command.categories().isEmpty(), "CATEGORY_NOT_ALLOWED");
             for (String category : command.categories()) {
-                caseSupport.requireCategory(tx, category, null);
+                runtime.validation().requireCategory(tx, category, null);
             }
             var next = merchant.resubmit(command.qualificationRef(), command.categories());
             tx.save(next, merchant.version());
-            caseSupport.emit(tx, actor, "MerchantApplicationResubmitted", next);
+            eventJournal.emit(tx, actor, "MerchantApplicationResubmitted", next);
             return next;
         });
     }
 
     public Merchant suspendMerchant(Actor actor, String key, ScalarRequests.MerchantStatusReason command) {
-        return caseSupport.write(actor, "SuspendMerchant", key, command, Merchant.class, tx -> {
-            caseSupport.platform(tx, actor, "platform.merchant.review");
+        return commandKernel.write(actor, "SuspendMerchant", key, command, Merchant.class, tx -> {
+            actorAuthorization.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
-            require(!caseSupport.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
+            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
         }, tx -> {
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
             var next = merchant.suspend(command.reason());
             tx.save(next, merchant.version());
-            caseSupport.recordReview(
+            eventJournal.recordReview(
                     tx,
                     actor,
                     merchant.id(),
@@ -198,23 +213,23 @@ public final class MerchantOnboardingCases {
                     "SUSPENDED",
                     command.reason(),
                     merchant);
-            caseSupport.emit(tx, actor, "MerchantSuspended", next);
+            eventJournal.emit(tx, actor, "MerchantSuspended", next);
             return next;
         });
     }
 
     public Merchant restoreMerchant(Actor actor, String key, ScalarRequests.MerchantStatusReason command) {
-        return caseSupport.write(actor, "RestoreMerchant", key, command, Merchant.class, tx -> {
-            caseSupport.platform(tx, actor, "platform.merchant.review");
+        return commandKernel.write(actor, "RestoreMerchant", key, command, Merchant.class, tx -> {
+            actorAuthorization.platform(tx, actor, "platform.merchant.review");
             var merchant = tx.get(Merchant.class, command.merchantId());
-            require(!caseSupport.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
-            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+            require(!actorAuthorization.isMerchantMember(tx, actor, merchant.id()), "SELF_APPROVAL_FORBIDDEN");
+            runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
         }, tx -> {
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
-            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+            runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
             var next = merchant.restore(command.reason());
             tx.save(next, merchant.version());
-            caseSupport.recordReview(
+            eventJournal.recordReview(
                     tx,
                     actor,
                     merchant.id(),
@@ -224,19 +239,19 @@ public final class MerchantOnboardingCases {
                     "RESTORED",
                     command.reason(),
                     merchant);
-            caseSupport.emit(tx, actor, "MerchantRestored", next);
+            eventJournal.emit(tx, actor, "MerchantRestored", next);
             return next;
         });
     }
 
     public Storefront saveStorefront(Actor actor, String key, ScalarRequests.StorefrontSave command) {
-        return caseSupport.write(
+        return commandKernel.write(
                 actor,
                 "SaveStorefront",
                 key,
                 command,
                 Storefront.class,
-                tx -> caseSupport.merchant(tx, actor, command.merchantId(), "merchant.shop.edit"),
+                tx -> actorAuthorization.merchant(tx, actor, command.merchantId(), "merchant.shop.edit"),
                 tx -> {
                     var merchant = tx.get(Merchant.class, command.merchantId());
                     require(merchant.stateEnum().allowsStorefrontEdit(), "MERCHANT_NOT_ACTIVE");
@@ -244,7 +259,7 @@ public final class MerchantOnboardingCases {
                     if (command.logoRef() != null
                             && !command.logoRef().isBlank()
                             && (existing.isEmpty() || !command.logoRef().equals(existing.get().logoRef()))) {
-                        caseSupport.validation.productImages(tx, actor, List.of(command.logoRef()));
+                        runtime.validation().productImages(tx, actor, List.of(command.logoRef()));
                     }
                     Storefront next = existing.isPresent()
                             ? existing.get().update(
@@ -253,7 +268,7 @@ public final class MerchantOnboardingCases {
                                     command.intro(),
                                     command.servicePhone(),
                                     command.pickupAddress(),
-                                    caseSupport.now())
+                                    runtime.now())
                             : new Storefront(
                                     merchant.id(),
                                     0,
@@ -264,21 +279,21 @@ public final class MerchantOnboardingCases {
                                     command.intro(),
                                     command.servicePhone(),
                                     command.pickupAddress(),
-                                    caseSupport.now());
+                                    runtime.now());
                     tx.save(next, existing.map(Storefront::version).orElse(-1L));
-                    caseSupport.emit(tx, actor, "StorefrontUpdated", next);
+                    eventJournal.emit(tx, actor, "StorefrontUpdated", next);
                     return next;
                 });
     }
 
     public PickupPoint createPickupPoint(Actor actor, String key, ScalarRequests.PickupPointCreate command) {
-        return caseSupport.write(
+        return commandKernel.write(
                 actor,
                 "CreatePickupPoint",
                 key,
                 command,
                 PickupPoint.class,
-                tx -> caseSupport.merchantAny(
+                tx -> actorAuthorization.merchantAny(
                         tx,
                         actor,
                         Checks.text(command.merchantId(), "MERCHANT_ID", 80),
@@ -287,7 +302,7 @@ public final class MerchantOnboardingCases {
                     var merchant = tx.get(Merchant.class, command.merchantId());
                     require(merchant.isActive(), "MERCHANT_NOT_ACTIVE");
                     var point = new PickupPoint(
-                            caseSupport.id("pp"),
+                            runtime.id("pp"),
                             0,
                             merchant.id(),
                             command.name(),
@@ -295,15 +310,15 @@ public final class MerchantOnboardingCases {
                             command.contactPhone(),
                             command.businessHours(),
                             true,
-                            caseSupport.now());
+                            runtime.now());
                     tx.save(point, -1);
-                    caseSupport.emit(tx, actor, "PickupPointCreated", point);
+                    eventJournal.emit(tx, actor, "PickupPointCreated", point);
                     return point;
                 });
     }
 
     public PickupPoint updatePickupPoint(Actor actor, String key, ScalarRequests.PickupPointUpdate command) {
-        return caseSupport.write(
+        return commandKernel.write(
                 actor,
                 "UpdatePickupPoint",
                 key,
@@ -313,7 +328,7 @@ public final class MerchantOnboardingCases {
                     var existing = tx.get(
                             PickupPoint.class,
                             Checks.text(command.pickupPointId(), "PICKUP_POINT_ID", 80));
-                    caseSupport.merchantAny(tx, actor, existing.merchantId(), PICKUP_POINT_PERMISSIONS);
+                    actorAuthorization.merchantAny(tx, actor, existing.merchantId(), PICKUP_POINT_PERMISSIONS);
                 },
                 tx -> {
                     var existing = tx.get(PickupPoint.class, command.pickupPointId());
@@ -326,21 +341,21 @@ public final class MerchantOnboardingCases {
                             command.contactPhone(),
                             command.businessHours(),
                             nextEnabled,
-                            caseSupport.now());
+                            runtime.now());
                     tx.save(next, existing.version());
-                    caseSupport.emit(tx, actor, nextEnabled ? "PickupPointUpdated" : "PickupPointDisabled", next);
+                    eventJournal.emit(tx, actor, nextEnabled ? "PickupPointUpdated" : "PickupPointDisabled", next);
                     return next;
                 });
     }
 
     public Category saveCategory(Actor actor, String key, Commands.CategorySave command) {
-        return caseSupport.write(
+        return commandKernel.write(
                 actor,
                 "SaveCategory",
                 key,
                 command,
                 Category.class,
-                tx -> caseSupport.platform(tx, actor, "platform.catalog.manage"),
+                tx -> actorAuthorization.platform(tx, actor, "platform.catalog.manage"),
                 tx -> {
                     // 1. 沿父级链做环路检测并校验上级类目启用状态
                     String normalizedParent = command.parentCode() == null ? "" : command.parentCode().strip();
@@ -358,7 +373,7 @@ public final class MerchantOnboardingCases {
                                 }
                                 cursorCode = parentCat.parentCode();
                             } else {
-                                require(caseSupport.settings.categories().contains(cursorCode),
+                                require(runtime.settings().categories().contains(cursorCode),
                                         "PARENT_CATEGORY_NOT_FOUND");
                                 cursorCode = "";
                             }
@@ -383,20 +398,21 @@ public final class MerchantOnboardingCases {
                                     command.sortOrder(),
                                     command.enabled());
                     tx.save(next, existing.map(Category::version).orElse(-1L));
-                    caseSupport.emit(tx, actor, "CategorySaved", next);
+                    eventJournal.emit(tx, actor, "CategorySaved", next);
                     return next;
                 });
     }
 
     public Merchant member(Actor actor, String key, ScalarRequests.MemberChange command) {
-        return caseSupport.write(
+        return commandKernel.write(
                 actor,
                 "ChangeMerchantMember",
                 key,
                 command,
                 Merchant.class,
                 tx -> {
-                    var merchant = caseSupport.merchant(tx, actor, command.merchantId(), "merchant.staff.manage");
+                    var merchant = actorAuthorization.merchant(tx, actor, command.merchantId(),
+                            "merchant.staff.manage");
                     Set<String> desiredRoles = command.roles() == null ? Set.of() : Set.copyOf(command.roles());
                     if (!desiredRoles.isEmpty()) {
                         require(merchant.stateEnum().allowsMemberGrant(), "MERCHANT_NOT_ACTIVE");
@@ -424,7 +440,7 @@ public final class MerchantOnboardingCases {
                             "MERCHANT",
                             command.merchantId(),
                             command.roles());
-                    caseSupport.emit(tx, actor, "MerchantMemberChanged", merchant);
+                    eventJournal.emit(tx, actor, "MerchantMemberChanged", merchant);
                     return merchant;
                 });
     }
@@ -435,14 +451,14 @@ public final class MerchantOnboardingCases {
             return;
         }
         require(!targetUserId.equals(actor.userId()), "SELF_ROLE_BINDING_FORBIDDEN");
-        var held = caseSupport.merchantPermissions(tx, actor, merchant.id());
+        var held = actorAuthorization.merchantPermissions(tx, actor, merchant.id());
         for (String code : desiredRoles) {
             require(PermissionCatalog.isPreset("MERCHANT", code), "INVALID_ROLE_CODE");
             require(held.containsAll(PermissionCatalog.preset("MERCHANT", code)),
                     "PRIVILEGE_ESCALATION_FORBIDDEN");
         }
         if (tx.find(com.yifulu.market.domain.identity.model.aggregate.UserAccount.class, targetUserId).isPresent()) {
-            for (String existingCode : caseSupport.merchantRolesForUser(tx, targetUserId, merchant.id())) {
+            for (String existingCode : actorAuthorization.merchantRolesForUser(tx, targetUserId, merchant.id())) {
                 if (PermissionCatalog.isPreset("MERCHANT", existingCode) && !desiredRoles.contains(existingCode)) {
                     require(held.containsAll(PermissionCatalog.preset("MERCHANT", existingCode)),
                             "PRIVILEGE_ESCALATION_FORBIDDEN");
