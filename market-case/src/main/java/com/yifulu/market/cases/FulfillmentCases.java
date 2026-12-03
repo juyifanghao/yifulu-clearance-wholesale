@@ -139,6 +139,7 @@ public final class FulfillmentCases {
             Instant pickupExpiresAt,
             String trackingSource,
             String externalShipmentNo) {
+        require(quantities != null && !quantities.isEmpty(), SharedDomainErrorCode.EMPTY_SHIPMENT);
         var recording = shipmentRecording.apply(tx);
         var order = tx.getForUpdate(TradeOrder.class, orderId);
         var next = order.ship(quantities);
@@ -212,11 +213,14 @@ public final class FulfillmentCases {
                 tx -> authorization.owner(buyer, tx.get(Shipment.class, command.shipmentId())),
                 tx -> {
                     authorization.lockActiveUser(tx, buyer);
+                    require(command.cumulative() != null && !command.cumulative().isEmpty(),
+                            FulfillmentErrorCode.EMPTY_RECEIPT);
                     var peek = tx.get(Shipment.class, command.shipmentId());
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var old = tx.getForUpdate(Shipment.class, command.shipmentId());
-                    if (order.stateEnum() != TradeOrderState.ACTIVE && command.cumulative() != null
-                            && command.cumulative().entrySet().stream().anyMatch(entry -> entry.getValue() != null
+                    if (order.stateEnum() != TradeOrderState.ACTIVE
+                            && command.cumulative().entrySet().stream().anyMatch(entry -> entry.getKey() != null
+                                    && entry.getValue() != null
                                     && entry.getValue() > old.received().getOrDefault(entry.getKey(), 0)))
                         throw new BusinessException(TradeErrorCode.ORDER_NOT_ACTIVE);
                     var result = old.receive(command.cumulative());
@@ -354,8 +358,10 @@ public final class FulfillmentCases {
 
     static Set<String> stockIds(TradeOrder order, Map<String, Integer> delta) {
         var stocks = new TreeSet<String>();
+        if (delta == null)
+            return stocks;
         delta.forEach((line, count) -> {
-            if (count > 0)
+            if (count != null && count > 0)
                 stocks.add(order.line(line).stockId());
         });
         return stocks;

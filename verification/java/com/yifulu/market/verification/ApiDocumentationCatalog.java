@@ -688,6 +688,11 @@ public final class ApiDocumentationCatalog {
         err("WECHAT_REFUND_STATE_UNKNOWN", 422, "微信退款单未处于渠道确认终态异常（`ABNORMAL`/`CLOSED`），禁止线下打款收口",
                 "等待后台巡检或主动查单确认渠道真实终态后再处理");
         err("DISPATCH_NOT_SHIPPABLE", 422, "代发派单已完成发货或已取消，不可继续回传发货", "刷新派单详情核对剩余可发件数");
+        err("EMPTY_SHIPMENT", 422, "发货数量映射缺省、为空对象或未包含任何有效待发商品行", "至少提交一个正整数待发商品行数量映射（`quantities`）");
+        err("EMPTY_RECEIPT", 422, "签收累计数量映射缺省、为空对象或未包含任何有效商品行", "至少提交一个包裹商品行的累计实收件数映射（`cumulative`）");
+        err("INVALID_QUANTITY", 422, "提交的商品数量为空、非正整数或超过单次允许上限", "核对并传入 1～1,000,000 范围内的有效正整数件数");
+        err("INVALID_RECEIPT_QUANTITY", 422, "提交的累计实收件数为空、小于历史已签收件数或超出包裹对应行发货总数", "核对包裹该行历史已签收与实发总数，传入单调不减的有效累计件数");
+        err("INVALID_SHIPMENT_LINE", 422, "提交的商品行标识为空或不属于当前目标包裹的发货明细", "核对包裹商品行 `lineId` 后重新提交");
         err("SHIPMENT_TRACKING_LOCKED", 422, "包裹已签收或非在途快递状态，运单号已锁定禁止更正", "仅允许在买家确认收货前对在途快递包裹更正一次运单号");
         err("PICKUP_ALREADY_USED_OR_UNAVAILABLE", 422, "自提包裹已核销、已取消或非门店待自提状态", "刷新包裹详情核实自提状态");
         err("INVALID_PICKUP_CODE", 422, "输入的 8 位门店自提码格式非法或与待提包裹不匹配", "请买家出示本人订单详情中的最新 8 位数字提货码");

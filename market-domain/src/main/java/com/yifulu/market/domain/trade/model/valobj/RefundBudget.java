@@ -186,7 +186,7 @@ public record RefundBudget(Map<String, Integer> heldQty, Map<String, Integer> pa
         return paidCents.values().stream().mapToLong(Long::longValue).sum() + freightPaid;
     }
     public Reserved reserve(List<OrderLine> lines, Map<String, Integer> requested, boolean freight, long freightTotal) {
-        require(!requested.isEmpty(), TradeErrorCode.EMPTY_REFUND);
+        require(requested != null && !requested.isEmpty(), TradeErrorCode.EMPTY_REFUND);
         var hq = new TreeMap<>(heldQty);
         var hc = new TreeMap<>(heldCents);
         var amounts = new TreeMap<String, Long>();
