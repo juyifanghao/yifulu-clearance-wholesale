@@ -11,6 +11,12 @@ import {
   readActiveSessionToken,
   type SessionSnapshot,
 } from "./sessionGuard";
+import {
+  configuredApiBase,
+  createBoundedIdempotencyPool,
+  fetchJsonRequest,
+  generateIdemKey,
+} from "./webTransport";
 import { formatShanghaiDate, formatShanghaiDateTime } from "../domain/dateTime";
 import { centsToYuan, parseYuanToCents, multiplyYuanQtyToCents } from "../domain/money";
 import { type RawTradeOrder, mapTradeOrder, shipmentStatusFields } from "../domain/orderModel";
@@ -98,10 +104,14 @@ export interface QueryOptions {
 }
 
 const MAX_BLOB_CACHE_ENTRIES = 160;
+const MAX_PENDING_COMMAND_KEYS = 200;
 const evidenceUrlCache = new Map<string, string>();
 const orderMediaCache = new Map<string, string>();
 const orderMediaInflight = new Map<string, Promise<string | undefined>>();
-const pendingCommandKeys = new Map<string, string>();
+const pendingCommandKeys = createBoundedIdempotencyPool(
+  MAX_PENDING_COMMAND_KEYS,
+  generateIdemKey,
+);
 
 const putBoundedBlobCache = (
   cache: Map<string, string>,
@@ -123,7 +133,6 @@ const putBoundedBlobCache = (
   }
 };
 
-const MAX_PENDING_COMMAND_KEYS = 200;
 const sessionResetListeners = new Set<() => void>();
 let sessionEpoch = 0;
 
@@ -154,9 +163,7 @@ const clearSessionCaches = () => {
   orderMediaCache.clear();
 };
 
-const configuredBase = (
-  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ""
-).replace(/\/$/, "");
+const configuredBase = configuredApiBase;
 const liveMode =
   String(import.meta.env.VITE_LIVE_MODE ?? "false") === "true" ||
   configuredBase.length > 0;
@@ -227,43 +234,11 @@ const request = async <T>(
 ): Promise<T> => {
   const snapshot = captureSessionSnapshot();
   const activeToken = token || snapshot.token || readActiveSessionToken();
-  const headers = new Headers(init.headers);
-  headers.set("Accept", "application/json");
-  if (init.body && !headers.has("Content-Type"))
-    headers.set("Content-Type", "application/json");
-  if (activeToken) headers.set("Authorization", `Bearer ${activeToken}`);
   const reqEpoch = sessionEpoch;
-  const response = await fetch(`${configuredBase}${path}`, {
-    ...init,
-    headers,
-    credentials: "include",
+  const response = await fetchJsonRequest(path, init, {
+    bearerToken: activeToken,
   });
   return unwrap<T>(response, reqEpoch, snapshot, strictCommandEnvelope);
-};
-
-const generateIdemKey = (): string => {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-};
-
-const rememberPendingCommandKey = (fingerprint: string, key: string) => {
-  while (
-    !pendingCommandKeys.has(fingerprint) &&
-    pendingCommandKeys.size >= MAX_PENDING_COMMAND_KEYS
-  ) {
-    const oldestKey = pendingCommandKeys.keys().next().value;
-    if (oldestKey === undefined) break;
-    pendingCommandKeys.delete(oldestKey);
-  }
-  pendingCommandKeys.set(fingerprint, key);
-};
-
-const dropPendingCommandKey = (fingerprint: string, key: string) => {
-  if (pendingCommandKeys.get(fingerprint) === key) {
-    pendingCommandKeys.delete(fingerprint);
-  }
 };
 
 const postIdempotent = async <T>(
@@ -273,12 +248,10 @@ const postIdempotent = async <T>(
   explicitKey?: string,
   strictCommandEnvelope = true,
 ): Promise<T> => {
-  const trimmedExplicit = explicitKey?.trim();
-  const idempotencyKey =
-    trimmedExplicit || pendingCommandKeys.get(fingerprint) || generateIdemKey();
-  if (!trimmedExplicit) {
-    rememberPendingCommandKey(fingerprint, idempotencyKey);
-  }
+  const { key: idempotencyKey, managed } = pendingCommandKeys.resolve(
+    fingerprint,
+    explicitKey,
+  );
   try {
     const result = await request<T>(
       path,
@@ -289,13 +262,13 @@ const postIdempotent = async <T>(
       },
       strictCommandEnvelope,
     );
-    if (!trimmedExplicit) {
-      dropPendingCommandKey(fingerprint, idempotencyKey);
+    if (managed) {
+      pendingCommandKeys.drop(fingerprint, idempotencyKey);
     }
     return result;
   } catch (err) {
-    if (!trimmedExplicit && classifyCommandOutcome(err) === "REJECTED") {
-      dropPendingCommandKey(fingerprint, idempotencyKey);
+    if (managed && classifyCommandOutcome(err) === "REJECTED") {
+      pendingCommandKeys.drop(fingerprint, idempotencyKey);
     }
     throw err;
   }

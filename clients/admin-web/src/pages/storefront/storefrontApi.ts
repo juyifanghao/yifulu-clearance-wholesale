@@ -8,6 +8,11 @@ import {
   captureSessionSnapshot,
   handleUnauthorizedForSnapshot,
 } from "../../services/sessionGuard";
+import {
+  configuredApiBase,
+  createBoundedIdempotencyPool,
+  fetchJsonRequest,
+} from "../../services/webTransport";
 import type { CommandReceiptResult } from "../../services/txRecoveryStore";
 import { formatSurfaceError } from "../../domain/errorCatalog";
 import {
@@ -36,9 +41,7 @@ import type {
 } from "./storefrontTypes";
 import { catalogImageIds } from "./storefrontFormat";
 
-const configuredBase = (
-  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ""
-).replace(/\/$/, "");
+const configuredBase = configuredApiBase;
 const tokenKey = "yifulu.market.console.token";
 const altTokenKey = "market.console.token";
 
@@ -118,20 +121,10 @@ async function rawRequest<T>(
   strictCommandEnvelope = false,
 ): Promise<T> {
   const snapshot = captureSessionSnapshot();
-  const headers = new Headers(init.headers);
-  headers.set("Accept", "application/json");
-  if (init.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
   const currentToken = readStoredSessionToken();
-  if (currentToken) {
-    headers.set("Authorization", `Bearer ${currentToken}`);
-  }
   const reqEpoch = getSessionEpoch();
-  const response = await fetch(`${configuredBase}${path}`, {
-    ...init,
-    headers,
-    credentials: "include",
+  const response = await fetchJsonRequest(path, init, {
+    bearerToken: currentToken,
   });
   return unwrapJsonResponse<T>(response, {
     surface: "buyer",
@@ -147,17 +140,12 @@ async function rawRequest<T>(
 }
 
 const MAX_PENDING_STOREFRONT_COMMAND_KEYS = 200;
-const pendingStorefrontCommandKeys = new Map<string, string>();
+const pendingStorefrontCommandKeys = createBoundedIdempotencyPool(
+  MAX_PENDING_STOREFRONT_COMMAND_KEYS,
+);
 registerSessionResetListener(() => {
   pendingStorefrontCommandKeys.clear();
 });
-
-function generateIdemKey(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-}
 
 async function runCommand<N extends CommandName, T = unknown>(
   name: N,
@@ -166,22 +154,10 @@ async function runCommand<N extends CommandName, T = unknown>(
 ): Promise<T> {
   const serialized = JSON.stringify(payload);
   const fingerprint = `${name}:${serialized}`;
-  const explicitKey = idempotencyKey?.trim();
-  const key =
-    explicitKey ||
-    pendingStorefrontCommandKeys.get(fingerprint) ||
-    generateIdemKey();
-  if (!explicitKey) {
-    while (
-      !pendingStorefrontCommandKeys.has(fingerprint) &&
-      pendingStorefrontCommandKeys.size >= MAX_PENDING_STOREFRONT_COMMAND_KEYS
-    ) {
-      const oldestKey = pendingStorefrontCommandKeys.keys().next().value;
-      if (oldestKey === undefined) break;
-      pendingStorefrontCommandKeys.delete(oldestKey);
-    }
-    pendingStorefrontCommandKeys.set(fingerprint, key);
-  }
+  const { key, managed } = pendingStorefrontCommandKeys.resolve(
+    fingerprint,
+    idempotencyKey,
+  );
   try {
     const result = await rawRequest<T>(
       `/api/commands/${name}`,
@@ -192,18 +168,14 @@ async function runCommand<N extends CommandName, T = unknown>(
       },
       true,
     );
-    if (!explicitKey && pendingStorefrontCommandKeys.get(fingerprint) === key) {
-      pendingStorefrontCommandKeys.delete(fingerprint);
+    if (managed) {
+      pendingStorefrontCommandKeys.drop(fingerprint, key);
     }
     return result;
   } catch (cause) {
     const err = cause as ApiClientError | undefined;
-    if (
-      !explicitKey &&
-      classifyCommandOutcome(err) === "REJECTED" &&
-      pendingStorefrontCommandKeys.get(fingerprint) === key
-    ) {
-      pendingStorefrontCommandKeys.delete(fingerprint);
+    if (managed && classifyCommandOutcome(err) === "REJECTED") {
+      pendingStorefrontCommandKeys.drop(fingerprint, key);
     }
     const wrapped: ApiClientError = new Error(translateStorefrontError(cause));
     wrapped.code = err?.code;
