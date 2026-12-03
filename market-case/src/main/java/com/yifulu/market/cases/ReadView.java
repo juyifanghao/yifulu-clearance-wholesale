@@ -17,7 +17,14 @@ import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
-import com.yifulu.market.domain.operations.model.aggregate.*;
+import com.yifulu.market.domain.operations.model.aggregate.Appointment;
+import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
+import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
+import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
+import java.util.Arrays;
+import java.util.Map;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -27,7 +34,6 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.BusinessException;
-import java.util.*;
 
 /** 通用资源查询的单一类型注册表。 */
 public enum ReadView {

@@ -1,7 +1,9 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.cases.CommandId;
-import com.yifulu.market.api.dto.*;
+import com.yifulu.market.api.dto.CommandRequests;
+import com.yifulu.market.api.dto.CommandResponses;
+import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.MerchantOnboardingCases;
 import java.util.List;

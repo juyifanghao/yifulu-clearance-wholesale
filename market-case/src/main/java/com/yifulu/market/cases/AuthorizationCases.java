@@ -13,9 +13,14 @@ import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Objects;
+import java.util.Set;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 角色定义和成员绑定的用例层。权限码本身由 PermissionCatalog 维护。 */

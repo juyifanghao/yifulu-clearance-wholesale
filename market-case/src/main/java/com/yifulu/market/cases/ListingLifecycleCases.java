@@ -82,9 +82,9 @@ public final class ListingLifecycleCases {
             require(!authorization.isMerchantMember(tx, actor, listing.merchantId()),
                     CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
             if (command.approve()) {
-                runtime.validation().requireSceneEnabled(listing.scene());
-                runtime.validation()
-                        .requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
+                CommandValidation validation = runtime.validation();
+                validation.requireSceneEnabled(listing.scene());
+                validation.requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
                 if (clearanceScene) {
                     var lot = tx.find(ClearanceLot.class, listing.targetId());
                     if (lot.isPresent()) {

@@ -1,12 +1,22 @@
 package com.yifulu.market.app;
 import com.yifulu.market.cases.JobProgress;
-import com.sun.net.httpserver.*;
-import com.yifulu.market.api.Transport.*;
-import java.net.*;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import com.yifulu.market.api.Transport.Request;
+import com.yifulu.market.api.Transport.Response;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.util.*;
-import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 /** JDK 独立验收宿主，使用与 Spring 相同的业务/路由。不是 Spring Boot 运行证明。 */
 public final class LocalServer {
@@ -152,7 +162,7 @@ public final class LocalServer {
                 if (runtime.wechat != null) {
                     runIsolated(runtime, lastTickMs, "wechat.sweep", () -> {
                         var result = runtime.wechat.sweep();
-                        if (result.get("failures") > 0)
+                        if (result.get("failures") > 0 || result.getOrDefault("abnormalRefunds", 0) > 0)
                             runtime.log.warn("job.wechat_reconcile.attention", new LinkedHashMap<>(result));
                     });
                 }

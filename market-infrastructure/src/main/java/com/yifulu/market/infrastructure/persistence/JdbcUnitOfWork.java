@@ -1,13 +1,22 @@
 package com.yifulu.market.infrastructure.persistence;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Codec;
+import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.types.DatabaseRetryableConflict;
+import com.yifulu.market.types.ErrorCode;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Objects;
+import java.util.function.Function;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
-import com.yifulu.market.types.*;
 import javax.sql.DataSource;
-import java.sql.*;
-import java.util.*;
-import java.util.function.*;
 /** MySQL 8 实现：聚合快照（含敏感聚合 AES-256-GCM 信封加密）+ 同步目录读投影 + 筛选索引 + 唯一认领；支持 DataSource 连接池与读写锁分离。 */
 public final class JdbcUnitOfWork implements CatalogUnitOfWork {
     @FunctionalInterface

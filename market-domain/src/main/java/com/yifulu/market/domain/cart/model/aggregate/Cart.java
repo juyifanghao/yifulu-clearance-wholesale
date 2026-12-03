@@ -1,9 +1,13 @@
 package com.yifulu.market.domain.cart.model.aggregate;
 import com.yifulu.market.domain.cart.model.valobj.CartErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.types.*;
-import java.util.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.Checks;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import static com.yifulu.market.types.BusinessException.require;
 /** 进货车仅保存批发采购意图与勾选态。跨商家可存放，结算必须选择一个商家；清仓直购不进车。 */
 @AggregateCode("Cart")

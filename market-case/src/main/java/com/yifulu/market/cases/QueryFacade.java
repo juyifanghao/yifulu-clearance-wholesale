@@ -3,10 +3,12 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.time.Instant;
-import java.util.*;
 
 /** HTTP 查询入口；按读模型职责委派，不承载具体授权或组装逻辑。 */
 public final class QueryFacade {

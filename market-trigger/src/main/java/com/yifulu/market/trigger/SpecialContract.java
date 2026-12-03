@@ -1,6 +1,13 @@
 package com.yifulu.market.trigger;
 
-import static com.yifulu.market.trigger.ReadContracts.*;
+import static com.yifulu.market.trigger.ReadContracts.CATEGORY;
+import static com.yifulu.market.trigger.ReadContracts.LOGIN_RESULT;
+import static com.yifulu.market.trigger.ReadContracts.PAYMENT_ORDER;
+import static com.yifulu.market.trigger.ReadContracts.REFUND_ORDER;
+import static com.yifulu.market.trigger.ReadContracts.SHIPMENT;
+import static com.yifulu.market.trigger.ReadContracts.TRACKING_RESULT;
+import static com.yifulu.market.trigger.ReadContracts.WAYBILL_RESULT;
+import static com.yifulu.market.trigger.ReadContracts.pageWith;
 import static com.yifulu.market.trigger.ResponseShape.list;
 
 public enum SpecialContract {

@@ -1,7 +1,9 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.Objects;
 
 /** 当前身份与可进入工作空间。 */
 public final class IdentityQueryService {
