@@ -79,12 +79,13 @@ final class CatalogDetailHydrator {
     }
 
     Map<String, Object> hydrateDetail(CatalogReadRepository tx, String id) {
-        var listing = tx.get(Listing.class, id);
-        runtime.validation().requireSceneEnabled(listing.scene());
+        Listing listing = tx.get(Listing.class, id);
+        CommandValidation validation = runtime.validation();
+        validation.requireSceneEnabled(listing.scene());
         listing.purchasable();
-        var merchant = tx.get(Merchant.class, listing.merchantId());
+        Merchant merchant = tx.get(Merchant.class, listing.merchantId());
         require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
-        runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+        validation.requireSellerTypeAllowed(merchant.sellerType());
         var legacyAvailability = new ArrayList<LegacyAvailability>(1);
         var result = publicView(tx, listing, legacyAvailability);
         require(result != null, CommonErrorCode.NOT_FOUND);

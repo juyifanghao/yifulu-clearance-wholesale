@@ -5,7 +5,9 @@ import com.yifulu.market.domain.merchant.model.valobj.SupplierState;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.types.Checks;
-import java.util.*;
+import java.util.Collections;
+import java.util.Set;
+import java.util.TreeSet;
 import static com.yifulu.market.types.BusinessException.require;
 
 /**

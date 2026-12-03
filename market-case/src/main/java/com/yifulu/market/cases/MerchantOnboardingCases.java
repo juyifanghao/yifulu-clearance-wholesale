@@ -16,10 +16,14 @@ import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.ReadRepository;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 商家准入、卖家身份类型、店铺资料、自提网点、类目与成员管理。 */
@@ -67,8 +71,9 @@ public final class MerchantOnboardingCases {
                     }
                     require(command.categories() != null && !command.categories().isEmpty(),
                             MerchantErrorCode.CATEGORY_NOT_ALLOWED);
+                    CommandValidation validation = runtime.validation();
                     for (String category : command.categories()) {
-                        runtime.validation().requireCategory(tx, category, null);
+                        validation.requireCategory(tx, category, null);
                     }
                     var proof = tx.get(Evidence.class, command.qualificationRef());
                     actorAuthorization.owner(actor, proof);

@@ -97,14 +97,15 @@ public final class AfterSalesCases {
                 tx -> authorization.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
                     // 1. 锁活买家与交易订单，并校验实付状态、售后类型与退款件数
                     authorization.lockActiveUser(tx, buyer);
-                    var order = tx.getForUpdate(TradeOrder.class, command.orderId());
+                    TradeOrder order = tx.getForUpdate(TradeOrder.class, command.orderId());
                     order.requirePaid();
-                    var afterSalesType = AfterSalesType.parse(command.type());
+                    AfterSalesType afterSalesType = AfterSalesType.parse(command.type());
                     require(command.quantities() != null && !command.quantities().isEmpty(),
                             TradeErrorCode.EMPTY_REFUND);
 
                     // 2. 校验售后举证材料归属及用途，按订单领域规则核验运费退款资格
-                    runtime.validation().evidence(tx, buyer, command.evidenceIds());
+                    CommandValidation validation = runtime.validation();
+                    validation.evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
                         require(tx.get(Evidence.class, id).purposeEnum().isAfterSales(),
                                 OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
@@ -114,7 +115,7 @@ public final class AfterSalesCases {
                     }
 
                     // 3. 汇总在途包裹余量，校验退款来源池容量并冻结订单退款预算
-                    var active = listOpenCasesForOrder(tx, order);
+                    List<AfterSalesCase> activeCases = listOpenCasesForOrder(tx, order);
                     var shipments = !order.shipped().isEmpty()
                             ? OrderShipments.list(tx, order)
                             : List.<Shipment>of();
@@ -122,19 +123,20 @@ public final class AfterSalesCases {
                     for (String lineId : command.quantities().keySet())
                         balances.put(lineId,
                                 OrderShipments.refundBalance(tx, runtime.codec(), order, shipments, lineId));
-                    var target = RefundTargetPolicy.reserve(order, active, balances, command.quantities(),
+                    AfterSalesCase.RefundTarget target = RefundTargetPolicy.reserve(
+                            order, activeCases, balances, command.quantities(),
                             afterSalesType.name(),
                             command.refundPool(), command.shipmentId());
                     RefundBudget refundBudget = order.refundBudget();
-                    var reserved = refundBudget.reserve(order.lines(), command.quantities(),
+                    RefundBudget.Reserved reserved = refundBudget.reserve(order.lines(), command.quantities(),
                             refundFreight,
                             order.freightCents());
-                    var next = order.budget(reserved.budget());
-                    tx.save(next, order.version());
+                    TradeOrder updatedOrder = order.budget(reserved.budget());
+                    tx.save(updatedOrder, order.version());
 
                     // 4. 通过领域工厂创建 APPLIED 售后单并写入首条时间线
                     Instant openedAt = runtime.now();
-                    var after = AfterSalesCase.open(
+                    AfterSalesCase openedCase = AfterSalesCase.open(
                             runtime.id("as"),
                             buyer.userId(),
                             order.merchantId(),
@@ -146,9 +148,9 @@ public final class AfterSalesCases {
                             target,
                             openedAt,
                             openedAt.plus(runtime.settings().afterSalesReviewTtl()));
-                    tx.save(after, -1);
-                    eventJournal.emit(tx, buyer, OutboxEventType.AFTER_SALES_OPENED, after);
-                    return after;
+                    tx.save(openedCase, -1);
+                    eventJournal.emit(tx, buyer, OutboxEventType.AFTER_SALES_OPENED, openedCase);
+                    return openedCase;
                 });
     }
 
@@ -160,13 +162,13 @@ public final class AfterSalesCases {
                     returnFlow.authorizeReviewer(tx, reviewer, after, after.stateEnum() == AfterSalesState.DISPUTED);
                 }, tx -> {
                     // 1. 驳回路径可能终结关闭并释放预算，须先锁订单再锁售后单（保持固定锁顺序防死锁）
-                    var peek = tx.get(AfterSalesCase.class, command.afterSalesId());
+                    AfterSalesCase casePeek = tx.get(AfterSalesCase.class, command.afterSalesId());
                     TradeOrder lockedOrder = !command.approve()
-                            ? tx.getForUpdate(TradeOrder.class, peek.orderId())
+                            ? tx.getForUpdate(TradeOrder.class, casePeek.orderId())
                             : null;
-                    var old = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
-                    boolean isPlatform = old.stateEnum() == AfterSalesState.DISPUTED;
-                    returnFlow.authorizeReviewer(tx, reviewer, old, isPlatform);
+                    AfterSalesCase currentCase = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
+                    boolean isPlatform = currentCase.stateEnum() == AfterSalesState.DISPUTED;
+                    returnFlow.authorizeReviewer(tx, reviewer, currentCase, isPlatform);
 
                     // 2. 推导审核/仲裁动作并执行领域状态流转
                     AfterSalesTimelineAction reviewAction = isPlatform
@@ -176,27 +178,30 @@ public final class AfterSalesCases {
                             : (command.approve()
                                     ? AfterSalesTimelineAction.MERCHANT_APPROVED
                                     : AfterSalesTimelineAction.MERCHANT_REJECTED);
-                    var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), reviewer.userId(),
+                    AfterSalesCase.TimelineEntry entry = AfterSalesCase.TimelineEntry.of(
+                            runtime.now(),
+                            reviewer.userId(),
                             isPlatform ? AfterSalesActorRole.PLATFORM : AfterSalesActorRole.MERCHANT,
                             reviewAction,
-                            old.stateEnum(), command.reason());
-                    var next = old.review(command.approve(), command.reason(),
+                            currentCase.stateEnum(),
+                            command.reason());
+                    AfterSalesCase reviewedCase = currentCase.review(command.approve(), command.reason(),
                             runtime.now().plus(runtime.settings().afterSalesReviewTtl()), entry,
                             command.returnDisposition());
 
                     // 3. 若仲裁驳回进入 CLOSED 终态，立即释放该笔售后占用的退款预算
-                    if (next.stateEnum() == AfterSalesState.CLOSED) {
-                        var order = lockedOrder;
-                        tx.save(order.budget(order.refundBudget().release(old.allocation())), order.version());
+                    if (reviewedCase.stateEnum() == AfterSalesState.CLOSED) {
+                        TradeOrder order = lockedOrder;
+                        tx.save(order.budget(order.refundBudget().release(currentCase.allocation())), order.version());
                     }
-                    tx.save(next, old.version());
+                    tx.save(reviewedCase, currentCase.version());
                     OutboxEventType eventType = command.approve()
                             ? OutboxEventType.AFTER_SALES_APPROVED
-                            : next.stateEnum() == AfterSalesState.CLOSED
+                            : reviewedCase.stateEnum() == AfterSalesState.CLOSED
                                     ? OutboxEventType.AFTER_SALES_CLOSED
                                     : OutboxEventType.AFTER_SALES_REJECTED;
-                    eventJournal.emit(tx, reviewer, eventType, next);
-                    return next;
+                    eventJournal.emit(tx, reviewer, eventType, reviewedCase);
+                    return reviewedCase;
                 }, (tx, decision) -> {
                     var current = tx.get(AfterSalesCase.class, decision.id());
                     var history = decision.timeline();
@@ -278,29 +283,37 @@ public final class AfterSalesCases {
                         CommonErrorCode.MAKER_CHECKER_REQUIRED);
             }
         }, tx -> {
-            var after = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
-            String refundId = "refund_" + after.id();
+            AfterSalesCase afterSalesCase = tx.getForUpdate(AfterSalesCase.class, command.afterSalesId());
+            String refundId = "refund_" + afterSalesCase.id();
             var previous = tx.find(RefundOrder.class, refundId);
             if (previous.isPresent())
                 return previous.get();
-            var order = tx.get(TradeOrder.class, after.orderId());
-            var payment = tx.get(PaymentOrder.class, "pay_" + order.id());
+            TradeOrder order = tx.get(TradeOrder.class, afterSalesCase.orderId());
+            PaymentOrder payment = tx.get(PaymentOrder.class, "pay_" + order.id());
             require(payment.stateEnum() == PaymentOrderState.SUCCEEDED, PaymentErrorCode.PAYMENT_NOT_CONFIRMED);
-            require(after.allocation().total() > 0
-                    && after.allocation().total() <= payment.amountCents() - payment.refundedCents(),
+            require(afterSalesCase.allocation().total() > 0
+                    && afterSalesCase.allocation().total() <= payment.amountCents() - payment.refundedCents(),
                     SharedDomainErrorCode.REFUND_AMOUNT_EXCEEDED);
-            AfterSalesActorRole role = authorization.hasMerchantPermission(tx, refundRequester, after.merchantId(),
-                    PermissionCatalog.MERCHANT_REFUND_REQUEST)
+            AfterSalesActorRole role = authorization.hasMerchantPermission(
+                    tx, refundRequester, afterSalesCase.merchantId(), PermissionCatalog.MERCHANT_REFUND_REQUEST)
                             ? AfterSalesActorRole.MERCHANT
                             : AfterSalesActorRole.PLATFORM;
-            var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), refundRequester.userId(), role,
+            AfterSalesCase.TimelineEntry entry = AfterSalesCase.TimelineEntry.of(
+                    runtime.now(), refundRequester.userId(), role,
                     AfterSalesTimelineAction.REFUND_REQUESTED, AfterSalesState.REFUNDING,
                     refundId);
-            var pending = after.refundRequested(entry);
-            var refund = RefundOrder.requested(refundId, after.ownerId(), after.merchantId(), after.orderId(),
-                    payment.id(), after.id(), after.allocation().total(), refundRequester.userId());
+            AfterSalesCase pendingCase = afterSalesCase.refundRequested(entry);
+            RefundOrder refund = RefundOrder.requested(
+                    refundId,
+                    afterSalesCase.ownerId(),
+                    afterSalesCase.merchantId(),
+                    afterSalesCase.orderId(),
+                    payment.id(),
+                    afterSalesCase.id(),
+                    afterSalesCase.allocation().total(),
+                    refundRequester.userId());
             tx.save(refund, -1);
-            tx.save(pending, after.version());
+            tx.save(pendingCase, afterSalesCase.version());
             eventJournal.emit(tx, refundRequester, OutboxEventType.REFUND_REQUESTED, refund);
             return refund;
         });
@@ -358,20 +371,6 @@ public final class AfterSalesCases {
 
     void requireIndependentApprover(ReadRepository tx, Actor refundApprover, RefundOrder refund) {
         refundFlow.requireIndependentApprover(tx, refundApprover, refund);
-    }
-
-    RefundOrder applyRefundFact(Repository tx, Actor recordingActor, RefundOrder refund, long amount, String external) {
-        return refundFlow.applyRefundFact(tx, recordingActor, refund, amount, external, null, runtime.now(), null);
-    }
-
-    RefundOrder applyRefundFact(
-            Repository tx,
-            Actor recordingActor,
-            RefundOrder refund,
-            long amount,
-            String external,
-            Instant providerRefundedAt) {
-        return refundFlow.applyRefundFact(tx, recordingActor, refund, amount, external, null, providerRefundedAt, null);
     }
 
     RefundOrder applyRefundFact(

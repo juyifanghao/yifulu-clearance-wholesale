@@ -1,8 +1,16 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.cases.CommandId;
-import com.yifulu.market.api.dto.*;
-import com.yifulu.market.cases.*;
+import com.yifulu.market.api.dto.CheckoutPreviewResponseDTO;
+import com.yifulu.market.api.dto.CommandRequests;
+import com.yifulu.market.api.dto.CommandResponses;
+import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.cases.AppointmentCases;
+import com.yifulu.market.cases.CartCases;
+import com.yifulu.market.cases.CheckoutCases;
+import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.QuotationCases;
 import java.util.List;
 
 public final class CommerceCommandRegistry {

@@ -11,7 +11,15 @@ import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import java.util.function.Function;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.operations.model.aggregate.Evidence;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.Objects;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 
@@ -24,10 +32,7 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
 import com.yifulu.market.domain.payment.model.valobj.PaymentVoucherState;
-import com.yifulu.market.domain.operations.model.aggregate.*;
-import com.yifulu.market.types.*;
 import java.time.Instant;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 真实微信渠道未核准时关闭；TEST 仅 local，BANK 确认必须财务核对真实银行事实。 */
 public final class PaymentCases {
@@ -61,12 +66,12 @@ public final class PaymentCases {
         return commandKernel.write(buyer, CommandId.PAYMENT_CREATE, key, command, PaymentOrder.class,
                 tx -> authorization.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
-                    var order = tx.getForUpdate(TradeOrder.class, command.orderId());
+                    TradeOrder order = tx.getForUpdate(TradeOrder.class, command.orderId());
                     require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT
                             && runtime.now().isBefore(order.expiresAt()),
                             TradeErrorCode.ORDER_NOT_PAYABLE);
                     // 1. 解析并校验支付通道开关与银行对公自营约束
-                    var channel = PaymentChannel.tryParse(command.channel())
+                    PaymentChannel channel = PaymentChannel.tryParse(command.channel())
                             .orElseThrow(() -> new BusinessException(PaymentErrorCode.PAYMENT_CHANNEL_NOT_ENABLED));
                     switch (channel) {
                         case TEST ->
@@ -113,16 +118,17 @@ public final class PaymentCases {
         return commandKernel.write(buyer, CommandId.PAYMENT_VOUCHER, key, command, PaymentVoucher.class,
                 tx -> authorization.owner(buyer, tx.get(PaymentOrder.class, command.paymentId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
-                    var paymentPeek = tx.get(PaymentOrder.class, command.paymentId());
-                    var order = tx.getForUpdate(TradeOrder.class, paymentPeek.orderId());
-                    var payment = tx.getForUpdate(PaymentOrder.class, command.paymentId());
+                    PaymentOrder paymentPeek = tx.get(PaymentOrder.class, command.paymentId());
+                    TradeOrder order = tx.getForUpdate(TradeOrder.class, paymentPeek.orderId());
+                    PaymentOrder payment = tx.getForUpdate(PaymentOrder.class, command.paymentId());
                     // 1. 校验银行待付状态、自营主体与凭证用途归属
                     require(payment.isBank() && payment.isPending(), PaymentErrorCode.BANK_PAYMENT_NOT_PENDING);
                     requireSelfOperatedForBank(tx, order);
                     require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT
                             && runtime.now().isBefore(order.expiresAt()),
                             TradeErrorCode.ORDER_NOT_PAYABLE);
-                    runtime.validation().evidence(tx, buyer, command.evidenceIds());
+                    CommandValidation validation = runtime.validation();
+                    validation.evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
                         require(tx.get(Evidence.class, id).purposeEnum().isPayment(),
                                 OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
@@ -158,12 +164,12 @@ public final class PaymentCases {
                 });
     }
     private void extendBankReservation(Repository tx, TradeOrder order, Instant target) {
-        var extendedOrder = order.extendDeadline(target);
+        TradeOrder extendedOrder = order.extendDeadline(target);
         if (extendedOrder != order)
             tx.save(extendedOrder, order.version());
-        var hold = tx.getForUpdate(StockReservation.class, order.id());
+        StockReservation hold = tx.getForUpdate(StockReservation.class, order.id());
         if (hold.isReserved()) {
-            var extendedHold = hold.extendDeadline(target);
+            StockReservation extendedHold = hold.extendDeadline(target);
             if (extendedHold != hold)
                 tx.save(extendedHold, hold.version());
         }
@@ -243,7 +249,8 @@ public final class PaymentCases {
                         requireSelfOperatedForBank(tx, order);
                     }
                     // 2. 更新水单审核结论；通过时同步确认实收事实并关闭同支付单其余待审水单
-                    var next = voucher.review(voucherReviewer.userId(), bankRef, command.approve());
+                    PaymentVoucher reviewedVoucher = voucher.review(
+                            voucherReviewer.userId(), bankRef, command.approve());
                     if (command.approve()) {
                         require(command.receivedAt() != null
                                 && !command.receivedAt().isAfter(runtime.now().plusSeconds(300))
@@ -253,18 +260,18 @@ public final class PaymentCases {
                                 command.receivedAt());
                         closeSiblingSubmittedVouchers(tx, payment, voucherReviewer.userId(), bankRef, voucher.id());
                     }
-                    tx.save(next, voucher.version());
+                    tx.save(reviewedVoucher, voucher.version());
                     if (normalizedNote != null) {
                         eventJournal.recordReview(tx, voucherReviewer, payment.merchantId(),
                                 Aggregate.typeCode(PaymentVoucher.class),
-                                next.id(), voucher.version(),
+                                reviewedVoucher.id(), voucher.version(),
                                 command.approve() ? "VOUCHER_VERIFIED" : "VOUCHER_REJECTED",
                                 normalizedNote, voucher);
                     }
                     eventJournal.emit(tx, voucherReviewer,
                             command.approve() ? OutboxEventType.VOUCHER_VERIFIED : OutboxEventType.VOUCHER_REJECTED,
-                            next);
-                    return next;
+                            reviewedVoucher);
+                    return reviewedVoucher;
                 }, (tx, committed) -> {
                     authorization.platform(tx, voucherReviewer, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
                     require(!committed.ownerId().equals(voucherReviewer.userId())
@@ -388,26 +395,26 @@ public final class PaymentCases {
             return paymentOrder;
         }
         // 2. 落库实收状态，并在库存预占仍有效时确认扣减，否则转入付款异常留痕
-        var confirmed = paymentOrder.confirm(amount, payee, external, paidAt);
+        PaymentOrder confirmed = paymentOrder.confirm(amount, payee, external, paidAt);
         tx.save(confirmed, paymentOrder.version());
-        var inventory = reservations.apply(tx);
-        var hold = inventory.lock(order.id());
+        PaymentReservationRepository inventory = reservations.apply(tx);
+        StockReservation hold = inventory.lock(order.id());
         if (hold.isReserved() && order.acceptsPaymentAt(paidAt)) {
             inventory.confirm(hold);
-            var paid = order.paid();
-            tx.save(paid, order.version());
-            SupplierDispatchSettlement.onPayment(runtime, eventJournal, tx, recordingActor, paid);
-            eventJournal.emit(tx, recordingActor, OutboxEventType.ORDER_PAID, paid);
+            TradeOrder paidOrder = order.paid();
+            tx.save(paidOrder, order.version());
+            SupplierDispatchSettlement.onPayment(runtime, eventJournal, tx, recordingActor, paidOrder);
+            eventJournal.emit(tx, recordingActor, OutboxEventType.ORDER_PAID, paidOrder);
         } else {
             if (hold.isReserved()) {
                 inventory.release(hold);
             }
-            var conflict = order.paymentException();
-            tx.save(conflict, order.version());
+            TradeOrder exceptionOrder = order.paymentException();
+            tx.save(exceptionOrder, order.version());
             if (hold.isReserved()) {
-                eventJournal.emit(tx, recordingActor, OutboxEventType.STOCK_RELEASED, conflict);
+                eventJournal.emit(tx, recordingActor, OutboxEventType.STOCK_RELEASED, exceptionOrder);
             }
-            eventJournal.emit(tx, recordingActor, OutboxEventType.PAYMENT_EXCEPTION_DETECTED, conflict);
+            eventJournal.emit(tx, recordingActor, OutboxEventType.PAYMENT_EXCEPTION_DETECTED, exceptionOrder);
         }
         eventJournal.emit(tx, recordingActor, OutboxEventType.PAYMENT_CONFIRMED, confirmed);
         return confirmed;
@@ -456,11 +463,11 @@ public final class PaymentCases {
                 });
     }
     TradeOrder cancelAndRelease(Repository tx, Actor cancellingActor, TradeOrder order) {
-        var inventory = reservations.apply(tx);
-        var hold = inventory.lock(order.id());
+        PaymentReservationRepository inventory = reservations.apply(tx);
+        StockReservation hold = inventory.lock(order.id());
         require(hold.isReserved(), InventoryErrorCode.RESERVATION_NOT_ACTIVE);
         inventory.release(hold);
-        var cancelled = order.cancel();
+        TradeOrder cancelled = order.cancel();
         tx.save(cancelled, order.version());
         eventJournal.emit(tx, cancellingActor, OutboxEventType.STOCK_RELEASED, cancelled);
         eventJournal.emit(tx, cancellingActor, OutboxEventType.ORDER_CANCELLED, cancelled);

@@ -3,7 +3,15 @@ package com.yifulu.market.domain.shared;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
-import java.util.*;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 
 /** 只读仓储能力；查询代码不得依赖写方法或唯一认领。 */
 public interface ReadRepository {

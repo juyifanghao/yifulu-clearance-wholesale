@@ -2,7 +2,14 @@ package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.HttpData;
 import java.time.Instant;
-import java.util.*;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Function;
 
 /** A structural projection for case-produced read maps. Dynamic keys require a declared value shape. */

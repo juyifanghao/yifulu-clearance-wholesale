@@ -1,6 +1,7 @@
 package com.yifulu.market.domain.aftersales.model.valobj;
 
-import java.util.*;
+import java.util.Map;
+import java.util.TreeMap;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** Per-order-line parcel capacity before allocating refunds from legacy order-only snapshots. */

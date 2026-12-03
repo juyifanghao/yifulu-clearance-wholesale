@@ -222,7 +222,7 @@ class CodeHygieneArchitectureTest {
             "com.yifulu.market.api.dto.VerifyLegacyFulfillment",
             "com.yifulu.market.api.dto.VerifyLegacyRestockUnit");
 
-    /** Frozen legacy nested aggregates (emptied after splitting Records into 8 top-level files). */
+    /** Frozen legacy nested aggregates (all domain aggregates are now top-level classes). */
     private static final Set<String> FROZEN_LEGACY_NESTED_AGGREGATES = Set.of();
 
     /**

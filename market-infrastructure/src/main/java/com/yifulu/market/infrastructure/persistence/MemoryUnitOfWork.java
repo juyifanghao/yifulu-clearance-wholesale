@@ -5,11 +5,19 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.types.BusinessException;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
-import com.yifulu.market.types.*;
-import java.util.*;
 import java.util.function.Function;
 /** 真实事务快照的单进程测试实现。不是生产数据库，也不冒充 MySQL 测试。 */
 public class MemoryUnitOfWork implements CatalogUnitOfWork {

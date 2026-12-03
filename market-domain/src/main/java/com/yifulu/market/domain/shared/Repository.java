@@ -1,7 +1,7 @@
 package com.yifulu.market.domain.shared;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
-import java.util.*;
+import java.util.Optional;
 /** 聚合仓储契约。Query 对应 owner/merchant/state 索引；禁止跨库写其他系统。 */
 public interface Repository extends ReadRepository {
     record Query(String ownerId, String merchantId, String state, String afterId, int limit) {

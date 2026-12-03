@@ -3,12 +3,16 @@ import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.Checks;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
-import com.yifulu.market.types.*;
 import java.time.Instant;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 @AggregateCode("Shipment")
 public record Shipment(String id, long version, String ownerId, String merchantId, String orderId,

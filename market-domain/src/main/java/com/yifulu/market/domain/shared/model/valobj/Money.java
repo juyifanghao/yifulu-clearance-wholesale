@@ -5,9 +5,6 @@ public record Money(long cents) {
     public Money {
         Checks.amount(cents);
     }
-    public Money add(Money other) {
-        return new Money(Checks.addAmount(cents, other.cents));
-    }
     public Money multiply(int quantity) {
         return new Money(Checks.multiplyAmount(cents, quantity));
     }

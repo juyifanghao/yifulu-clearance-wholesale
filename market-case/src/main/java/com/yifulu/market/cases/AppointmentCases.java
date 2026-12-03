@@ -57,21 +57,18 @@ public final class AppointmentCases {
                 },
                 tx -> {
                     authorization.lockActiveUser(tx, buyer);
-                    runtime.validation().requireSceneEnabled("CLEARANCE");
-                    var lot = tx.get(ClearanceLot.class, command.lotId());
-                    var listing = tx.get(Listing.class, lot.id());
+                    CommandValidation validation = runtime.validation();
+                    validation.requireSceneEnabled("CLEARANCE");
+                    ClearanceLot lot = tx.get(ClearanceLot.class, command.lotId());
+                    Listing listing = tx.get(Listing.class, lot.id());
                     listing.purchasable();
-                    var merchant = tx.get(Merchant.class, lot.merchantId());
+                    Merchant merchant = tx.get(Merchant.class, lot.merchantId());
                     merchant.sell(lot.category());
-                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
-                    runtime.validation().requireCategory(tx, lot.category(), "CLEARANCE");
-                    if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
-                        var supplier = tx.find(Supplier.class, lot.supplierId())
-                                .orElseThrow(() -> new BusinessException(MerchantErrorCode.SUPPLIER_DISABLED));
-                        require(supplier.merchantId().equals(lot.merchantId()) && supplier.active(),
-                                MerchantErrorCode.SUPPLIER_DISABLED);
-                    }
-                    var stock = tx.get(InventoryItem.class, listing.stockId());
+                    validation.requireSellerTypeAllowed(merchant.sellerType());
+                    validation.requireCategory(tx, lot.category(), "CLEARANCE");
+                    validation.requireActiveDropshipSupplier(
+                            tx, lot.merchantId(), lot.fulfillmentMode(), lot.supplierId());
+                    InventoryItem stock = tx.get(InventoryItem.class, listing.stockId());
                     require(stock.available() > 0,
                             lot.saleModeEnum() == ClearanceSaleMode.TAKE_ALL && stock.sold() > 0
                                     ? (ErrorCode) CatalogErrorCode.LOT_ALREADY_SOLD

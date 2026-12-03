@@ -1,9 +1,11 @@
 package com.yifulu.market.domain.wholesale.model.aggregate;
 import com.yifulu.market.domain.wholesale.model.valobj.MixedThresholdType;
 import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.types.*;
-import java.util.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.Checks;
+import java.util.List;
+import java.util.Map;
 import static com.yifulu.market.types.BusinessException.require;
 /** 同商家显式混批；数量门槛禁止混合“件/箱/台”等单位；金额门槛不含运费。 */
 @AggregateCode("MixedBatchPolicy")
