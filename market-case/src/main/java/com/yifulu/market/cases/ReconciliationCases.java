@@ -26,6 +26,8 @@ import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
 import com.yifulu.market.domain.operations.model.valobj.StatementEntryType;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
+import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
+import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import java.time.Duration;
@@ -126,7 +128,7 @@ public final class ReconciliationCases {
             require(row != null, OperationsErrorCode.INVALID_STATEMENT_ROW);
             Checks.amount(row.paidCents());
             Checks.amount(row.refundedCents());
-            StatementEntryType entryType = StatementEntryType.parseOrDefaultSummary(row.entryType());
+            StatementEntryType entryType = normalizeEntryType(row.entryType());
             if (!entryType.isSummary())
                 hasExplicitLedgerEntry = true;
             String rowChannel = normalizeReconcileChannel(row.channel());
@@ -168,7 +170,7 @@ public final class ReconciliationCases {
         String cursor = null;
         do {
             var page = tx.query(PaymentOrder.class,
-                    new Repository.Query(null, command.merchantId(), "SUCCEEDED", cursor, 100));
+                    new Repository.Query(null, command.merchantId(), PaymentOrderState.SUCCEEDED.name(), cursor, 100));
             for (var payment : page) {
                 if (matchesScope(payment.channel(), payment.payeeRef(), filterChannel, filterPayee)) {
                     inScopePayments.add(payment);
@@ -195,23 +197,23 @@ public final class ReconciliationCases {
         var externalPayments = new StatementMatching(command.rows().size());
         var externalRefunds = new StatementMatching(Math.min(command.rows().size(), 256));
         for (var row : command.rows()) {
-            String entryType = normalizeEntryType(row.entryType());
+            StatementEntryType entryType = normalizeEntryType(row.entryType());
             String effectiveChannel = effectiveScope(normalizeReconcileChannel(row.channel()), filterChannel);
             String effectivePayee = effectiveScope(normalizePayeeRef(row.payeeRef()), filterPayee);
             switch (entryType) {
-                case "PAYMENT" -> {
+                case PAYMENT -> {
                     require(row.paidCents() > 0 && row.refundedCents() == 0,
                             OperationsErrorCode.STATEMENT_AMOUNT_INVALID);
                     String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
                     externalPayments.addLedgerEntry(effectiveChannel, effectivePayee, tradeNo, row.paidCents());
                 }
-                case "REFUND" -> {
+                case REFUND -> {
                     require(row.refundedCents() > 0 && row.paidCents() == 0,
                             OperationsErrorCode.STATEMENT_AMOUNT_INVALID);
                     String refundNo = resolveRefundReference(row);
                     externalRefunds.addLedgerEntry(effectiveChannel, effectivePayee, refundNo, row.refundedCents());
                 }
-                default -> {
+                case SUMMARY -> {
                     require(row.paidCents() > 0 || row.refundedCents() > 0,
                             OperationsErrorCode.STATEMENT_AMOUNT_INVALID);
                     if (row.refundedCents() == 0) {
@@ -239,7 +241,8 @@ public final class ReconciliationCases {
         String paymentCursor = null;
         do {
             var page = tx.query(PaymentOrder.class,
-                    new Repository.Query(null, command.merchantId(), "SUCCEEDED", paymentCursor, 100));
+                    new Repository.Query(null, command.merchantId(), PaymentOrderState.SUCCEEDED.name(), paymentCursor,
+                            100));
             for (var payment : page) {
                 if (matchesScope(payment.channel(), payment.payeeRef(), filterChannel, filterPayee)
                         && (!windowed || inWindow(payment.paidAt(), periodStart, periodEnd))) {
@@ -257,7 +260,8 @@ public final class ReconciliationCases {
         String refundCursor = null;
         do {
             var page = tx.query(RefundOrder.class,
-                    new Repository.Query(null, command.merchantId(), "SUCCEEDED", refundCursor, 100));
+                    new Repository.Query(null, command.merchantId(), RefundOrderState.SUCCEEDED.name(), refundCursor,
+                            100));
             for (var refund : page) {
                 Instant occurredAt = refund.providerRefundedAt() != null
                         ? refund.providerRefundedAt()
@@ -322,8 +326,8 @@ public final class ReconciliationCases {
         return trimmed == null ? null : Checks.text(trimmed, "PAYEE_REF", 160);
     }
 
-    private static String normalizeEntryType(String raw) {
-        return StatementEntryType.parseOrDefaultSummary(raw).name();
+    private static StatementEntryType normalizeEntryType(String raw) {
+        return StatementEntryType.parseOrDefaultSummary(raw);
     }
 
     private static String resolveRefundReference(ScalarRequests.StatementRow row) {

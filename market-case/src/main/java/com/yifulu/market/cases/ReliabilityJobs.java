@@ -12,8 +12,12 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
+import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.types.BusinessException;
 import java.time.Duration;
 import java.util.function.Consumer;
@@ -143,12 +147,12 @@ public final class ReliabilityJobs {
 
     private int expireUnderLease() {
         int changed = 0;
-        for (String targetState : List.of("PENDING_PAYMENT", "CLOSING")) {
+        for (TradeOrderState targetState : List.of(TradeOrderState.PENDING_PAYMENT, TradeOrderState.CLOSING)) {
             String cursor = null;
             do {
                 final String after = cursor;
                 var page = runtime.uow().readOnly(tx -> tx.query(TradeOrder.class,
-                        new Repository.Query(null, null, targetState, after, 100)));
+                        new Repository.Query(null, null, targetState.name(), after, 100)));
                 JobProgress.advanced();
                 var ids = page.stream().filter(tradeOrder -> runtime.now().isAfter(tradeOrder.expiresAt()))
                         .map(TradeOrder::id).toList();
@@ -157,7 +161,7 @@ public final class ReliabilityJobs {
                     try {
                         boolean transitioned = runtime.uow().transact(tx -> {
                             TradeOrder order = tx.getForUpdate(TradeOrder.class, id);
-                            if (!order.state().equals(targetState) || !runtime.now().isAfter(order.expiresAt()))
+                            if (order.stateEnum() != targetState || !runtime.now().isAfter(order.expiresAt()))
                                 return false;
                             var existingPayment = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
                             if (existingPayment.isEmpty() || existingPayment.get().isClosed()) {
@@ -177,7 +181,7 @@ public final class ReliabilityJobs {
                                 payments.cancelAndRelease(tx, SYSTEM, order);
                                 return true;
                             }
-                            if (targetState.equals("PENDING_PAYMENT")
+                            if (targetState == TradeOrderState.PENDING_PAYMENT
                                     && existingPayment.get().isPending()) {
                                 TradeOrder closing = order.closing();
                                 tx.save(closing, order.version());
@@ -195,16 +199,17 @@ public final class ReliabilityJobs {
                 cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
             } while (cursor != null);
         }
-        expireAfterSales("REJECTED");
-        expireAfterSales("RETURN_REQUIRED");
+        expireAfterSales(AfterSalesState.REJECTED);
+        expireAfterSales(AfterSalesState.RETURN_REQUIRED);
         return changed;
     }
-    private void expireAfterSales(String targetState) {
+    private void expireAfterSales(AfterSalesState targetState) {
         String afterId = null;
         do {
             final String after = afterId;
             var page = runtime.uow().readOnly(
-                    tx -> tx.query(AfterSalesCase.class, new Repository.Query(null, null, targetState, after, 100)));
+                    tx -> tx.query(AfterSalesCase.class,
+                            new Repository.Query(null, null, targetState.name(), after, 100)));
             JobProgress.advanced();
             var ids = page.stream()
                     .filter(afterSalesCase -> afterSalesCase.windowExpired(runtime.now()))
@@ -217,16 +222,21 @@ public final class ReliabilityJobs {
                         var peek = tx.get(AfterSalesCase.class, id);
                         var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                         var afterSalesCase = tx.getForUpdate(AfterSalesCase.class, id);
-                        if (afterSalesCase.state().equals(targetState)
+                        if (afterSalesCase.stateEnum() == targetState
                                 && afterSalesCase.windowExpired(runtime.now())) {
                             tx.save(order.budget(order.refundBudget().release(afterSalesCase.allocation())),
                                     order.version());
-                            var entry = new AfterSalesCase.TimelineEntry(runtime.now(), SYSTEM.userId(), "SYSTEM",
-                                    targetState.equals("REJECTED")
-                                            ? AfterSalesCase.ACTION_APPEAL_TIMEOUT_CLOSED
-                                            : AfterSalesCase.ACTION_RETURN_TIMEOUT_CLOSED,
-                                    "CLOSED",
-                                    targetState.equals("REJECTED") ? "申诉期届满自动关闭并释放退款预算" : "同意退货后七天未寄回，关闭售后并释放退款预算");
+                            var entry = AfterSalesCase.TimelineEntry.of(
+                                    runtime.now(),
+                                    SYSTEM.userId(),
+                                    AfterSalesActorRole.SYSTEM,
+                                    targetState == AfterSalesState.REJECTED
+                                            ? AfterSalesTimelineAction.APPEAL_TIMEOUT_CLOSED
+                                            : AfterSalesTimelineAction.RETURN_TIMEOUT_CLOSED,
+                                    AfterSalesState.CLOSED,
+                                    targetState == AfterSalesState.REJECTED
+                                            ? "申诉期届满自动关闭并释放退款预算"
+                                            : "同意退货后七天未寄回，关闭售后并释放退款预算");
                             var closed = afterSalesCase.withdraw(entry);
                             tx.save(closed, afterSalesCase.version());
                             eventJournal.emit(tx, SYSTEM, OutboxEventType.AFTER_SALES_CLOSED, closed);
