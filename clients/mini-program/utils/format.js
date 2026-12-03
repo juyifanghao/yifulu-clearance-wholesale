@@ -8,7 +8,10 @@ const api = require("./api");
  * @returns {string} Amount with two decimal places.
  */
 function money(n) {
-  return (Number(n || 0) / 100).toFixed(2);
+  const num = Number(n);
+  if (!Number.isFinite(num) || num === 0) return "0.00";
+  const formatted = (num / 100).toFixed(2);
+  return formatted === "-0.00" ? "0.00" : formatted;
 }
 function priceParts(n) {
   const text = money(n);
@@ -156,6 +159,7 @@ const enums = {
     ISSUED: "已开票",
     REJECTED: "已驳回",
     RED_FLUSH_REQUIRED: "待红冲",
+    RED_FLUSH_PENDING: "待红冲",
     RED_FLUSHED: "已红冲",
     RED_FLUSH_PENDING_VERIFICATION: "红冲金额待核",
   },
@@ -269,6 +273,27 @@ function pad2(n) {
   return n < 10 ? "0" + n : String(n);
 }
 /**
+ * @param {number|Date} [input]
+ * @returns {string} YYYY-MM-DD in Asia/Shanghai (UTC+8).
+ */
+function shanghaiDateText(input) {
+  const ms =
+    input instanceof Date
+      ? input.getTime()
+      : typeof input === "number"
+        ? input
+        : Date.now();
+  if (!Number.isFinite(ms)) return "";
+  const bj = new Date(ms + 8 * 3600 * 1000);
+  return (
+    bj.getUTCFullYear() +
+    "-" +
+    pad2(bj.getUTCMonth() + 1) +
+    "-" +
+    pad2(bj.getUTCDate())
+  );
+}
+/**
  * @param {string} iso Timestamp to display. Zoned timestamps use UTC+8.
  * @param {boolean} [includeSeconds]
  */
@@ -316,5 +341,6 @@ module.exports = {
   fallbackOrderThumb,
   query,
   pad2,
+  shanghaiDateText,
   timeText,
 };

@@ -1,7 +1,8 @@
 package com.yifulu.market.domain.catalog.model.valobj;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
-import com.yifulu.market.types.*;
-import java.util.*;
+import com.yifulu.market.types.Checks;
+import java.util.List;
+import java.util.Objects;
 import static com.yifulu.market.types.BusinessException.require;
 /** 成交时冻结；images 为已审核公开图片引用，不包含经营证照或私人地址；含权属与合法处置声明。 */
 public record Disclosure(String condition, String defects, Integer manufactureYear, String publicLocation,

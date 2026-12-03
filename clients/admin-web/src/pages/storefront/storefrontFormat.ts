@@ -11,6 +11,7 @@ import {
 } from "../../domain/buyerOrderView";
 import { formatShanghaiDateTime, formatShanghaiDate } from "../../domain/dateTime";
 import { formatStorefrontYuan as formatYuan } from "../../domain/money";
+import { isRecord } from "../../services/apiBoundary";
 import type { CategoryOption } from "../../types";
 import type {
   BuyerOrder,
@@ -77,16 +78,6 @@ const CART_STATUS_LABELS: Record<string, string> = {
   MIXED_THRESHOLD_NOT_MET: "未满同店混批门槛",
   BELOW_MINIMUM: "未满单款起批量",
   INVALID_PURCHASE_STEP: "数量需符合加购步长",
-};
-
-const QUOTE_STATE_LABELS: Record<string, string> = {
-  REQUESTED: "待商家报价",
-  ISSUED: "商家已报价",
-  QUOTED: "商家已报价",
-  ACCEPTED: "已确认待下单",
-  CONSUMED: "已生成订单",
-  WITHDRAWN: "已撤回",
-  EXPIRED: "报价已过期",
 };
 
 const AFTERSALES_STATE_LABELS: Record<string, string> = {
@@ -475,19 +466,6 @@ export function shipmentStatusLabelOf(
   return isPickup ? "待备货" : "待发货";
 }
 
-export function quoteStateLabelOf(state: string | undefined | null): {
-  label: string;
-  tone: "orange" | "blue" | "green" | "muted";
-} {
-  if (!state) return { label: "处理中", tone: "blue" };
-  const label = QUOTE_STATE_LABELS[state] ?? "处理中";
-  if (state === "ISSUED" || state === "QUOTED") return { label, tone: "orange" };
-  if (state === "ACCEPTED") return { label, tone: "blue" };
-  if (state === "CONSUMED") return { label, tone: "green" };
-  if (state === "REQUESTED") return { label, tone: "blue" };
-  return { label, tone: "muted" };
-}
-
 export function appointmentStateInfo(state: string | undefined | null): {
   label: string;
   tone: "orange" | "green" | "muted";
@@ -548,17 +526,16 @@ export function invoiceStateLabelOf(state: string | undefined | null): {
 export function extractSnapshotFirstImage(snapshotJson: string | undefined | null): string {
   if (!snapshotJson) return "";
   try {
-    const parsed = JSON.parse(snapshotJson) as {
-      images?: unknown;
-      disclosure?: { images?: unknown };
-    };
-    const imgs = Array.isArray(parsed?.disclosure?.images)
-      ? parsed.disclosure.images
-      : Array.isArray(parsed?.images)
+    const parsed: unknown = JSON.parse(snapshotJson);
+    if (!isRecord(parsed)) return "";
+    const disclosure = isRecord(parsed.disclosure) ? parsed.disclosure : null;
+    const imgs = Array.isArray(disclosure?.images)
+      ? disclosure.images
+      : Array.isArray(parsed.images)
         ? parsed.images
         : [];
-    const first = imgs.find((item) => typeof item === "string" && item.length > 0);
-    return typeof first === "string" ? first : "";
+    const first = imgs.find((item): item is string => typeof item === "string" && item.length > 0);
+    return first ?? "";
   } catch {
     return "";
   }

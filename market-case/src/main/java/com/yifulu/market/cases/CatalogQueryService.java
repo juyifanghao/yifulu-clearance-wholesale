@@ -44,8 +44,9 @@ public final class CatalogQueryService {
     }
 
     public List<Category> categories(String scene) {
+        CommandValidation validation = runtime.validation();
         if (scene != null && !scene.isBlank()) {
-            runtime.validation().requireSceneEnabled(scene);
+            validation.requireSceneEnabled(scene);
         }
         return runtime.readOnly(tx -> {
             var categories = new LinkedHashMap<String, Category>();
@@ -75,9 +76,10 @@ public final class CatalogQueryService {
 
     public Map<String, Object> shop(String merchantId) {
         return runtime.readOnly(tx -> {
-            var merchant = tx.get(Merchant.class, merchantId);
+            Merchant merchant = tx.get(Merchant.class, merchantId);
             require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
-            runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+            CommandValidation validation = runtime.validation();
+            validation.requireSellerTypeAllowed(merchant.sellerType());
             var storefront = tx.find(Storefront.class, merchant.id());
             var result = new LinkedHashMap<String, Object>();
             result.put("merchantId", merchant.id());

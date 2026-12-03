@@ -48,10 +48,6 @@ final class ResourceListEnricher {
     private final ReadOnlyCaseRuntime runtime;
     private final ResourceMaskingPolicy maskingPolicy;
 
-    ResourceListEnricher(CaseSupport caseSupport, ResourceMaskingPolicy maskingPolicy) {
-        this(caseSupport, caseSupport, maskingPolicy);
-    }
-
     ResourceListEnricher(
             ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, ResourceMaskingPolicy maskingPolicy) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");

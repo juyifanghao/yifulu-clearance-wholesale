@@ -3,10 +3,12 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.time.Instant;
-import java.util.*;
 
 /** HTTP 查询入口；按读模型职责委派，不承载具体授权或组装逻辑。 */
 public final class QueryFacade {
@@ -18,13 +20,21 @@ public final class QueryFacade {
     private final CommandReceiptQueryService commandReceipts;
 
     public QueryFacade(CaseSupport support, CatalogUnitOfWork catalogReads) {
-        this.identity = new IdentityQueryService(support);
-        this.catalog = new CatalogQueryService(support, catalogReads);
-        var access = new ReadAccessPolicy(support);
-        this.dashboard = new DashboardQueryService(support);
-        this.resources = new ResourceQueryService(support, access);
-        this.supplierReconciliation = new SupplierReconciliationQueryService(support);
-        this.commandReceipts = new CommandReceiptQueryService(support);
+        this(support, support, catalogReads);
+    }
+
+    public QueryFacade(
+            ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, CatalogUnitOfWork catalogReads) {
+        Objects.requireNonNull(authorization, "authorization");
+        Objects.requireNonNull(runtime, "runtime");
+        Objects.requireNonNull(catalogReads, "catalogReads");
+        this.identity = new IdentityQueryService(authorization, runtime);
+        this.catalog = new CatalogQueryService(authorization, runtime, catalogReads);
+        var access = new ReadAccessPolicy(authorization);
+        this.dashboard = new DashboardQueryService(authorization, runtime);
+        this.resources = new ResourceQueryService(authorization, runtime, access);
+        this.supplierReconciliation = new SupplierReconciliationQueryService(authorization, runtime);
+        this.commandReceipts = new CommandReceiptQueryService(authorization, runtime);
     }
 
     public Map<String, Object> me(Actor actor) {
@@ -131,6 +141,15 @@ public final class QueryFacade {
             Instant from,
             Instant to) {
         return supplierReconciliation.report(actor, merchantId, supplierId, from, to);
+    }
+
+    public String supplierReconciliationCsv(
+            Actor actor,
+            String merchantId,
+            String supplierId,
+            Instant from,
+            Instant to) {
+        return supplierReconciliation.reportCsv(actor, merchantId, supplierId, from, to);
     }
 
     public String supplierReconciliationCsv(Map<String, Object> report) {

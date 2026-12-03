@@ -3,8 +3,9 @@ import com.yifulu.market.domain.quotation.model.valobj.QuotationErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.quotation.model.valobj.QuotationState;
 import com.yifulu.market.domain.quotation.model.valobj.QuotationValidity;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.types.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.Checks;
 import java.time.Instant;
 import static com.yifulu.market.types.BusinessException.require;
 /** 一次报价绑定买家、批次/披露版本、销售模式、数量与含义明确的商品总价，不含运费。 */

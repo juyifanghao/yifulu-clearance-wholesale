@@ -1,5 +1,15 @@
 package com.yifulu.market.infrastructure.persistence;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.operations.model.aggregate.Appointment;
+import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
+import com.yifulu.market.domain.operations.model.aggregate.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
+import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
+import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
+import com.yifulu.market.domain.shared.Aggregate;
+import java.util.List;
+import java.util.Map;
 import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
@@ -29,8 +39,6 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
-import com.yifulu.market.domain.operations.model.aggregate.*;
-import java.util.*;
 public final class AggregateTypes {
     public static final int PAYLOAD_SCHEMA_VERSION = 2;
     public static final List<Class<? extends Aggregate>> ALL = List.of(UserAccount.class, Session.class,

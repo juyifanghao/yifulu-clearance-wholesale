@@ -140,3 +140,32 @@ export const shouldApplyAutoTabAfterRefresh = (
   capturedManualTabEpoch: number,
   currentManualTabEpoch: number,
 ): boolean => currentManualTabEpoch === capturedManualTabEpoch;
+
+export function resolveOrderShipmentValidation(input: {
+  delivery: Order["delivery"];
+  carrier: string;
+  trackingNo: string;
+  pickupLocation: string;
+  pickupExpiresAt: string;
+  nowMs?: number;
+}): { error: string; pickupExpiresIso: string | null } {
+  const now = input.nowMs ?? Date.now();
+  if (input.delivery === "物流") {
+    if (!input.carrier.trim()) {
+      return { error: "请选择或填写承运物流公司", pickupExpiresIso: null };
+    }
+    if (!input.trackingNo.trim()) {
+      return { error: "请填写真实物流单号", pickupExpiresIso: null };
+    }
+    return { error: "", pickupExpiresIso: null };
+  }
+  if (!input.pickupLocation.trim()) {
+    return { error: "请填写自提地点", pickupExpiresIso: null };
+  }
+  const rawExpiry = input.pickupExpiresAt.trim();
+  const parsedMs = rawExpiry ? new Date(rawExpiry).getTime() : Number.NaN;
+  if (!Number.isFinite(parsedMs) || parsedMs <= now) {
+    return { error: "自提有效期必须晚于当前时间", pickupExpiresIso: null };
+  }
+  return { error: "", pickupExpiresIso: new Date(parsedMs).toISOString() };
+}

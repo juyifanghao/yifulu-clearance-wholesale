@@ -1,9 +1,12 @@
 package com.yifulu.market.domain.inventory.model.aggregate;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.Checks;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import com.yifulu.market.domain.inventory.model.valobj.StocktakeIdentities;
-import com.yifulu.market.types.*;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** onHand 是未售出的实物销售单位（包括预占），付款后 onHand 减少，sold 增加。 */
 @AggregateCode("InventoryItem")

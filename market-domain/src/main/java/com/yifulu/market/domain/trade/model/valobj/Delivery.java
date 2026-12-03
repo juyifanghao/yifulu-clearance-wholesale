@@ -2,7 +2,7 @@ package com.yifulu.market.domain.trade.model.valobj;
 
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
-import com.yifulu.market.types.*;
+import com.yifulu.market.types.Checks;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 订单保存交付地址与自提网点快照，后续网点修改或停用不影响历史订单。具体收货地址不返回公开商品目录。 */

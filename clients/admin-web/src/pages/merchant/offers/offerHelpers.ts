@@ -1,4 +1,5 @@
 import { formatMoneyFromCents } from "../../../domain/money";
+import { isRecord } from "../../../services/apiBoundary";
 import type { DeliveryMethod, FulfillmentMode, PriceTier, Product } from "../../../types";
 import type { GalleryImageItem } from "../ProductGalleryUploader";
 import type { MerchantMixedPolicy } from "../merchantApi";
@@ -96,6 +97,15 @@ export const makeIdempotencyKey = (): string => {
 export const makeDraftStorageKey = (merchantId: string) =>
   `yifulu.draft.wholesale.${merchantId}`;
 
+const ARRAY_DRAFT_KEYS = [
+  "tiers",
+  "specs",
+  "batchSpecKeys",
+  "batchRows",
+  "deliveryMethods",
+  "images",
+] as const;
+
 export const readSavedWholesaleDraft = (
   merchantId: string,
 ): WholesaleSavedDraft | null => {
@@ -103,9 +113,17 @@ export const readSavedWholesaleDraft = (
   try {
     const raw = localStorage.getItem(makeDraftStorageKey(merchantId));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as WholesaleSavedDraft;
-    if (!parsed || typeof parsed !== "object") return null;
-    return parsed;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return null;
+    if (parsed.title !== undefined && typeof parsed.title !== "string") {
+      return null;
+    }
+    for (const key of ARRAY_DRAFT_KEYS) {
+      if (parsed[key] !== undefined && !Array.isArray(parsed[key])) {
+        return null;
+      }
+    }
+    return parsed as unknown as WholesaleSavedDraft;
   } catch {
     return null;
   }

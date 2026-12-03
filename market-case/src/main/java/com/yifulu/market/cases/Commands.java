@@ -1,7 +1,9 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
-import com.yifulu.market.domain.shared.*;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
@@ -9,7 +11,6 @@ import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import java.time.Instant;
-import java.util.*;
 /** 用例命令。actorId/tenantId 不由请求体携带。金额全部为分，数量为整数销售单位。 */
 public final class Commands {
     private Commands() {

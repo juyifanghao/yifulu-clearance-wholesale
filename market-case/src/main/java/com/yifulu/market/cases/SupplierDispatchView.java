@@ -5,7 +5,8 @@ import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
-import java.util.*;
+import java.util.Map;
+import java.util.TreeMap;
 
 /** Derived in the authorized read transaction. Only quantities for this dispatch's own lines are exposed. */
 public record SupplierDispatchView(FulfillmentDispatch dispatch, Map<String, Integer> pendingAttributionQty,

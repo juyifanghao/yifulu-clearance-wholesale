@@ -1329,7 +1329,7 @@ export function CheckoutModal({
     }
   };
 
-  const pricingLines = quote?.pricing ?? quote?.pricingBreakdown ?? [];
+  const pricingLines = quote?.pricingBreakdown ?? [];
   const displayGoodsCents = quote ? quote.goodsCents : localEstimate.goodsCents;
   const displayFreightCents = quote
     ? quote.freightCents

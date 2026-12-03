@@ -1,9 +1,13 @@
 package com.yifulu.market.domain.inventory.model.aggregate;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.inventory.model.valobj.StockReservationState;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import java.util.Collections;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.time.Instant;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 一订单一预占清单；TAKE_ALL 的对应库存单位为 1 个固定批次，不是剩余件数。 */
 @AggregateCode("StockReservation")

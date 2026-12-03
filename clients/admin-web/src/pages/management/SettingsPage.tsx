@@ -1,4 +1,5 @@
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, isPlatformAdmin } from "../../domain/accessControl";
+import { formatShanghaiTimeOnly } from "../../domain/dateTime";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../services/api";
 import type {
@@ -256,7 +257,7 @@ export function SettingsPage({
             wechatShippingSweep: { synced: 0, failed: 0, skipped: 0 },
           };
       setLastJobsResult(res);
-      setLastJobsAt(new Date().toTimeString().slice(0, 8));
+      setLastJobsAt(formatShanghaiTimeOnly());
       onNotify?.(
         `巡检完成：超时关单 ${res.expiredOrders} 笔 · 消息投递 ${res.deliveredEvents} 条`,
         "success",

@@ -1,11 +1,24 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.*;
+import com.yifulu.market.api.dto.CommandResponses;
+import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
+import com.yifulu.market.api.dto.ReadResponses;
+import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import com.yifulu.market.cases.ReadPage;
 import com.yifulu.market.cases.ReadView;
 import com.yifulu.market.types.Codec;
-import java.util.*;
-import static com.yifulu.market.trigger.ResponseShape.*;
+import static com.yifulu.market.trigger.ResponseShape.ENUM;
+import static com.yifulu.market.trigger.ResponseShape.FLAG;
+import static com.yifulu.market.trigger.ResponseShape.INTEGER;
+import static com.yifulu.market.trigger.ResponseShape.TEXT;
+import static com.yifulu.market.trigger.ResponseShape.TIME;
+import static com.yifulu.market.trigger.ResponseShape.alternatives;
+import static com.yifulu.market.trigger.ResponseShape.dictionary;
+import static com.yifulu.market.trigger.ResponseShape.fields;
+import static com.yifulu.market.trigger.ResponseShape.list;
+import static com.yifulu.market.trigger.ResponseShape.model;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase.TimelineEntry;

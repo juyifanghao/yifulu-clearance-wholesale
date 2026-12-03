@@ -82,9 +82,9 @@ public final class ListingLifecycleCases {
             require(!authorization.isMerchantMember(tx, actor, listing.merchantId()),
                     CommonErrorCode.SELF_APPROVAL_FORBIDDEN);
             if (command.approve()) {
-                runtime.validation().requireSceneEnabled(listing.scene());
-                runtime.validation()
-                        .requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
+                CommandValidation validation = runtime.validation();
+                validation.requireSceneEnabled(listing.scene());
+                validation.requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
                 if (clearanceScene) {
                     var lot = tx.find(ClearanceLot.class, listing.targetId());
                     if (lot.isPresent()) {
@@ -112,21 +112,19 @@ public final class ListingLifecycleCases {
                 runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
             }
             boolean clearanceScene = listing.sceneEnum() == MarketScene.CLEARANCE;
-            Object content = clearanceScene
+            Aggregate content = clearanceScene
                     ? tx.getForUpdate(ClearanceLot.class, listing.targetId())
                     : tx.getForUpdate(WholesaleOffer.class, listing.targetId());
-            long current = ((Aggregate) content).version();
+            long current = content.version();
             require(current == command.expectedContentVersion(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
             // 2. 审核通过时复核类目、有效期、供应商与历史清仓成色复核状态并落库
             if (command.approve()) {
-                if (clearanceScene) {
-                    var lot = (ClearanceLot) content;
+                if (content instanceof ClearanceLot lot) {
                     merchant.sell(lot.category());
                     runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
                     require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
                     validateSupplier(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId());
-                } else {
-                    var offer = (WholesaleOffer) content;
+                } else if (content instanceof WholesaleOffer offer) {
                     merchant.sell(offer.category());
                     runtime.validation().requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
                     validateSupplier(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId());

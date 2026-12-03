@@ -50,11 +50,6 @@ export const ACTOR_ROLE_LABEL: Record<string, string> = {
   SYSTEM: "系统",
 };
 
-export const MERCHANT_ACTOR_ROLE_LABEL: Record<string, string> = {
-  ...ACTOR_ROLE_LABEL,
-  MERCHANT: "本店客服",
-};
-
 export const ROLE_CODE_LABEL: Record<string, string> = {
   ADMIN: "系统管理员",
   REVIEWER: "商品与准入审核员",

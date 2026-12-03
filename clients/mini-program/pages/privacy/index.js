@@ -1,6 +1,7 @@
 const ui = require("../../utils/ui");
 
 Page({
+  _settled: false,
   data: {
     pending: false,
     referrer: "",
