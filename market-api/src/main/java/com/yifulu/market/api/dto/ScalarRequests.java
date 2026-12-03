@@ -124,6 +124,7 @@ public final class ScalarRequests {
         public AttributeHistoricalRefund(String shipmentId, String lineId, int quantity, String reason) {
             this(shipmentId, lineId, quantity, reason, null, null, null);
         }
+        /** 仅在可选扩展字段非空时写入有序 Map，保证新增可选字段前后的历史命令幂等哈希指纹完全兼容，不可改为固定组件 Record。 */
         public Object fingerprintFields() {
             var fields = new java.util.TreeMap<String, Object>();
             fields.put("shipmentId", shipmentId);
@@ -155,6 +156,7 @@ public final class ScalarRequests {
                 String reason, List<String> evidenceIds) {
             this(orderId, type, quantities, includeFreight, reason, evidenceIds, null, null);
         }
+        /** 仅在可选扩展字段非空时写入有序 Map，保证新增可选字段前后的历史命令幂等哈希指纹完全兼容，不可改为固定组件 Record。 */
         public Object fingerprintFields() {
             var fields = new java.util.TreeMap<String, Object>();
             fields.put("orderId", orderId);
@@ -175,6 +177,7 @@ public final class ScalarRequests {
         public AfterSalesReview(String afterSalesId, boolean approve, String reason) {
             this(afterSalesId, approve, reason, null);
         }
+        /** 仅在可选扩展字段非空时写入有序 Map，保证新增可选字段前后的历史命令幂等哈希指纹完全兼容，不可改为固定组件 Record。 */
         public Object fingerprintFields() {
             var fields = new java.util.TreeMap<String, Object>();
             fields.put("afterSalesId", afterSalesId);

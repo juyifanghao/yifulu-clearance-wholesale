@@ -10,7 +10,9 @@ public final class PaymentCommandRegistry {
     }
 
     static List<CommandSpec<?>> commands(
-            CaseSupport support, TradeResponseMapper trade,
+            ActorAuthorization authorization,
+            ReadOnlyCaseRuntime runtime,
+            TradeResponseMapper trade,
             PaymentCases payments,
             AfterSalesCases afterSales) {
         return List.of(
@@ -39,7 +41,7 @@ public final class PaymentCommandRegistry {
                 CommandSpec.of(CommandId.PAYMENT_CLOSE_UNPAID, ScalarRequests.CloseUnpaid.class, "CloseUnpaid",
                         "platform.payment.verify; maker/checker and channel guards",
                         List.of(TradeOrderResponseDTO.class, FinanceOrderResponseDTO.class),
-                        (actor, key, command) -> trade.closedOrder(support, actor,
+                        (actor, key, command) -> trade.closedOrder(authorization, runtime, actor,
                                 payments.confirmUnpaid(actor, key, command))),
                 CommandSpec.of(CommandId.PAYMENT_REVERSE_LATE, ScalarRequests.LatePaymentRefund.class,
                         "LatePaymentRefund",

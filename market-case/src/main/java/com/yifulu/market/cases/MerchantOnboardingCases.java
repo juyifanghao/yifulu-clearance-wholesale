@@ -4,6 +4,8 @@ import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 
@@ -17,7 +19,6 @@ import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
-import com.yifulu.market.types.Checks;
 import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 
@@ -62,7 +63,7 @@ public final class MerchantOnboardingCases {
                     actorAuthorization.lockActiveUser(tx, actor);
                     if (runtime.settings().allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
                             && !actorAuthorization.platformRoles(tx, actor).contains("ADMIN")) {
-                        throw new com.yifulu.market.types.BusinessException("SELLER_TYPE_NOT_ENABLED");
+                        throw new BusinessException(CommonErrorCode.SELLER_TYPE_NOT_ENABLED);
                     }
                     require(command.categories() != null && !command.categories().isEmpty(),
                             MerchantErrorCode.CATEGORY_NOT_ALLOWED);
@@ -182,13 +183,13 @@ public final class MerchantOnboardingCases {
             actorAuthorization.owner(actor, tx.get(Merchant.class, command.merchantId()));
             if (runtime.settings().allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
                     && !actorAuthorization.platformRoles(tx, actor).contains("ADMIN")) {
-                throw new com.yifulu.market.types.BusinessException("SELLER_TYPE_NOT_ENABLED");
+                throw new BusinessException(CommonErrorCode.SELLER_TYPE_NOT_ENABLED);
             }
         }, tx -> {
             actorAuthorization.lockActiveUser(tx, actor);
             if (runtime.settings().allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
                     && !actorAuthorization.platformRoles(tx, actor).contains("ADMIN")) {
-                throw new com.yifulu.market.types.BusinessException("SELLER_TYPE_NOT_ENABLED");
+                throw new BusinessException(CommonErrorCode.SELLER_TYPE_NOT_ENABLED);
             }
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
             runtime.validation().evidence(tx, actor, List.of(command.qualificationRef()));

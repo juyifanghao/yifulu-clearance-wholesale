@@ -40,9 +40,7 @@ public final class WechatPaymentCases {
 
     public WechatPaymentCases(CaseSupport caseSupport, PaymentCases payments, AfterSalesCases after,
             WechatPayPort port) {
-        this(caseSupport, caseSupport, caseSupport, caseSupport, payments, after, port,
-                (reconcilePayment, reconcileRefund) -> new WechatCompensationJob(
-                        caseSupport, port, reconcilePayment, reconcileRefund)::sweep);
+        this(caseSupport, caseSupport, caseSupport, caseSupport, payments, after, port);
     }
 
     public WechatPaymentCases(
@@ -331,6 +329,7 @@ public final class WechatPaymentCases {
     public RefundOrder executeRefund(Actor refundApprover, String refundId) {
         // 1. 事务内校验独立财务审批权限，并将待审退款单授权转为 EXECUTING
         var refund = runtime.uow().transact(tx -> {
+            authorization.lockActiveUser(tx, refundApprover);
             authorization.platform(tx, refundApprover, PermissionCatalog.PLATFORM_PAYMENT_VERIFY);
             var refundOrder = tx.getForUpdate(RefundOrder.class, refundId);
             after.requireIndependentApprover(tx, refundApprover, refundOrder);

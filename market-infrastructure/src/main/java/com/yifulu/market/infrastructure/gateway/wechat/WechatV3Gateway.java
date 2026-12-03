@@ -2,6 +2,7 @@ package com.yifulu.market.infrastructure.gateway.wechat;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayJsonMaps;
 import com.yifulu.market.infrastructure.config.WechatPayAccountConfig;
 import com.yifulu.market.infrastructure.gateway.dto.WechatPayWireResponse;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
@@ -343,10 +344,8 @@ public final class WechatV3Gateway implements WechatPayPort {
             }
         }
     }
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> map(Object v) {
-        require(v instanceof Map<?, ?>, "WECHAT_RESPONSE_INVALID");
-        return (Map<String, Object>) v;
+    private static Map<String, Object> map(Object candidate) {
+        return GatewayJsonMaps.asObject(candidate, GatewayErrorCode.WECHAT_RESPONSE_INVALID);
     }
     private static String string(Map<String, Object> m, String key) {
         Object v = m.get(key);
