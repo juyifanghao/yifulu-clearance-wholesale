@@ -1,13 +1,15 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
-import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /** 按供应商汇总代发订单明细与参考结算成本，支撑第一阶段线下对账（CSV/JSON 导出）。 */
 public final class SupplierReconciliationQueryService {
@@ -35,6 +38,10 @@ public final class SupplierReconciliationQueryService {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
+
+    private static final int QUERY_PAGE_SIZE = 100;
+    private static final Set<String> MERCHANT_REPORT_PERMISSIONS = Set.of(
+            PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP);
 
     private static final List<String> CSV_HEADERS = List.of(
             "dispatchId", "merchantId", "supplierId", "supplierName", "orderId", "scene",
@@ -175,184 +182,298 @@ public final class SupplierReconciliationQueryService {
         return formatTypedRows(buildReport(actor, merchantId, supplierId, from, to).rows());
     }
 
+    private record ReportFilter(String merchantId, String supplierId, Instant from, Instant to) {
+        boolean matchesCreatedAt(Instant createdAt) {
+            if (from != null && createdAt.isBefore(from)) {
+                return false;
+            }
+            if (to != null && !createdAt.isBefore(to)) {
+                return false;
+            }
+            return true;
+        }
+
+        String displayMerchantId() {
+            return merchantId == null ? "" : merchantId;
+        }
+
+        String displaySupplierId() {
+            return supplierId == null ? "" : supplierId;
+        }
+    }
+
+    private record DispatchContext(
+            String supplierName,
+            String orderState,
+            String paymentState,
+            Map<String, Integer> orderReceivedQty,
+            Map<String, Integer> paidRefundQty,
+            Map<String, Integer> inTransitRefundQty,
+            Map<String, Long> orderLineCostCents,
+            SupplierDispatchView dispatchView,
+            String trackingSummary) {}
+
     private ReconciliationReport buildReport(
             Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
         return runtime.readOnly(tx -> {
-            authorization.user(tx, actor);
-            String resolvedMerchant = blank(merchantId);
-            String resolvedSupplier = blank(supplierId);
-            if (resolvedMerchant != null) {
-                resolvedMerchant = Checks.text(resolvedMerchant, "MERCHANT", 80);
-                if (!authorization.hasMerchantAny(tx, actor, resolvedMerchant,
-                        Set.of(PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP))) {
-                    authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
-                }
-            } else {
-                authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
-            }
-            if (resolvedSupplier != null) {
-                resolvedSupplier = Checks.text(resolvedSupplier, "SUPPLIER_ID", 80);
-            }
-
-            if (from != null && to != null) {
-                BusinessException.require(!to.isBefore(from), CommonErrorCode.INVALID_TIME_RANGE);
-            }
-
-            var supplierNames = new HashMap<String, String>();
-            String sCursor = null;
-            do {
-                var page = tx.query(Supplier.class, new Repository.Query(null, resolvedMerchant, null, sCursor, 100));
-                for (var sup : page)
-                    supplierNames.put(sup.id(), sup.name());
-                sCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-            } while (sCursor != null);
-
-            var shipmentsByOrder = new HashMap<String, List<Shipment>>();
-            String shCursor = null;
-            do {
-                var page = tx.query(Shipment.class, new Repository.Query(null, resolvedMerchant, null, shCursor, 100));
-                for (var sh : page) {
-                    if (sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
-                        shipmentsByOrder.computeIfAbsent(sh.orderId(), k -> new ArrayList<>()).add(sh);
-                    }
-                }
-                shCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-            } while (shCursor != null);
-
-            var rows = new ArrayList<ReconciliationRow>();
-            long totalOrderedQty = 0, totalShippedQty = 0, totalReceivedQty = 0, totalRefundedQty = 0;
-            long totalNetShippedQty = 0, totalNetReceivedQty = 0;
-            long totalShippedCostCents = 0, totalReceivedCostCents = 0;
-            long totalPending = 0, totalFrozenUnshipped = 0, totalShippable = 0;
-            boolean costsComplete = true;
-            var refundedOrders = new HashSet<String>();
-
-            String dCursor = null;
-            do {
-                var page = tx.query(FulfillmentDispatch.class,
-                        new Repository.Query(resolvedSupplier, resolvedMerchant, null, dCursor, 100));
-                for (var supplierDispatch : page) {
-                    if (from != null && supplierDispatch.createdAt().isBefore(from))
-                        continue;
-                    if (to != null && !supplierDispatch.createdAt().isBefore(to))
-                        continue;
-                    var orderOpt = tx.find(TradeOrder.class, supplierDispatch.orderId());
-                    String orderState = orderOpt.map(TradeOrder::state).orElse("UNKNOWN");
-                    String paymentState = orderOpt.map(TradeOrder::paymentState).orElse("UNKNOWN");
-                    Map<String, Integer> orderReceived = orderOpt.map(TradeOrder::received).orElse(Map.of());
-                    Map<String, Integer> paidRefundQty = orderOpt.map(tradeOrder -> tradeOrder.refundBudget().paidQty())
-                            .orElse(Map.of());
-                    var view = SupplierDispatchView.of(supplierDispatch, orderOpt.orElse(null));
-                    Map<String, Integer> inTransitRefundQty = orderOpt
-                            .map(tradeOrder -> tradeOrder.refundBudget().inTransitRefundedQty())
-                            .orElse(Map.of());
-
-                    var matchingShipments = shipmentsByOrder.getOrDefault(supplierDispatch.orderId(), List.of())
-                            .stream()
-                            .filter(sh -> sh.supplierId().equals(supplierDispatch.supplierId()))
-                            .toList();
-                    String trackingSummary = matchingShipments.stream()
-                            .map(sh -> sh.carrier() + ":" + sh.trackingNo() + "(" + sh.trackingSource() + ")")
-                            .collect(java.util.stream.Collectors.joining("; "));
-
-                    for (var line : supplierDispatch.lines()) {
-                        int ordered = line.quantity();
-                        int shipped = supplierDispatch.shipped().getOrDefault(line.lineId(), 0);
-                        int received = Math.min(ordered, orderReceived.getOrDefault(line.lineId(), 0));
-                        int refundedQty = paidRefundQty.getOrDefault(line.lineId(), 0);
-                        if (refundedQty > 0)
-                            refundedOrders.add(supplierDispatch.orderId());
-                        int unshippedRefunded = view.dispatch().refunded().getOrDefault(line.lineId(), 0);
-                        int inTransitRefunded = inTransitRefundQty.getOrDefault(line.lineId(), 0);
-                        int pending = view.pendingAttributionQty().getOrDefault(line.lineId(), 0);
-                        int frozen = view.pendingUnshippedQty().getOrDefault(line.lineId(), 0);
-                        int safe = view.shippableQty().getOrDefault(line.lineId(), 0);
-                        int postReceiptRefunded = Math.min(received,
-                                Math.max(0, refundedQty - unshippedRefunded - inTransitRefunded - pending));
-                        int shippedDeduct = Math.min(shipped, inTransitRefunded + postReceiptRefunded);
-                        int netShipped = Math.max(0, shipped - shippedDeduct);
-                        int netReceived = Math.max(0, received - postReceiptRefunded);
-                        Long snappedLineCost = orderOpt
-                                .flatMap(tradeOrder -> tradeOrder.lines().stream()
-                                        .filter(ol -> ol.lineId().equals(line.lineId()))
-                                        .findFirst())
-                                .map(com.yifulu.market.domain.trade.model.entity.OrderLine::supplierCostCents)
-                                .orElse(null);
-                        Long resolvedCostCents = snappedLineCost != null ? snappedLineCost : line.supplierCostCents();
-                        Long shippedCost = null;
-                        Long receivedCost = null;
-                        if (resolvedCostCents == null) {
-                            costsComplete = false;
-                        } else {
-                            shippedCost = Math.multiplyExact(resolvedCostCents, netShipped);
-                            receivedCost = Math.multiplyExact(resolvedCostCents, netReceived);
-                            totalShippedCostCents = Math.addExact(totalShippedCostCents, shippedCost);
-                            totalReceivedCostCents = Math.addExact(totalReceivedCostCents, receivedCost);
-                        }
-
-                        totalPending += pending;
-                        totalFrozenUnshipped += frozen;
-                        totalShippable += safe;
-                        totalOrderedQty += ordered;
-                        totalShippedQty += shipped;
-                        totalReceivedQty += received;
-                        totalRefundedQty += refundedQty;
-                        totalNetShippedQty += netShipped;
-                        totalNetReceivedQty += netReceived;
-
-                        rows.add(new ReconciliationRow(
-                                supplierDispatch.id(),
-                                supplierDispatch.merchantId(),
-                                supplierDispatch.supplierId(),
-                                supplierNames.getOrDefault(supplierDispatch.supplierId(), ""),
-                                supplierDispatch.orderId(),
-                                supplierDispatch.scene(),
-                                line.lineId(),
-                                line.title(),
-                                line.supplierSkuCode(),
-                                ordered,
-                                shipped,
-                                received,
-                                refundedQty,
-                                pending,
-                                frozen,
-                                safe,
-                                netShipped,
-                                netReceived,
-                                resolvedCostCents,
-                                shippedCost,
-                                receivedCost,
-                                supplierDispatch.state(),
-                                orderState,
-                                paymentState,
-                                trackingSummary,
-                                supplierDispatch.createdAt()));
-                    }
-                }
-                dCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-            } while (dCursor != null);
-
-            var summary = new ReconciliationSummary(
-                    rows.size(),
-                    totalOrderedQty,
-                    totalShippedQty,
-                    totalReceivedQty,
-                    totalRefundedQty,
-                    totalPending,
-                    totalFrozenUnshipped,
-                    totalShippable,
-                    totalNetShippedQty,
-                    totalNetReceivedQty,
-                    costsComplete ? totalShippedCostCents : null,
-                    costsComplete ? totalReceivedCostCents : null,
-                    refundedOrders.size());
+            ReportFilter filter = authorizeAndResolveFilter(tx, actor, merchantId, supplierId, from, to);
+            Map<String, String> supplierNames = loadSupplierNames(tx, filter.merchantId());
+            Map<String, List<Shipment>> dropshipShipmentsByOrder = loadDropshipShipmentsByOrder(
+                    tx, filter.merchantId());
+            List<FulfillmentDispatch> matchedDispatches = loadMatchedDispatches(tx, filter);
+            List<ReconciliationRow> rows = buildRows(tx, matchedDispatches, supplierNames, dropshipShipmentsByOrder);
+            ReconciliationSummary summary = summarizeRows(rows);
             return new ReconciliationReport(
-                    resolvedMerchant == null ? "" : resolvedMerchant,
-                    resolvedSupplier == null ? "" : resolvedSupplier,
+                    filter.displayMerchantId(),
+                    filter.displaySupplierId(),
                     runtime.now(),
                     summary,
                     List.copyOf(rows));
         });
+    }
+
+    private ReportFilter authorizeAndResolveFilter(
+            ReadRepository tx, Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
+        authorization.user(tx, actor);
+        String resolvedMerchant = blank(merchantId);
+        String resolvedSupplier = blank(supplierId);
+        if (resolvedMerchant != null) {
+            resolvedMerchant = Checks.text(resolvedMerchant, "MERCHANT", 80);
+            if (!authorization.hasMerchantAny(tx, actor, resolvedMerchant, MERCHANT_REPORT_PERMISSIONS)) {
+                authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
+            }
+        } else {
+            authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
+        }
+        if (resolvedSupplier != null) {
+            resolvedSupplier = Checks.text(resolvedSupplier, "SUPPLIER_ID", 80);
+        }
+        if (from != null && to != null) {
+            BusinessException.require(!to.isBefore(from), CommonErrorCode.INVALID_TIME_RANGE);
+        }
+        return new ReportFilter(resolvedMerchant, resolvedSupplier, from, to);
+    }
+
+    private static Map<String, String> loadSupplierNames(ReadRepository tx, String merchantId) {
+        var supplierNames = new HashMap<String, String>();
+        String cursor = null;
+        do {
+            List<Supplier> page = tx.query(
+                    Supplier.class, new Repository.Query(null, merchantId, null, cursor, QUERY_PAGE_SIZE));
+            for (Supplier supplier : page) {
+                supplierNames.put(supplier.id(), supplier.name());
+            }
+            cursor = page.size() == QUERY_PAGE_SIZE ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return supplierNames;
+    }
+
+    private static Map<String, List<Shipment>> loadDropshipShipmentsByOrder(ReadRepository tx, String merchantId) {
+        var shipmentsByOrder = new HashMap<String, List<Shipment>>();
+        String cursor = null;
+        do {
+            List<Shipment> page = tx.query(
+                    Shipment.class, new Repository.Query(null, merchantId, null, cursor, QUERY_PAGE_SIZE));
+            for (Shipment shipment : page) {
+                if (shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
+                    shipmentsByOrder.computeIfAbsent(shipment.orderId(), orderId -> new ArrayList<>()).add(shipment);
+                }
+            }
+            cursor = page.size() == QUERY_PAGE_SIZE ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return shipmentsByOrder;
+    }
+
+    private static List<FulfillmentDispatch> loadMatchedDispatches(ReadRepository tx, ReportFilter filter) {
+        var matched = new ArrayList<FulfillmentDispatch>();
+        String cursor = null;
+        do {
+            List<FulfillmentDispatch> page = tx.query(
+                    FulfillmentDispatch.class,
+                    new Repository.Query(filter.supplierId(), filter.merchantId(), null, cursor, QUERY_PAGE_SIZE));
+            for (FulfillmentDispatch dispatch : page) {
+                if (filter.matchesCreatedAt(dispatch.createdAt())) {
+                    matched.add(dispatch);
+                }
+            }
+            cursor = page.size() == QUERY_PAGE_SIZE ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return matched;
+    }
+
+    private static List<ReconciliationRow> buildRows(
+            ReadRepository tx,
+            List<FulfillmentDispatch> matchedDispatches,
+            Map<String, String> supplierNames,
+            Map<String, List<Shipment>> dropshipShipmentsByOrder) {
+        var rows = new ArrayList<ReconciliationRow>();
+        for (FulfillmentDispatch dispatch : matchedDispatches) {
+            DispatchContext context = loadDispatchContext(tx, dispatch, supplierNames, dropshipShipmentsByOrder);
+            for (FulfillmentDispatch.DispatchLine line : dispatch.lines()) {
+                rows.add(buildLineRow(dispatch, line, context));
+            }
+        }
+        return rows;
+    }
+
+    private static DispatchContext loadDispatchContext(
+            ReadRepository tx,
+            FulfillmentDispatch dispatch,
+            Map<String, String> supplierNames,
+            Map<String, List<Shipment>> dropshipShipmentsByOrder) {
+        TradeOrder order = tx.find(TradeOrder.class, dispatch.orderId()).orElse(null);
+        String orderState = order == null ? "UNKNOWN" : order.state();
+        String paymentState = order == null ? "UNKNOWN" : order.paymentState();
+        Map<String, Integer> orderReceivedQty = order == null ? Map.of() : order.received();
+        Map<String, Integer> paidRefundQty = order == null ? Map.of() : order.refundBudget().paidQty();
+        Map<String, Integer> inTransitRefundQty = order == null
+                ? Map.of()
+                : order.refundBudget().inTransitRefundedQty();
+        SupplierDispatchView dispatchView = SupplierDispatchView.of(dispatch, order);
+        String supplierName = supplierNames.getOrDefault(dispatch.supplierId(), "");
+        String trackingSummary = buildTrackingSummary(
+                dropshipShipmentsByOrder.getOrDefault(dispatch.orderId(), List.of()), dispatch.supplierId());
+        return new DispatchContext(
+                supplierName,
+                orderState,
+                paymentState,
+                orderReceivedQty,
+                paidRefundQty,
+                inTransitRefundQty,
+                indexOrderLineCosts(order),
+                dispatchView,
+                trackingSummary);
+    }
+
+    private static Map<String, Long> indexOrderLineCosts(TradeOrder order) {
+        if (order == null) {
+            return Map.of();
+        }
+        var lineCosts = new HashMap<String, Long>(order.lines().size());
+        for (OrderLine orderLine : order.lines()) {
+            if (orderLine.supplierCostCents() != null) {
+                lineCosts.putIfAbsent(orderLine.lineId(), orderLine.supplierCostCents());
+            }
+        }
+        return lineCosts;
+    }
+
+    private static String buildTrackingSummary(List<Shipment> orderShipments, String supplierId) {
+        return orderShipments.stream()
+                .filter(shipment -> shipment.supplierId().equals(supplierId))
+                .map(shipment -> shipment.carrier() + ":" + shipment.trackingNo() + "(" + shipment.trackingSource()
+                        + ")")
+                .collect(Collectors.joining("; "));
+    }
+
+    private static ReconciliationRow buildLineRow(
+            FulfillmentDispatch dispatch, FulfillmentDispatch.DispatchLine line, DispatchContext context) {
+        String lineId = line.lineId();
+        int orderedQty = line.quantity();
+        int shippedQty = dispatch.shipped().getOrDefault(lineId, 0);
+        int receivedQty = Math.min(orderedQty, context.orderReceivedQty().getOrDefault(lineId, 0));
+        int refundedQty = context.paidRefundQty().getOrDefault(lineId, 0);
+        int unshippedRefundedQty = context.dispatchView().dispatch().refunded().getOrDefault(lineId, 0);
+        int inTransitRefundedQty = context.inTransitRefundQty().getOrDefault(lineId, 0);
+        int pendingAttributionQty = context.dispatchView().pendingAttributionQty().getOrDefault(lineId, 0);
+        int pendingUnshippedQty = context.dispatchView().pendingUnshippedQty().getOrDefault(lineId, 0);
+        int shippableQty = context.dispatchView().shippableQty().getOrDefault(lineId, 0);
+        int postReceiptRefundedQty = Math.min(
+                receivedQty,
+                Math.max(0, refundedQty - unshippedRefundedQty - inTransitRefundedQty - pendingAttributionQty));
+        int shippedDeductionQty = Math.min(shippedQty, inTransitRefundedQty + postReceiptRefundedQty);
+        int netShippedQty = Math.max(0, shippedQty - shippedDeductionQty);
+        int netReceivedQty = Math.max(0, receivedQty - postReceiptRefundedQty);
+
+        Long unitCostCents = resolveUnitCostCents(context.orderLineCostCents(), line);
+        Long shippedCostCents = unitCostCents == null ? null : Math.multiplyExact(unitCostCents, netShippedQty);
+        Long receivedCostCents = unitCostCents == null ? null : Math.multiplyExact(unitCostCents, netReceivedQty);
+
+        return new ReconciliationRow(
+                dispatch.id(),
+                dispatch.merchantId(),
+                dispatch.supplierId(),
+                context.supplierName(),
+                dispatch.orderId(),
+                dispatch.scene(),
+                lineId,
+                line.title(),
+                line.supplierSkuCode(),
+                orderedQty,
+                shippedQty,
+                receivedQty,
+                refundedQty,
+                pendingAttributionQty,
+                pendingUnshippedQty,
+                shippableQty,
+                netShippedQty,
+                netReceivedQty,
+                unitCostCents,
+                shippedCostCents,
+                receivedCostCents,
+                dispatch.state(),
+                context.orderState(),
+                context.paymentState(),
+                context.trackingSummary(),
+                dispatch.createdAt());
+    }
+
+    private static Long resolveUnitCostCents(
+            Map<String, Long> orderLineCostCents, FulfillmentDispatch.DispatchLine line) {
+        Long orderSnapshotCostCents = orderLineCostCents.get(line.lineId());
+        return orderSnapshotCostCents != null ? orderSnapshotCostCents : line.supplierCostCents();
+    }
+
+    private static ReconciliationSummary summarizeRows(List<ReconciliationRow> rows) {
+        long totalOrderedQty = 0;
+        long totalShippedQty = 0;
+        long totalReceivedQty = 0;
+        long totalRefundedQty = 0;
+        long totalPendingAttributionQty = 0;
+        long totalPendingUnshippedQty = 0;
+        long totalShippableQty = 0;
+        long totalNetShippedQty = 0;
+        long totalNetReceivedQty = 0;
+        long totalShippedCostCents = 0;
+        long totalReceivedCostCents = 0;
+        boolean costsComplete = true;
+        var refundedOrders = new HashSet<String>();
+
+        for (ReconciliationRow row : rows) {
+            if (row.refundedQty() > 0) {
+                refundedOrders.add(row.orderId());
+            }
+            if (row.unitCostCents() == null) {
+                costsComplete = false;
+            } else {
+                totalShippedCostCents = Math.addExact(totalShippedCostCents, row.shippedCostCents());
+                totalReceivedCostCents = Math.addExact(totalReceivedCostCents, row.receivedCostCents());
+            }
+            totalOrderedQty += row.orderedQty();
+            totalShippedQty += row.shippedQty();
+            totalReceivedQty += row.receivedQty();
+            totalRefundedQty += row.refundedQty();
+            totalPendingAttributionQty += row.pendingAttributionQty();
+            totalPendingUnshippedQty += row.pendingUnshippedQty();
+            totalShippableQty += row.shippableQty();
+            totalNetShippedQty += row.netShippedQty();
+            totalNetReceivedQty += row.netReceivedQty();
+        }
+
+        return new ReconciliationSummary(
+                rows.size(),
+                totalOrderedQty,
+                totalShippedQty,
+                totalReceivedQty,
+                totalRefundedQty,
+                totalPendingAttributionQty,
+                totalPendingUnshippedQty,
+                totalShippableQty,
+                totalNetShippedQty,
+                totalNetReceivedQty,
+                costsComplete ? totalShippedCostCents : null,
+                costsComplete ? totalReceivedCostCents : null,
+                refundedOrders.size());
     }
 
     private static String formatTypedRows(List<ReconciliationRow> rows) {
