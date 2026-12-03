@@ -36,13 +36,57 @@ public final class CommandCatalog {
             SupplierCases suppliers,
             InvoiceCases invoices,
             WechatShippingSyncCases wechatShipping) {
-        var trade = new TradeResponseMapper(support.codec);
+        return standard(
+                support,
+                support,
+                merchant,
+                listings,
+                inventory,
+                cart,
+                quotations,
+                appointments,
+                checkout,
+                payments,
+                fulfillment,
+                afterSales,
+                evidence,
+                reconciliation,
+                identity,
+                authorization,
+                suppliers,
+                invoices,
+                wechatShipping);
+    }
+
+    public static CommandCatalog standard(
+            ActorAuthorization actorAuthorization,
+            ReadOnlyCaseRuntime runtime,
+            MerchantOnboardingCases merchant,
+            ListingLifecycleCases listings,
+            InventoryCases inventory,
+            CartCases cart,
+            QuotationCases quotations,
+            AppointmentCases appointments,
+            CheckoutCases checkout,
+            PaymentCases payments,
+            FulfillmentCases fulfillment,
+            AfterSalesCases afterSales,
+            EvidenceCases evidence,
+            ReconciliationCases reconciliation,
+            IdentityCases identity,
+            AuthorizationCases authorization,
+            SupplierCases suppliers,
+            InvoiceCases invoices,
+            WechatShippingSyncCases wechatShipping) {
+        Objects.requireNonNull(actorAuthorization, "actorAuthorization");
+        Objects.requireNonNull(runtime, "runtime");
+        var trade = new TradeResponseMapper(runtime.codec());
         var result = new ArrayList<CommandSpec<?>>();
         result.addAll(MerchantCommandRegistry.commands(merchant));
         result.addAll(SupplierCommandRegistry.commands(suppliers));
         result.addAll(ListingCommandRegistry.commands(listings, inventory));
         result.addAll(CommerceCommandRegistry.commands(trade, cart, quotations, appointments, checkout));
-        result.addAll(PaymentCommandRegistry.commands(support, trade, payments, afterSales));
+        result.addAll(PaymentCommandRegistry.commands(actorAuthorization, runtime, trade, payments, afterSales));
         result.addAll(FulfillmentCommandRegistry.commands(fulfillment, wechatShipping));
         result.addAll(AfterSalesCommandRegistry.commands(afterSales));
         result.addAll(GovernanceCommandRegistry.commands(evidence, reconciliation, identity, authorization));

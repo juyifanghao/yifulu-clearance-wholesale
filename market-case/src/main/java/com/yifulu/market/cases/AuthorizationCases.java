@@ -2,6 +2,7 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 
@@ -77,9 +78,9 @@ public final class AuthorizationCases {
                     require(tx.claimOwner("roleCode", claimKey).isEmpty(), IdentityErrorCode.ROLE_CODE_CONFLICT);
                     try {
                         tx.claim("roleCode", claimKey, roleId);
-                    } catch (com.yifulu.market.types.BusinessException ex) {
-                        if ("UNIQUE_CLAIM_CONFLICT".equals(ex.code())) {
-                            throw new com.yifulu.market.types.BusinessException("ROLE_CODE_CONFLICT");
+                    } catch (BusinessException ex) {
+                        if (CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code().equals(ex.code())) {
+                            throw new BusinessException(IdentityErrorCode.ROLE_CODE_CONFLICT);
                         }
                         throw ex;
                     }

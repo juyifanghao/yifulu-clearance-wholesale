@@ -49,13 +49,7 @@ public final class AfterSalesCases {
 
     public AfterSalesCases(
             CaseSupport caseSupport, Function<Repository, PaymentReservationRepository> reservations) {
-        this(
-                caseSupport,
-                caseSupport,
-                caseSupport,
-                caseSupport,
-                reservations,
-                (tx, actor, updatedOrder) -> SupplierDispatchSettlement.onRefund(caseSupport, tx, actor, updatedOrder));
+        this(caseSupport, caseSupport, caseSupport, caseSupport, reservations);
     }
 
     public AfterSalesCases(

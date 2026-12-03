@@ -11,6 +11,7 @@ import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.DatabaseRetryableConflict;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.Consumer;
@@ -47,7 +48,7 @@ public final class ApiRouter {
         };
     }
 
-    private final CaseSupport caseSupport;
+    private final ReadOnlyCaseRuntime runtime;
     private final ReconciliationCases reconciliation;
     private final IdentityCases identity;
     private final FulfillmentCases fulfillment;
@@ -64,22 +65,51 @@ public final class ApiRouter {
     public ApiRouter(CaseSupport caseSupport, IdentityCases identity, FulfillmentCases fulfillment,
             SupplierCases suppliers, EvidenceCases evidenceCases, QueryFacade queries, ReliabilityJobs jobs,
             CommandCatalog catalog) {
-        this.caseSupport = caseSupport;
-        this.reconciliation = new ReconciliationCases(caseSupport);
+        this(
+                caseSupport,
+                caseSupport,
+                new PlatformMaintenanceCases(caseSupport, caseSupport),
+                new ReconciliationCases(caseSupport, caseSupport, caseSupport, caseSupport),
+                identity,
+                fulfillment,
+                suppliers,
+                evidenceCases,
+                queries,
+                jobs,
+                catalog);
+    }
+
+    public ApiRouter(
+            ActorAuthorization authorization,
+            ReadOnlyCaseRuntime runtime,
+            PlatformMaintenanceCases maintenance,
+            ReconciliationCases reconciliation,
+            IdentityCases identity,
+            FulfillmentCases fulfillment,
+            SupplierCases suppliers,
+            EvidenceCases evidenceCases,
+            QueryFacade queries,
+            ReliabilityJobs jobs,
+            CommandCatalog catalog) {
+        Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+        Objects.requireNonNull(maintenance, "maintenance");
+        this.reconciliation = Objects.requireNonNull(reconciliation, "reconciliation");
         this.identity = identity;
         this.fulfillment = fulfillment;
-        this.rateLimiters = new ApiRateLimiters(caseSupport.clock);
+        this.rateLimiters = new ApiRateLimiters(this.runtime.clock());
         this.publicRoutes = new PublicRouteHandler(
-                caseSupport,
+                this.runtime,
                 identity,
                 fulfillment,
                 evidenceCases,
                 queries,
                 rateLimiters);
         this.specialRoutes = new SpecialRouteDispatcher(
-                caseSupport,
-                new ReadContracts(caseSupport.codec),
-                new PlatformMaintenanceCases(caseSupport),
+                authorization,
+                this.runtime,
+                new ReadContracts(this.runtime.codec()),
+                maintenance,
                 fulfillment,
                 suppliers,
                 evidenceCases,
@@ -216,7 +246,7 @@ public final class ApiRouter {
         } catch (RuntimeException unexpected) {
             String internalCode = TransportErrorCode.INTERNAL_ERROR.code();
             var fields = requestFields(requestId, synthetic, actorRef[0], 500, internalCode, startNanos);
-            caseSupport.log.error("http.internal_error", fields, unexpected);
+            runtime.log().error("http.internal_error", fields, unexpected);
             return Optional.of(HttpStatusMapper.withRequestId(error(500, internalCode, requestId), requestId));
         }
     }
@@ -242,7 +272,7 @@ public final class ApiRouter {
         Map<String, String> safeHeaders = headers == null ? Map.of() : headers;
         String requestId = HttpStatusMapper.resolveRequestId(safeHeaders);
         var synthetic = new Request(method, path, Map.of(), safeHeaders, "", clientIp);
-        caseSupport.log.warn(logEvent, requestFields(requestId, synthetic, actorId, httpStatus, code, startNanos));
+        runtime.log().warn(logEvent, requestFields(requestId, synthetic, actorId, httpStatus, code, startNanos));
         return HttpStatusMapper.withRequestId(
                 HttpStatusMapper.isCommandWriteRoute(method, path)
                         ? commandError(httpStatus, code, requestId, TxOutcome.UNKNOWN.name())
@@ -264,7 +294,7 @@ public final class ApiRouter {
                 int maxBytes = maxBodyBytes(request.method(), request.path());
                 if (HttpStatusMapper.exceedsUtf8Bytes(request.body(), maxBytes)) {
                     String payloadLargeCode = TransportErrorCode.REQUEST_TOO_LARGE.code();
-                    caseSupport.log.warn("http.payload_too_large",
+                    runtime.log().warn("http.payload_too_large",
                             requestFields(requestId, request, actorRef[0], 413, payloadLargeCode, startNanos));
                     return HttpStatusMapper.withRequestId(
                             commandWrite
@@ -306,7 +336,7 @@ public final class ApiRouter {
                         requestId);
             } catch (IllegalArgumentException invalidArg) {
                 String invalidRequestCode = TransportErrorCode.INVALID_REQUEST.code();
-                caseSupport.log.warn("http.invalid_request",
+                runtime.log().warn("http.invalid_request",
                         requestFields(requestId, request, actorRef[0], 400, invalidRequestCode, startNanos));
                 return HttpStatusMapper.withRequestId(
                         commandWrite
@@ -316,7 +346,7 @@ public final class ApiRouter {
             } catch (RuntimeException unexpected) {
                 String internalCode = TransportErrorCode.INTERNAL_ERROR.code();
                 var fields = requestFields(requestId, request, actorRef[0], 500, internalCode, startNanos);
-                caseSupport.log.error("http.internal_error", fields, unexpected);
+                runtime.log().error("http.internal_error", fields, unexpected);
                 return HttpStatusMapper.withRequestId(
                         commandWrite
                                 ? commandError(500, internalCode, requestId, TxOutcome.UNKNOWN.name())
@@ -339,7 +369,7 @@ public final class ApiRouter {
         if ("finance.reconcile".equals(commandName) && !routePreflighted) {
             rateLimiters.acquireReconcile(actor.userId(), request.remoteAddress());
         }
-        Object payload = handler.decodeRequest(caseSupport.codec, request.body());
+        Object payload = handler.decodeRequest(runtime.codec(), request.body());
         if ("shipment.pickup".equals(commandName)) {
             if (!(payload instanceof ScalarRequests.Pickup pickupCmd)) {
                 throw new IllegalArgumentException("Missing pickup payload");
@@ -347,15 +377,15 @@ public final class ApiRouter {
             String merchantId = fulfillment.verifyPickupAccessForShipment(actor, pickupCmd.shipmentId());
             HttpData out = rateLimiters.executePickupProtected(actor.userId(), request.remoteAddress(), merchantId,
                     () -> handler.invoke(actor, request.headers().get("idempotency-key"), pickupCmd));
-            return HttpStatusMapper.okCommand(caseSupport.codec, out, requestId, txOutcomeSupplier.get());
+            return HttpStatusMapper.okCommand(runtime.codec(), out, requestId, txOutcomeSupplier.get());
         }
         HttpData out = handler.invoke(actor, request.headers().get("idempotency-key"), payload);
-        return HttpStatusMapper.okCommand(caseSupport.codec, out, requestId, txOutcomeSupplier.get());
+        return HttpStatusMapper.okCommand(runtime.codec(), out, requestId, txOutcomeSupplier.get());
     }
 
     private Response completeSuccess(Request request, String actorId, String requestId, long startNanos,
             Response response) {
-        caseSupport.log.info("http.request",
+        runtime.log().info("http.request",
                 requestFields(requestId, request, actorId, response.status(), "OK", startNanos));
         return HttpStatusMapper.withRequestId(response, requestId);
     }
@@ -367,11 +397,11 @@ public final class ApiRouter {
             fields.put("dbVendorCode", conflict.vendorCode());
             fields.put("dbAttempts", conflict.attempts());
             fields.put("dbCleanupFailures", conflict.cleanupFailures());
-            caseSupport.log.warn("http.business_rejected", fields);
+            runtime.log().warn("http.business_rejected", fields);
         } else if (status >= 500 || status == 429) {
-            caseSupport.log.warn("http.business_rejected", fields);
+            runtime.log().warn("http.business_rejected", fields);
         } else {
-            caseSupport.log.info("http.request", fields);
+            runtime.log().info("http.request", fields);
         }
     }
 
@@ -402,11 +432,11 @@ public final class ApiRouter {
     }
 
     private Response error(int status, String code, String requestId) {
-        return HttpStatusMapper.error(caseSupport.codec, status, code, requestId);
+        return HttpStatusMapper.error(runtime.codec(), status, code, requestId);
     }
 
     private Response commandError(int status, String code, String requestId, String txOutcome) {
-        return HttpStatusMapper.commandError(caseSupport.codec, status, code, requestId, txOutcome);
+        return HttpStatusMapper.commandError(runtime.codec(), status, code, requestId, txOutcome);
     }
 
     public static int httpStatus(String errorCode) {

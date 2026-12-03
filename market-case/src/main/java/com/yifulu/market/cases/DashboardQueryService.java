@@ -40,6 +40,9 @@ public final class DashboardQueryService {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
+    /**
+     * 按调用者实时持有的平台/商家细粒度权限动态裁剪指标键（未授权财务或订单维度键必须物理缺席而非置 null），故保留有序 Map 而非固定字段 Record。
+     */
     public Map<String, Object> dashboard(Actor actor, String scope, String merchantId, String window) {
         return runtime.readOnly(tx -> {
             authorization.user(tx, actor);

@@ -24,7 +24,8 @@ import java.util.function.Supplier;
 final class SpecialRouteDispatcher {
     private static final Set<String> NON_BUYER_SCOPES = Set.of("platform", "merchant", "supplier");
 
-    private final CaseSupport caseSupport;
+    private final ActorAuthorization authorization;
+    private final ReadOnlyCaseRuntime runtime;
     private final ReadContracts reads;
     private final PlatformMaintenanceCases maintenance;
     private final FulfillmentCases fulfillment;
@@ -38,10 +39,19 @@ final class SpecialRouteDispatcher {
     private WechatShippingSyncCases wechatShipping;
     private LogisticsQueryCases logistics;
 
-    SpecialRouteDispatcher(CaseSupport caseSupport, ReadContracts reads, PlatformMaintenanceCases maintenance,
-            FulfillmentCases fulfillment, SupplierCases suppliers, EvidenceCases evidenceCases,
-            QueryFacade queries, ReliabilityJobs jobs, ApiRateLimiters rateLimiters) {
-        this.caseSupport = caseSupport;
+    SpecialRouteDispatcher(
+            ActorAuthorization authorization,
+            ReadOnlyCaseRuntime runtime,
+            ReadContracts reads,
+            PlatformMaintenanceCases maintenance,
+            FulfillmentCases fulfillment,
+            SupplierCases suppliers,
+            EvidenceCases evidenceCases,
+            QueryFacade queries,
+            ReliabilityJobs jobs,
+            ApiRateLimiters rateLimiters) {
+        this.authorization = authorization;
+        this.runtime = runtime;
         this.reads = reads;
         this.maintenance = maintenance;
         this.fulfillment = fulfillment;
@@ -92,22 +102,22 @@ final class SpecialRouteDispatcher {
         Object result;
         switch (request.path()) {
             case "/api/wechat/simulator/pay" -> {
-                var payload = caseSupport.codec.decode(request.body(), DedicatedRequests.SimulatedPayment.class);
+                var payload = runtime.codec().decode(request.body(), DedicatedRequests.SimulatedPayment.class);
                 result = wechat.simulate(actor, payload.paymentId(), payload.outcome());
             }
             case "/api/wechat/prepay" -> result = wechat.prepare(actor,
-                    caseSupport.codec.decode(request.body(), DedicatedRequests.PaymentReference.class).paymentId());
+                    runtime.codec().decode(request.body(), DedicatedRequests.PaymentReference.class).paymentId());
             case "/api/wechat/query" -> result = wechat.query(actor,
-                    caseSupport.codec.decode(request.body(), DedicatedRequests.PaymentReference.class).paymentId());
+                    runtime.codec().decode(request.body(), DedicatedRequests.PaymentReference.class).paymentId());
             case "/api/wechat/close" -> {
                 var closed = wechat.close(actor,
-                        caseSupport.codec.decode(request.body(), DedicatedRequests.PaymentReference.class).paymentId());
-                result = reads.trade.closedOrder(caseSupport, actor, closed);
+                        runtime.codec().decode(request.body(), DedicatedRequests.PaymentReference.class).paymentId());
+                result = reads.trade.closedOrder(authorization, runtime, actor, closed);
             }
             case "/api/wechat/refund" -> result = wechat.executeRefund(actor,
-                    caseSupport.codec.decode(request.body(), DedicatedRequests.RefundReference.class).refundId());
+                    runtime.codec().decode(request.body(), DedicatedRequests.RefundReference.class).refundId());
             case "/api/wechat/refund-abnormal-resolve" -> {
-                var payload = caseSupport.codec.decode(request.body(),
+                var payload = runtime.codec().decode(request.body(),
                         DedicatedRequests.AbnormalRefundResolution.class);
                 if (payload == null) {
                     throw new IllegalArgumentException("Missing abnormal refund resolution payload");
@@ -119,8 +129,8 @@ final class SpecialRouteDispatcher {
         }
         var contract = SpecialContract.exact(request.method(), request.path());
         return commandWrite
-                ? HttpStatusMapper.okCommand(caseSupport.codec, contract, result, requestId, txOutcomeSupplier.get())
-                : HttpStatusMapper.ok(caseSupport.codec, contract, result, requestId);
+                ? HttpStatusMapper.okCommand(runtime.codec(), contract, result, requestId, txOutcomeSupplier.get())
+                : HttpStatusMapper.ok(runtime.codec(), contract, result, requestId);
     }
 
     private Response dispatchAuthenticatedReads(Request request, Actor actor, String requestId) {
@@ -129,20 +139,20 @@ final class SpecialRouteDispatcher {
         }
         String path = request.path();
         if ("/api/me".equals(path)) {
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.ME, queries.me(actor), requestId);
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.ME, queries.me(actor), requestId);
         }
         if ("/api/dashboard".equals(path)) {
             var dashboard = queries.dashboard(actor, request.query().get("scope"),
                     request.query().get("merchantId"), request.query().get("window"));
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.DASHBOARD, dashboard, requestId);
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.DASHBOARD, dashboard, requestId);
         }
         if ("/api/cart".equals(path)) {
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.CART, queries.cartView(actor), requestId);
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.CART, queries.cartView(actor), requestId);
         }
         if ("/api/command-receipts".equals(path)) {
             var receipt = queries.commandReceipt(actor, request.query().get("command"),
                     request.query().get("key"), request.query().get("quoteId"));
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.COMMAND_RECEIPT, receipt, requestId);
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.COMMAND_RECEIPT, receipt, requestId);
         }
         if ("/api/query".equals(path)) {
             String scope = request.query().getOrDefault("scope", "buyer");
@@ -152,23 +162,24 @@ final class SpecialRouteDispatcher {
                     request.query().get("merchantId"), request.query().get("supplierId"),
                     request.query().get("cursor"), request.query().get("state"),
                     request.query().get("orderId"), enrich);
-            return HttpStatusMapper.ok(caseSupport.codec,
+            return HttpStatusMapper.ok(runtime.codec(),
                     ReadContracts.pageWith(reads.row(view, !NON_BUYER_SCOPES.contains(scope), enrich)),
                     ReadContracts.page(page), requestId);
         }
         if ("/api/reports/supplier-reconciliation".equals(path)) {
             Instant from = parseOptionalInstant(request.query().get("from"));
             Instant to = parseOptionalInstant(request.query().get("to"));
-            var report = queries.supplierReconciliation(actor, request.query().get("merchantId"),
-                    request.query().get("supplierId"), from, to);
             if ("csv".equalsIgnoreCase(request.query().get("format"))) {
-                byte[] csv = queries.supplierReconciliationCsv(report).getBytes(StandardCharsets.UTF_8);
+                byte[] csv = queries.supplierReconciliationCsv(actor, request.query().get("merchantId"),
+                        request.query().get("supplierId"), from, to).getBytes(StandardCharsets.UTF_8);
                 return new Response(200, "text/csv; charset=utf-8", csv, Map.of(
                         "Cache-Control", "no-store",
                         "X-Content-Type-Options", "nosniff",
                         "Content-Disposition", "attachment; filename=\"supplier-reconciliation.csv\""));
             }
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.REPORT, report, requestId);
+            var report = queries.supplierReconciliation(actor, request.query().get("merchantId"),
+                    request.query().get("supplierId"), from, to);
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.REPORT, report, requestId);
         }
         if (path.startsWith("/api/resources/")) {
             String[] parts = path.substring(15).split("/");
@@ -178,14 +189,14 @@ final class SpecialRouteDispatcher {
             var resource = queries.resource(actor, parts[0], parts[1],
                     aggregate -> (HttpData) reads.resource(ReadView.of(parts[0]), false).apply(aggregate),
                     reads.trade::from, ReadModelMapper::from);
-            return HttpStatusMapper.ok(caseSupport.codec, resource, requestId);
+            return HttpStatusMapper.ok(runtime.codec(), resource, requestId);
         }
         if (path.startsWith("/api/orders/") && path.endsWith("/aftersales-pools")) {
             String orderId = path.substring("/api/orders/".length(), path.length() - "/aftersales-pools".length());
             if (orderId.isBlank() || orderId.contains("/")) {
                 throw new BusinessException(CommonErrorCode.NOT_FOUND);
             }
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.AFTER_SALES_POOLS,
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.AFTER_SALES_POOLS,
                     queries.afterSalesPools(actor, orderId), requestId);
         }
         return null;
@@ -200,21 +211,21 @@ final class SpecialRouteDispatcher {
             if (supplierId.isEmpty() || supplierId.contains("/")) {
                 throw new BusinessException(CommonErrorCode.NOT_FOUND);
             }
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.ROTATE,
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.ROTATE,
                     suppliers.rotateApiKey(actor, supplierId), requestId);
         }
         if ("POST".equals(method) && "/api/pickup-code/lookup".equals(path)) {
-            var payload = caseSupport.codec.decode(request.body(), ScalarRequests.PickupLookup.class);
+            var payload = runtime.codec().decode(request.body(), ScalarRequests.PickupLookup.class);
             if (payload == null) {
                 throw new IllegalArgumentException("Missing pickup lookup payload");
             }
             String merchantId = fulfillment.verifyPickupAccessForLookup(actor, payload.merchantId());
             var preview = rateLimiters.executePickupProtected(actor.userId(), request.remoteAddress(), merchantId,
                     () -> fulfillment.lookupPickupByCode(actor, merchantId, payload.code()));
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.LOOKUP, preview, requestId);
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.LOOKUP, preview, requestId);
         }
         if ("GET".equals(method) && path.startsWith("/api/pickup-code/")) {
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.PICKUP_CODE,
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.PICKUP_CODE,
                     Map.of("code", fulfillment.pickupCode(actor, path.substring(17))), requestId);
         }
         if ("GET".equals(method) && path.startsWith("/api/shipments/") && path.endsWith("/tracking")) {
@@ -225,16 +236,16 @@ final class SpecialRouteDispatcher {
             if (logistics == null) {
                 throw new BusinessException(FulfillmentErrorCode.LOGISTICS_TRACKING_NOT_CONFIGURED);
             }
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.TRACK,
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.TRACK,
                     logistics.shipmentTracking(actor, shipmentId), requestId);
         }
         if ("POST".equals(method) && "/api/waybills/issue".equals(path)) {
             if (logistics == null) {
                 throw new BusinessException(FulfillmentErrorCode.WAYBILL_NOT_CONFIGURED);
             }
-            var payload = caseSupport.codec.decode(request.body(), ScalarRequests.WaybillIssue.class);
+            var payload = runtime.codec().decode(request.body(), ScalarRequests.WaybillIssue.class);
             var result = logistics.issueWaybill(actor, request.headers().get("idempotency-key"), payload);
-            return HttpStatusMapper.okCommand(caseSupport.codec, SpecialContract.WAYBILL, result, requestId,
+            return HttpStatusMapper.okCommand(runtime.codec(), SpecialContract.WAYBILL, result, requestId,
                     txOutcomeSupplier.get());
         }
         return null;
@@ -281,7 +292,7 @@ final class SpecialRouteDispatcher {
                     "wechatShippingSweep", wechatShipping != null
                             ? wechatShipping.sweep()
                             : Map.of("synced", 0, "failed", 0, "skipped", 0));
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.JOBS, jobResult, requestId);
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.JOBS, jobResult, requestId);
         }
         if ("GET".equals(method) && "/api/admin/pii-encryption-status".equals(path)) {
             var status = maintenance.encryptionStatus(actor);
@@ -292,7 +303,7 @@ final class SpecialRouteDispatcher {
             out.put("activeKeyId", status.activeKeyId());
             out.put("allowPlaintextRead", status.allowPlaintextRead());
             out.put("fullyEncrypted", status.fullyEncrypted());
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.PII, out, requestId);
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.PII, out, requestId);
         }
         if ("POST".equals(method) && "/api/admin/reencrypt-pii".equals(path)) {
             maintenance.requireAdministrator(actor);
@@ -304,7 +315,7 @@ final class SpecialRouteDispatcher {
             out.put("batchLimit", rotation.batchLimit());
             out.put("remainingUnencrypted", rotation.remainingUnencrypted());
             out.put("remainingStaleKey", rotation.remainingStaleKey());
-            return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.REENCRYPT, out, requestId);
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.REENCRYPT, out, requestId);
         }
         return null;
     }
@@ -317,7 +328,7 @@ final class SpecialRouteDispatcher {
         }
         Integer bodyVal = null;
         if (request.body() != null && !request.body().isBlank()) {
-            DedicatedRequests.ReencryptPiiRequest req = caseSupport.codec.decode(request.body(),
+            DedicatedRequests.ReencryptPiiRequest req = runtime.codec().decode(request.body(),
                     DedicatedRequests.ReencryptPiiRequest.class);
             bodyVal = req.batchLimit();
         }

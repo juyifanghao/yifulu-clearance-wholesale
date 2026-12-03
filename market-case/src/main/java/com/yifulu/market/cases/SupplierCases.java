@@ -146,8 +146,8 @@ public final class SupplierCases {
     public Map<String, Object> rotateApiKey(Actor actor, String supplierId) {
         Checks.text(supplierId, "SUPPLIER_ID", 80);
         return runtime.uow().transact(tx -> {
-            authorization.user(tx, actor);
-            var old = tx.get(Supplier.class, supplierId);
+            authorization.lockActiveUser(tx, actor);
+            var old = tx.getForUpdate(Supplier.class, supplierId);
             authorization.merchant(tx, actor, old.merchantId(), PermissionCatalog.MERCHANT_STAFF_MANAGE);
             require(tx.get(Merchant.class, old.merchantId()).isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
             require(old.active(), MerchantErrorCode.SUPPLIER_DISABLED);

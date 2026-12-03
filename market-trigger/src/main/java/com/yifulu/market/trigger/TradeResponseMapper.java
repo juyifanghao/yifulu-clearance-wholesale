@@ -1,8 +1,9 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.*;
-import com.yifulu.market.cases.CaseSupport;
+import com.yifulu.market.cases.ActorAuthorization;
 import com.yifulu.market.cases.ClosedOrderDisclosure;
+import com.yifulu.market.cases.ReadOnlyCaseRuntime;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
@@ -136,8 +137,9 @@ final class TradeResponseMapper {
         return forFinance(order, from(order.delivery()));
     }
 
-    HttpData closedOrder(CaseSupport support, Actor actor, TradeOrder order) {
-        var disclosure = ClosedOrderDisclosure.forReader(support, actor, order);
+    HttpData closedOrder(
+            ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, Actor actor, TradeOrder order) {
+        var disclosure = ClosedOrderDisclosure.forReader(authorization, runtime, actor, order);
         if (disclosure == ClosedOrderDisclosure.OWNER)
             return from(order);
         var contact = order.delivery();
