@@ -10,6 +10,7 @@ import {
   readActiveSessionToken,
   resetSession,
 } from "../../services/sessionGuard";
+import { fetchJsonRequest } from "../../services/webTransport";
 import { centsToYuan } from "../../domain/money";
 import { formatShanghaiDateTime } from "../../domain/dateTime";
 import { buildSurfaceErrorDictionary, formatSurfaceError } from "../../domain/errorCatalog";
@@ -148,10 +149,6 @@ export function formatMerchantError(
   return formatSurfaceError(error, "merchant", fallback);
 }
 
-const configuredBase = (
-  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ""
-).replace(/\/$/, "");
-
 function clearExpiredSession(): void {
   resetSession();
   api.clearSession();
@@ -166,20 +163,10 @@ export async function merchantRequest<T>(
   strictCommandEnvelope = false,
 ): Promise<T> {
   const snapshot = captureSessionSnapshot();
-  const headers = new Headers(init.headers);
-  headers.set("Accept", "application/json");
-  if (init.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
   const tok = readActiveSessionToken();
-  if (tok && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${tok}`);
-  }
   const reqEpoch = getSessionEpoch();
-  const response = await fetch(`${configuredBase}${path}`, {
-    ...init,
-    headers,
-    credentials: "include",
+  const response = await fetchJsonRequest(path, init, {
+    bearerToken: tok,
   });
   return unwrapJsonResponse<T>(response, {
     surface: "merchant",
