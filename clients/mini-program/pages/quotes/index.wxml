@@ -33,9 +33,7 @@
           <text class="tag tag-red">清仓议价</text>
           <text class="ref-no">单号 {{item.shortNo}}</text>
         </view>
-        <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">
-          {{item.stateText}}
-        </text>
+        <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">{{item.stateText}}</text>
       </view>
 
       <view class="quote-media-row" data-lot-id="{{item.lotId}}" bindtap="openDetail">
@@ -103,9 +101,7 @@
           <text class="tag tag-orange">现场看货</text>
           <text class="ref-no">预约号 {{item.shortNo}}</text>
         </view>
-        <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">
-          {{item.stateText}}
-        </text>
+        <text class="state-pill {{item.stateTone === 'done' ? 'state-pill-done' : (item.stateTone === 'muted' ? 'state-pill-muted' : '')}}">{{item.stateText}}</text>
       </view>
 
       <view class="quote-media-row" data-lot-id="{{item.lotId}}" bindtap="openDetail">

@@ -236,6 +236,14 @@ Page({
             history: (invoice.history || []).map((doc, archivePosition) => Object.assign({}, doc, { archivePosition })) }) : record) });
     });
   },
+  closeHistory(e) {
+    const id = e.currentTarget.dataset.id;
+    this.setData({
+      records: this.data.records.map((record) =>
+        record.id === id ? Object.assign({}, record, { historyOpen: false }) : record,
+      ),
+    });
+  },
   openPdf(e) {
     const evidenceId = e.currentTarget.dataset.evidenceId;
     if (!evidenceId) return Promise.resolve();
