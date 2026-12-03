@@ -126,6 +126,28 @@ class PrePrCheckTest(unittest.TestCase):
         doc_scope = pre_pr_check.classify_changes(["docs/README.md"])
         doc_names = [s.name for s in pre_pr_check.build_plan(doc_scope, has_fe_node_modules=False)]
         self.assertNotIn("fe-install", doc_names)
+        self.assertNotIn("readability-ratchet", doc_names)
+
+    def test_readability_ratchet_and_fe_install_dependency_order(self) -> None:
+        tools_scope = pre_pr_check.classify_changes(["tools/readability-ratchet.json"])
+        plan = pre_pr_check.build_plan(tools_scope, has_fe_node_modules=False, base_ref="origin/main")
+        names = [s.name for s in plan]
+        self.assertIn("fe-install", names)
+        self.assertIn("python-tests", names)
+        self.assertIn("readability-ratchet", names)
+        self.assertLess(names.index("fe-install"), names.index("python-tests"))
+        self.assertLess(names.index("fe-install"), names.index("readability-ratchet"))
+
+        ratchet_step = next(s for s in plan if s.name == "readability-ratchet")
+        self.assertIn("tools/check_readability_ratchet.py", ratchet_step.command)
+        self.assertIn("--base-ref", ratchet_step.command)
+        self.assertIn("origin/main", ratchet_step.command)
+        self.assertIn("--allow-initial-baseline", ratchet_step.command)
+
+        java_names = [s.name for s in pre_pr_check.build_plan(pre_pr_check.classify_changes(["market-case/src/main/java/Foo.java"]))]
+        fe_names = [s.name for s in pre_pr_check.build_plan(pre_pr_check.classify_changes(["clients/mini-program/app.wxss"]))]
+        self.assertIn("readability-ratchet", java_names)
+        self.assertIn("readability-ratchet", fe_names)
 
 
 if __name__ == "__main__":

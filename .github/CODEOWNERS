@@ -27,5 +27,11 @@
 /.githooks/ @ProfessorZJH
 /tools/git_policy.py @ProfessorZJH
 /tools/worktree.py @ProfessorZJH
+/tools/readability-ratchet.json @ProfessorZJH
+/tools/check_readability_ratchet.py @ProfessorZJH
+/tools/readability_frontend.py @ProfessorZJH
+/tools/readability_java.py @ProfessorZJH
+/tools/readability/ @ProfessorZJH
+/clients/admin-web/scripts/collect-readability.mjs @ProfessorZJH
 /docs/engineering/git-workflow.md @ProfessorZJH
 /AGENTS.md @ProfessorZJH

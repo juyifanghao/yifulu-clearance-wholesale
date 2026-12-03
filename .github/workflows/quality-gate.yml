@@ -112,6 +112,32 @@ jobs:
       - name: Verify Python collaboration and automation tests
         run: python -m unittest discover -s verification/python -p "test_*.py" -v
 
+      - name: Verify readability ratchet gate
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+            if [ -z "$BASE_SHA" ]; then
+              echo "Missing pull_request.base.sha; cannot verify trusted readability baseline." >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            fi
+            python tools/check_readability_ratchet.py --base-ref "$BASE_SHA" --allow-initial-baseline
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            BEFORE="${{ github.event.before }}"
+            if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+              if ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+                git fetch --no-tags --depth=1 origin "$BEFORE"
+              fi
+              python tools/check_readability_ratchet.py --base-ref "$BEFORE" --allow-initial-baseline
+            else
+              python tools/check_readability_ratchet.py
+            fi
+          else
+            python tools/check_readability_ratchet.py
+          fi
+
       - name: Initialize isolated MySQL schema
         env:
           MYSQL_PWD: root

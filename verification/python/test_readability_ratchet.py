@@ -99,8 +99,26 @@ def run_git(repo: pathlib.Path, *args: str) -> str:
 
 class ReadabilityRatchetUnitTests(unittest.TestCase):
     def test_lazy_import_and_seven_metrics_in_six_groups(self) -> None:
-        self.assertNotIn("readability_java", sys.modules)
-        self.assertNotIn("readability_frontend", sys.modules)
+        # Verify in a clean subprocess so sibling test modules discovered in the same
+        # unittest process cannot mask or break the lazy-import invariant.
+        probe = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    f"import sys; sys.path.insert(0, {str(TOOLS_DIR)!r}); "
+                    "import check_readability_ratchet; "
+                    "assert 'readability_java' not in sys.modules, 'readability_java eagerly imported'; "
+                    "assert 'readability_frontend' not in sys.modules, 'readability_frontend eagerly imported'"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        self.assertEqual(probe.returncode, 0, f"lazy-import probe failed: {probe.stderr}")
         self.assertEqual(len(ratchet.METRIC_SPECS), 7)
         self.assertEqual(len(ratchet.GROUPS), 6)
         self.assertEqual(
