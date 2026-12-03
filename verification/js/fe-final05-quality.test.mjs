@@ -158,16 +158,60 @@ test("FINAL-05 (1.4): InquiriesPage quote reply uses authoritative expiresAtIso 
   );
   assert.equal(resolvedMs, Date.parse("2026-12-05T08:00:00.000Z"));
 
-  // Rejects trailing garbage that parseFloat would silently accept
+  // Fallback quote.expires already carrying Z or explicit offset MUST NOT append duplicate +08:00 -> NaN
+  assert.equal(
+    clearanceHelpers.resolveQuoteReplyExpiryMs(
+      { expires: "2026-12-05T08:00:00Z" },
+      nowMs,
+    ),
+    Date.parse("2026-12-05T08:00:00.000Z"),
+  );
+  assert.equal(
+    clearanceHelpers.resolveQuoteReplyExpiryMs(
+      { expires: "2026-12-05T16:00:00+08:00" },
+      nowMs,
+    ),
+    Date.parse("2026-12-05T08:00:00.000Z"),
+  );
+  assert.equal(
+    clearanceHelpers.resolveQuoteReplyExpiryMs(
+      { expires: "2026-12-05 16:00" },
+      nowMs,
+    ),
+    Date.parse("2026-12-05T08:00:00.000Z"),
+  );
+
+  // Rejects trailing garbage and non-positive quantities
   const dirtyInput = clearanceHelpers.computeQuoteReplyPreview("12.5abc", 10, 20);
   assert.equal(dirtyInput.totalYuan, 0);
   assert.equal(dirtyInput.discountFold, "");
+  assert.deepEqual(clearanceHelpers.computeQuoteReplyPreview("10", 0, 20), {
+    goodsCents: 0,
+    totalYuan: 0,
+    discountFold: "",
+  });
 
   // Exact cent calculation eliminates IEEE-754 float drift (19.99 * 3 === 59.97, not 59.970000000000006)
   const exact = clearanceHelpers.computeQuoteReplyPreview("19.99", 3, 25);
   assert.equal(exact.goodsCents, 5997);
   assert.equal(exact.totalYuan, 59.97);
   assert.equal(exact.discountFold, "8");
+
+  // Sub-cent bulk unit prices: preview MUST match submit's multiplyYuanQtyToCents without per-unit truncation
+  const subCentBulk = clearanceHelpers.computeQuoteReplyPreview("0.004", 1000, 0.01);
+  assert.equal(subCentBulk.goodsCents, 400);
+  assert.equal(subCentBulk.totalYuan, 4);
+  assert.equal(subCentBulk.discountFold, "4");
+
+  const subCentFold = clearanceHelpers.computeQuoteReplyPreview("0.094", 100, 0.1);
+  assert.equal(subCentFold.goodsCents, 940);
+  assert.equal(subCentFold.totalYuan, 9.4);
+  assert.equal(subCentFold.discountFold, "9.4");
+
+  const halfCentDiscount = clearanceHelpers.computeQuoteReplyPreview("1.005", 2, 1.01);
+  assert.equal(halfCentDiscount.goodsCents, 201);
+  assert.equal(halfCentDiscount.totalYuan, 2.01);
+  assert.equal(halfCentDiscount.discountFold, "10");
 });
 
 test("FINAL-05 (1.5): Shanghai timezone formatting eliminates host timezone drift across Web and Mini-Program", () => {
@@ -175,6 +219,11 @@ test("FINAL-05 (1.5): Shanghai timezone formatting eliminates host timezone drif
   // 2026-12-03T16:05:09Z is 2026-12-04 00:05:09 in Asia/Shanghai (UTC+8)
   const crossDayInstant = Date.parse("2026-12-03T16:05:09.000Z");
   assert.equal(dateTime.formatShanghaiTimeOnly(crossDayInstant), "00:05:09");
+  // Plain date/datetime strings without offset must be interpreted as Asia/Shanghai (+08:00), never UTC
+  assert.equal(dateTime.formatShanghaiTimeOnly("2026-12-03"), "00:00:00");
+  assert.equal(dateTime.formatShanghaiTimeOnly("2026-12-03 10:05:09"), "10:05:09");
+  assert.equal(dateTime.formatShanghaiTimeOnly("2026-12-03T10:05:09"), "10:05:09");
+  assert.equal(dateTime.formatShanghaiTimeOnly("2026-12-03T02:05:09Z"), "10:05:09");
 
   // 2026-12-03T20:30:00Z is 2026-12-04 04:30 in Asia/Shanghai -> tomorrow is 2026-12-05
   const lateUtcMs = Date.parse("2026-12-03T20:30:00.000Z");

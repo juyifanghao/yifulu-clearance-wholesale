@@ -177,16 +177,30 @@ export const fallbackMockLots = (
       imageUrl: item.imageUrl,
     }));
 
+const EXPLICIT_TZ_SUFFIX_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+const PLAIN_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 export function resolveQuoteReplyExpiryMs(
   quote: Pick<Quote, "expires" | "expiresAtIso">,
   nowMs = Date.now(),
 ): number {
   const maximum = nowMs + 7 * 86400_000 - 120_000;
   const isoMs = parseIsoTimestampMs(quote.expiresAtIso);
-  const candidateMs =
-    typeof isoMs === "number" && Number.isFinite(isoMs)
-      ? isoMs
-      : parseShanghaiInputTime((quote.expires ?? "").replace(" ", "T"));
+  let candidateMs: number;
+  if (typeof isoMs === "number" && Number.isFinite(isoMs)) {
+    candidateMs = isoMs;
+  } else {
+    const rawExpires = (quote.expires ?? "").trim().replace(" ", "T");
+    if (!rawExpires) {
+      candidateMs = Number.NaN;
+    } else if (EXPLICIT_TZ_SUFFIX_RE.test(rawExpires)) {
+      candidateMs = Date.parse(rawExpires);
+    } else if (PLAIN_DATE_ONLY_RE.test(rawExpires)) {
+      candidateMs = parseShanghaiInputTime(`${rawExpires}T00:00:00`);
+    } else {
+      candidateMs = parseShanghaiInputTime(rawExpires);
+    }
+  }
   if (
     Number.isFinite(candidateMs) &&
     candidateMs > nowMs &&
@@ -206,21 +220,22 @@ export function computeQuoteReplyPreview(
   totalYuan: number;
   discountFold: string;
 } {
-  const unitCents = parseYuanToCents(unitPriceInput);
-  const goodsCents = multiplyYuanQtyToCents(unitPriceInput, quantity);
-  if (
-    unitCents === null ||
-    unitCents <= 0 ||
-    goodsCents === null ||
-    goodsCents <= 0
-  ) {
+  if (!Number.isFinite(quantity) || quantity <= 0) {
     return { goodsCents: 0, totalYuan: 0, discountFold: "" };
   }
-  const validUnitYuan = centsToYuan(unitCents);
+  const goodsCents = multiplyYuanQtyToCents(unitPriceInput, quantity);
+  if (goodsCents === null || goodsCents <= 0) {
+    return { goodsCents: 0, totalYuan: 0, discountFold: "" };
+  }
   const totalYuan = centsToYuan(goodsCents);
+  const effectiveUnitYuan = totalYuan / quantity;
   const discountFold =
-    referencePrice > 0 && validUnitYuan > 0 && validUnitYuan < referencePrice
-      ? ((validUnitYuan / referencePrice) * 10).toFixed(1).replace(/\.0$/, "")
+    referencePrice > 0 &&
+    effectiveUnitYuan > 0 &&
+    effectiveUnitYuan < referencePrice
+      ? ((effectiveUnitYuan / referencePrice) * 10)
+          .toFixed(1)
+          .replace(/\.0$/, "")
       : "";
   return { goodsCents, totalYuan, discountFold };
 }
