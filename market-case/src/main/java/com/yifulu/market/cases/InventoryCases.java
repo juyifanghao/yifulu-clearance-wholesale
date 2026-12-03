@@ -14,7 +14,9 @@ import com.yifulu.market.api.dto.VerifyLegacyFulfillment;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.ReadRepository;
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
@@ -24,6 +26,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
+import com.yifulu.market.domain.inventory.model.valobj.StocktakeIdentities;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
@@ -31,6 +34,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.util.List;
@@ -140,122 +144,184 @@ public final class InventoryCases {
 
     private record UnitIdentity(String source, String physical, String pair) {}
 
+    private record VerifiedManifestUnit(
+            RecordLegacyStocktake.Unit unit,
+            AfterSalesCase source,
+            TradeOrder order,
+            OrderLine line,
+            UnitIdentity identity,
+            boolean freshCredit) {}
+
+    private record ResaleLinkage(Optional<String> sourceOwner, boolean laterBooking) {}
+
+    private static final class ManifestInspection {
+        private final InventoryItem.CountedUnits priorUnits;
+        private final StocktakeIdentities ledger;
+        private final Set<String> newReturns = new HashSet<>();
+        private final Set<String> verifiedReturns = new HashSet<>();
+        private final Set<String> seenSources = new HashSet<>();
+        private final Set<String> seenTags = new HashSet<>();
+        private final Set<String> booked = new HashSet<>();
+        private final Set<String> historicalIntakes = new HashSet<>();
+        private final Set<String> fresh = new HashSet<>();
+        private final Map<String, String> inspectedReturns = new TreeMap<>();
+        private int ambiguousReturns;
+
+        private ManifestInspection(InventoryItem.LegacyStocktake prior) {
+            this.priorUnits = prior == null ? null : prior.units();
+            this.ledger = priorUnits == null ? null : priorUnits.identities();
+        }
+
+        private boolean isOutstanding(String pair) {
+            return priorUnits != null && priorUnits.verified().contains(pair);
+        }
+
+        private boolean isIntakeRecorded(String pair) {
+            return ledger != null && ledger.bookedReturns().contains(pair);
+        }
+
+        private LegacyStockReview.Manifest toManifest(Set<String> originals) {
+            return new LegacyStockReview.Manifest(newReturns, verifiedReturns, fresh, booked, historicalIntakes,
+                    originals, ambiguousReturns, inspectedReturns);
+        }
+    }
+
     private UnitIdentity unitIdentity(String merchant, String source, String line, int unit, String tag) {
         String sourceKey = runtime.security().hash(runtime.codec().encode(List.of(source, line, unit)));
         String physicalKey = runtime.security().hash(runtime.codec().encode(List.of(merchant, tag)));
         return new UnitIdentity(sourceKey, physicalKey, runtime.security().hash(sourceKey + ":" + physicalKey));
     }
 
-    private LegacyStockReview.Manifest inspectManifest(Repository tx, InventoryItem stock,
-            RecordLegacyStocktake command) {
+    private LegacyStockReview.Manifest inspectManifest(
+            Repository tx, InventoryItem stock, RecordLegacyStocktake command) {
         require(command.units().size() <= command.countedOnHand(), InventoryErrorCode.INVALID_STOCK_COUNT);
-        var newReturns = new HashSet<String>();
-        var verifiedReturns = new HashSet<String>();
-        var seenSources = new HashSet<String>();
-        var seenTags = new HashSet<String>();
-        var booked = new HashSet<String>();
-        var historicalIntakes = new HashSet<String>();
-        var fresh = new HashSet<String>();
-        var inspectedReturns = new java.util.TreeMap<String, String>();
-        int ambiguousReturns = 0;
-        var prior = stock.legacyStocktake();
-        for (var unit : command.units()) {
-            // 1. 核验单件售后退款来源、所属清仓订单行与已成功退款单
-            var source = tx.get(AfterSalesCase.class, unit.afterSalesId());
-            boolean freshCredit = "REFUND_CREDIT".equals(unit.disposition());
-            require((source.legacyRestockSource() || freshCredit || "PREVIOUSLY_BOOKED".equals(unit.disposition()))
-                    && source.stateEnum() == AfterSalesState.REFUNDED, InventoryErrorCode.NOT_LEGACY_RESTOCK_SOURCE);
-            var order = tx.get(TradeOrder.class, source.orderId());
-            var line = order.line(unit.lineId());
-            require(stock.id().equals(line.stockId()) && order.sceneEnum() == MarketScene.CLEARANCE
-                    && stock.merchantId().equals(source.merchantId()) && stock.merchantId().equals(order.merchantId())
-                    && source.ownerId().equals(order.ownerId()), InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
-            var refund = tx.find(RefundOrder.class, "refund_" + source.id()).orElse(null);
-            require(refund != null && refund.stateEnum() == RefundOrderState.SUCCEEDED
-                    && source.id().equals(refund.afterSalesId())
-                    && order.id().equals(refund.orderId()) && stock.merchantId().equals(refund.merchantId()),
-                    InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
-            require(unit.unitNumber() > 0 && unit.unitNumber() <= line.quantity()
-                    && unit.unitNumber() <= source.allocation().quantities().getOrDefault(line.lineId(), 0),
-                    PaymentErrorCode.INVALID_REFUNDED_UNIT);
-            // 2. 校验来源键与实物标签唯一绑定，处理二次销售后的退货归属回链
-            String tag = Checks.text(unit.physicalUnitRef(), "PHYSICAL_UNIT_REF", 100).strip().toUpperCase(Locale.ROOT);
-            var identity = unitIdentity(stock.merchantId(), source.id(), line.lineId(), unit.unitNumber(), tag);
-            require(seenSources.add(identity.source()) && seenTags.add(identity.physical()),
-                    CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
-            var sourceOwner = tx.claimOwner("legacyRestockSourceUnit", identity.source());
-            var tagOwner = tx.claimOwner("legacyRestockPhysicalUnit", identity.physical());
-            boolean outstanding = prior != null && prior.units() != null
-                    && prior.units().verified().contains(identity.pair());
-            var ledger = prior == null || prior.units() == null ? null : prior.units().identities();
-            boolean laterBooking = false;
-            if (!sourceOwner.equals(tagOwner)) {
-                var root = tx.claimOwner("legacyPhysicalBooking", identity.physical());
-                require(root.isPresent() && ledger != null, CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
-                var previous = ledger.latestBooking(root.get());
-                laterBooking = previous.equals(identity.pair()) && ledger.returnedAs().containsValue(previous)
-                        && sourceOwner.filter(("fresh:" + identity.pair())::equals).isPresent();
-                if (!laterBooking) {
-                    require(freshCredit && sourceOwner.isEmpty() && source.typeEnum().isReturnRefund()
-                            && !source.legacyRestockSource(), CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
-                    var sale = tx.get(StockReservation.class, order.id());
-                    require(!source.returnTracking().isBlank() && !source.createdAt().isBefore(order.createdAt())
-                            && order.received().getOrDefault(line.lineId(), 0) > 0 && sale.isConfirmed()
-                            && sale.ownerId().equals(order.ownerId()) && sale.merchantId().equals(stock.merchantId())
-                            && sale.stocktakeCandidates().getOrDefault(stock.id(), Set.of()).contains(previous),
-                            InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
-                    require(inspectedReturns.putIfAbsent(previous, identity.pair()) == null,
-                            CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
-                    laterBooking = true;
-                }
-            }
-            boolean intakeRecorded = ledger != null && ledger.bookedReturns().contains(identity.pair());
-            boolean deliveredReturn = source.typeEnum().isReturnRefund()
-                    || order.received().getOrDefault(line.lineId(), 0) == line.quantity();
-            if (freshCredit) {
-                require(!intakeRecorded && unit.unitNumber() <= freshCreditUnits(tx, source, order, line.lineId()),
-                        InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
-                tx.claim("legacyRestockSourceUnit", identity.source(), "fresh:" + identity.pair());
-                if (!laterBooking)
-                    tx.claim("legacyRestockPhysicalUnit", identity.physical(), "fresh:" + identity.pair());
-                fresh.add(identity.pair());
-            } else if ("NEW_RETURN".equals(unit.disposition())) {
-                require(source.legacyRestockSource(), InventoryErrorCode.NOT_LEGACY_RESTOCK_SOURCE);
-                require(sourceOwner.isEmpty() || outstanding && !sourceOwner.orElse("").startsWith("fresh:"),
-                        CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
-                if (outstanding)
-                    verifiedReturns.add(identity.pair());
-                else {
-                    newReturns.add(identity.pair());
-                    if (!deliveredReturn)
-                        ambiguousReturns++;
-                }
-            } else {
-                require("PREVIOUSLY_BOOKED".equals(unit.disposition()) && !outstanding,
-                        InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
-                if (!intakeRecorded) {
-                    require(source.legacyRestockSource() && !deliveredReturn,
-                            InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
-                    require(sourceOwner.isPresent()
-                            || tx.claimOwner("legacyCountSourceUnit", identity.source()).isEmpty(),
-                            CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
-                    tx.claim("legacyRestockSourceUnit", identity.source(), identity.pair());
-                    tx.claim("legacyRestockPhysicalUnit", identity.physical(), identity.pair());
-                    historicalIntakes.add(identity.pair());
-                }
-                booked.add(identity.pair());
-            }
-            tx.claim("legacyCountSourceUnit", identity.source(), identity.physical());
-            if (!laterBooking) {
-                tx.claim("legacyCountPhysicalUnit", identity.physical(), identity.source());
-                tx.claim("legacyPhysicalBooking", identity.physical(), identity.pair());
-            }
+        ManifestInspection state = new ManifestInspection(stock.legacyStocktake());
+        for (RecordLegacyStocktake.Unit unit : command.units()) {
+            VerifiedManifestUnit verified = verifyManifestUnitSource(tx, stock, unit, state);
+            ResaleLinkage linkage = resolveResaleLinkage(tx, stock, verified, state);
+            recordManifestUnitDisposition(tx, verified, linkage, state);
         }
-        var originals = inspectOriginals(tx, stock, command, seenTags);
+        Set<String> originals = inspectOriginals(tx, stock, command, state.seenTags);
         require((long) originals.size() + command.units().size() <= command.countedOnHand(),
                 InventoryErrorCode.INVALID_STOCK_COUNT);
-        return new LegacyStockReview.Manifest(newReturns, verifiedReturns, fresh, booked, historicalIntakes,
-                originals, ambiguousReturns, inspectedReturns);
+        return state.toManifest(originals);
+    }
+
+    private VerifiedManifestUnit verifyManifestUnitSource(
+            Repository tx, InventoryItem stock, RecordLegacyStocktake.Unit unit, ManifestInspection state) {
+        // 1. 核验单件售后退款来源、所属清仓订单行与已成功退款单
+        AfterSalesCase source = tx.get(AfterSalesCase.class, unit.afterSalesId());
+        boolean freshCredit = "REFUND_CREDIT".equals(unit.disposition());
+        require((source.legacyRestockSource() || freshCredit || "PREVIOUSLY_BOOKED".equals(unit.disposition()))
+                && source.stateEnum() == AfterSalesState.REFUNDED, InventoryErrorCode.NOT_LEGACY_RESTOCK_SOURCE);
+        TradeOrder order = tx.get(TradeOrder.class, source.orderId());
+        OrderLine line = order.line(unit.lineId());
+        require(stock.id().equals(line.stockId()) && order.sceneEnum() == MarketScene.CLEARANCE
+                && stock.merchantId().equals(source.merchantId()) && stock.merchantId().equals(order.merchantId())
+                && source.ownerId().equals(order.ownerId()), InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
+        RefundOrder refund = tx.find(RefundOrder.class, "refund_" + source.id()).orElse(null);
+        require(refund != null && refund.stateEnum() == RefundOrderState.SUCCEEDED
+                && source.id().equals(refund.afterSalesId())
+                && order.id().equals(refund.orderId()) && stock.merchantId().equals(refund.merchantId()),
+                InventoryErrorCode.INVALID_LEGACY_RESTOCK_SOURCE);
+        require(unit.unitNumber() > 0 && unit.unitNumber() <= line.quantity()
+                && unit.unitNumber() <= source.allocation().quantities().getOrDefault(line.lineId(), 0),
+                PaymentErrorCode.INVALID_REFUNDED_UNIT);
+        String tag = Checks.text(unit.physicalUnitRef(), "PHYSICAL_UNIT_REF", 100).strip().toUpperCase(Locale.ROOT);
+        UnitIdentity identity = unitIdentity(stock.merchantId(), source.id(), line.lineId(), unit.unitNumber(), tag);
+        require(state.seenSources.add(identity.source()) && state.seenTags.add(identity.physical()),
+                CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+        return new VerifiedManifestUnit(unit, source, order, line, identity, freshCredit);
+    }
+
+    private ResaleLinkage resolveResaleLinkage(
+            Repository tx, InventoryItem stock, VerifiedManifestUnit verified, ManifestInspection state) {
+        // 2. 校验来源键与实物标签唯一绑定，处理二次销售后的退货归属回链
+        UnitIdentity identity = verified.identity();
+        Optional<String> sourceOwner = tx.claimOwner("legacyRestockSourceUnit", identity.source());
+        Optional<String> tagOwner = tx.claimOwner("legacyRestockPhysicalUnit", identity.physical());
+        if (sourceOwner.equals(tagOwner)) {
+            return new ResaleLinkage(sourceOwner, false);
+        }
+        Optional<String> root = tx.claimOwner("legacyPhysicalBooking", identity.physical());
+        require(root.isPresent() && state.ledger != null, CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+        String previous = state.ledger.latestBooking(root.get());
+        boolean alreadyLinked = previous.equals(identity.pair())
+                && state.ledger.returnedAs().containsValue(previous)
+                && sourceOwner.filter(("fresh:" + identity.pair())::equals).isPresent();
+        if (alreadyLinked) {
+            return new ResaleLinkage(sourceOwner, true);
+        }
+        AfterSalesCase source = verified.source();
+        TradeOrder order = verified.order();
+        OrderLine line = verified.line();
+        require(verified.freshCredit() && sourceOwner.isEmpty() && source.typeEnum().isReturnRefund()
+                && !source.legacyRestockSource(), CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+        StockReservation sale = tx.get(StockReservation.class, order.id());
+        require(!source.returnTracking().isBlank() && !source.createdAt().isBefore(order.createdAt())
+                && order.received().getOrDefault(line.lineId(), 0) > 0 && sale.isConfirmed()
+                && sale.ownerId().equals(order.ownerId()) && sale.merchantId().equals(stock.merchantId())
+                && sale.stocktakeCandidates().getOrDefault(stock.id(), Set.of()).contains(previous),
+                InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
+        require(state.inspectedReturns.putIfAbsent(previous, identity.pair()) == null,
+                CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+        return new ResaleLinkage(sourceOwner, true);
+    }
+
+    private void recordManifestUnitDisposition(
+            Repository tx, VerifiedManifestUnit verified, ResaleLinkage linkage, ManifestInspection state) {
+        // 3. 按处置类型分桶（REFUND_CREDIT / NEW_RETURN / PREVIOUSLY_BOOKED）并登记唯一认领
+        RecordLegacyStocktake.Unit unit = verified.unit();
+        AfterSalesCase source = verified.source();
+        TradeOrder order = verified.order();
+        OrderLine line = verified.line();
+        UnitIdentity identity = verified.identity();
+        Optional<String> sourceOwner = linkage.sourceOwner();
+        boolean laterBooking = linkage.laterBooking();
+        boolean outstanding = state.isOutstanding(identity.pair());
+        boolean intakeRecorded = state.isIntakeRecorded(identity.pair());
+        boolean deliveredReturn = source.typeEnum().isReturnRefund()
+                || order.received().getOrDefault(line.lineId(), 0) == line.quantity();
+        if (verified.freshCredit()) {
+            require(!intakeRecorded && unit.unitNumber() <= freshCreditUnits(tx, source, order, line.lineId()),
+                    InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
+            tx.claim("legacyRestockSourceUnit", identity.source(), "fresh:" + identity.pair());
+            if (!laterBooking) {
+                tx.claim("legacyRestockPhysicalUnit", identity.physical(), "fresh:" + identity.pair());
+            }
+            state.fresh.add(identity.pair());
+        } else if ("NEW_RETURN".equals(unit.disposition())) {
+            require(source.legacyRestockSource(), InventoryErrorCode.NOT_LEGACY_RESTOCK_SOURCE);
+            require(sourceOwner.isEmpty() || outstanding && !sourceOwner.orElse("").startsWith("fresh:"),
+                    CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+            if (outstanding) {
+                state.verifiedReturns.add(identity.pair());
+            } else {
+                state.newReturns.add(identity.pair());
+                if (!deliveredReturn) {
+                    state.ambiguousReturns++;
+                }
+            }
+        } else {
+            require("PREVIOUSLY_BOOKED".equals(unit.disposition()) && !outstanding,
+                    InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
+            if (!intakeRecorded) {
+                require(source.legacyRestockSource() && !deliveredReturn,
+                        InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
+                require(sourceOwner.isPresent()
+                        || tx.claimOwner("legacyCountSourceUnit", identity.source()).isEmpty(),
+                        CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                tx.claim("legacyRestockSourceUnit", identity.source(), identity.pair());
+                tx.claim("legacyRestockPhysicalUnit", identity.physical(), identity.pair());
+                state.historicalIntakes.add(identity.pair());
+            }
+            state.booked.add(identity.pair());
+        }
+        tx.claim("legacyCountSourceUnit", identity.source(), identity.physical());
+        if (!laterBooking) {
+            tx.claim("legacyCountPhysicalUnit", identity.physical(), identity.source());
+            tx.claim("legacyPhysicalBooking", identity.physical(), identity.pair());
+        }
     }
 
     private int freshCreditUnits(ReadRepository tx, AfterSalesCase source, TradeOrder order, String line) {
