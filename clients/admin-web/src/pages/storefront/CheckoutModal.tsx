@@ -12,22 +12,13 @@ import type {
   BuyerPayment,
   CartView,
   CatalogDetail,
-  CheckoutCartChangeNotice,
-  CheckoutPriceDiffNotice,
-  CheckoutPriceSnapshot,
-  CheckoutQuoteView,
   CheckoutSelection,
   PickupPointItem,
   SavedBuyerAddress,
   ShopDetail,
 } from "./storefrontTypes";
-import {
-  formatCartCheckoutDiffEntry,
-  reconcileCheckoutSelectionsWithCart,
-} from "../../domain/checkoutCartSync";
 import { formatShanghaiDateTime } from "../../domain/dateTime";
 import {
-  isNegotiatedQuoteInvalidCode,
   resolveCheckoutLineLabel,
   resolveCheckoutPrimaryAction,
   shouldOverwriteRepreviewError,
@@ -47,7 +38,6 @@ import {
   catalogImageIds,
   formatCountdownText,
   formatYuan,
-  matchWholesaleTier,
   shortDocNo,
   sortPickupPoints,
   supportsPickup,
@@ -55,6 +45,13 @@ import {
 } from "./storefrontFormat";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { executeCheckoutSubmit } from "./checkoutTxController";
+import {
+  computeCheckoutLineFallbackPricing,
+  isCheckoutQuoteExpired,
+  validateCheckoutDeliveryInput,
+  type CheckoutContactInput,
+} from "./checkout/checkoutQuotePricing";
+import { useCheckoutQuotePreview } from "./checkout/useCheckoutQuotePreview";
 import {
   readPendingCheckoutHandle,
   reconcilePendingCheckoutHandle,
@@ -127,23 +124,12 @@ export function CheckoutModal({
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
 
-  const [quote, setQuote] = useState<CheckoutQuoteView | null>(null);
-  const [quotedSignature, setQuotedSignature] = useState("");
-  const [priceDiffNotice, setPriceDiffNotice] =
-    useState<CheckoutPriceDiffNotice | null>(null);
-  const [cartChangeNotice, setCartChangeNotice] =
-    useState<CheckoutCartChangeNotice | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [verifyingPending, setVerifyingPending] = useState(false);
   const [pendingHandle, setPendingHandle] = useState<TxRecoveryHandle | null>(
     () => (initialOrder ? null : readPendingCheckoutHandle(user?.id)),
   );
   const [canReplayActiveHandle, setCanReplayActiveHandle] = useState(false);
-  const [negotiatedQuoteFailure, setNegotiatedQuoteFailure] = useState<{
-    code: string;
-    message: string;
-  } | null>(null);
   const [error, setError] = useState("");
 
   const [placedOrder, setPlacedOrder] = useState<BuyerOrder | null>(
@@ -157,19 +143,52 @@ export function CheckoutModal({
   const [voucherNote, setVoucherNote] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const previewSeqRef = useRef(0);
   const submittingRef = useRef(false);
-  const negotiatedQuoteFailedRef = useRef(false);
   const activeSelectionsRef = useRef<CheckoutSelection[]>(selections ?? []);
   const detailsRef = useRef<CatalogDetail[]>([]);
-  const contactRef = useRef({ receiver: "", phone: "", address: "" });
-  const shownSnapshotRef = useRef<CheckoutPriceSnapshot | null>(null);
-  const callbacksRef = useRef({
-    onClose,
-    onCartSynced,
-    onReturnToCart,
-    onNotify,
+  const contactRef = useRef<CheckoutContactInput>({
+    receiver: "",
+    phone: "",
+    address: "",
   });
+
+  const contact = useMemo(
+    () => ({ receiver, phone, address }),
+    [address, phone, receiver],
+  );
+
+  const handleListingUnavailableBlocked = useCallback((msg: string) => {
+    setBlockedUnavailableMessage(msg);
+    setError(msg);
+    onListingUnavailableRef.current?.();
+  }, []);
+
+  const activeDetails = useMemo(() => {
+    const activeIds = new Set(activeSelections.map((s) => s.listingId));
+    const filtered = details.filter((d) => activeIds.has(d.id));
+    return filtered.length > 0 ? filtered : details;
+  }, [activeSelections, details]);
+
+  const canShip = useMemo(
+    () =>
+      activeDetails.length === 0 ||
+      activeDetails.every((d) => supportsShipping(d)),
+    [activeDetails],
+  );
+  const canPickup = useMemo(
+    () =>
+      activeDetails.length > 0 &&
+      activeDetails.every((d) => supportsPickup(d)),
+    [activeDetails],
+  );
+  const pickupPoints: PickupPointItem[] = useMemo(() => {
+    if (!canPickup) return [];
+    return sortPickupPoints(
+      shop?.pickupPoints ?? activeDetails[0]?.pickupPoints,
+    );
+  }, [activeDetails, canPickup, shop]);
+
+  const resetQuoteStateRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     if (initialOrder) {
@@ -189,21 +208,12 @@ export function CheckoutModal({
   }, [initialOrder, user?.id]);
 
   useEffect(() => {
-    contactRef.current = { receiver, phone, address };
-  }, [receiver, phone, address]);
+    contactRef.current = contact;
+  }, [contact]);
 
   useEffect(() => {
     detailsRef.current = details;
   }, [details]);
-
-  useEffect(() => {
-    callbacksRef.current = {
-      onClose,
-      onCartSynced,
-      onReturnToCart,
-      onNotify,
-    };
-  }, [onCartSynced, onClose, onNotify, onReturnToCart]);
 
   useEffect(() => {
     storefrontApi
@@ -258,13 +268,7 @@ export function CheckoutModal({
     setDetails([]);
     setShop(null);
     setError("");
-    setQuote(null);
-    setQuotedSignature("");
-    setPriceDiffNotice(null);
-    setCartChangeNotice(null);
-    negotiatedQuoteFailedRef.current = false;
-    setNegotiatedQuoteFailure(null);
-    shownSnapshotRef.current = null;
+    resetQuoteStateRef.current();
 
     const localSaved = readUserAddressBook(user?.id);
 
@@ -350,457 +354,64 @@ export function CheckoutModal({
     };
   }, [initialOrder, selections, user]);
 
-  const activeDetails = useMemo(() => {
-    const activeIds = new Set(activeSelections.map((s) => s.listingId));
-    const filtered = details.filter((d) => activeIds.has(d.id));
-    return filtered.length > 0 ? filtered : details;
-  }, [activeSelections, details]);
-
-  const canShip = useMemo(
-    () =>
-      activeDetails.length === 0 ||
-      activeDetails.every((d) => supportsShipping(d)),
-    [activeDetails],
-  );
-  const canPickup = useMemo(
-    () =>
-      activeDetails.length > 0 &&
-      activeDetails.every((d) => supportsPickup(d)),
-    [activeDetails],
-  );
-  const pickupPoints: PickupPointItem[] = useMemo(() => {
-    if (!canPickup) return [];
-    return sortPickupPoints(
-      shop?.pickupPoints ?? activeDetails[0]?.pickupPoints,
-    );
-  }, [activeDetails, canPickup, shop]);
-
-  const currentSignature = useMemo(() => {
-    const selKey = activeSelections
-      .map((s) => `${s.listingId}:${s.quantity}:${s.quotationId || ""}`)
-      .join(",");
-    return `${selKey}|${Boolean(fromCart)}|${method}|${pickupPointId}|${receiver.trim()}|${phone.trim()}|${address.trim()}`;
-  }, [activeSelections, address, fromCart, method, phone, pickupPointId, receiver]);
-
-  const localEstimate = useMemo(() => {
-    let goodsCents = 0;
-    const feeBySpu = new Map<string, number>();
-    for (const sel of activeSelections) {
-      const d = details.find((item) => item.id === sel.listingId);
-      if (!d) continue;
-      if (d.scene === "CLEARANCE") {
-        const lineGoods =
-          d.saleMode === "TAKE_ALL" ? d.priceCents : d.priceCents * sel.quantity;
-        goodsCents += lineGoods;
-        feeBySpu.set(d.id, d.deliveryFeeCents ?? 0);
-      } else {
-        const tier = matchWholesaleTier(d.tiers, sel.quantity);
-        const unitCents = tier ? tier.unitPriceCents : d.priceCents;
-        goodsCents += unitCents * sel.quantity;
-        const spuKey = d.spuId || d.id;
-        feeBySpu.set(
-          spuKey,
-          Math.max(feeBySpu.get(spuKey) ?? 0, d.deliveryFeeCents ?? 0),
-        );
-      }
-    }
-    const freightCents =
-      method === "PICKUP"
-        ? 0
-        : Array.from(feeBySpu.values()).reduce((s, n) => s + n, 0);
-    return {
-      goodsCents,
-      freightCents,
-      totalCents: goodsCents + freightCents,
-    };
-  }, [activeSelections, details, method]);
-
-  const runServerPreview = useCallback(
-    async (
-      overrideContact?: { receiver: string; phone: string; address: string },
-      silentIfIncomplete = false,
-      detectPriceDiff = false,
-      overrideSelections?: CheckoutSelection[],
-    ): Promise<{
-      quote: CheckoutQuoteView | null;
-      priceChanged: boolean;
-      cartChanged: boolean;
-      errorCode?: string;
-    }> => {
-      const effectiveSelections =
-        overrideSelections ?? activeSelectionsRef.current;
-      if (!effectiveSelections || effectiveSelections.length === 0) {
-        return { quote: null, priceChanged: false, cartChanged: false };
-      }
-      const c = overrideContact ?? contactRef.current;
-      const cleanReceiver = c.receiver.trim();
-      const cleanPhone = c.phone.trim();
-      const cleanAddress = c.address.trim();
-
-      if (!cleanReceiver || !cleanPhone) {
-        if (!silentIfIncomplete) {
-          setError("请填写收货或提货联系人姓名与联系电话");
-        }
-        return { quote: null, priceChanged: false, cartChanged: false };
-      }
-      if (method === "SHIP" && !cleanAddress) {
-        if (!silentIfIncomplete) {
-          setError("请填写详细的快递收货地址");
-        }
-        return { quote: null, priceChanged: false, cartChanged: false };
-      }
-      if (method === "PICKUP" && pickupPoints.length > 0 && !pickupPointId) {
-        if (!silentIfIncomplete) {
-          setError("请选择自提门店");
-        }
-        return { quote: null, priceChanged: false, cartChanged: false };
-      }
-
-      const seq = ++previewSeqRef.current;
-      const prevShown = shownSnapshotRef.current;
-      setPreviewLoading(true);
-      setError("");
-      try {
-        const selectedPointId =
-          method === "PICKUP" && pickupPoints.length > 0 ? pickupPointId : "";
-        const fallbackPickupAddress =
-          method === "PICKUP" && pickupPoints.length === 0
-            ? shop?.pickupAddress || "到店自提"
-            : "";
-
-        const selKey = effectiveSelections
-          .map((s) => `${s.listingId}:${s.quantity}:${s.quotationId || ""}`)
-          .join(",");
-        const sig = `${selKey}|${Boolean(fromCart)}|${method}|${pickupPointId}|${cleanReceiver}|${cleanPhone}|${cleanAddress}`;
-
-        const res = await storefrontApi.previewCheckout({
-          fromCart: Boolean(fromCart),
-          selections: effectiveSelections.map((s) => ({
-            listingId: s.listingId,
-            quantity: s.quantity,
-            quotationId: s.quotationId || "",
-          })),
-          delivery: {
-            method,
-            receiver: cleanReceiver,
-            phone: cleanPhone,
-            address: method === "SHIP" ? cleanAddress : fallbackPickupAddress,
-            pickupPointId: selectedPointId || undefined,
-          },
-          pickupPointId: selectedPointId || undefined,
-        });
-
-        let changed = false;
-        if (seq === previewSeqRef.current) {
-          if (
-            detectPriceDiff &&
-            prevShown &&
-            (res.goodsCents !== prevShown.goodsCents ||
-              res.freightCents !== prevShown.freightCents ||
-              res.totalCents !== prevShown.totalCents)
-          ) {
-            changed = true;
-            setPriceDiffNotice({
-              prevGoodsCents: prevShown.goodsCents,
-              prevFreightCents: prevShown.freightCents,
-              prevTotalCents: prevShown.totalCents,
-              nextGoodsCents: res.goodsCents,
-              nextFreightCents: res.freightCents,
-              nextTotalCents: res.totalCents,
-            });
-          } else if (!detectPriceDiff) {
-            setPriceDiffNotice(null);
-          }
-
-          negotiatedQuoteFailedRef.current = false;
-          setNegotiatedQuoteFailure(null);
-          setQuote(res);
-          setQuotedSignature(sig);
-          shownSnapshotRef.current = {
-            quoteId: res.id,
-            goodsCents: res.goodsCents,
-            freightCents: res.freightCents,
-            totalCents: res.totalCents,
-          };
-        }
-        return { quote: res, priceChanged: changed, cartChanged: false };
-      } catch (cause) {
-        const code = (cause as { code?: string })?.code;
-        if (seq === previewSeqRef.current) {
-          setQuote(null);
-          setQuotedSignature("");
-          if (fromCart && code === "CART_CHANGED_REPREVIEW") {
-            return {
-              quote: null,
-              priceChanged: false,
-              cartChanged: true,
-              errorCode: code,
-            };
-          }
-          if (isListingUnavailableError(cause)) {
-            const msg = resolveListingUnavailableMessage(cause);
-            negotiatedQuoteFailedRef.current = false;
-            setNegotiatedQuoteFailure(null);
-            setPriceDiffNotice(null);
-            setBlockedUnavailableMessage(msg);
-            setError(msg);
-            onListingUnavailableRef.current?.();
-            return {
-              quote: null,
-              priceChanged: false,
-              cartChanged: false,
-              errorCode: code,
-            };
-          }
-          const translated = translateStorefrontError(cause, "获取最新价格失败");
-          if (
-            effectiveSelections.some((s) => Boolean(s.quotationId)) &&
-            isNegotiatedQuoteInvalidCode(code)
-          ) {
-            negotiatedQuoteFailedRef.current = true;
-            setNegotiatedQuoteFailure({
-              code: code ?? "QUOTE_EXPIRED_OR_UNAVAILABLE",
-              message: translated,
-            });
-            setPriceDiffNotice(null);
-          } else {
-            negotiatedQuoteFailedRef.current = false;
-            setNegotiatedQuoteFailure(null);
-          }
-          setError(translated);
-        }
-        return {
-          quote: null,
-          priceChanged: false,
-          cartChanged: false,
-          errorCode: code,
-        };
-      } finally {
-        if (seq === previewSeqRef.current) {
-          setPreviewLoading(false);
-        }
-      }
-    },
-    [
-      fromCart,
-      method,
-      pickupPointId,
-      pickupPoints.length,
-      shop?.pickupAddress,
-    ],
-  );
-
-  const syncFromLatestCartAndRePreview = useCallback(
-    async (overrideContact?: {
-      receiver: string;
-      phone: string;
-      address: string;
-    }): Promise<void> => {
-      const prevShown = shownSnapshotRef.current;
-      const initialSelections = activeSelectionsRef.current;
-
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        let latestCart: CartView;
-        try {
-          latestCart = await storefrontApi.loadCart();
-        } catch (loadErr) {
-          setQuote(null);
-          setQuotedSignature("");
-          setError(
-            translateStorefrontError(
-              loadErr,
-              "购物车已变更，读取最新进货单失败，请返回进货单核对",
-            ),
-          );
-          return;
-        }
-        callbacksRef.current.onCartSynced?.(latestCart);
-
-        const titleById = new Map<string, string>();
-        for (const d of detailsRef.current) {
-          titleById.set(d.id, d.title);
-        }
-        for (const g of latestCart.merchantGroups ?? []) {
-          for (const line of g.lines ?? []) {
-            if (line.title) titleById.set(line.listingId, line.title);
-          }
-        }
-
-        const reconciled = reconcileCheckoutSelectionsWithCart(
-          initialSelections,
-          latestCart.items ?? [],
-          (listingId) => titleById.get(listingId),
-        );
-
-        if (reconciled.empty) {
-          activeSelectionsRef.current = [];
-          setActiveSelections([]);
-          setQuote(null);
-          setQuotedSignature("");
-          setPriceDiffNotice(null);
-          setCartChangeNotice(null);
-          if (callbacksRef.current.onReturnToCart) {
-            callbacksRef.current.onReturnToCart(reconciled.summaryText);
-          } else {
-            callbacksRef.current.onNotify(reconciled.summaryText, "warning");
-            callbacksRef.current.onClose();
-          }
-          return;
-        }
-
-        const nextSelections: CheckoutSelection[] = reconciled.nextSelections.map(
-          (item) => ({
-            listingId: item.listingId,
-            quantity: item.quantity,
-            quotationId: item.quotationId || "",
-          }),
-        );
-        activeSelectionsRef.current = nextSelections;
-        setActiveSelections(nextSelections);
-        setPriceDiffNotice(null);
-
-        const previewOut = await runServerPreview(
-          overrideContact ?? contactRef.current,
-          false,
-          false,
-          nextSelections,
-        );
-        if (previewOut.cartChanged) {
-          continue;
-        }
-
-        const changeLabels = reconciled.changes.map(formatCartCheckoutDiffEntry);
-        if (previewOut.quote) {
-          setCartChangeNotice({
-            summaryText: reconciled.summaryText,
-            changeLabels,
-            prevGoodsCents: prevShown?.goodsCents ?? null,
-            prevFreightCents: prevShown?.freightCents ?? null,
-            prevTotalCents: prevShown?.totalCents ?? null,
-            nextGoodsCents: previewOut.quote.goodsCents,
-            nextFreightCents: previewOut.quote.freightCents,
-            nextTotalCents: previewOut.quote.totalCents,
-          });
-          setError("");
-        } else {
-          setCartChangeNotice({
-            summaryText:
-              "购物车已变更，当前待结算商品暂不满足下单条件，请返回进货单调整",
-            changeLabels,
-            prevGoodsCents: prevShown?.goodsCents ?? null,
-            prevFreightCents: prevShown?.freightCents ?? null,
-            prevTotalCents: prevShown?.totalCents ?? null,
-            nextGoodsCents: null,
-            nextFreightCents: null,
-            nextTotalCents: null,
-          });
-        }
-        return;
-      }
-
-      setQuote(null);
-      setQuotedSignature("");
-      setCartChangeNotice({
-        summaryText: "购物车刚刚再次变更，请返回进货单核对后再结算",
-        changeLabels: [],
-        prevGoodsCents: prevShown?.goodsCents ?? null,
-        prevFreightCents: prevShown?.freightCents ?? null,
-        prevTotalCents: prevShown?.totalCents ?? null,
-        nextGoodsCents: null,
-        nextFreightCents: null,
-        nextTotalCents: null,
-      });
-      setError("购物车刚刚再次变更，请返回进货单核对后再结算");
-    },
-    [runServerPreview],
-  );
-
-  const requestServerPreview = useCallback(
-    async (
-      overrideContact?: { receiver: string; phone: string; address: string },
-      silentIfIncomplete = false,
-      detectPriceDiff = false,
-      overrideSelections?: CheckoutSelection[],
-    ): Promise<{
-      quote: CheckoutQuoteView | null;
-      priceChanged: boolean;
-      cartChanged: boolean;
-      errorCode?: string;
-    }> => {
-      if (!overrideSelections && negotiatedQuoteFailedRef.current) {
-        return { quote: null, priceChanged: false, cartChanged: false };
-      }
-      const out = await runServerPreview(
-        overrideContact,
-        silentIfIncomplete,
-        detectPriceDiff,
-        overrideSelections,
-      );
-      if (out.cartChanged) {
-        await syncFromLatestCartAndRePreview(overrideContact);
-        return {
-          quote: null,
-          priceChanged: false,
-          cartChanged: true,
-          errorCode: out.errorCode,
-        };
-      }
-      if (out.quote) {
-        setCartChangeNotice(null);
-      }
-      return out;
-    },
-    [runServerPreview, syncFromLatestCartAndRePreview],
-  );
-
-  // Trigger preview when method, pickupPointId, or initLoading changes
-  useEffect(() => {
-    if (
-      step !== "confirm" ||
-      initLoading ||
-      blockedUnavailableMessage ||
-      initLoadError ||
-      details.length === 0
-    ) {
-      return;
-    }
-    if (negotiatedQuoteFailedRef.current) return;
-    const hadPreviousQuote = shownSnapshotRef.current !== null;
-    void requestServerPreview(undefined, true, hadPreviousQuote);
-  }, [
+  const {
+    quote,
+    quotedSignature,
+    currentSignature,
+    priceDiffNotice,
+    cartChangeNotice,
+    previewLoading,
+    negotiatedQuoteFailure,
+    pricingLines,
+    displayGoodsCents,
+    displayFreightCents,
+    displayTotalCents,
+    requestServerPreview,
+    syncFromLatestCartAndRePreview,
+    fallbackToListingPrice,
+    triggerBlurPreview,
+    clearQuote,
+    clearDiffNotices,
+    resetQuoteState,
+  } = useCheckoutQuotePreview({
     step,
+    fromCart,
     initLoading,
     blockedUnavailableMessage,
     initLoadError,
-    details.length,
+    activeSelections,
+    activeSelectionsRef,
+    setActiveSelections,
+    details,
+    detailsRef,
+    shopPickupAddress: shop?.pickupAddress,
     method,
     pickupPointId,
-    requestServerPreview,
-  ]);
+    pickupPointCount: pickupPoints.length,
+    contact,
+    contactRef,
+    setError,
+    onListingUnavailableBlocked: handleListingUnavailableBlocked,
+    onCartSynced,
+    onReturnToCart,
+    onNotify,
+    onClose,
+  });
+
+  useEffect(() => {
+    resetQuoteStateRef.current = resetQuoteState;
+  }, [resetQuoteState]);
 
   const handleFallbackToListingPrice = useCallback(async () => {
     const plainSelections = stripNegotiatedQuotations(
       activeSelectionsRef.current,
     );
-    activeSelectionsRef.current = plainSelections;
-    setActiveSelections(plainSelections);
-    negotiatedQuoteFailedRef.current = false;
-    setNegotiatedQuoteFailure(null);
-    setPriceDiffNotice(null);
-    setCartChangeNotice(null);
-    setError("");
-    shownSnapshotRef.current = null;
-    await requestServerPreview(
-      {
-        receiver: receiver.trim(),
-        phone: phone.trim(),
-        address: address.trim(),
-      },
-      false,
-      false,
-      plainSelections,
-    );
-  }, [address, phone, receiver, requestServerPreview]);
+    await fallbackToListingPrice(plainSelections, {
+      receiver: receiver.trim(),
+      phone: phone.trim(),
+      address: address.trim(),
+    });
+  }, [address, fallbackToListingPrice, phone, receiver]);
 
   const handleSelectSavedAddress = (item: SavedBuyerAddress) => {
     setSelectedAddressId(item.id);
@@ -815,7 +426,7 @@ export function CheckoutModal({
         address: item.address,
       },
       true,
-      shownSnapshotRef.current !== null,
+      "ifShown",
     );
   };
 
@@ -830,11 +441,7 @@ export function CheckoutModal({
     setPhone(sample.phone);
     setAddress(sample.address);
     setError("");
-    void requestServerPreview(
-      sample,
-      false,
-      shownSnapshotRef.current !== null,
-    );
+    void requestServerPreview(sample, false, "ifShown");
   };
 
   const handleVerifyPendingOrder = async () => {
@@ -889,6 +496,32 @@ export function CheckoutModal({
     }
   };
 
+  const handleOrderRejected = async (
+    cause: unknown,
+    contactInput: CheckoutContactInput,
+  ) => {
+    const code = (cause as { code?: string })?.code;
+    if (code === "CART_CHANGED_REPREVIEW") {
+      await syncFromLatestCartAndRePreview(contactInput);
+    } else if (
+      code === "CHECKOUT_QUOTE_EXPIRED" ||
+      code === "CHECKOUT_CHANGED_REPREVIEW"
+    ) {
+      const refreshed = await requestServerPreview(contactInput, true, true);
+      if (shouldOverwriteRepreviewError(refreshed)) {
+        setError(
+          translateStorefrontError(cause, "结算价格已更新，请核对后重新提交"),
+        );
+      }
+    } else if (isListingUnavailableError(cause)) {
+      const msg = resolveListingUnavailableMessage(cause);
+      clearQuote();
+      handleListingUnavailableBlocked(msg);
+    } else {
+      setError(translateStorefrontError(cause, "提交订单失败"));
+    }
+  };
+
   const handleReplayActiveHandle = async () => {
     if (!user?.id || !pendingHandle?.quoteId || submittingRef.current) return;
     submittingRef.current = true;
@@ -916,41 +549,11 @@ export function CheckoutModal({
       } else if (outcome.outcome === "REJECTED") {
         setPendingHandle(null);
         setCanReplayActiveHandle(false);
-        const code = (outcome.error as { code?: string })?.code;
-        if (code === "CART_CHANGED_REPREVIEW") {
-          await syncFromLatestCartAndRePreview({
-            receiver: receiver.trim(),
-            phone: phone.trim(),
-            address: address.trim(),
-          });
-        } else if (
-          code === "CHECKOUT_QUOTE_EXPIRED" ||
-          code === "CHECKOUT_CHANGED_REPREVIEW"
-        ) {
-          const refreshed = await requestServerPreview(
-            {
-              receiver: receiver.trim(),
-              phone: phone.trim(),
-              address: address.trim(),
-            },
-            true,
-            true,
-          );
-          if (shouldOverwriteRepreviewError(refreshed)) {
-            setError(
-              translateStorefrontError(outcome.error, "结算价格已更新，请核对后重新提交"),
-            );
-          }
-        } else if (isListingUnavailableError(outcome.error)) {
-          const msg = resolveListingUnavailableMessage(outcome.error);
-          setQuote(null);
-          setQuotedSignature("");
-          setBlockedUnavailableMessage(msg);
-          setError(msg);
-          onListingUnavailableRef.current?.();
-        } else {
-          setError(translateStorefrontError(outcome.error, "提交订单失败"));
-        }
+        await handleOrderRejected(outcome.error, {
+          receiver: receiver.trim(),
+          phone: phone.trim(),
+          address: address.trim(),
+        });
       } else if (outcome.outcome === "UNKNOWN") {
         setPendingHandle(outcome.handle);
         setCanReplayActiveHandle(false);
@@ -969,21 +572,17 @@ export function CheckoutModal({
       setError("存在尚未确认结果的订单提交，请先点击「只读核对提交结果」，切勿重复下单");
       return;
     }
-    const cleanReceiver = receiver.trim();
-    const cleanPhone = phone.trim();
-    const cleanAddress = address.trim();
-    if (!cleanReceiver || !cleanPhone) {
-      setError("请填写收货或提货联系人姓名与联系电话");
+    const validation = validateCheckoutDeliveryInput({
+      contact: { receiver, phone, address },
+      method,
+      pickupPointCount: pickupPoints.length,
+      pickupPointId,
+    });
+    if (!validation.ok) {
+      setError(validation.message);
       return;
     }
-    if (method === "SHIP" && !cleanAddress) {
-      setError("请填写详细的快递收货地址");
-      return;
-    }
-    if (method === "PICKUP" && pickupPoints.length > 0 && !pickupPointId) {
-      setError("请选择自提门店");
-      return;
-    }
+    const cleanContact = validation.contact;
 
     // S1 -> S2: If there is no server-verified quote rendered on screen yet,
     // compute and display the quote FIRST — NEVER jump straight from no-quote to order.place!
@@ -992,15 +591,7 @@ export function CheckoutModal({
         await handleFallbackToListingPrice();
         return;
       }
-      await requestServerPreview(
-        {
-          receiver: cleanReceiver,
-          phone: cleanPhone,
-          address: cleanAddress,
-        },
-        false,
-        shownSnapshotRef.current !== null,
-      );
+      await requestServerPreview(cleanContact, false, "ifShown");
       return;
     }
 
@@ -1010,17 +601,11 @@ export function CheckoutModal({
     setError("");
     try {
       let activeQuote = quote;
-      const quoteExpired =
-        Boolean(activeQuote.expiresAt) &&
-        Date.parse(activeQuote.expiresAt) <= Date.now();
+      const quoteExpired = isCheckoutQuoteExpired(activeQuote);
 
       if (quotedSignature !== currentSignature || quoteExpired) {
         const previewOut = await requestServerPreview(
-          {
-            receiver: cleanReceiver,
-            phone: cleanPhone,
-            address: cleanAddress,
-          },
+          cleanContact,
           false,
           true,
         );
@@ -1033,8 +618,7 @@ export function CheckoutModal({
         activeQuote = previewOut.quote;
       }
 
-      setPriceDiffNotice(null);
-      setCartChangeNotice(null);
+      clearDiffNotices();
       const outcome = await executeCheckoutSubmit({
         userId: user?.id ?? "",
         quoteId: activeQuote.id,
@@ -1054,15 +638,7 @@ export function CheckoutModal({
       if (outcome.outcome === "COMMITTED") {
         if (method === "SHIP") {
           setAddressBook((prev) =>
-            persistUserAddress(
-              user?.id,
-              {
-                receiver: cleanReceiver,
-                phone: cleanPhone,
-                address: cleanAddress,
-              },
-              prev,
-            ),
+            persistUserAddress(user?.id, cleanContact, prev),
           );
         }
         setPendingHandle(null);
@@ -1078,41 +654,7 @@ export function CheckoutModal({
       }
 
       if (outcome.outcome === "REJECTED") {
-        const code = (outcome.error as { code?: string })?.code;
-        if (code === "CART_CHANGED_REPREVIEW") {
-          await syncFromLatestCartAndRePreview({
-            receiver: cleanReceiver,
-            phone: cleanPhone,
-            address: cleanAddress,
-          });
-        } else if (
-          code === "CHECKOUT_QUOTE_EXPIRED" ||
-          code === "CHECKOUT_CHANGED_REPREVIEW"
-        ) {
-          const refreshed = await requestServerPreview(
-            {
-              receiver: cleanReceiver,
-              phone: cleanPhone,
-              address: cleanAddress,
-            },
-            true,
-            true,
-          );
-          if (shouldOverwriteRepreviewError(refreshed)) {
-            setError(
-              translateStorefrontError(outcome.error, "结算价格已更新，请核对后重新提交"),
-            );
-          }
-        } else if (isListingUnavailableError(outcome.error)) {
-          const msg = resolveListingUnavailableMessage(outcome.error);
-          setQuote(null);
-          setQuotedSignature("");
-          setBlockedUnavailableMessage(msg);
-          setError(msg);
-          onListingUnavailableRef.current?.();
-        } else {
-          setError(translateStorefrontError(outcome.error, "提交订单失败"));
-        }
+        await handleOrderRejected(outcome.error, cleanContact);
         return;
       }
 
@@ -1329,12 +871,6 @@ export function CheckoutModal({
     }
   };
 
-  const pricingLines = quote?.pricingBreakdown ?? [];
-  const displayGoodsCents = quote ? quote.goodsCents : localEstimate.goodsCents;
-  const displayFreightCents = quote
-    ? quote.freightCents
-    : localEstimate.freightCents;
-  const displayTotalCents = quote ? quote.totalCents : localEstimate.totalCents;
   const countdownText = placedOrder?.expiresAt
     ? formatCountdownText(placedOrder.expiresAt, nowMs)
     : "";
@@ -1587,13 +1123,7 @@ export function CheckoutModal({
                           type="text"
                           value={receiver}
                           onChange={(e) => setReceiver(e.target.value)}
-                          onBlur={() =>
-                            void requestServerPreview(
-                              undefined,
-                              true,
-                              shownSnapshotRef.current !== null,
-                            )
-                          }
+                          onBlur={triggerBlurPreview}
                           placeholder="请输入提货人姓名"
                         />
                       </label>
@@ -1603,13 +1133,7 @@ export function CheckoutModal({
                           type="tel"
                           value={phone}
                           onChange={(e) => setPhone(e.target.value)}
-                          onBlur={() =>
-                            void requestServerPreview(
-                              undefined,
-                              true,
-                              shownSnapshotRef.current !== null,
-                            )
-                          }
+                          onBlur={triggerBlurPreview}
                           placeholder="用于接收备货通知"
                         />
                       </label>
@@ -1678,13 +1202,7 @@ export function CheckoutModal({
                               type="text"
                               value={receiver}
                               onChange={(e) => setReceiver(e.target.value)}
-                              onBlur={() =>
-                                void requestServerPreview(
-                                  undefined,
-                                  true,
-                                  shownSnapshotRef.current !== null,
-                                )
-                              }
+                              onBlur={triggerBlurPreview}
                               placeholder="请输入收货人姓名"
                             />
                           </label>
@@ -1694,13 +1212,7 @@ export function CheckoutModal({
                               type="tel"
                               value={phone}
                               onChange={(e) => setPhone(e.target.value)}
-                              onBlur={() =>
-                                void requestServerPreview(
-                                  undefined,
-                                  true,
-                                  shownSnapshotRef.current !== null,
-                                )
-                              }
+                              onBlur={triggerBlurPreview}
                               placeholder="请输入手机或固话号码"
                             />
                           </label>
@@ -1711,13 +1223,7 @@ export function CheckoutModal({
                             type="text"
                             value={address}
                             onChange={(e) => setAddress(e.target.value)}
-                            onBlur={() =>
-                              void requestServerPreview(
-                                undefined,
-                                true,
-                                shownSnapshotRef.current !== null,
-                              )
-                            }
+                            onBlur={triggerBlurPreview}
                             placeholder="省 / 市 / 区 / 街道门牌号"
                           />
                         </label>
@@ -1749,17 +1255,10 @@ export function CheckoutModal({
                       const breakdown = pricingLines.find(
                         (p) => p.listingId === sel.listingId,
                       );
-                      const fallbackTier =
-                        d && d.scene === "WHOLESALE"
-                          ? matchWholesaleTier(d.tiers, sel.quantity)
-                          : null;
-                      const fallbackUnit = fallbackTier
-                        ? fallbackTier.unitPriceCents
-                        : (d?.priceCents ?? 0);
-                      const fallbackSubtotal =
-                        d?.scene === "CLEARANCE" && d.saleMode === "TAKE_ALL"
-                          ? (d.priceCents ?? 0)
-                          : fallbackUnit * sel.quantity;
+                      const {
+                        unitCents: fallbackUnit,
+                        subtotalCents: fallbackSubtotal,
+                      } = computeCheckoutLineFallbackPricing(d, sel.quantity);
                       const lineFulfillMode =
                         quotedLine?.fulfillmentMode ?? d?.fulfillmentMode;
 
