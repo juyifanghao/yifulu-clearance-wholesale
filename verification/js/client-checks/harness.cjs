@@ -41,14 +41,20 @@ function assertWebErrorMapping(apiSource, surface, code) {
 function listWebDirFiles(relDir) {
   const fullDir = path.join(webSrcRoot, relDir);
   if (!fs.existsSync(fullDir)) return [];
-  return fs
-    .readdirSync(fullDir)
-    .filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"))
-    .sort()
-    .map((f) => [
-      `${relDir}/${f}`,
-      fs.readFileSync(path.join(fullDir, f), "utf8"),
-    ]);
+  const results = [];
+  function walk(dir, relPrefix) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const nextRel = `${relPrefix}/${entry.name}`;
+      const nextFull = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(nextFull, nextRel);
+      } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
+        results.push([nextRel, fs.readFileSync(nextFull, "utf8")]);
+      }
+    }
+  }
+  walk(fullDir, relDir);
+  return results;
 }
 function readWebBundle(entryRel, subDirRel) {
   const parts = [fs.readFileSync(path.join(webSrcRoot, entryRel), "utf8")];

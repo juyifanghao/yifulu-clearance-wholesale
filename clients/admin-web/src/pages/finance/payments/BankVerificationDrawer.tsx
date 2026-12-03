@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { EvidenceImage } from "../../components/EvidenceImage";
-import { Drawer, PresetReasonPills } from "../../components/Overlays";
-import { CopyId, Icon } from "../../components/ui";
-import { formatPayeeAccount } from "../../constants/domainLabels";
-import { resolveFinanceMerchantName } from "../../domain/financeMerchant";
-import { formatMoneyFromCents } from "../../domain/money";
-import type { CommandsBankVerify } from "../../generated/contracts";
+import { EvidenceImage } from "../../../components/EvidenceImage";
+import { Drawer, PresetReasonPills } from "../../../components/Overlays";
+import { CopyId, Icon } from "../../../components/ui";
+import { formatPayeeAccount } from "../../../constants/domainLabels";
+import { resolveFinanceMerchantName } from "../../../domain/financeMerchant";
+import { formatMoneyFromCents } from "../../../domain/money";
+import type { CommandsBankVerify } from "../../../generated/contracts";
 import {
   BANK_REJECT_PRESETS,
   EMPTY_BANK_VERIFICATION_DRAFT,

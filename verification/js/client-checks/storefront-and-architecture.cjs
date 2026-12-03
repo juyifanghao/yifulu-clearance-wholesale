@@ -286,8 +286,11 @@ async function registerChecks(ctx) {
       );
       const mgmtSubFiles = listWebDirFiles("pages/management");
       const finSubFiles = listWebDirFiles("pages/finance");
+      const finSectionFiles = finSubFiles.filter(([rel]) =>
+        /^pages\/finance\/[^/]+Section\.tsx$/.test(rel),
+      );
       assert.strictEqual(mgmtSubFiles.length, 7, "expected 7 management sub-pages");
-      assert.strictEqual(finSubFiles.length, 5, "expected 5 finance sub-sections");
+      assert.strictEqual(finSectionFiles.length, 5, "expected 5 finance sub-sections");
       for (const [subRel, text] of [...mgmtSubFiles, ...finSubFiles]) {
         const lineCount = text.split(/\r?\n/).length;
         assert(

@@ -1,10 +1,10 @@
-import { centsToYuanInput, parseYuanToCents } from "../../domain/money";
-import type { CommandsBankVerify } from "../../generated/contracts";
+import { centsToYuanInput, parseYuanToCents } from "../../../domain/money";
+import type { CommandsBankVerify } from "../../../generated/contracts";
 import type {
   HealthStatus,
   PlatformPaymentItem,
   PlatformVoucherItem,
-} from "../../types";
+} from "../../../types";
 
 export const BANK_REJECT_PRESETS: string[] = [
   "企业网银暂未查到对应到账流水，请核实转账状态后重新提交",

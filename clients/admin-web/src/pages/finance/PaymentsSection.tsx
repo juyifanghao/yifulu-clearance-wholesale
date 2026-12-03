@@ -22,13 +22,13 @@ import {
   formatShanghaiDateTime,
   paymentChannelDisplay,
 } from "../../constants/domainLabels";
-import { BankVerificationDrawer } from "./BankVerificationDrawer";
+import { BankVerificationDrawer } from "./payments/BankVerificationDrawer";
 import {
   createInitialBankVerificationDraft,
   resolveBankPaymentRowDecision,
   resolveBankTransferDisabledReason,
   type BankVerificationTarget,
-} from "./paymentsVerificationModel";
+} from "./payments/paymentsVerificationModel";
 
 export function PaymentsSection({
   visiblePayments,
