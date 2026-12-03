@@ -264,3 +264,43 @@ test("Issue #138 & #139 wiring invariants: UI pages delegate to canonical validi
   assert.match(miniQuotesSrc, /clearanceValidity/);
   assert.match(miniQuotesSrc, /enrich:\s*["']true["']/);
 });
+
+test("B010 regression: in-flight checkout submission renders 提交中… and hides unknown recovery panel until request settles", () => {
+  // While submitting=true, saveTxHandle has already persisted the crash-recovery handle (hasPendingHandle=true),
+  // so primaryAction MUST stay LOADING ("提交中…") rather than prematurely jumping to PENDING_HANDLE ("请先核对原订单").
+  const inFlight = checkoutFallback.resolveCheckoutPrimaryAction({
+    submitting: true,
+    previewLoading: false,
+    hasQuote: true,
+    hasError: false,
+    negotiatedQuoteFailed: false,
+    hasCartChangeNotice: false,
+    hasPriceDiffNotice: false,
+    hasPendingHandle: true,
+  });
+  assert.deepEqual(inFlight, { mode: "LOADING", label: "提交中…" });
+
+  // Once the network request settles into UNKNOWN (submitting=false, hasPendingHandle=true), lock to PENDING_HANDLE.
+  const settledUnknown = checkoutFallback.resolveCheckoutPrimaryAction({
+    submitting: false,
+    previewLoading: false,
+    hasQuote: true,
+    hasError: true,
+    negotiatedQuoteFailed: false,
+    hasCartChangeNotice: false,
+    hasPriceDiffNotice: false,
+    hasPendingHandle: true,
+  });
+  assert.deepEqual(settledUnknown, { mode: "PENDING_HANDLE", label: "请先核对原订单" });
+
+  const checkoutSrc = fs.readFileSync(
+    new URL("../../clients/admin-web/src/pages/storefront/CheckoutModal.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    checkoutSrc,
+    /pendingHandle\s*&&\s*!submitting\s*&&/,
+    "CheckoutModal must not render checkout-unknown-panel while submitting is still true",
+  );
+});
+

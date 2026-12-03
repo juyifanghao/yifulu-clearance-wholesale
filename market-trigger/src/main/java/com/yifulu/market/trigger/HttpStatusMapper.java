@@ -167,6 +167,11 @@ final class HttpStatusMapper {
         if (code == null || code.isBlank()) {
             return 422;
         }
+        if (code.startsWith("UNKNOWN_FIELD")
+                || code.startsWith("INVALID_RECORD_")
+                || code.startsWith("INVALID_ENUM_")) {
+            return 422;
+        }
         if ("RATE_LIMITED".equals(code)) {
             return 429;
         }

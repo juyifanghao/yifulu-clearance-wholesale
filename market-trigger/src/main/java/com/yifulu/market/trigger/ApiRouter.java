@@ -206,7 +206,7 @@ public final class ApiRouter {
             action.run(id -> actorRef[0] = id);
             return Optional.empty();
         } catch (BusinessException preflightFailure) {
-            int statusCode = HttpStatusMapper.businessStatus(preflightFailure.code());
+            int statusCode = HttpStatusMapper.httpStatus(preflightFailure.code());
             var fields = requestFields(requestId, synthetic, actorRef[0], statusCode, preflightFailure.code(),
                     startNanos);
             logRejection(preflightFailure, statusCode, fields);
@@ -290,7 +290,7 @@ public final class ApiRouter {
                 }
                 throw new BusinessException("NOT_FOUND");
             } catch (BusinessException requestFailure) {
-                int statusCode = HttpStatusMapper.businessStatus(requestFailure.code());
+                int statusCode = HttpStatusMapper.httpStatus(requestFailure.code());
                 var fields = requestFields(requestId, request, actorRef[0], statusCode, requestFailure.code(),
                         startNanos);
                 logRejection(requestFailure, statusCode, fields);

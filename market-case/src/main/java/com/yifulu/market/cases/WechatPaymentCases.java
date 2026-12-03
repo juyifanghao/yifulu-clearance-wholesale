@@ -46,10 +46,16 @@ public final class WechatPaymentCases {
             PaymentCases payments,
             AfterSalesCases after,
             WechatPayPort port) {
-        this(commandKernel, authorization, eventJournal, runtime, payments, after, port,
-                (reconcilePayment, reconcileRefund) -> () -> {
-                    throw new IllegalStateException("WechatCompensationJob sweep factory not configured");
-                });
+        this(
+                commandKernel,
+                authorization,
+                eventJournal,
+                runtime,
+                payments,
+                after,
+                port,
+                (reconcilePayment, reconcileRefund) -> new WechatCompensationJob(runtime, port, reconcilePayment,
+                        reconcileRefund)::sweep);
     }
 
     WechatPaymentCases(

@@ -1860,7 +1860,7 @@ export function CheckoutModal({
                   </div>
                 )}
 
-                {pendingHandle && (
+                {pendingHandle && !submitting && (
                   <div
                     className="sf-checkout-unknown-panel"
                     data-testid="checkout-unknown-panel"

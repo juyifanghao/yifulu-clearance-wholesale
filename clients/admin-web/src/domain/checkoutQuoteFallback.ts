@@ -103,11 +103,11 @@ export type CheckoutPrimaryActionMode =
 export function resolveCheckoutPrimaryAction(
   input: CheckoutPrimaryActionInput,
 ): { mode: CheckoutPrimaryActionMode; label: string } {
-  if (input.hasPendingHandle) {
-    return { mode: "PENDING_HANDLE", label: "请先核对原订单" };
-  }
   if (input.submitting) {
     return { mode: "LOADING", label: "提交中…" };
+  }
+  if (input.hasPendingHandle) {
+    return { mode: "PENDING_HANDLE", label: "请先核对原订单" };
   }
   if (input.previewLoading) {
     return { mode: "LOADING", label: "核价中…" };

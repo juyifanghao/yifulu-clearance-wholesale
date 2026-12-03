@@ -37,13 +37,19 @@ public final class PermissionCatalog {
             "AFTERSALES", Set.of("merchant.order.read", "merchant.aftersales.read", "merchant.aftersales.review",
                     "merchant.refund.request"));
 
+    private static final Set<String> PLATFORM_ALL = ALL.stream()
+            .filter(x -> x.startsWith("platform."))
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    private static final Set<String> MERCHANT_ALL = ALL.stream()
+            .filter(x -> x.startsWith("merchant."))
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+
     private PermissionCatalog() {
     }
 
     public static Set<String> platformPreset(String code) {
         if (code.equals("ADMIN")) {
-            return ALL.stream().filter(x -> x.startsWith("platform."))
-                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            return PLATFORM_ALL;
         }
         return PLATFORM.get(code);
     }
@@ -77,7 +83,7 @@ public final class PermissionCatalog {
 
     public static Set<String> platform(Set<String> roles) {
         if (roles.contains("ADMIN"))
-            return ALL;
+            return PLATFORM_ALL;
         var permissions = new TreeSet<String>();
         roles.forEach(role -> permissions.addAll(PLATFORM.getOrDefault(role, Set.of())));
         return Collections.unmodifiableSet(permissions);
@@ -85,8 +91,7 @@ public final class PermissionCatalog {
 
     public static Set<String> merchant(Set<String> roles, boolean owner) {
         if (owner)
-            return ALL.stream().filter(x -> x.startsWith("merchant."))
-                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            return MERCHANT_ALL;
         var permissions = new TreeSet<String>();
         roles.forEach(role -> {
             if (MERCHANT.containsKey(role))
