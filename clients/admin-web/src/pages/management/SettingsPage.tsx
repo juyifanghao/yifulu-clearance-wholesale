@@ -21,23 +21,13 @@ import {
   StatusBadge,
 } from "../../components/ui";
 import {
+  AUDIT_GROUPS,
   ROLE_CODE_LABEL,
+  classifyAuditGroup,
   humanizeAuditCommand,
   humanizeAuditTarget,
 } from "../../constants/domainLabels";
 import { classifyQueryError, type QueryErrorInfo } from "../../utils/useRequestEpoch";
-
-const classifyAuditGroup = (cmd: string): string => {
-  if (/Merchant|Storefront|PickupPoint|Supplier/.test(cmd)) return "商家与准入";
-  if (/Listing|Clearance|Wholesale|Mixed|Category|Stock/.test(cmd)) {
-    return "商品与类目";
-  }
-  if (/Payment|Voucher|Refund|Reconcile|Invoice|WechatShipping/.test(cmd)) {
-    return "财务与开票";
-  }
-  if (/Role|GrantRoles|UserStatus/.test(cmd)) return "权限与账号";
-  return "交易与订单";
-};
 
 const DEMO_AUDIT_LOGS: AuditLogItem[] = [
   {
@@ -677,11 +667,11 @@ export function SettingsPage({
                   aria-label="按操作领域筛选"
                 >
                   <option value="全部操作">全部领域</option>
-                  <option value="商家与准入">商家与准入</option>
-                  <option value="商品与类目">商品与类目</option>
-                  <option value="财务与开票">财务与开票</option>
-                  <option value="权限与账号">权限与账号</option>
-                  <option value="交易与订单">交易与订单</option>
+                  {AUDIT_GROUPS.map((group) => (
+                    <option key={group} value={group}>
+                      {group}
+                    </option>
+                  ))}
                 </select>
               </div>
             )}

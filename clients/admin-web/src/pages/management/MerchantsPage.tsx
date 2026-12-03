@@ -16,6 +16,7 @@ import {
   MERCHANT_REJECT_PRESETS as REJECT_PRESETS,
   formatPayeeAccount, humanizeMerchantReason, merchantStatusLabel,
 } from "../../constants/domainLabels";
+import { formatMerchantFulfillmentSummary } from "../../domain/managementConsole";
 
 export function MerchantsPage({
   merchants,
@@ -442,11 +443,7 @@ export function MerchantsPage({
                     )}
                 </span>
                 <span className="muted-text">
-                  {merchant.pickupPointCount && merchant.pickupPointCount > 0
-                    ? `${merchant.pickupPointCount} 家自提门店`
-                    : merchant.status === "ACTIVE"
-                      ? "全国快递直发"
-                      : "待准入开通"}
+                  {formatMerchantFulfillmentSummary(merchant).label}
                 </span>
                 <span className="row-actions">
                   <button
@@ -679,9 +676,7 @@ export function MerchantsPage({
               <div>
                 <dt>履约与自提网点</dt>
                 <dd>
-                  {detailMerchant.pickupPointCount
-                    ? `${detailMerchant.pickupPointCount} 家自提门店`
-                    : "全国快递物流直发"}
+                  {formatMerchantFulfillmentSummary(detailMerchant).label}
                 </dd>
               </div>
               {detailMerchant.reason && (
