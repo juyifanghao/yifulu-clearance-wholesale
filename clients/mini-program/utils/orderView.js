@@ -44,14 +44,27 @@ function decoratePayment(p) {
   return Object.assign({}, p, { channelText, stateText });
 }
 
+function isPickupShipmentExpired(s, nowMs) {
+  if (!s || s.method !== "PICKUP" || s.state !== "READY") return false;
+  if (s.pickupExpiresAt == null) return false;
+  const trimmed = String(s.pickupExpiresAt).trim();
+  if (!trimmed || trimmed === "—") return false;
+  const expiresAtMs = Date.parse(trimmed);
+  const currentMs = typeof nowMs === "number" ? nowMs : Date.now();
+  return Number.isFinite(expiresAtMs) && expiresAtMs <= currentMs;
+}
+
 function decorateShipment(s) {
   const isPickup = s.method === "PICKUP";
+  const pickupExpired = isPickupShipmentExpired(s);
   const methodText = isPickup
     ? "门店自提"
     : ui.label("delivery", s.method) || s.method || "";
   const stateText =
     s.state === "READY"
-      ? "已备妥待自提"
+      ? pickupExpired
+        ? "自提已过期"
+        : "已备妥待自提"
       : s.state === "SHIPPED"
         ? "已发货待收货"
         : s.state === "RECEIVED"
@@ -62,6 +75,7 @@ function decorateShipment(s) {
   return Object.assign({}, s, {
     shortNo: "#" + ui.shortId(s.id),
     isPickup,
+    pickupExpired,
     isDropship: s.fulfillmentMode === "SUPPLIER_DROPSHIP",
     methodText,
     stateText,
@@ -283,6 +297,7 @@ module.exports = {
   calcOrderRefundedCents,
   calcOrderHeldRefundCents,
   decoratePayment,
+  isPickupShipmentExpired,
   decorateShipment,
   buildProgressSteps,
   decorateOrderDetail,

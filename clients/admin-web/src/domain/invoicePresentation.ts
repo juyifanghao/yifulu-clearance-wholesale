@@ -23,6 +23,8 @@ export interface InvoiceDocumentSummary {
   financeRedFlushDetailTerm: string;
   /** Context-aware prefix for redFlushReason. */
   redFlushReasonLabel: string;
+  /** Buyer-safe redFlushReason with internal refund flow IDs stripped. */
+  buyerRedFlushReason: string;
   /** Context-aware finance prefix for redFlushReason. */
   financeRedFlushReasonLabel: string;
 }
@@ -38,6 +40,38 @@ export interface InvoiceHistoryDocumentView {
 }
 
 const HISTORICAL_RED_CARRY_STATES = new Set(["ISSUED", "REQUESTED", "REJECTED"]);
+
+const ATTACHED_INTERNAL_REFUND_ID_RE = /(?:\s*[:：]\s*|\s+)refund_[A-Za-z0-9_-]*/gi;
+const STANDALONE_INTERNAL_REFUND_ID_RE = /refund_[A-Za-z0-9_-]*/gi;
+
+/**
+ * Formats an invoice rejectReason or redFlushReason for buyer-facing storefront views.
+ * Strips internal refund flow identifiers (e.g., `:refund_as_...` appended by backend
+ * `AfterSalesRefundFlow`) and deduplicates repeated segments while preserving human-written
+ * text verbatim. Finance backoffice views intentionally keep the raw reason for audit traceability.
+ */
+export function formatBuyerInvoiceReason(reason: string | null | undefined): string {
+  const raw = (reason ?? "").trim();
+  if (!raw) return "";
+  const hadInternalRefundId = /refund_[A-Za-z0-9_-]*/i.test(raw);
+  const parts = raw.split(/[;；]+/);
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const text = part
+      .replace(ATTACHED_INTERNAL_REFUND_ID_RE, "")
+      .replace(STANDALONE_INTERNAL_REFUND_ID_RE, "")
+      .replace(/^[:：\s]+|[:：\s]+$/g, "")
+      .trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    cleaned.push(text);
+  }
+  if (cleaned.length > 0) {
+    return cleaned.join("；");
+  }
+  return hadInternalRefundId ? "订单退款触发" : "";
+}
 
 function findRedDocument(
   history: ReadonlyArray<Pick<ReadResponsesInvoiceDocument, "number" | "blueInvoiceNo">> | undefined | null,
@@ -132,6 +166,7 @@ export function describeInvoiceSummary(inv: InvoiceSummaryInput): InvoiceDocumen
     financeRedFlushSummary,
     financeRedFlushDetailTerm,
     redFlushReasonLabel,
+    buyerRedFlushReason: formatBuyerInvoiceReason(inv.redFlushReason),
     financeRedFlushReasonLabel,
   };
 }

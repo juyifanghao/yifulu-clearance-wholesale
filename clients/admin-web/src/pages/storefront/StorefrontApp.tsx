@@ -41,6 +41,10 @@ import {
   subscribeTxHandles,
   type TxRecoveryHandle,
 } from "../../services/txRecoveryStore";
+import {
+  SESSION_CLEARED_EVENT,
+  SESSION_EXPIRED_EVENT,
+} from "../../services/sessionGuard";
 import { SfIcon } from "./StorefrontIcons";
 import { StorefrontHeader } from "./StorefrontHeader";
 import { CatalogGrid } from "./CatalogGrid";
@@ -51,6 +55,7 @@ import {
   replaceStorefrontHash,
   type ParsedStorefrontRoute,
 } from "./storefrontRouting";
+import { useStorefrontLocationSync } from "./useStorefrontLocationSync";
 
 const ProductDetailModal = lazy(() =>
   import("./ProductDetailModal").then((m) => ({
@@ -324,9 +329,17 @@ export function StorefrontApp({
   }, [user, onUserChange]);
 
   useEffect(() => {
-    const onExpired = () => setLocalSessionChecking(false);
-    window.addEventListener("market-auth-expired", onExpired);
-    return () => window.removeEventListener("market-auth-expired", onExpired);
+    const onSessionEnded = () => {
+      setLocalSessionChecking(false);
+      setCheckoutState(null);
+      setOpenShopModal(false);
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onSessionEnded);
+    window.addEventListener(SESSION_CLEARED_EVENT, onSessionEnded);
+    return () => {
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionEnded);
+      window.removeEventListener(SESSION_CLEARED_EVENT, onSessionEnded);
+    };
   }, []);
 
   // Preserve deep-linked #market/... hash on initial mount if parent App resets to #market
@@ -347,21 +360,21 @@ export function StorefrontApp({
   }, []);
 
   // Sync Browser Back / Forward & direct hash edits (#market/...)
-  useEffect(() => {
-    const syncFromLocation = () => {
-      const currentHash = window.location.hash;
-      if (
-        suppressMountResetRef.current &&
-        currentHash === "#market" &&
-        initialRawHashRef.current.startsWith("#market/")
-      ) {
-        replaceStorefrontHash(initialRawHashRef.current);
-        suppressMountResetRef.current = false;
-        return;
-      }
-      const parsed = parseStorefrontHash(currentHash);
-      if (!parsed) return;
+  // Close open checkout / drawer / modal overlays so backdrops never linger over the target view.
+  const dismissTransientOverlays = useCallback(() => {
+    setCheckoutState(null);
+    setCartOpen(false);
+    setOpenShopModal(false);
+    pendingAfterLoginRef.current = null;
+    pendingBuyerRouteAuthRef.current = false;
+    setAuthModal({ open: false, mode: "login", prompt: "" });
+  }, []);
 
+  useStorefrontLocationSync({
+    suppressMountResetRef,
+    initialRawHashRef,
+    onDismissOverlays: dismissTransientOverlays,
+    onApplyRoute: (parsed) => {
       if (parsed.view === "market") {
         setPageView("market");
         setActiveShopId("");
@@ -391,15 +404,8 @@ export function StorefrontApp({
         setColdProductId("");
         setColdProductLoading(false);
       }
-    };
-
-    window.addEventListener("popstate", syncFromLocation);
-    window.addEventListener("hashchange", syncFromLocation);
-    return () => {
-      window.removeEventListener("popstate", syncFromLocation);
-      window.removeEventListener("hashchange", syncFromLocation);
-    };
-  }, []);
+    },
+  });
 
   // Cold-load & refresh (F5) hydration for #market/product/<listingId>
   useEffect(() => {

@@ -182,6 +182,7 @@ test("Issue #118: reissued blue invoice clearly marks prior red-flush as histori
   assert.equal(summary.buyerRedFlushSummary, "历史红字票号 INV-4812（对应原蓝票 INV-4811）");
   assert.equal(summary.financeRedFlushSummary, "历史红字号：INV-4812（原蓝票 INV-4811）");
   assert.equal(summary.redFlushReasonLabel, "历史红冲说明");
+  assert.equal(summary.buyerRedFlushReason, "订单退款触发待红冲");
 
   // History rows clearly identify active blue, superseded blue, and red->blue mapping
   const historyViews = reissued.history.map((doc) =>
@@ -331,4 +332,76 @@ test("Issue #154: commercial disclosures never fabricate MERCHANT or 认证经�
   assert.doesNotMatch(checkoutSrc, /认证经营主体/);
   assert.doesNotMatch(checkoutSrc, /\?\?\s*"MERCHANT"/);
   assert.doesNotMatch(checkoutSrc, /\|\|\s*"MERCHANT"/);
+});
+
+test("Issue #194 web parity: formatBuyerInvoiceReason strips internal refund_as_* IDs on buyer storefront while keeping finance raw traceability", () => {
+  assert.equal(
+    invoiceDomain.formatBuyerInvoiceReason("订单退款触发待红冲:refund_as_20261203_9001"),
+    "订单退款触发待红冲",
+  );
+  assert.equal(
+    invoiceDomain.formatBuyerInvoiceReason("订单发生退款，原开票申请已自动退回:refund_as_20261203_9001"),
+    "订单发生退款，原开票申请已自动退回",
+  );
+  assert.equal(
+    invoiceDomain.formatBuyerInvoiceReason("订单退款触发待红冲：refund_as_abc-123"),
+    "订单退款触发待红冲",
+  );
+  assert.equal(
+    invoiceDomain.formatBuyerInvoiceReason(
+      "订单退款触发待红冲:refund_as_1; 订单退款触发待红冲:refund_as_2",
+    ),
+    "订单退款触发待红冲",
+  );
+  assert.equal(
+    invoiceDomain.formatBuyerInvoiceReason(
+      "订单退款触发待红冲:refund_as_1; 财务核销补充说明",
+    ),
+    "订单退款触发待红冲；财务核销补充说明",
+  );
+  assert.equal(
+    invoiceDomain.formatBuyerInvoiceReason("订单退款触发待红冲:refund_"),
+    "订单退款触发待红冲",
+  );
+  assert.equal(
+    invoiceDomain.formatBuyerInvoiceReason("refund_as_999"),
+    "订单退款触发",
+  );
+  assert.equal(
+    invoiceDomain.formatBuyerInvoiceReason("税号有误：91310000MA1FL8XQ30"),
+    "税号有误：91310000MA1FL8XQ30",
+  );
+  assert.equal(
+    invoiceDomain.formatBuyerInvoiceReason("原蓝票 INV-4811 抬头信息变更"),
+    "原蓝票 INV-4811 抬头信息变更",
+  );
+  assert.equal(invoiceDomain.formatBuyerInvoiceReason(""), "");
+  assert.equal(invoiceDomain.formatBuyerInvoiceReason(null), "");
+  assert.equal(invoiceDomain.formatBuyerInvoiceReason(undefined), "");
+
+  // Source wiring guards: buyer storefront sanitizes both rejectReason & redFlushReason,
+  // while finance InvoicesSection preserves raw traceability fields untouched.
+  const buyerCenterSrc = fs.readFileSync(
+    new URL("../../clients/admin-web/src/pages/storefront/BuyerCenterView.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(buyerCenterSrc, /formatBuyerInvoiceReason\s*\(\s*inv\.rejectReason/);
+  assert.match(buyerCenterSrc, /docSummary\.buyerRedFlushReason/);
+  assert.doesNotMatch(buyerCenterSrc, /驳回说明：\{inv\.rejectReason\}/);
+  assert.doesNotMatch(buyerCenterSrc, /\{inv\.redFlushReason\}/);
+
+  const buyerModalsSrc = fs.readFileSync(
+    new URL("../../clients/admin-web/src/pages/storefront/BuyerCenterModals.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(buyerModalsSrc, /formatBuyerInvoiceReason\s*\(\s*existingInvoice\?\.redFlushReason/);
+  assert.doesNotMatch(buyerModalsSrc, /· \$\{existingInvoice\.redFlushReason\}/);
+
+  const financeInvoicesSrc = fs.readFileSync(
+    new URL("../../clients/admin-web/src/pages/finance/InvoicesSection.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(financeInvoicesSrc, /inv\.redFlushReason/);
+  assert.match(financeInvoicesSrc, /inv\.rejectReason/);
+  assert.doesNotMatch(financeInvoicesSrc, /formatBuyerInvoiceReason/);
 });

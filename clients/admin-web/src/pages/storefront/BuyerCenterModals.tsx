@@ -14,6 +14,7 @@ import {
 } from "./storefrontFormat";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { SfIcon } from "./StorefrontIcons";
+import { formatBuyerInvoiceReason } from "../../domain/invoicePresentation";
 
 export function TrackingDetailModal({
   shipment,
@@ -239,6 +240,10 @@ export function InvoiceRequestModal({
     }
   };
 
+  const buyerRedFlushReason = formatBuyerInvoiceReason(
+    existingInvoice?.redFlushReason,
+  );
+
   const modalTitle = isRedFlushedResubmit
     ? `重新申请开票（订单 ${shortDocNo(order.id)}）`
     : isRejectedResubmit
@@ -288,9 +293,7 @@ export function InvoiceRequestModal({
                   {existingInvoice.redFlushInvoiceNo
                     ? `（红字票号 ${existingInvoice.redFlushInvoiceNo}）`
                     : ""}
-                  {existingInvoice.redFlushReason
-                    ? ` · ${existingInvoice.redFlushReason}`
-                    : ""}
+                  {buyerRedFlushReason ? ` · ${buyerRedFlushReason}` : ""}
                 </small>
               )}
             </div>
