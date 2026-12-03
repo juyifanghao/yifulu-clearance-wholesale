@@ -33,7 +33,8 @@ public final class MarketFlywayMigrator {
     private static final int MAX_LEGACY_SCHEMA_VERSION = 4;
     private static final Set<String> KNOWN_V21_TABLES = Set.of(
             "aggregate_snapshot", "unique_claim", "market_schema_history", "catalog_projection",
-            "catalog_rebuild_state");
+            "catalog_rebuild_state", "dashboard_order_fact", "dashboard_payment_fact",
+            "dashboard_refund_fact", "dashboard_rebuild_state");
 
     private static final Set<String> V1_AGGREGATE_COLUMNS = Set.of(
             "aggregate_type", "aggregate_id", "owner_id", "merchant_id", "aggregate_state", "version", "payload");

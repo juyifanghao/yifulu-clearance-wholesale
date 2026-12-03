@@ -4,5 +4,5 @@
   "V3__aggregate_payload_schema_version.sql": "e28988cdeb675be37b80730f0383cc66f17692093497fe1dee9a64e9574df1a1",
   "V4__aggregate_updated_at_index.sql": "3ebe6108173727a450f5d0d9c8aa2f427cf1f8cd1c5342eb7b54eac9b77a9e39",
   "V5__catalog_source_keys.sql": "af4e5c954895e5823248433f5cb119f671177890c3415b08c632721bff465ff4",
-  "V7__dashboard_financial_projection.sql": "e14a74a04322a4817bbb56a820a9fb61d4e00834f616f672d84bef61561b4463"
+  "V7__dashboard_financial_projection.sql": "e57c4f33491f3d6d031b2e321b64c4431770850f0d250a1b92ce08a45b152977"
 }

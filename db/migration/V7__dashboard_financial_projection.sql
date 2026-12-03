@@ -43,7 +43,3 @@ CREATE TABLE IF NOT EXISTS dashboard_rebuild_state (
 
 INSERT INTO dashboard_rebuild_state(generation, ready) VALUES(1, FALSE)
 ON DUPLICATE KEY UPDATE generation = 1;
-
-INSERT INTO market_schema_history(version, description)
-SELECT 7, 'Non-PII dashboard order/payment/refund fact projection'
-WHERE NOT EXISTS (SELECT 1 FROM market_schema_history WHERE version = 7);
