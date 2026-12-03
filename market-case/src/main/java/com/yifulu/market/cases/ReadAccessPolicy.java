@@ -127,10 +127,14 @@ public final class ReadAccessPolicy {
         return rule == null ? Set.of() : rule.platformResource();
     }
 
-    private final CaseSupport caseSupport;
+    private final ActorAuthorization authorization;
 
     public ReadAccessPolicy(CaseSupport support) {
-        this.caseSupport = support;
+        this((ActorAuthorization) support);
+    }
+
+    public ReadAccessPolicy(ActorAuthorization authorization) {
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
     }
 
     public ListScope listScope(
@@ -149,7 +153,7 @@ public final class ReadAccessPolicy {
             String scope,
             String merchantId,
             String supplierId) {
-        caseSupport.user(tx, actor);
+        authorization.user(tx, actor);
         String owner = null;
         String merchant = null;
         if (view.equals("inbox")) {
@@ -160,25 +164,25 @@ public final class ReadAccessPolicy {
         } else if (view.equals("vouchers") && "merchant".equals(scope)) {
             throw new BusinessException("FORBIDDEN");
         } else if (view.equals("merchants")) {
-            caseSupport.platform(tx, actor, "platform.merchant.review");
+            authorization.platform(tx, actor, "platform.merchant.review");
         } else if (view.equals("roles") || view.equals("roleBindings")) {
             if ("platform".equals(scope)) {
                 merchant = "";
-                caseSupport.platform(tx, actor, "platform.role.manage");
+                authorization.platform(tx, actor, "platform.role.manage");
             } else if ("merchant".equals(scope)) {
                 merchant = Checks.text(merchantId, "MERCHANT", 80);
-                caseSupport.merchant(tx, actor, merchant, "merchant.staff.manage");
+                authorization.merchant(tx, actor, merchant, "merchant.staff.manage");
             } else {
                 throw new BusinessException("FORBIDDEN");
             }
         } else if (view.equals("audit")) {
-            caseSupport.platform(tx, actor, "platform.audit.read");
+            authorization.platform(tx, actor, "platform.audit.read");
         } else if (view.equals("categories")) {
-            caseSupport.platform(tx, actor, "platform.catalog.manage");
+            authorization.platform(tx, actor, "platform.catalog.manage");
         } else if (view.equals("outbox")) {
-            caseSupport.role(tx, actor, "ADMIN");
+            authorization.role(tx, actor, "ADMIN");
         } else if (view.equals("reconciliation")) {
-            caseSupport.platform(tx, actor, "platform.reconciliation.read");
+            authorization.platform(tx, actor, "platform.reconciliation.read");
         } else if ("platform".equals(scope)) {
             platformRead(tx, actor, view);
             if (view.equals("pickupPoints") && merchantId != null && !merchantId.isBlank()) {
@@ -186,7 +190,7 @@ public final class ReadAccessPolicy {
             }
         } else if ("merchant".equals(scope)) {
             merchant = Checks.text(merchantId, "MERCHANT", 80);
-            caseSupport.merchantAny(tx, actor, merchant, merchantReadPermissions(view));
+            authorization.merchantAny(tx, actor, merchant, merchantReadPermissions(view));
             if (view.equals("dispatches") && supplierId != null && !supplierId.isBlank()) {
                 owner = Checks.text(supplierId, "SUPPLIER_ID", 80);
             }
@@ -194,11 +198,11 @@ public final class ReadAccessPolicy {
             require(Set.of("dispatches", "shipments").contains(view), "FORBIDDEN");
             if (supplierId != null && !supplierId.isBlank()) {
                 String sid = Checks.text(supplierId, "SUPPLIER_ID", 80);
-                caseSupport.supplier(tx, actor, sid);
+                authorization.supplier(tx, actor, sid);
                 if (view.equals("dispatches"))
                     owner = sid;
             } else {
-                require(!caseSupport.activeSupplierIds(tx, actor).isEmpty(), "FORBIDDEN");
+                require(!authorization.activeSupplierIds(tx, actor).isEmpty(), "FORBIDDEN");
             }
         } else {
             require(!BUYER_VIEWS.contains(view), "FORBIDDEN");
@@ -208,17 +212,17 @@ public final class ReadAccessPolicy {
     }
 
     public void authorizeResource(ReadRepository tx, Actor actor, Aggregate target, String kind) {
-        caseSupport.user(tx, actor);
+        authorization.user(tx, actor);
         if (!NO_OWNER_FAST_PATH_KINDS.contains(kind) && target.ownerId().equals(actor.userId())) {
             return;
         }
-        if (caseSupport.platformRoles(tx, actor).contains("ADMIN")) {
+        if (authorization.platformRoles(tx, actor).contains("ADMIN")) {
             return;
         }
         if (Set.of("roles", "roleBindings").contains(kind)) {
             if (target.merchantId().isBlank()
-                    ? caseSupport.hasPlatformPermission(tx, actor, "platform.role.manage")
-                    : caseSupport.hasMerchantPermission(tx, actor, target.merchantId(), "merchant.staff.manage")) {
+                    ? authorization.hasPlatformPermission(tx, actor, "platform.role.manage")
+                    : authorization.hasMerchantPermission(tx, actor, target.merchantId(), "merchant.staff.manage")) {
                 return;
             }
             throw new BusinessException("NOT_FOUND");
@@ -227,34 +231,34 @@ public final class ReadAccessPolicy {
             String scenePermission = ((Listing) target).scene().equals("CLEARANCE")
                     ? "platform.clearance.review"
                     : "platform.wholesale.review";
-            if (caseSupport.hasPlatformAny(tx, actor, Set.of(scenePermission, "platform.catalog.manage"))) {
+            if (authorization.hasPlatformAny(tx, actor, Set.of(scenePermission, "platform.catalog.manage"))) {
                 return;
             }
         } else if (kind.equals("shipments")) {
-            if (caseSupport.hasPlatformAny(tx, actor, platformResource("shipments")))
+            if (authorization.hasPlatformAny(tx, actor, platformResource("shipments")))
                 return;
             if (target instanceof Shipment sh
                     && sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
-                    && caseSupport.isActiveSupplierMember(tx, actor, sh.supplierId())) {
+                    && authorization.isActiveSupplierMember(tx, actor, sh.supplierId())) {
                 return;
             }
         } else if (kind.equals("dispatches")) {
-            if (caseSupport.hasPlatformAny(tx, actor, platformResource("dispatches")))
+            if (authorization.hasPlatformAny(tx, actor, platformResource("dispatches")))
                 return;
             if (target instanceof FulfillmentDispatch d
-                    && caseSupport.isActiveSupplierMember(tx, actor, d.supplierId())) {
+                    && authorization.isActiveSupplierMember(tx, actor, d.supplierId())) {
                 return;
             }
         } else {
             var platform = platformResource(kind);
-            if (!platform.isEmpty() && caseSupport.hasPlatformAny(tx, actor, platform)) {
+            if (!platform.isEmpty() && authorization.hasPlatformAny(tx, actor, platform)) {
                 return;
             }
         }
         if (!target.merchantId().isBlank()
                 && !Set.of("vouchers", "reconciliation", "inbox", "audit", "outbox").contains(kind)) {
             if (kind.equals("merchants")
-                    && !caseSupport.merchantPermissions(tx, actor, target.merchantId()).isEmpty()) {
+                    && !authorization.merchantPermissions(tx, actor, target.merchantId()).isEmpty()) {
                 return;
             }
             if (kind.equals("listings")) {
@@ -264,11 +268,11 @@ public final class ReadAccessPolicy {
                                 "merchant.wholesale.create",
                                 "merchant.wholesale.edit",
                                 "merchant.inventory.read");
-                if (caseSupport.hasMerchantAny(tx, actor, target.merchantId(), permissions)) {
+                if (authorization.hasMerchantAny(tx, actor, target.merchantId(), permissions)) {
                     return;
                 }
             } else if (!kind.equals("merchants")
-                    && caseSupport.hasMerchantAny(
+                    && authorization.hasMerchantAny(
                             tx,
                             actor,
                             target.merchantId(),
@@ -284,7 +288,7 @@ public final class ReadAccessPolicy {
         if (rule == null || rule.platformList().isEmpty()) {
             throw new BusinessException("FORBIDDEN");
         }
-        caseSupport.platformAny(tx, actor, rule.platformList());
+        authorization.platformAny(tx, actor, rule.platformList());
     }
 
     private Set<String> merchantReadPermissions(String kind) {

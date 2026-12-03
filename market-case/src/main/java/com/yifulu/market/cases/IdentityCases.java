@@ -29,11 +29,28 @@ public final class IdentityCases {
             "PENDING_PAYMENT", "CLOSING", "ACTIVE", "PAYMENT_EXCEPTION");
     private static final Set<String> NON_REJECTED_MERCHANT_STATES = Set.of("ACTIVE", "APPLIED", "SUSPENDED");
     public record LoginResult(String token, String userId, Set<String> platformRoles) {}
-    private final CaseSupport caseSupport;
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization actorAuthorization;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
     private final WechatIdentityPort wechat;
     private final AuthorizationCases authorization;
+
     public IdentityCases(CaseSupport caseSupport, WechatIdentityPort wechat, AuthorizationCases authorization) {
-        this.caseSupport = caseSupport;
+        this(caseSupport, caseSupport, caseSupport, caseSupport, wechat, authorization);
+    }
+
+    public IdentityCases(
+            CommandKernel commandKernel,
+            ActorAuthorization actorAuthorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            WechatIdentityPort wechat,
+            AuthorizationCases authorization) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.actorAuthorization = Objects.requireNonNull(actorAuthorization, "actorAuthorization");
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.wechat = wechat;
         this.authorization = authorization;
     }
@@ -43,15 +60,15 @@ public final class IdentityCases {
     public UserAccount bootstrap(String login, String password) {
         require(login != null && password != null, "BOOTSTRAP_CONFIG_REQUIRED");
         String normalized = normalize(login);
-        String hash = caseSupport.security.hashPassword(password);
-        return caseSupport.uow.transact(tx -> {
+        String hash = runtime.security().hashPassword(password);
+        return runtime.uow().transact(tx -> {
             var old = tx.claimOwner("login", normalized);
             if (old.isPresent()) {
                 var existing = tx.get(UserAccount.class, old.get());
-                boolean alreadyAdmin = caseSupport.platformRolesForUser(tx, existing.id()).contains("ADMIN")
+                boolean alreadyAdmin = actorAuthorization.platformRolesForUser(tx, existing.id()).contains("ADMIN")
                         || existing.platformRoles().contains("ADMIN");
                 boolean passwordMatches = !existing.passwordHash().isBlank()
-                        && caseSupport.security.verifyPassword(password, existing.passwordHash());
+                        && runtime.security().verifyPassword(password, existing.passwordHash());
                 if (!alreadyAdmin && !passwordMatches)
                     throw new IllegalStateException(
                             "Refusing to grant ADMIN to pre-existing non-admin account with mismatched password: "
@@ -59,7 +76,7 @@ public final class IdentityCases {
                 authorization.replacePresetRoles(tx, existing.id(), RoleScopeType.PLATFORM, "", Set.of("ADMIN"));
                 return existing;
             }
-            var user = new UserAccount(caseSupport.id("usr"), 0, normalized, hash, "", Set.of(), true);
+            var user = new UserAccount(runtime.id("usr"), 0, normalized, hash, "", Set.of(), true);
             tx.claim("login", normalized, user.id());
             tx.save(user, -1);
             authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "", Set.of("ADMIN"));
@@ -67,15 +84,15 @@ public final class IdentityCases {
         });
     }
     public void authorizeRegistration(String token) {
-        if (caseSupport.settings.pcStorefrontEnabled()) {
+        if (runtime.settings().pcStorefrontEnabled()) {
             return;
         }
         if (token == null || token.isBlank()) {
             throw new BusinessException("PC_STOREFRONT_DISABLED");
         }
         Actor caller = authenticate(token);
-        caseSupport.uow.readOnly(tx -> {
-            var ctx = caseSupport.accessContext(tx, caller);
+        runtime.uow().readOnly(tx -> {
+            var ctx = actorAuthorization.accessContext(tx, caller);
             boolean canProvisionStaff = ctx.admin()
                     || ctx.hasPlatformPermission("platform.role.manage")
                     || ctx.merchants().values().stream()
@@ -86,12 +103,12 @@ public final class IdentityCases {
     }
     public LoginResult register(String login, String password) {
         String normalized = normalize(login);
-        if (caseSupport.settings.liveMode() && isReservedLogin(normalized))
+        if (runtime.settings().liveMode() && isReservedLogin(normalized))
             throw new BusinessException("RESERVED_LOGIN");
-        String hash = caseSupport.security.hashPassword(password);
-        UserAccount user = caseSupport.uow.transact(tx -> {
+        String hash = runtime.security().hashPassword(password);
+        UserAccount user = runtime.uow().transact(tx -> {
             require(tx.claimOwner("login", normalized).isEmpty(), "LOGIN_ALREADY_EXISTS");
-            var u = new UserAccount(caseSupport.id("usr"), 0, normalized, hash, "", Set.of(), true);
+            var u = new UserAccount(runtime.id("usr"), 0, normalized, hash, "", Set.of(), true);
             tx.claim("login", normalized, u.id());
             tx.save(u, -1);
             return u;
@@ -101,26 +118,26 @@ public final class IdentityCases {
     public LoginResult login(String login, String password) {
         String normalized = normalize(login);
         Checks.text(password, "PASSWORD", 200);
-        UserAccount user = caseSupport.uow.readOnly(tx -> {
+        UserAccount user = runtime.uow().readOnly(tx -> {
             String id = tx.claimOwner("login", normalized)
                     .orElseThrow(() -> new BusinessException("INVALID_CREDENTIALS"));
             return tx.get(UserAccount.class, id);
         });
-        require(user.enabled() && caseSupport.security.matches(password, user.passwordHash()), "INVALID_CREDENTIALS");
+        require(user.enabled() && runtime.security().matches(password, user.passwordHash()), "INVALID_CREDENTIALS");
         return session(user);
     }
     public LoginResult wechat(String code) {
         Checks.text(code, "WECHAT_CODE", 200);
         String openId = wechat.exchangeCode(code);
         Checks.text(openId, "OPENID", 160);
-        String openIdHash = caseSupport.security.hash(openId);
+        String openIdHash = runtime.security().hash(openId);
         UserAccount user;
         try {
-            user = caseSupport.uow.transact(tx -> {
+            user = runtime.uow().transact(tx -> {
                 var owner = tx.claimOwner("wechatOpenId", openIdHash);
                 if (owner.isPresent())
                     return tx.get(UserAccount.class, owner.get());
-                var created = new UserAccount(caseSupport.id("usr"), 0,
+                var created = new UserAccount(runtime.id("usr"), 0,
                         "wx_" + openIdHash.substring(0, 32), "", openId,
                         Set.of(), true);
                 tx.claim("wechatOpenId", openIdHash, created.id());
@@ -131,7 +148,7 @@ public final class IdentityCases {
             if (!"UNIQUE_CLAIM_CONFLICT".equals(conflict.code())) {
                 throw conflict;
             }
-            user = caseSupport.uow.readOnly(tx -> {
+            user = runtime.uow().readOnly(tx -> {
                 String winnerId = tx.claimOwner("wechatOpenId", openIdHash)
                         .orElseThrow(() -> conflict);
                 return tx.get(UserAccount.class, winnerId);
@@ -141,74 +158,74 @@ public final class IdentityCases {
         return session(user);
     }
     private LoginResult session(UserAccount user) {
-        String token = caseSupport.security.token();
-        var roles = caseSupport.uow.transact(tx -> {
-            caseSupport.lockActiveUser(tx, new Actor(user.id()));
-            tx.save(new Session(caseSupport.security.hash(token), 0, user.id(), caseSupport.now().plusSeconds(8 * 3600),
+        String token = runtime.security().token();
+        var roles = runtime.uow().transact(tx -> {
+            actorAuthorization.lockActiveUser(tx, new Actor(user.id()));
+            tx.save(new Session(runtime.security().hash(token), 0, user.id(), runtime.now().plusSeconds(8 * 3600),
                     false), -1);
-            return caseSupport.platformRoles(tx, new Actor(user.id()));
+            return actorAuthorization.platformRoles(tx, new Actor(user.id()));
         });
         return new LoginResult(token, user.id(), roles);
     }
     public Actor authenticate(String token) {
         require(token != null && token.length() >= 40 && token.length() <= 100, "UNAUTHORIZED");
-        return caseSupport.uow.readOnly(tx -> {
-            var session = tx.find(Session.class, caseSupport.security.hash(token))
+        return runtime.uow().readOnly(tx -> {
+            var session = tx.find(Session.class, runtime.security().hash(token))
                     .orElseThrow(() -> new BusinessException("UNAUTHORIZED"));
-            require(!session.revoked() && caseSupport.now().isBefore(session.expiresAt()), "UNAUTHORIZED");
+            require(!session.revoked() && runtime.now().isBefore(session.expiresAt()), "UNAUTHORIZED");
             var actor = new Actor(session.ownerId());
-            caseSupport.user(tx, actor);
+            actorAuthorization.user(tx, actor);
             return actor;
         });
     }
     public void logout(String token) {
         Actor actor = authenticate(token);
-        caseSupport.uow.transact(tx -> {
-            var session = tx.get(Session.class, caseSupport.security.hash(token));
-            caseSupport.owner(actor, session);
+        runtime.uow().transact(tx -> {
+            var session = tx.get(Session.class, runtime.security().hash(token));
+            actorAuthorization.owner(actor, session);
             tx.save(session.revoke(), session.version());
             return null;
         });
     }
     public UserAccount grant(Actor actor, String key, ScalarRequests.RoleChange cmd) {
-        return caseSupport.write(actor, "GrantRoles", key, cmd, UserAccount.class,
-                tx -> caseSupport.role(tx, actor, "ADMIN"), tx -> {
+        return commandKernel.write(actor, "GrantRoles", key, cmd, UserAccount.class,
+                tx -> actorAuthorization.role(tx, actor, "ADMIN"), tx -> {
                     require(Set.of("REVIEWER", "FINANCE", "SUPPORT").containsAll(cmd.roles()),
                             "INVALID_PLATFORM_ROLES");
                     var user = tx.getForUpdate(UserAccount.class, cmd.userId());
                     if (!cmd.roles().isEmpty()) {
                         require(user.enabled(), "ACCOUNT_DISABLED");
                     }
-                    require(!caseSupport.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"),
+                    require(!actorAuthorization.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"),
                             "ADMIN_CANNOT_BE_CHANGED_HERE");
                     authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "", cmd.roles());
-                    caseSupport.emit(tx, actor, "PlatformRolesChanged", user);
+                    eventJournal.emit(tx, actor, "PlatformRolesChanged", user);
                     return user;
                 });
     }
     public UserAccount changeStatus(Actor actor, String key, ScalarRequests.UserStatusChange cmd) {
-        return caseSupport.write(actor, "ChangeUserStatus", key, cmd, UserAccount.class,
-                tx -> caseSupport.role(tx, actor, "ADMIN"), tx -> {
+        return commandKernel.write(actor, "ChangeUserStatus", key, cmd, UserAccount.class,
+                tx -> actorAuthorization.role(tx, actor, "ADMIN"), tx -> {
                     Checks.text(cmd.reason(), "REASON", 500);
                     require(!actor.userId().equals(cmd.userId()), "SELF_DISABLE_FORBIDDEN");
                     var user = tx.getForUpdate(UserAccount.class, cmd.userId());
                     require(!user.isAnonymizedDeleted(), "ACCOUNT_DISABLED");
-                    require(!caseSupport.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"),
+                    require(!actorAuthorization.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"),
                             "ADMIN_CANNOT_BE_CHANGED_HERE");
                     var updated = user.setEnabled(cmd.enabled());
                     tx.save(updated, user.version());
-                    caseSupport.bumpPermissionRevision(tx, RoleScopeType.PLATFORM.name(), "");
-                    caseSupport.emit(tx, actor, cmd.enabled() ? "UserEnabled" : "UserDisabled", updated);
+                    actorAuthorization.bumpPermissionRevision(tx, RoleScopeType.PLATFORM.name(), "");
+                    eventJournal.emit(tx, actor, cmd.enabled() ? "UserEnabled" : "UserDisabled", updated);
                     return updated;
                 });
     }
     public UserAccount deleteAccount(Actor actor, String key, ScalarRequests.AccountDelete cmd) {
-        return caseSupport.write(actor, "DeleteAccount", key, cmd, UserAccount.class, tx -> {
+        return commandKernel.write(actor, "DeleteAccount", key, cmd, UserAccount.class, tx -> {
         }, tx -> {
             // 1. 锁定账号并校验注销前置约束（末位管理员保底、店铺/供应商解绑与买家未完结义务）
             require(cmd != null && "DELETE".equals(cmd.confirmation()), "INVALID_CONFIRMATION");
-            var user = caseSupport.lockActiveUser(tx, actor);
-            if (caseSupport.platformRolesForUser(tx, user.id()).contains("ADMIN")
+            var user = actorAuthorization.lockActiveUser(tx, actor);
+            if (actorAuthorization.platformRolesForUser(tx, user.id()).contains("ADMIN")
                     || user.platformRoles().contains("ADMIN")) {
                 require(authorization.hasOtherActiveAdmin(tx, user.id()), "LAST_ADMIN_CANNOT_BE_REMOVED");
             }
@@ -228,11 +245,11 @@ public final class IdentityCases {
             }
             tx.releaseClaim("login", user.login(), user.id());
             if (user.openId() != null && !user.openId().isBlank()) {
-                tx.releaseClaim("wechatOpenId", caseSupport.security.hash(user.openId()), user.id());
+                tx.releaseClaim("wechatOpenId", runtime.security().hash(user.openId()), user.id());
             }
             var deleted = user.anonymizeDeleted();
             tx.save(deleted, user.version());
-            caseSupport.emit(tx, actor, "AccountDeleted", deleted);
+            eventJournal.emit(tx, actor, "AccountDeleted", deleted);
             return deleted;
         });
     }
@@ -272,7 +289,7 @@ public final class IdentityCases {
         return false;
     }
     private boolean hasActiveBuyerObligations(Repository tx, String userId) {
-        var now = caseSupport.now();
+        var now = runtime.now();
         String cursor = null;
         do {
             var page = tx.query(TradeOrder.class, new Repository.Query(userId, null, null, cursor, 100));
@@ -309,7 +326,7 @@ public final class IdentityCases {
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
-        if (caseSupport.settings.isSceneEnabled(MarketScene.CLEARANCE.name())) {
+        if (runtime.settings().isSceneEnabled(MarketScene.CLEARANCE.name())) {
             cursor = null;
             do {
                 var page = tx.query(Quotation.class, new Repository.Query(userId, null, null, cursor, 100));
@@ -340,7 +357,7 @@ public final class IdentityCases {
         var merOpt = tx.find(Merchant.class, merchantId);
         return merOpt.isPresent()
                 && merOpt.get().state().equals("ACTIVE")
-                && caseSupport.settings.isSellerTypeAllowed(merOpt.get().sellerType());
+                && runtime.settings().isSellerTypeAllowed(merOpt.get().sellerType());
     }
     private boolean isActionableQuotation(ReadRepository tx, Quotation quotation, java.time.Instant now) {
         if (!Set.of("REQUESTED", "ISSUED", "ACCEPTED").contains(quotation.state())) {
@@ -392,7 +409,7 @@ public final class IdentityCases {
         } while (cursor != null);
     }
     private void softDeleteUserInvoiceProfiles(Repository tx, String userId) {
-        var now = caseSupport.now();
+        var now = runtime.now();
         String cursor = null;
         do {
             var page = tx.query(InvoiceProfile.class,
@@ -421,7 +438,7 @@ public final class IdentityCases {
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
         for (String[] scope : touchedScopes.values()) {
-            caseSupport.bumpPermissionRevision(tx, scope[0], scope[1]);
+            actorAuthorization.bumpPermissionRevision(tx, scope[0], scope[1]);
         }
     }
     private void revokeAllUserSessions(Repository tx, String userId) {

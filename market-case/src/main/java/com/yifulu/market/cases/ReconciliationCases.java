@@ -19,14 +19,30 @@ public final class ReconciliationCases {
     private static final Duration MAX_RECONCILIATION_WINDOW = Duration.ofDays(35);
     private static final Set<String> RECONCILE_CHANNELS = Set.of("WECHAT", "BANK", "TEST");
     private static final Set<String> STATEMENT_ENTRY_TYPES = Set.of("SUMMARY", "PAYMENT", "REFUND");
-    private final CaseSupport caseSupport;
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization authorization;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
+
     public ReconciliationCases(CaseSupport support) {
-        this.caseSupport = support;
+        this(support, support, support, support);
     }
+
+    public ReconciliationCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+    }
+
     public void requireReconciliationAccess(Actor actor) {
-        caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, actor);
-            caseSupport.platform(tx, actor, "platform.reconciliation.read");
+        runtime.uow().readOnly(tx -> {
+            authorization.user(tx, actor);
+            authorization.platform(tx, actor, "platform.reconciliation.read");
             return null;
         });
     }
@@ -34,24 +50,24 @@ public final class ReconciliationCases {
     public Reconciliation reconcile(Actor actor, String idempotencyKey, ScalarRequests.Reconcile command) {
         Checks.text(idempotencyKey, "IDEMPOTENCY_KEY", 100);
         require(command != null, "INVALID_RECONCILE_REQUEST");
-        String receiptId = caseSupport.security.hash(actor.userId() + "\nReconcilePaymentStatement\n" + idempotencyKey);
-        ReconSnapshot readSnapshot = caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, actor);
-            caseSupport.platform(tx, actor, "platform.reconciliation.read");
+        String receiptId = runtime.security().hash(actor.userId() + "\nReconcilePaymentStatement\n" + idempotencyKey);
+        ReconSnapshot readSnapshot = runtime.uow().readOnly(tx -> {
+            authorization.user(tx, actor);
+            authorization.platform(tx, actor, "platform.reconciliation.read");
             if (tx.find(CommandReceipt.class, receiptId).isPresent())
                 return null;
             return computeReconciliation(tx, command);
         });
-        return caseSupport.write(actor, "ReconcilePaymentStatement", idempotencyKey, command, Reconciliation.class,
-                tx -> caseSupport.platform(tx, actor, "platform.reconciliation.read"), tx -> {
+        return commandKernel.write(actor, "ReconcilePaymentStatement", idempotencyKey, command, Reconciliation.class,
+                tx -> authorization.platform(tx, actor, "platform.reconciliation.read"), tx -> {
                     ReconSnapshot snapshot = readSnapshot != null ? readSnapshot : computeReconciliation(tx, command);
                     String status = ReconciliationStatus.fromMismatches(snapshot.problems()).name();
                     var result = new Reconciliation(
-                            caseSupport.id("recon"),
+                            runtime.id("recon"),
                             0,
                             actor.userId(),
                             command.merchantId(),
-                            caseSupport.now(),
+                            runtime.now(),
                             snapshot.sourceReference(),
                             snapshot.problems(),
                             snapshot.comparedRows(),
@@ -63,7 +79,7 @@ public final class ReconciliationCases {
                             snapshot.comparedRefunds(),
                             status);
                     tx.save(result, -1);
-                    caseSupport.emit(tx, actor,
+                    eventJournal.emit(tx, actor,
                             snapshot.problems().isEmpty() ? "ReconciliationPassed" : "ReconciliationMismatchDetected",
                             result);
                     return result;

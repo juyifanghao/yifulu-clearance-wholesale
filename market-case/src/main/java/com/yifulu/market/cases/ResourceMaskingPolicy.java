@@ -22,23 +22,27 @@ final class ResourceMaskingPolicy {
     private static final Set<String> PLATFORM_ORDER_OPS_PERMISSIONS = Set.of(
             "platform.order.read", "platform.aftersales.decide");
 
-    private final CaseSupport caseSupport;
+    private final ActorAuthorization authorization;
 
     ResourceMaskingPolicy(CaseSupport caseSupport) {
-        this.caseSupport = Objects.requireNonNull(caseSupport);
+        this((ActorAuthorization) caseSupport);
+    }
+
+    ResourceMaskingPolicy(ActorAuthorization authorization) {
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
     }
 
     boolean isMerchantOrderReader(ReadRepository tx, Actor actor, String merchantId) {
-        return caseSupport.hasMerchantAny(tx, actor, merchantId, MERCHANT_ORDER_READ_PERMISSIONS);
+        return authorization.hasMerchantAny(tx, actor, merchantId, MERCHANT_ORDER_READ_PERMISSIONS);
     }
 
     boolean isPlatformAdminOrReconciler(ReadRepository tx, Actor actor) {
-        return caseSupport.platformRoles(tx, actor).contains("ADMIN")
-                || caseSupport.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
+        return authorization.platformRoles(tx, actor).contains("ADMIN")
+                || authorization.hasPlatformPermission(tx, actor, "platform.reconciliation.read");
     }
 
     boolean canReadOrderOperations(ReadRepository tx, Actor actor) {
-        return caseSupport.hasPlatformAny(tx, actor, PLATFORM_ORDER_OPS_PERMISSIONS);
+        return authorization.hasPlatformAny(tx, actor, PLATFORM_ORDER_OPS_PERMISSIONS);
     }
 
     boolean shouldMaskBuyerOrderCost(ReadRepository tx, Actor actor, String view, String scope) {
@@ -88,7 +92,7 @@ final class ResourceMaskingPolicy {
 
     FulfillmentDispatch projectDispatchResource(ReadRepository tx, Actor actor, FulfillmentDispatch dispatch) {
         boolean canSeeCost = isPlatformAdminOrReconciler(tx, actor)
-                || caseSupport.hasMerchantAny(tx, actor, dispatch.merchantId(), MERCHANT_DISPATCH_READ_PERMISSIONS);
+                || authorization.hasMerchantAny(tx, actor, dispatch.merchantId(), MERCHANT_DISPATCH_READ_PERMISSIONS);
         return canSeeCost ? dispatch : dispatch.forSupplierView();
     }
 

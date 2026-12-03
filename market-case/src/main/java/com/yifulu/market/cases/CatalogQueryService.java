@@ -22,25 +22,32 @@ import static com.yifulu.market.types.BusinessException.require;
 public final class CatalogQueryService {
     private static final int CATALOG_PAGE_LIMIT = 100;
 
-    private final CaseSupport caseSupport;
+    private final ActorAuthorization authorization;
+    private final CaseRuntime runtime;
     private final CatalogUnitOfWork catalogReads;
     private final CatalogDetailHydrator detailHydrator;
     private final CartViewProjector cartViewProjector;
 
     public CatalogQueryService(CaseSupport support, CatalogUnitOfWork catalogReads) {
-        this.caseSupport = support;
-        this.catalogReads = Objects.requireNonNull(catalogReads);
-        this.detailHydrator = new CatalogDetailHydrator(support);
-        this.cartViewProjector = new CartViewProjector(support);
+        this(support, support, catalogReads);
+    }
+
+    public CatalogQueryService(
+            ActorAuthorization authorization, CaseRuntime runtime, CatalogUnitOfWork catalogReads) {
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.catalogReads = Objects.requireNonNull(catalogReads, "catalogReads");
+        this.detailHydrator = new CatalogDetailHydrator(this.runtime);
+        this.cartViewProjector = new CartViewProjector(this.runtime);
     }
 
     public List<Category> categories(String scene) {
         if (scene != null && !scene.isBlank()) {
-            caseSupport.requireSceneEnabled(scene);
+            runtime.validation().requireSceneEnabled(scene);
         }
-        return caseSupport.uow.readOnly(tx -> {
+        return runtime.uow().readOnly(tx -> {
             var categories = new LinkedHashMap<String, Category>();
-            var defaults = new ArrayList<>(caseSupport.settings.categories());
+            var defaults = new ArrayList<>(runtime.settings().categories());
             Collections.sort(defaults);
             for (int index = 0; index < defaults.size(); index++) {
                 categories.put(defaults.get(index), Category.builtin(defaults.get(index), index));
@@ -55,20 +62,20 @@ public final class CatalogQueryService {
             } while (cursor != null);
             return categories.values().stream()
                     .filter(category -> scene == null || scene.isBlank()
-                            ? (caseSupport.categoryAllowed(tx, category.code(), null)
-                                    && caseSupport.settings.enabledScenes().stream()
+                            ? (runtime.validation().categoryAllowed(tx, category.code(), null)
+                                    && runtime.settings().enabledScenes().stream()
                                             .anyMatch(enabledScene -> category.supportsScene(enabledScene.name())))
-                            : caseSupport.categoryAllowed(tx, category.code(), scene))
+                            : runtime.validation().categoryAllowed(tx, category.code(), scene))
                     .sorted(Comparator.comparingInt(Category::sortOrder).thenComparing(Category::code))
                     .toList();
         });
     }
 
     public Map<String, Object> shop(String merchantId) {
-        return caseSupport.uow.readOnly(tx -> {
+        return runtime.uow().readOnly(tx -> {
             var merchant = tx.get(Merchant.class, merchantId);
             require(merchant.state().equals("ACTIVE"), "NOT_FOUND");
-            caseSupport.requireSellerTypeAllowed(merchant.sellerType());
+            runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
             var storefront = tx.find(Storefront.class, merchant.id());
             var result = new LinkedHashMap<String, Object>();
             result.put("merchantId", merchant.id());
@@ -99,12 +106,12 @@ public final class CatalogQueryService {
             String cursor) {
         String normalizedScene = blank(scene);
         if (normalizedScene != null) {
-            caseSupport.requireSceneEnabled(normalizedScene);
+            runtime.validation().requireSceneEnabled(normalizedScene);
         }
         String effectiveScene = normalizedScene != null
                 ? normalizedScene
-                : (caseSupport.settings.enabledScenes().size() == 1
-                        ? caseSupport.settings.enabledScenes().iterator().next().name()
+                : (runtime.settings().enabledScenes().size() == 1
+                        ? runtime.settings().enabledScenes().iterator().next().name()
                         : null);
         return catalogReads.readCatalog(tx -> {
             var rows = new ArrayList<Object>(CATALOG_PAGE_LIMIT);
@@ -119,7 +126,7 @@ public final class CatalogQueryService {
                         blank(spuId),
                         blank(saleMode),
                         blank(search),
-                        caseSupport.now(),
+                        runtime.now(),
                         scanCursor,
                         CATALOG_PAGE_LIMIT));
                 if (batchIds.isEmpty()) {
@@ -159,16 +166,16 @@ public final class CatalogQueryService {
     }
 
     public Cart cart(Actor actor) {
-        return caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, actor);
+        return runtime.uow().readOnly(tx -> {
+            authorization.user(tx, actor);
             return tx.find(Cart.class, actor.userId())
                     .orElse(new Cart(actor.userId(), -1, actor.userId(), List.of()));
         });
     }
 
     public Map<String, Object> cartView(Actor actor) {
-        return caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, actor);
+        return runtime.uow().readOnly(tx -> {
+            authorization.user(tx, actor);
             var cart = tx.find(Cart.class, actor.userId())
                     .orElse(new Cart(actor.userId(), -1, actor.userId(), List.of()));
             return cartViewProjector.project(tx, cart);

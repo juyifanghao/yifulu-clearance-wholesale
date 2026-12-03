@@ -15,13 +15,28 @@ import static com.yifulu.market.types.BusinessException.require;
 
 /** 角色定义和成员绑定的用例层。权限码本身由 PermissionCatalog 维护。 */
 public final class AuthorizationCases {
-    private final CaseSupport caseSupport;
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization authorization;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
+
     public AuthorizationCases(CaseSupport support) {
-        this.caseSupport = support;
+        this(support, support, support, support);
+    }
+
+    public AuthorizationCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     public RoleDefinition create(Actor actor, String key, ScalarRequests.RoleCreate command) {
-        return caseSupport.write(actor, "CreateRole", key, command, RoleDefinition.class,
+        return commandKernel.write(actor, "CreateRole", key, command, RoleDefinition.class,
                 tx -> {
                     RoleScopeType scope = authorizeScope(tx, actor, command.scopeType(), command.scopeId(), true);
                     validatePermissions(scope, command.permissions());
@@ -52,8 +67,8 @@ public final class AuthorizationCases {
                         }
                         cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
                     } while (cursor != null);
-                    String roleId = caseSupport.id("role");
-                    String claimKey = caseSupport.security
+                    String roleId = runtime.id("role");
+                    String claimKey = runtime.security()
                             .hash(scope.name() + "|" + scopeId + "|" + command.code());
                     require(tx.claimOwner("roleCode", claimKey).isEmpty(), "ROLE_CODE_CONFLICT");
                     try {
@@ -67,14 +82,14 @@ public final class AuthorizationCases {
                     var role = new RoleDefinition(roleId, 0, scope.name(), scopeId, command.code(),
                             command.name(), command.permissions(), true);
                     tx.save(role, -1);
-                    caseSupport.bumpPermissionRevision(tx, scope.name(), scopeId);
-                    caseSupport.emit(tx, actor, "RoleCreated", role);
+                    authorization.bumpPermissionRevision(tx, scope.name(), scopeId);
+                    eventJournal.emit(tx, actor, "RoleCreated", role);
                     return role;
                 });
     }
 
     public RoleDefinition update(Actor actor, String key, ScalarRequests.RoleUpdate command) {
-        return caseSupport.write(
+        return commandKernel.write(
                 actor,
                 "UpdateRole",
                 key,
@@ -102,8 +117,8 @@ public final class AuthorizationCases {
                     }
                     var next = old.update(command.name(), command.permissions(), command.enabled());
                     tx.save(next, old.version());
-                    caseSupport.bumpPermissionRevision(tx, scope.name(), old.scopeId());
-                    caseSupport.emit(tx, actor, "RoleUpdated", next);
+                    authorization.bumpPermissionRevision(tx, scope.name(), old.scopeId());
+                    eventJournal.emit(tx, actor, "RoleUpdated", next);
                     return next;
                 },
                 (tx, updatedRole) -> {
@@ -119,7 +134,7 @@ public final class AuthorizationCases {
     }
 
     public RoleBinding bind(Actor actor, String key, ScalarRequests.RoleBindingChange command) {
-        return caseSupport.write(actor, "ChangeRoleBinding", key, command, RoleBinding.class,
+        return commandKernel.write(actor, "ChangeRoleBinding", key, command, RoleBinding.class,
                 tx -> {
                     RoleScopeType scope = authorizeScope(tx, actor, command.scopeType(), command.scopeId(),
                             command.enabled());
@@ -189,17 +204,17 @@ public final class AuthorizationCases {
                                 tx.save(dup.enable(false), dup.version());
                             }
                         }
-                        caseSupport.bumpPermissionRevision(tx, scope.name(), scopeId);
+                        authorization.bumpPermissionRevision(tx, scope.name(), scopeId);
                     } else if (command.enabled()) {
                         next = new RoleBinding(detBindingId, 0, command.userId(), scope.name(), scopeId,
                                 role.id(), true);
                         tx.save(next, -1);
-                        caseSupport.bumpPermissionRevision(tx, scope.name(), scopeId);
+                        authorization.bumpPermissionRevision(tx, scope.name(), scopeId);
                     } else {
                         next = new RoleBinding(detBindingId, 0, command.userId(), scope.name(), scopeId,
                                 role.id(), false);
                     }
-                    caseSupport.emit(tx, actor, command.enabled() ? "RoleBound" : "RoleUnbound", next);
+                    eventJournal.emit(tx, actor, command.enabled() ? "RoleBound" : "RoleUnbound", next);
                     return next;
                 },
                 (tx, binding) -> {
@@ -221,7 +236,7 @@ public final class AuthorizationCases {
         record PendingMember(String merchantId, String userId, Set<String> roles) {}
         var pendingUsers = new ArrayList<PendingUser>();
         var pendingMembers = new ArrayList<PendingMember>();
-        caseSupport.uow.readOnly(tx -> {
+        runtime.uow().readOnly(tx -> {
             String userCursor = null;
             do {
                 var page = tx.query(UserAccount.class, new Repository.Query(null, null, null, userCursor, 200));
@@ -250,13 +265,13 @@ public final class AuthorizationCases {
             return null;
         });
         for (var pendingUser : pendingUsers) {
-            caseSupport.uow.transact(tx -> {
+            runtime.uow().transact(tx -> {
                 replacePresetRoles(tx, pendingUser.userId(), RoleScopeType.PLATFORM, "", pendingUser.roles());
                 return null;
             });
         }
         for (var pendingMember : pendingMembers) {
-            caseSupport.uow.transact(tx -> {
+            runtime.uow().transact(tx -> {
                 replacePresetRoles(tx, pendingMember.userId(), RoleScopeType.MERCHANT, pendingMember.merchantId(),
                         pendingMember.roles());
                 return null;
@@ -359,7 +374,7 @@ public final class AuthorizationCases {
             changed++;
         }
         if (changed > 0) {
-            caseSupport.bumpPermissionRevision(tx, scopeType.name(), target);
+            authorization.bumpPermissionRevision(tx, scopeType.name(), target);
         }
         return changed;
     }
@@ -397,17 +412,17 @@ public final class AuthorizationCases {
     }
 
     private String presetRoleId(RoleScopeType scopeType, String scopeId, String code) {
-        return "role_" + caseSupport.security.hash(scopeType.name() + "|" + scopeId + "|PRESET|" + code)
+        return "role_" + runtime.security().hash(scopeType.name() + "|" + scopeId + "|PRESET|" + code)
                 .substring(0, 40);
     }
 
     private String presetBindingId(String userId, RoleScopeType scopeType, String scopeId, String code) {
-        return "bind_" + caseSupport.security.hash(userId + "|" + scopeType.name() + "|" + scopeId + "|" + code)
+        return "bind_" + runtime.security().hash(userId + "|" + scopeType.name() + "|" + scopeId + "|" + code)
                 .substring(0, 40);
     }
 
     private String roleBindingId(String userId, RoleScopeType scopeType, String scopeId, String roleId) {
-        return "bind_" + caseSupport.security
+        return "bind_" + runtime.security()
                 .hash(userId + "|" + scopeType.name() + "|" + scopeId + "|ROLE|" + roleId)
                 .substring(0, 40);
     }
@@ -428,10 +443,10 @@ public final class AuthorizationCases {
             ReadRepository tx, Actor actor, RoleScopeType scope, String scopeId, boolean requireActiveMerchant) {
         require(scope != null, "INVALID_ROLE_SCOPE");
         if (scope.isPlatform()) {
-            caseSupport.role(tx, actor, "ADMIN");
+            authorization.role(tx, actor, "ADMIN");
         } else {
             String normalizedId = scope.normalizeScopeId(scopeId);
-            var merchant = caseSupport.merchant(tx, actor, normalizedId, "merchant.staff.manage");
+            var merchant = authorization.merchant(tx, actor, normalizedId, "merchant.staff.manage");
             if (requireActiveMerchant) {
                 require(!Set.of("REJECTED", "SUSPENDED").contains(merchant.state()), "MERCHANT_NOT_ACTIVE");
             }
@@ -442,7 +457,7 @@ public final class AuthorizationCases {
         var merchant = tx.get(Merchant.class, merchantId);
         if (merchant.ownerId().equals(actor.userId()))
             return;
-        var held = caseSupport.merchantPermissions(tx, actor, merchantId);
+        var held = authorization.merchantPermissions(tx, actor, merchantId);
         require(held.containsAll(requested), "PRIVILEGE_ESCALATION_FORBIDDEN");
     }
 

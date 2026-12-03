@@ -13,25 +13,31 @@ import java.util.*;
 
 /** 按供应商汇总代发订单明细与参考结算成本，支撑第一阶段线下对账（CSV/JSON 导出）。 */
 public final class SupplierReconciliationQueryService {
-    private final CaseSupport caseSupport;
+    private final ActorAuthorization authorization;
+    private final CaseRuntime runtime;
 
     public SupplierReconciliationQueryService(CaseSupport support) {
-        this.caseSupport = support;
+        this(support, support);
+    }
+
+    public SupplierReconciliationQueryService(ActorAuthorization authorization, CaseRuntime runtime) {
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
     public Map<String, Object> report(Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
-        return caseSupport.uow.readOnly(tx -> {
-            caseSupport.user(tx, actor);
+        return runtime.uow().readOnly(tx -> {
+            authorization.user(tx, actor);
             String resolvedMerchant = blank(merchantId);
             String resolvedSupplier = blank(supplierId);
             if (resolvedMerchant != null) {
                 resolvedMerchant = Checks.text(resolvedMerchant, "MERCHANT", 80);
-                if (!caseSupport.hasMerchantAny(tx, actor, resolvedMerchant,
+                if (!authorization.hasMerchantAny(tx, actor, resolvedMerchant,
                         Set.of("merchant.order.read", "merchant.order.ship"))) {
-                    caseSupport.platform(tx, actor, "platform.reconciliation.read");
+                    authorization.platform(tx, actor, "platform.reconciliation.read");
                 }
             } else {
-                caseSupport.platform(tx, actor, "platform.reconciliation.read");
+                authorization.platform(tx, actor, "platform.reconciliation.read");
             }
             if (resolvedSupplier != null) {
                 resolvedSupplier = Checks.text(resolvedSupplier, "SUPPLIER_ID", 80);
@@ -194,7 +200,7 @@ public final class SupplierReconciliationQueryService {
             var out = new LinkedHashMap<String, Object>();
             out.put("merchantId", resolvedMerchant == null ? "" : resolvedMerchant);
             out.put("supplierId", resolvedSupplier == null ? "" : resolvedSupplier);
-            out.put("generatedAt", caseSupport.now());
+            out.put("generatedAt", runtime.now());
             out.put("summary", summary);
             out.put("rows", rows);
             return out;

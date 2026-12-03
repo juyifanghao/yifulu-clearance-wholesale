@@ -39,12 +39,19 @@ final class ResourceListEnricher {
     private static final Set<String> MERCHANT_INVENTORY_PERMISSIONS = Set.of(
             "merchant.inventory.read", "merchant.inventory.adjust");
 
-    private final CaseSupport caseSupport;
+    private final ActorAuthorization authorization;
+    private final CaseRuntime runtime;
     private final ResourceMaskingPolicy maskingPolicy;
 
     ResourceListEnricher(CaseSupport caseSupport, ResourceMaskingPolicy maskingPolicy) {
-        this.caseSupport = Objects.requireNonNull(caseSupport);
-        this.maskingPolicy = Objects.requireNonNull(maskingPolicy);
+        this(caseSupport, caseSupport, maskingPolicy);
+    }
+
+    ResourceListEnricher(
+            ActorAuthorization authorization, CaseRuntime runtime, ResourceMaskingPolicy maskingPolicy) {
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.maskingPolicy = Objects.requireNonNull(maskingPolicy, "maskingPolicy");
     }
 
     ReadPage projectDispatchPage(ReadRepository tx, ReadPage page, Function<SupplierDispatchView, ?> mapper) {
@@ -81,9 +88,9 @@ final class ResourceListEnricher {
         var wholesaleIds = new ArrayList<String>();
         var clearanceIds = new ArrayList<String>();
         var merchantIds = new LinkedHashSet<String>();
-        boolean isAdmin = caseSupport.platformRoles(tx, actor).contains("ADMIN");
+        boolean isAdmin = authorization.platformRoles(tx, actor).contains("ADMIN");
         boolean canReviewCondition = platformScope
-                && caseSupport.hasPlatformPermission(tx, actor, "platform.clearance.review");
+                && authorization.hasPlatformPermission(tx, actor, "platform.clearance.review");
         var invPermByMerchant = new HashMap<String, Boolean>();
         var allowedStockIds = new ArrayList<String>();
         for (Object raw : page.items()) {
@@ -98,7 +105,7 @@ final class ResourceListEnricher {
             boolean canReadInv = invPermByMerchant.computeIfAbsent(
                     listing.merchantId(),
                     merchantId -> isAdmin
-                            || caseSupport.hasMerchantAny(tx, actor, merchantId, MERCHANT_INVENTORY_PERMISSIONS));
+                            || authorization.hasMerchantAny(tx, actor, merchantId, MERCHANT_INVENTORY_PERMISSIONS));
             if (canReadInv || canReviewCondition && listing.scene().equals("CLEARANCE")) {
                 allowedStockIds.add(listing.stockId());
             }
@@ -114,7 +121,7 @@ final class ResourceListEnricher {
                 : tx.findAll(InventoryItem.class, allowedStockIds);
         var merchants = tx.findAll(Merchant.class, merchantIds);
         var storefronts = tx.findAll(Storefront.class, merchantIds);
-        Instant now = caseSupport.now();
+        Instant now = runtime.now();
 
         var enriched = new ArrayList<Object>(listings.size());
         for (var listing : listings) {
@@ -247,7 +254,7 @@ final class ResourceListEnricher {
         }
         var lots = tx.findAll(ClearanceLot.class, lotIds);
         var listings = tx.findAll(Listing.class, lotIds);
-        Instant now = caseSupport.now();
+        Instant now = runtime.now();
         boolean buyerScope = !"platform".equals(scope) && !"merchant".equals(scope);
         var enriched = new ArrayList<Object>(quotes.size());
         for (var quotation : quotes) {
@@ -310,7 +317,7 @@ final class ResourceListEnricher {
                     options.put(
                             line,
                             HistoricalRefundAllocation.options(
-                                    tx, caseSupport.codec, order, line, shipments, active, afterSales));
+                                    tx, runtime.codec(), order, line, shipments, active, afterSales));
                 }
             }
             row.put("_refundSourceOptions", options);
@@ -346,8 +353,8 @@ final class ResourceListEnricher {
                 && order.merchantId().equals(afterSales.merchantId())
                 && order.ownerId().equals(afterSales.ownerId())
                 && !afterSales.ownerId().equals(actor.userId())
-                && !caseSupport.isMerchantMember(tx, actor, afterSales.merchantId())
-                && caseSupport.hasPlatformPermission(tx, actor, "platform.aftersales.decide");
+                && !authorization.isMerchantMember(tx, actor, afterSales.merchantId())
+                && authorization.hasPlatformPermission(tx, actor, "platform.aftersales.decide");
     }
 
     private void attachHistoricalShipmentOptions(
@@ -364,7 +371,7 @@ final class ResourceListEnricher {
             for (String line : sourceOrder.refundBudget().inTransitRefundedQty().keySet()) {
                 byLine.put(
                         line,
-                        OrderShipments.refundBalance(tx, caseSupport.codec, sourceOrder, shipments, line));
+                        OrderShipments.refundBalance(tx, runtime.codec(), sourceOrder, shipments, line));
             }
             return byLine;
         });
