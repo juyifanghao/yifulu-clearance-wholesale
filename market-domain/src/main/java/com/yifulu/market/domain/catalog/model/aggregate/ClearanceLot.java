@@ -40,8 +40,8 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         Checks.text(category, "CATEGORY", 80);
         ClearanceSaleMode parsedSaleMode = ClearanceSaleMode.parse(saleMode);
         saleMode = parsedSaleMode.name();
+        require(assets != null && !assets.isEmpty() && assets.size() <= 100, CatalogErrorCode.INVALID_ASSET_LINES);
         assets = List.copyOf(assets);
-        require(!assets.isEmpty() && assets.size() <= 100, CatalogErrorCode.INVALID_ASSET_LINES);
         require(assets.stream()
                 .map(asset -> asset.assetRef().strip().toUpperCase(Locale.ROOT))
                 .distinct()

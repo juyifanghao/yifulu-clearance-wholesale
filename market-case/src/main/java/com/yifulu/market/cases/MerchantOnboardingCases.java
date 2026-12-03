@@ -255,7 +255,10 @@ public final class MerchantOnboardingCases {
                 throw new BusinessException(CommonErrorCode.SELLER_TYPE_NOT_ENABLED);
             }
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
-            runtime.validation().evidence(tx, actor, List.of(command.qualificationRef()));
+            runtime.validation().evidence(
+                    tx,
+                    actor,
+                    command.qualificationRef() == null ? List.of() : List.of(command.qualificationRef()));
             require(
                     tx.get(Evidence.class, command.qualificationRef()).purposeEnum().isQualification(),
                     OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);

@@ -111,7 +111,9 @@ public final class AuthorizationCases {
                     authorizeScope(tx, actor, scope, existingRole.scopeId(), true);
                     if (scope.isMerchant()) {
                         requireSubsetGrant(tx, actor, existingRole.scopeId(), existingRole.permissions());
-                        if (command.permissions() != null && PermissionCatalog.ALL.containsAll(command.permissions())) {
+                        if (command.permissions() != null
+                                && command.permissions().stream().allMatch(Objects::nonNull)
+                                && PermissionCatalog.ALL.containsAll(command.permissions())) {
                             requireSubsetGrant(tx, actor, existingRole.scopeId(), command.permissions());
                         }
                     }
@@ -500,7 +502,9 @@ public final class AuthorizationCases {
     }
 
     private static void validatePermissions(RoleScopeType scope, Set<String> permissions) {
-        require(permissions != null && PermissionCatalog.ALL.containsAll(permissions),
+        require(permissions != null
+                && permissions.stream().allMatch(Objects::nonNull)
+                && PermissionCatalog.ALL.containsAll(permissions),
                 IdentityErrorCode.UNKNOWN_PERMISSION_CODE);
         String prefix = scope.permissionPrefix();
         require(permissions.stream().allMatch(permission -> permission.startsWith(prefix)),

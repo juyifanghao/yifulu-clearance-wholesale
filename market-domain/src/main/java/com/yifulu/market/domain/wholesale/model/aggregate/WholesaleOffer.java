@@ -39,8 +39,8 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         Checks.text(unit, "UNIT", 30);
         Checks.qty(minOrderQty);
         Checks.qty(purchaseStep);
+        require(tiers != null && !tiers.isEmpty() && tiers.size() <= 30, WholesaleErrorCode.INVALID_TIERS);
         tiers = List.copyOf(tiers);
-        require(!tiers.isEmpty() && tiers.size() <= 30, WholesaleErrorCode.INVALID_TIERS);
         require(tiers.get(0).threshold() == 1, WholesaleErrorCode.FIRST_TIER_MUST_START_AT_ONE);
         for (int i = 1; i < tiers.size(); i++) {
             require(tiers.get(i).threshold() > tiers.get(i - 1).threshold(),
@@ -53,8 +53,8 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
         deliveryMethods = Set.copyOf(deliveryMethods);
         Checks.amount(deliveryFeeCents);
         Checks.text(description, "DESCRIPTION", 3000);
+        require(images != null && !images.isEmpty() && images.size() <= 12, SharedDomainErrorCode.IMAGES_REQUIRED);
         images = List.copyOf(images);
-        require(!images.isEmpty() && images.size() <= 12, SharedDomainErrorCode.IMAGES_REQUIRED);
         if (specs == null || specs.isEmpty())
             specs = Map.of();
         else {

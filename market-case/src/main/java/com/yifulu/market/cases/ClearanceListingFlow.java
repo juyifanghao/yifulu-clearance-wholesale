@@ -56,7 +56,9 @@ final class ClearanceListingFlow {
                     merchant.sell(command.category());
                     validation.requireSellerTypeAllowed(merchant.sellerType());
                     validation.requireCategory(tx, command.category(), MarketScene.CLEARANCE.name());
+                    require(command.expiresAt() != null, CommonErrorCode.INVALID_INSTANT);
                     require(runtime.now().isBefore(command.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
+                    require(command.disclosure() != null, CatalogErrorCode.INVALID_CONDITION);
                     validation.productImages(tx, actor, command.disclosure().images());
                     ListingLifecycleCases.validateSupplier(
                             tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
@@ -139,7 +141,9 @@ final class ClearanceListingFlow {
                     require(!listing.isPublished(), CommonErrorCode.SUSPEND_BEFORE_REVISION);
                     require(stock.reserved() == 0, CatalogErrorCode.RESERVED_LOT_CANNOT_CHANGE);
                     require(!old.isTakeAll() || stock.sold() == 0, CatalogErrorCode.LOT_ALREADY_SOLD);
+                    require(command.expiresAt() != null, CommonErrorCode.INVALID_INSTANT);
                     require(command.expiresAt().isAfter(runtime.now()), CatalogErrorCode.LISTING_EXPIRED);
+                    require(command.disclosure() != null, CatalogErrorCode.INVALID_CONDITION);
                     runtime.validation().productImages(tx, actor, command.disclosure().images());
                     // 2. 解析履约归属与代发供应商，落库新版批次并重置挂牌为待审核
                     FulfillmentMode resolvedMode = command.fulfillmentMode() == null
