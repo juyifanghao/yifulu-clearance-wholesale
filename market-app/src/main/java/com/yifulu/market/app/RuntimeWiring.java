@@ -172,6 +172,7 @@ public final class RuntimeWiring implements AutoCloseable {
             blobStore = new LocalBlobStore(dataDir.resolve("private-evidence"), minDiskBytes);
             var merchant = new MerchantOnboardingCases(commandKernel, actorAuth, eventJournal, caseRuntime,
                     authorization);
+            merchant.backfillLegacyPayeeClaims();
             var listing = new ListingLifecycleCases(commandKernel, actorAuth, eventJournal, caseRuntime);
             var inventory = new InventoryCases(commandKernel, actorAuth, eventJournal, caseRuntime);
             var cart = new CartCases(commandKernel, actorAuth, eventJournal, caseRuntime);
