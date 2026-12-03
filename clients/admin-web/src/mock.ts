@@ -218,7 +218,7 @@ export const initialProducts: Product[] = [
       { threshold: 1, unitPrice: 29.8 },
       { threshold: 200, unitPrice: 27.8 },
     ],
-    quoteStatus: "ABNORMAL",
+    quoteStatus: "NORMAL",
     stockSource: "SELF",
     reason: "资质附件待补充",
   },

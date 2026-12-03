@@ -548,6 +548,7 @@ async function registerChecks(ctx) {
       const reconSrc = readWeb("pages/finance/ReconciliationSection.tsx");
       const finPageSrc = readWeb("pages/PlatformFinancePage.tsx");
       const checkoutWebSrc = readWeb("pages/storefront/CheckoutModal.tsx");
+      const listingAvailabilitySrc = readWeb("domain/listingAvailability.ts");
       const buyerCenterSrc = readWeb("pages/storefront/BuyerCenterView.tsx");
       const widgetsSrc = readWeb("pages/storefront/StorefrontWidgets.tsx");
       const settingsSrc = readWeb("pages/management/SettingsPage.tsx");
@@ -562,8 +563,12 @@ async function registerChecks(ctx) {
 
       // 1. Eliminate illegal 平台代收 wording across web & mini-program
       assert(!checkoutWebSrc.includes("平台代收"), "CheckoutModal must not claim 平台代收");
+      assert(!listingAvailabilitySrc.includes("平台代收"), "listingAvailability must not claim 平台代收");
       assert(!mpCheckoutSrc.includes("平台代收"), "Mini-program checkout must not claim 平台代收");
-      assert(checkoutWebSrc.includes("按商家登记收款主体直收"));
+      assert(
+        checkoutWebSrc.includes("resolveCommercialDisclosures") &&
+          listingAvailabilitySrc.includes("按商家登记收款主体直收"),
+      );
       assert(mpCheckoutSrc.includes("商家直收"));
 
       // 2. PaymentsSection bank arrival timestamp, amount confirmation, PAYMENT_EXCEPTION warning & UTC+8

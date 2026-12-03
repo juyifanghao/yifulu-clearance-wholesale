@@ -31,6 +31,10 @@ import {
 } from "./storefrontFormat";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import {
+  isListingUnavailableError,
+  resolveListingUnavailableMessage,
+} from "../../domain/listingAvailability";
+import {
   PriceDisplay,
   ProductPhoto,
   SellerBadge,
@@ -64,6 +68,7 @@ export function ProductDetailModal({
   onBuyNow,
   onAddBatchToCart,
   onActiveListingChange,
+  onListingUnavailable,
   onRequireLogin,
   onOpenMyQuotes,
   onNotify,
@@ -82,6 +87,7 @@ export function ProductDetailModal({
     idempotencyKey?: string,
   ) => Promise<void>;
   onActiveListingChange?: (nextItem: CatalogItem) => void;
+  onListingUnavailable?: (listingId: string) => void;
   onRequireLogin: (afterLogin: () => void) => void;
   onOpenMyQuotes: (subTab?: BuyerInquirySubTab) => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
@@ -89,6 +95,7 @@ export function ProductDetailModal({
   const [activeId, setActiveId] = useState(initialItem.id);
   const activeIdRef = useRef(initialItem.id);
   const onActiveListingChangeRef = useRef(onActiveListingChange);
+  const onListingUnavailableRef = useRef(onListingUnavailable);
   const pendingBatchIdemKeyRef = useRef<{
     signature: string;
     key: string;
@@ -97,8 +104,12 @@ export function ProductDetailModal({
   useEffect(() => {
     onActiveListingChangeRef.current = onActiveListingChange;
   }, [onActiveListingChange]);
+  useEffect(() => {
+    onListingUnavailableRef.current = onListingUnavailable;
+  }, [onListingUnavailable]);
   const [detail, setDetail] = useState<CatalogDetail>(initialItem);
   const [loading, setLoading] = useState(true);
+  const [unavailableReason, setUnavailableReason] = useState("");
   const [activeImageIdx, setActiveImageIdx] = useState(0);
 
   // Single-SKU / Clearance quantity
@@ -170,12 +181,14 @@ export function ProductDetailModal({
     let cancelled = false;
     setLoading(true);
     setInlineError("");
+    setUnavailableReason("");
     storefrontApi
       .loadCatalogDetail(activeId)
       .then((loaded) => {
         if (cancelled) return;
         activeIdRef.current = loaded.id;
         setDetail(loaded);
+        setUnavailableReason("");
         setActiveImageIdx(0);
         const defaultQty =
           loaded.scene === "CLEARANCE" && loaded.saleMode === "TAKE_ALL"
@@ -189,9 +202,15 @@ export function ProductDetailModal({
         onActiveListingChangeRef.current?.(loaded);
       })
       .catch((err) => {
-        if (!cancelled) {
-          setInlineError(translateStorefrontError(err, "商品详情加载失败"));
+        if (cancelled) return;
+        if (isListingUnavailableError(err)) {
+          setUnavailableReason(resolveListingUnavailableMessage(err));
+          setPanelMode("none");
+          setDrawerError("");
+          onListingUnavailableRef.current?.(activeId);
+          return;
         }
+        setInlineError(translateStorefrontError(err, "商品详情加载失败"));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -446,6 +465,7 @@ export function ProductDetailModal({
   };
 
   const triggerBuyNow = () => {
+    if (unavailableReason) return;
     if (isMultiSku) {
       if (matrixSummary.buyNowError) {
         setInlineError(matrixSummary.buyNowError);
@@ -479,6 +499,7 @@ export function ProductDetailModal({
   };
 
   const triggerAddCart = async () => {
+    if (unavailableReason) return;
     let entriesToAdd: Array<{ listingId: string; quantity: number }> = [];
     if (isMultiSku) {
       if (matrixSummary.addCartError) {
@@ -529,6 +550,22 @@ export function ProductDetailModal({
         await onAddBatchToCart(entriesToAdd, idemKey);
         pendingBatchIdemKeyRef.current = null;
       } catch (cause) {
+        if (isListingUnavailableError(cause)) {
+          const unavailableMsg = resolveListingUnavailableMessage(cause);
+          const singleActiveListing =
+            entriesToAdd.length === 1 && entriesToAdd[0].listingId === detail.id;
+          if (singleActiveListing) {
+            setUnavailableReason(unavailableMsg);
+            setPanelMode("none");
+            setDrawerError("");
+            onListingUnavailableRef.current?.(detail.id);
+          } else {
+            setInlineError(unavailableMsg);
+            onListingUnavailableRef.current?.("");
+          }
+          onNotify(unavailableMsg, "warning");
+          return;
+        }
         const msg = translateStorefrontError(cause, "加入进货单失败");
         setInlineError(msg);
         onNotify(msg, "warning");
@@ -548,6 +585,7 @@ export function ProductDetailModal({
 
   const submitBid = async (event: FormEvent) => {
     event.preventDefault();
+    if (unavailableReason) return;
     const qty = isTakeAll
       ? 1
       : snapQuantity(parsedQty || minQty, minQty, stepQty, detail.available);
@@ -566,6 +604,15 @@ export function ProductDetailModal({
         setBidPriceYuan("");
         setBidNote("");
       } catch (cause) {
+        if (isListingUnavailableError(cause)) {
+          const unavailableMsg = resolveListingUnavailableMessage(cause);
+          setUnavailableReason(unavailableMsg);
+          setPanelMode("none");
+          setDrawerError("");
+          onListingUnavailableRef.current?.(detail.id);
+          onNotify(unavailableMsg, "warning");
+          return;
+        }
         setDrawerError(translateStorefrontError(cause, "提交议价失败"));
       } finally {
         setSubmittingAction(false);
@@ -583,6 +630,7 @@ export function ProductDetailModal({
 
   const submitVisit = async (event: FormEvent) => {
     event.preventDefault();
+    if (unavailableReason) return;
     const dt = new Date(`${visitDate}T${visitTime || "10:00"}:00+08:00`);
     if (!Number.isFinite(dt.getTime())) {
       setDrawerError("请选择有效的预约看货日期与时间");
@@ -601,6 +649,15 @@ export function ProductDetailModal({
         setPanelMode("none");
         setVisitNote("");
       } catch (cause) {
+        if (isListingUnavailableError(cause)) {
+          const unavailableMsg = resolveListingUnavailableMessage(cause);
+          setUnavailableReason(unavailableMsg);
+          setPanelMode("none");
+          setDrawerError("");
+          onListingUnavailableRef.current?.(detail.id);
+          onNotify(unavailableMsg, "warning");
+          return;
+        }
         setDrawerError(translateStorefrontError(cause, "预约看货提交失败"));
       } finally {
         setSubmittingAction(false);
@@ -640,6 +697,34 @@ export function ProductDetailModal({
         </nav>
       </div>
 
+      {unavailableReason ? (
+        <div
+          className="sf-state-box sf-state-error"
+          role="alert"
+          data-testid="product-unavailable-state"
+        >
+          <h3>该商品已下架或不存在</h3>
+          <p>{unavailableReason}</p>
+          <p>当前商品状态已发生变更，商城货源目录已自动同步最新状态。</p>
+          <div className="sf-foot-btn-pair">
+            <button
+              type="button"
+              className="sf-btn sf-btn-primary"
+              onClick={onGoHome}
+            >
+              返回商城首页
+            </button>
+            <button
+              type="button"
+              className="sf-btn sf-btn-outline"
+              onClick={onClose}
+            >
+              返回商品列表
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
       <section className="sf-detail-card">
         <div className="sf-detail-main-grid">
           <div className="sf-detail-gallery">
@@ -1666,6 +1751,8 @@ export function ProductDetailModal({
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

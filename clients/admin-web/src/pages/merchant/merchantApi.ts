@@ -728,7 +728,7 @@ export async function loadMerchantWholesaleCatalog(
       unit: detail.unit,
       tiers,
       quoteStatus:
-        listingState === "SUSPENDED" || listingState === "REJECTED"
+        listingState === "REJECTED"
           ? "ABNORMAL"
           : listingState === "PENDING_REVIEW"
             ? "PENDING"

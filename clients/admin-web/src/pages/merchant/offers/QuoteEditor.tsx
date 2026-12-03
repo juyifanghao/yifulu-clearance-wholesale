@@ -26,7 +26,12 @@ import {
   type MerchantWholesaleDetail,
 } from "../merchantApi";
 import { SupplierDrawer } from "../shared";
-import { type EditorTab, formatDiscountTag, parseSpecsText } from "./offerHelpers";
+import {
+  type EditorTab,
+  formatDiscountTag,
+  parseSpecsText,
+  resolveOfferDisplayReason,
+} from "./offerHelpers";
 
 export function QuoteEditor({
   product,
@@ -575,10 +580,10 @@ export function QuoteEditor({
           </div>
         </div>
 
-        {product.reason && (
+        {resolveOfferDisplayReason(product) && (
           <div className="supplier-inline-error">
             <Icon name="alert" size={15} />
-            审核说明：{product.reason}
+            审核说明：{resolveOfferDisplayReason(product)}
           </div>
         )}
 

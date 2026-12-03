@@ -47,8 +47,12 @@ import {
   type EditorTab,
   type PublishMode,
   type WholesaleCloneSeed,
+  computeOfferStatusCounts,
+  deriveOfferQuoteStatus,
+  matchesOfferStatusTab,
   parseSpecsText,
   productTone,
+  resolveOfferDisplayReason,
 } from "./offers/offerHelpers";
 import { MixedBatchPolicyDrawer } from "./offers/MixedBatchPolicyDrawer";
 import { WholesaleCreateDrawer } from "./offers/WholesaleCreateDrawer";
@@ -75,7 +79,10 @@ export function OffersPage({
   loading?: boolean;
   onProductsChange: (products: Product[]) => void;
   onRefreshProducts?: () => Promise<void> | void;
-  onStatus: (product: Product, status: ProductStatus) => Promise<void> | void;
+  onStatus: (
+    product: Product,
+    status: ProductStatus,
+  ) => Promise<boolean | void> | boolean | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [tab, setTab] = useState<QuoteTab>("all");
@@ -325,17 +332,7 @@ export function OffersPage({
     [resolveDetail],
   );
 
-  const counts = {
-    all: wholesale.length,
-    published: wholesale.filter((item) => item.status === "PUBLISHED").length,
-    suspended: wholesale.filter((item) => item.status === "SUSPENDED").length,
-    pending: wholesale.filter((item) => item.status === "PENDING_REVIEW")
-      .length,
-    abnormal: wholesale.filter(
-      (item) =>
-        item.quoteStatus === "ABNORMAL" || item.status === "REJECTED",
-    ).length,
-  };
+  const counts = computeOfferStatusCounts(wholesale);
 
   const categories = useMemo(
     () =>
@@ -346,16 +343,7 @@ export function OffersPage({
   );
 
   const filtered = wholesale.filter((product) => {
-    if (tab === "published" && product.status !== "PUBLISHED") return false;
-    if (tab === "suspended" && product.status !== "SUSPENDED") return false;
-    if (tab === "pending" && product.status !== "PENDING_REVIEW") return false;
-    if (
-      tab === "abnormal" &&
-      product.quoteStatus !== "ABNORMAL" &&
-      product.status !== "REJECTED"
-    ) {
-      return false;
-    }
+    if (!matchesOfferStatusTab(product, tab)) return false;
     if (
       categoryFilter !== "全部商品分类" &&
       product.category !== categoryFilter
@@ -513,25 +501,28 @@ export function OffersPage({
   const handleStatusChange = async (
     product: Product,
     nextStatus: ProductStatus,
-  ) => {
-    await onStatus(product, nextStatus);
+  ): Promise<boolean> => {
+    const ok = await onStatus(product, nextStatus);
+    if (ok === false) return false;
     setLiveItems((prev) =>
       prev.map((item) =>
         item.id === product.id
           ? {
               ...item,
               status: nextStatus,
-              quoteStatus:
-                nextStatus === "SUSPENDED" || nextStatus === "REJECTED"
-                  ? "ABNORMAL"
+              quoteStatus: deriveOfferQuoteStatus(nextStatus),
+              reason:
+                nextStatus === "SUSPENDED"
+                  ? "工作台下架"
                   : nextStatus === "PENDING_REVIEW"
-                    ? "PENDING"
-                    : "NORMAL",
+                    ? undefined
+                    : item.reason,
               updatedAt: "刚刚",
             }
           : item,
       ),
     );
+    return true;
   };
 
   const handleResubmit = async (product: Product) => {
@@ -576,11 +567,16 @@ export function OffersPage({
     }
     setBatchBusy(true);
     try {
+      let succeeded = 0;
       for (const product of targets) {
-        await handleStatusChange(product, "SUSPENDED");
+        if (await handleStatusChange(product, "SUSPENDED")) {
+          succeeded += 1;
+        }
       }
-      setSelected(new Set());
-      onNotify(`已完成 ${targets.length} 个商品下架`, "success");
+      if (succeeded > 0) {
+        setSelected(new Set());
+        onNotify(`已完成 ${succeeded} 个商品下架`, "success");
+      }
     } finally {
       setBatchBusy(false);
     }
@@ -952,7 +948,9 @@ export function OffersPage({
                               ? "待审核"
                               : "已驳回"}
                       </i>
-                      {product.reason && <small>{product.reason}</small>}
+                      {resolveOfferDisplayReason(product) && (
+                        <small>{resolveOfferDisplayReason(product)}</small>
+                      )}
                     </span>
                     <span className="offer-actions">
                       <button

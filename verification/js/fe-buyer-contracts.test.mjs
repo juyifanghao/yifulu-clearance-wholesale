@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
@@ -16,6 +17,7 @@ const buyerOrderView = await loadDomain("buyerOrderView.ts");
 const timelineDomain = await loadDomain("afterSalesTimeline.ts");
 const invoiceDomain = await loadDomain("invoicePresentation.ts");
 const errorCatalog = await loadDomain("errorCatalog.ts");
+const listingAvailability = await loadDomain("listingAvailability.ts");
 const mpErrors = createRequire(import.meta.url)("../../clients/mini-program/utils/errors.js");
 
 test("Issue #115: late bank payment exception never renders as pending payment and clearly reports paused fulfillment", () => {
@@ -224,4 +226,109 @@ test("Issue #118: reissued blue invoice clearly marks prior red-flush as histori
   assert.equal(rejectedResubmit.isHistoricalRedFlush, true);
   assert.equal(rejectedResubmit.redFlushTargetBlueInvoiceNo, "INV-4811");
   assert.ok(rejectedResubmit.financeRedFlushSummary.startsWith("历史红字号："));
+});
+
+test("Issue #154: listing availability classifier recognizes authoritative unavailable errors and ignores transient errors", () => {
+  assert.equal(
+    listingAvailability.isListingUnavailableError({ code: "LISTING_NOT_PUBLISHED", status: 422 }),
+    true,
+  );
+  assert.equal(
+    listingAvailability.isListingUnavailableError({ code: "NOT_FOUND", status: 404 }),
+    true,
+  );
+  assert.equal(
+    listingAvailability.isListingUnavailableError({ code: "MERCHANT_NOT_ACTIVE", status: 422 }),
+    true,
+  );
+  assert.equal(
+    listingAvailability.isListingUnavailableError({ status: 404 }),
+    true,
+  );
+
+  // Transient / non-unavailability errors MUST NOT falsely trigger "商品已下架"
+  for (const nonUnavailable of [
+    { code: "INSUFFICIENT_STOCK", status: 409 },
+    { code: "CHECKOUT_CHANGED_REPREVIEW", status: 409 },
+    { code: "INTERNAL_ERROR", status: 500 },
+    new TypeError("Failed to fetch"),
+    null,
+    undefined,
+  ]) {
+    assert.equal(listingAvailability.isListingUnavailableError(nonUnavailable), false);
+  }
+
+  assert.match(
+    listingAvailability.resolveListingUnavailableMessage({ code: "LISTING_NOT_PUBLISHED", status: 422 }),
+    /尚未上架|已下架/,
+  );
+  assert.match(
+    listingAvailability.resolveListingUnavailableMessage({ code: "NOT_FOUND", status: 404 }),
+    /已下架|不存在/,
+  );
+});
+
+test("Issue #154: commercial disclosures never fabricate MERCHANT or 认证经营主体 when seller metadata is missing", () => {
+  const unknown = listingAvailability.resolveCommercialDisclosures({
+    shopSellerType: undefined,
+    detailSellerType: undefined,
+    shopLegalName: undefined,
+    shopName: undefined,
+    detailMerchantName: undefined,
+    method: "SHIP",
+    fulfillmentModes: [],
+    displayFreightCents: 0,
+  });
+  assert.equal(unknown.sellerTypeKnown, false);
+  assert.equal(unknown.effectiveSellerType, undefined);
+  assert.equal(unknown.isSelfOperated, false);
+  assert.equal(unknown.sellerAndPayeeText.includes("认证经营主体"), false);
+  assert.equal(unknown.sellerAndPayeeText.includes("入驻商家"), false);
+  assert.equal(unknown.invoiceRuleText.includes("认证经营主体"), false);
+
+  const selfOperated = listingAvailability.resolveCommercialDisclosures({
+    shopSellerType: "SELF_OPERATED",
+    shopLegalName: "浙江易富路自营供应链有限公司",
+    method: "PICKUP",
+    chosenPickupStoreName: "萧山中心自提店",
+    fulfillmentModes: ["COMPANY_WAREHOUSE"],
+    displayFreightCents: 0,
+  });
+  assert.equal(selfOperated.sellerTypeKnown, true);
+  assert.equal(selfOperated.effectiveSellerType, "SELF_OPERATED");
+  assert.equal(selfOperated.isSelfOperated, true);
+  assert.match(selfOperated.sellerAndPayeeText, /平台自营（浙江易富路自营供应链有限公司）/);
+  assert.match(selfOperated.invoiceRuleText, /平台自营开具/);
+
+  const merchant = listingAvailability.resolveCommercialDisclosures({
+    detailSellerType: "FACTORY",
+    detailMerchantName: "义乌源头厂",
+    method: "SHIP",
+    fulfillmentModes: ["SUPPLIER_DROPSHIP"],
+    displayFreightCents: 1500,
+  });
+  assert.equal(merchant.sellerTypeKnown, true);
+  assert.equal(merchant.effectiveSellerType, "FACTORY");
+  assert.equal(merchant.isSelfOperated, false);
+  assert.match(merchant.sellerAndPayeeText, /入驻商家「义乌源头厂」/);
+  assert.match(merchant.invoiceRuleText, /由「义乌源头厂」开具/);
+  assert.equal(merchant.freightRuleText, "¥15.00 · 下单锁价");
+
+  // Source wiring guards for ProductDetailModal & CheckoutModal
+  const detailSrc = fs.readFileSync(
+    new URL("../../clients/admin-web/src/pages/storefront/ProductDetailModal.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(detailSrc, /isListingUnavailableError/);
+  assert.match(detailSrc, /data-testid="product-unavailable-state"/);
+
+  const checkoutSrc = fs.readFileSync(
+    new URL("../../clients/admin-web/src/pages/storefront/CheckoutModal.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(checkoutSrc, /data-testid="checkout-unavailable-state"/);
+  assert.match(checkoutSrc, /resolveCommercialDisclosures/);
+  assert.doesNotMatch(checkoutSrc, /认证经营主体/);
+  assert.doesNotMatch(checkoutSrc, /\?\?\s*"MERCHANT"/);
+  assert.doesNotMatch(checkoutSrc, /\|\|\s*"MERCHANT"/);
 });
