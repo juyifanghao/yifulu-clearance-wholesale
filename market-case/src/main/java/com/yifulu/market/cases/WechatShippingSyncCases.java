@@ -31,12 +31,14 @@ import static com.yifulu.market.types.BusinessException.require;
  * 3. 支持财务/运维在补齐凭证或排障后手动重试失败/跳过的记录。
  */
 public final class WechatShippingSyncCases {
+    public static final String LEASE_WECHAT_SHIPPING_SWEEP = "job:wechatShipping.sweep";
     private static final Actor SYSTEM = new Actor("system-wechat-shipping");
     private final CommandKernel commandKernel;
     private final ActorAuthorization authorization;
     private final EventJournal eventJournal;
     private final CaseRuntime runtime;
     private final WechatShippingPort port;
+    private final JobLeaseCoordinator leaseCoordinator;
 
     public WechatShippingSyncCases(CaseSupport support, WechatShippingPort port) {
         this(support, support, support, support, port);
@@ -53,6 +55,7 @@ public final class WechatShippingSyncCases {
         this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.port = port;
+        this.leaseCoordinator = new JobLeaseCoordinator(this.runtime);
     }
 
     public boolean configured() {
@@ -75,7 +78,7 @@ public final class WechatShippingSyncCases {
             return;
         }
         OutboxEventType eventType = eventTypeOpt.get();
-        var shipmentOpt = tx.find(Shipment.class, event.aggregateId());
+        var shipmentOpt = tx.findForUpdate(Shipment.class, event.aggregateId());
         if (shipmentOpt.isEmpty())
             return;
         var shipment = shipmentOpt.get();
@@ -83,7 +86,7 @@ public final class WechatShippingSyncCases {
         String expressCompany = shipment.method() == DeliveryMethod.PICKUP
                 ? ""
                 : WechatShippingSync.resolveExpressCompany(shipment.carrierCode(), shipment.carrier());
-        var existingOpt = tx.find(WechatShippingSync.class, syncId);
+        var existingOpt = tx.findForUpdate(WechatShippingSync.class, syncId);
         if (existingOpt.isPresent()) {
             if (eventType == OutboxEventType.SHIPMENT_TRACKING_CORRECTED) {
                 var existing = existingOpt.get();
@@ -137,6 +140,17 @@ public final class WechatShippingSyncCases {
                 paymentId, txId, logisticsType, expressCompany, shipment.trackingNo(),
                 initialState.name(), 0, note, "", runtime.now(), null, runtime.now(), snapshottedOpenId);
         tx.save(sync, -1);
+    }
+
+    /** 多实例后台定时扫描入口：先竞争数据库调度租约，未抢到租约的实例静默跳过。 */
+    public Map<String, Integer> sweepScheduled() {
+        if (!configured())
+            return Map.of("synced", 0, "failed", 0, "skipped", 0);
+        return leaseCoordinator.tryRunWithLease(
+                LEASE_WECHAT_SHIPPING_SWEEP,
+                JobLeaseCoordinator.DEFAULT_TTL,
+                this::sweep,
+                () -> Map.of("synced", 0, "failed", 0, "skipped", 0));
     }
 
     /** Reserve one version in a short transaction before any external upload. */

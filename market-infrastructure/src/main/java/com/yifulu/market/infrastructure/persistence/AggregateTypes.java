@@ -7,6 +7,7 @@ import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
+import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.shared.Aggregate;
 import java.util.List;
 import java.util.Map;
@@ -48,7 +49,8 @@ public final class AggregateTypes {
             TradeOrder.class, CheckoutQuote.class, PaymentOrder.class, PaymentVoucher.class, RefundOrder.class,
             Shipment.class, FulfillmentDispatch.class, WechatShippingSync.class, AfterSalesCase.class,
             CommandReceipt.class, AuditEntry.class, OutboxEvent.class, InboxEntry.class, Evidence.class,
-            Appointment.class, Reconciliation.class, ReviewRecord.class, InvoiceProfile.class, InvoiceRequest.class);
+            Appointment.class, Reconciliation.class, ReviewRecord.class, SchedulerLease.class, InvoiceProfile.class,
+            InvoiceRequest.class);
     private static final Map<String, Class<? extends Aggregate>> BY_CODE = ALL.stream().collect(
             java.util.stream.Collectors.toUnmodifiableMap(Aggregate::typeCode, type -> type));
 

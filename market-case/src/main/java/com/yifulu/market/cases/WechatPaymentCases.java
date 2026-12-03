@@ -25,6 +25,7 @@ import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.payment.service.WechatPaymentFactPolicy;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -33,6 +34,10 @@ import java.util.function.Supplier;
 import static com.yifulu.market.types.BusinessException.require;
 /** 先持久化支付/退款意图，再在事务外调用渠道；验签结果以原渠道号提交本地事务。 */
 public final class WechatPaymentCases {
+    public static final String LEASE_WECHAT_SWEEP = WechatCompensationJob.LEASE_WECHAT_SWEEP;
+    private static final Duration INFLIGHT_REFUND_GUARD = Duration.ofSeconds(60);
+    private static final String INFLIGHT_REFUND_LEASE_PREFIX = "wxRefundInflight:";
+
     private final CommandKernel commandKernel;
     private final ActorAuthorization authorization;
     private final EventJournal eventJournal;
@@ -40,6 +45,7 @@ public final class WechatPaymentCases {
     private final PaymentCases payments;
     private final AfterSalesCases after;
     private final WechatPayPort port;
+    private final JobLeaseCoordinator leaseCoordinator;
     private final Supplier<Map<String, Integer>> compensationSweep;
     private static final Actor SYSTEM = new Actor("system:wechat");
     private static final long INFLIGHT_PREPAY_GUARD_SECONDS = 120L;
@@ -85,6 +91,7 @@ public final class WechatPaymentCases {
         this.payments = payments;
         this.after = after;
         this.port = port;
+        this.leaseCoordinator = new JobLeaseCoordinator(this.runtime);
         this.compensationSweep = Objects.requireNonNull(compensationSweepFactory, "compensationSweepFactory")
                 .apply(this::reconcilePayment, this::reconcileRefund);
     }
@@ -430,37 +437,63 @@ public final class WechatPaymentCases {
                     }
                 });
     }
+    private record PreparedRefundSubmission(
+            WechatPayPort.RefundRequest request,
+            String leaseName,
+            String holderToken) {}
+
     private RefundOrder sendRefund(RefundOrder refundOrder) {
-        WechatPayPort.RefundRequest request = runtime.uow().transact(tx -> {
-            RefundOrder current = tx.getForUpdate(RefundOrder.class, refundOrder.id());
-            if (current.isSucceeded())
-                return null;
-            require(!current.isAbnormal(), PaymentErrorCode.WECHAT_REFUND_ABNORMAL);
-            require(current.stateEnum().isInFlight(), PaymentErrorCode.REFUND_APPROVAL_REQUIRED);
-            PaymentOrder paymentOrder = tx.get(PaymentOrder.class, current.paymentId());
-            require(paymentOrder.isWechat() && paymentOrder.isPaid(), PaymentErrorCode.NOT_WECHAT_PAYMENT);
-            String channelOutRefundNo = channelOutNo(current.id());
-            tx.claim("wxRefund", channelOutRefundNo, current.id());
-            return new WechatPayPort.RefundRequest(paymentOrder.merchantId(), paymentOrder.payeeRef(),
-                    channelOutNo(paymentOrder.id()), channelOutRefundNo,
-                    paymentOrder.amountCents(), current.amountCents(), paymentOrder.providerTradeNo());
-        });
-        if (request == null)
+        String inflightLeaseId = INFLIGHT_REFUND_LEASE_PREFIX + refundOrder.id();
+        String inflightToken = leaseCoordinator.nextHolderToken();
+        PreparedRefundSubmission prepared;
+        try {
+            prepared = runtime.uow().transact(tx -> {
+                RefundOrder current = tx.getForUpdate(RefundOrder.class, refundOrder.id());
+                if (current.isSucceeded())
+                    return null;
+                require(!current.isAbnormal(), PaymentErrorCode.WECHAT_REFUND_ABNORMAL);
+                require(current.stateEnum().isInFlight(), PaymentErrorCode.REFUND_APPROVAL_REQUIRED);
+                PaymentOrder paymentOrder = tx.get(PaymentOrder.class, current.paymentId());
+                require(paymentOrder.isWechat() && paymentOrder.isPaid(), PaymentErrorCode.NOT_WECHAT_PAYMENT);
+                if (!leaseCoordinator.tryAcquireInTransaction(
+                        tx, inflightLeaseId, inflightToken, INFLIGHT_REFUND_GUARD)) {
+                    return null;
+                }
+                String channelOutRefundNo = channelOutNo(current.id());
+                tx.claim("wxRefund", channelOutRefundNo, current.id());
+                var request = new WechatPayPort.RefundRequest(paymentOrder.merchantId(), paymentOrder.payeeRef(),
+                        channelOutNo(paymentOrder.id()), channelOutRefundNo,
+                        paymentOrder.amountCents(), current.amountCents(), paymentOrder.providerTradeNo());
+                return new PreparedRefundSubmission(request, inflightLeaseId, inflightToken);
+            });
+        } catch (BusinessException leaseConflict) {
+            if (JobLeaseCoordinator.isLeaseContention(leaseConflict)) {
+                return runtime.uow().readOnly(tx -> tx.get(RefundOrder.class, refundOrder.id()));
+            }
+            throw leaseConflict;
+        }
+        if (prepared == null)
             return runtime.uow().readOnly(tx -> tx.get(RefundOrder.class, refundOrder.id()));
         // 同一 out_refund_no 的重复请求为同一退款意图；超时后仍不更换单号。
         try {
-            return applyRefund(port.refund(request));
+            return applyRefund(port.refund(prepared.request()));
         } catch (BusinessException refundSubmissionFailure) {
-            runtime.uow().transact(tx -> {
+            RefundOrder latestAfterFailure = runtime.uow().transact(tx -> {
                 RefundOrder current = tx.getForUpdate(RefundOrder.class, refundOrder.id());
                 if (!current.isSucceeded() && !current.isUnknown() && !current.isAbnormal()) {
                     RefundOrder unknownRefund = current.unknown();
                     tx.save(unknownRefund, current.version());
                     eventJournal.emit(tx, SYSTEM, OutboxEventType.REFUND_RESULT_UNKNOWN, unknownRefund);
+                    return unknownRefund;
                 }
-                return null;
+                return current;
             });
+            if (latestAfterFailure.isSucceeded()) {
+                return latestAfterFailure;
+            }
             throw refundSubmissionFailure;
+        } finally {
+            leaseCoordinator.releaseIfOwned(prepared.leaseName(), prepared.holderToken());
         }
     }
     private RefundOrder applyRefund(WechatPayPort.RefundFact refundFact) {
@@ -532,9 +565,23 @@ public final class WechatPaymentCases {
                 runtime.now()), -1);
     }
     private void reconcilePayment(PaymentOrder payment) {
-        TradeOrder order = runtime.uow().readOnly(tx -> tx.get(TradeOrder.class, payment.orderId()));
-        if (order.stateEnum() == TradeOrderState.CLOSING) {
-            closeVerified(payment);
+        record PaymentReconcileTarget(PaymentOrder payment, TradeOrder order) {}
+        PaymentReconcileTarget current = runtime.uow().readOnly(tx -> new PaymentReconcileTarget(
+                tx.get(PaymentOrder.class, payment.id()),
+                tx.get(TradeOrder.class, payment.orderId())));
+        if (!current.payment().isPending()) {
+            return;
+        }
+        if (current.order().stateEnum() == TradeOrderState.CLOSING) {
+            try {
+                closeVerified(current.payment());
+            } catch (BusinessException closeRace) {
+                boolean converged = runtime.uow().readOnly(
+                        tx -> !tx.get(PaymentOrder.class, payment.id()).isPending());
+                if (!converged) {
+                    throw closeRace;
+                }
+            }
             return;
         }
         String channelOutNo = channelOutNo(payment.id());

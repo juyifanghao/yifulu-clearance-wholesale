@@ -5150,12 +5150,12 @@ public final class CoreVerification {
                 var cipherK2Only = com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher
                         .fromKeyringSpec("k2:" + key2Hex, "k2", codec);
 
-                // 0a) AggregateTypes.ALL 全量显式分类门禁（37 个聚合必须零重叠、零遗漏归入敏感或非敏感白名单）
+                // 0a) AggregateTypes.ALL 全量显式分类门禁（38 个聚合必须零重叠、零遗漏归入敏感或非敏感白名单）
                 Set<String> nonSensitiveAllowlist = Set.of(
                         "Session", "RoleDefinition", "RoleBinding", "PermissionRevision",
                         "Category", "ClearanceLot", "Listing", "WholesaleOffer", "MixedBatchPolicy",
                         "InventoryItem", "StockReservation", "Cart",
-                        "AuditEntry", "OutboxEvent", "InboxEntry", "Evidence");
+                        "AuditEntry", "OutboxEvent", "InboxEntry", "Evidence", "SchedulerLease");
                 Set<String> sensitiveSet = com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher.SENSITIVE_TYPES;
                 yes(Collections.disjoint(sensitiveSet, nonSensitiveAllowlist));
                 var unionClassified = new HashSet<String>(sensitiveSet);
@@ -5164,7 +5164,7 @@ public final class CoreVerification {
                 for (var cls : AggregateTypes.ALL) {
                     allRegisteredNames.add(AggregateTypes.name(cls));
                 }
-                eq(allRegisteredNames.size(), 37);
+                eq(allRegisteredNames.size(), 38);
                 eq(unionClassified, allRegisteredNames);
 
                 // 0b) LIVE_MODE=true 密钥卫生与密钥分离门禁：拒绝缺省、过短、dev-derived（含非主密钥）、全同字节弱密钥、派生密钥复用及与 BACKUP_ENCRYPTION_KEY 撞钥
