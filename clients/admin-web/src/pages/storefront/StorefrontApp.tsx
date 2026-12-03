@@ -32,6 +32,7 @@ import {
   supportsPickup,
 } from "./storefrontFormat";
 import { resolveQuoteValidity } from "../../domain/clearanceValidity";
+import { isListingUnavailableError } from "../../domain/listingAvailability";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { executeCheckoutSubmit } from "./checkoutTxController";
 import {
@@ -725,6 +726,19 @@ export function StorefrontApp({
     );
   }, []);
 
+  const handleListingUnavailable = useCallback(
+    (listingId?: string) => {
+      if (listingId) {
+        setAllItems((prev) => prev.filter((item) => item.id !== listingId));
+      }
+      void refreshCatalog(false);
+      if (user) {
+        void refreshCart();
+      }
+    },
+    [refreshCart, refreshCatalog, user],
+  );
+
   const handleCloseProductDetail = useCallback(() => {
     suppressMountResetRef.current = false;
     if (productReturnView === "shop" && activeShopId) {
@@ -803,6 +817,9 @@ export function StorefrontApp({
         setCart(updated);
         onNotify(`已将 ${qty}${unit} 加入进货单`, "success");
       } catch (cause) {
+        if (isListingUnavailableError(cause)) {
+          handleListingUnavailable(item.id);
+        }
         onNotify(translateStorefrontError(cause, "加入进货单失败"), "warning");
       }
     };
@@ -982,6 +999,7 @@ export function StorefrontApp({
                 onBuyNow={handleBuyNow}
                 onAddBatchToCart={handleAddBatchToCart}
                 onActiveListingChange={handleActiveListingChange}
+                onListingUnavailable={handleListingUnavailable}
                 onRequireLogin={(afterLogin) =>
                   requireLogin(() => afterLogin(), "请先登录会员账号后继续操作")
                 }
@@ -1217,6 +1235,11 @@ export function StorefrontApp({
             initialOrder={checkoutState.initialOrder}
             onClose={() => setCheckoutState(null)}
             onCartSynced={setCart}
+            onListingUnavailable={() => handleListingUnavailable()}
+            onReturnToMarket={() => {
+              setCheckoutState(null);
+              navigateToMarketHome();
+            }}
             onReturnToCart={(message) => {
               setCheckoutState(null);
               setCartOpen(true);

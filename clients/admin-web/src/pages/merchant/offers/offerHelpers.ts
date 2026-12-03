@@ -176,6 +176,89 @@ export const formatMixedPolicySummary = (policy: MerchantMixedPolicy): string =>
   return `${threshold} · ${waive}`;
 };
 
+export type OfferStatusTab =
+  | "all"
+  | "published"
+  | "suspended"
+  | "pending"
+  | "abnormal";
+
+export type OfferStatusBucket = Exclude<OfferStatusTab, "all">;
+
+export interface OfferStatusCounts {
+  all: number;
+  published: number;
+  suspended: number;
+  pending: number;
+  abnormal: number;
+}
+
+const GENERIC_SELF_SUSPEND_REASONS: ReadonlySet<string> = new Set([
+  "工作台下架",
+  "商家自主下架",
+]);
+
+/**
+ * Authoritative 4-way mutually exclusive partition of wholesale listing statuses.
+ * Guarantees published + suspended + pending + abnormal === all.
+ */
+export const resolveOfferStatusBucket = (
+  product: Pick<Product, "status">,
+): OfferStatusBucket => {
+  if (product.status === "PUBLISHED") return "published";
+  if (product.status === "SUSPENDED") return "suspended";
+  if (product.status === "PENDING_REVIEW") return "pending";
+  return "abnormal";
+};
+
+export const computeOfferStatusCounts = (
+  items: ReadonlyArray<Pick<Product, "status">>,
+): OfferStatusCounts => {
+  const counts: OfferStatusCounts = {
+    all: items.length,
+    published: 0,
+    suspended: 0,
+    pending: 0,
+    abnormal: 0,
+  };
+  for (const item of items) {
+    counts[resolveOfferStatusBucket(item)] += 1;
+  }
+  return counts;
+};
+
+export const matchesOfferStatusTab = (
+  product: Pick<Product, "status">,
+  tab: OfferStatusTab,
+): boolean => tab === "all" || resolveOfferStatusBucket(product) === tab;
+
+export const deriveOfferQuoteStatus = (
+  status: Product["status"],
+): "NORMAL" | "PENDING" | "ABNORMAL" => {
+  if (status === "REJECTED") return "ABNORMAL";
+  if (status === "PENDING_REVIEW") return "PENDING";
+  return "NORMAL";
+};
+
+/**
+ * Resolves the status note shown under a wholesale listing's status badge.
+ * Suppresses stale/generic merchant self-suspension notes while preserving
+ * platform rejection reasons and explicit platform suspension reasons.
+ */
+export const resolveOfferDisplayReason = (
+  product: Pick<Product, "status" | "reason">,
+): string => {
+  const reason = (product.reason ?? "").trim();
+  if (!reason) return "";
+  if (
+    product.status === "SUSPENDED" &&
+    GENERIC_SELF_SUSPEND_REASONS.has(reason)
+  ) {
+    return "";
+  }
+  return reason;
+};
+
 export const productTone = (product: Product) => {
   if (product.status === "PUBLISHED") return "green";
   if (product.status === "PENDING_REVIEW") return "orange";

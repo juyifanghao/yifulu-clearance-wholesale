@@ -516,7 +516,6 @@ const mapProduct = (
     unit: mode === "wholesale" ? text(offer?.unit, "件") : undefined,
     tiers: mode === "wholesale" ? tiers : undefined,
     quoteStatus:
-      text(listing.state) === "SUSPENDED" ||
       text(listing.state) === "REJECTED"
         ? "ABNORMAL"
         : text(listing.state) === "PENDING_REVIEW"
@@ -1255,26 +1254,53 @@ export const api = {
     return command<"wholesale.create", CommandResponsesWholesaleOffer>("wholesale.create", payload);
   },
   async updateProductStatus(product: Product, status: ProductStatus) {
-    if (!liveMode) return { ...product, status };
+    const nextQuoteStatus: Product["quoteStatus"] =
+      status === "REJECTED"
+        ? "ABNORMAL"
+        : status === "PENDING_REVIEW"
+          ? "PENDING"
+          : "NORMAL";
+    const nextReason =
+      status === "PUBLISHED"
+        ? product.conditionReviewRequired
+          ? "已核实本批次找回件的实物成色和披露"
+          : "工作台审核通过"
+        : status === "SUSPENDED"
+          ? "工作台下架"
+          : product.reason;
+    if (!liveMode) {
+      return {
+        ...product,
+        status,
+        quoteStatus: nextQuoteStatus,
+        reason: nextReason,
+      };
+    }
     if (!product.listingId) throw new Error("商品缺少审核标识，请刷新后重试");
     if (status === "PUBLISHED")
       await command("listing.review", {
         listingId: product.listingId,
         approve: true,
         expectedContentVersion: product.contentVersion ?? 0,
-        reason: product.conditionReviewRequired ? "已核实本批次找回件的实物成色和披露" : "工作台审核通过",
+        reason: nextReason ?? "工作台审核通过",
       });
     else if (status === "SUSPENDED")
       await command("listing.suspend", {
         listingId: product.listingId,
-        reason: "工作台下架",
+        reason: nextReason ?? "工作台下架",
       });
     else throw new Error("当前页面只允许审核通过或下架");
     const nextImageUrl =
       status === "PUBLISHED" && product.evidenceId && product.listingId
         ? `${configuredBase}/api/media/${encodeURIComponent(product.listingId)}/${encodeURIComponent(product.evidenceId)}`
         : product.imageUrl;
-    return { ...product, status, imageUrl: nextImageUrl };
+    return {
+      ...product,
+      status,
+      quoteStatus: nextQuoteStatus,
+      reason: nextReason,
+      imageUrl: nextImageUrl,
+    };
   },
   async repriceWholesale(
     product: Product,

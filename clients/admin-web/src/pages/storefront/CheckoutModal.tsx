@@ -34,6 +34,11 @@ import {
   stripNegotiatedQuotations,
 } from "../../domain/checkoutQuoteFallback";
 import {
+  isListingUnavailableError,
+  resolveCommercialDisclosures,
+  resolveListingUnavailableMessage,
+} from "../../domain/listingAvailability";
+import {
   mergeOrdersIntoAddresses,
   persistUserAddress,
   readUserAddressBook,
@@ -72,6 +77,8 @@ export function CheckoutModal({
   initialOrder = null,
   onClose,
   onCartSynced,
+  onListingUnavailable,
+  onReturnToMarket,
   onReturnToCart,
   onOrderCreated,
   onOrderPaid,
@@ -84,6 +91,8 @@ export function CheckoutModal({
   initialOrder?: BuyerOrder | null;
   onClose: () => void;
   onCartSynced?: (cart: CartView) => void;
+  onListingUnavailable?: () => void;
+  onReturnToMarket?: () => void;
   onReturnToCart?: (message: string) => void;
   onOrderCreated?: (order: BuyerOrder, removedCartListingIds: string[]) => void;
   onOrderPaid?: (orderId: string) => void;
@@ -100,6 +109,13 @@ export function CheckoutModal({
   const [shop, setShop] = useState<ShopDetail | null>(null);
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [initLoading, setInitLoading] = useState(!initialOrder);
+  const [blockedUnavailableMessage, setBlockedUnavailableMessage] =
+    useState("");
+  const [initLoadError, setInitLoadError] = useState("");
+  const onListingUnavailableRef = useRef(onListingUnavailable);
+  useEffect(() => {
+    onListingUnavailableRef.current = onListingUnavailable;
+  }, [onListingUnavailable]);
 
   // User-scoped address book
   const [addressBook, setAddressBook] = useState<SavedBuyerAddress[]>([]);
@@ -237,6 +253,10 @@ export function CheckoutModal({
     activeSelectionsRef.current = selections;
     setActiveSelections(selections);
     setInitLoading(true);
+    setBlockedUnavailableMessage("");
+    setInitLoadError("");
+    setDetails([]);
+    setShop(null);
     setError("");
     setQuote(null);
     setQuotedSignature("");
@@ -310,7 +330,16 @@ export function CheckoutModal({
       })
       .catch((cause) => {
         if (!cancelled) {
-          setError(translateStorefrontError(cause, "结算商品信息读取失败"));
+          if (isListingUnavailableError(cause)) {
+            const msg = resolveListingUnavailableMessage(cause);
+            setBlockedUnavailableMessage(msg);
+            setError(msg);
+            onListingUnavailableRef.current?.();
+          } else {
+            const msg = translateStorefrontError(cause, "结算商品信息读取失败");
+            setInitLoadError(msg);
+            setError(msg);
+          }
         }
       })
       .finally(() => {
@@ -505,6 +534,21 @@ export function CheckoutModal({
               quote: null,
               priceChanged: false,
               cartChanged: true,
+              errorCode: code,
+            };
+          }
+          if (isListingUnavailableError(cause)) {
+            const msg = resolveListingUnavailableMessage(cause);
+            negotiatedQuoteFailedRef.current = false;
+            setNegotiatedQuoteFailure(null);
+            setPriceDiffNotice(null);
+            setBlockedUnavailableMessage(msg);
+            setError(msg);
+            onListingUnavailableRef.current?.();
+            return {
+              quote: null,
+              priceChanged: false,
+              cartChanged: false,
               errorCode: code,
             };
           }
@@ -711,11 +755,28 @@ export function CheckoutModal({
 
   // Trigger preview when method, pickupPointId, or initLoading changes
   useEffect(() => {
-    if (step !== "confirm" || initLoading) return;
+    if (
+      step !== "confirm" ||
+      initLoading ||
+      blockedUnavailableMessage ||
+      initLoadError ||
+      details.length === 0
+    ) {
+      return;
+    }
     if (negotiatedQuoteFailedRef.current) return;
     const hadPreviousQuote = shownSnapshotRef.current !== null;
     void requestServerPreview(undefined, true, hadPreviousQuote);
-  }, [step, initLoading, method, pickupPointId, requestServerPreview]);
+  }, [
+    step,
+    initLoading,
+    blockedUnavailableMessage,
+    initLoadError,
+    details.length,
+    method,
+    pickupPointId,
+    requestServerPreview,
+  ]);
 
   const handleFallbackToListingPrice = useCallback(async () => {
     const plainSelections = stripNegotiatedQuotations(
@@ -880,6 +941,13 @@ export function CheckoutModal({
               translateStorefrontError(outcome.error, "结算价格已更新，请核对后重新提交"),
             );
           }
+        } else if (isListingUnavailableError(outcome.error)) {
+          const msg = resolveListingUnavailableMessage(outcome.error);
+          setQuote(null);
+          setQuotedSignature("");
+          setBlockedUnavailableMessage(msg);
+          setError(msg);
+          onListingUnavailableRef.current?.();
         } else {
           setError(translateStorefrontError(outcome.error, "提交订单失败"));
         }
@@ -1035,6 +1103,13 @@ export function CheckoutModal({
               translateStorefrontError(outcome.error, "结算价格已更新，请核对后重新提交"),
             );
           }
+        } else if (isListingUnavailableError(outcome.error)) {
+          const msg = resolveListingUnavailableMessage(outcome.error);
+          setQuote(null);
+          setQuotedSignature("");
+          setBlockedUnavailableMessage(msg);
+          setError(msg);
+          onListingUnavailableRef.current?.();
         } else {
           setError(translateStorefrontError(outcome.error, "提交订单失败"));
         }
@@ -1064,8 +1139,7 @@ export function CheckoutModal({
   const effectiveSellerType =
     placedOrder?.sellerType ||
     shop?.sellerType ||
-    details[0]?.sellerType ||
-    "MERCHANT";
+    details[0]?.sellerType;
   const bankEnabled =
     Boolean(health?.bankTransfer) &&
     (existingPayment?.channel === "BANK" ||
@@ -1267,64 +1341,22 @@ export function CheckoutModal({
 
   // 4 Mandatory Commercial Disclosures
   const commercialDisclosures = useMemo(() => {
-    const effectiveSellerType =
-      shop?.sellerType ?? activeDetails[0]?.sellerType ?? "MERCHANT";
-    const isSelfOperated = effectiveSellerType === "SELF_OPERATED";
-    const legalName =
-      shop?.legalName?.trim() ||
-      shop?.shopName?.trim() ||
-      activeDetails[0]?.merchantName?.trim() ||
-      "认证经营主体";
-
-    const sellerAndPayeeText = isSelfOperated
-      ? `平台自营（${legalName}）销售并收款`
-      : `入驻商家「${legalName}」销售并按商家登记收款主体直收`;
-
-    let fulfillmentText: string;
-    let mixedFulfillment = false;
-    if (method === "PICKUP") {
-      const chosenStore = pickupPoints.find((p) => p.id === pickupPointId);
-      fulfillmentText = chosenStore
-        ? `门店自提（${chosenStore.name}）`
-        : "凭 8 位提货码到店自提";
-    } else {
-      const sourceModes =
-        quote && quote.lines.length > 0
-          ? quote.lines.map((l) => l.fulfillmentMode || "COMPANY_WAREHOUSE")
-          : activeDetails.map(
-              (d) => d.fulfillmentMode || "COMPANY_WAREHOUSE",
-            );
-      const hasWarehouse = sourceModes.some((m) => m !== "SUPPLIER_DROPSHIP");
-      const hasDropship = sourceModes.some((m) => m === "SUPPLIER_DROPSHIP");
-      if (hasWarehouse && hasDropship) {
-        mixedFulfillment = true;
-        fulfillmentText = "多仓发货，分包裹寄出";
-      } else if (hasDropship) {
-        fulfillmentText = "合作厂家直发";
-      } else {
-        fulfillmentText = "商家现货直发";
-      }
-    }
-
-    const freightRuleText =
-      displayFreightCents === 0
-        ? "¥0.00（免运费）· 下单锁价"
-        : `¥${formatYuan(displayFreightCents)} · 下单锁价`;
-
-    const invoiceRuleText = isSelfOperated
-      ? "支持在线开具电子普票 / 专票（平台自营开具）"
-      : `由「${legalName}」开具，请联系商家索取`;
-
-    return {
-      effectiveSellerType,
-      isSelfOperated,
-      legalName,
-      sellerAndPayeeText,
-      fulfillmentText,
-      mixedFulfillment,
-      freightRuleText,
-      invoiceRuleText,
-    };
+    const chosenStore = pickupPoints.find((p) => p.id === pickupPointId);
+    const sourceModes =
+      quote && quote.lines.length > 0
+        ? quote.lines.map((l) => l.fulfillmentMode)
+        : activeDetails.map((d) => d.fulfillmentMode);
+    return resolveCommercialDisclosures({
+      shopSellerType: shop?.sellerType,
+      detailSellerType: activeDetails[0]?.sellerType,
+      shopLegalName: shop?.legalName,
+      shopName: shop?.shopName,
+      detailMerchantName: activeDetails[0]?.merchantName,
+      method,
+      chosenPickupStoreName: chosenStore?.name,
+      fulfillmentModes: sourceModes,
+      displayFreightCents,
+    });
   }, [
     activeDetails,
     displayFreightCents,
@@ -1400,6 +1432,52 @@ export function CheckoutModal({
               <div className="sf-state-box">
                 <div className="sf-spinner" />
                 <p>正在加载结算信息…</p>
+              </div>
+            ) : blockedUnavailableMessage ||
+              (initLoadError && details.length === 0) ? (
+              <div
+                className="sf-state-box sf-state-error"
+                role="alert"
+                data-testid="checkout-unavailable-state"
+              >
+                <h3>
+                  {blockedUnavailableMessage
+                    ? "当前商品已下架或不可购买"
+                    : "结算商品信息加载失败"}
+                </h3>
+                <p>{blockedUnavailableMessage || initLoadError}</p>
+                <div className="sf-foot-btn-pair">
+                  {fromCart && onReturnToCart && (
+                    <button
+                      type="button"
+                      className="sf-btn sf-btn-outline"
+                      onClick={() =>
+                        onReturnToCart(
+                          blockedUnavailableMessage ||
+                            "请返回进货单调整商品后再发起结算",
+                        )
+                      }
+                    >
+                      返回进货单
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn-primary"
+                    onClick={() =>
+                      onReturnToMarket ? onReturnToMarket() : onClose()
+                    }
+                  >
+                    返回商城首页
+                  </button>
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn-ghost"
+                    onClick={onClose}
+                  >
+                    关闭窗口
+                  </button>
+                </div>
               </div>
             ) : (
               <>

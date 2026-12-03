@@ -442,11 +442,11 @@ export function useWorkspaceDatasets({
     [notify],
   );
   const updateStatus = useCallback(
-    async (product: Product, status: ProductStatus) => {
+    async (product: Product, status: ProductStatus): Promise<boolean> => {
       const reqEpoch = workspaceEpochRef.current;
       try {
         const updated = await api.updateProductStatus(product, status);
-        if (workspaceEpochRef.current !== reqEpoch) return;
+        if (workspaceEpochRef.current !== reqEpoch) return false;
         setProducts((items) =>
           items.map((item) => (item.id === product.id ? updated : item)),
         );
@@ -454,6 +454,7 @@ export function useWorkspaceDatasets({
           status === "PUBLISHED" ? "审核通过，商品已上架" : "商品已下架",
           "success",
         );
+        return true;
       } catch (error) {
         if (workspaceEpochRef.current === reqEpoch) {
           notify(
@@ -461,6 +462,7 @@ export function useWorkspaceDatasets({
             "warning",
           );
         }
+        return false;
       }
     },
     [notify],
