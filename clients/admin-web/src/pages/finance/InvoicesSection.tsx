@@ -258,6 +258,8 @@ export function InvoicesSection({
           const needsRedFlush = (isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv));
           const docSummary = describeInvoiceSummary(inv);
           const blocked = isMakerCheckerBlocked(inv.ownerId, inv.merchantId);
+          const blueEvidenceId = inv.evidenceId;
+          const redEvidenceId = inv.redFlushEvidenceId;
           const disabledReason = !canVerify
             ? "需财务核验权限"
             : blocked
@@ -355,13 +357,13 @@ export function InvoicesSection({
                     {requiresAmountCheck(inv) ? "核对红冲金额" : "登记红冲"}
                   </button>
                 )}
-                {inv.evidenceId && (
+                {blueEvidenceId && (
                   <button
                     type="button"
                     className="link-button"
                     onClick={() =>
                       void openEvidencePdf(
-                        inv.evidenceId!,
+                        blueEvidenceId,
                         `invoice-${inv.invoiceNo || inv.id}`,
                       )
                     }
@@ -369,13 +371,13 @@ export function InvoicesSection({
                     查看蓝票
                   </button>
                 )}
-                {inv.redFlushEvidenceId && (
+                {redEvidenceId && (
                   <button
                     type="button"
                     className="link-button"
                     onClick={() =>
                       void openEvidencePdf(
-                        inv.redFlushEvidenceId!,
+                        redEvidenceId,
                         `red-invoice-${inv.redFlushInvoiceNo || inv.id}`,
                       )
                     }

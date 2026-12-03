@@ -41,6 +41,10 @@ import {
   formatDateTimeInput,
   price,
 } from "./shared";
+import {
+  computeQuoteReplyPreview,
+  resolveQuoteReplyExpiryMs,
+} from "./clearance/clearanceHelpers";
 
 type InquiryScene = "quotes" | "appointments";
 type InquiryTab = "WAIT" | "QUOTED" | "DEAL" | "CLOSED";
@@ -1181,34 +1185,20 @@ function InquiryReply({
         : "";
   const [unitPrice, setUnitPrice] = useState(initialUnitPrice);
   const [selectedHours, setSelectedHours] = useState<number | null>(72);
-  const [expiresAt, setExpiresAt] = useState(() => {
-    const parsed = new Date(quote.expires.replace(" ", "T"));
-    const maximum = Date.now() + 7 * 86400_000 - 120_000;
-    if (
-      !Number.isNaN(parsed.getTime()) &&
-      parsed.getTime() > Date.now() &&
-      parsed.getTime() <= maximum
-    ) {
-      return formatDateTimeInput(parsed);
-    }
-    return formatDateTimeInput(
-      new Date(Math.min(maximum, Date.now() + 3 * 86400_000)),
-    );
-  });
+  const [expiresAt, setExpiresAt] = useState(() =>
+    formatDateTimeInput(new Date(resolveQuoteReplyExpiryMs(quote))),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const readonly = quote.status !== "待回复";
 
   const dirty = !readonly && unitPrice !== initialUnitPrice;
 
-  const parsedPrice = Number.parseFloat(unitPrice);
-  const validPrice =
-    Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : 0;
-  const total = validPrice * quote.quantity;
-  const discountFold =
-    referencePrice > 0 && validPrice > 0 && validPrice < referencePrice
-      ? ((validPrice / referencePrice) * 10).toFixed(1).replace(/\.0$/, "")
-      : "";
+  const { totalYuan: total, discountFold } = computeQuoteReplyPreview(
+    unitPrice,
+    quote.quantity,
+    referencePrice,
+  );
 
   useEffect(() => {
     if (!canReply && !readonly) setError("当前账号没有报价权限");

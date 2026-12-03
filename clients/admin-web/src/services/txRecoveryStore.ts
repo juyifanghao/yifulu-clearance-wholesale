@@ -271,8 +271,12 @@ export function subscribeTxHandles(userId: string | null | undefined, onChange: 
     }
   };
   const handleCustomEvent = (event: Event) => {
-    const detail = (event as CustomEvent<{ userId?: string }>).detail;
-    if (!detail?.userId || detail.userId === userId) {
+    const detail =
+      event instanceof CustomEvent && isRecord(event.detail)
+        ? event.detail
+        : null;
+    const targetUserId = typeof detail?.userId === "string" ? detail.userId : "";
+    if (!targetUserId || targetUserId === userId) {
       onChange();
     }
   };

@@ -1,4 +1,5 @@
 import { formatMoneyYuan as price } from "../../domain/money";
+import { isRecord } from "../../services/apiBoundary";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useOverlayLayer } from "../../components/Overlays";
 import { Icon } from "../../components/ui";
@@ -255,22 +256,41 @@ interface ParsedWaybillLabel {
   itemSummary?: string;
 }
 
+export function parseWaybillLabel(
+  rawPayload?: string | null,
+): ParsedWaybillLabel | null {
+  if (!rawPayload) return null;
+  try {
+    const parsed: unknown = JSON.parse(rawPayload);
+    if (!isRecord(parsed)) return null;
+    const optStr = (val: unknown): string | undefined =>
+      typeof val === "string" ? val : undefined;
+    return {
+      sandbox: typeof parsed.sandbox === "boolean" ? parsed.sandbox : undefined,
+      watermark: optStr(parsed.watermark),
+      carrierCode: optStr(parsed.carrierCode),
+      carrierName: optStr(parsed.carrierName),
+      trackingNo: optStr(parsed.trackingNo),
+      routingCode: optStr(parsed.routingCode),
+      senderName: optStr(parsed.senderName),
+      senderPhone: optStr(parsed.senderPhone),
+      senderAddress: optStr(parsed.senderAddress),
+      receiverName: optStr(parsed.receiverName),
+      receiverPhone: optStr(parsed.receiverPhone),
+      receiverAddress: optStr(parsed.receiverAddress),
+      itemSummary: optStr(parsed.itemSummary),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function WaybillPreviewCard({
   waybill,
 }: {
   waybill: WaybillIssueResult;
 }) {
-  let label: ParsedWaybillLabel | null = null;
-  if (waybill.printPayload) {
-    try {
-      const parsed = JSON.parse(waybill.printPayload) as unknown;
-      if (parsed && typeof parsed === "object") {
-        label = parsed as ParsedWaybillLabel;
-      }
-    } catch {
-      label = null;
-    }
-  }
+  const label = parseWaybillLabel(waybill.printPayload);
   const isSandbox = Boolean(label?.sandbox || waybill.provider === "SIMULATOR");
   return (
     <div className="waybill-preview-card" role="region" aria-label="电子面单预览">

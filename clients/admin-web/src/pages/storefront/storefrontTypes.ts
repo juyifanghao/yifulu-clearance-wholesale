@@ -1,4 +1,8 @@
 import type { BuyerOrderBucket as CanonicalBuyerOrderBucket } from "../../domain/buyerOrderView";
+import type {
+  CommandResponsesTimelineEntry,
+  ReadResponsesInvoiceDocument,
+} from "../../generated/contracts";
 import type { SellerType } from "../../types";
 
 export type StorefrontScene = "ALL" | "WHOLESALE" | "CLEARANCE";
@@ -62,7 +66,7 @@ export interface ClearanceDisclosureView {
 export interface MixedPolicyView {
   id: string;
   enabled: boolean;
-  thresholdType: "QUANTITY" | "AMOUNT" | string;
+  thresholdType: "QUANTITY" | "AMOUNT" | (string & {});
   minimum: number;
   waiveSkuMinimum: boolean;
   quantityUnit?: string;
@@ -91,7 +95,7 @@ export interface CatalogItem {
   scene: "WHOLESALE" | "CLEARANCE";
   merchantId: string;
   merchantName: string;
-  sellerType?: SellerType | string;
+  sellerType?: SellerType | (string & {});
   listingVersion?: number;
   contentVersion?: number;
   available: number;
@@ -115,7 +119,7 @@ export interface CatalogItem {
   description?: string;
   images?: string[];
   // Clearance fields
-  saleMode?: "PIECE" | "TAKE_ALL" | string;
+  saleMode?: "PIECE" | "TAKE_ALL" | (string & {});
   negotiable?: boolean;
   disclosure?: ClearanceDisclosureView;
   assets?: ClearanceAssetItem[];
@@ -129,7 +133,7 @@ export interface CatalogDetail extends CatalogItem {
 
 export interface ShopDetail {
   merchantId: string;
-  sellerType?: SellerType | string;
+  sellerType?: SellerType | (string & {});
   legalName?: string;
   shopName: string;
   logoRef?: string;
@@ -179,7 +183,7 @@ export interface CartLineView {
 export interface CartMerchantGroup {
   merchantId: string;
   merchantName: string;
-  sellerType?: SellerType | string;
+  sellerType?: SellerType | (string & {});
   merchantActive: boolean;
   lines: CartLineView[];
   mixedProgress: CartMixedProgress[];
@@ -221,9 +225,7 @@ export interface CheckoutLinePricing {
   goodsCents: number;
   mixedGroupId?: string;
   waiveSkuMinimum?: boolean;
-  waivedSkuMinimum?: boolean;
   explanation?: string;
-  explain?: string;
 }
 
 export interface BuyerOrderLine {
@@ -234,14 +236,14 @@ export interface BuyerOrderLine {
   title: string;
   quantity: number;
   goodsCents: number;
-  pricingBasis?: string;
+  priceBasis?: string;
   disclosureSnapshot?: string;
   quotationId?: string;
   fulfillmentMode?: string;
 }
 
 export interface BuyerDeliveryInfo {
-  method: "SHIP" | "PICKUP" | string;
+  method: "SHIP" | "PICKUP" | (string & {});
   receiver: string;
   phone: string;
   address?: string;
@@ -256,7 +258,6 @@ export interface CheckoutQuoteView {
   merchantId: string;
   scene: string;
   lines: BuyerOrderLine[];
-  pricing?: CheckoutLinePricing[];
   pricingBreakdown?: CheckoutLinePricing[];
   delivery: BuyerDeliveryInfo;
   goodsCents: number;
@@ -298,7 +299,7 @@ export interface BuyerOrder {
   version: number;
   ownerId: string;
   merchantId: string;
-  scene: "WHOLESALE" | "CLEARANCE" | string;
+  scene: "WHOLESALE" | "CLEARANCE" | (string & {});
   lines: BuyerOrderLine[];
   goodsCents: number;
   freightCents: number;
@@ -332,7 +333,7 @@ export interface BuyerShipment {
   ownerId: string;
   merchantId: string;
   orderId: string;
-  method: "SHIP" | "PICKUP" | string;
+  method: "SHIP" | "PICKUP" | (string & {});
   quantities: Record<string, number>;
   inTransitRefunded?: Record<string, number>;
   received?: Record<string, number>;
@@ -341,7 +342,7 @@ export interface BuyerShipment {
   trackingNo?: string;
   pickupLocation?: string;
   pickupExpiresAt?: string;
-  state: "SHIPPED" | "READY" | "RECEIVED" | string;
+  state: "SHIPPED" | "READY" | "RECEIVED" | (string & {});
   fulfillmentMode?: string;
 }
 
@@ -365,7 +366,7 @@ export interface BuyerVoucher {
   paymentId: string;
   evidenceIds: string[];
   payerNote: string;
-  state: "SUBMITTED" | "VERIFIED" | "REJECTED" | string;
+  state: "SUBMITTED" | "VERIFIED" | "REJECTED" | (string & {});
   reviewedBy?: string | null;
   bankReference?: string | null;
   submittedAt?: string;
@@ -389,7 +390,7 @@ export interface BuyerQuote {
     | "CONSUMED"
     | "WITHDRAWN"
     | "EXPIRED"
-    | string;
+    | (string & {});
   expiresAt?: string | null;
   orderId?: string | null;
   _lotTitle?: string;
@@ -414,18 +415,17 @@ export interface BuyerAppointment {
   lotId: string;
   requestedAt: string;
   message?: string;
-  state: "REQUESTED" | "ACCEPTED" | "DECLINED" | string;
+  state: "REQUESTED" | "ACCEPTED" | "DECLINED" | (string & {});
   reply?: string;
 }
 
-export interface BuyerAfterSalesTimelineItem {
-  occurredAt: string;
-  actorId: string;
-  actorRole: "BUYER" | "MERCHANT" | "PLATFORM" | "SYSTEM" | string;
-  action: string;
-  targetState: string;
+export type BuyerAfterSalesTimelineItem = Omit<
+  CommandResponsesTimelineEntry,
+  "actorRole" | "note"
+> & {
+  actorRole: "BUYER" | "MERCHANT" | "PLATFORM" | "SYSTEM" | (string & {});
   note?: string;
-}
+};
 
 export interface BuyerAfterSales {
   id: string;
@@ -433,7 +433,7 @@ export interface BuyerAfterSales {
   ownerId: string;
   merchantId: string;
   orderId: string;
-  type: "REFUND_ONLY" | "RETURN_REFUND" | string;
+  type: "REFUND_ONLY" | "RETURN_REFUND" | (string & {});
   quantities?: Record<string, number>;
   allocation?: {
     quantities?: Record<string, number>;
@@ -455,8 +455,8 @@ export interface InvoiceProfileItem {
   id: string;
   version: number;
   ownerId: string;
-  invoiceType: "NORMAL" | "SPECIAL" | string;
-  buyerKind: "ENTERPRISE" | "PERSONAL" | string;
+  invoiceType: "NORMAL" | "SPECIAL" | (string & {});
+  buyerKind: "ENTERPRISE" | "PERSONAL" | (string & {});
   title: string;
   taxId?: string;
   email?: string;
@@ -470,7 +470,7 @@ export interface InvoiceProfileItem {
 
 export interface InvoiceRequestItem {
   redAmountVerificationRequired?: boolean;
-  history?: import("../../generated/contracts").ReadResponsesInvoiceDocument[];
+  history?: ReadResponsesInvoiceDocument[];
   id: string;
   version: number;
   ownerId: string;
