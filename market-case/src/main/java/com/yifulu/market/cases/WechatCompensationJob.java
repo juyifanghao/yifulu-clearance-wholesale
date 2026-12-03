@@ -1,6 +1,8 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
+import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
+import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
@@ -55,7 +57,7 @@ final class WechatCompensationJob {
 
     private Map<String, Integer> reconcileDue() {
         int checked = 0, failures = 0;
-        var payments = JobScan.due(runtime.uow(), PaymentOrder.class, "PENDING", runtime.now(),
+        var payments = JobScan.due(runtime.uow(), PaymentOrder.class, PaymentOrderState.PENDING.name(), runtime.now(),
                 ignored -> java.time.Instant.EPOCH, 20, 20);
         for (var payment : payments) {
             JobProgress.advanced();
@@ -76,8 +78,8 @@ final class WechatCompensationJob {
                 failures++;
             }
         }
-        for (String state : List.of("EXECUTING", "UNKNOWN")) {
-            var refunds = JobScan.due(runtime.uow(), RefundOrder.class, state, runtime.now(),
+        for (RefundOrderState state : List.of(RefundOrderState.EXECUTING, RefundOrderState.UNKNOWN)) {
+            var refunds = JobScan.due(runtime.uow(), RefundOrder.class, state.name(), runtime.now(),
                     ignored -> java.time.Instant.EPOCH, 20, 20);
             for (var refund : refunds) {
                 JobProgress.advanced();
@@ -111,7 +113,8 @@ final class WechatCompensationJob {
             int count = 0;
             String cursor = null;
             do {
-                var page = tx.query(RefundOrder.class, new Repository.Query(null, null, "ABNORMAL", cursor, 100));
+                var page = tx.query(RefundOrder.class,
+                        new Repository.Query(null, null, RefundOrderState.ABNORMAL.name(), cursor, 100));
                 for (var refund : page) {
                     if (tx.find(PaymentOrder.class, refund.paymentId())
                             .map(payment -> payment.channelEnum() == PaymentChannel.WECHAT).orElse(false))
