@@ -25,7 +25,10 @@ import type {
   ShopDetail,
   TrackingResultView,
 } from "./storefrontTypes";
-import { describeInvoiceSummary } from "../../domain/invoicePresentation";
+import {
+  describeInvoiceSummary,
+  formatBuyerInvoiceReason,
+} from "../../domain/invoicePresentation";
 import {
   nextExpiryDelayMs,
   resolveQuoteValidity,
@@ -368,6 +371,8 @@ export function BuyerCenterView({
           }
         }
         setPickupCodes(codeMap);
+      } else {
+        setPickupCodes({});
       }
     } catch (cause) {
       if (!isCurrent(epoch)) return;
@@ -2210,6 +2215,9 @@ export function BuyerCenterView({
                           : st.label;
 
                       const docSummary = describeInvoiceSummary(inv);
+                      const buyerRejectReason = formatBuyerInvoiceReason(
+                        inv.rejectReason,
+                      );
                       const issuedEvidenceId =
                         inv.state === "ISSUED" ? inv.evidenceId : undefined;
 
@@ -2235,12 +2243,12 @@ export function BuyerCenterView({
                                   {docSummary.buyerRedFlushSummary}
                                 </small>
                               )}
-                            {inv.rejectReason && (
+                            {buyerRejectReason && (
                               <small className="sf-cart-line-warn">
-                                驳回说明：{inv.rejectReason}
+                                驳回说明：{buyerRejectReason}
                               </small>
                             )}
-                            {inv.redFlushReason && (
+                            {docSummary.buyerRedFlushReason && (
                               <small
                                 className={
                                   docSummary.isHistoricalRedFlush
@@ -2249,7 +2257,7 @@ export function BuyerCenterView({
                                 }
                               >
                                 {docSummary.redFlushReasonLabel}：
-                                {inv.redFlushReason}
+                                {docSummary.buyerRedFlushReason}
                               </small>
                             )}
                           </div>
