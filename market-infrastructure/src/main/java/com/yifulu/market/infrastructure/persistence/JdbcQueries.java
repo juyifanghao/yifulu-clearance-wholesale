@@ -18,12 +18,20 @@ import com.yifulu.market.domain.shared.Repository.Query;
 import static com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork.sqlError;
 
 class JdbcQueries implements CatalogReadRepository {
+    private static final Runnable NOOP_DRIFT_LISTENER = () -> {
+    };
     final Connection connection;
     final JdbcSnapshotMapper snapshots;
+    final Runnable onDashboardDrift;
 
     JdbcQueries(Connection connection, JdbcSnapshotMapper snapshots) {
+        this(connection, snapshots, NOOP_DRIFT_LISTENER);
+    }
+
+    JdbcQueries(Connection connection, JdbcSnapshotMapper snapshots, Runnable onDashboardDrift) {
         this.connection = connection;
         this.snapshots = snapshots;
+        this.onDashboardDrift = Objects.requireNonNull(onDashboardDrift, "onDashboardDrift");
     }
 
     @Override
@@ -150,7 +158,8 @@ class JdbcQueries implements CatalogReadRepository {
                     windowEnd,
                     includeOrders,
                     includePendingShipments,
-                    includeFinance);
+                    includeFinance,
+                    onDashboardDrift);
         } catch (SQLException e) {
             throw sqlError(e);
         }

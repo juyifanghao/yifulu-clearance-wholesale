@@ -22,13 +22,16 @@ import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.persistence.DashboardProjectionRebuild;
 import com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -42,13 +45,16 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 真实 MySQL V7 无 PII 经营看板事实投影端到端验证（独立临时库 + Flyway V1..V7，测完自动 DROP）：
+ * 真实 MySQL V7/V8 无 PII 经营看板事实投影端到端验证（独立临时库 + Flyway V1..V8，测完自动 DROP）：
  * <ol>
  *   <li>与内存快照权威基准（Memory Oracle）逐字段完全等价（含迟到款、跨窗口负净收、待发阻塞、北京时间跨日、多商家隔离）；</li>
- *   <li>存量 V6→V7 升级时自动一次性回填（dashboard_rebuild_state.ready FALSE→TRUE）。</li>
+ *   <li>存量 V6→V8 升级时自动一次性回填（dashboard_rebuild_state.ready FALSE→TRUE）；</li>
+ *   <li>升级至 V8 后回滚旧版直写/改写快照、再升级回 V8（ready=TRUE 保持不变）时按版本与水位线增量追平；</li>
+ *   <li>意外新旧版本混跑写快照时，读路径水位线守卫实时回退权威快照（零陈旧 GMV）并在后续准备阶段自动追平。</li>
  * </ol>
  */
 class DashboardProjectionMySqlIT {
@@ -149,6 +155,256 @@ class DashboardProjectionMySqlIT {
                         "dashboard_rebuild_state.ready must flip to TRUE after backfill");
             }
         });
+    }
+
+    @Test
+    void mysqlRollbackToLegacyWriterAndReupgradeRepairsDriftedFactsEvenWhenReadyTrue() throws Exception {
+        withEphemeralV7Database((url, user, password, suffix) -> {
+            var codec = new RecordJsonCodec();
+            var cipher = AggregateEnvelopeCipher.fromDerivedSecret("0123456789abcdef0123456789abcdef", codec, false);
+            String prefix = "rb_" + suffix;
+            String adminId = prefix + "_admin";
+            String m1 = prefix + "_m1";
+            String m2 = prefix + "_m2";
+
+            List<Aggregate> fixtures = buildComplexFixtures(prefix, adminId, m1, m2);
+            var refundExecuting = new RefundOrder(prefix + "_r_exec", 0, "buyer-1", m1, prefix + "_o1", prefix + "_p1",
+                    "as-exec", 4000L, "EXECUTING", prefix + "_ext_rexec", NOW.minusSeconds(1800), "op-1", "fin-1",
+                    NOW.minusSeconds(2400), null, "BANK", "PROCESSING");
+
+            try (var initialV8 = new JdbcUnitOfWork(url, user, password, codec, cipher)) {
+                seedAll(initialV8, fixtures);
+                initialV8.transact(tx -> {
+                    tx.save(refundExecuting, -1);
+                    return null;
+                });
+                initialV8.prepareCatalog();
+            }
+
+            var line = new OrderLine("line-1", "lst-1", "stk-1", 0L, "五金配件", 2, 15000L, "TIER", "{}", "",
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
+            var delivery = new Delivery(DeliveryMethod.SHIP, "回滚窗口买家", "13800000001", "杭州市萧山区", "");
+            var legacyNewOrder = new TradeOrder(prefix + "_o_legacy", 0, "buyer-1", m1, "WHOLESALE", List.of(line),
+                    15000L, 0L, 15000L, delivery, "payee-1", "ACTIVE", "PAID", Map.of(), Map.of(),
+                    RefundBudget.empty(), NOW.minusSeconds(300), NOW.plusSeconds(3600), SellerType.MERCHANT.name());
+            var legacyNewPayment = new PaymentOrder(prefix + "_p_legacy", 0, "buyer-1", m1, legacyNewOrder.id(),
+                    "BANK", "payee-1", 15000L, "SUCCEEDED", prefix + "_ext_pleg", NOW.minusSeconds(240), 0L);
+
+            Instant beijingNextDay = Instant.parse("2026-06-14T16:30:00Z");
+            var shippedOrder1 = new TradeOrder(prefix + "_o1", 1, "buyer-1", m1, "WHOLESALE",
+                    List.of(new OrderLine("line-1", "lst-1", "stk-1", 0L, "五金配件", 2, 10000L, "TIER", "{}", "",
+                            FulfillmentMode.COMPANY_WAREHOUSE, "", "", null)),
+                    10000L, 0L, 10000L,
+                    new Delivery(DeliveryMethod.SHIP, "测试收货人", "13800000000", "杭州市余杭区", ""),
+                    "payee-1", "ACTIVE", "PAID", Map.of("line-1", 2), Map.of(),
+                    RefundBudget.empty(), beijingNextDay, beijingNextDay.plusSeconds(3600), SellerType.MERCHANT.name());
+            var succeededRefund = new RefundOrder(prefix + "_r_exec", 1, "buyer-1", m1, prefix + "_o1", prefix + "_p1",
+                    "as-exec", 4000L, "SUCCEEDED", prefix + "_ext_rexec", NOW.minusSeconds(1800), "op-1", "fin-1",
+                    NOW.minusSeconds(2400), NOW.minusSeconds(120), "BANK", "SUCCESS");
+
+            // Simulate rollback to pre-V7 writer: mutate aggregate_snapshot directly while ready=TRUE stays untouched.
+            long legacyWriteBaseMs = System.currentTimeMillis() + 50_000L;
+            try (var conn = DriverManager.getConnection(url, user, password)) {
+                insertRawSnapshot(conn, codec, cipher, "TradeOrder", legacyNewOrder, legacyWriteBaseMs + 1L);
+                insertRawSnapshot(conn, codec, cipher, "PaymentOrder", legacyNewPayment, legacyWriteBaseMs + 2L);
+                updateRawSnapshot(conn, codec, cipher, "TradeOrder", shippedOrder1, legacyWriteBaseMs + 3L);
+                updateRawSnapshot(conn, codec, cipher, "RefundOrder", succeededRefund, legacyWriteBaseMs + 4L);
+                try (var st = conn.createStatement()) {
+                    st.executeUpdate("INSERT INTO dashboard_order_fact"
+                            + "(order_id,merchant_id,order_state,payment_state,created_at_ms,pending_shipment,"
+                            + "aggregate_version,snapshot_updated_at_ms)"
+                            + " VALUES('" + prefix + "_orphan','" + m1 + "','ACTIVE','PAID',1000,1,0,1000)");
+                    try (var rs = st.executeQuery("SELECT ready FROM dashboard_rebuild_state WHERE generation=1")) {
+                        assertTrue(rs.next() && rs.getBoolean(1), "ready must still be TRUE before re-upgrade");
+                    }
+                }
+
+                DashboardProjectionRebuild.Report preCheck = DashboardProjectionRebuild.verifyOrRepair(
+                        conn, false, codec, cipher);
+                assertFalse(preCheck.clean());
+                assertEquals(new DashboardProjectionRebuild.Report(2L, 1L, 1L, 1L), preCheck);
+            }
+
+            try (var reupgraded = new JdbcUnitOfWork(url, user, password, codec, cipher);
+                    var memory = new MemoryUnitOfWork()) {
+                reupgraded.prepareCatalog();
+
+                seedAll(memory, fixtures);
+                memory.transact(tx -> {
+                    tx.save(refundExecuting, -1);
+                    tx.save(legacyNewOrder, -1);
+                    tx.save(legacyNewPayment, -1);
+                    tx.save(shippedOrder1, 0L);
+                    tx.save(succeededRefund, 0L);
+                    return null;
+                });
+
+                try (var conn = DriverManager.getConnection(url, user, password)) {
+                    assertEquals(
+                            new DashboardProjectionRebuild.Report(0L, 0L, 0L, 0L),
+                            DashboardProjectionRebuild.verifyOrRepair(conn, false, codec, cipher));
+                }
+
+                var mysqlDash = dashboardService(reupgraded, codec);
+                var oracleDash = dashboardService(memory, codec);
+                for (String window : List.of("24h", "7d", "30d", "all")) {
+                    assertEquals(
+                            oracleDash.dashboard(new Actor(adminId), "platform", null, window),
+                            mysqlDash.dashboard(new Actor(adminId), "platform", null, window),
+                            "Platform mismatch after rollback recovery on window=" + window);
+                    assertEquals(
+                            oracleDash.dashboard(new Actor(adminId), "merchant", m1, window),
+                            mysqlDash.dashboard(new Actor(adminId), "merchant", m1, window),
+                            "Merchant m1 mismatch after rollback recovery on window=" + window);
+                    assertEquals(
+                            oracleDash.dashboard(new Actor(adminId), "merchant", m2, window),
+                            mysqlDash.dashboard(new Actor(adminId), "merchant", m2, window),
+                            "Merchant m2 mismatch after rollback recovery on window=" + window);
+                }
+
+                // o1 was shipped (1 -> 0), legacyNewOrder is active & unshipped (0 -> 1): exact net pending = 1.
+                var m1All = mysqlDash.dashboard(new Actor(adminId), "merchant", m1, "all");
+                assertEquals(1L, m1All.get("pendingShipments"));
+            }
+        });
+    }
+
+    @Test
+    void mysqlAccidentalMixedVersionWriteTriggersWatermarkFallbackAndNeverReturnsStaleGmv() throws Exception {
+        withEphemeralV7Database((url, user, password, suffix) -> {
+            var codec = new RecordJsonCodec();
+            var cipher = AggregateEnvelopeCipher.fromDerivedSecret("0123456789abcdef0123456789abcdef", codec, false);
+            String prefix = "mv_" + suffix;
+            String adminId = prefix + "_admin";
+            String m1 = prefix + "_m1";
+            String m2 = prefix + "_m2";
+
+            List<Aggregate> fixtures = buildComplexFixtures(prefix, adminId, m1, m2);
+            try (var liveMysql = new JdbcUnitOfWork(url, user, password, codec, cipher);
+                    var memory = new MemoryUnitOfWork()) {
+                seedAll(liveMysql, fixtures);
+                seedAll(memory, fixtures);
+                liveMysql.prepareCatalog();
+
+                var mysqlDash = dashboardService(liveMysql, codec);
+                var oracleDash = dashboardService(memory, codec);
+                assertEquals(10000L,
+                        mysqlDash.dashboard(new Actor(adminId), "platform", null, "7d").get("paidGmvCents"));
+
+                var line = new OrderLine("line-1", "lst-1", "stk-1", 0L, "五金配件", 1, 25000L, "TIER", "{}", "",
+                        FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
+                var delivery = new Delivery(DeliveryMethod.SHIP, "混跑买家", "13800000002", "杭州市滨江区", "");
+                var mixedOrder = new TradeOrder(prefix + "_o_mix", 0, "buyer-1", m1, "WHOLESALE", List.of(line),
+                        25000L, 0L, 25000L, delivery, "payee-1", "ACTIVE", "PAID", Map.of(), Map.of(),
+                        RefundBudget.empty(), NOW.minusSeconds(180), NOW.plusSeconds(3600), SellerType.MERCHANT.name());
+                var mixedPayment = new PaymentOrder(prefix + "_p_mix", 0, "buyer-1", m1, mixedOrder.id(), "BANK",
+                        "payee-1", 25000L, "SUCCEEDED", prefix + "_ext_pmix", NOW.minusSeconds(120), 0L);
+
+                // Simulate an unupgraded old binary concurrently writing directly to aggregate_snapshot.
+                long mixedTs = System.currentTimeMillis() + 60_000L;
+                try (var conn = DriverManager.getConnection(url, user, password)) {
+                    insertRawSnapshot(conn, codec, cipher, "TradeOrder", mixedOrder, mixedTs);
+                    insertRawSnapshot(conn, codec, cipher, "PaymentOrder", mixedPayment, mixedTs + 1L);
+                }
+                memory.transact(tx -> {
+                    tx.save(mixedOrder, -1);
+                    tx.save(mixedPayment, -1);
+                    return null;
+                });
+
+                // First read on the already-ready live JdbcUnitOfWork must immediately trip watermark fallback!
+                var immediatePlatform7d = mysqlDash.dashboard(new Actor(adminId), "platform", null, "7d");
+                var expectedPlatform7d = oracleDash.dashboard(new Actor(adminId), "platform", null, "7d");
+                assertEquals(35000L, immediatePlatform7d.get("paidGmvCents"));
+                assertEquals(expectedPlatform7d, immediatePlatform7d);
+
+                // Prove the first read-only call bypassed stale dashboard_order_fact via watermark fallback.
+                try (var conn = DriverManager.getConnection(url, user, password);
+                        var ps = conn.prepareStatement(
+                                "SELECT COUNT(*) FROM dashboard_order_fact WHERE order_id=?")) {
+                    ps.setString(1, mixedOrder.id());
+                    try (var rs = ps.executeQuery()) {
+                        assertTrue(rs.next());
+                        assertEquals(0L, rs.getLong(1),
+                                "Read-only fallback must serve fresh GMV before fact table repair runs");
+                    }
+                }
+
+                // Watermark mismatch invalidated dashboardReady=false; prepareCatalog() heals the exact delta.
+                liveMysql.prepareCatalog();
+                try (var conn = DriverManager.getConnection(url, user, password)) {
+                    assertTrue(DashboardProjectionRebuild.verifyOrRepair(conn, false, codec, cipher).clean());
+                    try (var ps = conn.prepareStatement(
+                            "SELECT COUNT(*) FROM dashboard_order_fact WHERE order_id=?")) {
+                        ps.setString(1, mixedOrder.id());
+                        try (var rs = ps.executeQuery()) {
+                            assertTrue(rs.next());
+                            assertEquals(1L, rs.getLong(1), "Subsequent prepareCatalog() must heal missing fact row");
+                        }
+                    }
+                }
+
+                for (String window : List.of("24h", "7d", "30d", "all")) {
+                    assertEquals(
+                            oracleDash.dashboard(new Actor(adminId), "platform", null, window),
+                            mysqlDash.dashboard(new Actor(adminId), "platform", null, window));
+                    assertEquals(
+                            oracleDash.dashboard(new Actor(adminId), "merchant", m1, window),
+                            mysqlDash.dashboard(new Actor(adminId), "merchant", m1, window));
+                }
+            }
+        });
+    }
+
+    private static void insertRawSnapshot(
+            Connection conn,
+            RecordJsonCodec codec,
+            AggregateEnvelopeCipher cipher,
+            String aggregateType,
+            Aggregate aggregate,
+            long updatedAtMs)
+            throws Exception {
+        String encoded = cipher.encrypt(aggregateType, aggregate.id(), codec.encode(aggregate));
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO aggregate_snapshot"
+                        + "(aggregate_type,aggregate_id,owner_id,merchant_id,aggregate_state,version,"
+                        + "payload,payload_schema_version,updated_at_ms)"
+                        + " VALUES(?,?,?,?,?,?,?,1,?)")) {
+            ps.setString(1, aggregateType);
+            ps.setString(2, aggregate.id());
+            ps.setString(3, aggregate.ownerId());
+            ps.setString(4, aggregate.merchantId());
+            ps.setString(5, aggregate.state());
+            ps.setLong(6, aggregate.version());
+            ps.setString(7, encoded);
+            ps.setLong(8, updatedAtMs);
+            assertEquals(1, ps.executeUpdate());
+        }
+    }
+
+    private static void updateRawSnapshot(
+            Connection conn,
+            RecordJsonCodec codec,
+            AggregateEnvelopeCipher cipher,
+            String aggregateType,
+            Aggregate aggregate,
+            long updatedAtMs)
+            throws Exception {
+        String encoded = cipher.encrypt(aggregateType, aggregate.id(), codec.encode(aggregate));
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE aggregate_snapshot"
+                        + " SET owner_id=?,merchant_id=?,aggregate_state=?,version=?,payload=?,updated_at_ms=?"
+                        + " WHERE aggregate_type=? AND aggregate_id=?")) {
+            ps.setString(1, aggregate.ownerId());
+            ps.setString(2, aggregate.merchantId());
+            ps.setString(3, aggregate.state());
+            ps.setLong(4, aggregate.version());
+            ps.setString(5, encoded);
+            ps.setLong(6, updatedAtMs);
+            ps.setString(7, aggregateType);
+            ps.setString(8, aggregate.id());
+            assertEquals(1, ps.executeUpdate());
+        }
     }
 
     private static void withEphemeralV7Database(EphemeralDbAction action) throws Exception {

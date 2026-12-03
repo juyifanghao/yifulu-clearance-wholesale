@@ -100,7 +100,8 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
                 connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
                 T result;
                 try {
-                    result = work.apply(new JdbcRepository(connection, snapshots, true));
+                    result = work.apply(new JdbcRepository(
+                            connection, snapshots, true, () -> this.dashboardReady = false));
                 } catch (RuntimeException | Error transactionFailure) {
                     rollback(connection, transactionFailure);
                     retryDeadlock = isDeadlockConflict(transactionFailure);
@@ -193,7 +194,8 @@ public final class JdbcUnitOfWork implements CatalogUnitOfWork {
             connection.setReadOnly(true);
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             try {
-                T result = work.apply(new JdbcRepository(connection, snapshots, false));
+                T result = work.apply(new JdbcRepository(
+                        connection, snapshots, false, () -> this.dashboardReady = false));
                 connection.rollback();
                 return result;
             } catch (RuntimeException | Error e) {
