@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Positive and negative falsification tests for production Java wildcard-import gate."""
+from __future__ import annotations
+
+import pathlib
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import check_delivery as delivery  # noqa: E402
+
+
+class ProductionJavaWildcardImportGateTests(unittest.TestCase):
+    def test_clean_explicit_imports_and_comments_or_strings_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pkg = root / "market-domain/src/main/java/com/yifulu/market/domain/sample"
+            pkg.mkdir(parents=True)
+            (pkg / "CleanOrder.java").write_text(
+                '''package com.yifulu.market.domain.sample;
+
+import java.util.List;
+import java.util.Map;
+import static java.util.Objects.requireNonNull;
+
+/**
+ * Never write {@code import java.util.*;} or {@code import static java.util.Objects.*;}.
+ */
+public record CleanOrder(String id, List<String> lines, Map<String, Integer> counts) {
+    // import java.io.*;
+    /* import static java.util.Collections.*; */
+    private static final String EXAMPLE = "import java.util.*;";
+    private static final String BLOCK = """
+            import java.sql.*;
+            import static java.lang.Math.*;
+            """;
+
+    public CleanOrder {
+        requireNonNull(id);
+    }
+}
+''',
+                encoding="utf-8",
+            )
+            delivery.check_production_java_wildcard_imports(root)
+
+    def test_regular_wildcard_import_fails_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pkg = root / "market-domain/src/main/java/com/yifulu/market/domain/sample"
+            pkg.mkdir(parents=True)
+            (pkg / "BadWildcard.java").write_text(
+                """package com.yifulu.market.domain.sample;
+
+import java.util.*;
+
+public record BadWildcard(List<String> items) {}
+""",
+                encoding="utf-8",
+            )
+            with self.assertRaises(AssertionError) as ctx:
+                delivery.check_production_java_wildcard_imports(root)
+            msg = str(ctx.exception)
+            self.assertIn("BadWildcard.java:3", msg)
+            self.assertIn("import java.util.*;", msg)
+
+    def test_static_wildcard_import_and_multiline_wildcard_fail_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pkg = root / "market-case/src/main/java/com/yifulu/market/cases"
+            pkg.mkdir(parents=True)
+            (pkg / "BadStaticWildcard.java").write_text(
+                """package com.yifulu.market.cases;
+
+import static com.yifulu.market.types.BusinessException.*;
+import
+    java.time . * ;
+
+public final class BadStaticWildcard {}
+""",
+                encoding="utf-8",
+            )
+            with self.assertRaises(AssertionError) as ctx:
+                delivery.check_production_java_wildcard_imports(root)
+            msg = str(ctx.exception)
+            self.assertIn("BadStaticWildcard.java:3", msg)
+            self.assertIn("import static com.yifulu.market.types.BusinessException.*;", msg)
+            self.assertIn("BadStaticWildcard.java:4", msg)
+
+    def test_same_line_multiple_wildcard_imports_all_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pkg = root / "market-trigger/src/main/java/com/yifulu/market/trigger"
+            pkg.mkdir(parents=True)
+            (pkg / "SameLineWildcard.java").write_text(
+                "package com.yifulu.market.trigger;\nimport java.util.*; import static java.util.Objects.*;\nclass SameLineWildcard {}\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(AssertionError) as ctx:
+                delivery.check_production_java_wildcard_imports(root)
+            msg = str(ctx.exception)
+            self.assertIn("import java.util.*;", msg)
+            self.assertIn("import static java.util.Objects.*;", msg)
+
+    def test_empty_root_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(AssertionError):
+                delivery.check_production_java_wildcard_imports(pathlib.Path(tmp))
+
+    def test_real_repository_passes_zero_wildcard_imports(self) -> None:
+        delivery.check_production_java_wildcard_imports(ROOT)
+
+
+if __name__ == "__main__":
+    unittest.main()

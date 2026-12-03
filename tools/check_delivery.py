@@ -297,6 +297,42 @@ def check_web_package_hygiene():
         )
 
 
+JAVA_COMMENT_OR_LITERAL_RE = re.compile(
+    r'"""[\s\S]*?"""'
+    r'|"(?:\\.|[^"\\\r\n])*"'
+    r"|'(?:\\.|[^'\\\r\n])*'"
+    r'|/\*[\s\S]*?\*/'
+    r'|//[^\r\n]*'
+)
+JAVA_WILDCARD_IMPORT_RE = re.compile(
+    r'\bimport\s+(?:static\s+)?(?:[A-Za-z_$][\w$]*\s*\.\s*)+\*\s*;'
+)
+
+
+def strip_java_comments_and_literals(source: str) -> str:
+    return JAVA_COMMENT_OR_LITERAL_RE.sub(
+        lambda m: re.sub(r'[^\n]', ' ', m.group(0)),
+        source,
+    )
+
+
+def check_production_java_wildcard_imports(root: Path = R) -> None:
+    java_files = sorted(root.glob('market-*/src/main/java/**/*.java'))
+    assert java_files, f'No production Java source files found under {root}/market-*/src/main/java'
+    violations: list[str] = []
+    for path in java_files:
+        raw = path.read_text(encoding='utf-8')
+        clean = strip_java_comments_and_literals(raw)
+        for match in JAVA_WILDCARD_IMPORT_RE.finditer(clean):
+            line_no = clean.count('\n', 0, match.start()) + 1
+            snippet = ' '.join(raw[match.start():match.end()].split())
+            violations.append(f'{path.relative_to(root).as_posix()}:{line_no}: {snippet}')
+    assert not violations, (
+        'Wildcard imports are forbidden in production Java sources (market-*/src/main/java): '
+        + '; '.join(violations)
+    )
+
+
 def current_commit():
     return subprocess.run(
         ['git', 'rev-parse', 'HEAD'],
@@ -490,6 +526,7 @@ def main() -> int:
             check=True,
         ),
     )
+    check('Production Java sources contain zero wildcard imports', check_production_java_wildcard_imports)
     check('HTTP route, actor and response coverage', lambda: check_http_contract_coverage(args.require_results))
     check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
     check(
@@ -526,7 +563,7 @@ def main() -> int:
         'passed': len(results) - fail,
         'failed': fail,
         'require_results': require_results,
-        'limits': 'JSON/XML/Node/Python/WXML syntax, OpenAPI contract sync, docs count drift, migration immutability, Dockerfile version, and oxlint. NOT Maven/Spring/MySQL.',
+        'limits': 'JSON/XML/Node/Python/WXML syntax, production Java zero wildcard imports, OpenAPI contract sync, docs count drift, migration immutability, Dockerfile version, and oxlint. NOT Maven/Spring/MySQL.',
     }
     out_dir = R / 'verification/results'
     out_dir.mkdir(parents=True, exist_ok=True)
