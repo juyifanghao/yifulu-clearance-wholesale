@@ -58,5 +58,13 @@ jobs:
           print(f"Verified {len(hooks)} Git hooks (LF + 100755).")
           PY
 
-      - name: Run Git collaboration & worktree test suite
-        run: python -m unittest discover -s verification/python -p "test_*.py" -v
+      - name: Run pure-Python governance, collaboration, and ratchet-engine tests
+        run: >-
+          python -m unittest -v
+          verification/python/test_code_hygiene_gates.py
+          verification/python/test_docker_smoke.py
+          verification/python/test_error_code_gates.py
+          verification/python/test_git_collaboration.py
+          verification/python/test_pre_pr_check.py
+          verification/python/test_readability_ratchet.py
+          verification/python/test_sync_apifox.py

@@ -126,6 +126,7 @@ def build_plan(
     full: bool = False,
     skip_maven: bool = False,
     has_fe_node_modules: bool = True,
+    base_ref: str | None = "origin/main",
     python_exe: str | None = None,
     mvn_exe: str | None = None,
     npm_exe: str | None = None,
@@ -182,6 +183,17 @@ def build_plan(
         )
     )
 
+    needs_readability_ratchet = want_all or scope.java or scope.frontend or scope.python_or_git
+    needs_fe_deps = want_all or scope.frontend or scope.java or scope.python_or_git
+    if needs_fe_deps and not has_fe_node_modules:
+        steps.append(
+            GateStep(
+                name="fe-install",
+                command=(npm, "--prefix", "clients/admin-web", "ci"),
+                fix_hint="Install admin-web dependencies with `npm --prefix clients/admin-web ci` in this fresh worktree.",
+            )
+        )
+
     if want_all or scope.python_or_git:
         steps.append(
             GateStep(
@@ -191,13 +203,18 @@ def build_plan(
             )
         )
 
-    needs_fe_deps = want_all or scope.frontend or scope.java
-    if needs_fe_deps and not has_fe_node_modules:
+    if needs_readability_ratchet:
+        ratchet_cmd = [py, "tools/check_readability_ratchet.py"]
+        if base_ref:
+            ratchet_cmd.extend(["--base-ref", base_ref, "--allow-initial-baseline"])
         steps.append(
             GateStep(
-                name="fe-install",
-                command=(npm, "--prefix", "clients/admin-web", "ci"),
-                fix_hint="Install admin-web dependencies with `npm --prefix clients/admin-web ci` in this fresh worktree.",
+                name="readability-ratchet",
+                command=tuple(ratchet_cmd),
+                fix_hint=(
+                    "Fix readability regressions/new violations or tighten `tools/readability-ratchet.json` "
+                    "via `python tools/check_readability_ratchet.py --shrink` (never expand the baseline)."
+                ),
             )
         )
 
@@ -311,6 +328,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         full=args.full,
         skip_maven=args.skip_maven,
         has_fe_node_modules=has_fe_node_modules,
+        base_ref=args.base,
     )
 
     print(f"[pre-pr] cwd={cwd}")

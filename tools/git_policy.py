@@ -121,6 +121,7 @@ SHARED_HOTSPOT_FILES = frozenset(
         "clients/admin-web/src/services/api.ts",
         "docs/api/openapi.json",
         "docs/api/command-registry.json",
+        "tools/readability-ratchet.json",
         "pom.xml",
     }
 )

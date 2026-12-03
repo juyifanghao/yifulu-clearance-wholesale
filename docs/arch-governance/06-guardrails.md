@@ -55,3 +55,21 @@
 | GUARD-18 | 生产 Java 源码零通配符 `import` 门禁 | `tools/check_delivery.py`（`check_production_java_wildcard_imports`）+ `verification/python/test_code_hygiene_gates.py` | 剥离注释/字符串/文本块后扫描 `market-*/src/main/java/**/*.java`，一旦出现 `import xxx.*;` 或 `import static xxx.*;` 立即阻断交付；Python 单测覆盖单行/多行/静态通配符反例与注释/字符串免误报正例 |
 | GUARD-19 | 小程序全页面 `checkJs` 静态类型检查门禁 | `clients/mini-program/jsconfig.json` + `npm --prefix clients/admin-web run test:mp-checkjs`（已接入 `test:fe-all` 与 `pre_pr_check.py`） | 对小程序 `types/wx.d.ts`、`app.js`、`config.js`、`generated/commands.js`、14 个 `utils`、1 个 `component` 与全部 15 个 `pages`（共 34 个文件）执行 `tsc --noEmit` 静态类型检查 |
 | GUARD-20 | 管理端与小程序边界质量与时区/金额精度门禁 | `verification/js/fe-final05-quality.test.mjs`（`test:fe-all`） | 锁定 `withMerchantError` 保留 `txOutcome/requestId/replayed`、发货有效期空值/非法值防御、清仓报价整数分精确预览、`Asia/Shanghai` 跨日格式化、`localStorage`/自定义事件解析窄化及小程序 `jsconfig.json` 全目录覆盖断言 |
+
+## 5. Wave 0 可读性棘轮防退化门禁（7 项计数 / 6 组，遵循 #191 后编号 `GUARD-21` ～ `GUARD-26`）
+
+> 以下门禁由 `tools/check_readability_ratchet.py` 统一编排，基线落盘于 `tools/readability-ratchet.json`（只允许通过 `--shrink` 单调收紧，禁止同 PR 扩线绕过）；全量数据、覆盖限制与清理优先级登记于 [可读性治理台账](../engineering/readability-campaign-tracker.md)。
+
+| 编号 | 规则 / 指标组 | 阈值与载体 / 执行入口 | 覆盖范围、排除项与反证保护 |
+|---|---|---|---|
+| GUARD-21 | 可读性棘轮基线完整性、可信基准防扩线与 fail-closed 门禁 | `tools/check_readability_ratchet.py` + `tools/readability-ratchet.json` + `verification/python/test_readability_ratchet.py`（已接入 `quality-gate.yml`、`pr-governance.yml`、`pre_pr_check.py`） | 锁定 7 项 canonical 阈值不可篡改；CI 通过 `--base-ref "$BASE_SHA" --allow-initial-baseline` 校验可信基准（基线已存在时严格拒绝新增豁免键或抬高上限并取交集下限；首次落地时强制精确拟合零虚高且禁止触碰文件豁免）；任一采集器缺失依赖/语法错误/非法 UTF-8/异常均 fail-closed 报错退出，绝不当零 |
+| GUARD-22 | 前端/小程序源文件行数与 `app.wxss` 专项行数棘轮 | `frontend_file_lines <= 450`、`mini_app_wxss_lines <= 400`；`tools/readability_frontend.py` + `clients/admin-web/scripts/collect-readability.mjs`（已接入 `test:fe-all`、`quality-gate.yml`、`pre_pr_check.py`） | 覆盖 `clients/**` 下的 `.ts/.tsx/.js/.jsx/.css/.wxss/.wxml/.wxs/.scss/.less`，排除 `generated/`、`node_modules/`、`dist/`、`build/`、`coverage/`、`.vite/`、`.cache/`、`.turbo/`、`.git/`、`miniprogram_npm/`（不扫 `.mjs` 门禁脚本）；`mini_app_wxss_lines` 专项覆盖 `clients/mini-program/app.wxss`（同时在 `frontend_file_lines` 计入；页面级 `*.wxss` 走 `frontend_file_lines <= 450`） |
+| GUARD-23 | React 组件 `useState` 数量棘轮 | `frontend_component_use_state <= 8`；同上（基于 `clients/admin-web/node_modules/typescript` AST 词法分析） | 按 `<file>#<Component>` 对同文件多组件、嵌套子组件及 `memo`/`forwardRef` 包装组件独立计数；识别别名/命名空间导入与块级遮蔽，不误计 `use*` 自定义 Hook |
+| GUARD-24 | Java 生产方法长度与控制流嵌套深度棘轮（`java_method_complexity`） | `java_method_lines <= 65`、`java_control_depth <= 4`；`tools/readability_java.py` + `tools/readability/JavaReadabilityAudit.java` + `verification/python/test_readability_java.py` | 基于 JDK 17 `com.sun.source` AST 扫描 `market-*/src/main/java/**/*.java` 全部带方法体方法与构造器，按方法签名区分重载；控制流深度仅统计真实嵌套（`if`/`for`/`while`/`do`/`switch`/`try`/`catch`），不受注释/字符串/文本块干扰 |
+| GUARD-25 | Java 业务层无类型 `Map<String, Object>` / `Map<String, ?>` 棘轮 | `java_business_map <= 0`；同上 | 扫描 `market-{domain,case,api,trigger}/src/main/java` 显式参数化声明（含 `var` + 显式泛型构造器）；仅对经评审的基础设施与历史幂等指纹边界做命名豁免（整文件：`DiagnosticLogPort`、`HttpEnvelope`、`ResponseShape`、`HistoricalSnapshot`；方法级：`ApiRouter.{logRejection,requestFields}`、`RecordLegacyStocktake.fingerprintFields`、`ScalarRequests.fingerprintFields`、`InvoiceCases.redFlushFingerprint`） |
+| GUARD-26 | Java 领域与用例层魔法业务字符串比对棘轮 | `java_magic_string <= 0`；同上 | 扫描 `market-{domain,case}/src/main/java` 双向大写业务字符串字面量（`^[A-Z][A-Z0-9_]{1,}$`）的 `equals`/`equalsIgnoreCase`/`Objects.equals` 比对，跳过外部协议状态访问器（`tradeState`/`currency`/`providerStatus`）、`*_HTTP_NNN`、ISO 货币/HTTP 方法/算法字面量与显式确认短语 |
+
+### 人工评审边界（机械门禁不可替代）
+
+- **经评审保留的合理例外（禁止为凑指标破坏兼容契约）**：`DashboardQueryService.dashboard` 按调用方细粒度权限动态裁剪键的 `Map<String, Object>` 返回体、`fingerprintFields`/`redFlushFingerprint` 历史幂等哈希输入、`RecordJsonCodec` 通用反射类型转换及 `DiagnosticLogPort`/`HttpEnvelope`/`ResponseShape`/`HistoricalSnapshot` 基础设施协议层。
+- **当前静态 AST 覆盖不到的坏味道（仍需 PR 人工审查）**：Java 裸原生 `Map` / 无显式类型声明的 `Map.of(...)` / 自定义 `Map` 子类；Java `switch` 分支、`Set.of(...).contains(...)`、常量别名或小写/混合大小写魔法字符串；外部协议状态复制到普通局部变量后的上下文判断；前端 `.mjs` 门禁脚本长度、组件语义内聚度与命名清晰度。
