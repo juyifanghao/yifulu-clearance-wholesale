@@ -4,7 +4,13 @@ import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.types.BusinessException;
 import java.time.Duration;
-import java.util.*;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /** 工程默认值不等于经营方批准；liveMode 时禁止 TEST 资金及不完整批准配置。 */
 public record Settings(boolean liveMode, Set<String> categories, boolean bankTransferEnabled,

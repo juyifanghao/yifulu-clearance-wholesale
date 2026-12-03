@@ -3,10 +3,12 @@ import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentVoucherState;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.types.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import java.util.List;
 import java.time.Instant;
-import java.util.*;
 /** 文件引用与银行到账事实分离。图片提交只能产生 SUBMITTED 状态。 */
 @AggregateCode("PaymentVoucher")
 public record PaymentVoucher(String id, long version, String ownerId, String merchantId, String paymentId,

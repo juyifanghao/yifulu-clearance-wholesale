@@ -1,7 +1,9 @@
 import type {
+  CommandResponsesTimelineEntry,
   DeliveryMethod,
   FulfillmentMode,
   MarketScene,
+  ReadResponsesWaybillResult,
   SellerType,
 } from "./generated/contracts";
 
@@ -283,14 +285,7 @@ export interface Quote {
   expectedDelivery?: string;
 }
 
-export interface AfterSalesTimelineItem {
-  occurredAt: string;
-  actorId: string;
-  actorRole: string;
-  action: string;
-  targetState: string;
-  note: string;
-}
+export type AfterSalesTimelineItem = CommandResponsesTimelineEntry;
 
 export interface AfterSalesItem {
   id: string;
@@ -362,13 +357,7 @@ export interface HealthStatus {
   pcStorefrontEnabled?: boolean;
 }
 
-export interface WaybillIssueResult {
-  provider: string;
-  waybillId: string;
-  carrierCode: string;
-  trackingNo: string;
-  printPayload: string;
-}
+export type WaybillIssueResult = ReadResponsesWaybillResult;
 
 export interface AuditLogItem {
   id: string;
@@ -627,7 +616,6 @@ export interface FulfillmentDispatchItem {
   shippableQty?: Record<string, number>;
   shipped?: Record<string, number>;
   createdAt?: string | null;
-  updatedAt?: string | null;
 }
 
 export interface SupplierShipmentItem {
@@ -646,7 +634,6 @@ export interface SupplierShipmentItem {
   previousTrackingNo?: string | null;
   quantities?: Record<string, number>;
   received?: Record<string, number>;
-  shippedAt?: string | null;
 }
 
 export interface SupplierReconciliationRow {

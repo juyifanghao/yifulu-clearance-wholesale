@@ -67,3 +67,30 @@ export const formatShanghaiDateTime = (
   const base = `${bj.getUTCFullYear()}-${pad(bj.getUTCMonth() + 1)}-${pad(bj.getUTCDate())} ${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}`;
   return includeSeconds ? `${base}:${pad(bj.getUTCSeconds())}` : base;
 };
+
+export function formatShanghaiTimeOnly(
+  input: Date | number | string = new Date(),
+): string {
+  let ms: number;
+  if (typeof input === "number") {
+    ms = input;
+  } else if (input instanceof Date) {
+    ms = input.getTime();
+  } else {
+    const trimmed = String(input).trim();
+    if (!trimmed) return "";
+    const plain = PLAIN_DATE_TIME_RE.exec(trimmed);
+    if (plain) {
+      const normalized = plain[2]
+        ? `${plain[1]}T${plain[2]}+08:00`
+        : `${plain[1]}T00:00:00+08:00`;
+      ms = Date.parse(normalized);
+    } else {
+      ms = Date.parse(trimmed.replace(" ", "T"));
+    }
+  }
+  if (!Number.isFinite(ms)) return "";
+  const bj = new Date(ms + SHANGHAI_OFFSET_MS);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(bj.getUTCHours())}:${pad(bj.getUTCMinutes())}:${pad(bj.getUTCSeconds())}`;
+}

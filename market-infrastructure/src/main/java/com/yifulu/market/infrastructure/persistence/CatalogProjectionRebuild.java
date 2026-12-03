@@ -10,8 +10,19 @@ import com.yifulu.market.infrastructure.dao.CatalogProjectionDao;
 import com.yifulu.market.infrastructure.dao.po.CatalogProjectionPO;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
-import java.sql.*;
-import java.util.*;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import javax.sql.DataSource;
 
 /** Compares one consistent snapshot and repairs only derived rows in maintenance mode. */

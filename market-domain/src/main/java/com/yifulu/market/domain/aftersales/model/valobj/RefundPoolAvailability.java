@@ -1,6 +1,6 @@
 package com.yifulu.market.domain.aftersales.model.valobj;
 
-import java.util.*;
+import java.util.Map;
 
 /** 订单各售后来源池的权威剩余可退容量快照（由 RefundTargetPolicy 统一推导）。 */
 public record RefundPoolAvailability(String orderId, Map<String, LinePool> lines) {

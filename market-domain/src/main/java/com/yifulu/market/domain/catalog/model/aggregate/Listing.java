@@ -1,9 +1,10 @@
 package com.yifulu.market.domain.catalog.model.aggregate;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.Checks;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
-import com.yifulu.market.types.*;
 import java.time.Instant;
 import static com.yifulu.market.types.BusinessException.require;
 /** 审核状态与库存可售状态分离。审核绑定内容版本，禁止 TOCTOU 放行旧版。 */

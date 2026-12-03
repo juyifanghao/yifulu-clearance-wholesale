@@ -1,9 +1,20 @@
 package com.yifulu.market.infrastructure.persistence;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.shared.Repository.Query;
-import java.sql.*;
-import java.util.*;
 import static com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork.sqlError;
 
 class JdbcQueries implements CatalogReadRepository {

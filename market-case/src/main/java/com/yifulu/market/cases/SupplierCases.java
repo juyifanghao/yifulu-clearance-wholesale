@@ -14,7 +14,11 @@ import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.Checks;
-import java.util.*;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 代发供应商档案、供应商账号绑定与回调 API 凭证管理。 */
@@ -146,8 +150,8 @@ public final class SupplierCases {
     public Map<String, Object> rotateApiKey(Actor actor, String supplierId) {
         Checks.text(supplierId, "SUPPLIER_ID", 80);
         return runtime.uow().transact(tx -> {
-            authorization.user(tx, actor);
-            var old = tx.get(Supplier.class, supplierId);
+            authorization.lockActiveUser(tx, actor);
+            var old = tx.getForUpdate(Supplier.class, supplierId);
             authorization.merchant(tx, actor, old.merchantId(), PermissionCatalog.MERCHANT_STAFF_MANAGE);
             require(tx.get(Merchant.class, old.merchantId()).isActive(), MerchantErrorCode.MERCHANT_NOT_ACTIVE);
             require(old.active(), MerchantErrorCode.SUPPLIER_DISABLED);

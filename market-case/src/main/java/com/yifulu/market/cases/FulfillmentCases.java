@@ -99,31 +99,33 @@ public final class FulfillmentCases {
     public Shipment correctTracking(Actor trackingOperator, String key, ScalarRequests.CorrectTracking command) {
         return commandKernel.write(trackingOperator, CommandId.SHIPMENT_CORRECT_TRACKING, key, command, Shipment.class,
                 tx -> {
-                    var shipment = tx.get(Shipment.class, command.shipmentId());
-                    boolean ops = authorization.hasMerchantPermission(tx, trackingOperator, shipment.merchantId(),
-                            PermissionCatalog.MERCHANT_ORDER_SHIP);
-                    boolean sup = shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
+                    Shipment shipment = tx.get(Shipment.class, command.shipmentId());
+                    boolean hasMerchantShipPermission = authorization.hasMerchantPermission(tx, trackingOperator,
+                            shipment.merchantId(), PermissionCatalog.MERCHANT_ORDER_SHIP);
+                    boolean isAssignedDropshipMember = shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                             && authorization.isActiveSupplierMember(tx, trackingOperator, shipment.supplierId());
-                    require(ops || sup, CommonErrorCode.FORBIDDEN);
+                    require(hasMerchantShipPermission || isAssignedDropshipMember, CommonErrorCode.FORBIDDEN);
                 },
                 tx -> {
                     Checks.text(command.reason(), "REASON", 500);
-                    var old = tx.getForUpdate(Shipment.class, command.shipmentId());
-                    var next = old.correctTracking(command.carrier(), command.carrierCode(), command.trackingNo());
-                    tx.save(next, old.version());
-                    String syncId = WechatShippingSync.idForShipment(next.id());
+                    Shipment currentShipment = tx.getForUpdate(Shipment.class, command.shipmentId());
+                    Shipment correctedShipment = currentShipment.correctTracking(
+                            command.carrier(), command.carrierCode(), command.trackingNo());
+                    tx.save(correctedShipment, currentShipment.version());
+                    String syncId = WechatShippingSync.idForShipment(correctedShipment.id());
                     tx.findForUpdate(WechatShippingSync.class, syncId).ifPresent(existingSync -> {
                         String expressCompany = WechatShippingSync.resolveExpressCompany(
-                                next.carrierCode(), next.carrier());
+                                correctedShipment.carrierCode(), correctedShipment.carrier());
                         if (existingSync.expressCompany().equals(expressCompany)
-                                && existingSync.trackingNo().equals(next.trackingNo()))
+                                && existingSync.trackingNo().equals(correctedShipment.trackingNo()))
                             return;
-                        var requeued = existingSync.updateCorrectedTracking(expressCompany, next.trackingNo(),
-                                runtime.now());
+                        WechatShippingSync requeued = existingSync.updateCorrectedTracking(
+                                expressCompany, correctedShipment.trackingNo(), runtime.now());
                         tx.save(requeued, existingSync.version());
                     });
-                    eventJournal.emit(tx, trackingOperator, OutboxEventType.SHIPMENT_TRACKING_CORRECTED, next);
-                    return next;
+                    eventJournal.emit(tx, trackingOperator, OutboxEventType.SHIPMENT_TRACKING_CORRECTED,
+                            correctedShipment);
+                    return correctedShipment;
                 });
     }
 
@@ -140,9 +142,9 @@ public final class FulfillmentCases {
             String trackingSource,
             String externalShipmentNo) {
         require(quantities != null && !quantities.isEmpty(), SharedDomainErrorCode.EMPTY_SHIPMENT);
-        var recording = shipmentRecording.apply(tx);
-        var order = tx.getForUpdate(TradeOrder.class, orderId);
-        var next = order.ship(quantities);
+        ShipmentRecordingRepository recording = shipmentRecording.apply(tx);
+        TradeOrder order = tx.getForUpdate(TradeOrder.class, orderId);
+        TradeOrder shippedOrder = order.ship(quantities);
         LegacyStockReview.requireFulfillmentAllowed(tx, order, stockIds(order, quantities));
 
         // 校验同一包裹不可混装不同履约主体（公司仓与供应商，或供应商A与供应商B）
@@ -163,9 +165,9 @@ public final class FulfillmentCases {
                         order.refundBudget().unshippedRefundedQty())
                 : "";
 
-        String id = runtime.id("ship");
+        String shipmentId = runtime.id("ship");
         DeliveryMethod method = order.delivery().method();
-        String hash = "";
+        String pickupCodeHash = "";
         String carrier = rawCarrier;
         String trackingNo = rawTrackingNo;
         String pickupLocation = rawPickupLocation;
@@ -191,17 +193,17 @@ public final class FulfillmentCases {
             }
             require(pickupExpiresAt != null && pickupExpiresAt.isAfter(runtime.now()),
                     FulfillmentErrorCode.INVALID_PICKUP_EXPIRY);
-            hash = runtime.security().hash(runtime.security().pickupCode(id));
+            pickupCodeHash = runtime.security().hash(runtime.security().pickupCode(shipmentId));
         }
         // 3. 落库包裹/自提单快照并推进订单已发统计
         ShipmentState initialState = method == DeliveryMethod.SHIP ? ShipmentState.SHIPPED : ShipmentState.READY;
-        var shipment = new Shipment(id, 0, order.ownerId(), order.merchantId(), order.id(), method,
-                quantities, Map.of(), carrier, trackingNo, pickupLocation, pickupExpiresAt, hash,
+        Shipment shipment = new Shipment(shipmentId, 0, order.ownerId(), order.merchantId(), order.id(), method,
+                quantities, Map.of(), carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupCodeHash,
                 initialState.name(),
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 0, "", "", Map.of(), OrderShipments.settledBeforeDispatch(tx, order, quantities.keySet()));
         recording.insertShipment(shipment);
-        tx.save(next, order.version());
+        tx.save(shippedOrder, order.version());
         eventJournal.emit(tx, actor,
                 method == DeliveryMethod.SHIP ? OutboxEventType.GOODS_SHIPPED : OutboxEventType.PICKUP_PREPARED,
                 shipment);
@@ -215,45 +217,50 @@ public final class FulfillmentCases {
                     authorization.lockActiveUser(tx, buyer);
                     require(command.cumulative() != null && !command.cumulative().isEmpty(),
                             FulfillmentErrorCode.EMPTY_RECEIPT);
-                    var peek = tx.get(Shipment.class, command.shipmentId());
-                    var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
-                    var old = tx.getForUpdate(Shipment.class, command.shipmentId());
+                    Shipment shipmentPeek = tx.get(Shipment.class, command.shipmentId());
+                    TradeOrder order = tx.getForUpdate(TradeOrder.class, shipmentPeek.orderId());
+                    Shipment currentShipment = tx.getForUpdate(Shipment.class, command.shipmentId());
                     if (order.stateEnum() != TradeOrderState.ACTIVE
                             && command.cumulative().entrySet().stream().anyMatch(entry -> entry.getKey() != null
                                     && entry.getValue() != null
-                                    && entry.getValue() > old.received().getOrDefault(entry.getKey(), 0)))
+                                    && entry.getValue() > currentShipment.received().getOrDefault(entry.getKey(), 0)))
                         throw new BusinessException(TradeErrorCode.ORDER_NOT_ACTIVE);
-                    var result = old.receive(command.cumulative());
-                    if (result.shipment() == old)
-                        return old;
-                    LegacyStockReview.requireFulfillmentAllowed(tx, order, stockIds(order, result.delta()));
-                    if (result.delta().entrySet().stream().anyMatch(entry -> entry.getValue() > 0
+                    Shipment.Receipt receiptResult = currentShipment.receive(command.cumulative());
+                    if (receiptResult.shipment() == currentShipment)
+                        return currentShipment;
+                    LegacyStockReview.requireFulfillmentAllowed(tx, order, stockIds(order, receiptResult.delta()));
+                    if (receiptResult.delta().entrySet().stream().anyMatch(entry -> entry.getValue() > 0
                             && order.refundBudget().inTransitRefundedQty().getOrDefault(entry.getKey(), 0) > 0)) {
                         var shipments = OrderShipments.list(tx, order);
                         var attribution = new TreeMap<String, Integer>();
-                        for (var delta : result.delta().entrySet()) {
+                        for (var delta : receiptResult.delta().entrySet()) {
                             if (delta.getValue() <= 0)
                                 continue;
                             var history = OrderShipments.refundBalance(tx, runtime.codec(), order, shipments,
                                     delta.getKey());
-                            history.requireIdentifiable(old.id());
-                            if (history.unassigned() > 0 && old.id().equals(history.soleShipmentId())) {
+                            history.requireIdentifiable(currentShipment.id());
+                            if (history.unassigned() > 0 && currentShipment.id().equals(history.soleShipmentId())) {
                                 attribution.put(delta.getKey(), history.unassigned());
                                 String caseId = history.possible().keySet().iterator().next();
-                                var after = tx.getForUpdate(AfterSalesCase.class, caseId);
-                                tx.save(after.reviewHistoricalParcel(old.id(), delta.getKey(), history.unassigned()),
-                                        after.version());
+                                AfterSalesCase afterSalesCase = tx.getForUpdate(AfterSalesCase.class, caseId);
+                                tx.save(afterSalesCase.reviewHistoricalParcel(
+                                        currentShipment.id(), delta.getKey(), history.unassigned()),
+                                        afterSalesCase.version());
                             }
                         }
                         if (!attribution.isEmpty())
-                            result = old.refundInTransit(attribution).receive(command.cumulative());
+                            receiptResult = currentShipment.refundInTransit(attribution).receive(command.cumulative());
                     }
-                    var next = order.receiveDelta(result.delta(), old.id(), old.quantities(), old.received(),
-                            result.shipment().inTransitRefunded());
-                    tx.save(next, order.version());
-                    tx.save(result.shipment(), old.version());
-                    eventJournal.emit(tx, buyer, OutboxEventType.GOODS_RECEIVED, result.shipment());
-                    return result.shipment();
+                    TradeOrder updatedOrder = order.receiveDelta(
+                            receiptResult.delta(),
+                            currentShipment.id(),
+                            currentShipment.quantities(),
+                            currentShipment.received(),
+                            receiptResult.shipment().inTransitRefunded());
+                    tx.save(updatedOrder, order.version());
+                    tx.save(receiptResult.shipment(), currentShipment.version());
+                    eventJournal.emit(tx, buyer, OutboxEventType.GOODS_RECEIVED, receiptResult.shipment());
+                    return receiptResult.shipment();
                 });
     }
 
@@ -263,15 +270,15 @@ public final class FulfillmentCases {
                 command.fingerprintFields(),
                 Shipment.class, tx -> {
                     authorization.platform(tx, operator, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
-                    var shipment = tx.get(Shipment.class, command.shipmentId());
+                    Shipment shipment = tx.get(Shipment.class, command.shipmentId());
                     require(!shipment.ownerId().equals(operator.userId())
                             && !authorization.isMerchantMember(tx, operator, shipment.merchantId()),
                             CommonErrorCode.SELF_ARBITRATION_FORBIDDEN);
                 }, tx -> {
-                    var peek = tx.get(Shipment.class, command.shipmentId());
-                    var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
-                    var shipment = tx.getForUpdate(Shipment.class, peek.id());
-                    var line = order.line(command.lineId());
+                    Shipment shipmentPeek = tx.get(Shipment.class, command.shipmentId());
+                    TradeOrder order = tx.getForUpdate(TradeOrder.class, shipmentPeek.orderId());
+                    Shipment shipment = tx.getForUpdate(Shipment.class, shipmentPeek.id());
+                    OrderLine line = order.line(command.lineId());
                     int quantity = Checks.qty(command.quantity());
                     String reason = Checks.text(command.reason(), "ATTRIBUTION_REASON", 500);
                     var history = OrderShipments.refundBalance(tx, runtime.codec(), order,
@@ -287,12 +294,12 @@ public final class FulfillmentCases {
                     require(quantity <= history.possible().getOrDefault(caseId, Map.of()).getOrDefault(shipment.id(),
                             0),
                             TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
-                    var after = tx.getForUpdate(AfterSalesCase.class, caseId);
-                    var refund = tx.get(RefundOrder.class, "refund_" + caseId);
-                    require(after.id().equals(refund.afterSalesId()) && refund.isSucceeded()
+                    AfterSalesCase afterSalesCase = tx.getForUpdate(AfterSalesCase.class, caseId);
+                    RefundOrder refund = tx.get(RefundOrder.class, "refund_" + caseId);
+                    require(afterSalesCase.id().equals(refund.afterSalesId()) && refund.isSucceeded()
                             && order.id().equals(refund.orderId()) && order.ownerId().equals(refund.ownerId())
                             && order.merchantId().equals(refund.merchantId()), PaymentErrorCode.REFUND_FACT_MISMATCH);
-                    boolean documents = quantity > history.proven().getOrDefault(caseId, Map.of())
+                    boolean requiresSupportingDocuments = quantity > history.proven().getOrDefault(caseId, Map.of())
                             .getOrDefault(shipment.id(), 0)
                             || command.refundReceiptEvidenceId() != null || command.carrierEvidenceId() != null;
                     var audit = new TreeMap<String, Object>();
@@ -305,30 +312,32 @@ public final class FulfillmentCases {
                     audit.put("lineId", line.lineId());
                     audit.put("quantity", quantity);
                     audit.put("remainingUnassigned", history.unassigned() - quantity);
-                    if (documents) {
+                    if (requiresSupportingDocuments) {
                         require(command.afterSalesId() != null && command.refundReceiptEvidenceId() != null
                                 && command.carrierEvidenceId() != null,
                                 AfterSalesErrorCode.HISTORICAL_REFUND_EVIDENCE_REQUIRED);
-                        var receipt = historicalEvidence(tx, operator, command.refundReceiptEvidenceId());
-                        var carrier = historicalEvidence(tx, operator, command.carrierEvidenceId());
-                        require(!receipt.sha256().equals(carrier.sha256()),
+                        Evidence receiptEvidence = historicalEvidence(tx, operator, command.refundReceiptEvidenceId());
+                        Evidence carrierEvidence = historicalEvidence(tx, operator, command.carrierEvidenceId());
+                        require(!receiptEvidence.sha256().equals(carrierEvidence.sha256()),
                                 OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE);
                         // A channel receipt can cover several parcels; a waybill can support several cases on its parcel.
-                        tx.claim("historicalRefundReceipt", receipt.sha256(), caseId);
-                        tx.claim("historicalRefundWaybill", carrier.sha256(), shipment.id());
-                        audit.put("refundReceiptEvidenceId", receipt.id());
-                        audit.put("carrierEvidenceId", carrier.id());
+                        tx.claim("historicalRefundReceipt", receiptEvidence.sha256(), caseId);
+                        tx.claim("historicalRefundWaybill", carrierEvidence.sha256(), shipment.id());
+                        audit.put("refundReceiptEvidenceId", receiptEvidence.id());
+                        audit.put("carrierEvidenceId", carrierEvidence.id());
                         audit.put("carrier", shipment.carrier());
                         audit.put("trackingNo", shipment.trackingNo());
                     }
-                    tx.save(after.reviewHistoricalParcel(shipment.id(), line.lineId(), quantity), after.version());
-                    var updated = shipment.refundInTransit(Map.of(line.lineId(), quantity));
-                    tx.save(updated, shipment.version());
+                    tx.save(afterSalesCase.reviewHistoricalParcel(shipment.id(), line.lineId(), quantity),
+                            afterSalesCase.version());
+                    Shipment updatedShipment = shipment.refundInTransit(Map.of(line.lineId(), quantity));
+                    tx.save(updatedShipment, shipment.version());
                     eventJournal.recordReview(tx, operator, order.merchantId(), "Shipment", shipment.id(),
-                            updated.version(),
+                            updatedShipment.version(),
                             "HISTORICAL_REFUND_ATTRIBUTED", reason, audit);
-                    eventJournal.emit(tx, operator, OutboxEventType.HISTORICAL_SHIPMENT_REFUND_ATTRIBUTED, updated);
-                    return updated;
+                    eventJournal.emit(tx, operator, OutboxEventType.HISTORICAL_SHIPMENT_REFUND_ATTRIBUTED,
+                            updatedShipment);
+                    return updatedShipment;
                 });
     }
 

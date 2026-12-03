@@ -2,19 +2,36 @@ package com.yifulu.market.infrastructure.gateway.wechat;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayJsonMaps;
 import com.yifulu.market.infrastructure.config.WechatPayAccountConfig;
 import com.yifulu.market.infrastructure.gateway.dto.WechatPayWireResponse;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
-import com.yifulu.market.types.*;
-import java.net.*;
-import java.net.http.*;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.Codec;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.security.*;
-import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /**
  * 直连商户/普通服务商 APIv3 候选适配器；不实现电商收付通/自动分账。
@@ -343,10 +360,8 @@ public final class WechatV3Gateway implements WechatPayPort {
             }
         }
     }
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> map(Object v) {
-        require(v instanceof Map<?, ?>, "WECHAT_RESPONSE_INVALID");
-        return (Map<String, Object>) v;
+    private static Map<String, Object> map(Object candidate) {
+        return GatewayJsonMaps.asObject(candidate, GatewayErrorCode.WECHAT_RESPONSE_INVALID);
     }
     private static String string(Map<String, Object> m, String key) {
         Object v = m.get(key);

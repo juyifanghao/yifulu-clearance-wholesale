@@ -20,25 +20,22 @@ export function ProductThumb({
 
   const showPhoto = Boolean(product.imageUrl && !failed);
   const canZoom = Boolean(large && showPhoto && onZoom && product.imageUrl);
+  const zoomUrl = canZoom && product.imageUrl ? product.imageUrl : null;
 
   return (
     <div
       className={`product-thumb ${large ? "thumb-large" : ""} ${
         showPhoto ? "thumb-has-photo" : `thumb-${product.accent}`
       } ${canZoom ? "thumb-zoomable" : ""}`}
-      onClick={
-        canZoom && product.imageUrl
-          ? () => onZoom?.(product.imageUrl!)
-          : undefined
-      }
+      onClick={zoomUrl ? () => onZoom?.(zoomUrl) : undefined}
       role={canZoom ? "button" : undefined}
       tabIndex={canZoom ? 0 : undefined}
       onKeyDown={
-        canZoom && product.imageUrl
+        zoomUrl
           ? (event) => {
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                onZoom?.(product.imageUrl!);
+                onZoom?.(zoomUrl);
               }
             }
           : undefined

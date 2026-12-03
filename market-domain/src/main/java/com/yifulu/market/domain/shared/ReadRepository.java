@@ -1,7 +1,17 @@
 package com.yifulu.market.domain.shared;
 
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
-import java.util.*;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 
 /** 只读仓储能力；查询代码不得依赖写方法或唯一认领。 */
 public interface ReadRepository {
@@ -20,7 +30,7 @@ public interface ReadRepository {
     <T extends Aggregate> Optional<T> find(Class<T> type, String id);
 
     default <T extends Aggregate> T get(Class<T> type, String id) {
-        return find(type, id).orElseThrow(() -> new com.yifulu.market.types.BusinessException("NOT_FOUND"));
+        return find(type, id).orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
     }
 
     default <T extends Aggregate> Map<String, T> findAll(Class<T> type, Collection<String> ids) {

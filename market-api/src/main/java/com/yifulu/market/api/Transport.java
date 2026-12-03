@@ -1,5 +1,5 @@
 package com.yifulu.market.api;
-import java.util.*;
+import java.util.Map;
 public final class Transport {
     private Transport() {
     }

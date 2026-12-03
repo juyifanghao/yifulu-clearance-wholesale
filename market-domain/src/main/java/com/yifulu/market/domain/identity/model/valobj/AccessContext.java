@@ -1,7 +1,11 @@
 package com.yifulu.market.domain.identity.model.valobj;
 
 import com.yifulu.market.types.Checks;
-import java.util.*;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 每次请求从权威存储实时解析的不可变身份与数据作用域上下文。

@@ -1,12 +1,22 @@
 package com.yifulu.market.infrastructure.persistence;
 
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.types.Codec;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
-import com.yifulu.market.types.*;
-import java.nio.channels.*;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.util.*;
 
 /** 本地验收用持久化：进程锁 + 敏感聚合 AES-256-GCM 信封加密 + 整体事务快照 + fsync + 原子替换。不可用于多实例生产。 */
 public final class FileUnitOfWork extends MemoryUnitOfWork {

@@ -1,10 +1,9 @@
 package com.yifulu.market.domain.identity.model.aggregate;
 import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
-import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.AggregateCode;
-import com.yifulu.market.types.*;
-import java.util.*;
+import com.yifulu.market.types.Checks;
+import java.util.Set;
 /** platformRoles 仅保留旧快照兼容；运行时授权统一来自 RoleBinding。 */
 @AggregateCode("UserAccount")
 public record UserAccount(String id, long version, String login, String passwordHash, String openId,
@@ -31,18 +30,6 @@ public record UserAccount(String id, long version, String login, String password
     @Override
     public String state() {
         return stateEnum().name();
-    }
-    @Deprecated
-    public boolean has(String role) {
-        return enabled && (platformRoles.contains(role) || platformRoles.contains("ADMIN"));
-    }
-    @Deprecated
-    public Set<String> permissions() {
-        return enabled ? PermissionCatalog.platform(platformRoles) : Set.of();
-    }
-    @Deprecated
-    public boolean can(String permission) {
-        return enabled && (has("ADMIN") || permissions().contains(permission));
     }
     public UserAccount changeRoles(Set<String> roles) {
         return new UserAccount(id, version + 1, login, passwordHash, openId, roles, enabled);

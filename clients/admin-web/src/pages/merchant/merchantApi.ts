@@ -1,7 +1,14 @@
-import { isRecord, normalizePageResponse, unwrapJsonResponse } from "../../services/apiBoundary";
+import {
+  type ApiClientError,
+  isRecord,
+  normalizePageResponse,
+  unwrapJsonResponse,
+} from "../../services/apiBoundary";
 import {
   captureSessionSnapshot,
   handleUnauthorizedForSnapshot,
+  readActiveSessionToken,
+  resetSession,
 } from "../../services/sessionGuard";
 import { centsToYuan } from "../../domain/money";
 import { formatShanghaiDateTime } from "../../domain/dateTime";
@@ -20,6 +27,7 @@ import type {
   CommandResponsesPickupPoint,
   CommandResponsesShipment,
   CommandResponsesStorefront,
+  CommandResponsesTimelineEntry,
   CommandResponsesWholesaleOffer,
   EnrichedAFTER_SALESStaff,
   EnrichedLISTINGSStaff,
@@ -144,23 +152,11 @@ const configuredBase = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ""
 ).replace(/\/$/, "");
 
-function readConsoleToken(): string {
-  if (typeof sessionStorage === "undefined") return "";
-  return (
-    sessionStorage.getItem("yifulu.market.console.token") ||
-    sessionStorage.getItem("market.console.token") ||
-    ""
-  );
-}
-
 function clearExpiredSession(): void {
-  if (typeof sessionStorage !== "undefined") {
-    sessionStorage.removeItem("yifulu.market.console.token");
-    sessionStorage.removeItem("market.console.token");
-  }
+  resetSession();
   api.clearSession();
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event("market-auth-expired"));
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent("market-auth-expired"));
   }
 }
 
@@ -175,7 +171,7 @@ export async function merchantRequest<T>(
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const tok = readConsoleToken();
+  const tok = readActiveSessionToken();
   if (tok && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${tok}`);
   }
@@ -251,14 +247,14 @@ export async function resolveCurrentMerchantId(
   signal?: AbortSignal,
 ): Promise<string> {
   if (!api.isLive()) return "m-001";
-  const tok = readConsoleToken();
+  const tok = readActiveSessionToken();
   if (!tok) return "";
   if (cachedResolvedMerchantId && cachedResolvedToken === tok) {
     return cachedResolvedMerchantId;
   }
   const reqEpoch = getSessionEpoch();
   const user = await merchantRequest<LiveUser>("/api/me", { signal });
-  if (reqEpoch !== getSessionEpoch() || readConsoleToken() !== tok) {
+  if (reqEpoch !== getSessionEpoch() || readActiveSessionToken() !== tok) {
     return "";
   }
   const firstId = user?.merchants?.[0]?.id ? String(user.merchants[0].id) : "";
@@ -269,17 +265,25 @@ export async function resolveCurrentMerchantId(
   return firstId;
 }
 
-async function withMerchantError<T>(fn: () => Promise<T>): Promise<T> {
+export async function withMerchantError<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (error) {
     if (isAbortError(error)) throw error;
-    const wrapped = new Error(formatMerchantError(error)) as Error & {
-      code?: string;
-      status?: number;
-    };
-    wrapped.code = (error as { code?: string } | undefined)?.code;
-    wrapped.status = (error as { status?: number } | undefined)?.status;
+    const wrapped: ApiClientError = new Error(formatMerchantError(error));
+    if (isRecord(error)) {
+      if (typeof error.code === "string") wrapped.code = error.code;
+      if (typeof error.status === "number") wrapped.status = error.status;
+      if (
+        error.txOutcome === "COMMITTED" ||
+        error.txOutcome === "REJECTED" ||
+        error.txOutcome === "UNKNOWN"
+      ) {
+        wrapped.txOutcome = error.txOutcome;
+      }
+      if (typeof error.replayed === "boolean") wrapped.replayed = error.replayed;
+      if (typeof error.requestId === "string") wrapped.requestId = error.requestId;
+    }
     throw wrapped;
   }
 }
@@ -513,14 +517,7 @@ type RawPickupCodeLookupResponse = Partial<Omit<PickupCodeLookupPreview, "lines"
   lines?: Partial<PickupCodeLookupLine>[];
 };
 
-export interface AfterSalesTimelineEntry {
-  occurredAt: string;
-  actorId: string;
-  actorRole: string;
-  action: string;
-  targetState: string;
-  note: string;
-}
+export type AfterSalesTimelineEntry = CommandResponsesTimelineEntry;
 
 export interface MerchantAfterSalesDetail {
   id: string;
@@ -1403,7 +1400,7 @@ export async function shipMerchantOrder(
     carrierCode?: string;
     trackingNo: string;
     pickupLocation: string;
-    pickupExpiresAt: string;
+    pickupExpiresAt?: string | null;
   },
 ): Promise<Order> {
   const resolvedCode =
@@ -1435,7 +1432,8 @@ export async function shipMerchantOrder(
       carrierCode: resolvedCode || null,
       trackingNo: payload.trackingNo,
       pickupLocation: payload.pickupLocation,
-      pickupExpiresAt: payload.pickupExpiresAt,
+      pickupExpiresAt: (payload.pickupExpiresAt?.trim() ||
+        null) as unknown as string,
     }),
   );
   return loadMerchantOrderById(order.id, order, order.merchant);
@@ -1587,6 +1585,40 @@ export async function loadSupplierDispatchesPage(
   });
 }
 
+export function normalizeSupplierShipment(raw: unknown): SupplierShipmentItem {
+  const record = isRecord(raw) ? raw : {};
+  return {
+    id: String(record.id ?? ""),
+    version: typeof record.version === "number" ? record.version : 0,
+    orderId: String(record.orderId ?? ""),
+    merchantId: String(record.merchantId ?? ""),
+    supplierId: typeof record.supplierId === "string" ? record.supplierId : null,
+    dispatchId: typeof record.dispatchId === "string" ? record.dispatchId : null,
+    fulfillmentMode:
+      typeof record.fulfillmentMode === "string" ? record.fulfillmentMode : null,
+    trackingSource:
+      typeof record.trackingSource === "string" ? record.trackingSource : null,
+    carrier: typeof record.carrier === "string" ? record.carrier : "",
+    carrierCode:
+      typeof record.carrierCode === "string" ? record.carrierCode : null,
+    trackingNo: typeof record.trackingNo === "string" ? record.trackingNo : "",
+    trackingCorrectionCount:
+      typeof record.trackingCorrectionCount === "number"
+        ? record.trackingCorrectionCount
+        : 0,
+    previousTrackingNo:
+      typeof record.previousTrackingNo === "string"
+        ? record.previousTrackingNo
+        : null,
+    quantities: isRecord(record.quantities)
+      ? (record.quantities as Record<string, number>)
+      : undefined,
+    received: isRecord(record.received)
+      ? (record.received as Record<string, number>)
+      : undefined,
+  };
+}
+
 export async function loadSupplierShipmentsPage(
   supplierId: string,
   options?: {
@@ -1598,7 +1630,7 @@ export async function loadSupplierShipmentsPage(
   if (!api.isLive() || !supplierId) {
     return { items: [], nextCursor: null };
   }
-  return merchantQueryPage<SupplierShipmentItem>({
+  const page = await merchantQueryPage<unknown>({
     view: "shipments",
     scope: "supplier",
     supplierId,
@@ -1606,6 +1638,10 @@ export async function loadSupplierShipmentsPage(
     cursor: options?.cursor,
     signal: options?.signal,
   });
+  return {
+    items: page.items.map(normalizeSupplierShipment),
+    nextCursor: page.nextCursor,
+  };
 }
 
 export async function loadMerchantDispatchesPage(

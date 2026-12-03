@@ -3,7 +3,7 @@
 ## Read before nontrivial changes
 
 - `docs/HANDOFF.md` describes current source paths, API commands, generated files and executable checks.
-- `docs/engineering/coding-and-api-conventions.md` is the concise authoritative card for layered DTO/VO/PO boundaries, API/command naming, money/time/enum rules, error-code 3-place sync, and local pre-PR fast gates.
+- `docs/engineering/coding-and-api-conventions.md` is the concise authoritative card for layered DTO/VO/PO boundaries, API/command naming, money/time/enum rules, controlled `ErrorCode` & identifier governance, Java/TS hygiene boundaries, and local pre-PR fast gates.
 - `docs/product/00-产品现状与规划.md` is the current product-direction entry. There is no signed business PRD yet.
 - `docs/baseline/06-b2b-p0-prd-vnext-dev-baseline.md` is a candidate vNext scope, not an approved current commitment. Do not implement vNext-only features unless the user or a confirmed product document requests them.
 - `docs/baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md` maps requirements to planned implementation and acceptance; proposal-only API entries are not live routes.
@@ -28,6 +28,8 @@ Use its six-step method: **understand -> falsify -> bound -> implement -> verify
 ## Code and evidence
 
 - Keep the existing Java 17 / Spring Boot seven-module monolith with Domain/Case/Port boundaries. Reuse the real call path and mature platform features; no speculative factories, general rule engines or new microservices.
+- Use controlled `ErrorCode` enums (`CommonErrorCode`, `domain.*.model.valobj.*ErrorCode`, `TransportErrorCode`, `CodecErrorCode`, `PersistenceErrorCode`, `GatewayErrorCode`) mapped via explicit `ErrorCategory` in `HttpStatusMapper`; never add static raw-string `BusinessException("...")` or `require(..., "...")` in `market-{api,domain,case,trigger}` (`ErrorCodeGovernanceTest`). Reference `PermissionCatalog` constants for RBAC permissions and `CommandId` / `OutboxEventType` / `AuditAction` as single authoritative identifiers (`IdentifierAndEnumGovernanceTest`).
+- Keep production Java sources (`market-*/src/main/java`) at zero wildcard imports (`import ...*;` and `import static ...*;` are blocked by `tools/check_delivery.py`). Keep all WeChat mini-program runtime files (`app.js`, `config.js`, `generated`, `utils`, `components`, `pages`) covered by `clients/mini-program/jsconfig.json` and passing `npm --prefix clients/admin-web run test:mp-checkjs`.
 - Follow `docs/engineering/git-workflow.md` for branches, commits, generated files, PR gates and squash merges. All PR titles must follow `type(scope): 中文简明摘要` and PR descriptions must be written in Chinese per `.github/pull_request_template.md` (enforced by `pr-governance`).
 - Keep the primary repository checkout clean on `main`; always create an isolated Git worktree from latest `origin/main` via `python tools/worktree.py new <type>/<slug>` before editing so parallel human or AI sessions never collide.
 - Before touching shared hotspot files (`package.json`, `storefront.css`, `BuyerCenterView.tsx`, `openapi.json`, `verify-fe-architecture.mjs`), check `python tools/worktree.py overlap` and prefer placing new logic in dedicated domain modules.

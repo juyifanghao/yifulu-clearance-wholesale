@@ -2,6 +2,7 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 
@@ -12,9 +13,14 @@ import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Objects;
+import java.util.Set;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 角色定义和成员绑定的用例层。权限码本身由 PermissionCatalog 维护。 */
@@ -77,9 +83,9 @@ public final class AuthorizationCases {
                     require(tx.claimOwner("roleCode", claimKey).isEmpty(), IdentityErrorCode.ROLE_CODE_CONFLICT);
                     try {
                         tx.claim("roleCode", claimKey, roleId);
-                    } catch (com.yifulu.market.types.BusinessException ex) {
-                        if ("UNIQUE_CLAIM_CONFLICT".equals(ex.code())) {
-                            throw new com.yifulu.market.types.BusinessException("ROLE_CODE_CONFLICT");
+                    } catch (BusinessException ex) {
+                        if (CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code().equals(ex.code())) {
+                            throw new BusinessException(IdentityErrorCode.ROLE_CODE_CONFLICT);
                         }
                         throw ex;
                     }

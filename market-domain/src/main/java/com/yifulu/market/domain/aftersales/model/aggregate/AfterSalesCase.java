@@ -6,12 +6,18 @@ import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.Checks;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
-import com.yifulu.market.types.*;
 import java.time.Instant;
 import java.time.Duration;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 @AggregateCode("AfterSalesCase")
 public record AfterSalesCase(String id, long version, String ownerId, String merchantId, String orderId, String type,

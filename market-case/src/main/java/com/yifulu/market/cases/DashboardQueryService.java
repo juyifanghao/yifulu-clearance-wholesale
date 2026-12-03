@@ -14,15 +14,26 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
-import com.yifulu.market.types.*;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 平台和商家经营看板的只读聚合。 */
@@ -40,6 +51,9 @@ public final class DashboardQueryService {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
+    /**
+     * 按调用者实时持有的平台/商家细粒度权限动态裁剪指标键（未授权财务或订单维度键必须物理缺席而非置 null），故保留有序 Map 而非固定字段 Record。
+     */
     public Map<String, Object> dashboard(Actor actor, String scope, String merchantId, String window) {
         return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
