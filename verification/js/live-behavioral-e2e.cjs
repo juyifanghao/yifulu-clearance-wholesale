@@ -3031,7 +3031,7 @@ async function main() {
                 handles,
                 hasStorefront: Boolean(document.querySelector(".sf-root")),
                 hasBannerNode: Boolean(document.querySelector('[data-testid="storefront-tx-recovery-banner"]')),
-                hasUserMenu: Boolean(document.querySelector(".sf-topbar")) && document.body.innerText.includes("退出"),
+                hasUserMenu: Boolean(document.querySelector(".sf-header-wrap")) && document.body.innerText.includes("退出"),
               };
             })
             .catch(() => null);

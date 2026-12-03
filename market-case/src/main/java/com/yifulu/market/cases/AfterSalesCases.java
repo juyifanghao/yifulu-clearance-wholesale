@@ -54,8 +54,14 @@ public final class AfterSalesCases {
             EventJournal eventJournal,
             CaseRuntime runtime,
             Function<Repository, PaymentReservationRepository> reservations) {
-        this(commandKernel, authorization, eventJournal, runtime, reservations, (tx, actor, updatedOrder) -> {
-        });
+        this(
+                commandKernel,
+                authorization,
+                eventJournal,
+                runtime,
+                reservations,
+                (tx, actor, updatedOrder) -> SupplierDispatchSettlement.onRefund(eventJournal, tx, actor,
+                        updatedOrder));
     }
 
     AfterSalesCases(

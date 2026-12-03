@@ -17,6 +17,7 @@ import com.yifulu.market.types.Checks;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
@@ -177,7 +178,16 @@ public final class LogisticsQueryCases {
             issued = waybill.create(issue.request(), issue.reference());
         } catch (RuntimeException unavailable) {
             commandKernel.recordCommandOutcome(CaseSupport.CommandExecutionOutcome.UNKNOWN_OUTCOME);
-            throw new BusinessException("WAYBILL_OUTCOME_UNKNOWN");
+            var unknown = new BusinessException("WAYBILL_OUTCOME_UNKNOWN");
+            unknown.addSuppressed(unavailable);
+            runtime.log().warn(
+                    "waybill.issue.unknown",
+                    Map.of(
+                            "orderId", command.orderId() == null ? "" : command.orderId(),
+                            "merchantId", command.merchantId() == null ? "" : command.merchantId(),
+                            "receiptId", issue.reference()),
+                    unavailable);
+            throw unknown;
         }
         runtime.uow().transact(tx -> {
             var receipt = tx.getForUpdate(CommandReceipt.class, issue.reference());

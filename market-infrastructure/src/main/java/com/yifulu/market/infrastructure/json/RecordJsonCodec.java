@@ -268,7 +268,7 @@ public final class RecordJsonCodec implements Codec {
             if (!snapshotMode) {
                 for (String key : upcastFields.keySet()) {
                     if (!names.contains(key))
-                        throw new BusinessException("UNKNOWN_FIELD_" + key);
+                        throw unknownFieldException(key);
                 }
             }
             Object[] parameters = new Object[components.length];
@@ -297,6 +297,13 @@ public final class RecordJsonCodec implements Codec {
             }
         }
         throw new BusinessException("UNSUPPORTED_JSON_TYPE");
+    }
+
+    private static BusinessException unknownFieldException(String key) {
+        if (key != null && !key.isEmpty() && key.length() <= 64 && key.matches("[A-Za-z0-9_.-]+")) {
+            return new BusinessException("UNKNOWN_FIELD_" + key);
+        }
+        return new BusinessException("UNKNOWN_FIELD");
     }
 
     private static Object defaultPrimitiveValue(Class<?> primitiveType) {
