@@ -1,7 +1,6 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;

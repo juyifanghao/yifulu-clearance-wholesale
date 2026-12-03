@@ -6,11 +6,16 @@ import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
-import com.yifulu.market.types.*;
 import java.time.Instant;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 一单一商家一场景，付款/履约/售后用独立事实表达。交易状态不承载所有枚举组合。 */
 @AggregateCode("TradeOrder")
@@ -37,11 +42,14 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
         shipped = Map.copyOf(shipped);
         received = Map.copyOf(received);
         Checks.notNull(refundBudget, "REFUND_BUDGET");
-        for (var line : lines) {
-            int s = shipped.getOrDefault(line.lineId(), 0), r = received.getOrDefault(line.lineId(), 0);
-            int u = refundBudget.unshippedRefundedQty().getOrDefault(line.lineId(), 0);
-            int t = refundBudget.inTransitRefundedQty().getOrDefault(line.lineId(), 0);
-            require(s >= 0 && u >= 0 && t >= 0 && s + u <= line.quantity() && r >= 0 && r + t <= s,
+        for (OrderLine line : lines) {
+            int shippedQuantity = shipped.getOrDefault(line.lineId(), 0);
+            int receivedQuantity = received.getOrDefault(line.lineId(), 0);
+            int unshippedRefundedQuantity = refundBudget.unshippedRefundedQty().getOrDefault(line.lineId(), 0);
+            int inTransitRefundedQuantity = refundBudget.inTransitRefundedQty().getOrDefault(line.lineId(), 0);
+            require(shippedQuantity >= 0 && unshippedRefundedQuantity >= 0 && inTransitRefundedQuantity >= 0
+                    && shippedQuantity + unshippedRefundedQuantity <= line.quantity()
+                    && receivedQuantity >= 0 && receivedQuantity + inTransitRefundedQuantity <= shippedQuantity,
                     SharedDomainErrorCode.FULFILLMENT_INVARIANT);
         }
         require(Checks.addAmount(refundBudget.held(), refundBudget.refunded()) <= totalCents,
@@ -82,7 +90,7 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 TradeErrorCode.FREIGHT_REFUND_REQUIRES_FULL_UNSHIPPED_ORDER);
     }
     public OrderLine line(String id) {
-        return lines.stream().filter(x -> x.lineId().equals(id)).findFirst()
+        return lines.stream().filter(orderLine -> orderLine.lineId().equals(id)).findFirst()
                 .orElseThrow(() -> new BusinessException(TradeErrorCode.INVALID_ORDER_LINE));
     }
     private TradeOrder copy(TradeOrderState nextState, OrderPaymentState nextPaymentState,
@@ -176,9 +184,10 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
             next.put(id, total);
         });
         boolean complete = refundBudget.pendingAttribution().isEmpty() && lines.stream()
-                .allMatch(l -> next.getOrDefault(l.lineId(), 0)
-                        + refundBudget.unshippedRefundedQty().getOrDefault(l.lineId(), 0)
-                        + refundBudget.inTransitRefundedQty().getOrDefault(l.lineId(), 0) >= l.quantity());
+                .allMatch(orderLine -> next.getOrDefault(orderLine.lineId(), 0)
+                        + refundBudget.unshippedRefundedQty().getOrDefault(orderLine.lineId(), 0)
+                        + refundBudget.inTransitRefundedQty().getOrDefault(orderLine.lineId(), 0) >= orderLine
+                                .quantity());
         return copy(complete ? TradeOrderState.COMPLETED : stateEnum(), paymentStateEnum(), shipped, next,
                 refundBudget);
     }
@@ -203,9 +212,9 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
             });
         }
         boolean settled = budget.pendingAttribution().isEmpty() && budget.held() == 0
-                && lines.stream().allMatch(l -> received.getOrDefault(l.lineId(), 0)
-                        + budget.unshippedRefundedQty().getOrDefault(l.lineId(), 0)
-                        + budget.inTransitRefundedQty().getOrDefault(l.lineId(), 0) >= l.quantity());
+                && lines.stream().allMatch(orderLine -> received.getOrDefault(orderLine.lineId(), 0)
+                        + budget.unshippedRefundedQty().getOrDefault(orderLine.lineId(), 0)
+                        + budget.inTransitRefundedQty().getOrDefault(orderLine.lineId(), 0) >= orderLine.quantity());
         TradeOrderState nextState = budget.pendingAttribution().isEmpty() && budget.refunded() == totalCents
                 ? TradeOrderState.CLOSED
                 : (settled && stateEnum().isActive() ? TradeOrderState.COMPLETED : stateEnum());

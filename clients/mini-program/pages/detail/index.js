@@ -1,12 +1,9 @@
 const ui = require("../../utils/ui");
+const { shanghaiDateText } = require("../../utils/format");
 const { api, run, money, form } = ui;
 
 function tomorrowDate() {
-  const d = new Date(Date.now() + 24 * 3600 * 1000);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return y + "-" + m + "-" + day;
+  return shanghaiDateText(Date.now() + 24 * 3600 * 1000);
 }
 
 function formatMixedPolicy(policy, unitText) {
@@ -222,13 +219,14 @@ Page({
       const raw = await api.request(
         "/api/catalog/" + encodeURIComponent(listingId),
       );
-      const decorated = ui.decorateListing(raw, names);
-      decorated.freightText =
-        raw.deliveryFeeCents > 0
-          ? "运费 ¥" + money(raw.deliveryFeeCents)
-          : "包邮";
-      decorated.rawTiers = raw.tiers || [];
-      decorated.assetCount = (raw.assets || []).length;
+      const decorated = Object.assign({}, ui.decorateListing(raw, names), {
+        freightText:
+          raw.deliveryFeeCents > 0
+            ? "运费 ¥" + money(raw.deliveryFeeCents)
+            : "包邮",
+        rawTiers: raw.tiers || [],
+        assetCount: (raw.assets || []).length,
+      });
       const siblings = raw.siblingSkus || [];
       const specGroups = ui.specModel(siblings, raw);
       const siblingList = siblings.map((s) => ({

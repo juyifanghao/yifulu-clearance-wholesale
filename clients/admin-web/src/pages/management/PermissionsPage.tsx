@@ -502,7 +502,9 @@ export function PermissionsPage({
       />
 
       <div className="role-grid">
-        {roles.map((role) => (
+        {roles.map((role) => {
+          const editableRole = role.editableRole;
+          return (
           <div className="role-card" key={role.id}>
             <div className={`role-avatar role-${role.color}`}>
               <Icon name="users" size={21} />
@@ -516,12 +518,12 @@ export function PermissionsPage({
               </div>
               {role.bindableRoleId ? (
                 <div className="role-card-actions">
-                  {role.editableRole && (
+                  {editableRole && (
                     <button
                       type="button"
                       className="role-edit"
                       disabled={!canManageRoles}
-                      onClick={() => openEditRoleDrawer(role.editableRole!)}
+                      onClick={() => openEditRoleDrawer(editableRole)}
                     >
                       编辑权限
                     </button>
@@ -541,7 +543,8 @@ export function PermissionsPage({
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       <RoleBindingsSection

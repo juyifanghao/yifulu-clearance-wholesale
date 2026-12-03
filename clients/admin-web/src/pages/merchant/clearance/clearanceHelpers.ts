@@ -1,9 +1,15 @@
-import { centsToYuan, parseYuanToCents } from "../../../domain/money";
 import {
+  centsToYuan,
+  multiplyYuanQtyToCents,
+  parseYuanToCents,
+} from "../../../domain/money";
+import { parseShanghaiInputTime } from "../../../domain/dateTime";
+import {
+  parseIsoTimestampMs,
   resolveClearanceLotState,
   type ClearanceLotEffectiveState,
 } from "../../../domain/clearanceValidity";
-import type { Product } from "../../../types";
+import type { Product, Quote } from "../../../types";
 import type { ClearanceLotRecord } from "../merchantApi";
 
 export type LotTab =
@@ -170,3 +176,66 @@ export const fallbackMockLots = (
       inventoryVersion: item.inventoryVersion ?? 0,
       imageUrl: item.imageUrl,
     }));
+
+const EXPLICIT_TZ_SUFFIX_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+const PLAIN_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function resolveQuoteReplyExpiryMs(
+  quote: Pick<Quote, "expires" | "expiresAtIso">,
+  nowMs = Date.now(),
+): number {
+  const maximum = nowMs + 7 * 86400_000 - 120_000;
+  const isoMs = parseIsoTimestampMs(quote.expiresAtIso);
+  let candidateMs: number;
+  if (typeof isoMs === "number" && Number.isFinite(isoMs)) {
+    candidateMs = isoMs;
+  } else {
+    const rawExpires = (quote.expires ?? "").trim().replace(" ", "T");
+    if (!rawExpires) {
+      candidateMs = Number.NaN;
+    } else if (EXPLICIT_TZ_SUFFIX_RE.test(rawExpires)) {
+      candidateMs = Date.parse(rawExpires);
+    } else if (PLAIN_DATE_ONLY_RE.test(rawExpires)) {
+      candidateMs = parseShanghaiInputTime(`${rawExpires}T00:00:00`);
+    } else {
+      candidateMs = parseShanghaiInputTime(rawExpires);
+    }
+  }
+  if (
+    Number.isFinite(candidateMs) &&
+    candidateMs > nowMs &&
+    candidateMs <= maximum
+  ) {
+    return candidateMs;
+  }
+  return Math.min(maximum, nowMs + 3 * 86400_000);
+}
+
+export function computeQuoteReplyPreview(
+  unitPriceInput: string,
+  quantity: number,
+  referencePrice: number,
+): {
+  goodsCents: number;
+  totalYuan: number;
+  discountFold: string;
+} {
+  if (!Number.isFinite(quantity) || quantity <= 0) {
+    return { goodsCents: 0, totalYuan: 0, discountFold: "" };
+  }
+  const goodsCents = multiplyYuanQtyToCents(unitPriceInput, quantity);
+  if (goodsCents === null || goodsCents <= 0) {
+    return { goodsCents: 0, totalYuan: 0, discountFold: "" };
+  }
+  const totalYuan = centsToYuan(goodsCents);
+  const effectiveUnitYuan = totalYuan / quantity;
+  const discountFold =
+    referencePrice > 0 &&
+    effectiveUnitYuan > 0 &&
+    effectiveUnitYuan < referencePrice
+      ? ((effectiveUnitYuan / referencePrice) * 10)
+          .toFixed(1)
+          .replace(/\.0$/, "")
+      : "";
+  return { goodsCents, totalYuan, discountFold };
+}

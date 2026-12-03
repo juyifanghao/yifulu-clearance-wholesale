@@ -1,19 +1,35 @@
 package com.yifulu.market.cases;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
+import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
+import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.UnitOfWork;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.Codec;
+import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.types.DatabaseRetryableConflict;
+import com.yifulu.market.types.ErrorCode;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
-import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
-import com.yifulu.market.types.*;
-import java.time.*;
-import java.util.*;
-import java.util.function.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 用例工作单元：授权复核 -> 幂等回执 -> 领域操作 -> 审计/事件 -> 一次提交。 */
 public final class CaseSupport implements CommandKernel, ActorAuthorization, EventJournal, CaseRuntime {
@@ -402,22 +418,7 @@ public final class CaseSupport implements CommandKernel, ActorAuthorization, Eve
     public boolean categoryAllowed(ReadRepository tx, String code, String scene) {
         return validation.categoryAllowed(tx, code, scene);
     }
-    public void requireCategory(ReadRepository tx, String code, String scene) {
-        validation.requireCategory(tx, code, scene);
-    }
-    public void requireSceneEnabled(String scene) {
-        validation.requireSceneEnabled(scene);
-    }
-    public void requireSellerTypeAllowed(SellerType sellerType) {
-        validation.requireSellerTypeAllowed(sellerType);
-    }
-    public void evidence(ReadRepository tx, Actor actor, List<String> ids) {
-        validation.evidence(tx, actor, ids);
-    }
     public static Repository.Query owned(String id) {
         return new Repository.Query(id, null, null, null, 100);
-    }
-    public static Repository.Query byMerchant(String id) {
-        return new Repository.Query(null, id, null, null, 100);
     }
 }

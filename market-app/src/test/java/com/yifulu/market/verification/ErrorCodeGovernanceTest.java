@@ -45,7 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ErrorCodeGovernanceTest {
     private static final Pattern CALL_HEAD = Pattern
-            .compile("\\b(?:new\\s+BusinessException|(?:[A-Za-z0-9_.]+\\.)?require)\\s*\\(");
+            .compile("\\b(?:new\\s+(?:[A-Za-z0-9_.]+\\.)?BusinessException|(?:[A-Za-z0-9_.]+\\.)?require)\\s*\\(");
     private static final Pattern STRING_CODE_LITERAL = Pattern.compile("\"([A-Z][A-Z0-9_]+)\"");
 
     private static void registerAllProductionEnums() {
@@ -180,6 +180,13 @@ class ErrorCodeGovernanceTest {
             }
         }
         assertEquals(List.of(), violations, "Static string error codes must use typed ErrorCode enums");
+        assertEquals(
+                List.of("SELLER_TYPE_NOT_ENABLED", "ROLE_CODE_CONFLICT"),
+                extractStaticStringErrorArguments("""
+                        throw new com.yifulu.market.types.BusinessException("SELLER_TYPE_NOT_ENABLED");
+                        com.yifulu.market.types.BusinessException.require(ok, "ROLE_CODE_CONFLICT");
+                        """),
+                "Governance extractor must also catch fully-qualified BusinessException string literals");
     }
 
     private static Path resolveRepoRoot() {

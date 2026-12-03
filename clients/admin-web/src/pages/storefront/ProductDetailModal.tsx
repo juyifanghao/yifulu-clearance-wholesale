@@ -34,6 +34,7 @@ import {
   isListingUnavailableError,
   resolveListingUnavailableMessage,
 } from "../../domain/listingAvailability";
+import { formatShanghaiDate } from "../../domain/dateTime";
 import {
   PriceDisplay,
   ProductPhoto,
@@ -42,11 +43,7 @@ import {
 } from "./StorefrontIcons";
 
 function defaultVisitDate(): string {
-  const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
-  const y = tomorrow.getFullYear();
-  const m = String(tomorrow.getMonth() + 1).padStart(2, "0");
-  const d = String(tomorrow.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return formatShanghaiDate(Date.now() + 24 * 3600 * 1000);
 }
 
 function skuLabelOf(sku: SiblingSkuItem): string {

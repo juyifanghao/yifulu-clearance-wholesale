@@ -1,8 +1,21 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.*;
-import static com.yifulu.market.trigger.ReadContracts.*;
-import static com.yifulu.market.trigger.ResponseShape.*;
+import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
+import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import static com.yifulu.market.trigger.ReadContracts.DISCLOSURE;
+import static com.yifulu.market.trigger.ReadContracts.ITEM;
+import static com.yifulu.market.trigger.ReadContracts.MIXED_BATCH_POLICY;
+import static com.yifulu.market.trigger.ReadContracts.TEXTS;
+import static com.yifulu.market.trigger.ReadContracts.TIER;
+import static com.yifulu.market.trigger.ResponseShape.FLAG;
+import static com.yifulu.market.trigger.ResponseShape.INTEGER;
+import static com.yifulu.market.trigger.ResponseShape.TEXT;
+import static com.yifulu.market.trigger.ResponseShape.TIME;
+import static com.yifulu.market.trigger.ResponseShape.alternatives;
+import static com.yifulu.market.trigger.ResponseShape.dictionary;
+import static com.yifulu.market.trigger.ResponseShape.dto;
+import static com.yifulu.market.trigger.ResponseShape.fields;
+import static com.yifulu.market.trigger.ResponseShape.list;
 
 final class SpecialModels {
     private SpecialModels() {

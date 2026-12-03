@@ -7,21 +7,57 @@ import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
-import com.yifulu.market.cases.*;
+import com.yifulu.market.cases.ActorAuthorization;
+import com.yifulu.market.cases.AfterSalesCases;
+import com.yifulu.market.cases.AppointmentCases;
+import com.yifulu.market.cases.AuthorizationCases;
+import com.yifulu.market.cases.CartCases;
+import com.yifulu.market.cases.CaseRuntime;
+import com.yifulu.market.cases.CaseSupport;
+import com.yifulu.market.cases.CheckoutCases;
+import com.yifulu.market.cases.CommandKernel;
+import com.yifulu.market.cases.EventJournal;
+import com.yifulu.market.cases.EvidenceCases;
+import com.yifulu.market.cases.FulfillmentCases;
+import com.yifulu.market.cases.IdentityCases;
+import com.yifulu.market.cases.InventoryCases;
+import com.yifulu.market.cases.InvoiceCases;
+import com.yifulu.market.cases.ListingLifecycleCases;
+import com.yifulu.market.cases.LogisticsQueryCases;
+import com.yifulu.market.cases.MerchantOnboardingCases;
+import com.yifulu.market.cases.PaymentCases;
+import com.yifulu.market.cases.PlatformMaintenanceCases;
+import com.yifulu.market.cases.QueryFacade;
+import com.yifulu.market.cases.QuotationCases;
+import com.yifulu.market.cases.ReadOnlyCaseRuntime;
+import com.yifulu.market.cases.ReconciliationCases;
+import com.yifulu.market.cases.ReliabilityJobs;
+import com.yifulu.market.cases.Settings;
+import com.yifulu.market.cases.SupplierCases;
+import com.yifulu.market.cases.WechatPaymentCases;
+import com.yifulu.market.cases.WechatShippingSyncCases;
+import com.yifulu.market.domain.shared.UnitOfWork;
+import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.logging.StructuredJsonLogger;
+import com.yifulu.market.infrastructure.persistence.FileUnitOfWork;
+import com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork;
+import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
+import com.yifulu.market.infrastructure.security.SecurityAdapter;
+import com.yifulu.market.infrastructure.storage.LocalBlobStore;
+import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.trigger.CommandCatalog;
+import com.yifulu.market.trigger.TrustedProxyResolver;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
-import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
-import com.yifulu.market.infrastructure.json.*;
-import com.yifulu.market.infrastructure.logging.*;
-import com.yifulu.market.infrastructure.persistence.*;
-import com.yifulu.market.infrastructure.security.*;
-import com.yifulu.market.infrastructure.storage.*;
-import com.yifulu.market.trigger.*;
-import java.nio.file.*;
-import java.time.*;
-import java.util.*;
 import java.util.function.BooleanSupplier;
 import javax.sql.DataSource;
 public final class RuntimeWiring implements AutoCloseable {
@@ -111,8 +147,17 @@ public final class RuntimeWiring implements AutoCloseable {
                     enabledScenes, allowedSellerTypes, pcStorefrontEnabled,
                     env.get("BANK_ACCOUNT_NAME"), env.get("BANK_OPEN_BRANCH"), env.get("BANK_ACCOUNT_NO"));
             support = new CaseSupport(uow, codec, security, clock, settings, this.log);
-            var authorization = new AuthorizationCases(support);
-            identity = new IdentityCases(support,
+            CommandKernel commandKernel = support;
+            ActorAuthorization actorAuth = support;
+            EventJournal eventJournal = support;
+            CaseRuntime caseRuntime = support;
+            ReadOnlyCaseRuntime readRuntime = support;
+            var authorization = new AuthorizationCases(commandKernel, actorAuth, eventJournal, caseRuntime);
+            identity = new IdentityCases(
+                    commandKernel,
+                    actorAuth,
+                    eventJournal,
+                    caseRuntime,
                     new WechatIdentityAdapter(env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec),
                     authorization);
             String bootstrapLogin = env.get("BOOTSTRAP_ADMIN_LOGIN");
@@ -125,40 +170,56 @@ public final class RuntimeWiring implements AutoCloseable {
             long minDiskBytes = Long.parseLong(
                     env.getOrDefault("DISK_MIN_FREE_BYTES", String.valueOf(LocalBlobStore.DEFAULT_MIN_FREE_BYTES)));
             blobStore = new LocalBlobStore(dataDir.resolve("private-evidence"), minDiskBytes);
-            var merchant = new MerchantOnboardingCases(support, authorization);
+            var merchant = new MerchantOnboardingCases(commandKernel, actorAuth, eventJournal, caseRuntime,
+                    authorization);
             merchant.backfillLegacyPayeeClaims();
-            var listing = new ListingLifecycleCases(support);
-            var inventory = new InventoryCases(support);
-            var cart = new CartCases(support);
-            var quotations = new QuotationCases(support);
-            var appointments = new AppointmentCases(support);
-            var checkout = new CheckoutCases(support, TransactionalCheckoutStockRepository::new);
-            var payments = new PaymentCases(support, gateway, TransactionalPaymentReservationRepository::new);
-            var suppliers = new SupplierCases(support);
-            var fulfillment = new FulfillmentCases(support, TransactionalShipmentRecordingRepository::new);
-            var afterSales = new AfterSalesCases(support, TransactionalPaymentReservationRepository::new);
-            var evidence = new EvidenceCases(support, blobStore);
-            var reconciliation = new ReconciliationCases(support);
-            var invoices = new InvoiceCases(support);
-            var queries = new QueryFacade(support, uow);
-            wechatShipping = new WechatShippingSyncCases(support,
+            var listing = new ListingLifecycleCases(commandKernel, actorAuth, eventJournal, caseRuntime);
+            var inventory = new InventoryCases(commandKernel, actorAuth, eventJournal, caseRuntime);
+            var cart = new CartCases(commandKernel, actorAuth, eventJournal, caseRuntime);
+            var quotations = new QuotationCases(commandKernel, actorAuth, eventJournal, caseRuntime);
+            var appointments = new AppointmentCases(commandKernel, actorAuth, eventJournal, caseRuntime);
+            var checkout = new CheckoutCases(commandKernel, actorAuth, eventJournal, caseRuntime,
+                    TransactionalCheckoutStockRepository::new);
+            var payments = new PaymentCases(commandKernel, actorAuth, eventJournal, caseRuntime, gateway,
+                    TransactionalPaymentReservationRepository::new);
+            var suppliers = new SupplierCases(commandKernel, actorAuth, eventJournal, caseRuntime);
+            var fulfillment = new FulfillmentCases(commandKernel, actorAuth, eventJournal, caseRuntime,
+                    TransactionalShipmentRecordingRepository::new);
+            var afterSales = new AfterSalesCases(commandKernel, actorAuth, eventJournal, caseRuntime,
+                    TransactionalPaymentReservationRepository::new);
+            var evidence = new EvidenceCases(commandKernel, actorAuth, caseRuntime, blobStore);
+            var reconciliation = new ReconciliationCases(commandKernel, actorAuth, eventJournal, caseRuntime);
+            var maintenance = new PlatformMaintenanceCases(actorAuth, caseRuntime);
+            var invoices = new InvoiceCases(commandKernel, actorAuth, eventJournal, caseRuntime);
+            var queries = new QueryFacade(actorAuth, readRuntime, uow);
+            wechatShipping = new WechatShippingSyncCases(
+                    commandKernel,
+                    actorAuth,
+                    eventJournal,
+                    caseRuntime,
                     shippingPortOverride != null
                             ? shippingPortOverride
                             : WechatShippingAdapter.fromEnvironment(env, live, codec, clock));
-            logistics = new LogisticsQueryCases(support,
+            logistics = new LogisticsQueryCases(
+                    commandKernel,
+                    actorAuth,
+                    caseRuntime,
                     LogisticsAdapterFactory.trackingFromEnvironment(env, live, codec, clock, null),
                     LogisticsAdapterFactory.waybillFromEnvironment(env, live, codec, null));
-            jobs = new ReliabilityJobs(support, payments);
+            jobs = new ReliabilityJobs(eventJournal, caseRuntime, payments);
             jobs.attachWechatShipping(wechatShipping);
             wechat = wechatSimulator || Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED", "false"))
-                    ? new WechatPaymentCases(support, payments, afterSales, gateway)
+                    ? new WechatPaymentCases(commandKernel, actorAuth, eventJournal, caseRuntime, payments, afterSales,
+                            gateway)
                     : null;
-            var commandCatalog = CommandCatalog.standard(support, merchant, listing, inventory, cart, quotations,
+            var commandCatalog = CommandCatalog.standard(actorAuth, readRuntime, merchant, listing, inventory, cart,
+                    quotations,
                     appointments,
                     checkout, payments, fulfillment, afterSales, evidence, reconciliation, identity, authorization,
                     suppliers,
                     invoices, wechatShipping);
-            router = new ApiRouter(support, identity, fulfillment, suppliers, evidence, queries, jobs,
+            router = new ApiRouter(actorAuth, readRuntime, maintenance, reconciliation, identity, fulfillment,
+                    suppliers, evidence, queries, jobs,
                     commandCatalog);
             router.enableHealthProbe(new ApiRouter.HealthProbe() {
                 @Override

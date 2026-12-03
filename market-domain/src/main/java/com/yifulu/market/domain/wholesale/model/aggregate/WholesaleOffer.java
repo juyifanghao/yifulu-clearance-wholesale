@@ -2,11 +2,17 @@ package com.yifulu.market.domain.wholesale.model.aggregate;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.Checks;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
-import com.yifulu.market.types.*;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 /** 一个可售 SKU 的供货政策；spuId 用于同商品多规格分组，offerId 是库存与订单引用。 */
 @AggregateCode("WholesaleOffer")

@@ -237,8 +237,8 @@ export function SupplierPortalPage({
   const correctDirty = Boolean(
     correctModal &&
       (correctReason.trim().length > 0 ||
-        correctTrackingNo.trim() !== correctModal.trackingNo ||
-        correctCarrier.trim() !== correctModal.carrier),
+        correctTrackingNo.trim() !== (correctModal.trackingNo ?? "") ||
+        correctCarrier.trim() !== (correctModal.carrier ?? "")),
   );
 
   const requestCloseShipModal = useCallback(() => {
@@ -473,8 +473,8 @@ export function SupplierPortalPage({
   const openCorrectModal = (item: SupplierShipmentItem) => {
     setModalError("");
     setCorrectDirtyConfirm(false);
-    setCorrectCarrier(item.carrier);
-    setCorrectTrackingNo(item.trackingNo);
+    setCorrectCarrier(item.carrier ?? "");
+    setCorrectTrackingNo(item.trackingNo ?? "");
     setCorrectReason("");
     setCorrectModal(item);
   };

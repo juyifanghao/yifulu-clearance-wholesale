@@ -7,7 +7,11 @@ import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.SortedMap;
+import java.util.TreeMap;
 
 /** Supplier dispatch changes committed with the payment or refund that triggered them. */
 final class SupplierDispatchSettlement {
@@ -22,10 +26,6 @@ final class SupplierDispatchSettlement {
             }
         }
         return grouped;
-    }
-
-    static void onPayment(CaseSupport caseSupport, Repository tx, Actor recordingActor, TradeOrder order) {
-        onPayment(caseSupport, caseSupport, tx, recordingActor, order);
     }
 
     static void onPayment(
@@ -50,10 +50,6 @@ final class SupplierDispatchSettlement {
             tx.save(dispatch, -1);
             journal.emit(tx, recordingActor, OutboxEventType.FULFILLMENT_DISPATCH_CREATED, dispatch);
         }
-    }
-
-    static void onRefund(CaseSupport caseSupport, Repository tx, Actor recordingActor, TradeOrder updatedOrder) {
-        onRefund((EventJournal) caseSupport, tx, recordingActor, updatedOrder);
     }
 
     static void onRefund(EventJournal journal, Repository tx, Actor recordingActor, TradeOrder updatedOrder) {

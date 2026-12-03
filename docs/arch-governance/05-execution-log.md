@@ -197,3 +197,35 @@
   - `mvn -B -ntp -DskipTests verify`：BUILD SUCCESS。
 - **未执行**：真实 MySQL `PiiEncryptionAndBackupIT`（本机无测试库）。
 - **行为变化**：生产/预发布在未显式设置该变量时由“允许明文读取”改为“拒绝明文读取”，属于安全收紧；显式 `PII_ALLOW_PLAINTEXT_READ=true` 不受影响。
+
+---
+
+## Phase 3 FINAL 收官治理、防退化门禁固化与客观指标冻结（2026-12-03）
+
+### 1. 收官专项范围（FINAL-01 ～ FINAL-06）
+
+- **FINAL-01 受控 `ErrorCode` 契约与显式状态映射（`617a24a0` / #175）**：建立 `ErrorCode` + `ErrorCategory` + `ErrorCodeRegistry` 契约，将 `market-{api,domain,case,trigger}` 静态裸字符串 `BusinessException` 清零，并由 `HttpStatusMapper` 替代子串猜测状态码映射；新增 `ErrorCodeGovernanceTest` 与 `verification/python/test_error_code_gates.py`。
+- **FINAL-02 领域枚举与权威标识收敛（`cb0ef3fc` / #184）**：收敛领域枚举 `CodedEnum.invalidError()`、26 项 `PermissionCatalog` 权限常量、83 项 `CommandId`（81 项 HTTP 命令）及 `OutboxEventType` / `AuditAction`；新增 `IdentifierAndEnumGovernanceTest`。
+- **FINAL-03 Wave 5 装配收口与外部网关 JSON 加固（`5016a378` / #189）**：外部 HTTP 渠道统一经 `GatewayJsonMaps` 收窄 JSON 并转受控 `GatewayErrorCode`，消除不安全强转与 `RuntimeWiring` 重复实例；新增 `TypeSafetyAndGatewayHardeningTest`。
+- **FINAL-04 核心守恒命名、长方法拆解与通配符导入清零（`1b64925d` / #190）**：优化领域守恒语义命名与长方法可读性，清零生产 Java 通配符 `import` 与死代码。
+- **FINAL-05 管理端与小程序跨端类型安全收口（`d129bbf1` / #183）**：清空前端非入口非空断言 `!`，修复跨日 `Asia/Shanghai` 时区格式化、清仓报价分精度与 `txOutcome` 错误透传，启用小程序全量 34 文件 `test:mp-checkjs`，新增 `verification/js/fe-final05-quality.test.mjs`。
+- **FINAL-06 永久防退化门禁固化与权威工程规范冻结（本批）**：
+  - `CodeHygieneArchitectureTest`：落地 `GUARD-05`（`only_case_support_creates_command_receipts`，精确豁免 `LogisticsQueryCases.issueWaybill` 两阶段协议）与 `GUARD-14`（`concrete_repositories_explicitly_declare_find_for_update`，强制具体 `Repository` 显式声明 `findForUpdate(Class, String)`），均附带同文件反向证伪 `@Test`；
+  - `tools/check_delivery.py` + `verification/python/test_code_hygiene_gates.py`：落地 `GUARD-18` 生产 Java 源码零通配符 `import` 门禁及正反向单测；
+  - 同步更新 `AGENTS.md`、`docs/engineering/coding-and-api-conventions.md` 与 `docs/arch-governance/06-guardrails.md`。
+
+### 2. Phase 3 FINAL 收官客观指标实测值（2026-12-03）
+
+| 指标 | 实测结果 | 说明 |
+|---|---|---|
+| 生产 Java 文件数 | **315**（另含 1 个 Flyway Java 迁移，合计 **316**） | `market-*/src/main/java/**/*.java`（315）+ `V6__rebuild_catalog_history.java`（1） |
+| 生产 Java 通配符 `import` 数 | **0** | `tools/check_delivery.py` 强制门禁（`import ...*;` / `import static ...*;`） |
+| 生产 Java `@SuppressWarnings("unchecked")` 数 | **2** | 仅 `RecordJsonCodec` 基本类型装箱转换与 `FileUnitOfWork` 本地文件快照根对象读取 |
+| `api/domain/case/trigger` 静态裸字符串错误码数 | **0** | `ErrorCodeGovernanceTest` 强制门禁 |
+| `market-case` 裸权限字符串数 | **0** | `IdentifierAndEnumGovernanceTest` 强制门禁（全部引用 `PermissionCatalog`） |
+| `javac -Xlint:unchecked,rawtypes` 生产编译警告数 | **0** | 全量 316 个主源码文件 `--release 17 -Xlint:unchecked,rawtypes` 零警告 |
+| 前端 TypeScript `any` 数 | **0** | `clients/admin-web/src` 全部 115 个 TS/TSX 模块（含生成契约） |
+| 前端非入口 `!`（`NonNullExpression`）断言数 | **0** | 除入口 `main.tsx` 挂载根节点 1 处外，其余 114 个业务/服务模块恒为 0 |
+| 小程序 `test:mp-checkjs` 覆盖文件数 | **34** | `33` 个运行时 `.js`（`app` / `config` / `generated` / 14 `utils` / 1 `component` / 15 `pages`）+ `1` 个 `wx.d.ts` |
+| `tools/check_delivery.py` 静态交付门禁通过项数 | **177 passed / 0 failed** | 含新增生产 Java 零通配符 `import` 门禁 |
+| 本地全量预检 `python tools/pre_pr_check.py --all` | **11 / 11 PASS** | Spotless、契约零漂移、基线计数、Python 单测、前端构建与全量门禁、Maven 全量单测、交付与迁移锁全绿 |

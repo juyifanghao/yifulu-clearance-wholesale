@@ -12,7 +12,15 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 /** 按供应商汇总代发订单明细与参考结算成本，支撑第一阶段线下对账（CSV/JSON 导出）。 */
 public final class SupplierReconciliationQueryService {
@@ -28,7 +36,147 @@ public final class SupplierReconciliationQueryService {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
+    private static final List<String> CSV_HEADERS = List.of(
+            "dispatchId", "merchantId", "supplierId", "supplierName", "orderId", "scene",
+            "lineId", "title", "supplierSkuCode", "orderedQty", "shippedQty", "receivedQty",
+            "refundedQty", "netShippedQty", "netReceivedQty",
+            "unitCostCents", "shippedCostCents", "receivedCostCents",
+            "dispatchState", "orderState", "paymentState",
+            "trackingSummary", "createdAt", "pendingAttributionQty", "pendingUnshippedQty", "shippableQty");
+
+    private record ReconciliationRow(
+            String dispatchId,
+            String merchantId,
+            String supplierId,
+            String supplierName,
+            String orderId,
+            String scene,
+            String lineId,
+            String title,
+            String supplierSkuCode,
+            int orderedQty,
+            int shippedQty,
+            int receivedQty,
+            int refundedQty,
+            int pendingAttributionQty,
+            int pendingUnshippedQty,
+            int shippableQty,
+            int netShippedQty,
+            int netReceivedQty,
+            Long unitCostCents,
+            Long shippedCostCents,
+            Long receivedCostCents,
+            String dispatchState,
+            String orderState,
+            String paymentState,
+            String trackingSummary,
+            Instant createdAt) {
+        Map<String, Object> toMap() {
+            var row = new LinkedHashMap<String, Object>(32);
+            row.put("dispatchId", dispatchId);
+            row.put("merchantId", merchantId);
+            row.put("supplierId", supplierId);
+            row.put("supplierName", supplierName);
+            row.put("orderId", orderId);
+            row.put("scene", scene);
+            row.put("lineId", lineId);
+            row.put("title", title);
+            row.put("supplierSkuCode", supplierSkuCode);
+            row.put("orderedQty", orderedQty);
+            row.put("shippedQty", shippedQty);
+            row.put("receivedQty", receivedQty);
+            row.put("refundedQty", refundedQty);
+            row.put("pendingAttributionQty", pendingAttributionQty);
+            row.put("pendingUnshippedQty", pendingUnshippedQty);
+            row.put("shippableQty", shippableQty);
+            row.put("netShippedQty", netShippedQty);
+            row.put("netReceivedQty", netReceivedQty);
+            row.put("unitCostCents", unitCostCents);
+            row.put("shippedCostCents", shippedCostCents);
+            row.put("receivedCostCents", receivedCostCents);
+            row.put("dispatchState", dispatchState);
+            row.put("orderState", orderState);
+            row.put("paymentState", paymentState);
+            row.put("trackingSummary", trackingSummary);
+            row.put("createdAt", createdAt);
+            return row;
+        }
+
+        List<Object> csvCells() {
+            return Arrays.asList(
+                    dispatchId, merchantId, supplierId, supplierName, orderId, scene,
+                    lineId, title, supplierSkuCode, orderedQty, shippedQty, receivedQty,
+                    refundedQty, netShippedQty, netReceivedQty,
+                    unitCostCents, shippedCostCents, receivedCostCents,
+                    dispatchState, orderState, paymentState,
+                    trackingSummary, createdAt, pendingAttributionQty, pendingUnshippedQty, shippableQty);
+        }
+    }
+
+    private record ReconciliationSummary(
+            int rowCount,
+            long orderedQty,
+            long shippedQty,
+            long receivedQty,
+            long refundedQty,
+            long pendingAttributionQty,
+            long pendingUnshippedQty,
+            long shippableQty,
+            long netShippedQty,
+            long netReceivedQty,
+            Long estimatedShippedCostCents,
+            Long estimatedReceivedCostCents,
+            int refundedOrderCount) {
+        Map<String, Object> toMap() {
+            var summary = new LinkedHashMap<String, Object>(16);
+            summary.put("rowCount", rowCount);
+            summary.put("orderedQty", orderedQty);
+            summary.put("shippedQty", shippedQty);
+            summary.put("receivedQty", receivedQty);
+            summary.put("refundedQty", refundedQty);
+            summary.put("pendingAttributionQty", pendingAttributionQty);
+            summary.put("pendingUnshippedQty", pendingUnshippedQty);
+            summary.put("shippableQty", shippableQty);
+            summary.put("netShippedQty", netShippedQty);
+            summary.put("netReceivedQty", netReceivedQty);
+            summary.put("estimatedShippedCostCents", estimatedShippedCostCents);
+            summary.put("estimatedReceivedCostCents", estimatedReceivedCostCents);
+            summary.put("refundedOrderCount", refundedOrderCount);
+            return summary;
+        }
+    }
+
+    private record ReconciliationReport(
+            String merchantId,
+            String supplierId,
+            Instant generatedAt,
+            ReconciliationSummary summary,
+            List<ReconciliationRow> rows) {
+        Map<String, Object> toMap() {
+            var mappedRows = new ArrayList<Map<String, Object>>(rows.size());
+            for (var row : rows) {
+                mappedRows.add(row.toMap());
+            }
+            var out = new LinkedHashMap<String, Object>(8);
+            out.put("merchantId", merchantId);
+            out.put("supplierId", supplierId);
+            out.put("generatedAt", generatedAt);
+            out.put("summary", summary.toMap());
+            out.put("rows", mappedRows);
+            return out;
+        }
+    }
+
     public Map<String, Object> report(Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
+        return buildReport(actor, merchantId, supplierId, from, to).toMap();
+    }
+
+    public String reportCsv(Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
+        return formatTypedRows(buildReport(actor, merchantId, supplierId, from, to).rows());
+    }
+
+    private ReconciliationReport buildReport(
+            Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
         return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             String resolvedMerchant = blank(merchantId);
@@ -71,7 +219,7 @@ public final class SupplierReconciliationQueryService {
                 shCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
             } while (shCursor != null);
 
-            var rows = new ArrayList<Map<String, Object>>();
+            var rows = new ArrayList<ReconciliationRow>();
             long totalOrderedQty = 0, totalShippedQty = 0, totalReceivedQty = 0, totalRefundedQty = 0;
             long totalNetShippedQty = 0, totalNetReceivedQty = 0;
             long totalShippedCostCents = 0, totalReceivedCostCents = 0;
@@ -152,82 +300,91 @@ public final class SupplierReconciliationQueryService {
                         totalNetShippedQty += netShipped;
                         totalNetReceivedQty += netReceived;
 
-                        var row = new LinkedHashMap<String, Object>();
-                        row.put("dispatchId", supplierDispatch.id());
-                        row.put("merchantId", supplierDispatch.merchantId());
-                        row.put("supplierId", supplierDispatch.supplierId());
-                        row.put("supplierName", supplierNames.getOrDefault(supplierDispatch.supplierId(), ""));
-                        row.put("orderId", supplierDispatch.orderId());
-                        row.put("scene", supplierDispatch.scene());
-                        row.put("lineId", line.lineId());
-                        row.put("title", line.title());
-                        row.put("supplierSkuCode", line.supplierSkuCode());
-                        row.put("orderedQty", ordered);
-                        row.put("shippedQty", shipped);
-                        row.put("receivedQty", received);
-                        row.put("refundedQty", refundedQty);
-                        row.put("pendingAttributionQty", pending);
-                        row.put("pendingUnshippedQty", frozen);
-                        row.put("shippableQty", safe);
-                        row.put("netShippedQty", netShipped);
-                        row.put("netReceivedQty", netReceived);
-                        row.put("unitCostCents", resolvedCostCents);
-                        row.put("shippedCostCents", shippedCost);
-                        row.put("receivedCostCents", receivedCost);
-                        row.put("dispatchState", supplierDispatch.state());
-                        row.put("orderState", orderState);
-                        row.put("paymentState", paymentState);
-                        row.put("trackingSummary", trackingSummary);
-                        row.put("createdAt", supplierDispatch.createdAt());
-                        rows.add(row);
+                        rows.add(new ReconciliationRow(
+                                supplierDispatch.id(),
+                                supplierDispatch.merchantId(),
+                                supplierDispatch.supplierId(),
+                                supplierNames.getOrDefault(supplierDispatch.supplierId(), ""),
+                                supplierDispatch.orderId(),
+                                supplierDispatch.scene(),
+                                line.lineId(),
+                                line.title(),
+                                line.supplierSkuCode(),
+                                ordered,
+                                shipped,
+                                received,
+                                refundedQty,
+                                pending,
+                                frozen,
+                                safe,
+                                netShipped,
+                                netReceived,
+                                resolvedCostCents,
+                                shippedCost,
+                                receivedCost,
+                                supplierDispatch.state(),
+                                orderState,
+                                paymentState,
+                                trackingSummary,
+                                supplierDispatch.createdAt()));
                     }
                 }
                 dCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
             } while (dCursor != null);
 
-            var summary = new LinkedHashMap<String, Object>();
-            summary.put("rowCount", rows.size());
-            summary.put("orderedQty", totalOrderedQty);
-            summary.put("shippedQty", totalShippedQty);
-            summary.put("receivedQty", totalReceivedQty);
-            summary.put("refundedQty", totalRefundedQty);
-            summary.put("pendingAttributionQty", totalPending);
-            summary.put("pendingUnshippedQty", totalFrozenUnshipped);
-            summary.put("shippableQty", totalShippable);
-            summary.put("netShippedQty", totalNetShippedQty);
-            summary.put("netReceivedQty", totalNetReceivedQty);
-            summary.put("estimatedShippedCostCents", costsComplete ? totalShippedCostCents : null);
-            summary.put("estimatedReceivedCostCents", costsComplete ? totalReceivedCostCents : null);
-            summary.put("refundedOrderCount", refundedOrders.size());
-
-            var out = new LinkedHashMap<String, Object>();
-            out.put("merchantId", resolvedMerchant == null ? "" : resolvedMerchant);
-            out.put("supplierId", resolvedSupplier == null ? "" : resolvedSupplier);
-            out.put("generatedAt", runtime.now());
-            out.put("summary", summary);
-            out.put("rows", rows);
-            return out;
+            var summary = new ReconciliationSummary(
+                    rows.size(),
+                    totalOrderedQty,
+                    totalShippedQty,
+                    totalReceivedQty,
+                    totalRefundedQty,
+                    totalPending,
+                    totalFrozenUnshipped,
+                    totalShippable,
+                    totalNetShippedQty,
+                    totalNetReceivedQty,
+                    costsComplete ? totalShippedCostCents : null,
+                    costsComplete ? totalReceivedCostCents : null,
+                    refundedOrders.size());
+            return new ReconciliationReport(
+                    resolvedMerchant == null ? "" : resolvedMerchant,
+                    resolvedSupplier == null ? "" : resolvedSupplier,
+                    runtime.now(),
+                    summary,
+                    List.copyOf(rows));
         });
     }
 
-    @SuppressWarnings("unchecked")
-    public String toCsv(Map<String, Object> report) {
+    private static String formatTypedRows(List<ReconciliationRow> rows) {
         var sb = new StringBuilder("\uFEFF");
-        var headers = List.of("dispatchId", "merchantId", "supplierId", "supplierName", "orderId", "scene",
-                "lineId", "title", "supplierSkuCode", "orderedQty", "shippedQty", "receivedQty",
-                "refundedQty", "netShippedQty", "netReceivedQty",
-                "unitCostCents", "shippedCostCents", "receivedCostCents",
-                "dispatchState", "orderState", "paymentState",
-                "trackingSummary", "createdAt", "pendingAttributionQty", "pendingUnshippedQty", "shippableQty");
-        sb.append(String.join(",", headers)).append("\r\n");
-        var rows = (List<Map<String, Object>>) report.getOrDefault("rows", List.of());
+        sb.append(String.join(",", CSV_HEADERS)).append("\r\n");
         for (var row : rows) {
-            for (int i = 0; i < headers.size(); i++) {
+            List<Object> cells = row.csvCells();
+            for (int i = 0; i < cells.size(); i++) {
                 if (i > 0)
                     sb.append(',');
-                sb.append(csvCell(row.get(headers.get(i))));
+                sb.append(csvCell(cells.get(i)));
             }
             sb.append("\r\n");
+        }
+        return sb.toString();
+    }
+
+    public String toCsv(Map<String, Object> report) {
+        var sb = new StringBuilder("\uFEFF");
+        sb.append(String.join(",", CSV_HEADERS)).append("\r\n");
+        if (report != null && report.get("rows") instanceof List<?> rawRows) {
+            for (Object item : rawRows) {
+                if (!(item instanceof Map<?, ?> rowMap)) {
+                    continue;
+                }
+                for (int i = 0; i < CSV_HEADERS.size(); i++) {
+                    if (i > 0)
+                        sb.append(',');
+                    sb.append(csvCell(rowMap.get(CSV_HEADERS.get(i))));
+                }
+                sb.append("\r\n");
+            }
         }
         return sb.toString();
     }

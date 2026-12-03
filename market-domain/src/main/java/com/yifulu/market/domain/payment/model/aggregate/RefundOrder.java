@@ -3,8 +3,10 @@ import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
-import com.yifulu.market.domain.shared.*;
-import com.yifulu.market.types.*;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.AggregateCode;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
 import java.time.Instant;
 import java.util.Locale;
 /** 持久化退款意图；网络超时 UNKNOWN 不允许换单号重退。 */

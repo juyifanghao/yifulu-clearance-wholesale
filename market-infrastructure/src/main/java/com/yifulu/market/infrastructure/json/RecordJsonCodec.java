@@ -1,11 +1,27 @@
 package com.yifulu.market.infrastructure.json;
 
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.types.*;
-import java.lang.reflect.*;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Codec;
+import com.yifulu.market.types.CodedEnum;
+import com.yifulu.market.types.ErrorCode;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.*;
 
 /**
  * 无第三方依赖的严格边界编解码器。

@@ -1,7 +1,7 @@
 package com.yifulu.market.domain.trade.model.entity;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
-import com.yifulu.market.types.*;
+import com.yifulu.market.types.Checks;
 import static com.yifulu.market.types.BusinessException.require;
 /** 服务端成交快照；disclosureSnapshot 固化清单/成色/价规，不引用可被覆盖的商品描述；同时固化履约方式与供应商归属。 */
 public record OrderLine(String lineId, String listingId, String stockId, long contentVersion, String title,

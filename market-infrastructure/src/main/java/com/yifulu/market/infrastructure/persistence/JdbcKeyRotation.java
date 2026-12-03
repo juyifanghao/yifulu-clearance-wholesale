@@ -3,7 +3,9 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.UnitOfWork.PiiEncryptionStatus;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import java.sql.SQLException;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import static com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork.sqlError;
 
 final class JdbcKeyRotation {

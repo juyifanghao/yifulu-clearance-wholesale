@@ -6,7 +6,15 @@ import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.DedicatedRequests;
 import com.yifulu.market.api.dto.ScalarRequests;
-import com.yifulu.market.cases.*;
+import com.yifulu.market.cases.EvidenceCases;
+import com.yifulu.market.cases.FulfillmentCases;
+import com.yifulu.market.cases.IdentityCases;
+import com.yifulu.market.cases.LogisticsQueryCases;
+import com.yifulu.market.cases.QueryFacade;
+import com.yifulu.market.cases.ReadOnlyCaseRuntime;
+import com.yifulu.market.cases.Settings;
+import com.yifulu.market.cases.WechatPaymentCases;
+import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.types.BusinessException;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -27,7 +35,7 @@ final class PublicRouteHandler {
         }
     }
 
-    private final CaseSupport caseSupport;
+    private final ReadOnlyCaseRuntime runtime;
     private final IdentityCases identity;
     private final FulfillmentCases fulfillment;
     private final EvidenceCases evidenceCases;
@@ -39,9 +47,9 @@ final class PublicRouteHandler {
     private WechatShippingSyncCases wechatShipping;
     private LogisticsQueryCases logistics;
 
-    PublicRouteHandler(CaseSupport caseSupport, IdentityCases identity, FulfillmentCases fulfillment,
+    PublicRouteHandler(ReadOnlyCaseRuntime runtime, IdentityCases identity, FulfillmentCases fulfillment,
             EvidenceCases evidenceCases, QueryFacade queries, ApiRateLimiters rateLimiters) {
-        this.caseSupport = caseSupport;
+        this.runtime = runtime;
         this.identity = identity;
         this.fulfillment = fulfillment;
         this.evidenceCases = evidenceCases;
@@ -81,11 +89,11 @@ final class PublicRouteHandler {
             return DispatchResult.withoutAccessLog(handleHealth(requestId, startNanos));
         }
         if ("GET".equals(method) && "/api/categories".equals(path)) {
-            return DispatchResult.withAccessLog(HttpStatusMapper.ok(caseSupport.codec, SpecialContract.CATEGORIES,
+            return DispatchResult.withAccessLog(HttpStatusMapper.ok(runtime.codec(), SpecialContract.CATEGORIES,
                     queries.categories(request.query().get("scene")), requestId));
         }
         if ("GET".equals(method) && path.startsWith("/api/shops/")) {
-            return DispatchResult.withAccessLog(HttpStatusMapper.ok(caseSupport.codec, SpecialContract.SHOP,
+            return DispatchResult.withAccessLog(HttpStatusMapper.ok(runtime.codec(), SpecialContract.SHOP,
                     queries.shop(path.substring("/api/shops/".length())), requestId));
         }
         if ("GET".equals(method) && "/api/catalog".equals(path)) {
@@ -97,11 +105,11 @@ final class PublicRouteHandler {
                     request.query().get("q"),
                     request.query().get("merchantId"),
                     request.query().get("cursor"));
-            return DispatchResult.withAccessLog(HttpStatusMapper.ok(caseSupport.codec, SpecialContract.CATALOG,
+            return DispatchResult.withAccessLog(HttpStatusMapper.ok(runtime.codec(), SpecialContract.CATALOG,
                     ReadContracts.page(catalogPage), requestId));
         }
         if ("GET".equals(method) && path.startsWith("/api/catalog/")) {
-            return DispatchResult.withAccessLog(HttpStatusMapper.ok(caseSupport.codec, SpecialContract.DETAIL,
+            return DispatchResult.withAccessLog(HttpStatusMapper.ok(runtime.codec(), SpecialContract.DETAIL,
                     queries.detail(path.substring("/api/catalog/".length())), requestId));
         }
         if ("GET".equals(method) && path.startsWith("/api/media/")) {
@@ -137,9 +145,9 @@ final class PublicRouteHandler {
                 () -> fulfillment.authenticateSupplierApi(supplierId, supplierKey));
         onActorResolved.accept("supplier:" + verifiedSupplierId);
         rateLimiters.acquireSupplierShipVerified(verifiedSupplierId);
-        var payload = caseSupport.codec.decode(request.body(), ScalarRequests.SupplierApiShip.class);
+        var payload = runtime.codec().decode(request.body(), ScalarRequests.SupplierApiShip.class);
         var shipment = fulfillment.supplierApiShip(verifiedSupplierId, supplierKey, payload);
-        return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.SHIP, shipment, requestId);
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.SHIP, shipment, requestId);
     }
 
     private Response handleAuthRoute(Request request, String requestId) {
@@ -148,14 +156,14 @@ final class PublicRouteHandler {
         String ipKey = rateLimiters.acquireAuthIp(request.remoteAddress());
         Object result;
         if ("POST".equals(method) && "/api/auth/register".equals(path)) {
-            if (!caseSupport.settings.pcStorefrontEnabled()) {
+            if (!runtime.settings().pcStorefrontEnabled()) {
                 String authHeader = request.headers().get("authorization");
                 String bearer = authHeader != null && authHeader.startsWith("Bearer ")
                         ? authHeader.substring(7).strip()
                         : "";
                 identity.authorizeRegistration(bearer);
             }
-            var credentials = caseSupport.codec.decode(request.body(), DedicatedRequests.Credentials.class);
+            var credentials = runtime.codec().decode(request.body(), DedicatedRequests.Credentials.class);
             if (credentials == null) {
                 throw new IllegalArgumentException("Invalid credentials payload");
             }
@@ -163,7 +171,7 @@ final class PublicRouteHandler {
             rateLimiters.acquireAuthAccount(ipKey, normalizedLogin);
             result = identity.register(credentials.login(), credentials.password());
         } else if ("POST".equals(method) && "/api/auth/login".equals(path)) {
-            var credentials = caseSupport.codec.decode(request.body(), DedicatedRequests.Credentials.class);
+            var credentials = runtime.codec().decode(request.body(), DedicatedRequests.Credentials.class);
             if (credentials == null) {
                 throw new IllegalArgumentException("Invalid credentials payload");
             }
@@ -172,7 +180,7 @@ final class PublicRouteHandler {
             result = rateLimiters.executeAuthLoginProtected(normalizedLogin,
                     () -> identity.login(credentials.login(), credentials.password()));
         } else if ("POST".equals(method) && "/api/auth/wechat".equals(path)) {
-            var wechatCode = caseSupport.codec.decode(request.body(), DedicatedRequests.WechatCode.class);
+            var wechatCode = runtime.codec().decode(request.body(), DedicatedRequests.WechatCode.class);
             result = identity.wechat(wechatCode.code());
         } else if ("POST".equals(method) && "/api/auth/logout".equals(path)) {
             identity.logout(HttpStatusMapper.bearerToken(request));
@@ -180,7 +188,7 @@ final class PublicRouteHandler {
         } else {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
-        return HttpStatusMapper.ok(caseSupport.codec, SpecialContract.exact(method, path), result, requestId);
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.exact(method, path), result, requestId);
     }
 
     private Response handleHealth(String requestId, long startNanos) {
@@ -189,16 +197,17 @@ final class PublicRouteHandler {
         boolean schedulerUp = safeCheck(healthProbe::schedulerHealthy);
         boolean allUp = storageUp && diskUp && schedulerUp;
         boolean wechatSim = wechat != null && wechat.simulator();
+        Settings settings = runtime.settings();
         var health = new LinkedHashMap<String, Object>();
         health.put("status", allUp ? "UP" : "DOWN");
         health.put("storageStatus", storageUp ? "UP" : "DOWN");
         health.put("diskStatus", diskUp ? "UP" : "DOWN");
         health.put("schedulerStatus", schedulerUp ? "UP" : "DOWN");
-        health.put("liveMode", caseSupport.settings.liveMode());
-        health.put("testPayments", caseSupport.settings.testPaymentEnabled());
-        health.put("bankTransfer", caseSupport.settings.bankTransferEnabled());
-        if (caseSupport.settings.bankTransferEnabled()) {
-            health.put("bankPayee", caseSupport.settings.bankPayeeDisclosure());
+        health.put("liveMode", settings.liveMode());
+        health.put("testPayments", settings.testPaymentEnabled());
+        health.put("bankTransfer", settings.bankTransferEnabled());
+        if (settings.bankTransferEnabled()) {
+            health.put("bankPayee", settings.bankPayeeDisclosure());
         }
         health.put("wechatLogin", identity.wechatLoginConfigured());
         health.put("wechatPayments", wechat != null && !wechatSim);
@@ -213,19 +222,19 @@ final class PublicRouteHandler {
         health.put("logisticsTrackingConfigured", logistics != null && logistics.trackingConfigured());
         health.put("waybillProvider", logistics == null ? "NONE" : logistics.waybillProvider());
         health.put("waybillConfigured", logistics != null && logistics.waybillConfigured());
-        health.put("enabledScenes", caseSupport.settings.enabledSceneNames());
-        health.put("allowedSellerTypes", caseSupport.settings.allowedSellerTypeNames());
-        health.put("pcStorefrontEnabled", caseSupport.settings.pcStorefrontEnabled());
+        health.put("enabledScenes", settings.enabledSceneNames());
+        health.put("allowedSellerTypes", settings.allowedSellerTypeNames());
+        health.put("pcStorefrontEnabled", settings.pcStorefrontEnabled());
         int httpStatus = allUp ? 200 : 503;
         if (!allUp) {
-            caseSupport.log.warn("http.health_degraded", Map.of(
+            runtime.log().warn("http.health_degraded", Map.of(
                     "requestId", requestId,
                     "storageStatus", storageUp ? "UP" : "DOWN",
                     "diskStatus", diskUp ? "UP" : "DOWN",
                     "schedulerStatus", schedulerUp ? "UP" : "DOWN",
                     "latencyMs", HttpStatusMapper.elapsedMillis(startNanos)));
         }
-        return HttpStatusMapper.json(caseSupport.codec, httpStatus,
+        return HttpStatusMapper.json(runtime.codec(), httpStatus,
                 HttpEnvelope.project(requestId, SpecialContract.HEALTH.response, health));
     }
 

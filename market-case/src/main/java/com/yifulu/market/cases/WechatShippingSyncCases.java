@@ -11,12 +11,17 @@ import com.yifulu.market.domain.fulfillment.model.valobj.WechatShippingSyncState
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.types.Checks;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
-import com.yifulu.market.types.*;
-import java.util.*;
 import static com.yifulu.market.types.BusinessException.require;
 
 /**
@@ -149,7 +154,14 @@ public final class WechatShippingSyncCases {
                     outcome = deliver(item);
                 } catch (RuntimeException error) {
                     // A failed acknowledgment commit leaves the durable attempt reserved for investigation.
-                    runtime.log().error("job.wechat_shipping.item_failed", Map.of("syncId", item.id()), error);
+                    runtime.log().error(
+                            "job.wechat_shipping.item_failed",
+                            Map.of(
+                                    "syncId", item.id(),
+                                    "orderId", item.orderId(),
+                                    "shipmentId", item.shipmentId(),
+                                    "merchantId", item.merchantId()),
+                            error);
                     failed++;
                     continue;
                 }
@@ -174,7 +186,14 @@ public final class WechatShippingSyncCases {
         try {
             result = port.upload(prepared.command());
         } catch (RuntimeException error) {
-            runtime.log().error("job.wechat_shipping.outcome_unknown", Map.of("syncId", syncId), error);
+            runtime.log().error(
+                    "job.wechat_shipping.outcome_unknown",
+                    Map.of(
+                            "syncId", syncId,
+                            "orderId", candidate.orderId(),
+                            "shipmentId", candidate.shipmentId(),
+                            "merchantId", candidate.merchantId()),
+                    error);
             result = null;
         }
         var reply = result;

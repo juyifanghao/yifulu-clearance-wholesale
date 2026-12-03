@@ -106,28 +106,30 @@ final class AfterSalesRefundFlow {
                     Checks.notNull(command, "REFUND_CANCEL");
                     String targetRefundId = Checks.text(command.refundId(), "REFUND_ID", 100);
                     String reason = Checks.text(command.reason(), "REASON", 1000);
-                    var refundPeek = tx.get(RefundOrder.class, targetRefundId);
-                    var order = tx.getForUpdate(TradeOrder.class, refundPeek.orderId());
-                    var refund = tx.getForUpdate(RefundOrder.class, targetRefundId);
+                    RefundOrder refundPeek = tx.get(RefundOrder.class, targetRefundId);
+                    TradeOrder order = tx.getForUpdate(TradeOrder.class, refundPeek.orderId());
+                    RefundOrder refund = tx.getForUpdate(RefundOrder.class, targetRefundId);
                     require(!refund.ownerId().equals(financeOperator.userId())
                             && !authorization.isMerchantMember(tx, financeOperator, refund.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     if (refund.stateEnum() == RefundOrderState.CANCELLED)
                         return refund;
-                    var cancelled = refund.cancel(financeOperator.userId(), runtime.now());
+                    RefundOrder cancelled = refund.cancel(financeOperator.userId(), runtime.now());
                     if (refund.afterSalesId() != null && !refund.afterSalesId().isBlank()) {
-                        var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
-                        tx.save(order.budget(order.refundBudget().release(after.allocation())), order.version());
-                        var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), financeOperator.userId(),
+                        AfterSalesCase afterSalesCase = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
+                        tx.save(order.budget(order.refundBudget().release(afterSalesCase.allocation())),
+                                order.version());
+                        AfterSalesCase.TimelineEntry entry = AfterSalesCase.TimelineEntry.of(
+                                runtime.now(), financeOperator.userId(),
                                 AfterSalesActorRole.PLATFORM, AfterSalesTimelineAction.REFUND_CANCELLED,
                                 AfterSalesState.CLOSED, reason);
-                        var closedCase = after.cancelRefund(entry);
-                        tx.save(closedCase, after.version());
+                        AfterSalesCase closedCase = afterSalesCase.cancelRefund(entry);
+                        tx.save(closedCase, afterSalesCase.version());
                         eventJournal.emit(tx, financeOperator, OutboxEventType.AFTER_SALES_CLOSED, closedCase);
                     } else {
-                        var budget = order.refundBudget();
-                        var allocation = new RefundBudget.Allocation(budget.heldQty(), budget.heldCents(),
-                                budget.freightHeld());
+                        RefundBudget budget = order.refundBudget();
+                        RefundBudget.Allocation allocation = new RefundBudget.Allocation(
+                                budget.heldQty(), budget.heldCents(), budget.freightHeld());
                         tx.save(order.budget(budget.release(allocation)), order.version());
                     }
                     tx.save(cancelled, refund.version());
@@ -176,8 +178,8 @@ final class AfterSalesRefundFlow {
             String settlementChannel) {
         external = Checks.text(external, "REFUND_REFERENCE", 160);
         // 1. 按固定锁序锁定订单/支付单/退款单，校验三方归属一致并唯一认领外部退款流水号
-        var order = tx.getForUpdate(TradeOrder.class, refund.orderId());
-        var payment = tx.getForUpdate(PaymentOrder.class, refund.paymentId());
+        TradeOrder order = tx.getForUpdate(TradeOrder.class, refund.orderId());
+        PaymentOrder payment = tx.getForUpdate(PaymentOrder.class, refund.paymentId());
         refund = tx.getForUpdate(RefundOrder.class, refund.id());
         require(amount == refund.amountCents() && order.id().equals(payment.orderId())
                 && order.merchantId().equals(payment.merchantId()) && order.merchantId().equals(refund.merchantId())
@@ -201,36 +203,36 @@ final class AfterSalesRefundFlow {
         // 2. 落定退款单渠道/直核确认事实，并扣减支付单已退余额
         Instant now = runtime.now();
         Instant effectiveRefundedAt = providerRefundedAt != null ? providerRefundedAt : now;
-        var next = directApproverId != null
+        RefundOrder confirmedRefund = directApproverId != null
                 ? refund.confirm(external, amount, now, directApproverId, effectiveRefundedAt, effectiveChannel)
                 : refund.confirmChannel(external, amount, now, effectiveRefundedAt);
-        tx.save(payment.refund(next.amountCents()), payment.version());
+        tx.save(payment.refund(confirmedRefund.amountCents()), payment.version());
         TradeOrder updatedOrder;
 
         // 3. 分支 A（售后退款）：结算履约来源池、返仓额度、清仓停售及包裹扣减，并推进售后单至 REFUNDED
         if (refund.afterSalesId() != null) {
-            var after = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
-            require(after.orderId().equals(order.id()) && after.ownerId().equals(order.ownerId())
-                    && after.merchantId().equals(order.merchantId()), PaymentErrorCode.REFUND_FACT_MISMATCH);
-            var confirmedQuantities = after.allocation().quantities();
+            AfterSalesCase afterSalesCase = tx.getForUpdate(AfterSalesCase.class, refund.afterSalesId());
+            require(afterSalesCase.orderId().equals(order.id()) && afterSalesCase.ownerId().equals(order.ownerId())
+                    && afterSalesCase.merchantId().equals(order.merchantId()), PaymentErrorCode.REFUND_FACT_MISMATCH);
+            Map<String, Integer> confirmedQuantities = afterSalesCase.allocation().quantities();
             var byShipment = new TreeMap<String, Map<String, Integer>>();
             var pending = new TreeMap<String, RefundBudget.PendingLine>();
             AfterSalesCase.ParcelRefundFact parcelFact = null;
-            var fulfillment = RefundFulfillmentAllocation.empty();
-            if (after.typeEnum().isRefundOnly()) {
-                var target = after.refundTarget();
+            RefundFulfillmentAllocation fulfillment = RefundFulfillmentAllocation.empty();
+            if (afterSalesCase.typeEnum().isRefundOnly()) {
+                AfterSalesCase.RefundTarget target = afterSalesCase.refundTarget();
                 var shipments = OrderShipments.list(tx, order);
                 if (order.delivery().method() == DeliveryMethod.SHIP)
-                    parcelFact = OrderShipments.captureRefundFact(tx, order, after, effectiveRefundedAt,
+                    parcelFact = OrderShipments.captureRefundFact(tx, order, afterSalesCase, effectiveRefundedAt,
                             target == null ? confirmedQuantities.keySet() : target.inTransit().keySet(), shipments);
                 if (target == null) {
-                    var historical = HistoricalRefundAllocation.plan(tx, runtime.codec(), order, after,
+                    var historical = HistoricalRefundAllocation.plan(tx, runtime.codec(), order, afterSalesCase,
                             shipments, AfterSalesCases.listOpenCasesForOrder(tx, order), parcelFact);
                     fulfillment = historical.fulfillment();
                     pending.putAll(historical.pending());
                     byShipment.putAll(historical.parcels());
                 } else {
-                    fulfillment = returnFlow.settleReservedPreReceipt(tx, order, after);
+                    fulfillment = returnFlow.settleReservedPreReceipt(tx, order, afterSalesCase);
                     var transit = new TreeMap<>(target.inTransit());
                     for (var entry : target.inTransit().entrySet()) {
                         String line = entry.getKey();
@@ -247,24 +249,26 @@ final class AfterSalesRefundFlow {
                             fulfillment.cancelledPickupByLine(), fulfillment.cancelledByShipment());
                 }
             }
-            returnFlow.recordReturnAllowance(tx, order, after.typeEnum().isReturnRefund()
+            returnFlow.recordReturnAllowance(tx, order, afterSalesCase.typeEnum().isReturnRefund()
                     ? confirmedQuantities
                     : fulfillment.unshippedByLine());
-            if (after.typeEnum().isReturnRefund()) {
+            if (afterSalesCase.typeEnum().isReturnRefund()) {
                 returnFlow.suspendClearanceListingsOnReturn(tx, recordingActor, order, confirmedQuantities);
             }
             if (parcelFact != null)
                 parcelFact = parcelFact.settled(fulfillment.inTransitByLine(), byShipment);
-            var budget = order.refundBudget().confirm(after.allocation(), fulfillment.unshippedByLine(),
-                    fulfillment.inTransitByLine()).withPending(after.id(), pending);
+            RefundBudget confirmedBudget = order.refundBudget().confirm(
+                    afterSalesCase.allocation(),
+                    fulfillment.unshippedByLine(),
+                    fulfillment.inTransitByLine()).withPending(afterSalesCase.id(), pending);
             for (var parcel : byShipment.entrySet()) {
-                var shipment = tx.getForUpdate(Shipment.class, parcel.getKey());
+                Shipment shipment = tx.getForUpdate(Shipment.class, parcel.getKey());
                 require(returnFlow.sameOrder(order, shipment), SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
                 tx.save(shipment.refundInTransit(parcel.getValue()), shipment.version());
             }
             for (var cancelEntry : fulfillment.cancelledByShipment().entrySet()) {
-                var shipment = tx.getForUpdate(Shipment.class, cancelEntry.getKey());
-                var updatedShipment = shipment.reduceOrCancelReadyPickup(cancelEntry.getValue());
+                Shipment shipment = tx.getForUpdate(Shipment.class, cancelEntry.getKey());
+                Shipment updatedShipment = shipment.reduceOrCancelReadyPickup(cancelEntry.getValue());
                 if (updatedShipment != shipment) {
                     tx.save(updatedShipment, shipment.version());
                     if (updatedShipment.stateEnum() == ShipmentState.CANCELLED) {
@@ -272,22 +276,27 @@ final class AfterSalesRefundFlow {
                     }
                 }
             }
-            updatedOrder = returnFlow.applyWithRemainingSources(tx, order, budget, fulfillment.cancelledPickupByLine(),
+            updatedOrder = returnFlow.applyWithRemainingSources(tx, order, confirmedBudget,
+                    fulfillment.cancelledPickupByLine(),
                     confirmedQuantities.keySet());
             tx.save(updatedOrder, order.version());
-            var entry = AfterSalesCase.TimelineEntry.of(runtime.now(), recordingActor.userId(),
+            AfterSalesCase.TimelineEntry entry = AfterSalesCase.TimelineEntry.of(
+                    runtime.now(),
+                    recordingActor.userId(),
                     recordingActor.userId().startsWith("system") ? "SYSTEM" : "PLATFORM",
                     AfterSalesTimelineAction.REFUND_CONFIRMED,
-                    AfterSalesState.REFUNDED, external);
-            tx.save(after.refunded(entry).withSettlementFacts(parcelFact, fulfillment.unshippedByLine()),
-                    after.version());
+                    AfterSalesState.REFUNDED,
+                    external);
+            tx.save(afterSalesCase.refunded(entry).withSettlementFacts(parcelFact, fulfillment.unshippedByLine()),
+                    afterSalesCase.version());
         } else {
             // 4. 分支 B（迟到异常收款全额冲正）：订单闭环为 CANCELLED/REFUNDED_EXCEPTION 并释放库存预占
-            var budget = order.refundBudget();
-            var allocation = new RefundBudget.Allocation(budget.heldQty(), budget.heldCents(), budget.freightHeld());
+            RefundBudget budget = order.refundBudget();
+            RefundBudget.Allocation allocation = new RefundBudget.Allocation(
+                    budget.heldQty(), budget.heldCents(), budget.freightHeld());
             updatedOrder = order.exceptionRefunded(budget.confirm(allocation));
             tx.save(updatedOrder, order.version());
-            var inventory = reservations.apply(tx);
+            PaymentReservationRepository inventory = reservations.apply(tx);
             var hold = inventory.lock(order.id());
             if (hold.isReserved())
                 inventory.release(hold);
@@ -296,11 +305,11 @@ final class AfterSalesRefundFlow {
         // 5. 同步代发对账结算、微信发货状态与关联开票申请（已开票标记待红冲，待开票自动退回）
         returnFlow.syncSupplierDispatchOnRefund(tx, recordingActor, updatedOrder);
         WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, updatedOrder, now);
-        tx.save(next, refund.version());
-        reconcileInvoiceOnRefund(tx, recordingActor, order, next);
+        tx.save(confirmedRefund, refund.version());
+        reconcileInvoiceOnRefund(tx, recordingActor, order, confirmedRefund);
         // 已出库并签收的退货/破损退款不自动恢复库存，返仓再售须经独立质检上架流程；未出库或未核销自提退款已原位还原在库可售数。
-        eventJournal.emit(tx, recordingActor, OutboxEventType.REFUND_CONFIRMED, next);
-        return next;
+        eventJournal.emit(tx, recordingActor, OutboxEventType.REFUND_CONFIRMED, confirmedRefund);
+        return confirmedRefund;
     }
 
     private void reconcileInvoiceOnRefund(

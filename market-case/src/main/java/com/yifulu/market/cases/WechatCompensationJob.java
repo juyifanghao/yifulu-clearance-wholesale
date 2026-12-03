@@ -5,7 +5,9 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.Repository;
-import java.util.*;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -15,11 +17,6 @@ final class WechatCompensationJob {
     private final WechatPayPort port;
     private final Consumer<PaymentOrder> reconcilePayment;
     private final BiConsumer<RefundOrder, PaymentOrder> reconcileRefund;
-
-    WechatCompensationJob(CaseSupport support, WechatPayPort port, Consumer<PaymentOrder> reconcilePayment,
-            BiConsumer<RefundOrder, PaymentOrder> reconcileRefund) {
-        this((CaseRuntime) support, port, reconcilePayment, reconcileRefund);
-    }
 
     WechatCompensationJob(CaseRuntime runtime, WechatPayPort port, Consumer<PaymentOrder> reconcilePayment,
             BiConsumer<RefundOrder, PaymentOrder> reconcileRefund) {
@@ -52,7 +49,13 @@ final class WechatCompensationJob {
                     checked++;
                 }
             } catch (RuntimeException error) {
-                runtime.log().error("job.wechat_reconcile.payment_failed", Map.of("paymentId", payment.id()), error);
+                runtime.log().error(
+                        "job.wechat_reconcile.payment_failed",
+                        Map.of(
+                                "paymentId", payment.id(),
+                                "orderId", payment.orderId(),
+                                "merchantId", payment.merchantId()),
+                        error);
                 failures++;
             }
         }
@@ -69,7 +72,14 @@ final class WechatCompensationJob {
                     reconcileRefund.accept(refund, payment);
                     checked++;
                 } catch (RuntimeException error) {
-                    runtime.log().error("job.wechat_reconcile.refund_failed", Map.of("refundId", refund.id()), error);
+                    runtime.log().error(
+                            "job.wechat_reconcile.refund_failed",
+                            Map.of(
+                                    "refundId", refund.id(),
+                                    "orderId", refund.orderId(),
+                                    "paymentId", refund.paymentId(),
+                                    "merchantId", refund.merchantId()),
+                            error);
                     failures++;
                 }
             }

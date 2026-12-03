@@ -5,11 +5,14 @@ import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
-import com.yifulu.market.domain.shared.*;
+import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
+import com.yifulu.market.types.BusinessException;
 import java.util.HashSet;
 import java.util.List;
 import static com.yifulu.market.types.BusinessException.require;
@@ -76,5 +79,16 @@ public final class CommandValidation {
         for (String id : ids) {
             require(tx.get(Evidence.class, id).purposeEnum().isProduct(), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
         }
+    }
+
+    public Supplier requireActiveDropshipSupplier(
+            ReadRepository tx, String merchantId, FulfillmentMode fulfillmentMode, String supplierId) {
+        if (fulfillmentMode != FulfillmentMode.SUPPLIER_DROPSHIP) {
+            return null;
+        }
+        Supplier supplier = tx.find(Supplier.class, supplierId)
+                .orElseThrow(() -> new BusinessException(MerchantErrorCode.SUPPLIER_DISABLED));
+        require(supplier.merchantId().equals(merchantId) && supplier.active(), MerchantErrorCode.SUPPLIER_DISABLED);
+        return supplier;
     }
 }

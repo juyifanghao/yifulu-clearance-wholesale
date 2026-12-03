@@ -1,6 +1,7 @@
 package com.yifulu.market.infrastructure.adapter.port.logistics;
 
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
+import com.yifulu.market.infrastructure.gateway.GatewayJsonMaps;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory.Wire;
 import com.yifulu.market.types.BusinessException;
@@ -39,7 +40,6 @@ final class HttpJsonWaybillAdapter implements WaybillPort {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public WaybillResult create(WaybillRequest request, String requestReference) {
         var headers = new HashMap<>(
                 Map.of("Content-Type", "application/json", "Authorization", "Bearer " + apiKey));
@@ -47,13 +47,18 @@ final class HttpJsonWaybillAdapter implements WaybillPort {
             headers.put("Idempotency-Key", requestReference);
         var response = wire.send("POST", endpoint + "/create", headers, codec.encode(request));
         BusinessException.require(response.status() == 200, GatewayErrorCode.WAYBILL_PROVIDER_UNAVAILABLE);
-        var parsed = (Map<String, Object>) codec.parse(response.body());
-        String waybillId = Checks.text((String) parsed.get("waybillId"), "WAYBILL_ID", 100);
-        String trackingNo = Checks.text((String) parsed.get("trackingNo"), "TRACKING_NO", 100);
-        String carrier = parsed.get("carrierCode") instanceof String carrierText && !carrierText.isBlank()
-                ? carrierText
-                : request.carrierCode();
-        String printPayload = parsed.get("printPayload") instanceof String payloadText ? payloadText : "";
+        var parsed = GatewayJsonMaps.parseObject(codec, response.body(), GatewayErrorCode.WAYBILL_PROVIDER_UNAVAILABLE);
+        String rawWaybillId = GatewayJsonMaps.requiredString(parsed, "waybillId",
+                GatewayErrorCode.WAYBILL_PROVIDER_UNAVAILABLE);
+        String rawTrackingNo = GatewayJsonMaps.requiredString(parsed, "trackingNo",
+                GatewayErrorCode.WAYBILL_PROVIDER_UNAVAILABLE);
+        String waybillId = Checks.text(rawWaybillId, "WAYBILL_ID", 100);
+        String trackingNo = Checks.text(rawTrackingNo, "TRACKING_NO", 100);
+        String carrierText = GatewayJsonMaps.optionalString(parsed, "carrierCode", "",
+                GatewayErrorCode.WAYBILL_PROVIDER_UNAVAILABLE);
+        String carrier = !carrierText.isBlank() ? carrierText : request.carrierCode();
+        String printPayload = GatewayJsonMaps.optionalString(parsed, "printPayload", "",
+                GatewayErrorCode.WAYBILL_PROVIDER_UNAVAILABLE);
         return new WaybillResult("HTTP_JSON", waybillId, carrier, trackingNo, printPayload);
     }
 

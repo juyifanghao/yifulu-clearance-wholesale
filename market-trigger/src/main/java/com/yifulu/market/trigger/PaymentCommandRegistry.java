@@ -1,8 +1,14 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.cases.CommandId;
-import com.yifulu.market.api.dto.*;
-import com.yifulu.market.cases.*;
+import com.yifulu.market.api.dto.CommandResponses;
+import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
+import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.cases.ActorAuthorization;
+import com.yifulu.market.cases.AfterSalesCases;
+import com.yifulu.market.cases.PaymentCases;
+import com.yifulu.market.cases.ReadOnlyCaseRuntime;
 import java.util.List;
 
 public final class PaymentCommandRegistry {
@@ -10,7 +16,9 @@ public final class PaymentCommandRegistry {
     }
 
     static List<CommandSpec<?>> commands(
-            CaseSupport support, TradeResponseMapper trade,
+            ActorAuthorization authorization,
+            ReadOnlyCaseRuntime runtime,
+            TradeResponseMapper trade,
             PaymentCases payments,
             AfterSalesCases afterSales) {
         return List.of(
@@ -39,7 +47,7 @@ public final class PaymentCommandRegistry {
                 CommandSpec.of(CommandId.PAYMENT_CLOSE_UNPAID, ScalarRequests.CloseUnpaid.class, "CloseUnpaid",
                         "platform.payment.verify; maker/checker and channel guards",
                         List.of(TradeOrderResponseDTO.class, FinanceOrderResponseDTO.class),
-                        (actor, key, command) -> trade.closedOrder(support, actor,
+                        (actor, key, command) -> trade.closedOrder(authorization, runtime, actor,
                                 payments.confirmUnpaid(actor, key, command))),
                 CommandSpec.of(CommandId.PAYMENT_REVERSE_LATE, ScalarRequests.LatePaymentRefund.class,
                         "LatePaymentRefund",
