@@ -1,7 +1,7 @@
 import { toLocalDateTimeInputValue } from "../../domain/dateTime";
 import { resolveFinanceMerchantName } from "../../domain/financeMerchant";
 import { centsToYuanInput, formatMoneyFromCents } from "../../domain/money";
-import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { CommandsBankVerify } from "../../generated/contracts";
 import { api } from "../../services/api";
 import type {
@@ -11,18 +11,17 @@ import type {
   PlatformVoucherItem,
   ToastMessage,
 } from "../../types";
-import { ModalDialog, PresetReasonPills } from "../../components/Overlays";
 import { BankClaimModal } from "../../components/BankClaimModal";
-import { CopyId, EmptyState, Icon, StatusBadge } from "../../components/ui";
+import { CopyId, EmptyState, StatusBadge } from "../../components/ui";
 import {
-  CLOSE_UNPAID_PRESETS,
-  REVERSE_LATE_PRESETS,
   financePaymentStateDisplay,
   formatPayeeAccount,
   formatShanghaiDateTime,
   paymentChannelDisplay,
 } from "../../constants/domainLabels";
 import { BankVerificationDrawer } from "./payments/BankVerificationDrawer";
+import { PaymentActionModals } from "./payments/PaymentActionModals";
+import { PaymentRowActions } from "./payments/PaymentRowActions";
 import { useFinanceWriteGuard } from "../../utils/useFinanceWriteGuard";
 import {
   createInitialBankVerificationDraft,
@@ -64,28 +63,14 @@ export function PaymentsSection({
     "ALL" | "PENDING" | "CLOSING" | "EXCEPTION" | "SUCCEEDED"
   >("ALL");
   const [testModal, setTestModal] = useState<PlatformPaymentItem | null>(null);
-  const [testTradeNo, setTestTradeNo] = useState("");
-  const [bankModal, setBankModal] = useState<BankVerificationTarget | null>(
-    null,
-  );
-
-  const [closeModal, setCloseModal] = useState<PlatformPaymentItem | null>(
-    null,
-  );
-  const [closeReference, setCloseReference] = useState("");
-
-  const [reverseModal, setReverseModal] = useState<PlatformPaymentItem | null>(
-    null,
-  );
-  const [reverseReason, setReverseReason] = useState("");
+  const [bankModal, setBankModal] = useState<BankVerificationTarget | null>(null);
+  const [closeModal, setCloseModal] = useState<PlatformPaymentItem | null>(null);
+  const [reverseModal, setReverseModal] = useState<PlatformPaymentItem | null>(null);
   const [claimModalState, setClaimModalState] = useState<{
     open: boolean;
     preset: PlatformPaymentItem | null;
   }>({ open: false, preset: null });
-
-  const [actionBusy, setActionBusy] = useState(false);
-  const [modalError, setModalError] = useState("");
-  const { runExclusive, isMounted } = useFinanceWriteGuard();
+  const { isMounted } = useFinanceWriteGuard();
 
   const isClosingPayment = useCallback(
     (payment: PlatformPaymentItem): boolean =>
@@ -137,32 +122,7 @@ export function PaymentsSection({
   }, [visiblePayments, subFilter, isClosingPayment, isLateExceptionPayment]);
 
   const openTestConfirm = (payment: PlatformPaymentItem) => {
-    setModalError("");
-    setTestTradeNo(`TEST_FACT_${payment.id.slice(-8)}`);
     setTestModal(payment);
-  };
-
-  const submitTestConfirm = (event: FormEvent) => {
-    event.preventDefault();
-    if (!testModal) return;
-    const target = testModal;
-    const providerTradeNo = testTradeNo.trim();
-    if (!providerTradeNo) { setModalError("请填写测试交易流水号"); return; }
-    setModalError("");
-    void runExclusive(setActionBusy, async ({ isMounted: stillMounted }) => {
-      if (api.isLive()) {
-        await api.runCommand("payment.testConfirm", {
-          paymentId: target.id, amountCents: target.amountCents, payeeRef: target.payeeRef, providerTradeNo,
-        });
-        if (!stillMounted()) return;
-        await onMutated();
-      } else {
-        onDemoPaymentConfirmed(target.id, providerTradeNo);
-      }
-      if (!stillMounted()) return;
-      onNotify("测试收款已确认入账（模拟通道，非真实资金）", "success");
-      setTestModal(null);
-    }, (cause) => setModalError(cause instanceof Error ? cause.message : "测试支付确认失败"));
   };
 
   const openBankVerify = (
@@ -211,61 +171,11 @@ export function PaymentsSection({
   };
 
   const openCloseUnpaid = (payment: PlatformPaymentItem) => {
-    setModalError("");
-    setCloseReference(CLOSE_UNPAID_PRESETS[0]);
     setCloseModal(payment);
   };
 
-  const submitCloseUnpaid = (event: FormEvent) => {
-    event.preventDefault();
-    if (!closeModal) return;
-    const target = closeModal;
-    const refText = closeReference.trim();
-    if (!refText) { setModalError("请填写未到账核实说明或网银流水核查凭据"); return; }
-    setModalError("");
-    void runExclusive(setActionBusy, async ({ isMounted: stillMounted }) => {
-      if (api.isLive()) {
-        await api.runCommand("payment.closeUnpaid", {
-          orderId: target.orderId, paymentId: target.id, bankCheckReference: refText.slice(0, 200),
-        });
-        if (!stillMounted()) return;
-        await onMutated();
-      } else {
-        onDemoPaymentClosed?.(target.id, target.orderId);
-      }
-      if (!stillMounted()) return;
-      onNotify("已确认未付并关闭超时/取消订单，锁定库存已释放", "success");
-      setCloseModal(null);
-    }, (cause) => setModalError(cause instanceof Error ? cause.message : "关闭未付订单失败"));
-  };
-
   const openReverseLate = (payment: PlatformPaymentItem) => {
-    setModalError("");
-    setReverseReason(REVERSE_LATE_PRESETS[0]);
     setReverseModal(payment);
-  };
-
-  const submitReverseLate = (event: FormEvent) => {
-    event.preventDefault();
-    if (!reverseModal) return;
-    const target = reverseModal;
-    const reasonText = reverseReason.trim();
-    if (!reasonText) { setModalError("请填写迟到款冲正退款原因说明"); return; }
-    setModalError("");
-    void runExclusive(setActionBusy, async ({ isMounted: stillMounted }) => {
-      if (api.isLive()) {
-        await api.runCommand<"payment.reverseLate", PlatformRefundItem>(
-          "payment.reverseLate", { orderId: target.orderId, reason: reasonText },
-        );
-        if (!stillMounted()) return;
-        await onMutated();
-        if (!stillMounted()) return;
-        onNotify("已登记逾期冲正退款申请，请由另一位财务在「退款执行」复核处理", "success");
-      } else {
-        onNotify("逾期退款已登记", "success");
-      }
-      setReverseModal(null);
-    }, (cause) => setModalError(cause instanceof Error ? cause.message : "登记迟到款冲正失败"));
   };
 
   const bankTransferDisabledReason = resolveBankTransferDisabledReason(
@@ -426,87 +336,25 @@ export function PaymentsSection({
                   }
                 />
               </span>
-              <span className="row-actions">
-                {closingOrder && (
-                  <button
-                    type="button"
-                    className="link-button link-orange"
-                    disabled={Boolean(verifyPermOrMakerReason)}
-                    title={verifyPermOrMakerReason}
-                    onClick={() => openCloseUnpaid(payment)}
-                  >
-                    关闭超时未付单
-                  </button>
-                )}
-                {payment.channel === "TEST" && payment.state === "PENDING" && (
-                  <button
-                    type="button"
-                    className="link-button link-green"
-                    disabled={Boolean(testDisabledReason)}
-                    title={testDisabledReason}
-                    onClick={() => openTestConfirm(payment)}
-                  >
-                    确认模拟入账
-                  </button>
-                )}
-                {showBankVerify && (
-                  <button
-                    type="button"
-                    className="link-button link-blue"
-                    disabled={Boolean(bankDisabledReason)}
-                    title={bankDisabledReason}
-                    onClick={() => voucher && openBankVerify(payment, voucher)}
-                  >
-                    核验水单
-                  </button>
-                )}
-                {showBankClaim && (
-                  <button
-                    type="button"
-                    className="link-button link-green"
-                    disabled={Boolean(verifyPermOrMakerReason ?? bankTransferDisabledReason)}
-                    title={verifyPermOrMakerReason ?? bankTransferDisabledReason}
-                    onClick={() => setClaimModalState({ open: true, preset: payment })}
-                  >
-                    登记无水单银行到账
-                  </button>
-                )}
-                {payment.channel === "WECHAT" &&
-                  payment.state === "PENDING" && (
-                    <span className="muted-text">待买家付款</span>
-                  )}
-                {lateException && !lateRefund && (
-                  <button
-                    type="button"
-                    className="link-button link-red"
-                    disabled={Boolean(verifyPermOrMakerReason)}
-                    title={verifyPermOrMakerReason}
-                    onClick={() => openReverseLate(payment)}
-                  >
-                    退回逾期到账
-                  </button>
-                )}
-                {lateException &&
-                  lateRefund &&
-                  lateRefund.state !== "SUCCEEDED" && (
-                    <button
-                      type="button"
-                      className="link-button link-orange"
-                      onClick={() => onSwitchTab?.("refunds")}
-                    >
-                      去执行退款
-                    </button>
-                  )}
-                {payment.state !== "PENDING" &&
-                  !lateException &&
-                  !showBankVerify &&
-                  !showBankClaim && (
-                    <span className="muted-text">—</span>
-                  )}
-                {lateException && lateRefund?.state === "SUCCEEDED" && (
-                  <span className="muted-text">—</span>
-                )}
-              </span>
+              <PaymentRowActions
+                payment={payment}
+                voucher={voucher}
+                closingOrder={closingOrder}
+                lateException={lateException}
+                lateRefund={lateRefund}
+                verifyPermOrMakerReason={verifyPermOrMakerReason}
+                testDisabledReason={testDisabledReason}
+                showBankVerify={showBankVerify}
+                showBankClaim={showBankClaim}
+                bankDisabledReason={bankDisabledReason}
+                bankTransferDisabledReason={bankTransferDisabledReason}
+                onOpenCloseUnpaid={openCloseUnpaid}
+                onOpenTestConfirm={openTestConfirm}
+                onOpenBankVerify={openBankVerify}
+                onOpenBankClaim={(target) => setClaimModalState({ open: true, preset: target })}
+                onOpenReverseLate={openReverseLate}
+                onSwitchTab={onSwitchTab}
+              />
             </div>
           );
         })}
@@ -518,41 +366,18 @@ export function PaymentsSection({
         />
       )}
 
-      {/* Test Payment Confirm Modal */}
-      <ModalDialog
-        open={Boolean(testModal)}
-        title="确认测试收款入账"
-        subtitle="沙箱演示，非真实资金"
-        dirty={Boolean(
-          testModal &&
-            testTradeNo.trim() !== `TEST_FACT_${testModal.id.slice(-8)}`,
-        )}
-        busy={actionBusy}
-        onClose={() => !actionBusy && setTestModal(null)}
-      >
-        {testModal && (
-          <form onSubmit={submitTestConfirm}>
-            <dl className="detail-kv-grid">
-              <div><dt>收款单编号</dt><dd><CopyId id={testModal.id} /></dd></div>
-              <div><dt>关联订单</dt><dd><CopyId id={testModal.orderId} /></dd></div>
-              <div>
-                <dt>核验入账金额</dt>
-                <dd><strong className="price-text">{formatMoneyFromCents(testModal.amountCents)}</strong></dd>
-              </div>
-              <div><dt>目标结算账户</dt><dd>{formatPayeeAccount(testModal.payeeRef)}</dd></div>
-            </dl>
-            <label className="form-field mt-14">
-              <span>模拟渠道流水号 <em>*</em></span>
-              <input value={testTradeNo} onChange={(e) => setTestTradeNo(e.target.value)} placeholder="例如：TEST_FACT_20261124_01" />
-            </label>
-            {modalError && <div className="form-error"><Icon name="alert" size={15} /><span>{modalError}</span></div>}
-            <div className="modal-form-actions">
-              <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={() => setTestModal(null)}>取消</button>
-              <button type="submit" className="btn btn-primary" disabled={actionBusy}>{actionBusy ? "提交中…" : "确认模拟入账"}</button>
-            </div>
-          </form>
-        )}
-      </ModalDialog>
+      <PaymentActionModals
+        testModal={testModal}
+        closeModal={closeModal}
+        reverseModal={reverseModal}
+        onCloseTest={() => setTestModal(null)}
+        onCloseUnpaid={() => setCloseModal(null)}
+        onCloseReverse={() => setReverseModal(null)}
+        onMutated={onMutated}
+        onDemoPaymentConfirmed={onDemoPaymentConfirmed}
+        onDemoPaymentClosed={onDemoPaymentClosed}
+        onNotify={onNotify}
+      />
 
       {/* Bank Voucher Verification Right Drawer */}
       <BankVerificationDrawer
@@ -561,82 +386,6 @@ export function PaymentsSection({
         onClose={() => setBankModal(null)}
         onSubmitVerify={submitBankVerify}
       />
-
-      {/* Close Unpaid Order Modal (payment.closeUnpaid) */}
-      <ModalDialog
-        open={Boolean(closeModal)}
-        title="关闭超时或申请取消的未付款订单"
-        subtitle="核实银行结算户确无对应入账后关闭收款单并释放锁定库存"
-        dirty={Boolean(
-          closeModal && closeReference.trim() !== CLOSE_UNPAID_PRESETS[0],
-        )}
-        busy={actionBusy}
-        onClose={() => !actionBusy && setCloseModal(null)}
-      >
-        {closeModal && (
-          <form onSubmit={submitCloseUnpaid}>
-            <dl className="detail-kv-grid mb-14">
-              <div>
-                <dt>收款单 / 关联订单</dt>
-                <dd className="inline-badge-dd"><CopyId id={closeModal.id} /><span>/</span><CopyId id={closeModal.orderId} /></dd>
-              </div>
-              <div>
-                <dt>核对金额与结算户</dt>
-                <dd><strong className="price-text">{formatMoneyFromCents(closeModal.amountCents)}</strong> · {formatPayeeAccount(closeModal.payeeRef)}</dd>
-              </div>
-            </dl>
-            <PresetReasonPills options={CLOSE_UNPAID_PRESETS} value={closeReference} onSelect={setCloseReference} label="常用核实说明：" />
-            <label className="form-field mt-10">
-              <span>未到账核实凭据 / 说明 <em>*</em></span>
-              <textarea rows={3} value={closeReference} onChange={(e) => setCloseReference(e.target.value)} placeholder="请记录网银流水核查时间与未到账核对结论" />
-            </label>
-            {modalError && <div className="form-error"><Icon name="alert" size={15} /><span>{modalError}</span></div>}
-            <div className="modal-form-actions">
-              <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={() => setCloseModal(null)}>取消</button>
-              <button type="submit" className="btn btn-danger" disabled={actionBusy}>{actionBusy ? "执行中…" : "确认未付并关单"}</button>
-            </div>
-          </form>
-        )}
-      </ModalDialog>
-
-      {/* Reverse Late Payment Modal (payment.reverseLate) */}
-      <ModalDialog
-        open={Boolean(reverseModal)}
-        title="退回逾期到账"
-        subtitle="订单已逾期关闭，需全额原路退回"
-        dirty={Boolean(reverseModal && reverseReason.trim() !== REVERSE_LATE_PRESETS[0])}
-        busy={actionBusy}
-        onClose={() => !actionBusy && setReverseModal(null)}
-      >
-        {reverseModal && (
-          <form onSubmit={submitReverseLate}>
-            <div className="section-tip tip-orange mb-14">
-              <Icon name="shield" size={17} />
-              <span>遵循财务双人复核（四眼原则）：当前账号登记逾期冲正后，须由另一位独立财务在「退款执行」中复核确认或触发原路退回。</span>
-            </div>
-            <dl className="detail-kv-grid mb-14">
-              <div>
-                <dt>收款单 / 关联订单</dt>
-                <dd className="inline-badge-dd"><CopyId id={reverseModal.id} /><span>/</span><CopyId id={reverseModal.orderId} /></dd>
-              </div>
-              <div>
-                <dt>应退金额</dt>
-                <dd><strong className="price-text">{formatMoneyFromCents(reverseModal.amountCents)}</strong></dd>
-              </div>
-            </dl>
-            <PresetReasonPills options={REVERSE_LATE_PRESETS} value={reverseReason} onSelect={setReverseReason} label="常用原因：" />
-            <label className="form-field mt-10">
-              <span>退款原因 <em>*</em></span>
-              <textarea rows={2} value={reverseReason} onChange={(e) => setReverseReason(e.target.value)} placeholder="填写退款原因" />
-            </label>
-            {modalError && <div className="form-error"><Icon name="alert" size={15} /><span>{modalError}</span></div>}
-            <div className="modal-form-actions">
-              <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={() => setReverseModal(null)}>取消</button>
-              <button type="submit" className="btn btn-primary" disabled={actionBusy}>{actionBusy ? "登记中…" : "确认登记退款"}</button>
-            </div>
-          </form>
-        )}
-      </ModalDialog>
 
       <BankClaimModal
         open={claimModalState.open}
