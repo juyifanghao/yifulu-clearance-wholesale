@@ -302,7 +302,7 @@ test("Gate B: 100% of backend AfterSalesCase timeline actions are mapped in admi
 
   const timelineDomain = await loadDomain("afterSalesTimeline.ts");
   const mpAfterSalesSrc = fs.readFileSync(
-    path.join(repoRoot, "clients/mini-program/pages/aftersales/index.js"),
+    path.join(repoRoot, "clients/mini-program/utils/afterSalesView.js"),
     "utf8",
   );
   const mpBlock = mpAfterSalesSrc.split("const TIMELINE_ACTION_LABELS = {")[1]?.split("};")[0] ?? "";
