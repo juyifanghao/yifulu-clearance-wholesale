@@ -966,4 +966,20 @@ class QueryServiceDecompositionTest {
         assertEquals(true, merchantGroups.get(0).get("canCheckout"));
         assertEquals(6000L, merchantGroups.get(0).get("selectedGoodsCents"));
     }
+
+    @Test
+    void cartLineStatusEnumNamesMatchWireStringsVerbatim() {
+        assertEquals(11, CartViewProjector.CartLineStatus.values().length);
+        assertEquals("OK", CartViewProjector.CartLineStatus.OK.name());
+        assertEquals("SCENE_NOT_ENABLED", CartViewProjector.CartLineStatus.SCENE_NOT_ENABLED.name());
+        assertEquals("MERCHANT_INACTIVE", CartViewProjector.CartLineStatus.MERCHANT_INACTIVE.name());
+        assertEquals("SELLER_TYPE_NOT_ENABLED", CartViewProjector.CartLineStatus.SELLER_TYPE_NOT_ENABLED.name());
+        assertEquals("UNPUBLISHED", CartViewProjector.CartLineStatus.UNPUBLISHED.name());
+        assertEquals("CATEGORY_NOT_ALLOWED", CartViewProjector.CartLineStatus.CATEGORY_NOT_ALLOWED.name());
+        assertEquals("SUPPLIER_DISABLED", CartViewProjector.CartLineStatus.SUPPLIER_DISABLED.name());
+        assertEquals("OUT_OF_STOCK", CartViewProjector.CartLineStatus.OUT_OF_STOCK.name());
+        assertEquals("MIXED_THRESHOLD_NOT_MET", CartViewProjector.CartLineStatus.MIXED_THRESHOLD_NOT_MET.name());
+        assertEquals("BELOW_MINIMUM", CartViewProjector.CartLineStatus.BELOW_MINIMUM.name());
+        assertEquals("INVALID_PURCHASE_STEP", CartViewProjector.CartLineStatus.INVALID_PURCHASE_STEP.name());
+    }
 }
