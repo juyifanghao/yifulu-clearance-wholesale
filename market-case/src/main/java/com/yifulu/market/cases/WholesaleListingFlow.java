@@ -8,11 +8,11 @@ import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
-import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
@@ -88,24 +88,7 @@ final class WholesaleListingFlow {
                 },
                 tx -> {
                     // 1. 校验批发板块、商家资质、类目、混批规则、库存与代发供应商
-                    runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
-                    var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
-                    merchant.sell(command.category());
-                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
-                    runtime.validation().requireCategory(tx, command.category(), MarketScene.WHOLESALE.name());
-                    if (command.mixedGroupId() != null && !command.mixedGroupId().isBlank()) {
-                        var policy = tx.get(MixedBatchPolicy.class, command.mixedGroupId());
-                        require(policy.merchantId().equals(command.merchantId()),
-                                WholesaleErrorCode.MIXED_GROUP_MISMATCH);
-                        if (policy.thresholdTypeEnum().isQuantity()) {
-                            require(policy.quantityUnit().equals(command.unit()),
-                                    WholesaleErrorCode.MIXED_UNIT_MISMATCH);
-                        }
-                    }
-                    require(command.stock() >= 0 && command.stock() <= 1_000_000, TradeErrorCode.INVALID_STOCK);
-                    runtime.validation().productImages(tx, actor, command.images());
-                    ListingLifecycleCases.validateSupplier(
-                            tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
+                    validateWholesaleCreate(tx, actor, command);
                     // 2. 构造批发 Offer、独占店内 SKU 编码并初始化库存与待审核挂牌
                     var offer = new WholesaleOffer(
                             runtime.id("off"),
@@ -145,19 +128,8 @@ final class WholesaleListingFlow {
                                     0,
                                     true),
                             -1);
-                    tx.save(
-                            new Listing(
-                                    offer.id(),
-                                    0,
-                                    offer.merchantId(),
-                                    MarketScene.WHOLESALE.name(),
-                                    offer.id(),
-                                    offer.version(),
-                                    ListingState.PENDING_REVIEW.name(),
-                                    "",
-                                    null,
-                                    offer.id()),
-                            -1);
+                    ListingLifecycleCases.saveInitialPendingListing(
+                            tx, offer.id(), offer.merchantId(), MarketScene.WHOLESALE, offer.version());
                     eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_SUBMITTED, offer);
                     return offer;
                 });
@@ -196,19 +168,7 @@ final class WholesaleListingFlow {
                             tx, old.merchantId(), old.fulfillmentMode(), old.supplierId());
                     var next = old.reprice(command.minOrderQty(), command.purchaseStep(), command.tiers());
                     tx.save(next, old.version());
-                    tx.save(
-                            new Listing(
-                                    listing.id(),
-                                    listing.version() + 1,
-                                    listing.merchantId(),
-                                    listing.scene(),
-                                    listing.targetId(),
-                                    next.version(),
-                                    ListingState.PENDING_REVIEW.name(),
-                                    "价规变更重新审核",
-                                    null,
-                                    listing.stockId()),
-                            listing.version());
+                    ListingLifecycleCases.savePendingReviewListing(tx, listing, next.version(), "价规变更重新审核");
                     eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_CHANGED, next);
                     return next;
                 });
@@ -236,22 +196,19 @@ final class WholesaleListingFlow {
                     tx.getForUpdate(InventoryItem.class, listingPeek.stockId());
                     var listing = tx.getForUpdate(Listing.class, command.offerId());
                     var old = tx.getForUpdate(WholesaleOffer.class, command.offerId());
-                    ListingLifecycleCases.requireEditableTarget(tx, listing, old, MarketScene.WHOLESALE);
-                    require(old.version() == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
-                    var merchant = tx.get(Merchant.class, old.merchantId());
-                    merchant.sell(old.category());
-                    runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
-                    runtime.validation().requireCategory(tx, old.category(), MarketScene.WHOLESALE.name());
-                    require(!listing.isPublished(), CommonErrorCode.SUSPEND_BEFORE_REVISION);
-                    runtime.validation().productImages(tx, actor, command.images());
+                    validateWholesaleRevision(tx, actor, listing, old, command);
                     // 2. 校验代发供应商并落库新版内容，同时重置挂牌为待审核
-                    FulfillmentMode resolvedMode = command.fulfillmentMode() == null
-                            ? old.fulfillmentMode()
-                            : command.fulfillmentMode();
-                    String resolvedSupplier = command.supplierId() == null
-                            ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : old.supplierId())
-                            : command.supplierId().strip();
-                    ListingLifecycleCases.validateSupplier(tx, old.merchantId(), resolvedMode, resolvedSupplier);
+                    ListingLifecycleCases.resolveAndValidateRevisedFulfillment(
+                            tx,
+                            old.merchantId(),
+                            old.fulfillmentMode(),
+                            old.supplierId(),
+                            old.supplierSkuCode(),
+                            old.supplierCostCents(),
+                            command.fulfillmentMode(),
+                            command.supplierId(),
+                            command.supplierSkuCode(),
+                            command.supplierCostCents());
                     var next = old.revise(
                             command.title(),
                             command.description(),
@@ -264,21 +221,45 @@ final class WholesaleListingFlow {
                             command.supplierSkuCode(),
                             command.supplierCostCents());
                     tx.save(next, old.version());
-                    tx.save(
-                            new Listing(
-                                    listing.id(),
-                                    listing.version() + 1,
-                                    listing.merchantId(),
-                                    listing.scene(),
-                                    listing.targetId(),
-                                    next.version(),
-                                    ListingState.PENDING_REVIEW.name(),
-                                    "修订内容，须重新审核",
-                                    null,
-                                    listing.stockId()),
-                            listing.version());
+                    ListingLifecycleCases.savePendingReviewListing(tx, listing, next.version(), "修订内容，须重新审核");
                     eventJournal.emit(tx, actor, OutboxEventType.WHOLESALE_OFFER_CHANGED, next);
                     return next;
                 });
+    }
+
+    private void validateWholesaleCreate(Repository tx, Actor actor, Commands.WholesaleCreate command) {
+        runtime.validation().requireSceneEnabled(MarketScene.WHOLESALE.name());
+        var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
+        merchant.sell(command.category());
+        runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+        runtime.validation().requireCategory(tx, command.category(), MarketScene.WHOLESALE.name());
+        validateMixedBatchBinding(tx, command);
+        require(command.stock() >= 0 && command.stock() <= 1_000_000, TradeErrorCode.INVALID_STOCK);
+        runtime.validation().productImages(tx, actor, command.images());
+        ListingLifecycleCases.validateSupplier(
+                tx, command.merchantId(), command.fulfillmentMode(), command.supplierId());
+    }
+
+    private void validateMixedBatchBinding(ReadRepository tx, Commands.WholesaleCreate command) {
+        if (command.mixedGroupId() == null || command.mixedGroupId().isBlank()) {
+            return;
+        }
+        var policy = tx.get(MixedBatchPolicy.class, command.mixedGroupId());
+        require(policy.merchantId().equals(command.merchantId()), WholesaleErrorCode.MIXED_GROUP_MISMATCH);
+        if (policy.thresholdTypeEnum().isQuantity()) {
+            require(policy.quantityUnit().equals(command.unit()), WholesaleErrorCode.MIXED_UNIT_MISMATCH);
+        }
+    }
+
+    private void validateWholesaleRevision(
+            Repository tx, Actor actor, Listing listing, WholesaleOffer old, Commands.WholesaleRevise command) {
+        ListingLifecycleCases.requireEditableTarget(tx, listing, old, MarketScene.WHOLESALE);
+        require(old.version() == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
+        var merchant = tx.get(Merchant.class, old.merchantId());
+        merchant.sell(old.category());
+        runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
+        runtime.validation().requireCategory(tx, old.category(), MarketScene.WHOLESALE.name());
+        require(!listing.isPublished(), CommonErrorCode.SUSPEND_BEFORE_REVISION);
+        runtime.validation().productImages(tx, actor, command.images());
     }
 }

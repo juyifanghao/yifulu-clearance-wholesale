@@ -55,64 +55,89 @@ public final class CartCases {
             require(version == command.expectedVersion(), CommonErrorCode.VERSION_CONFLICT);
             String listingId = Checks.text(command.listingId(), "LISTING", 80);
             if (command.quantity() == 0) {
-                rejectClearanceListingIfPresent(tx, listingId);
-                Cart next = currentCart == null
-                        ? new Cart(buyer.userId(), 0, buyer.userId(), List.of())
-                        : currentCart.change(listingId, "", 0, 0L, null);
-                tx.save(next, version);
-                eventJournal.emit(tx, buyer, OutboxEventType.CART_UPDATED, next);
-                return next;
+                return removeCartItem(tx, buyer, currentCart, version, listingId);
             }
             Checks.qty(command.quantity());
-            Cart.Item existingItem = currentCart == null
-                    ? null
-                    : currentCart.items().stream()
-                            .filter(item -> item.listingId().equals(listingId))
-                            .findFirst()
-                            .orElse(null);
+            Cart.Item existingItem = findCartItem(currentCart, listingId);
             Boolean resolvedSelected = command.selected() != null
                     ? command.selected()
                     : (existingItem != null ? existingItem.selected() : Boolean.TRUE);
             if (existingItem != null
                     && command.quantity() == existingItem.quantity()
                     && Boolean.FALSE.equals(resolvedSelected)) {
-                long seenVersion = resolveDeselectedSeenVersion(tx, listingId, existingItem.seenVersion());
-                Cart next = currentCart.change(
-                        listingId, existingItem.merchantId(), existingItem.quantity(), seenVersion, Boolean.FALSE);
-                tx.save(next, version);
-                eventJournal.emit(tx, buyer, OutboxEventType.CART_UPDATED, next);
-                return next;
+                return deselectCartItem(tx, buyer, currentCart, version, listingId, existingItem);
             }
-            CommandValidation validation = runtime.validation();
-            Listing listing = tx.get(Listing.class, listingId);
-            if (listing.sceneEnum() == MarketScene.CLEARANCE) {
-                validation.requireSceneEnabled("CLEARANCE");
-                throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
-            }
-            WholesaleOffer offer = tx.get(WholesaleOffer.class, listing.targetId());
-            validation.requireSceneEnabled(listing.scene());
-            validateWholesaleOfferForCart(tx, validation, listing, offer, command.quantity());
-            Cart next = currentCart == null
-                    ? new Cart(
-                            buyer.userId(),
-                            0,
-                            buyer.userId(),
-                            List.of(new Cart.Item(
-                                    listing.id(),
-                                    offer.merchantId(),
-                                    command.quantity(),
-                                    listing.contentVersion(),
-                                    resolvedSelected)))
-                    : currentCart.change(
-                            listing.id(),
-                            offer.merchantId(),
-                            command.quantity(),
-                            listing.contentVersion(),
-                            command.selected());
-            tx.save(next, version);
-            eventJournal.emit(tx, buyer, OutboxEventType.CART_UPDATED, next);
-            return next;
+            return upsertWholesaleCartItem(tx, buyer, currentCart, version, listingId, command, resolvedSelected);
         }, (tx, committed) -> authorization.owner(buyer, committed));
+    }
+
+    private static Cart.Item findCartItem(Cart currentCart, String listingId) {
+        if (currentCart == null) {
+            return null;
+        }
+        return currentCart.items().stream()
+                .filter(item -> item.listingId().equals(listingId))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private Cart removeCartItem(Repository tx, Actor buyer, Cart currentCart, long version, String listingId) {
+        rejectClearanceListingIfPresent(tx, listingId);
+        Cart next = currentCart == null
+                ? new Cart(buyer.userId(), 0, buyer.userId(), List.of())
+                : currentCart.change(listingId, "", 0, 0L, null);
+        tx.save(next, version);
+        eventJournal.emit(tx, buyer, OutboxEventType.CART_UPDATED, next);
+        return next;
+    }
+
+    private Cart deselectCartItem(
+            Repository tx, Actor buyer, Cart currentCart, long version, String listingId, Cart.Item existingItem) {
+        long seenVersion = resolveDeselectedSeenVersion(tx, listingId, existingItem.seenVersion());
+        Cart next = currentCart.change(
+                listingId, existingItem.merchantId(), existingItem.quantity(), seenVersion, Boolean.FALSE);
+        tx.save(next, version);
+        eventJournal.emit(tx, buyer, OutboxEventType.CART_UPDATED, next);
+        return next;
+    }
+
+    private Cart upsertWholesaleCartItem(
+            Repository tx,
+            Actor buyer,
+            Cart currentCart,
+            long version,
+            String listingId,
+            ScalarRequests.CartChange command,
+            Boolean resolvedSelected) {
+        CommandValidation validation = runtime.validation();
+        Listing listing = tx.get(Listing.class, listingId);
+        if (listing.sceneEnum() == MarketScene.CLEARANCE) {
+            validation.requireSceneEnabled(MarketScene.CLEARANCE.name());
+            throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
+        }
+        WholesaleOffer offer = tx.get(WholesaleOffer.class, listing.targetId());
+        validation.requireSceneEnabled(listing.scene());
+        validateWholesaleOfferForCart(tx, validation, listing, offer, command.quantity());
+        Cart next = currentCart == null
+                ? new Cart(
+                        buyer.userId(),
+                        0,
+                        buyer.userId(),
+                        List.of(new Cart.Item(
+                                listing.id(),
+                                offer.merchantId(),
+                                command.quantity(),
+                                listing.contentVersion(),
+                                resolvedSelected)))
+                : currentCart.change(
+                        listing.id(),
+                        offer.merchantId(),
+                        command.quantity(),
+                        listing.contentVersion(),
+                        command.selected());
+        tx.save(next, version);
+        eventJournal.emit(tx, buyer, OutboxEventType.CART_UPDATED, next);
+        return next;
     }
 
     public Cart batchCart(Actor buyer, String key, ScalarRequests.CartBatchChange command) {
@@ -175,7 +200,7 @@ public final class CartCases {
         CommandValidation validation = runtime.validation();
         Listing listing = tx.get(Listing.class, listingId);
         if (listing.sceneEnum() == MarketScene.CLEARANCE) {
-            validation.requireSceneEnabled("CLEARANCE");
+            validation.requireSceneEnabled(MarketScene.CLEARANCE.name());
             throw new BusinessException(CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
         }
         validation.requireSceneEnabled(listing.scene());
@@ -221,7 +246,7 @@ public final class CartCases {
         Merchant merchant = tx.get(Merchant.class, offer.merchantId());
         merchant.sell(offer.category());
         validation.requireSellerTypeAllowed(merchant.sellerType());
-        validation.requireCategory(tx, offer.category(), "WHOLESALE");
+        validation.requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
         validation.requireActiveDropshipSupplier(tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId());
         validateOfferQuantity(tx, offer, quantity);
     }
