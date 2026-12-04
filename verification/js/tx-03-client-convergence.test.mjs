@@ -131,11 +131,13 @@ function loadMiniApi(wxOverrides = {}) {
   }
   const localRequire = createRequire(import.meta.url);
   const errorsMod = loadMod("utils/errors.js", () => ({}));
+  const txHandleStoreMod = loadMod("utils/txHandleStore.js", () => ({}));
   const api = loadMod("utils/api.js", (p) => {
     if (p.includes("generated/commands")) {
       return localRequire(path.join(miniRoot, "generated/commands.js"));
     }
     if (p.includes("errors")) return errorsMod;
+    if (p.includes("txHandleStore")) return txHandleStoreMod;
     return { apiBase: "https://test.invalid/" };
   });
   return { api, errors: errorsMod, wx, storage, calls, responses };
@@ -517,4 +519,56 @@ test("TX03-08 (R3-CF-03 & R3-CF-08): Mini-program api.js converges to server txO
   const miniApiSource = fs.readFileSync(path.join(miniRoot, "utils/api.js"), "utf8");
   assert.equal(miniApiSource.includes("HIGH_STAKES_COMMANDS"), false);
   assert.equal(miniApiSource.includes("migratePendingTxScope"), false);
+});
+
+test("TX03-09: Mini-program txHandleStore isolates users, filters commands, and falls back to memory when wx storage throws", () => {
+  const m = loadMiniApi({
+    setStorageSync() {
+      throw new Error("QuotaExceededError");
+    },
+    getStorageInfoSync() {
+      throw new Error("StorageUnavailable");
+    },
+  });
+  m.api.saveTxHandle({
+    userId: "u_mem_a",
+    command: "order.place",
+    key: "k_a_1",
+    quoteId: "q_a_1",
+    createdAt: 100,
+    phone: "13800001111",
+  });
+  m.api.saveTxHandle({
+    userId: "u_mem_a",
+    command: "payment.create",
+    key: "k_a_2",
+    createdAt: 200,
+  });
+  m.api.saveTxHandle({
+    userId: "u_mem_b",
+    command: "order.place",
+    key: "k_b_1",
+    createdAt: 300,
+  });
+
+  const aAll = m.api.listTxHandles("u_mem_a");
+  assert.deepEqual(
+    aAll.map((h) => h.key),
+    ["k_a_2", "k_a_1"],
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(aAll[1], "phone"), false);
+  assert.deepEqual(
+    m.api.listTxHandles("u_mem_a", "order.place").map((h) => h.key),
+    ["k_a_1"],
+  );
+  assert.deepEqual(
+    m.api.listTxHandles("u_mem_b", "order.place").map((h) => h.key),
+    ["k_b_1"],
+  );
+  m.api.removeTxHandle("u_mem_a", "k_a_1");
+  assert.deepEqual(m.api.listTxHandles("u_mem_a", "order.place"), []);
+  assert.deepEqual(
+    m.api.listTxHandles("u_mem_b", "order.place").map((h) => h.key),
+    ["k_b_1"],
+  );
 });

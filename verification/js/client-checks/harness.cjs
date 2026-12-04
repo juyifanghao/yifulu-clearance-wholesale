@@ -160,12 +160,14 @@ function mockApi(wxOverrides = {}) {
     wxOverrides,
   );
   const errorsMod = loadModule("utils/errors.js", () => ({}));
+  const txHandleStoreMod = loadModule("utils/txHandleStore.js", () => ({}), { wx });
   const api = loadModule(
     "utils/api.js",
     (p) => {
       if (p.includes("generated/commands"))
         return require(path.join(mini, "generated/commands.js"));
       if (p.includes("errors")) return errorsMod;
+      if (p.includes("txHandleStore")) return txHandleStoreMod;
       return { apiBase: "https://test.invalid/" };
     },
     { wx },
