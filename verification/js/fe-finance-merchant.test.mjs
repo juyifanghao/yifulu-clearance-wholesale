@@ -193,3 +193,5 @@ test("static regression guard: least-privilege accessControl preserved, enrich w
     assert.ok(!read(rel).includes('"入驻商家"'), `${rel} must not contain dishonest "入驻商家" fallback`);
   }
 });
+
+import "./fe-finance-write-mutex.test.mjs";

@@ -12,11 +12,8 @@ import {
   PresetReasonPills,
 } from "../../components/Overlays";
 import { CopyId, EmptyState, Icon, StatusBadge } from "../../components/ui";
-import {
-  INVOICE_STATE_LABEL,
-  formatShanghaiDateTime,
-  isInvoiceRedFlushRequired,
-} from "../../constants/domainLabels";
+import { INVOICE_STATE_LABEL, formatShanghaiDateTime, isInvoiceRedFlushRequired } from "../../constants/domainLabels";
+import { useFinanceWriteGuard } from "../../utils/useFinanceWriteGuard";
 
 const requiresAmountCheck = (invoice: PlatformInvoiceItem) =>
   invoice.redAmountVerificationRequired || invoice.state === "RED_FLUSH_PENDING_VERIFICATION";
@@ -60,6 +57,7 @@ export function InvoicesSection({
   const [invoicePdfFile, setInvoicePdfFile] = useState<File | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
+  const { runExclusive, isMounted } = useFinanceWriteGuard();
 
   const openInvoiceAction = (
     mode: "issue" | "reject" | "redFlush" | "detail",
@@ -117,6 +115,7 @@ export function InvoicesSection({
   const openEvidencePdf = async (evidenceId: string, label: string) => {
     try {
       const url = await api.fetchEvidenceObjectUrl(evidenceId);
+      if (!isMounted()) { URL.revokeObjectURL(url); return; }
       const win = window.open(url, "_blank", "noopener,noreferrer");
       if (!win) {
         const link = document.createElement("a");
@@ -128,79 +127,60 @@ export function InvoicesSection({
       }
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (cause) {
-      onNotify(
-        cause instanceof Error ? cause.message : "发票 PDF 加载失败",
-        "warning",
-      );
+      if (isMounted()) onNotify(cause instanceof Error ? cause.message : "发票 PDF 加载失败", "warning");
     }
   };
 
-  const submitInvoiceAction = async (event: FormEvent) => {
+  const submitInvoiceAction = (event: FormEvent) => {
     event.preventDefault();
     if (!invoiceModal || invoiceModal.mode === "detail") return;
     const { mode, item } = invoiceModal;
-    setActionBusy(true);
+    const trimmedNo = invoiceNoInput.trim();
+    const trimmedReason = invoiceReasonInput.trim();
+    const pdfFile = invoicePdfFile;
+    if (mode === "issue") {
+      if (!trimmedNo) { setModalError("请填写税局开具的电子发票号码"); return; }
+      if (!pdfFile) { setModalError("请先上传电子发票 PDF 文件（不超过 2MB）"); return; }
+    } else if (mode === "reject") {
+      if (!trimmedReason) { setModalError("请填写开票驳回原因"); return; }
+    } else {
+      if (!trimmedNo) { setModalError("请填写红字电子发票号码"); return; }
+      const actual = Number(redAmountInput);
+      if (!/^\d+$/.test(redAmountInput) || !Number.isSafeInteger(actual) || actual !== item.amountCents) {
+        setModalError("请核对红字票面金额，整张原蓝票须已全额红冲");
+        return;
+      }
+    }
     setModalError("");
-    try {
+    void runExclusive(setActionBusy, async ({ isMounted: stillMounted }) => {
       if (mode === "issue") {
-        if (!invoiceNoInput.trim()) {
-          setModalError("请填写税局开具的电子发票号码");
-          return;
-        }
-        if (!invoicePdfFile) {
-          setModalError("请先上传电子发票 PDF 文件（不超过 2MB）");
-          return;
-        }
-        const uploaded = await api.uploadEvidence(invoicePdfFile, "INVOICE");
-        await api.runCommand("invoice.issue", {
-          invoiceId: item.id,
-          invoiceNo: invoiceNoInput.trim(),
-          evidenceId: uploaded.id,
-        });
+        if (!pdfFile) return;
+        const uploaded = await api.uploadEvidence(pdfFile, "INVOICE");
+        if (!stillMounted()) return;
+        await api.runCommand("invoice.issue", { invoiceId: item.id, invoiceNo: trimmedNo, evidenceId: uploaded.id });
+        if (!stillMounted()) return;
         onNotify("电子发票已开具完成并同步至买家下载中心", "success");
       } else if (mode === "reject") {
-        if (!invoiceReasonInput.trim()) {
-          setModalError("请填写开票驳回原因");
-          return;
-        }
-        await api.runCommand("invoice.reject", {
-          invoiceId: item.id,
-          reason: invoiceReasonInput.trim(),
-        });
+        await api.runCommand("invoice.reject", { invoiceId: item.id, reason: trimmedReason });
+        if (!stillMounted()) return;
         onNotify("开票申请已驳回，已通知买家修改后重提", "info");
       } else {
-        if (!invoiceNoInput.trim()) {
-          setModalError("请填写红字电子发票号码");
-          return;
-        }
         let redEvidenceId: string | undefined;
-        const actualRedAmountCents = Number(redAmountInput);
-        if (!/^\d+$/.test(redAmountInput) || !Number.isSafeInteger(actualRedAmountCents)
-            || actualRedAmountCents !== item.amountCents) {
-          setModalError("请核对红字票面金额，整张原蓝票须已全额红冲");
-          return;
-        }
-        if (invoicePdfFile) {
-          const uploaded = await api.uploadEvidence(invoicePdfFile, "INVOICE");
+        if (pdfFile) {
+          const uploaded = await api.uploadEvidence(pdfFile, "INVOICE");
+          if (!stillMounted()) return;
           redEvidenceId = uploaded.id;
         }
         await api.runCommand("invoice.markRedFlushed", {
-          invoiceId: item.id,
-          redFlushInvoiceNo: invoiceNoInput.trim(),
-          redFlushEvidenceId: redEvidenceId ?? null,
-          actualRedAmountCents,
+          invoiceId: item.id, redFlushInvoiceNo: trimmedNo,
+          redFlushEvidenceId: redEvidenceId ?? null, actualRedAmountCents: Number(redAmountInput),
         });
+        if (!stillMounted()) return;
         onNotify("退款红冲发票已登记归档", "success");
       }
       await onMutated();
-      setInvoiceModal(null);
-    } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "开票处理失败，请重试",
-      );
-    } finally {
-      setActionBusy(false);
-    }
+      if (stillMounted()) setInvoiceModal(null);
+    }, (cause) => setModalError(cause instanceof Error ? cause.message : "开票处理失败，请重试"));
   };
 
   if (!canReadPayments) {

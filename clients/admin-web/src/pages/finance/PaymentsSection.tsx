@@ -23,6 +23,7 @@ import {
   paymentChannelDisplay,
 } from "../../constants/domainLabels";
 import { BankVerificationDrawer } from "./payments/BankVerificationDrawer";
+import { useFinanceWriteGuard } from "../../utils/useFinanceWriteGuard";
 import {
   createInitialBankVerificationDraft,
   resolveBankPaymentRowDecision,
@@ -84,6 +85,7 @@ export function PaymentsSection({
 
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
+  const { runExclusive, isMounted } = useFinanceWriteGuard();
 
   const isClosingPayment = useCallback(
     (payment: PlatformPaymentItem): boolean =>
@@ -140,37 +142,27 @@ export function PaymentsSection({
     setTestModal(payment);
   };
 
-  const submitTestConfirm = async (event: FormEvent) => {
+  const submitTestConfirm = (event: FormEvent) => {
     event.preventDefault();
     if (!testModal) return;
+    const target = testModal;
     const providerTradeNo = testTradeNo.trim();
-    if (!providerTradeNo) {
-      setModalError("请填写测试交易流水号");
-      return;
-    }
-    setActionBusy(true);
+    if (!providerTradeNo) { setModalError("请填写测试交易流水号"); return; }
     setModalError("");
-    try {
+    void runExclusive(setActionBusy, async ({ isMounted: stillMounted }) => {
       if (api.isLive()) {
         await api.runCommand("payment.testConfirm", {
-          paymentId: testModal.id,
-          amountCents: testModal.amountCents,
-          payeeRef: testModal.payeeRef,
-          providerTradeNo,
+          paymentId: target.id, amountCents: target.amountCents, payeeRef: target.payeeRef, providerTradeNo,
         });
+        if (!stillMounted()) return;
         await onMutated();
       } else {
-        onDemoPaymentConfirmed(testModal.id, providerTradeNo);
+        onDemoPaymentConfirmed(target.id, providerTradeNo);
       }
+      if (!stillMounted()) return;
       onNotify("测试收款已确认入账（模拟通道，非真实资金）", "success");
       setTestModal(null);
-    } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "测试支付确认失败",
-      );
-    } finally {
-      setActionBusy(false);
-    }
+    }, (cause) => setModalError(cause instanceof Error ? cause.message : "测试支付确认失败"));
   };
 
   const openBankVerify = (
@@ -196,15 +188,16 @@ export function PaymentsSection({
     let orderBecamePaymentException = false;
     if (api.isLive()) {
       await api.runCommand("payment.verifyBank", payload);
-      if (payload.approve) {
+      if (payload.approve && isMounted()) {
         const latestOrd = await api
           .resource<{ state?: string }>("orders", target.payment.orderId)
           .catch(() => null);
-        orderBecamePaymentException =
-          latestOrd?.state === "PAYMENT_EXCEPTION";
+        orderBecamePaymentException = latestOrd?.state === "PAYMENT_EXCEPTION";
       }
+      if (!isMounted()) return;
       await onMutated();
     }
+    if (!isMounted()) return;
     if (!payload.approve) {
       onNotify("银行转账水单已驳回，已通知买家核实重传", "info");
     } else if (orderBecamePaymentException) {
@@ -223,36 +216,27 @@ export function PaymentsSection({
     setCloseModal(payment);
   };
 
-  const submitCloseUnpaid = async (event: FormEvent) => {
+  const submitCloseUnpaid = (event: FormEvent) => {
     event.preventDefault();
     if (!closeModal) return;
+    const target = closeModal;
     const refText = closeReference.trim();
-    if (!refText) {
-      setModalError("请填写未到账核实说明或网银流水核查凭据");
-      return;
-    }
-    setActionBusy(true);
+    if (!refText) { setModalError("请填写未到账核实说明或网银流水核查凭据"); return; }
     setModalError("");
-    try {
+    void runExclusive(setActionBusy, async ({ isMounted: stillMounted }) => {
       if (api.isLive()) {
         await api.runCommand("payment.closeUnpaid", {
-          orderId: closeModal.orderId,
-          paymentId: closeModal.id,
-          bankCheckReference: refText.slice(0, 200),
+          orderId: target.orderId, paymentId: target.id, bankCheckReference: refText.slice(0, 200),
         });
+        if (!stillMounted()) return;
         await onMutated();
       } else {
-        onDemoPaymentClosed?.(closeModal.id, closeModal.orderId);
+        onDemoPaymentClosed?.(target.id, target.orderId);
       }
+      if (!stillMounted()) return;
       onNotify("已确认未付并关闭超时/取消订单，锁定库存已释放", "success");
       setCloseModal(null);
-    } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "关闭未付订单失败",
-      );
-    } finally {
-      setActionBusy(false);
-    }
+    }, (cause) => setModalError(cause instanceof Error ? cause.message : "关闭未付订单失败"));
   };
 
   const openReverseLate = (payment: PlatformPaymentItem) => {
@@ -261,41 +245,27 @@ export function PaymentsSection({
     setReverseModal(payment);
   };
 
-  const submitReverseLate = async (event: FormEvent) => {
+  const submitReverseLate = (event: FormEvent) => {
     event.preventDefault();
     if (!reverseModal) return;
+    const target = reverseModal;
     const reasonText = reverseReason.trim();
-    if (!reasonText) {
-      setModalError("请填写迟到款冲正退款原因说明");
-      return;
-    }
-    setActionBusy(true);
+    if (!reasonText) { setModalError("请填写迟到款冲正退款原因说明"); return; }
     setModalError("");
-    try {
+    void runExclusive(setActionBusy, async ({ isMounted: stillMounted }) => {
       if (api.isLive()) {
         await api.runCommand<"payment.reverseLate", PlatformRefundItem>(
-          "payment.reverseLate",
-          {
-            orderId: reverseModal.orderId,
-            reason: reasonText,
-          },
+          "payment.reverseLate", { orderId: target.orderId, reason: reasonText },
         );
+        if (!stillMounted()) return;
         await onMutated();
-        onNotify(
-          "已登记逾期冲正退款申请，请由另一位财务在「退款执行」复核处理",
-          "success",
-        );
+        if (!stillMounted()) return;
+        onNotify("已登记逾期冲正退款申请，请由另一位财务在「退款执行」复核处理", "success");
       } else {
         onNotify("逾期退款已登记", "success");
       }
       setReverseModal(null);
-    } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "登记迟到款冲正失败",
-      );
-    } finally {
-      setActionBusy(false);
-    }
+    }, (cause) => setModalError(cause instanceof Error ? cause.message : "登记迟到款冲正失败"));
   };
 
   const bankTransferDisabledReason = resolveBankTransferDisabledReason(
@@ -676,13 +646,15 @@ export function PaymentsSection({
           let orderBecamePaymentException = false;
           if (api.isLive()) {
             await api.runCommand("payment.claimBank", payload);
+            if (!isMounted()) return;
             const latestOrd = await api
               .resource<{ state?: string }>("orders", payload.orderId)
               .catch(() => null);
-            orderBecamePaymentException =
-              latestOrd?.state === "PAYMENT_EXCEPTION";
+            orderBecamePaymentException = latestOrd?.state === "PAYMENT_EXCEPTION";
+            if (!isMounted()) return;
             await onMutated();
           }
+          if (!isMounted()) return;
           if (orderBecamePaymentException) {
             onNotify(
               "无水单银行到账已登记，因原订单已超期或关闭已转入异常收款（请由另一财务复核原路退款）",
