@@ -30,6 +30,7 @@ import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -413,7 +414,25 @@ public final class FulfillmentCases {
         return pickupHandoverFlow.verifyPickupAccessForShipment(pickupOperator, rawShipmentId);
     }
 
-    public Map<String, Object> lookupPickupByCode(Actor pickupOperator, String rawMerchantId, String rawCode) {
+    public record PickupLookupLineView(
+            String lineId,
+            String title,
+            int shipmentQty,
+            int orderedQty,
+            int receivedQty) {}
+
+    public record PickupLookupView(
+            String shipmentId,
+            String orderId,
+            String merchantId,
+            String receiver,
+            String phone,
+            String pickupLocation,
+            Instant pickupExpiresAt,
+            List<PickupLookupLineView> lines,
+            boolean willCompleteOrder) {}
+
+    public PickupLookupView lookupPickupByCode(Actor pickupOperator, String rawMerchantId, String rawCode) {
         return pickupHandoverFlow.lookupPickupByCode(pickupOperator, rawMerchantId, rawCode);
     }
 

@@ -239,10 +239,9 @@ public final class Round4TradeAuthVerification {
             eq(f.get(TradeOrder.class, o2.id()).shipped().get(pickupOffer.id()), 2);
 
             var previewLookup = f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), code2);
-            eq(previewLookup.get("willCompleteOrder"), true);
-            @SuppressWarnings("unchecked")
-            var previewLines = (List<Map<String, Object>>) previewLookup.get("lines");
-            eq(previewLines.get(0).get("shipmentQty"), 2);
+            eq(previewLookup.willCompleteOrder(), true);
+            var previewLines = previewLookup.lines();
+            eq(previewLines.get(0).shipmentQty(), 2);
 
             var handed = f.fulfill.pickup(SELLER, f.key(), new ScalarRequests.Pickup(sh2.id(), code2));
             eq(handed.state(), "RECEIVED");

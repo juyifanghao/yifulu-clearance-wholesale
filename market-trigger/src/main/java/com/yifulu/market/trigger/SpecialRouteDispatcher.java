@@ -179,19 +179,7 @@ final class SpecialRouteDispatcher {
                     page, requestId);
         }
         if ("/api/reports/supplier-reconciliation".equals(path)) {
-            Instant from = parseOptionalInstant(request.query().get("from"));
-            Instant to = parseOptionalInstant(request.query().get("to"));
-            if ("csv".equalsIgnoreCase(request.query().get("format"))) {
-                byte[] csv = queries.supplierReconciliationCsv(actor, request.query().get("merchantId"),
-                        request.query().get("supplierId"), from, to).getBytes(StandardCharsets.UTF_8);
-                return new Response(200, "text/csv; charset=utf-8", csv, Map.of(
-                        "Cache-Control", "no-store",
-                        "X-Content-Type-Options", "nosniff",
-                        "Content-Disposition", "attachment; filename=\"supplier-reconciliation.csv\""));
-            }
-            var report = queries.supplierReconciliation(actor, request.query().get("merchantId"),
-                    request.query().get("supplierId"), from, to);
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.REPORT, report, requestId);
+            return dispatchSupplierReconciliation(request, actor, requestId);
         }
         if (path.startsWith("/api/resources/")) {
             String[] parts = path.substring(15).split("/");
@@ -212,6 +200,22 @@ final class SpecialRouteDispatcher {
                     queries.afterSalesPools(actor, orderId), requestId);
         }
         return null;
+    }
+
+    private Response dispatchSupplierReconciliation(Request request, Actor actor, String requestId) {
+        Instant from = parseOptionalInstant(request.query().get("from"));
+        Instant to = parseOptionalInstant(request.query().get("to"));
+        if ("csv".equalsIgnoreCase(request.query().get("format"))) {
+            byte[] csv = queries.supplierReconciliationCsv(actor, request.query().get("merchantId"),
+                    request.query().get("supplierId"), from, to).getBytes(StandardCharsets.UTF_8);
+            return new Response(200, "text/csv; charset=utf-8", csv, Map.of(
+                    "Cache-Control", "no-store",
+                    "X-Content-Type-Options", "nosniff",
+                    "Content-Disposition", "attachment; filename=\"supplier-reconciliation.csv\""));
+        }
+        var report = queries.supplierReconciliation(actor, request.query().get("merchantId"),
+                request.query().get("supplierId"), from, to);
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.REPORT, report, requestId);
     }
 
     private Response dispatchFulfillmentAndSupplierRoutes(Request request, Actor actor, String requestId,

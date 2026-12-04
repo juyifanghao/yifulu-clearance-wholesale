@@ -205,11 +205,11 @@ class PartialPickupHandoverTest {
 
     private static void assertPreview(Fixture f, Shipment parcel, String code, String line, boolean completes) {
         var preview = f.fulfill.lookupPickupByCode(SELLER, parcel.merchantId(), code);
-        var lines = (List<?>) preview.get("lines");
+        var lines = preview.lines();
         assertEquals(1, lines.size());
-        var row = (Map<?, ?>) lines.get(0);
-        assertEquals(line, row.get("lineId"));
-        assertEquals(1, row.get("shipmentQty"));
-        assertEquals(completes, preview.get("willCompleteOrder"));
+        var row = lines.get(0);
+        assertEquals(line, row.lineId());
+        assertEquals(1, row.shipmentQty());
+        assertEquals(completes, preview.willCompleteOrder());
     }
 }
