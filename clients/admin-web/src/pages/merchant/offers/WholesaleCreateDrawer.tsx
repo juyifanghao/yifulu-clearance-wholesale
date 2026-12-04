@@ -242,6 +242,7 @@ export function WholesaleCreateDrawer({
         isLive: api.isLive(),
         uploadProductImage,
         getCachedEvidenceUrl: (id) => api.getCachedEvidenceUrl(id),
+        isMounted: () => mountedRef.current,
       });
       if (!mountedRef.current) {
         for (const url of localUrls.values()) URL.revokeObjectURL(url);
@@ -309,14 +310,11 @@ export function WholesaleCreateDrawer({
     merchantName,
     shared,
     isLive: api.isLive(),
+    isMounted: () => mountedRef.current,
     formatError: formatMerchantError,
     clearDraft: clearSavedWholesaleDraft,
-    setSubmitting: (busy: boolean) => {
-      if (mountedRef.current) setSubmitting(busy);
-    },
-    setError: (msg: string) => {
-      if (mountedRef.current) setError(msg);
-    },
+    setSubmitting: (busy: boolean) => mountedRef.current && setSubmitting(busy),
+    setError: (msg: string) => mountedRef.current && setError(msg),
     onItemCreated: handleItemCreated,
     onCompleted,
   });

@@ -1319,3 +1319,219 @@ test("W2C-05-fix GREEN: mock publish hands off uploaded blob URL to api cache in
   api.clearSession();
   assert.deepEqual(dom.revokedUrls, [handedUrl]);
 });
+
+test("W2C-05-fix RED/GREEN (#308-1): unmounting during in-flight BATCH submit stops subsequent wholesale.create calls and suppresses parent callbacks", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  let createCalls = 0;
+  let row1Resolve;
+  const row1Gate = new Promise((r) => {
+    row1Resolve = r;
+  });
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("/api/commands/wholesale.create")) {
+      createCalls += 1;
+      if (createCalls === 1) await row1Gate;
+      return Response.json({ data: { id: `off_unmount_${createCalls}` } });
+    }
+    return Response.json({ data: {} });
+  });
+
+  const itemCreated = [];
+  let completedCalls = 0;
+
+  act(() => {
+    dom.root.render(
+      React.createElement(
+        WholesaleCreateDrawer,
+        makeDrawerProps({
+          initialMode: "BATCH",
+          onBatchItemCreated: (p) => itemCreated.push(p),
+          onCompleted: () => {
+            completedCalls += 1;
+          },
+          seed: {
+            spuId: "SPU-BATCH-UNMOUNT",
+            title: "卸载中止批量测试",
+            category: "PACKAGING",
+            unit: "箱",
+            minOrderQty: 10,
+            purchaseStep: 5,
+            tiers: [{ threshold: 1, unitPrice: 32 }],
+            deliveryMethods: ["SHIP"],
+            deliveryFeeCents: 0,
+            fulfillmentMode: "COMPANY_WAREHOUSE",
+            images: [{ id: "ev_seed_1", name: "seed.png" }],
+          },
+        }),
+      ),
+    );
+  });
+
+  const specInputs = dom.findAll(
+    (el) =>
+      el.tagName === "INPUT" && el.getAttribute("placeholder") === "填写规格",
+  );
+  assert.equal(specInputs.length, 2);
+  act(() => {
+    dom.reactProps(specInputs[0]).onChange({ target: { value: "规格A" } });
+    dom.reactProps(specInputs[1]).onChange({ target: { value: "规格B" } });
+  });
+
+  const batchBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("批量发布 2 个规格并送审"),
+  )[0];
+  assert.ok(batchBtn);
+
+  act(() => {
+    dom.reactProps(batchBtn).onClick();
+  });
+  assert.equal(createCalls, 1, "first row request should be in flight");
+
+  // Unmount while row 1 is still in flight
+  dom.unmount();
+
+  await act(async () => {
+    row1Resolve();
+    await new Promise((r) => setTimeout(r, 40));
+  });
+
+  assert.equal(createCalls, 1, "must NOT send row 2 wholesale.create after drawer unmount");
+  assert.equal(itemCreated.length, 0, "must NOT invoke onBatchItemCreated after drawer unmount");
+  assert.equal(completedCalls, 0, "must NOT invoke onCompleted after drawer unmount");
+});
+
+test("W2C-05-fix RED/GREEN (#308-2): unmounting during in-flight SINGLE submit never delivers revoked blob URL or invokes onCompleted", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  t.mock.method(api, "uploadEvidence", async () => ({ id: "ev_uncached_single" }));
+  let submitResolve;
+  const submitGate = new Promise((r) => {
+    submitResolve = r;
+  });
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("/api/commands/wholesale.create")) {
+      await submitGate;
+      return Response.json({ data: { id: "off_single_unmount" } });
+    }
+    return Response.json({ data: {} });
+  });
+
+  const itemCreated = [];
+  let completedCalls = 0;
+
+  act(() => {
+    dom.root.render(
+      React.createElement(
+        WholesaleCreateDrawer,
+        makeDrawerProps({
+          onBatchItemCreated: (p) => itemCreated.push(p),
+          onCompleted: () => {
+            completedCalls += 1;
+          },
+          seed: {
+            spuId: "SPU-SINGLE-UNMOUNT",
+            title: "卸载单品测试",
+            category: "PACKAGING",
+            unit: "箱",
+            minOrderQty: 10,
+            purchaseStep: 5,
+            tiers: [{ threshold: 1, unitPrice: 28 }],
+            deliveryMethods: ["SHIP"],
+            deliveryFeeCents: 0,
+            fulfillmentMode: "COMPANY_WAREHOUSE",
+            images: [],
+          },
+        }),
+      ),
+    );
+  });
+
+  const fileInput = dom.findAll(
+    (el) =>
+      el.tagName === "INPUT" &&
+      (el.type === "file" || el.getAttribute("type") === "file"),
+  )[0];
+  await act(async () => {
+    await dom.reactProps(fileInput).onChange({
+      target: { files: [makeFakePng("single.png")], value: "" },
+    });
+  });
+  assert.deepEqual(dom.createdUrls, ["blob:drawer-test-1"]);
+
+  const specValInput = dom.findAll(
+    (el) => el.tagName === "INPUT" && el.getAttribute("aria-label") === "规格值1",
+  )[0];
+  assert.ok(specValInput);
+  act(() => {
+    dom.reactProps(specValInput).onChange({ target: { value: "标准款" } });
+  });
+
+  const submitBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("确认发布并送审"),
+  )[0];
+  act(() => {
+    dom.reactProps(submitBtn).onClick();
+  });
+
+  // Unmount while single submit is in flight -> revokes blob:drawer-test-1
+  dom.unmount();
+  assert.deepEqual(dom.revokedUrls, ["blob:drawer-test-1"]);
+
+  await act(async () => {
+    submitResolve();
+    await new Promise((r) => setTimeout(r, 40));
+  });
+
+  assert.equal(itemCreated.length, 0, "must NOT deliver revoked blob URL to onBatchItemCreated after unmount");
+  assert.equal(completedCalls, 0, "must NOT invoke onCompleted after unmount");
+});
+
+test("W2C-05-fix RED/GREEN (#308-3): unmounting during multi-file upload stops subsequent evidence.upload calls and avoids extra blob creation", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  let uploadCalls = 0;
+  let firstUploadResolve;
+  const firstUploadGate = new Promise((r) => {
+    firstUploadResolve = r;
+  });
+  t.mock.method(api, "uploadEvidence", async () => {
+    uploadCalls += 1;
+    if (uploadCalls === 1) await firstUploadGate;
+    return { id: `ev_multi_unmount_${uploadCalls}` };
+  });
+
+  act(() => {
+    dom.root.render(
+      React.createElement(WholesaleCreateDrawer, makeDrawerProps()),
+    );
+  });
+
+  const fileInput = dom.findAll(
+    (el) =>
+      el.tagName === "INPUT" &&
+      (el.type === "file" || el.getAttribute("type") === "file"),
+  )[0];
+
+  let uploadPromise;
+  act(() => {
+    uploadPromise = dom.reactProps(fileInput).onChange({
+      target: { files: [makeFakePng("1.png"), makeFakePng("2.png")], value: "" },
+    });
+  });
+  assert.equal(uploadCalls, 1, "first upload should be in flight");
+
+  // Unmount while file 1 is still uploading
+  dom.unmount();
+
+  await act(async () => {
+    firstUploadResolve();
+    await uploadPromise;
+  });
+
+  assert.equal(uploadCalls, 1, "must NOT send evidence.upload for file 2 after unmount");
+  assert.deepEqual(dom.createdUrls, [], "must NOT allocate new blob URL after unmount");
+});

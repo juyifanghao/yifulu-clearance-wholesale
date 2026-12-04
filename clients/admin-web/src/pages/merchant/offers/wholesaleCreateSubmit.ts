@@ -120,24 +120,39 @@ export function createOwnedBlobUrlRegistry(): OwnedBlobUrlRegistry {
   };
 }
 
+function revokeUrlMap(localUrls: Map<string, string>) {
+  for (const url of localUrls.values()) URL.revokeObjectURL(url);
+  localUrls.clear();
+}
+
 export async function uploadWholesaleGalleryFiles(
   files: ReadonlyArray<File>,
   deps: {
     isLive: boolean;
     uploadProductImage: (file: File) => Promise<string>;
     getCachedEvidenceUrl: (evidenceId: string) => string | undefined;
+    isMounted?: () => boolean;
   },
 ): Promise<{
   uploaded: GalleryImageItem[];
   localUrls: Map<string, string>;
 }> {
+  const isMounted = deps.isMounted ?? (() => true);
   const uploaded: GalleryImageItem[] = [];
   const localUrls = new Map<string, string>();
   try {
     for (const file of files) {
+      if (!isMounted()) {
+        revokeUrlMap(localUrls);
+        return { uploaded: [], localUrls };
+      }
       const evidenceId = deps.isLive
         ? await deps.uploadProductImage(file)
         : `mock_img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      if (!isMounted()) {
+        revokeUrlMap(localUrls);
+        return { uploaded: [], localUrls };
+      }
       const cachedUrl = deps.getCachedEvidenceUrl(evidenceId);
       const previewUrl = cachedUrl ?? URL.createObjectURL(file);
       if (!cachedUrl) {
@@ -151,9 +166,7 @@ export async function uploadWholesaleGalleryFiles(
     }
     return { uploaded, localUrls };
   } catch (cause) {
-    for (const url of localUrls.values()) {
-      URL.revokeObjectURL(url);
-    }
+    revokeUrlMap(localUrls);
     throw cause;
   }
 }
@@ -183,11 +196,13 @@ export interface SingleWholesaleSubmitParams {
   setError: (message: string) => void;
   onItemCreated: (product: Product, detail: CreatedWholesaleDetail) => void;
   onCompleted: (publishedCount: number, usedBatchMode: boolean) => Promise<void> | void;
+  isMounted?: () => boolean;
 }
 
 export async function submitSingleWholesaleOffer(
   params: SingleWholesaleSubmitParams,
 ): Promise<void> {
+  const isMounted = params.isMounted ?? (() => true);
   const { form, merchantId, merchantName, shared } = params;
   const singleResult = validateSingleWholesaleFields({
     spuId: form.spuId,
@@ -240,6 +255,8 @@ export async function submitSingleWholesaleOffer(
       createdId = extractCreatedOfferId(res, createdId);
     }
 
+    params.clearDraft(merchantId);
+    if (!isMounted()) return;
     const pair = buildCreatedWholesaleOfferPair({
       merchantId,
       merchantName,
@@ -265,12 +282,11 @@ export async function submitSingleWholesaleOffer(
       resolvedCostCents: shared.resolvedCostCents,
     });
     params.onItemCreated(pair.product, pair.detail);
-    params.clearDraft(merchantId);
     await params.onCompleted(1, false);
   } catch (cause) {
-    params.setError(params.formatError(cause, "发布批发商品失败"));
+    if (isMounted()) params.setError(params.formatError(cause, "发布批发商品失败"));
   } finally {
-    params.setSubmitting(false);
+    if (isMounted()) params.setSubmitting(false);
   }
 }
 
@@ -293,16 +309,18 @@ export interface BatchWholesaleSubmitParams {
   onRowFailed: (rowId: string, errorMsg: string) => void;
   onItemCreated: (product: Product, detail: CreatedWholesaleDetail) => void;
   onCompleted: (publishedCount: number, usedBatchMode: boolean) => Promise<void> | void;
+  isMounted?: () => boolean;
 }
 
 export async function submitBatchWholesaleOffers(
   params: BatchWholesaleSubmitParams,
 ): Promise<void> {
+  const isMounted = params.isMounted ?? (() => true);
   const { form, merchantId, merchantName, shared } = params;
   const pendingRows = form.batchRows.filter((row) => row.status !== "SUCCESS");
   if (pendingRows.length === 0) {
     params.clearDraft(merchantId);
-    await params.onCompleted(form.batchRows.length, true);
+    if (isMounted()) await params.onCompleted(form.batchRows.length, true);
     return;
   }
 
@@ -332,6 +350,7 @@ export async function submitBatchWholesaleOffers(
 
   try {
     for (const plan of plansResult.value) {
+      if (!isMounted()) return;
       params.onRowSubmitting(plan.rowId);
       try {
         let createdId = `off_${Date.now()}_${Math.random()
@@ -361,6 +380,7 @@ export async function submitBatchWholesaleOffers(
           );
           createdId = extractCreatedOfferId(res, createdId);
         }
+        if (!isMounted()) return;
 
         const pair = buildCreatedWholesaleOfferPair({
           merchantId,
@@ -390,12 +410,14 @@ export async function submitBatchWholesaleOffers(
         newlySucceeded += 1;
         params.onRowSucceeded(plan.rowId, createdId);
       } catch (rowCause) {
+        if (!isMounted()) return;
         failedCount += 1;
         const msg = params.formatError(rowCause, "该规格提交未成功");
         params.onRowFailed(plan.rowId, msg);
       }
     }
 
+    if (!isMounted()) return;
     const totalPublished = alreadySucceededCount + newlySucceeded;
     if (failedCount === 0) {
       params.clearDraft(merchantId);
@@ -406,6 +428,6 @@ export async function submitBatchWholesaleOffers(
       );
     }
   } finally {
-    params.setSubmitting(false);
+    if (isMounted()) params.setSubmitting(false);
   }
 }
