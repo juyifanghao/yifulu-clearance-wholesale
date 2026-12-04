@@ -15,8 +15,9 @@ const reactPlugin = (await import(pathToFileURL(admin.resolve("@vitejs/plugin-re
 const { act, createElement } = admin("react");
 const { createRoot } = admin("react-dom/client");
 
-const srcRoot = new URL("../../clients/admin-web/src/", import.meta.url);
-const srcPath = (rel) => fileURLToPath(new URL(rel, srcRoot));
+const adminWebRoot = fileURLToPath(
+  new URL("../../clients/admin-web", import.meta.url),
+);
 
 function createDeferred() {
   let resolve;
@@ -314,6 +315,7 @@ function getReactProps(el) {
 
 async function createSharedStorefrontRunner() {
   const server = await createServer({
+    root: adminWebRoot,
     configFile: false,
     cacheDir: path.join(os.tmpdir(), "vite-storefront-invariants-test"),
     logLevel: "silent",
@@ -323,28 +325,32 @@ async function createSharedStorefrontRunner() {
     optimizeDeps: { noDiscovery: true },
   });
   const runner = createServerModuleRunner(server.environments.ssr);
-  const [checkoutMod, storefrontAppMod, storefrontApiMod, sessionGuardMod, txStoreMod, apiMod] = await Promise.all([
-    runner.import(srcPath("pages/storefront/CheckoutModal.tsx")),
-    runner.import(srcPath("pages/storefront/StorefrontApp.tsx")),
-    runner.import(srcPath("pages/storefront/storefrontApi.ts")),
-    runner.import(srcPath("services/sessionGuard.ts")),
-    runner.import(srcPath("services/txRecoveryStore.ts")),
-    runner.import(srcPath("services/api.ts")),
-  ]);
-  return {
-    CheckoutModal: checkoutMod.CheckoutModal,
-    StorefrontApp: storefrontAppMod.StorefrontApp,
-    storefrontApi: storefrontApiMod.storefrontApi,
-    api: apiMod.api,
-    SESSION_EXPIRED_EVENT: sessionGuardMod.SESSION_EXPIRED_EVENT,
-    SESSION_CLEARED_EVENT: sessionGuardMod.SESSION_CLEARED_EVENT,
-    saveTxHandle: txStoreMod.saveTxHandle,
-    removeTxHandle: txStoreMod.removeTxHandle,
-    close: async () => {
-      await runner.close();
-      await server.close();
-    },
-  };
+  try {
+    const apiMod = await runner.import("/src/services/api.ts");
+    const sessionGuardMod = await runner.import("/src/services/sessionGuard.ts");
+    const txStoreMod = await runner.import("/src/services/txRecoveryStore.ts");
+    const storefrontApiMod = await runner.import("/src/pages/storefront/storefrontApi.ts");
+    const checkoutMod = await runner.import("/src/pages/storefront/CheckoutModal.tsx");
+    const storefrontAppMod = await runner.import("/src/pages/storefront/StorefrontApp.tsx");
+    return {
+      CheckoutModal: checkoutMod.CheckoutModal,
+      StorefrontApp: storefrontAppMod.StorefrontApp,
+      storefrontApi: storefrontApiMod.storefrontApi,
+      api: apiMod.api,
+      SESSION_EXPIRED_EVENT: sessionGuardMod.SESSION_EXPIRED_EVENT,
+      SESSION_CLEARED_EVENT: sessionGuardMod.SESSION_CLEARED_EVENT,
+      saveTxHandle: txStoreMod.saveTxHandle,
+      removeTxHandle: txStoreMod.removeTxHandle,
+      close: async () => {
+        await runner.close();
+        await server.close();
+      },
+    };
+  } catch (err) {
+    await runner.close();
+    await server.close();
+    throw err;
+  }
 }
 
 function patchObject(t, target, overrides) {
