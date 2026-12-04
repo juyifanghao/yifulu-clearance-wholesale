@@ -213,11 +213,11 @@ export default function App() {
 
   const {
     merchantList, products, orderList, quoteList, afterSalesList, dashboardSummary,
-    shopInfo, setShopInfo, setProducts, demoMerchantName, nextCursors, loadingMoreKey,
+    shopInfo, setShopInfo, demoMerchantName, nextCursors, loadingMoreKey,
     workspaceLoadError, liveLoading, clearLiveDatasets, bumpWorkspaceEpoch,
     retryWorkspaceLoad, handleLoadMoreResource, refreshMerchantProducts, refreshMerchantAfterSales,
     saveProduct, updateStatus, updateQuote, updateOrder, updateMerchant, updateProduct,
-    updateAfterSales, syncAfterFinanceAction, workspaceScopeKey,
+    replaceMerchantProducts, updateAfterSales, syncAfterFinanceAction, workspaceScopeKey,
   } = useWorkspaceDatasets({
     workspace, liveUser, sessionChecking, currentMerchant, access, dashboardWindow, notify, onRedirect,
   });
@@ -414,6 +414,9 @@ export default function App() {
           access={access}
           userName={userName}
           merchantName={merchantName}
+          hasMoreProducts={Boolean(nextCursors.products)}
+          loadingMoreProducts={loadingMoreKey === "products"}
+          onLoadMoreProducts={() => void handleLoadMoreResource("products")}
           windowValue={dashboardWindow}
           onWindowChange={setDashboardWindow}
           onRefresh={retryWorkspaceLoad}
@@ -464,10 +467,10 @@ export default function App() {
           onNotify={notify}
         />
       );
-    else if (section === "wholesale")
+    else if (section === "wholesale" || section === "products")
       page = isPlatform ? (
         <ProductPage
-          mode="wholesale"
+          mode={section === "wholesale" ? "wholesale" : "all"}
           products={products}
           access={access}
           memberMerchantIds={memberMerchantIds}
@@ -489,48 +492,7 @@ export default function App() {
           merchantName={merchantName}
           merchantState={currentMerchant?.state}
           access={access}
-          onProductsChange={(next) =>
-            setProducts((items) => [
-              ...items.filter((item) => item.merchantId !== merchantId),
-              ...next,
-            ])
-          }
-          onRefreshProducts={refreshMerchantProducts}
-          onStatus={updateStatus}
-          onNotify={notify}
-        />
-      );
-    else if (section === "products")
-      page = isPlatform ? (
-        <ProductPage
-          mode="all"
-          products={products}
-          access={access}
-          memberMerchantIds={memberMerchantIds}
-          isPlatform={isPlatform}
-          searchSeed={searchSeed}
-          hasMoreProducts={Boolean(nextCursors.products)}
-          loadingMoreProducts={loadingMoreKey === "products"}
-          onLoadMoreProducts={() => void handleLoadMoreResource("products")}
-          onSave={saveProduct}
-          onStatus={updateStatus}
-          onProductUpdated={updateProduct}
-          onNotify={notify}
-          onNavigate={onNavigate}
-        />
-      ) : (
-        <OffersPage
-          products={merchantProducts}
-          merchantId={currentMerchant?.id}
-          merchantName={merchantName}
-          merchantState={currentMerchant?.state}
-          access={access}
-          onProductsChange={(next) =>
-            setProducts((items) => [
-              ...items.filter((item) => item.merchantId !== merchantId),
-              ...next,
-            ])
-          }
+          onProductsChange={(next) => replaceMerchantProducts(merchantId, next)}
           onRefreshProducts={refreshMerchantProducts}
           onStatus={updateStatus}
           onNotify={notify}
@@ -740,8 +702,8 @@ export default function App() {
     liveUser, access, currentMerchant, searchSeed, nextCursors, loadingMoreKey, workspaceLoadError,
     availableWorkspaces, changeWorkspace, handleSelectMerchant, handleLoadMoreResource,
     handleLogout, handleQuickSearchSelect, retryWorkspaceLoad, notify, saveProduct, updateStatus,
-    updateQuote, updateOrder, updateMerchant, updateProduct, updateAfterSales, syncAfterFinanceAction,
-    refreshMerchantProducts, refreshMerchantAfterSales, setProducts, setShopInfo,
+    updateQuote, updateOrder, updateMerchant, updateProduct, replaceMerchantProducts, updateAfterSales,
+    syncAfterFinanceAction, refreshMerchantProducts, refreshMerchantAfterSales, setShopInfo,
   ]);
 
   if (api.isLive() && workspace === "buyer" && healthChecking) {

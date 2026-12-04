@@ -2,6 +2,10 @@ import { SHANGHAI_TIME_ZONE } from "../../domain/dateTime";
 import { centsToYuan } from "../../domain/money";
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
 import {
+  resolveDashboardOrderVisualProduct,
+  resolveMerchantStockAlertState,
+} from "../../domain/merchantStockAlert";
+import {
   getOrderStatusTone,
   isOrderAwaitingShipment,
   isOrderCompleted,
@@ -58,6 +62,9 @@ export function MerchantDashboardPage({
   userName,
   merchantName,
   loading = false,
+  hasMoreProducts = false,
+  loadingMoreProducts = false,
+  onLoadMoreProducts,
   windowValue,
   onWindowChange,
   onRefresh,
@@ -72,6 +79,9 @@ export function MerchantDashboardPage({
   userName?: string;
   merchantName?: string;
   loading?: boolean;
+  hasMoreProducts?: boolean;
+  loadingMoreProducts?: boolean;
+  onLoadMoreProducts?: () => void;
   windowValue?: "7d" | "30d";
   onWindowChange?: (next: "7d" | "30d") => void;
   onRefresh?: () => void;
@@ -113,13 +123,14 @@ export function MerchantDashboardPage({
   const todaySales = series[series.length - 1]?.value ?? 0;
   const windowSales = live ? centsToYuan(summary?.paidGmvCents) : series.reduce((sum, point) => sum + point.value, 0);
   const chart = chartPath(series);
-  const lowStockThreshold = api.isLive() ? 5 : 1000;
-  const lowStockProducts = canInventory
-    ? products
-        .filter((product) => !product.stockRestricted && product.stock <= lowStockThreshold)
-        .sort((left, right) => left.stock - right.stock)
-        .slice(0, 5)
-    : [];
+  const stockAlert = resolveMerchantStockAlertState({
+    live,
+    canInventory,
+    products,
+    summaryLowStockItems: summary?.lowStockItems,
+    hasMoreProducts,
+    canLoadMoreProducts: Boolean(onLoadMoreProducts),
+  });
   const distribution = live ? summary?.ordersByState : undefined;
   const completed = live ? distribution?.COMPLETED ?? 0 : orders.filter(isOrderCompleted).length;
   const active = live ? distribution?.ACTIVE ?? 0 : orders.filter(isOrderInFulfillment).length;
@@ -128,41 +139,11 @@ export function MerchantDashboardPage({
   const distributionTotal = live ? Object.values(distribution ?? {}).reduce((sum, count) => sum + count, 0) : orders.length;
   const other = distributionTotal - completed - active - pending - cancelled;
   const segments = [
-    {
-      label: "已完成",
-      value: completed,
-      color: "#31b779",
-      tone: "green",
-      count: completed,
-    },
-    {
-      label: "发货中",
-      value: active,
-      color: "#3f83f8",
-      tone: "blue",
-      count: active,
-    },
-    {
-      label: "待买家付款",
-      value: pending,
-      color: "#f4bc32",
-      tone: "yellow",
-      count: pending,
-    },
-    {
-      label: "已取消",
-      value: cancelled,
-      color: "#a8aeb8",
-      tone: "gray",
-      count: cancelled,
-    },
-    {
-      label: "其他状态",
-      value: other,
-      color: "#d9dee7",
-      tone: "gray",
-      count: other,
-    },
+    { label: "已完成", value: completed, color: "#31b779", tone: "green", count: completed },
+    { label: "发货中", value: active, color: "#3f83f8", tone: "blue", count: active },
+    { label: "待买家付款", value: pending, color: "#f4bc32", tone: "yellow", count: pending },
+    { label: "已取消", value: cancelled, color: "#a8aeb8", tone: "gray", count: cancelled },
+    { label: "其他状态", value: other, color: "#d9dee7", tone: "gray", count: other },
   ];
   const donutArcs = (() => {
     const circumference = 2 * Math.PI * 54;
@@ -462,68 +443,37 @@ export function MerchantDashboardPage({
                   <span>状态</span>
                   <span>操作</span>
                 </div>
-                {orders.slice(0, 5).map((order) => {
-                  const firstLine = order.lines?.[0];
-                  const product = products.find(
-                    (item) =>
-                      item.id === firstLine?.stockId ||
-                      item.id === firstLine?.listingId ||
-                      item.listingId === firstLine?.listingId,
-                  );
-                  const visualProduct: Product = product
-                    ? {
-                        ...product,
-                        imageUrl:
-                          order.imageUrl ??
-                          firstLine?.imageUrl ??
-                          product.imageUrl,
-                      }
-                    : {
-                        id: firstLine?.listingId ?? firstLine?.stockId ?? order.id,
-                        title: firstLine?.title ?? order.item,
-                        mode: order.mode,
-                        category: "日用百货",
-                        merchantName: order.merchant,
-                        merchantId: order.merchantId ?? "m-001",
-                        price: order.amount,
-                        stock: 1,
-                        sold: 1,
-                        updatedAt: order.createdAt,
-                        cover: "品",
-                        accent: order.mode === "clearance" ? "orange" : "blue",
-                        status: "PUBLISHED",
-                        imageUrl: order.imageUrl ?? firstLine?.imageUrl,
-                      };
-                  return (
-                    <div className="dashboard-mini-row" key={order.id}>
+                {orders.slice(0, 5).map((order) => (
+                  <div className="dashboard-mini-row" key={order.id}>
+                    <span>
+                      <CopyId id={order.id} />
+                    </span>
+                    <span>
+                      <MerchantProductVisual
+                        product={resolveDashboardOrderVisualProduct(order, products)}
+                      />
                       <span>
-                        <CopyId id={order.id} />
+                        <b>{order.item}</b>
+                        <small>{order.buyer}</small>
                       </span>
-                      <span>
-                        <MerchantProductVisual product={visualProduct} />
-                        <span>
-                          <b>{order.item}</b>
-                          <small>{order.buyer}</small>
-                        </span>
-                      </span>
-                      <b>{price(order.amount)}</b>
-                      <span>
-                        <i
-                          className={`supplier-status-pill tone-${getOrderStatusTone(order)}`}
-                        >
-                          {order.status}
-                        </i>
-                      </span>
-                      <button
-                        type="button"
-                        disabled={!canOrders}
-                        onClick={() => onNavigate("orders")}
+                    </span>
+                    <b>{price(order.amount)}</b>
+                    <span>
+                      <i
+                        className={`supplier-status-pill tone-${getOrderStatusTone(order)}`}
                       >
-                        {isOrderToShip(order) ? "去发货" : "查看"}
-                      </button>
-                    </div>
-                  );
-                })}
+                        {order.status}
+                      </i>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!canOrders}
+                      onClick={() => onNavigate("orders")}
+                    >
+                      {isOrderToShip(order) ? "去发货" : "查看"}
+                    </button>
+                  </div>
+                ))}
                 {orders.length === 0 && (
                   <EmptyState
                     title={canOrders ? "暂无订单" : "无订单读取权限"}
@@ -583,7 +533,7 @@ export function MerchantDashboardPage({
             </section>
             <section className="supplier-dashboard-panel stock-alert-panel">
               <div className="dashboard-panel-head">
-                <h2>库存预警 ({live ? summary?.lowStockItems ?? "—" : lowStockProducts.length})</h2>
+                <h2>库存预警 ({stockAlert.headerCount})</h2>
                 <button
                   type="button"
                   disabled={!canInventory}
@@ -594,7 +544,7 @@ export function MerchantDashboardPage({
                 </button>
               </div>
               <div className="dashboard-stock-list">
-                {lowStockProducts.map((product) => (
+                {stockAlert.items.map((product) => (
                   <button
                     type="button"
                     key={product.id}
@@ -613,15 +563,50 @@ export function MerchantDashboardPage({
                     <strong>补货</strong>
                   </button>
                 ))}
-                {lowStockProducts.length === 0 && (
-                  <EmptyState
-                    title={canInventory ? "库存充足" : "无库存读取权限"}
-                    desc={
-                      canInventory
-                        ? "当前没有低于预警线的商品"
-                        : "当前岗位未授权读取库存信息"
-                    }
-                  />
+                {stockAlert.kind === "list" && stockAlert.desc && (
+                  <div className="dashboard-stock-more">
+                    <small>{stockAlert.desc}</small>
+                    {stockAlert.primaryAction === "load_more" && onLoadMoreProducts && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        disabled={loadingMoreProducts}
+                        onClick={onLoadMoreProducts}
+                      >
+                        {loadingMoreProducts ? "正在加载…" : "立即加载更多商品"}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {stockAlert.kind !== "list" && stockAlert.primaryAction === null && (
+                  <EmptyState title={stockAlert.title} desc={stockAlert.desc} />
+                )}
+                {stockAlert.kind !== "list" && stockAlert.primaryAction !== null && (
+                  <div className="empty-state">
+                    <div className="empty-illustration">
+                      <Icon name="box" size={28} strokeWidth={1.5} />
+                    </div>
+                    <b>{stockAlert.title}</b>
+                    <span>{stockAlert.desc}</span>
+                    {stockAlert.primaryAction === "load_more" && onLoadMoreProducts ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        disabled={loadingMoreProducts}
+                        onClick={onLoadMoreProducts}
+                      >
+                        {loadingMoreProducts ? "正在加载…" : "立即加载更多商品"}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        onClick={() => onNavigate("inventory")}
+                      >
+                        前往库存明细
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </section>

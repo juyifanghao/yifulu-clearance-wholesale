@@ -69,6 +69,9 @@ async function loadManagementPages() {
             load(id) {
               if (id === "\0" + entry) {
                 return [
+                  `export { api } from "/@fs/${src}services/api.ts";`,
+                  `export * as merchantStockAlert from "/@fs/${src}domain/merchantStockAlert.ts";`,
+                  `export { MerchantDashboardPage } from "/@fs/${src}pages/merchant/MerchantDashboardPage.tsx";`,
                   `export { MerchantsPage } from "/@fs/${src}pages/management/MerchantsPage.tsx";`,
                   `export { SettingsPage } from "/@fs/${src}pages/management/SettingsPage.tsx";`,
                   `export { InventoryPage } from "/@fs/${src}pages/management/InventoryPage.tsx";`,
@@ -85,8 +88,14 @@ async function loadManagementPages() {
   }
 }
 
-const { MerchantsPage, SettingsPage, InventoryPage } =
-  await loadManagementPages();
+const {
+  api: pageTestApi,
+  merchantStockAlert,
+  MerchantDashboardPage,
+  MerchantsPage,
+  SettingsPage,
+  InventoryPage,
+} = await loadManagementPages();
 
 test("clearanceHelpers: constants and conditionLabel resolve known codes and fall back for unknown/empty", () => {
   assert.equal(clearance.CONDITION_OPTIONS.length, 5);
@@ -1166,6 +1175,416 @@ test("issue #182 managementHelpers & InventoryPage: partial pagination discloses
   assert.ok(!completeHtml.includes("当前仅统计已加载"));
   assert.ok(!completeHtml.includes("立即加载更多商品"));
   assert.ok(completeHtml.includes("在管商品数"));
+});
+
+test("issue #299 & #300 merchantStockAlert: spatial pagination states and synchronous summary reconciliation", () => {
+  const makeCatalog = (count, stockFn = () => 40) =>
+    Array.from({ length: count }, (_, idx) => ({
+      id: `prd_alert_${idx + 1}`,
+      title: `预警测试商品 ${idx + 1}`,
+      category: "HARDWARE",
+      mode: "wholesale",
+      price: 88,
+      stock: stockFn(idx),
+      sold: 5,
+      status: "PUBLISHED",
+      merchantId: "mer_1",
+      merchantName: "测试商家",
+      cover: "测",
+      accent: "blue",
+      updatedAt: "2026-12-04",
+      stockRestricted: false,
+    }));
+
+  const page1Healthy = makeCatalog(100, () => 25);
+
+  // Forbidden inventory read permission
+  const forbiddenLive = merchantStockAlert.resolveMerchantStockAlertState({
+    live: true,
+    canInventory: false,
+    products: page1Healthy,
+    summaryLowStockItems: undefined,
+    hasMoreProducts: true,
+  });
+  assert.equal(forbiddenLive.kind, "forbidden");
+  assert.equal(forbiddenLive.headerCount, "—");
+  assert.equal(forbiddenLive.title, "无库存读取权限");
+  assert.equal(forbiddenLive.primaryAction, null);
+
+  // #299 core counterexample: summaryLowStockItems = 1 on page 2 while page 1 (100 items) has 0 low-stock
+  const spatialMismatch = merchantStockAlert.resolveMerchantStockAlertState({
+    live: true,
+    canInventory: true,
+    products: page1Healthy,
+    summaryLowStockItems: 1,
+    hasMoreProducts: true,
+  });
+  assert.equal(spatialMismatch.kind, "unloaded_alerts");
+  assert.equal(spatialMismatch.headerCount, 1);
+  assert.equal(spatialMismatch.unloadedLowStockCount, 1);
+  assert.notEqual(spatialMismatch.title, "库存充足");
+  assert.equal(spatialMismatch.title, "仍有 1 款预警商品位于未加载分页");
+  assert.ok(spatialMismatch.desc.includes("当前仅扫描已加载的 100 款商品"));
+  assert.equal(spatialMismatch.primaryAction, "load_more");
+
+  // Summary reports low stock > 0 but no more listing pages remain -> navigate to inventory
+  const standaloneStockAlert = merchantStockAlert.resolveMerchantStockAlertState({
+    live: true,
+    canInventory: true,
+    products: page1Healthy.slice(0, 10),
+    summaryLowStockItems: 2,
+    hasMoreProducts: false,
+  });
+  assert.equal(standaloneStockAlert.kind, "unloaded_alerts");
+  assert.equal(standaloneStockAlert.title, "存在 2 款低库存预警记录");
+  assert.equal(standaloneStockAlert.primaryAction, "navigate_inventory");
+
+  // Summary missing/pending while partial page loaded -> never claim universal 库存充足
+  const partialUnknownSummary = merchantStockAlert.resolveMerchantStockAlertState({
+    live: true,
+    canInventory: true,
+    products: page1Healthy,
+    summaryLowStockItems: null,
+    hasMoreProducts: true,
+  });
+  assert.equal(partialUnknownSummary.kind, "partial_clean");
+  assert.equal(partialUnknownSummary.headerCount, "—");
+  assert.equal(partialUnknownSummary.title, "已加载商品暂无低库存");
+  assert.equal(partialUnknownSummary.primaryAction, "load_more");
+
+  // Authoritative summary = 0 -> honest 库存充足 even with multiple product pages
+  const authoritativeClean = merchantStockAlert.resolveMerchantStockAlertState({
+    live: true,
+    canInventory: true,
+    products: page1Healthy,
+    summaryLowStockItems: 0,
+    hasMoreProducts: true,
+  });
+  assert.equal(authoritativeClean.kind, "sufficient");
+  assert.equal(authoritativeClean.headerCount, 0);
+  assert.equal(authoritativeClean.title, "库存充足");
+  assert.equal(authoritativeClean.primaryAction, null);
+
+  // Mixed: 1 loaded low-stock item on page 1 + 2 more on unloaded pages
+  const mixedList = merchantStockAlert.resolveMerchantStockAlertState({
+    live: true,
+    canInventory: true,
+    products: [{ ...page1Healthy[0], stock: 3 }, ...page1Healthy.slice(1)],
+    summaryLowStockItems: 3,
+    hasMoreProducts: true,
+  });
+  assert.equal(mixedList.kind, "list");
+  assert.equal(mixedList.items.length, 1);
+  assert.equal(mixedList.unloadedLowStockCount, 2);
+  assert.equal(mixedList.desc, "另有 2 款预警商品位于未加载分页");
+  assert.equal(mixedList.primaryAction, "load_more");
+
+  // #300 pure delta reconciliation across restock (2 -> 12) and deduction (12 -> 5 -> 6)
+  const baseSummary = {
+    scope: "merchant",
+    merchantId: "mer_1",
+    window: "7d",
+    generatedAt: "2026-12-04T08:00:00Z",
+    windowStart: "2026-11-28",
+    lowStockItems: 1,
+  };
+  const prevLow = { ...page1Healthy[0], stock: 2 };
+  const restocked = { ...prevLow, stock: 12 };
+  const afterRestock = merchantStockAlert.reconcileMerchantLowStockSummary({
+    summary: baseSummary,
+    previousProduct: prevLow,
+    updatedProduct: restocked,
+  });
+  assert.equal(afterRestock.lowStockItems, 0);
+
+  const deductedBoundary = { ...restocked, stock: 5 };
+  const afterDeduct = merchantStockAlert.reconcileMerchantLowStockSummary({
+    summary: afterRestock,
+    previousProduct: restocked,
+    updatedProduct: deductedBoundary,
+  });
+  assert.equal(afterDeduct.lowStockItems, 1);
+
+  // Restricted or cross-merchant updates never mutate summary
+  assert.equal(
+    merchantStockAlert.reconcileMerchantLowStockSummary({
+      summary: baseSummary,
+      previousProduct: { ...prevLow, stockRestricted: true },
+      updatedProduct: restocked,
+    }),
+    baseSummary,
+  );
+  assert.equal(
+    merchantStockAlert.reconcileMerchantLowStockSummary({
+      summary: baseSummary,
+      previousProduct: { ...prevLow, merchantId: "mer_other" },
+      updatedProduct: { ...restocked, merchantId: "mer_other" },
+    }),
+    baseSummary,
+  );
+});
+
+test("issue #299 MerchantDashboardPage & App.tsx: >100 products unloaded alert never renders 库存充足, triggers onLoadMoreProducts, and renders page-2 item", (t) => {
+  t.mock.method(pageTestApi, "isLive", () => true);
+
+  const appSrc = fs.readFileSync(
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../clients/admin-web/src/App.tsx",
+    ),
+    "utf8",
+  );
+  assert.match(
+    appSrc,
+    /<MerchantDashboardPage[\s\S]*?hasMoreProducts=\{Boolean\(nextCursors\.products\)\}[\s\S]*?loadingMoreProducts=\{loadingMoreKey === "products"\}[\s\S]*?onLoadMoreProducts=\{\(\) => void handleLoadMoreResource\("products"\)\}/,
+    "App.tsx must wire hasMoreProducts, loadingMoreProducts, and onLoadMoreProducts to MerchantDashboardPage",
+  );
+
+  const merchantAccess = {
+    kind: "authenticated",
+    scope: "merchant",
+    userId: "usr_m1",
+    merchantId: "mer_1",
+    merchantState: "ACTIVE",
+    isMerchantOwner: true,
+    merchantRoles: ["OWNER"],
+    permissions: ["merchant.inventory.read", "merchant.inventory.adjust"],
+  };
+  const page1 = Array.from({ length: 100 }, (_, idx) => ({
+    id: `prd_p1_${idx + 1}`,
+    title: `常规充足商品 ${idx + 1}`,
+    category: "HARDWARE",
+    mode: "wholesale",
+    price: 120,
+    stock: 30,
+    sold: 8,
+    status: "PUBLISHED",
+    merchantId: "mer_1",
+    merchantName: "测试商家",
+    cover: "常",
+    accent: "blue",
+    updatedAt: "2026-12-04",
+    stockRestricted: false,
+  }));
+  const summaryWith1LowStock = {
+    scope: "merchant",
+    merchantId: "mer_1",
+    window: "7d",
+    generatedAt: "2026-12-04T08:00:00Z",
+    windowStart: "2026-11-28",
+    lowStockItems: 1,
+  };
+
+  let loadMoreCalls = 0;
+  const onLoadMoreProducts = () => {
+    loadMoreCalls += 1;
+  };
+
+  // 1. Before page 2 loads: header shows 库存预警 (1), body NEVER says 库存充足, exposes 立即加载更多商品
+  const beforePage2Html = renderToStaticMarkup(
+    React.createElement(MerchantDashboardPage, {
+      products: page1,
+      orders: [],
+      quotes: [],
+      afterSales: [],
+      summary: summaryWith1LowStock,
+      access: merchantAccess,
+      hasMoreProducts: true,
+      loadingMoreProducts: false,
+      onLoadMoreProducts,
+      onNavigate: () => undefined,
+    }),
+  );
+  assert.ok(beforePage2Html.includes("库存预警 (1)"));
+  assert.ok(!beforePage2Html.includes("库存充足"));
+  assert.ok(!beforePage2Html.includes("当前没有低于预警线的商品"));
+  assert.ok(beforePage2Html.includes("仍有 1 款预警商品位于未加载分页"));
+  assert.ok(beforePage2Html.includes("当前仅扫描已加载的 100 款商品"));
+  assert.ok(beforePage2Html.includes("立即加载更多商品"));
+
+  // Interactive verification via React root mount & button click
+  const { createRoot } = admin("react-dom/client");
+  const { act } = React;
+  class MiniNode extends EventTarget {
+    constructor(nodeType, ownerDocument) {
+      super();
+      this.nodeType = nodeType;
+      this.ownerDocument = ownerDocument;
+      this.parentNode = null;
+      this.childNodes = [];
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    insertBefore(child, ref) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      const idx = ref ? this.childNodes.indexOf(ref) : -1;
+      if (idx >= 0) this.childNodes.splice(idx, 0, child);
+      else this.childNodes.push(child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) {
+        this.childNodes.splice(idx, 1);
+        child.parentNode = null;
+      }
+      return child;
+    }
+  }
+  class MiniText extends MiniNode {
+    constructor(text, doc) {
+      super(3, doc);
+      this.nodeValue = String(text ?? "");
+    }
+    get textContent() {
+      return this.nodeValue;
+    }
+  }
+  class MiniElement extends MiniNode {
+    constructor(tag, doc) {
+      super(1, doc);
+      this.tagName = String(tag).toUpperCase();
+      this.style = {};
+      this.disabled = false;
+      this.attributes = new Map();
+    }
+    setAttribute(k, v) {
+      const key = String(k).toLowerCase();
+      this.attributes.set(key, String(v));
+      if (key === "disabled") this.disabled = true;
+    }
+    removeAttribute(k) {
+      const key = String(k).toLowerCase();
+      this.attributes.delete(key);
+      if (key === "disabled") this.disabled = false;
+    }
+    get textContent() {
+      return this.childNodes.map((n) => n.textContent ?? "").join("");
+    }
+    set textContent(v) {
+      this.childNodes = v ? [new MiniText(v, this.ownerDocument)] : [];
+    }
+    findButtons(label) {
+      const out = [];
+      const walk = (node) => {
+        for (const ch of node.childNodes) {
+          if (ch.nodeType === 1) {
+            if (ch.tagName === "BUTTON" && ch.textContent.includes(label)) out.push(ch);
+            walk(ch);
+          }
+        }
+      };
+      walk(this);
+      return out;
+    }
+  }
+  const host = new EventTarget();
+  host.HTMLIFrameElement = class {};
+  const doc = Object.assign(new EventTarget(), {
+    nodeType: 9,
+    defaultView: host,
+    createElement: (tag) => new MiniElement(tag, doc),
+    createElementNS: (_ns, tag) => new MiniElement(tag, doc),
+    createTextNode: (txt) => new MiniText(txt, doc),
+    createComment: (txt) => new MiniText(txt, doc),
+  });
+  const container = new MiniElement("div", doc);
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.window = host;
+  globalThis.document = doc;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(container);
+  t.after(() => {
+    act(() => root.unmount());
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevAct === undefined) delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+    else globalThis.IS_REACT_ACT_ENVIRONMENT = prevAct;
+  });
+
+  act(() => {
+    root.render(
+      React.createElement(MerchantDashboardPage, {
+        products: page1,
+        orders: [],
+        quotes: [],
+        afterSales: [],
+        summary: summaryWith1LowStock,
+        access: merchantAccess,
+        hasMoreProducts: true,
+        loadingMoreProducts: false,
+        onLoadMoreProducts,
+        onNavigate: () => undefined,
+      }),
+    );
+  });
+
+  const [loadMoreBtn] = container.findButtons("立即加载更多商品");
+  assert.ok(loadMoreBtn, "expected 立即加载更多商品 button");
+  const reactPropsKey = Object.keys(loadMoreBtn).find((k) => k.startsWith("__reactProps$"));
+  act(() => {
+    loadMoreBtn[reactPropsKey].onClick({ preventDefault() {}, stopPropagation() {} });
+  });
+  assert.equal(loadMoreCalls, 1, "clicking 立即加载更多商品 must invoke onLoadMoreProducts");
+
+  // 2. While loading page 2: button disables and shows 正在加载…
+  act(() => {
+    root.render(
+      React.createElement(MerchantDashboardPage, {
+        products: page1,
+        orders: [],
+        quotes: [],
+        afterSales: [],
+        summary: summaryWith1LowStock,
+        access: merchantAccess,
+        hasMoreProducts: true,
+        loadingMoreProducts: true,
+        onLoadMoreProducts,
+        onNavigate: () => undefined,
+      }),
+    );
+  });
+  const [loadingBtn] = container.findButtons("正在加载…");
+  assert.ok(loadingBtn, "expected 正在加载… button while loadingMoreProducts=true");
+  assert.equal(Boolean(loadingBtn[reactPropsKey]?.disabled || loadingBtn.disabled), true);
+
+  // 3. Once page 2 loads the low-stock item (104 items total, hasMoreProducts=false): renders the item!
+  const page2LowItem = {
+    ...page1[0],
+    id: "prd_p2_104",
+    title: "第二页紧缺电机轴承",
+    stock: 2,
+    unit: "套",
+  };
+  act(() => {
+    root.render(
+      React.createElement(MerchantDashboardPage, {
+        products: [...page1, page2LowItem],
+        orders: [],
+        quotes: [],
+        afterSales: [],
+        summary: summaryWith1LowStock,
+        access: merchantAccess,
+        hasMoreProducts: false,
+        loadingMoreProducts: false,
+        onLoadMoreProducts,
+        onNavigate: () => undefined,
+      }),
+    );
+  });
+  assert.ok(container.textContent.includes("库存预警 (1)"));
+  assert.ok(container.textContent.includes("第二页紧缺电机轴承"));
+  assert.ok(!container.textContent.includes("未加载分页"));
+  assert.ok(!container.textContent.includes("库存充足"));
 });
 
 import "./fe-wholesale-create-drawer.test.mjs";
