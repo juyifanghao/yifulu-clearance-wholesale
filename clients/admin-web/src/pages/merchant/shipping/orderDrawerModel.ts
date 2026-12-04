@@ -169,3 +169,19 @@ export function buildMockCorrectedShipment(
     trackingCorrectionCount: (shipment.trackingCorrectionCount ?? 0) + 1,
   };
 }
+
+export function validatePickupExtension(
+  expiresAt: string,
+  reason: string,
+  nowMs: number = Date.now(),
+): { error: string; expiresIso: string | null } {
+  if (!reason.trim()) {
+    return { error: "请填写自提延期原因", expiresIso: null };
+  }
+  const raw = expiresAt.trim();
+  const parsedMs = raw ? new Date(raw).getTime() : Number.NaN;
+  if (!Number.isFinite(parsedMs) || parsedMs <= nowMs) {
+    return { error: "新的自提截止时间必须晚于当前时间", expiresIso: null };
+  }
+  return { error: "", expiresIso: new Date(parsedMs).toISOString() };
+}
