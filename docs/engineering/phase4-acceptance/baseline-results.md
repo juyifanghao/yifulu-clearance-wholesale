@@ -143,16 +143,61 @@
 | I2 | `tools/seed_demo.py` **首次执行**（`BANK=true`） | `333f0846` | `03:09:45Z`–`03:09:53Z` | 7.73s | **`0`** | 确认 PR `#215` 修复原 `422 BANK_SELF_OPERATED_ONLY`，成功创建自营银行水单样例（`TradeOrder=5`, `PaymentOrder=5`, `PaymentVoucher=1`, `Evidence=21`） |
 | I3 | `tools/seed_demo.py` **第二次重跑幂等性检验**（`BANK=true`） | `333f0846` | `03:09:54Z`–`03:09:56Z` | 2.61s | **`1`（新回归）** | 实证暴露新 P2 回归 **`FIND-SEED-01`**（`tools/seed_demo.py:1638` 误挑未付款 `bank_order` 调 `invoice.request` 被服务端正确拒绝 `422 ORDER_NOT_PAID`；业务聚合零污染）；已单独立项修复 |
 
-### 6.2 `1c885b41` 之后已合入与在途治理/修复 PR 的增量复验范围
-| PR 编号与状态 | Commit SHA / 分支 | 改动域 | 后续必跑增量复验集合 |
+### 6.2 `1c885b41` 之后至治理收官（`8687e1f7`，共 86 个提交）的变更与增量复验范围说明
+> 截至 `2026-12-04T09:05:13Z`，任务 1 全仓可读性治理专项（Wave 0–Wave 4，含 PR `#308` 终期收口）与同期独立缺陷修复共 **86 个提交**（`1c885b41..8687e1f7`）已全部经远端双 CI 与独立复审无 `--admin` 合入 `main`，全仓 `OPEN_PRS = 0`。下表保留原 `#233` 阶段分批登记的增量复验触发项，全部项均已在下节 **§6.3（`FINAL_MAIN_SHA = 8687e1f7`）** 完成实跑闭环复验：
+
+| 变更分组（`1c885b41..8687e1f7` 共 86 提交） | 代表 PR 与合入 SHA | 增量复验结论（详见 §6.3） |
+|---|---|---|
+| **演示种子工具修复（2 项）** | `#215`（`333f0846`）、`#231`（`0ec91e71`，`FIND-SEED-01`） | **已闭环实证**：`8687e1f7` 上 `BANK=false/true` 双模双跑全 `exit=0` 幂等 + `python-tests` 68/68 |
+| **后端核心业务缺陷修复（2 项）** | `#228`（`9320b2af`，`Finding-G1`）、`#255`（`8d7ec0c4`，`F-LC-07`） | **已闭环实证**：`AccountDeletionRefundObligationTest`、`AccountDeletionConcurrencyIT`、新增 **`CheckoutSharedStockIdReservationIT`** 均在本地 MySQL 8.0.31 与 CI MySQL 8.4 全过 |
+| **小程序缺陷修复与核心重构（11 项）** | `#220`（`98ac2a99`，`F-MP-01`）、`#225`（`12e767a8`，`F-MP-02`）、`#242`（`1f12f67e`，`F-MP-03/04`）及 `#217/#224/#229/#237/#241/#243/#244/#245` | **已闭环实证**：`test:mp-checkjs` 0 错、`test:fe-all` 466/466、`client-verification.cjs` 46/0 |
+| **Web 端缺陷修复与核心/长尾重构（45 项）** | 14 项独立修复 `#232/#252/#253/#266/#267/#270/#272/#273/#281/#283/#285/#288/#296/#298` + 31 项结构重构（`#216/#221/#226/#234/#248`–`#301` 等） | **已闭环实证**：`build_console` PASS、`test:arch` 254 模块 0 违规、`test:fe-all` 466/466、`live-behavioral-e2e` & `SpringMySqlBrowserE2EIT` B001–B011 11/0 PASS |
+| **后端 Java 复杂度与强类型视图重构 + Wave 4 收口（25 项）** | `#218/#219/#222/#223/#227/#235/#236/#238/#239/#240/#246/#247/#257/#258/#261/#262/#268/#279/#287/#289/#291/#292/#293/#302/#308` | **已闭环实证**：Surefire 564/0/0/0、Failsafe 29 `*IT` 75/0/0/0、`verify.py` 225/0 零漂移、`readability-ratchet` 66 项 0 违规、`check_delivery` 194/0 |
+| **Phase 4.0 基线文档（1 项）** | `#233`（`71a57e7b`） | 纯文档交付，零代码影响 |
+
+---
+
+### 6.3 治理收官主线 `FINAL_MAIN_SHA = 8687e1f7` 全量增量复验实测结果
+
+> **锚定提交（`FINAL_MAIN_SHA`）**：`8687e1f7b06d28f7ecfb58db6ed6f55e7ee01a80`（PR `#308` 合入于 `2026-12-04T09:05:13Z`，`OPEN_PRS = []`，相对 `1c885b41` 共 86 个合并提交）  
+> **隔离与清理证明**：本地使用独立一次性 MySQL `8.0.31`（`127.0.0.1:13306`，`--no-defaults --innodb-buffer-pool-size=128M`，`MAVEN_OPTS=-Xmx1536m`，库名 `p4acc_rv_*_test`，零触碰 3306 与生产库，零 H2 冒充）；执行完毕已 `mysqladmin -P 13306 shutdown` 并删除临时 datadir 与归档，复核 `PORT_13306_COUNT=0`。完整日志留存于 `scratch/reverify-8687e1f7-logs/`。
+
+#### 6.3.1 Stage 1 非 MySQL 全集复验（`8687e1f7`，12/12 PASS）
+| # | 验证项与执行命令 | SHA | 证据等级 | 执行时间（UTC） | 耗时 | Exit | 关键实测结果（与 `1c885b41` 对比） |
+|---|---|---|---|---|---:|---:|---|
+| R01 | `python tools/build_console.py` | `8687e1f7` | `build` + `unit` | `09:08:30Z`–`09:08:42Z` | 12.53s | `0` | `npm ci` + `oxlint` 0 错 + `test:finance` + `tsc -b && vite build`（1.37s）输出 `static/console` |
+| R02 | `npm --prefix clients/admin-web run test:fe-all` | `8687e1f7` | `unit`（L2） | `09:08:42Z`–`09:09:05Z` | 22.30s | `0` | `verify-fe-architecture` **254 模块 0 违规**（`1c885b41`: 125）、`mp-checkjs` 0 错、行为单测 **`466/466 PASS`**（`1c885b41`: 289/289，+177） |
+| R03 | `npm --prefix clients/admin-web run test:mp-checkjs` | `8687e1f7` | `unit`（静态） | `09:09:05Z`–`09:09:05Z` | 0.48s | `0` | 微信小程序全部运行时 JS 0 类型错误 |
+| R04 | `python tools/verify.py` | `8687e1f7` | `unit`（L2） | `09:09:05Z`–`09:09:39Z` | 33.80s | `0` | 80 命令 / 116 路径 / 170 Schema，`API_DOCS_GATE_OK`；Core `173/0` + WeChat `42/0` + Round4 `10/0` = **`225/0 PASS`** |
+| R05 | 5 份生成契约 `git diff --exit-code` | `8687e1f7` | `build`（契约） | `09:09:39Z`–`09:09:39Z` | 0.03s | `0` | 零漂移 |
+| R06 | `python tools/generate_baseline.py --check` | `8687e1f7` | `build`（契约） | `09:09:39Z`–`09:09:39Z` | 0.08s | `0` | `baseline=ok`（`80/116/170/V1–V8/15/17`，契约规模零漂移） |
+| R07 | `python tools/check_readability_ratchet.py --base-ref origin/main` | `8687e1f7` | `unit`（静态） | `09:09:39Z`–`09:09:42Z` | 3.41s | `0` | **终态 66 项基线 0 failures**（`1c885b41`: 189；`mini_app_wxss_lines=0`, `java_control_depth=0`, `java_magic_string=0`, `java_method_lines=7`, `java_business_map=5`, `frontend_file_lines=44`, `frontend_component_use_state=10`） |
+| R08 | `python -m unittest discover -s verification/python -p "test_*.py" -v` | `8687e1f7` | `unit`（L2） | `09:09:42Z`–`09:10:14Z` | 31.83s | `0` | **`68/68 OK`**（`1c885b41`: 64/64，新增 `#231` `test_seed_demo_idempotency.py` 4 项） |
+| R09 | `node verification/js/client-verification.cjs` | `8687e1f7` | `mock`（L2） | `09:10:14Z`–`09:10:15Z` | 1.23s | `0` | **`C001–C046` 46/0 PASS** |
+| R10 | `python tools/http_acceptance.py --spawn` | `8687e1f7` | `HTTP`（L3/File） | `09:10:15Z`–`09:10:25Z` | 9.28s | `0` | **`H001–H074` 74/0 PASS**（含 2 次进程重启） |
+| R11 | `node verification/js/live-behavioral-e2e.cjs --spawn` | `8687e1f7` | `browser`（L5 Web/File） | `09:10:25Z`–`09:11:19Z` | 54.06s | `0` | **`B001–B011` 11/0 PASS** |
+| R12 | `node --test verification/js/fe-mp-ui-invoice-history-193-194.test.mjs` | `8687e1f7` | `unit`（L2） | `09:11:19Z`–`09:11:19Z` | 0.16s | `0` | **`4/4 PASS`**（仍未挂载进 `package.json`/CI，`FIND-GATE-02` 保持 `OPEN`） |
+
+#### 6.3.2 Stage 2 本地隔离 MySQL `8.0.31:13306` 与 CLI 演练复验（`8687e1f7`）
+| # | 验证项与脱敏命令 | SHA | 证据等级 | 执行时间（UTC） | 耗时 | Exit | 关键实测结果 |
+|---|---|---|---|---|---:|---:|---|
+| R13 | **全量构建、单测与 29 个真实 MySQL IT**<br>`MAVEN_OPTS=-Xmx1536m mvn -B -ntp -Pmysql-it clean verify`（`DB=p4acc_rv_market_test`, `ALLOW_TEST_DATABASE=true`, `MYSQL_TEST_PASSWORD=***`） | `8687e1f7` | `build` + `unit` + **`real MySQL`（L4-DB/L4）** + `browser` | `09:11:53Z`–`09:16:20Z` | 266.87s | **`0`** | 8 模块 Spotless Clean；Surefire **115 文件 / 116 执行套件 `564/0/0/0`**（`1c885b41`: 488，+76）；Failsafe **29 `*IT.java` `75/0/0/0`**（`1c885b41`: 28/74；**新增 `CheckoutSharedStockIdReservationIT` 1/0 闭环 `F-LC-07`**；`AccountDeletionConcurrencyIT` 1/0、`SpringMySqlSmokeIT` 1/0、`SpringMySqlBrowserE2EIT` 1/0、全部 5 个 `assumeTrue` IT 均 **0 skip**；`DashboardQueryBenchmarkMySqlIT` `elapsedMs=20`） |
+| R14 | **Spring Boot + MySQL 正式宿主冒烟**<br>`python tools/spring_mysql_smoke.py`（`DB=p4acc_rv_smoke_test`） | `8687e1f7` | **`real MySQL` + `HTTP`（L4）** | `09:16:20Z`–`09:16:28Z` | 7.31s | **`0`** | **9/9 `true`**（HikariCP + Flyway + Actuator + BrowserSecurityFilter + Admin Session + Console 静态资源） |
+| R15a | **`tools/seed_demo.py` 双跑幂等（`BANK_TRANSFER_ENABLED=false`）**<br>`java -jar market-app.jar (PORT=18080, DB=p4acc_rv_seed_nobank_test, BANK=false)` + `seed_demo.py` × 2 | `8687e1f7` | **`real MySQL` + `HTTP`（L4）** | `09:16:28Z`–`09:16:44Z` | 16.65s | Run1 **`0`** / Run2 **`0`** | Run 1 & Run 2 均 `exit=0`；14/14 样本 ID 100% 一致（`samplesEqual=true`）、`businessAggregateDiff={}`、Run 2 `listingsCreatedThisRun=0` / `categoriesUpdated=0`、`totalSnapshotRows=582`（注：外层观测脚本后置统计 SQL 误写列名 `payload_json` 导致包装器报错，已核查两次 `seed_demo.py` 本体均 `exit=0`） |
+| R15b | **`tools/seed_demo.py` 双跑幂等（`BANK_TRANSFER_ENABLED=true`，闭环 `#231` `FIND-SEED-01`）**<br>`java -jar market-app.jar (PORT=18080, DB=p4acc_rv_seed_bank_test, BANK=true)` + `seed_demo.py` × 2 | `8687e1f7` | **`real MySQL` + `HTTP`（L4）** | `09:16:44Z`–`09:17:02Z` | 18.12s | Run1 **`0`** / Run2 **`0`** | **实证闭环 `FIND-SEED-01`**：Run 1 & Run 2 均 `exit=0`（不再触发 `422 ORDER_NOT_PAID`）；16/16 样本 ID 100% 一致（`samplesEqual=true`）、`businessAggregateDiff={}`、Run 2 `listingsCreatedThisRun=0`、`totalSnapshotRows=613`（外层观测脚本同上注） |
+| R16a | **加密备份 CLI（`tools/backup_market.py`）**<br>`python tools/backup_market.py --jdbc-url jdbc:mysql://127.0.0.1:13306/p4acc_rv_seed_bank_test --user p4acc_rv_app --password-env DB_PASSWORD(***) ...` | `8687e1f7` | **`real MySQL`** | `09:17:02Z`–`09:17:03Z` | 0.87s | **`0`** | `status=ENCRYPTED_BACKUP_READY`, `encryptedSizeBytes=711996`, `dbEvidenceCount=21`, `evidenceBlobCount=21` |
+| R16b | **恢复校验 CLI 负向最小权限门禁（越权账号拒绝）**<br>`python tools/restore_verify.py ... --restore-user p4acc_rv_app`（无豁免） | `8687e1f7` | **`real MySQL`** | `09:17:03Z`–`09:17:04Z` | 0.75s | **`1`（预期拦截）** | `SHOW GRANTS` 门禁精确拒止：`Restore user holds grant outside yifulu_rv_* allowlist` |
+| R16c | **恢复校验 CLI 正向最小权限演练（零豁免）**<br>`python tools/restore_verify.py ... --restore-user yifulu_restore_drill --temp-schema yifulu_rv_p4acc_pos_restore_verify_test` | `8687e1f7` | **`real MySQL`** | `09:17:04Z`–`09:17:06Z` | 2.02s | **`0`** | `status=RESTORE_VERIFIED`, `totalSnapshotRows=613`, `decodedAggregates=613`, `encryptedRows=168`, `verifiedEvidenceBlobs=21`, `manifestChecksumsVerified=true`；复核 `SHOW DATABASES LIKE 'yifulu_rv_%'` 为空 |
+| R17 | **全栈交付总门禁**<br>`python tools/check_delivery.py --require-results --require-browser --require-spring-mysql-browser` | `8687e1f7` | 聚合门禁 | `09:17:06Z`–`09:17:50Z` | 43.58s | **`0`** | **`passed=194, failed=0`**（`1c885b41`: 185/0，+9；784 观测点、98 场景、`API_DOCS_GATE_OK`） |
+
+#### 6.3.3 `FINAL_MAIN_SHA = 8687e1f7` 本地 MySQL `8.0.31` vs 远端 CI MySQL `8.4` 对照
+| 对比维度 | 本地一次性 MySQL `8.0.31:13306`（Windows） | 远端 CI `Quality Gate` Run **`47303238471`**（Job `144939740364`, `mysql:8.4`, Linux） | 结论 |
 |---|---|---|---|
-| **PR `#215`**（已合入） | `333f0846` | `tools/seed_demo.py` | 待 `FIND-SEED-01` 修复 PR 合入后复跑 `BANK=true` 双跑幂等 + Python 回归单测 |
-| **PR `#216`**（已合入） | `380f1c7e` | `clients/admin-web`（商城 API 拆分、开票弹窗、5 页游标修复）+ `readability-ratchet.json` | `build_console`、`test:fe-all`、`client-verification.cjs`、`live-behavioral-e2e.cjs`、`SpringMySqlBrowserE2EIT` |
-| **PR `#217`**（已合入） | `75a5ebf8` | `clients/mini-program`（结算页事务恢复拆分与单测） | `test:mp-checkjs`、`test:fe-all`、`client-verification.cjs` + 后续小程序真模拟器核验 |
-| **PR `#219`**（已合入） | `6832ac03` | `market-case` / `market-trigger` / `market-app`（Wave 1 盲区常量收口与门禁） | `mvn -Pmysql-it clean verify`、`verify.py`、`check_readability_ratchet.py` |
-| **PR `#222`**（已合入） | `6fe54971` | `market-case` / `market-app`（`CartViewProjector` 与 `DashboardQueryService` 重构及权限物理缺席锁定） | `mvn -Pmysql-it clean verify`（含 `DashboardProjectionMySqlIT`、`DashboardQueryBenchmarkMySqlIT`）、`verify.py` |
-| **PR `#221`**（已合入） | `45598f46` | `clients/admin-web`（`merchantApi.ts` 按业务域拆分并消除反向 UI 依赖） | `build_console`、`test:fe-all`、`client-verification.cjs`、`live-behavioral-e2e.cjs`、`SpringMySqlBrowserE2EIT` |
-| **PR `#223`**（已合入） | `73731ce4` | `market-case` / `market-domain` / `market-trigger`（目录详情与列表富化具名化、清零领域 Map、收紧棘轮） | `mvn -Pmysql-it clean verify`、`verify.py`、`http_acceptance.py --spawn`、`check_readability_ratchet.py` |
-| **PR `#224`**（已合入） | `c8332039` | `clients/mini-program`（商品详情视图模型与阶梯价模块抽离与行为测试） | `test:mp-checkjs`、`test:fe-all`、`client-verification.cjs` + 后续小程序真模拟器核验 |
-| **PR `#228`**（已合入） | `9320b2af` | `market-case` / `market-app`（修复 `Finding-G1` 退款终态注销阻断 + 双向回归测试） | `mvn -Pmysql-it clean verify`（含 `AccountDeletionConcurrencyIT`）、Phase 4.1 `G-03` |
-| **在途治理与修复 PR**（`#218`, `#220`, `#225`–`#227`, `#229`, `#231`, `#234`, `#235` 及后续 Wave 2/3/Fix） | 覆盖 `CheckoutCases`、`ReconciliationCases`、Web 多页组件、小程序详情/结算修复（`#220`/`#225`/`#229`）、`FIND-SEED-01`（`#231`）、`F-LC-07` | 后端核心结算/对账、Web 管理与商城、小程序、工具 | **治理收官合并后**：必须以最终主线新 SHA 整体复跑 `python tools/pre_pr_check.py --all` + `mvn -B -ntp -Pmysql-it clean verify` + `tools/http_acceptance.py --spawn` + `tools/check_delivery.py --require-results --require-browser --require-spring-mysql-browser`，并同步启动 Phase 4.1 工作包 |
+| **代码 SHA 与时间（UTC）** | `8687e1f7b06d28f7ecfb58db6ed6f55e7ee01a80`（`09:08Z`–`09:17Z`） | `8687e1f7b06d28f7ecfb58db6ed6f55e7ee01a80`（`09:05:19Z`–`09:14:40Z`, 21/21 `success`） | 严格同一 `FINAL_MAIN_SHA` |
+| **Surefire / Failsafe** | `564/0/0/0` + `75/0/0/0`（29 `*IT`, 5 `assumeTrue` 0 skip） | `564/0/0/0` + `75/0/0/0`（29 `*IT`, 5 `assumeTrue` 0 skip） | **100% 一致，0 失败 0 跳过** |
+| **`DashboardQueryBenchmarkMySqlIT`** | `orders=1000 encrypted=true elapsedMs=20 paidOrders=136` | `orders=1000 encrypted=true elapsedMs=18 paidOrders=136` | 无性能退化（均远低于阈值） |
+| **交付总门禁 `check_delivery`** | `passed=194, failed=0`（`require_results=true`） | `passed=194, failed=0`（`require_results=true`） | 完全一致 |
+| **CLI 加密备份与最小权限恢复** | **本地已实证（R16a–R16c 全过，613 聚合 / 168 密文 / 21 证据）** | 由 `PiiEncryptionAndBackupIT` 覆盖 | 本地补齐生产最小权限演练实证 |
+| **Docker 硬化镜像 `LIVE_MODE=true` 冒烟** | 本地环境阻塞（Docker Desktop 未启动） | **`DOCKER_SMOKE_OK`（`passed=12, failed=0`）** | 远端 CI `8687e1f7` 通过，不冒充本地执行 |
+
+> **增量复验结论**：`1c885b41 → 8687e1f7` 全部 86 个治理与修复提交经本地 MySQL 8.0.31 与远端 CI MySQL 8.4 双全集复验 **零回归**，且自动化验证覆盖规模显著增强（Surefire 488→564、Failsafe 28/74→29/75、FE 289→466、Python 64→68、交付门禁 185→194、可读性棘轮 189→66）；但核心 P0 L4 全栈业务链空白、微信小程序 L5 自动化实测空白及全部 L6 外部真实渠道与业务方拍板门禁均保持诚实原状，等待 Phase 4.1 / 4.2 / L6 推进。

@@ -1,9 +1,10 @@
 # Phase 4.0 全站业务验收基线与覆盖缺口盘点
 
 > **固定基线提交（`PINNED_SHA`）**：`1c885b4128f9344e8e65358d52f170b0e5be21e3`（对应 PR `#214`，合入时间 `2026-12-04T02:29:46Z`）  
+> **治理收官增量复验提交（`FINAL_MAIN_SHA`）**：`8687e1f7b06d28f7ecfb58db6ed6f55e7ee01a80`（对应 PR `#308` 合入，涵盖 `1c885b41..8687e1f7` 全部 86 提交，详见第五节与 [baseline-results.md](./baseline-results.md) §6.3）  
 > **文档性质**：Phase 4.0 验收基线权威文档集（为 Phase 4.1 多角色 API 生命周期验收、Phase 4.2 全端 E2E 验收及 Phase 4.3 性能容量验证提供统一、可重复、可证伪的事实基准）  
 > **审计与执行日期**：`2026-12-04`  
-> **严格基线隔离声明**：本目录所有能力盘点、角色矩阵、生命周期契约、覆盖等级与基线实测结果均严格锚定 `PINNED_SHA = 1c885b4128f9344e8e65358d52f170b0e5be21e3`。在 `1c885b41` 之后合入主线的提交（如 PR `#215`、`#216`、`#217`、`#219` 及在途治理/修复 PR）均单独列示增量复验状态与影响范围，**严禁将不同提交的测试结果混记为同一版本的验收证据**。
+> **严格基线隔离声明**：本目录原基线能力盘点、角色矩阵、生命周期契约、覆盖等级与主实测章节完整保留于 `PINNED_SHA = 1c885b4128f9344e8e65358d52f170b0e5be21e3`；任务 1 治理收官后的 `FINAL_MAIN_SHA = 8687e1f7` 增量复验结果与缺陷闭环状态均在独立增量章节分别记账，**绝不篡改或混记不同提交的验收证据**。
 
 ---
 
@@ -118,12 +119,14 @@
 ### 问题 4：当前是否存在阻断验收的 P0 缺陷？
 **结论：在 `PINNED_SHA = 1c885b41` 下，未发现导致资金守恒破坏、跨租户数据泄露、权限提权或生产数据损坏的 P0 级阻断缺陷（P0 = 0）。**
 但本轮审计与实证复现共确认 **多处 P1（高优先级）与 P2（中优先级）真实代码缺陷**，在进入生产试点或全量业务验收前必须按独立切片清零（详见 [findings.md](./findings.md)）：
-- **已实证复现（`CONFIRMED`）的后端核心 P1 缺陷（4 项）**：
-  1. **`Finding-G1`（P1）**：`IdentityCases.hasActiveBuyerObligations` 误判 `!refundOrder.isSucceeded()`，导致有过 `CANCELLED` 历史退款单的买家永久无法自助注销（`409 ACCOUNT_HAS_ACTIVE_OBLIGATIONS`）——**已由 `gov-java` 完成 RED→GREEN 单行修复并经 PR `#228` 合入 `origin/main@9320b2af`**（`1c885b41` 基线仍保留实证发现记录，待增量复验）；
-  2. **`F-LC-01`（P1，MySQL 8.0.31 实证 `CONFIRMED`）**：混批组 `waiveSkuMinimum=true` 且单品 `minOrderQty % purchaseStep != 0` 时，单选合法数量可结算，再勾选第 2 个 SKU 凑混批反而报 `422 INVALID_PURCHASE_STEP`；
-  3. **`F-LC-07`（P1 潜伏，MySQL 8.0.31 实证 `CONFIRMED`）**：同单多挂牌共享同一 `stockId` 时，`CheckoutCases.place` 用 `put` 覆盖 `StockReservation.quantities`，取消订单后 MySQL 永久泄漏 `InventoryItem.reserved`，且 `checkout.preview` 未按 `stockId` 合并校验；
-  4. **`FIND-DEF-01`（P1，实证 `CONFIRMED`）**：电子面单外呼失败后 `WaybillPending` 回执无查询/恢复/取消路径（`CommandReceiptQueryService` 未注册 `ISSUE_WAYBILL`、`WaybillPort.cancel()` 零调用），且缺省键与 Web 端确定性键（`services/api.ts:1658`）在单次瞬断后永久卡死该订单取号。
-- **其余关键 P1 风险/端侧缺陷**：`FIND-DEF-04`（4 处全表扫描/N+1 随数据量退化，且过期 `READY` 自提单永不清理）、`FIND-DEF-08`（L4/L5/L6 覆盖缺口）、`F-MP-01`（小程序结算页核价竞态，已在 PR `#220` 修复中）、`F-MP-02`（小程序详情页重试点击事件传参导致 404 误报下架，已在 PR `#225` 修复中）、`F-MP-04`（小程序订单页支付确认丢弃查询结果）、`F-FE-01`~`F-FE-09`（Web 端注销切号竞态、重复提交与 blob 泄漏，纳入 `W2C-10` 独立修复）；以及 `1c885b41` 演示脚本 `seed_demo.py(BANK=true)` 失败（PR `#215` 修复后又在双跑中引入 **`FIND-SEED-01`** P2 幂等回归，已由 `acc-mysql` 实证并单独立项修复）。
+- **已实证复现（`CONFIRMED`）的后端核心 P1 缺陷（4 项；`8687e1f7` 已闭环 2 项、余 2 项 `OPEN`）**：
+  1. **`Finding-G1`（P1，`8687e1f7` 已闭环）**：`IdentityCases.hasActiveBuyerObligations` 误判 `!refundOrder.isSucceeded()`，导致有过 `CANCELLED` 历史退款单的买家永久无法自助注销（`409 ACCOUNT_HAS_ACTIVE_OBLIGATIONS`）——**已由 PR `#228`（`9320b2af`）修复并在 `8687e1f7` 增量复验通过**；
+  2. **`F-LC-01`（P1，`8687e1f7` 仍 `OPEN`）**：混批组 `waiveSkuMinimum=true` 且单品 `minOrderQty % purchaseStep != 0` 时，单选合法数量可结算，再勾选第 2 个 SKU 凑混批反而报 `422 INVALID_PURCHASE_STEP`（`1c885b41` MySQL 8.0.31 实证 `CONFIRMED`，当前保持原行为待产品确认）；
+  3. **`F-LC-07`（P1 潜伏，`8687e1f7` 已闭环）**：同单多挂牌共享同一 `stockId` 时，`CheckoutCases.place` 用 `put` 覆盖 `StockReservation.quantities`，取消订单后 MySQL 永久泄漏 `InventoryItem.reserved`——**已由 PR `#255`（`8d7ec0c4`）修复并新增真实 MySQL `CheckoutSharedStockIdReservationIT`，在 `8687e1f7` 本地 8.0.31 与 CI 8.4 双通过**；
+  4. **`FIND-DEF-01`（P1，`8687e1f7` 仍 `OPEN`）**：电子面单外呼失败后 `WaybillPending` 回执无查询/恢复/取消路径（`CommandReceiptQueryService` 未注册 `ISSUE_WAYBILL`、`WaybillPort.cancel()` 零调用），且缺省键与 Web 端确定性键在单次瞬断后永久卡死该订单取号。
+- **其余关键 P1 风险/端侧缺陷（`8687e1f7` 闭环情况）**：
+  - **已于 `8687e1f7` 闭环**：`F-MP-01`（PR `#220` `98ac2a99`）、`F-MP-02`（PR `#225` `12e767a8`）、`F-MP-03/04`（PR `#242` `1f12f67e`）、Web `F-FE-01`~`F-FE-09` 及 Tier A 衍生竞态/跨租户/重入/泄漏问题（14 份独立 RED→GREEN 修复 PR `#232/#252/#253/#266/#267/#270/#272/#273/#281/#283/#285/#288/#296/#298`），以及演示种子 `FIND-SEED-00/01`（PR `#215` + `#231` `0ec91e71`，已在 `8687e1f7` 实证 `BANK=false/true` 双模双跑均 `exit=0` 幂等）；
+  - **截至 `8687e1f7` 仍 `OPEN`**：`FIND-DEF-04`（4 处全表扫描/N+1 随数据量退化与过期 `READY` 自提单未清理）、`FIND-DEF-08`（L4/L5/L6 覆盖缺口）以及 17 项 P2（含 `FIND-GATE-01/02`）。
 
 ### 问题 5：Phase 4.1 应该优先完成哪些具体场景？
 [phase4.1-execution-plan.md](./phase4.1-execution-plan.md) 已将缺口沉淀为 **44 条 11 要素齐全、去重后的可执行多角色 API 生命周期用例（31 P0 / 10 P1 / 3 P2）+ 2 项门禁收口配套任务**，直接复用 `Spring Boot + MySQL 8` 与现有 HTTP/Failsafe 夹具分 **`WP-P0-01`–`WP-P0-09`**（以及 `WP-P1`、`WP-P2`）工作包实施，**P0 必做优先顺序**：
@@ -153,25 +156,23 @@
 ### 问题 7：当前系统距离工程验收、演示验收及生产验收分别还有什么差距？
 | 验收阶段 | 当前就绪度 | 已达标项 | 剩余明确差距（放行前提） |
 |---|---|---|---|
-| **1. 工程验收**（Engineering Acceptance） | **接近达标（差 Phase 4.1 闭环与 P1 清零）** | `1c885b41` 10 层现有基线（488 Surefire + 74 MySQL IT + 185 交付门禁 + CLI 备份恢复）全绿，零 P0 缺陷 | ① 修复已实证 P1 缺陷（`Finding-G1`、`F-LC-01`、`F-LC-07`、`FIND-DEF-01`、`F-MP-01/02/04`、Web `F-FE-01~09`）；② 落地 Phase 4.1 的 **31 条 P0 真实 Spring+MySQL HTTP 生命周期用例**；③ 收口 5 个 `assumeTrue` IT 为 fail-fast 并接入孤儿小程序测试；④ 治理 PR 合并后执行增量复验 |
-| **2. 演示验收**（Demo / Pilot-Staging Acceptance） | **基本具备（局部小修后可演示）** | Web 管理端+商城端 `B001–B011`、Spring Boot + MySQL 8 + 沙箱微信/对公/物流演示路径跑通 | ① 修复 `FIND-SEED-01` 确保 `BANK_TRANSFER_ENABLED=true` 下演示数据脚本可重复幂等执行；② 修复 `F-ROLE-01`（审核员无法看未上架待审商品图）与 `F-LC-02`（新商家权限页无预设角色且预设角色误显编辑按钮）；③ 补齐微信小程序 15 页在真实微信开发者工具模拟器上的主链演示与截图留证 |
+| **1. 工程验收**（Engineering Acceptance） | **接近达标（治理增量复验已通过，差 Phase 4.1 与余下 2 项代码 P1）** | `1c885b41` 基线与 **`8687e1f7` 增量全集复验双绿**（564 Surefire + 29 `*IT` 75 MySQL + 466 FE + 68 Python + 194 交付门禁 + CLI 备份恢复 + 远端 CI Run `47303238471` 21/21），已清零 `Finding-G1`/`F-LC-07`/`F-MP-01~04`/Web `F-FE-01~09` 及 Tier A 竞态 | ① 修复剩余 2 项可编码 P1 缺陷（`F-LC-01` 待产品确认、`FIND-DEF-01` 电子面单恢复）；② 落地 Phase 4.1 的 **31 条 P0 真实 Spring+MySQL HTTP 生命周期用例**；③ 完成 `WP-P0-09` 收口 5 个 `assumeTrue` IT 为 fail-fast 并接入孤儿小程序测试 |
+| **2. 演示验收**（Demo / Pilot-Staging Acceptance） | **基本具备（种子双模幂等已闭环，局部小修后可演示）** | Web 管理端+商城端 `B001–B011`、Spring Boot + MySQL 8 + 沙箱演示路径跑通；`FIND-SEED-01`（`#231`）与前端竞态已闭环并通过 `8687e1f7` 双模双跑实证 | ① 修复 `F-ROLE-01`（审核员无法看未上架待审商品图）与 `F-LC-02`（新商家权限页无预设角色且预设角色误显编辑按钮）；② 补齐微信小程序 15 页在真实微信开发者工具模拟器上的完整主链演示与留证 |
 | **3. 生产验收**（Production / Commercial Go-Live） | **尚未就绪（缺全套 L5 小程序 + L6 外部渠道 + 业务签字 + 性能治理）** | 存储架构、安全门禁（`LIVE_MODE` 硬阻断沙箱、PII 加密、最小权限恢复）骨架已具备 | ① 完成工程验收与演示验收全部项；② 解决 `FIND-DEF-04` 四处全表扫描/N+1 退化与 `FIND-DEF-07` 多实例限流/过期自提单清理（并完成 Phase 4.3 生产形态容量验证）；③ 补齐 Web 非 `B001–B011` 页面与小程序 15 页真机 L5 验收（Phase 4.2）；④ 完成全部 6 项 L6 真实外部渠道实单/0.01 元实付联调、业务方 6 项规则拍板与正式 PRD/UAT 签字；⑤ 生产环境 MySQL 8.4 + Docker 硬化部署与首次真实备份恢复演练通过 |
 
 ---
 
-## 五、`PINNED_SHA` 之后主线变更与增量复验范围
+## 五、`PINNED_SHA` 之后治理收官全量增量复验结论（`1c885b41 → 8687e1f7`）
 
-自 `PINNED_SHA = 1c885b41` 锁定以来，可读性治理与缺陷修复轨道已并行合入/推进多个 PR。本基线严格保留 `1c885b41` 的完整实证结果；在治理 PR 合入完成后，必须按以下影响范围执行**增量复验**，不得直接沿用旧 SHA 结论覆盖新主线：
+任务 1 全仓可读性治理专项（Wave 0–Wave 4）已随 PR `#308` 正式收官于 **`FINAL_MAIN_SHA = 8687e1f7b06d28f7ecfb58db6ed6f55e7ee01a80`**（`1c885b41..8687e1f7` 共合入 **86 个提交**，`OPEN_PRS = 0`）。本基线完整保留 `1c885b41` 原始实证，并已在 `8687e1f7` 上完成全量增量复验（完整命令、时间戳与原始输出见 [baseline-results.md](./baseline-results.md) §6.3）：
 
-| 变更 PR / 状态 | 合入 SHA（或分支） | 改动范围 | 增量复验结论与后续必跑项 |
-|---|---|---|---|
-| **PR `#215`**（已合入） | `333f0846` | `tools/seed_demo.py`（对公样例改用自营商品） | 已由 `acc-mysql` 独立复验：Run 1 修复原 `422 BANK_SELF_OPERATED_ONLY`，但 **Run 2 发现新 P2 回归 `FIND-SEED-01`**；待 `FIND-SEED-01` 修复 PR 合入后复验 `BANK=true` 双跑幂等 |
-| **PR `#216`**（已合入） | `380f1c7e` | Web 商城 API 拆分、开票弹窗状态与 5 页游标修复 + 收紧棘轮 | 必跑：`build_console`、`test:fe-all`、`client-verification.cjs`、`live-behavioral-e2e.cjs`、`SpringMySqlBrowserE2EIT` 及分页游标回归 |
-| **PR `#217`**（已合入） | `75a5ebf8` | 小程序结算页事务恢复决策模块抽离与行为测试 | 必跑：`test:mp-checkjs`、`test:fe-all`、`client-verification.cjs` 及后续小程序模拟器实测 |
-| **PR `#219`**（已合入） | `6832ac03` | Wave 1 扫描盲区权限与错误码常量收口及治理台账同步 | 必跑：`mvn -Pmysql-it clean verify`、`verify.py`、`check_readability_ratchet.py` |
-| **PR `#222`**（已合入） | `6fe54971` | `CartViewProjector` 复杂度与行状态枚举收敛、`DashboardQueryService` 状态枚举与权限缺席契约锁定 | 必跑：`mvn -Pmysql-it clean verify`（含 `DashboardProjectionMySqlIT`/`DashboardQueryBenchmarkMySqlIT`）、`verify.py` |
-| **PR `#221`**（已合入） | `45598f46` | 商家端 `merchantApi.ts` 按业务域拆分并消除反向 UI 依赖 | 必跑：`build_console`、`test:fe-all`、`client-verification.cjs`、`live-behavioral-e2e.cjs`、`SpringMySqlBrowserE2EIT` |
-| **PR `#223`**（已合入） | `73731ce4` | 目录详情与列表富化读投影具名化、清零领域 Map 与收紧棘轮 | 必跑：`mvn -Pmysql-it clean verify`、`verify.py`、`http_acceptance.py --spawn`、`check_readability_ratchet.py` |
-| **PR `#224`**（已合入） | `c8332039` | 小程序商品详情视图模型与阶梯价模块抽离及行为测试 | 必跑：`test:mp-checkjs`、`test:fe-all`、`client-verification.cjs` 及后续小程序真模拟器核验 |
-| **PR `#228`**（已合入） | `9320b2af` | 修复 `Finding-G1`（`IdentityCases.hasActiveBuyerObligations` 退款终态判定）+ 双向回归测试 | 必跑：`mvn -Pmysql-it clean verify`（含 `AccountDeletionConcurrencyIT`）、Phase 4.1 `G-03` |
-| **在途 PR `#218`、`#220`、`#225`–`#227`、`#229`、`#231`、`#234`、`#235` 及后续 Wave 2/3/Fix PR**（未合入） | `CheckoutCases` / `ReconciliationCases` / Web & 小程序拆分 + `FIND-SEED-01`（`#231`）/ `F-LC-07` / `F-MP-01`（`#220`）/ `F-MP-02`（`#225`）/ `W2C-10` | 覆盖核心结算下单、对账、管理端与小程序多页及演示种子幂等 | 治理收官后需在新主线 SHA 上整体重跑 `pre_pr_check.py --all` + `mvn -Pmysql-it clean verify` + `SpringMySqlBrowserE2EIT` + `http_acceptance.py --spawn`，并同步开启 Phase 4.1 验收工作包 |
+| 复验维度 | `1c885b41` 原基线 | **`8687e1f7` 增量复验实测** | 结论 |
+|---|---:|---:|---|
+| **OpenAPI 契约与迁移锁** | `80/116/170/V1–V8/15/17` | `80/116/170/V1–V8/15/17`（0 漂移） | **零契约破坏** |
+| **可读性棘轮基线（GUARD-21~26）** | `189` 项（0 failures） | **`66` 项（0 failures；3 项指标归零）** | **单向收紧 -65.1%** |
+| **Java Surefire 单测与 ArchUnit** | 89 文件 / 90 套件 / `488/0/0/0` | **115 文件 / 116 套件 / `564/0/0/0`** | **+76 用例，0 回归** |
+| **Java Failsafe 真实 MySQL IT** | 28 `*IT` / `74/0/0/0`（5 `assumeTrue` 0 skip） | **29 `*IT` / `75/0/0/0`**（新增 `CheckoutSharedStockIdReservationIT` 闭环 `F-LC-07`，5 `assumeTrue` 0 skip） | **本地 8.0.31 & CI 8.4 双通过** |
+| **前端架构与行为单测（`test:fe-all`）** | 125 模块 / `289/289`（+ 孤儿 4/4） | **254 模块 / `466/466`**（+ 孤儿 4/4 仍未入 CI） | **+177 用例，0 违规** |
+| **Python / 客户端契约 / HTTP / 浏览器 E2E** | `64/64` / `46/0` / `74/0` / `11/0` | **`68/68` / `46/0` / `74/0` / `11/0`** | **全绿无回归** |
+| **`seed_demo.py` 双模双跑 + CLI 备份恢复** | `BANK=true` 失败（`FIND-SEED-00`） | **`BANK=false`（14/14）与 `BANK=true`（16/16）双跑全 `exit=0` 幂等 + `backup_market` & `restore_verify` 正负向最小权限全过** | **`FIND-SEED-00/01` 彻底闭环** |
+| **全栈交付门禁 & 远端 `main` CI** | `185/0` / Run `47252009263` 21/21 | **`194/0` / Run `47303238471` 21/21 `SUCCESS`（含 `DOCKER_SMOKE_OK` 12/0）** | **工程基线绿灯，可直接进入 Phase 4.1** |

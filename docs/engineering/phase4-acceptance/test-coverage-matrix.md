@@ -112,7 +112,7 @@
 | **H. 发票与财务** | 抬头、开票、PDF 交付、退款待红冲、红冲登记、净额重开 | **L4(全栈) + L5(Web B005)** | `SpringMySqlBrowserE2EIT`(B005)、`InvoiceClaimConcurrencyIT`、`EvidencePublicationIT`、`http_acceptance.py` | 多轮退款重开、`reject`/`profileDelete` 缺 L4 全栈；真实数电税控 `L6 = 0` |
 | **I. 系统治理与可靠性** | Flyway、21 类 PII 加密轮换、加密备份恢复、多实例租约、死锁重试、Docker 硬化 | **L4-DB / L4-Ops / L5(B010–B011)** | `FlywayMySqlIT`、`PiiEncryptionAndBackupIT`、`MultiInstanceJobCoordinationMySqlIT`、`JdbcContentionIT`、`docker_smoke.py` | **P0 空白**：缺真实 Spring Boot + MySQL 进程冷停止重启业务恢复闭环；`role.*`/`userStatus`/`deleteAccount` 缺 L3/L4 全栈 HTTP |
 | **前端：Web 四工作区** | 买家商城 / 商家台 / 代发门户 / 平台后台 | **L5(仅 B001–B011) / L2** | `SpringMySqlBrowserE2EIT`(B001–B011)、`test:fe-all`(28 文件 289 项) | 非 B001–B011 的审核/清仓/售后仲裁/对账/权限/代发门户缺真后端 L5 E2E |
-| **前端：微信小程序** | 15 个原生买家页面 | **L2**（+ 7 页模拟器静态渲染抽查） | `test:mp-checkjs`、`C001–C046`、`fe-miniprogram-catalog-ui.test.mjs` | **15 页全站缺 L5 端到端操作证据**；孤儿测试 `fe-mp-ui-invoice-history-193-194.test.mjs`(4 项) 未入 CI；正式 AppID/真机 `L6 = 0` |
+| **前端：微信小程序** | 15 个原生买家页面 | **L2**（+ 4 页 7 态模拟器静态渲染抽查） | `test:mp-checkjs`、`C001–C046`、`fe-miniprogram-catalog-ui.test.mjs` | **15 页全站缺 L5 端到端操作证据**；孤儿测试 `fe-mp-ui-invoice-history-193-194.test.mjs`(4 项) 未入 CI；正式 AppID/真机 `L6 = 0` |
 | **vNext 候选能力** | 企业采购组织、小数计量、跨店自动拆单、区域运费、二清分账 | **L0** | `docs/baseline/06..07`、`SDD-015/016` | **非首期试点缺失，不计入缺口** |
 
 ---
@@ -138,3 +138,18 @@
   8. **历史数据库性能/恢复专项均产于旧 SHA（`fe5058d4` 等）**，且缺乏生产级 binlog PITR 恢复链与 `FIND-DEF-04` 四处读路径代表体量压测（Phase 4.3）。
 - **L6 级空白（非工程可自证，待业务拍板与真实渠道接入）**：
   9. 真实微信普通商户号 0.01 元实付/回调/退款/发货上传、正式微信小程序 AppID 提审与真机联调、真实公司对公账户配置与实盘流水核验、真实物流轨迹/面单承运商接入、生产主机/托管 MySQL 8.4 部署与业务方 UAT 签收。
+
+---
+
+## 5. `FINAL_MAIN_SHA = 8687e1f7` 治理收官后测试覆盖增量对比（严格独立于 `1c885b41` 基线）
+
+> 上文第 1–4 节完整保留 `PINNED_SHA = 1c885b41` 盘点基准。截至治理收官提交 **`8687e1f7b06d28f7ecfb58db6ed6f55e7ee01a80`**（PR `#308`，`1c885b41..8687e1f7` 共 86 个合并提交），各层自动化测试资产增长与残余空白复核如下（实测明细见 [baseline-results.md](./baseline-results.md) §6.3）：
+
+| 验证维度 | `1c885b41` 基线 | `8687e1f7` 实测 | 增量变化与覆盖等级判定 |
+|---|---:|---:|---|
+| **Surefire 单元 / 架构 / 契约** | 89 文件 / 90 套件 / `488/0/0/0` | **115 文件 / 116 套件 / `564/0/0/0`** | **+26 文件 / +76 用例**（新增行为锁定与 `AccountDeletionRefundObligationTest`、`ResponseShapeRecordProjectionTest` 等特征回归测试，属 L2 增强） |
+| **Failsafe 真实 MySQL `*IT.java`** | 28 类 / `74/0/0/0` | **29 类 / `75/0/0/0`** | **+1 真 MySQL IT**（`CheckoutSharedStockIdReservationIT`，L4-DB 闭环 `F-LC-07`）；5 个 `Assumptions.assumeTrue` IT 仍在（本地与 CI 均 0 skip，`FIND-GATE-01` 仍 `OPEN`） |
+| **前端架构门禁 + `test:fe-all`** | 125 模块 / `289/289` | **254 模块 / `466/466`** | **+129 模块 / +177 行为与 RED→GREEN 单测**（覆盖 14 项 Web 与 3 项小程序独立修复，属 L2 增强）；孤儿测试 `fe-mp-ui-invoice-history-193-194.test.mjs`（4/4）仍未接入 CI（`FIND-GATE-02` 仍 `OPEN`） |
+| **Python 治理与脚本单测** | 9 文件 / `64/64` | **10 文件 / `68/68`** | **+4 项**（`test_seed_demo_idempotency.py` 闭环 `FIND-SEED-01`） |
+| **交付总门禁 `check_delivery.py`** | `185/0` | **`194/0`** | **+9 项**；远端 `main@8687e1f7` Run `47303238471` 21/21 `SUCCESS` |
+| **核心结构性空白（L4 全栈 / L5 小程序 / L6 外部渠道）** | `http_acceptance` 35/80（File）、5 条链缺 L4 全栈、小程序 L5=0、L6=0 | **核心结构性空白未消除**（注：并行治理轨道对结算/详情/订单/售后重构补充了模拟器前后截图对比，但非 15 页全链自动化 L5 E2E） | 仍需按 [phase4.1-execution-plan.md](./phase4.1-execution-plan.md) 推进 Phase 4.1（44 用例 + `WP-P0-09`）、Phase 4.2 与 L6 门禁 |
