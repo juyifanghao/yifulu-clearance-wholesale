@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useReducer,
+  useRef,
   useState,
   type ChangeEvent,
 } from "react";
@@ -38,9 +39,13 @@ import {
 } from "./store-settings/StorefrontProfileCard";
 import {
   createInitialStoreProfileState,
+  createMerchantWriteGate,
   formatPickupPointCopyText,
+  isGateActive,
+  resetMerchantWriteGate,
   resolveStoreSettingsPermissions,
   storeProfileReducer,
+  validateStorefrontSave,
 } from "./store-settings/storeProfileReducer";
 
 export function StoreSettingsPage({
@@ -108,9 +113,20 @@ export function StoreSettingsPage({
   const [copiedPointId, setCopiedPointId] = useState<string | null>(null);
 
   const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const gateRef = useRef(createMerchantWriteGate());
 
-  // Immediately clear stale shop state when merchantId changes
   useEffect(() => {
+    const gate = gateRef.current;
+    gate.mounted = true;
+    return () => {
+      gate.mounted = false;
+      resetMerchantWriteGate(gate);
+    };
+  }, []);
+
+  // Immediately clear stale shop state and active write locks when merchantId changes
+  useEffect(() => {
+    resetMerchantWriteGate(gateRef.current);
     dispatchProfile({
       type: "RESET_MERCHANT",
       sellerType: initialSellerType,
@@ -119,6 +135,8 @@ export function StoreSettingsPage({
     setPickupPoints([]);
     setPointDrawer(null);
     setPointsLoadError(null);
+    setTogglingPointId(null);
+    setCopiedPointId(null);
   }, [effectiveMerchantId, initialSellerType, merchantName]);
 
   const loadAll = useCallback(async () => {
@@ -213,60 +231,44 @@ export function StoreSettingsPage({
   const onUploadLogo = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
-    if (profile.storefrontLoadError) return;
+    const gate = gateRef.current;
+    if (!file || profile.storefrontLoadError || gate.uploadingLogo) return;
+    const reqEpoch = gate.epoch;
+    gate.uploadingLogo = true;
     dispatchProfile({ type: "UPLOAD_START" });
     try {
       const id = api.isLive()
         ? await uploadProductImage(file)
         : `mock_logo_${Date.now()}`;
+      if (!isGateActive(gate, reqEpoch)) return;
       const localUrl = URL.createObjectURL(file);
       api.cacheEvidenceUrl(id, localUrl);
-      dispatchProfile({
-        type: "UPLOAD_SUCCESS",
-        logoRef: id,
-        logoPreview: localUrl,
-      });
+      dispatchProfile({ type: "UPLOAD_SUCCESS", logoRef: id, logoPreview: localUrl });
       onNotify("店铺标志图片上传成功，点击保存后正式生效", "info");
     } catch (error) {
-      dispatchProfile({
-        type: "UPLOAD_ERROR",
-        error: formatMerchantError(error, "上传店铺标志图片失败"),
-      });
+      if (isGateActive(gate, reqEpoch)) {
+        dispatchProfile({ type: "UPLOAD_ERROR", error: formatMerchantError(error, "上传店铺标志图片失败") });
+      }
     } finally {
-      dispatchProfile({ type: "UPLOAD_END" });
+      if (gate.epoch === reqEpoch) gate.uploadingLogo = false;
+      if (isGateActive(gate, reqEpoch)) dispatchProfile({ type: "UPLOAD_END" });
     }
   };
 
   const handleSaveShop = async () => {
-    if (profile.storefrontLoadError || profile.loadingShop) {
-      dispatchProfile({
-        type: "SET_SHOP_ERROR",
-        error: "店铺原资料尚未成功加载，请点击重新加载后再修改保存",
-      });
+    const gate = gateRef.current;
+    if (gate.savingShop) return;
+    const validationError = validateStorefrontSave(
+      profile,
+      canEditShop,
+      canSaveStorefrontState,
+    );
+    if (validationError) {
+      dispatchProfile({ type: "SET_SHOP_ERROR", error: validationError });
       return;
     }
-    if (!canEditShop) {
-      dispatchProfile({
-        type: "SET_SHOP_ERROR",
-        error: "当前岗位无店铺资料编辑权限",
-      });
-      return;
-    }
-    if (!canSaveStorefrontState) {
-      dispatchProfile({
-        type: "SET_SHOP_ERROR",
-        error: "商家尚未通过准入审核，暂不可保存公开店铺资料",
-      });
-      return;
-    }
-    if (!profile.shopName.trim()) {
-      dispatchProfile({
-        type: "SET_SHOP_ERROR",
-        error: "请填写公开展示店铺名称",
-      });
-      return;
-    }
+    const reqEpoch = gate.epoch;
+    gate.savingShop = true;
     dispatchProfile({ type: "SAVE_START" });
     try {
       const payload = {
@@ -280,28 +282,24 @@ export function StoreSettingsPage({
       if (api.isLive()) {
         await saveMerchantStorefront(payload);
       }
-      onShopSaved?.({
-        merchantId: effectiveMerchantId,
-        shopName: payload.shopName,
-        logoRef: payload.logoRef,
-        intro: payload.intro,
-        servicePhone: payload.servicePhone,
-        pickupAddress: payload.pickupAddress,
-        categories: profile.approvedCategories,
-      });
+      if (!isGateActive(gate, reqEpoch)) return;
+      onShopSaved?.({ ...payload, categories: profile.approvedCategories });
       onNotify("店铺展示设置已同步更新", "success");
     } catch (error) {
-      dispatchProfile({
-        type: "SAVE_ERROR",
-        error: formatMerchantError(error, "保存店铺设置失败"),
-      });
+      if (isGateActive(gate, reqEpoch)) {
+        dispatchProfile({ type: "SAVE_ERROR", error: formatMerchantError(error, "保存店铺设置失败") });
+      }
     } finally {
-      dispatchProfile({ type: "SAVE_END" });
+      if (gate.epoch === reqEpoch) gate.savingShop = false;
+      if (isGateActive(gate, reqEpoch)) dispatchProfile({ type: "SAVE_END" });
     }
   };
 
   const handleTogglePoint = async (item: PickupPointItem) => {
-    if (!canManagePickupPoints || !isMerchantActive) return;
+    const gate = gateRef.current;
+    if (!canManagePickupPoints || !isMerchantActive || gate.togglingIds.has(item.id)) return;
+    const reqEpoch = gate.epoch;
+    gate.togglingIds.add(item.id);
     setTogglingPointId(item.id);
     try {
       const nextEnabled = !item.enabled;
@@ -315,27 +313,36 @@ export function StoreSettingsPage({
             enabled: nextEnabled,
           })
         : { ...item, enabled: nextEnabled, version: item.version + 1 };
-      setPickupPoints((prev) =>
-        prev.map((p) => (p.id === item.id ? updated : p)),
-      );
+      if (!isGateActive(gate, reqEpoch)) return;
+      setPickupPoints((prev) => prev.map((p) => (p.id === item.id ? updated : p)));
       onNotify(
-        nextEnabled
-          ? `网点「${item.name}」已启用`
-          : `网点「${item.name}」已停用`,
+        nextEnabled ? `网点「${item.name}」已启用` : `网点「${item.name}」已停用`,
         "success",
       );
     } catch (error) {
-      onNotify(formatMerchantError(error, "更新网点状态失败"), "warning");
+      if (isGateActive(gate, reqEpoch)) {
+        onNotify(formatMerchantError(error, "更新网点状态失败"), "warning");
+      }
     } finally {
-      setTogglingPointId(null);
+      if (gate.epoch === reqEpoch) gate.togglingIds.delete(item.id);
+      if (isGateActive(gate, reqEpoch)) {
+        setTogglingPointId((cur) => (cur === item.id ? null : cur));
+      }
     }
   };
 
   const handleCopyPoint = async (pt: PickupPointItem) => {
+    const gate = gateRef.current;
+    const reqEpoch = gate.epoch;
     const ok = await copyTextToClipboard(formatPickupPointCopyText(pt));
+    if (!isGateActive(gate, reqEpoch)) return;
     if (ok) {
       setCopiedPointId(pt.id);
-      window.setTimeout(() => setCopiedPointId(null), 1500);
+      if (gate.copyTimer !== null) window.clearTimeout(gate.copyTimer);
+      gate.copyTimer = window.setTimeout(() => {
+        gate.copyTimer = null;
+        if (isGateActive(gate, reqEpoch)) setCopiedPointId(null);
+      }, 1500);
       onNotify(`已复制「${pt.name}」地址与电话`, "success");
     } else {
       onNotify("当前环境不支持自动复制，请手动复制", "warning");
@@ -411,11 +418,13 @@ export function StoreSettingsPage({
 
       {pointDrawer && (
         <PickupPointDrawer
+          key={`${effectiveMerchantId}:${pointDrawer.mode}:${pointDrawer.mode === "edit" ? pointDrawer.item.id : "new"}`}
           merchantId={effectiveMerchantId}
           mode={pointDrawer.mode}
           initial={pointDrawer.mode === "edit" ? pointDrawer.item : undefined}
           onClose={() => setPointDrawer(null)}
           onSaved={(saved) => {
+            if (saved.merchantId && saved.merchantId !== effectiveMerchantId) return;
             setPickupPoints((prev) => {
               const exists = prev.some((item) => item.id === saved.id);
               return exists

@@ -737,4 +737,385 @@ describe("StoreSettingsPage behavior characterization", () => {
     assert.match(dom.container.textContent, /二号合作品牌仓/);
     assert.doesNotMatch(dom.container.textContent, /被污染的一号旧店/);
   });
+
+  test("in-flight logo upload from merchant A never contaminates merchant B after switch", async (t) => {
+    const dom = installFakeDom(t);
+    const uploadDeferred = createDeferred();
+    const notices = [];
+    const saved = [];
+
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const u = String(url);
+      if (u === "/api/shops/mer_1") {
+        return Response.json({
+          data: {
+            merchantId: "mer_1",
+            sellerType: "FACTORY",
+            shopName: "一号旧店",
+            logoRef: "",
+            intro: "",
+            servicePhone: "",
+            pickupAddress: "",
+            categories: [],
+          },
+        });
+      }
+      if (u === "/api/shops/mer_2") {
+        return Response.json({
+          data: {
+            merchantId: "mer_2",
+            sellerType: "THIRD_PARTY",
+            shopName: "二号新店",
+            logoRef: "",
+            intro: "",
+            servicePhone: "",
+            pickupAddress: "",
+            categories: [],
+          },
+        });
+      }
+      if (u.startsWith("/api/query?") && u.includes("pickupPoints")) {
+        return Response.json({ data: { items: [], nextCursor: null } });
+      }
+      if (u === "/api/commands/evidence.upload") {
+        return uploadDeferred.promise;
+      }
+      throw new Error(`Unexpected fetch: ${u}`);
+    });
+
+    const origCreateObjectURL = URL.createObjectURL;
+    URL.createObjectURL = () => "blob:mock-logo-mer-1";
+    t.after(() => {
+      URL.createObjectURL = origCreateObjectURL;
+    });
+
+    const root = await dom.mount(
+      createElement(StoreSettingsPage, {
+        merchantId: "mer_1",
+        merchantName: "一号旧店",
+        merchantState: "ACTIVE",
+        access: makeAccess(["merchant.shop.edit"], "mer_1"),
+        onShopSaved: (next) => saved.push(next),
+        onNotify: (text, tone) => notices.push({ text, tone }),
+      }),
+    );
+
+    const fileInput = findOne(
+      dom.container,
+      (el) => el.tagName === "INPUT" && el.getAttribute("aria-label") === "上传店铺标识",
+      "logo file input",
+    );
+    const fakeFile = new File([new Uint8Array(64)], "logo.png", { type: "image/png" });
+    await act(async () => {
+      const props = getReactProps(fileInput);
+      props.onChange({ target: { files: [fakeFile], value: "C:\\logo.png" } });
+      await flushMicrotasks();
+    });
+
+    // Switch to mer_2 while mer_1 logo upload is still in-flight
+    await act(async () => {
+      root.render(
+        createElement(StoreSettingsPage, {
+          merchantId: "mer_2",
+          merchantName: "二号新店",
+          merchantState: "ACTIVE",
+          access: makeAccess(["merchant.shop.edit"], "mer_2"),
+          onShopSaved: (next) => saved.push(next),
+          onNotify: (text, tone) => notices.push({ text, tone }),
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    // Resolve stale mer_1 upload
+    await act(async () => {
+      uploadDeferred.resolve(
+        Response.json({ ok: true, txOutcome: "COMMITTED", data: { id: "ev_logo_mer_1" } }),
+      );
+      await flushMicrotasks();
+    });
+
+    assert.equal(
+      findElements(dom.container, (el) => el.tagName === "IMG" && el.getAttribute("src") === "blob:mock-logo-mer-1").length,
+      0,
+      "merchant A logo preview must not leak into merchant B banner",
+    );
+    assert.equal(notices.length, 0, "stale logo upload must not notify on merchant B");
+  });
+
+  test("handleSaveShop blocks same-frame double submit and suppresses stale callback after merchant switch", async (t) => {
+    const dom = installFakeDom(t);
+    const saveDeferred = createDeferred();
+    let saveCalls = 0;
+    const savedEvents = [];
+    const notices = [];
+
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const u = String(url);
+      if (u === "/api/shops/mer_1" || u === "/api/shops/mer_2") {
+        const id = u.endsWith("mer_1") ? "mer_1" : "mer_2";
+        return Response.json({
+          data: {
+            merchantId: id,
+            sellerType: "SELF_OPERATED",
+            shopName: id === "mer_1" ? "一号店" : "二号店",
+            logoRef: "",
+            intro: "",
+            servicePhone: "",
+            pickupAddress: "",
+            categories: [],
+          },
+        });
+      }
+      if (u.startsWith("/api/query?") && u.includes("pickupPoints")) {
+        return Response.json({ data: { items: [], nextCursor: null } });
+      }
+      if (u === "/api/commands/merchant.storefront") {
+        saveCalls += 1;
+        return saveDeferred.promise;
+      }
+      throw new Error(`Unexpected fetch: ${u}`);
+    });
+
+    const root = await dom.mount(
+      createElement(StoreSettingsPage, {
+        merchantId: "mer_1",
+        merchantName: "一号店",
+        merchantState: "ACTIVE",
+        access: makeAccess(["merchant.shop.edit"], "mer_1"),
+        onShopSaved: (next) => savedEvents.push(next),
+        onNotify: (text, tone) => notices.push({ text, tone }),
+      }),
+    );
+
+    const saveBtn = findOne(
+      dom.container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("保存店铺设置"),
+      "save shop button",
+    );
+    // Same-frame double click before React re-renders disabled state
+    await act(async () => {
+      const props = getReactProps(saveBtn);
+      props.onClick();
+      props.onClick();
+      await flushMicrotasks();
+    });
+    assert.equal(saveCalls, 1, "same-frame double click must submit merchant.storefront only once");
+
+    // Switch merchant while save is still in-flight
+    await act(async () => {
+      root.render(
+        createElement(StoreSettingsPage, {
+          merchantId: "mer_2",
+          merchantName: "二号店",
+          merchantState: "ACTIVE",
+          access: makeAccess(["merchant.shop.edit"], "mer_2"),
+          onShopSaved: (next) => savedEvents.push(next),
+          onNotify: (text, tone) => notices.push({ text, tone }),
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      saveDeferred.resolve(Response.json({ ok: true, txOutcome: "COMMITTED", data: {} }));
+      await flushMicrotasks();
+    });
+
+    assert.equal(savedEvents.length, 0, "stale save must not invoke onShopSaved after merchant switch");
+    assert.equal(notices.length, 0, "stale save must not notify after merchant switch");
+  });
+
+  test("handleTogglePoint blocks same-frame double click and suppresses stale mutation after merchant switch", async (t) => {
+    const dom = installFakeDom(t);
+    const toggleDeferred = createDeferred();
+    let toggleCalls = 0;
+    const notices = [];
+
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const u = String(url);
+      if (u === "/api/shops/mer_1" || u === "/api/shops/mer_2") {
+        const id = u.endsWith("mer_1") ? "mer_1" : "mer_2";
+        return Response.json({
+          data: {
+            merchantId: id,
+            sellerType: "SELF_OPERATED",
+            shopName: id === "mer_1" ? "一号店" : "二号店",
+            logoRef: "",
+            intro: "",
+            servicePhone: "",
+            pickupAddress: "",
+            categories: [],
+          },
+        });
+      }
+      if (u.startsWith("/api/query?") && u.includes("pickupPoints")) {
+        const isMer1 = u.includes("mer_1");
+        return Response.json({
+          data: {
+            items: isMer1 ? [makePoint({ id: "pp_shared", name: "一号网点" })] : [makePoint({ id: "pp_shared", merchantId: "mer_2", name: "二号网点", enabled: true })],
+            nextCursor: null,
+          },
+        });
+      }
+      if (u === "/api/commands/merchant.pickupPointUpdate") {
+        toggleCalls += 1;
+        return toggleDeferred.promise;
+      }
+      throw new Error(`Unexpected fetch: ${u}`);
+    });
+
+    const root = await dom.mount(
+      createElement(StoreSettingsPage, {
+        merchantId: "mer_1",
+        merchantName: "一号店",
+        merchantState: "ACTIVE",
+        access: makeAccess(["merchant.shop.edit", "merchant.pickup.verify"], "mer_1"),
+        onNotify: (text, tone) => notices.push({ text, tone }),
+      }),
+    );
+
+    const disableBtn = findOne(
+      dom.container,
+      (el) => el.tagName === "BUTTON" && el.textContent === "停用",
+      "disable pickup button",
+    );
+    await act(async () => {
+      const props = getReactProps(disableBtn);
+      props.onClick();
+      props.onClick();
+      await flushMicrotasks();
+    });
+    assert.equal(toggleCalls, 1, "same-frame double click must invoke pickupPointUpdate only once");
+
+    // Switch to mer_2 while toggle is in-flight
+    await act(async () => {
+      root.render(
+        createElement(StoreSettingsPage, {
+          merchantId: "mer_2",
+          merchantName: "二号店",
+          merchantState: "ACTIVE",
+          access: makeAccess(["merchant.shop.edit", "merchant.pickup.verify"], "mer_2"),
+          onNotify: (text, tone) => notices.push({ text, tone }),
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      toggleDeferred.resolve(
+        Response.json({
+          ok: true,
+          txOutcome: "COMMITTED",
+          data: makePoint({ id: "pp_shared", merchantId: "mer_1", name: "一号网点", enabled: false, version: 2 }),
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    assert.match(dom.container.textContent, /二号网点/);
+    assert.doesNotMatch(dom.container.textContent, /一号网点/);
+    assert.equal(notices.length, 0, "stale toggle must not notify on merchant B");
+  });
+
+  test("PickupPointDrawer blocks same-frame double submit and suppresses stale onSaved after merchant switch unmount", async (t) => {
+    const dom = installFakeDom(t);
+    const createDeferredReq = createDeferred();
+    let createCalls = 0;
+    const notices = [];
+
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const u = String(url);
+      if (u === "/api/shops/mer_1" || u === "/api/shops/mer_2") {
+        const id = u.endsWith("mer_1") ? "mer_1" : "mer_2";
+        return Response.json({
+          data: {
+            merchantId: id,
+            sellerType: "SELF_OPERATED",
+            shopName: id === "mer_1" ? "一号店" : "二号店",
+            logoRef: "",
+            intro: "",
+            servicePhone: "",
+            pickupAddress: "",
+            categories: [],
+          },
+        });
+      }
+      if (u.startsWith("/api/query?") && u.includes("pickupPoints")) {
+        return Response.json({ data: { items: [], nextCursor: null } });
+      }
+      if (u === "/api/commands/merchant.pickupPointCreate") {
+        createCalls += 1;
+        return createDeferredReq.promise;
+      }
+      throw new Error(`Unexpected fetch: ${u}`);
+    });
+
+    const root = await dom.mount(
+      createElement(StoreSettingsPage, {
+        merchantId: "mer_1",
+        merchantName: "一号店",
+        merchantState: "ACTIVE",
+        access: makeAccess(["merchant.shop.edit", "merchant.pickup.verify"], "mer_1"),
+        onNotify: (text, tone) => notices.push({ text, tone }),
+      }),
+    );
+
+    await clickEl(
+      findOne(dom.container, (el) => el.tagName === "BUTTON" && el.textContent.includes("新增自提门店"), "open create drawer"),
+    );
+    await changeValue(
+      findOne(dom.container, (el) => el.getAttribute("aria-label") === "自提网点名称", "point name"),
+      "一号新网点",
+    );
+    await changeValue(
+      findOne(dom.container, (el) => el.getAttribute("aria-label") === "自提网点地址", "point addr"),
+      "杭州市滨江区 99 号",
+    );
+    await changeValue(
+      findOne(dom.container, (el) => el.getAttribute("aria-label") === "自提网点电话", "point phone"),
+      "0571-88889999",
+    );
+
+    const submitBtn = findOne(
+      dom.container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("确认创建门店"),
+      "submit create point",
+    );
+    await act(async () => {
+      const props = getReactProps(submitBtn);
+      props.onClick();
+      props.onClick();
+      await flushMicrotasks();
+    });
+    assert.equal(createCalls, 1, "same-frame double submit in PickupPointDrawer must fire once");
+
+    // Switch merchant while create is still in-flight (closes/unmounts drawer)
+    await act(async () => {
+      root.render(
+        createElement(StoreSettingsPage, {
+          merchantId: "mer_2",
+          merchantName: "二号店",
+          merchantState: "ACTIVE",
+          access: makeAccess(["merchant.shop.edit", "merchant.pickup.verify"], "mer_2"),
+          onNotify: (text, tone) => notices.push({ text, tone }),
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      createDeferredReq.resolve(
+        Response.json({
+          ok: true,
+          txOutcome: "COMMITTED",
+          data: makePoint({ id: "pp_mer1_leaked", merchantId: "mer_1", name: "一号新网点" }),
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    assert.doesNotMatch(dom.container.textContent, /一号新网点/, "stale drawer save must not inject merchant A point into merchant B");
+    assert.equal(notices.length, 0, "stale drawer save must not notify on merchant B");
+  });
 });

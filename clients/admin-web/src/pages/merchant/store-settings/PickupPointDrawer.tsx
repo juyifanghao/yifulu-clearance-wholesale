@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../../components/ui";
 import { api } from "../../../services/api";
 import { formatMerchantError } from "../merchantApi";
@@ -38,6 +38,15 @@ export function PickupPointDrawer({
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const dirty =
     mode === "create"
@@ -52,6 +61,7 @@ export function PickupPointDrawer({
         );
 
   const submit = async () => {
+    if (submittingRef.current) return;
     if (!name.trim()) {
       setError("请填写门店或自提网点名称");
       return;
@@ -64,6 +74,7 @@ export function PickupPointDrawer({
       setError("请填写门店联系电话");
       return;
     }
+    submittingRef.current = true;
     setError("");
     setBusy(true);
     try {
@@ -87,6 +98,7 @@ export function PickupPointDrawer({
               enabled: true,
               updatedAt: new Date().toISOString(),
             };
+        if (!mountedRef.current) return;
         onSaved(created);
       } else if (initial) {
         const updated = api.isLive()
@@ -108,12 +120,18 @@ export function PickupPointDrawer({
               enabled,
               updatedAt: new Date().toISOString(),
             };
+        if (!mountedRef.current) return;
         onSaved(updated);
       }
     } catch (cause) {
-      setError(formatMerchantError(cause, "保存自提网点失败"));
+      if (mountedRef.current) {
+        setError(formatMerchantError(cause, "保存自提网点失败"));
+      }
     } finally {
-      setBusy(false);
+      submittingRef.current = false;
+      if (mountedRef.current) {
+        setBusy(false);
+      }
     }
   };
 
