@@ -854,6 +854,26 @@ def pay_order_for_demo(
     return {"channel": "TEST", "paymentId": payment["id"]}
 
 
+def find_seeded_paid_order(
+    orders: list[dict[str, Any]],
+    *,
+    listing_id: str,
+    delivery_method: str | None = None,
+) -> dict[str, Any] | None:
+    """定位已存在的单商品已付款演示订单，避免误命中未付款对公转账单或双行混批单。"""
+    for order in orders:
+        if order.get("paymentState") != "PAID":
+            continue
+        if order.get("state") in {"CANCELLED", "PAYMENT_EXCEPTION"}:
+            continue
+        if delivery_method is not None and order.get("delivery", {}).get("method") != delivery_method:
+            continue
+        lines = order.get("lines", [])
+        if len(lines) == 1 and lines[0].get("listingId") == listing_id:
+            return order
+    return None
+
+
 def seed_demo(
     base_url: str,
     admin_login: str,
@@ -1334,14 +1354,10 @@ def seed_demo(
 
     # 7.2 已付款待发货批发订单（S04 订单发货 - 快递物流）
     shop_orders = client.query_items("orders", buyer_shop["token"], scope="buyer")
-    paid_wait_ship = next(
-        (
-            o
-            for o in shop_orders
-            if o.get("delivery", {}).get("method") == "SHIP"
-            and any(line.get("listingId") == bin_offer["id"] for line in o.get("lines", []))
-        ),
-        None,
+    paid_wait_ship = find_seeded_paid_order(
+        shop_orders,
+        listing_id=bin_offer["id"],
+        delivery_method="SHIP",
     )
     if not paid_wait_ship:
         preview_ship = client.cmd(
@@ -1372,14 +1388,10 @@ def seed_demo(
     sample_summary["paidPendingShipOrderId"] = paid_wait_ship["id"]
 
     # 7.3 二号直营店已备货待自提核销订单（附真实 8 位提货码）
-    pickup_ready_order = next(
-        (
-            o
-            for o in shop_orders
-            if o.get("delivery", {}).get("method") == "PICKUP"
-            and any(line.get("listingId") == shelf_offer["id"] for line in o.get("lines", []))
-        ),
-        None,
+    pickup_ready_order = find_seeded_paid_order(
+        shop_orders,
+        listing_id=shelf_offer["id"],
+        delivery_method="PICKUP",
     )
     pickup_shipment_id = ""
     pickup_code = ""
@@ -1450,13 +1462,9 @@ def seed_demo(
 
     # 7.4 已签收批发订单 + 待处理售后申请单（演示商家审核售后 -> 申请退款 -> 财务模拟原路退款）
     personal_orders = client.query_items("orders", buyer_personal["token"], scope="buyer")
-    completed_order = next(
-        (
-            o
-            for o in personal_orders
-            if any(line.get("listingId") == cup500_offer["id"] for line in o.get("lines", []))
-        ),
-        None,
+    completed_order = find_seeded_paid_order(
+        personal_orders,
+        listing_id=cup500_offer["id"],
     )
     if not completed_order:
         preview_cup = client.cmd(
@@ -1527,13 +1535,9 @@ def seed_demo(
     sample_summary["openAfterSalesId"] = open_aftersales["id"]
 
     # 7.5 自营一件代发已付款订单 -> 自动拆分生成待处理代发派单（供 #supplier 与 #merchant 代发页即开即看）
-    dropship_order = next(
-        (
-            o
-            for o in shop_orders
-            if any(line.get("listingId") == drop_tape_offer["id"] for line in o.get("lines", []))
-        ),
-        None,
+    dropship_order = find_seeded_paid_order(
+        shop_orders,
+        listing_id=drop_tape_offer["id"],
     )
     if not dropship_order:
         preview_drop = client.cmd(
