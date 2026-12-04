@@ -219,7 +219,7 @@ public final class ReadAccessPolicy {
         } else if (view.equals("categories")) {
             authorization.platform(tx, actor, PermissionCatalog.PLATFORM_CATALOG_MANAGE);
         } else if (view.equals("outbox")) {
-            authorization.role(tx, actor, "ADMIN");
+            authorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN);
         } else if (view.equals("reconciliation")) {
             authorization.platform(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
         } else if ("platform".equals(scope)) {
@@ -255,7 +255,7 @@ public final class ReadAccessPolicy {
         if (!NO_OWNER_FAST_PATH_KINDS.contains(kind) && target.ownerId().equals(actor.userId())) {
             return;
         }
-        if (authorization.platformRoles(tx, actor).contains("ADMIN")) {
+        if (authorization.platformRoles(tx, actor).contains(PermissionCatalog.ROLE_ADMIN)) {
             return;
         }
         if (Set.of("roles", "roleBindings").contains(kind)) {

@@ -458,7 +458,7 @@ public final class AuthorizationCases {
             ReadRepository tx, Actor actor, RoleScopeType scope, String scopeId, boolean requireActiveMerchant) {
         require(scope != null, IdentityErrorCode.INVALID_ROLE_SCOPE);
         if (scope.isPlatform()) {
-            authorization.role(tx, actor, "ADMIN");
+            authorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN);
         } else {
             String normalizedId = scope.normalizeScopeId(scopeId);
             var merchant = authorization.merchant(tx, actor, normalizedId, PermissionCatalog.MERCHANT_STAFF_MANAGE);
@@ -478,7 +478,7 @@ public final class AuthorizationCases {
     }
 
     public boolean hasOtherActiveAdmin(Repository tx, String excludedUserId) {
-        String adminRoleId = presetRoleId(RoleScopeType.PLATFORM, "", "ADMIN");
+        String adminRoleId = presetRoleId(RoleScopeType.PLATFORM, "", PermissionCatalog.ROLE_ADMIN);
         tx.findForUpdate(RoleDefinition.class, adminRoleId);
         return hasOtherActiveAdmin(tx, adminRoleId, excludedUserId);
     }

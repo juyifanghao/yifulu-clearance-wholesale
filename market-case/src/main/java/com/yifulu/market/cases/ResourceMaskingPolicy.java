@@ -39,7 +39,7 @@ final class ResourceMaskingPolicy {
     }
 
     boolean isPlatformAdminOrReconciler(ReadRepository tx, Actor actor) {
-        return authorization.platformRoles(tx, actor).contains("ADMIN")
+        return authorization.platformRoles(tx, actor).contains(PermissionCatalog.ROLE_ADMIN)
                 || authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_RECONCILIATION_READ);
     }
 

@@ -74,21 +74,24 @@ public final class IdentityCases {
             var old = tx.claimOwner("login", normalized);
             if (old.isPresent()) {
                 var existing = tx.get(UserAccount.class, old.get());
-                boolean alreadyAdmin = actorAuthorization.platformRolesForUser(tx, existing.id()).contains("ADMIN")
-                        || existing.platformRoles().contains("ADMIN");
+                boolean alreadyAdmin = actorAuthorization.platformRolesForUser(tx, existing.id())
+                        .contains(PermissionCatalog.ROLE_ADMIN)
+                        || existing.platformRoles().contains(PermissionCatalog.ROLE_ADMIN);
                 boolean passwordMatches = !existing.passwordHash().isBlank()
                         && runtime.security().verifyPassword(password, existing.passwordHash());
                 if (!alreadyAdmin && !passwordMatches)
                     throw new IllegalStateException(
                             "Refusing to grant ADMIN to pre-existing non-admin account with mismatched password: "
                                     + normalized);
-                authorization.replacePresetRoles(tx, existing.id(), RoleScopeType.PLATFORM, "", Set.of("ADMIN"));
+                authorization.replacePresetRoles(tx, existing.id(), RoleScopeType.PLATFORM, "",
+                        Set.of(PermissionCatalog.ROLE_ADMIN));
                 return existing;
             }
             var user = new UserAccount(runtime.id("usr"), 0, normalized, hash, "", Set.of(), true);
             tx.claim("login", normalized, user.id());
             tx.save(user, -1);
-            authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "", Set.of("ADMIN"));
+            authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "",
+                    Set.of(PermissionCatalog.ROLE_ADMIN));
             return user;
         });
     }
@@ -199,16 +202,18 @@ public final class IdentityCases {
     }
     public UserAccount grant(Actor actor, String key, ScalarRequests.RoleChange cmd) {
         return commandKernel.write(actor, CommandId.PLATFORM_ROLES, key, cmd, UserAccount.class,
-                tx -> actorAuthorization.role(tx, actor, "ADMIN"), tx -> {
+                tx -> actorAuthorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN), tx -> {
                     require(cmd.roles() != null
                             && cmd.roles().stream().allMatch(Objects::nonNull)
-                            && Set.of("REVIEWER", "FINANCE", "SUPPORT").containsAll(cmd.roles()),
+                            && Set.of(PermissionCatalog.ROLE_REVIEWER, PermissionCatalog.ROLE_FINANCE,
+                                    PermissionCatalog.ROLE_SUPPORT).containsAll(cmd.roles()),
                             IdentityErrorCode.INVALID_PLATFORM_ROLES);
                     var user = tx.getForUpdate(UserAccount.class, cmd.userId());
                     if (!cmd.roles().isEmpty()) {
                         require(user.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
                     }
-                    require(!actorAuthorization.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"),
+                    require(!actorAuthorization.platformRolesForUser(tx, cmd.userId())
+                            .contains(PermissionCatalog.ROLE_ADMIN),
                             IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE);
                     authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "", cmd.roles());
                     eventJournal.emit(tx, actor, OutboxEventType.PLATFORM_ROLES_CHANGED, user);
@@ -217,12 +222,13 @@ public final class IdentityCases {
     }
     public UserAccount changeStatus(Actor actor, String key, ScalarRequests.UserStatusChange cmd) {
         return commandKernel.write(actor, CommandId.PLATFORM_USER_STATUS, key, cmd, UserAccount.class,
-                tx -> actorAuthorization.role(tx, actor, "ADMIN"), tx -> {
+                tx -> actorAuthorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN), tx -> {
                     Checks.text(cmd.reason(), "REASON", 500);
                     require(!actor.userId().equals(cmd.userId()), CommonErrorCode.SELF_DISABLE_FORBIDDEN);
                     var user = tx.getForUpdate(UserAccount.class, cmd.userId());
                     require(!user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
-                    require(!actorAuthorization.platformRolesForUser(tx, cmd.userId()).contains("ADMIN"),
+                    require(!actorAuthorization.platformRolesForUser(tx, cmd.userId())
+                            .contains(PermissionCatalog.ROLE_ADMIN),
                             IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE);
                     var updated = user.setEnabled(cmd.enabled());
                     tx.save(updated, user.version());
@@ -238,8 +244,8 @@ public final class IdentityCases {
             // 1. 锁定账号并校验注销前置约束（末位管理员保底、店铺/供应商解绑与买家未完结义务）
             require(cmd != null && "DELETE".equals(cmd.confirmation()), IdentityErrorCode.INVALID_CONFIRMATION);
             var user = actorAuthorization.lockActiveUser(tx, actor);
-            if (actorAuthorization.platformRolesForUser(tx, user.id()).contains("ADMIN")
-                    || user.platformRoles().contains("ADMIN")) {
+            if (actorAuthorization.platformRolesForUser(tx, user.id()).contains(PermissionCatalog.ROLE_ADMIN)
+                    || user.platformRoles().contains(PermissionCatalog.ROLE_ADMIN)) {
                 require(authorization.hasOtherActiveAdmin(tx, user.id()),
                         IdentityErrorCode.LAST_ADMIN_CANNOT_BE_REMOVED);
             }
