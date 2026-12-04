@@ -300,10 +300,26 @@ export default function useSample() {
         self.assertNotIn("clients/mini-program/generated/commands.js", file_lines)
 
         # Multi-component file must report components separately, not merged.
-        self.assertIn("clients/admin-web/src/pages/Buyer.tsx#AuthFormCore", use_state)
-        self.assertIn("clients/admin-web/src/pages/Buyer.tsx#MerchantApplyFormCore", use_state)
-        self.assertGreater(use_state["clients/admin-web/src/pages/Buyer.tsx#AuthFormCore"], 0)
-        self.assertGreater(use_state["clients/admin-web/src/pages/Buyer.tsx#MerchantApplyFormCore"], 0)
+        self.assertIn(
+            "clients/admin-web/src/pages/storefront/StorefrontWidgets.tsx#MultiImageUploadGrid",
+            use_state,
+        )
+        self.assertIn(
+            "clients/admin-web/src/pages/storefront/StorefrontWidgets.tsx#SingleImageUploadCard",
+            use_state,
+        )
+        self.assertGreater(
+            use_state[
+                "clients/admin-web/src/pages/storefront/StorefrontWidgets.tsx#MultiImageUploadGrid"
+            ],
+            0,
+        )
+        self.assertGreater(
+            use_state[
+                "clients/admin-web/src/pages/storefront/StorefrontWidgets.tsx#SingleImageUploadCard"
+            ],
+            0,
+        )
 
         # Custom hooks must not be misclassified as components.
         self.assertFalse(any(key.startswith("clients/admin-web/src/hooks/") for key in use_state))
