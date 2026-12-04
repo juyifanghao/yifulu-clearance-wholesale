@@ -646,6 +646,8 @@ async function registerChecks(ctx) {
         "pages/finance/ReconciliationSection.tsx",
         "pages/PlatformFinancePage.tsx",
         "pages/storefront/CheckoutModal.tsx",
+        "pages/storefront/checkout/CheckoutDeliverySection.tsx",
+        "pages/storefront/checkout/CheckoutNoticesAndSummary.tsx",
         "pages/storefront/checkout/CheckoutPaymentStep.tsx",
         "pages/storefront/checkout/CheckoutDoneStep.tsx",
         "pages/storefront/BuyerCenterView.tsx",

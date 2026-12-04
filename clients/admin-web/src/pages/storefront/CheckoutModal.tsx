@@ -16,7 +16,6 @@ import type {
   ShopDetail,
 } from "./storefrontTypes";
 import {
-  resolveCheckoutLineLabel,
   resolveCheckoutPrimaryAction,
   shouldOverwriteRepreviewError,
   stripNegotiatedQuotations,
@@ -32,8 +31,6 @@ import {
   readUserAddressBook,
 } from "./buyerAddressBook";
 import {
-  catalogImageIds,
-  formatYuan,
   sortPickupPoints,
   supportsPickup,
   supportsShipping,
@@ -41,13 +38,14 @@ import {
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import { executeCheckoutSubmit } from "./checkoutTxController";
 import {
-  computeCheckoutLineFallbackPricing,
   isCheckoutQuoteExpired,
   validateCheckoutDeliveryInput,
   type CheckoutContactInput,
 } from "./checkout/checkoutQuotePricing";
 import { useCheckoutQuotePreview } from "./checkout/useCheckoutQuotePreview";
+import { CheckoutDeliverySection } from "./checkout/CheckoutDeliverySection";
 import { CheckoutDoneStep } from "./checkout/CheckoutDoneStep";
+import { CheckoutNoticesAndSummary } from "./checkout/CheckoutNoticesAndSummary";
 import { CheckoutPaymentStep } from "./checkout/CheckoutPaymentStep";
 import {
   readPendingCheckoutHandle,
@@ -55,12 +53,7 @@ import {
   subscribeTxHandles,
   type TxRecoveryHandle,
 } from "../../services/txRecoveryStore";
-import {
-  PriceDisplay,
-  ProductPhoto,
-  SellerBadge,
-  SfIcon,
-} from "./StorefrontIcons";
+import { SfIcon } from "./StorefrontIcons";
 
 export function CheckoutModal({
   user,
@@ -758,543 +751,64 @@ export function CheckoutModal({
               </div>
             ) : (
               <>
-                <div className="sf-delivery-toggle-wrap">
-                  <span className="sf-section-label">配送方式</span>
-                  <div className="sf-delivery-toggle" role="tablist">
-                    {canShip && (
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={method === "SHIP"}
-                        className={`sf-delivery-tab ${method === "SHIP" ? "is-active" : ""}`}
-                        onClick={() => setMethod("SHIP")}
-                      >
-                        <SfIcon name="truck" size={18} />
-                        <div>
-                          <b>快递寄送</b>
-                          <small>送货上门 · 物流可查</small>
-                        </div>
-                      </button>
-                    )}
-                    {canPickup && (
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={method === "PICKUP"}
-                        className={`sf-delivery-tab ${method === "PICKUP" ? "is-active" : ""}`}
-                        onClick={() => setMethod("PICKUP")}
-                      >
-                        <SfIcon name="location" size={18} />
-                        <div>
-                          <b>门店自提</b>
-                          <small>凭提货码到店取货</small>
-                        </div>
-                        <em className="sf-free-badge">免运费</em>
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <CheckoutDeliverySection
+                  canShip={canShip}
+                  canPickup={canPickup}
+                  method={method}
+                  pickupPoints={pickupPoints}
+                  pickupPointId={pickupPointId}
+                  shopPickupAddress={shop?.pickupAddress}
+                  addressBook={addressBook}
+                  selectedAddressId={selectedAddressId}
+                  receiver={receiver}
+                  phone={phone}
+                  address={address}
+                  isDemoEnv={isDemoEnv}
+                  onMethodChange={setMethod}
+                  onPickupPointChange={setPickupPointId}
+                  onSelectSavedAddress={handleSelectSavedAddress}
+                  onResetNewAddress={() => {
+                    setSelectedAddressId("NEW");
+                    setReceiver("");
+                    setPhone("");
+                    setAddress("");
+                  }}
+                  onFillDemoAddress={handleFillDemoAddress}
+                  onReceiverChange={setReceiver}
+                  onPhoneChange={setPhone}
+                  onAddressChange={setAddress}
+                  onBlurPreview={triggerBlurPreview}
+                />
 
-                {method === "PICKUP" ? (
-                  <div className="sf-pickup-selector">
-                    {pickupPoints.length > 0 ? (
-                      <>
-                        <span className="sf-section-label">
-                          选择自提门店（{pickupPoints.length} 家）
-                        </span>
-                        <div className="sf-store-cards">
-                          {pickupPoints.map((pt) => {
-                            const selected = pickupPointId === pt.id;
-                            return (
-                              <button
-                                key={pt.id}
-                                type="button"
-                                className={`sf-store-card ${selected ? "is-selected" : ""}`}
-                                onClick={() => setPickupPointId(pt.id)}
-                              >
-                                <div className="sf-store-card-top">
-                                  <span className="sf-store-idx">自提点</span>
-                                  <b>{pt.name}</b>
-                                  {selected && (
-                                    <span className="sf-store-check">
-                                      <SfIcon name="check" size={14} />
-                                    </span>
-                                  )}
-                                </div>
-                                <p>{pt.address}</p>
-                                <small>
-                                  {pt.businessHours
-                                    ? `营业 ${pt.businessHours}`
-                                    : "支持预约自提"}
-                                  {pt.contactPhone ? ` · ${pt.contactPhone}` : ""}
-                                </small>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </>
-                    ) : (
-                      <div className="sf-legacy-pickup-note">
-                        <SfIcon name="location" size={16} />
-                        <span>
-                          自提地址：
-                          {shop?.pickupAddress ||
-                            "下单后凭提货码前往店铺仓库提货"}
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="sf-address-section-head">
-                      <span className="sf-section-label">提货联系人</span>
-                      {!receiver && !phone && isDemoEnv && (
-                        <button
-                          type="button"
-                          className="sf-demo-fill-chip"
-                          onClick={handleFillDemoAddress}
-                        >
-                          填入示例提货人
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="sf-contact-inline">
-                      <label>
-                        <span>提货人姓名 *</span>
-                        <input
-                          type="text"
-                          value={receiver}
-                          onChange={(e) => setReceiver(e.target.value)}
-                          onBlur={triggerBlurPreview}
-                          placeholder="请输入提货人姓名"
-                        />
-                      </label>
-                      <label>
-                        <span>联系手机 *</span>
-                        <input
-                          type="tel"
-                          value={phone}
-                          onChange={(e) => setPhone(e.target.value)}
-                          onBlur={triggerBlurPreview}
-                          placeholder="用于接收备货通知"
-                        />
-                      </label>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="sf-ship-address-box">
-                    <div className="sf-address-section-head">
-                      <span className="sf-section-label">收货地址</span>
-                      <div className="sf-address-head-actions">
-                        {addressBook.length > 0 && selectedAddressId !== "NEW" && (
-                          <button
-                            type="button"
-                            className="sf-link-btn"
-                            onClick={() => {
-                              setSelectedAddressId("NEW");
-                              setReceiver("");
-                              setPhone("");
-                              setAddress("");
-                            }}
-                          >
-                            + 使用新地址
-                          </button>
-                        )}
-                        {addressBook.length === 0 && isDemoEnv && (
-                          <button
-                            type="button"
-                            className="sf-demo-fill-chip"
-                            onClick={handleFillDemoAddress}
-                          >
-                            填入示例收货地址
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {addressBook.length > 0 && (
-                      <div className="sf-saved-addr-grid">
-                        {addressBook.map((item) => {
-                          const active = selectedAddressId === item.id;
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              className={`sf-saved-addr-card ${active ? "is-selected" : ""}`}
-                              onClick={() => handleSelectSavedAddress(item)}
-                            >
-                              <div className="sf-saved-addr-top">
-                                <b>{item.receiver}</b>
-                                <span>{item.phone}</span>
-                                {item.isDefault && <em>默认</em>}
-                              </div>
-                              <p>{item.address}</p>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {(addressBook.length === 0 || selectedAddressId === "NEW") && (
-                      <div className="sf-new-addr-fields">
-                        <div className="sf-contact-inline">
-                          <label>
-                            <span>收货人姓名 *</span>
-                            <input
-                              type="text"
-                              value={receiver}
-                              onChange={(e) => setReceiver(e.target.value)}
-                              onBlur={triggerBlurPreview}
-                              placeholder="请输入收货人姓名"
-                            />
-                          </label>
-                          <label>
-                            <span>联系电话 *</span>
-                            <input
-                              type="tel"
-                              value={phone}
-                              onChange={(e) => setPhone(e.target.value)}
-                              onBlur={triggerBlurPreview}
-                              placeholder="请输入手机或固话号码"
-                            />
-                          </label>
-                        </div>
-                        <label className="sf-address-full">
-                          <span>详细收货地址 *</span>
-                          <input
-                            type="text"
-                            value={address}
-                            onChange={(e) => setAddress(e.target.value)}
-                            onBlur={triggerBlurPreview}
-                            placeholder="省 / 市 / 区 / 街道门牌号"
-                          />
-                        </label>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="sf-checkout-items-card">
-                  <div className="sf-checkout-shop-bar">
-                    <SellerBadge
-                      sellerType={shop?.sellerType ?? details[0]?.sellerType}
-                      short
-                    />
-                    <b>
-                      {shop?.shopName ?? details[0]?.merchantName ?? "源头店铺"}
-                    </b>
-                  </div>
-
-                  <div className="sf-checkout-lines">
-                    {activeSelections.map((sel) => {
-                      const d = details.find(
-                        (item) => item.id === sel.listingId,
-                      );
-                      const imgs = catalogImageIds(d);
-                      const quotedLine = quote?.lines.find(
-                        (l) => l.listingId === sel.listingId,
-                      );
-                      const breakdown = pricingLines.find(
-                        (p) => p.listingId === sel.listingId,
-                      );
-                      const {
-                        unitCents: fallbackUnit,
-                        subtotalCents: fallbackSubtotal,
-                      } = computeCheckoutLineFallbackPricing(d, sel.quantity);
-                      const lineFulfillMode =
-                        quotedLine?.fulfillmentMode ?? d?.fulfillmentMode;
-
-                      return (
-                        <div key={sel.listingId} className="sf-checkout-line">
-                          <ProductPhoto
-                            listingId={sel.listingId}
-                            imageId={imgs[0]}
-                            category={d?.category}
-                            title={d?.title ?? "采购商品"}
-                            className="sf-checkout-thumb"
-                          />
-                          <div className="sf-checkout-line-info">
-                            <b>{d?.title ?? quotedLine?.title ?? "采购商品"}</b>
-                            <small>
-                              数量 × {sel.quantity}
-                              {resolveCheckoutLineLabel({
-                                hasQuotationId: Boolean(sel.quotationId),
-                                hasQuotedLine: Boolean(quotedLine),
-                                negotiatedQuoteFailed: Boolean(
-                                  negotiatedQuoteFailure,
-                                ),
-                                previewLoading,
-                                breakdownUnitPriceCents:
-                                  breakdown?.unitPriceCents,
-                                fallbackUnitCents: fallbackUnit,
-                              })}
-                              {method === "SHIP"
-                                ? lineFulfillMode === "SUPPLIER_DROPSHIP"
-                                  ? " · 厂家直发"
-                                  : " · 自有仓直发"
-                                : ""}
-                            </small>
-                          </div>
-                          <div className="sf-checkout-line-amount">
-                            <PriceDisplay
-                              cents={
-                                quotedLine
-                                  ? quotedLine.goodsCents
-                                  : fallbackSubtotal
-                              }
-                              size="sm"
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <section
-                  className="sf-commercial-disclosure-card"
-                  aria-label="交易主体与履约开票说明"
-                >
-                  <div className="sf-commercial-disclosure-head">
-                    <SfIcon name="shield" size={15} />
-                    <b>交易主体与履约开票说明</b>
-                  </div>
-                  <dl className="sf-commercial-disclosure-list">
-                    <div>
-                      <dt>销售与收款主体</dt>
-                      <dd>
-                        <SellerBadge
-                          sellerType={commercialDisclosures.effectiveSellerType}
-                          short
-                        />
-                        <span>{commercialDisclosures.sellerAndPayeeText}</span>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>履约发货方</dt>
-                      <dd
-                        className={
-                          commercialDisclosures.mixedFulfillment
-                            ? "is-mixed-warn"
-                            : ""
-                        }
-                      >
-                        {commercialDisclosures.fulfillmentText}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>运费计价规则</dt>
-                      <dd>{commercialDisclosures.freightRuleText}</dd>
-                    </div>
-                    <div>
-                      <dt>发票开具规则</dt>
-                      <dd>{commercialDisclosures.invoiceRuleText}</dd>
-                    </div>
-                  </dl>
-                </section>
-
-                {cartChangeNotice && (
-                  <div className="sf-price-diff-banner" role="alert">
-                    <div className="sf-price-diff-title">
-                      <SfIcon name="spark" size={16} />
-                      <strong>{cartChangeNotice.summaryText}</strong>
-                    </div>
-                    {cartChangeNotice.changeLabels.length > 0 && (
-                      <p>
-                        明细变动：{cartChangeNotice.changeLabels.join("；")}
-                      </p>
-                    )}
-                    {cartChangeNotice.prevTotalCents !== null &&
-                      cartChangeNotice.nextTotalCents !== null &&
-                      cartChangeNotice.prevGoodsCents !== null &&
-                      cartChangeNotice.nextGoodsCents !== null &&
-                      cartChangeNotice.prevFreightCents !== null &&
-                      cartChangeNotice.nextFreightCents !== null && (
-                        <div className="sf-price-diff-grid">
-                          <span>
-                            商品小计：¥
-                            {formatYuan(cartChangeNotice.prevGoodsCents)} →{" "}
-                            <b>
-                              ¥{formatYuan(cartChangeNotice.nextGoodsCents)}
-                            </b>
-                          </span>
-                          <span>
-                            运费：¥
-                            {formatYuan(cartChangeNotice.prevFreightCents)} →{" "}
-                            <b>
-                              ¥{formatYuan(cartChangeNotice.nextFreightCents)}
-                            </b>
-                          </span>
-                          <span>
-                            应付总额：¥
-                            {formatYuan(cartChangeNotice.prevTotalCents)} →{" "}
-                            <b>
-                              ¥{formatYuan(cartChangeNotice.nextTotalCents)}
-                            </b>
-                          </span>
-                        </div>
-                      )}
-                    {!quote && fromCart && onReturnToCart && (
-                      <div>
-                        <button
-                          type="button"
-                          className="sf-btn sf-btn-ghost sf-btn-sm"
-                          onClick={() =>
-                            onReturnToCart(
-                              "已返回进货单，请调整商品后再发起结算",
-                            )
-                          }
-                        >
-                          返回进货单
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {priceDiffNotice && (
-                  <div className="sf-price-diff-banner" role="alert">
-                    <div className="sf-price-diff-title">
-                      <SfIcon name="spark" size={16} />
-                      <strong>
-                        应付总额由 ¥{formatYuan(priceDiffNotice.prevTotalCents)}{" "}
-                        变更为 ¥{formatYuan(priceDiffNotice.nextTotalCents)}
-                        ，请核对后再次点击「确认新价并提交」
-                      </strong>
-                    </div>
-                    <div className="sf-price-diff-grid">
-                      <span>
-                        商品小计：¥{formatYuan(priceDiffNotice.prevGoodsCents)} →{" "}
-                        <b>¥{formatYuan(priceDiffNotice.nextGoodsCents)}</b>
-                      </span>
-                      <span>
-                        运费：¥{formatYuan(priceDiffNotice.prevFreightCents)} →{" "}
-                        <b>¥{formatYuan(priceDiffNotice.nextFreightCents)}</b>
-                      </span>
-                      <span>
-                        应付总额：¥{formatYuan(priceDiffNotice.prevTotalCents)} →{" "}
-                        <b>¥{formatYuan(priceDiffNotice.nextTotalCents)}</b>
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {pendingHandle && !submitting && (
-                  <div
-                    className="sf-checkout-unknown-panel"
-                    data-testid="checkout-unknown-panel"
-                  >
-                    <div className="sf-checkout-unknown-head">
-                      <strong>订单提交结果待确认（已启用防重复下单保护）</strong>
-                      <span>
-                        为避免重复锁库存与重复下单，请先向服务端只读核对原幂等凭证状态。
-                      </span>
-                    </div>
-                    <div className="sf-checkout-unknown-actions">
-                      <button
-                        type="button"
-                        className="sf-btn sf-btn-buy-now"
-                        data-testid="checkout-verify-btn"
-                        disabled={verifyingPending || submitting}
-                        onClick={() => void handleVerifyPendingOrder()}
-                      >
-                        {verifyingPending ? "核对中…" : "只读核对提交结果"}
-                      </button>
-                      {canReplayActiveHandle && pendingHandle.quoteId && (
-                        <button
-                          type="button"
-                          className="sf-btn sf-btn-ghost"
-                          data-testid="checkout-replay-btn"
-                          disabled={verifyingPending || submitting}
-                          onClick={() => void handleReplayActiveHandle()}
-                        >
-                          按原结算单重试提交
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="sf-btn sf-btn-ghost"
-                        onClick={onClose}
-                      >
-                        暂时收起（保留待确认状态）
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {negotiatedQuoteFailure && !quote ? (
-                  <div
-                    className="sf-inline-alert"
-                    role="alert"
-                    data-testid="checkout-quote-invalid-alert"
-                  >
-                    <div>
-                      <strong>{negotiatedQuoteFailure.message}</strong>
-                      <p>
-                        当前议价单已无法用于锁价下单，下方参考金额已回落为商品挂牌价。您可以关闭返回重新议价，或主动切换为按挂牌原价重新结算。
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  error && <div className="sf-inline-alert">{error}</div>
-                )}
-
-                <div className="sf-checkout-summary-bar">
-                  <div className="sf-summary-breakdown">
-                    <span>
-                      {quote
-                        ? "货款总额："
-                        : negotiatedQuoteFailure
-                          ? "挂牌参考货款："
-                          : "预计货款："}
-                      <b>¥{formatYuan(displayGoodsCents)}</b>
-                    </span>
-                    <span>
-                      运费：
-                      <b>
-                        {displayFreightCents === 0
-                          ? "¥0.00（包邮/免运费）"
-                          : `¥${formatYuan(displayFreightCents)}`}
-                      </b>
-                    </span>
-                  </div>
-
-                  <div className="sf-summary-submit">
-                    <div className="sf-payable-box">
-                      <span>
-                        {quote
-                          ? "应付总额："
-                          : negotiatedQuoteFailure
-                            ? "挂牌参考总额："
-                            : "预计总额："}
-                      </span>
-                      <PriceDisplay cents={displayTotalCents} size="xl" />
-                    </div>
-                    {primaryAction.mode === "FALLBACK_LISTING" && (
-                      <button
-                        type="button"
-                        className="sf-btn sf-btn-ghost"
-                        disabled={submitting || previewLoading}
-                        onClick={onClose}
-                      >
-                        关闭并返回
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="sf-btn sf-btn-buy-now sf-btn-submit-order"
-                      disabled={
-                        submitting || previewLoading || Boolean(pendingHandle)
-                      }
-                      onClick={() =>
-                        void (primaryAction.mode === "FALLBACK_LISTING"
-                          ? handleFallbackToListingPrice()
-                          : handlePlaceOrder())
-                      }
-                    >
-                      {primaryAction.label}
-                    </button>
-                  </div>
-                </div>
+                <CheckoutNoticesAndSummary
+                  shop={shop}
+                  details={details}
+                  activeSelections={activeSelections}
+                  quote={quote}
+                  pricingLines={pricingLines}
+                  method={method}
+                  fromCart={fromCart}
+                  previewLoading={previewLoading}
+                  submitting={submitting}
+                  verifyingPending={verifyingPending}
+                  negotiatedQuoteFailure={negotiatedQuoteFailure}
+                  commercialDisclosures={commercialDisclosures}
+                  cartChangeNotice={cartChangeNotice}
+                  priceDiffNotice={priceDiffNotice}
+                  pendingHandle={pendingHandle}
+                  canReplayActiveHandle={canReplayActiveHandle}
+                  error={error}
+                  displayGoodsCents={displayGoodsCents}
+                  displayFreightCents={displayFreightCents}
+                  displayTotalCents={displayTotalCents}
+                  primaryAction={primaryAction}
+                  onReturnToCart={onReturnToCart}
+                  onVerifyPendingOrder={() => void handleVerifyPendingOrder()}
+                  onReplayActiveHandle={() => void handleReplayActiveHandle()}
+                  onFallbackToListingPrice={() => void handleFallbackToListingPrice()}
+                  onPlaceOrder={() => void handlePlaceOrder()}
+                  onClose={onClose}
+                />
               </>
             )}
           </div>
