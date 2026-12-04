@@ -168,7 +168,7 @@ export function ShippingOrderTable({
                       <button
                         type="button"
                         className="is-primary"
-                        disabled={!canShip || quickBusyOrderId === order.id}
+                        disabled={!canShip || Boolean(quickBusyOrderId)}
                         onClick={() => onQuickReadyPickup(order)}
                       >
                         {quickBusyOrderId === order.id

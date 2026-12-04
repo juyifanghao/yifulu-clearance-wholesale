@@ -415,6 +415,7 @@ test("ShippingPage P0 cross-merchant write & station guards: blocks quickReadyPi
   const healthMock = t.mock.method(api, "health", async () => ({ waybillConfigured: false }));
 
   const mer1Order = makePickupOrder({ id: "ord_m1_pk", merchantId: "mer_1", buyer: "一号店客户甲" });
+  const mer1SiblingOrder = makePickupOrder({ id: "ord_m1_pk_b", merchantId: "mer_1", buyer: "一号店客户丙" });
   const mer2Order = makePickupOrder({ id: "ord_m2_pk", merchantId: "mer_2", buyer: "二号店客户乙" });
   const mer1RawOrder = {
     id: "ord_m1_pk",
@@ -476,7 +477,7 @@ test("ShippingPage P0 cross-merchant write & station guards: blocks quickReadyPi
   await act(async () => {
     root.render(
       React.createElement(ShippingPage, {
-        orders: [mer1Order],
+        orders: [mer1Order, mer1SiblingOrder],
         products: sampleProducts,
         merchantId: "mer_1",
         access: fullAccess,
@@ -501,6 +502,15 @@ test("ShippingPage P0 cross-merchant write & station guards: blocks quickReadyPi
     cmdCalls.filter((c) => c.name === "shipment.create").length,
     1,
     "same-frame double click on 备妥通知自提 must be blocked by synchronous ref mutex",
+  );
+  // While mer1Order's quickReadyPickup is in-flight, BOTH its own button ("通知中…") AND sibling order B's
+  // "备妥通知自提" button must be visibly disabled so clicks on B are never silently dropped by the page-wide lock.
+  const inFlightBtn = findButton("通知中…");
+  const siblingReadyBtn = findButton("备妥通知自提");
+  assert.ok(inFlightBtn && reactPropsOf(inFlightBtn)?.disabled === true, "active row button must be disabled while in-flight");
+  assert.ok(
+    siblingReadyBtn && reactPropsOf(siblingReadyBtn)?.disabled === true,
+    "sibling row 备妥通知自提 button must also be visibly disabled while page-wide quick lock is held",
   );
 
   // 2. Also start a pickup station lookup on mer_1, then switch merchantId mer_1 -> mer_2 BEFORE either settles
