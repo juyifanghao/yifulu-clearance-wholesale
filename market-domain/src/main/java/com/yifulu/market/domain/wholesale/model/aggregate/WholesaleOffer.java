@@ -96,28 +96,47 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
                 mixedGroupId, deliveryMethods, deliveryFeeCents, description, images, Map.of(),
                 FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
     }
+    public record PublicDisclosure(
+            String id,
+            long version,
+            String merchantId,
+            String spuId,
+            String skuCode,
+            String title,
+            String category,
+            String unit,
+            int minOrderQty,
+            int purchaseStep,
+            List<Tier> tiers,
+            String mixedGroupId,
+            Set<DeliveryMethod> deliveryMethods,
+            long deliveryFeeCents,
+            String description,
+            List<String> images,
+            Map<String, String> specs,
+            FulfillmentMode fulfillmentMode) {}
+
     /** 供订单披露快照使用的脱敏视图：不向买家暴露内部供应商成本与货号。 */
-    public Map<String, Object> publicDisclosureMap() {
-        var disclosureFields = new LinkedHashMap<String, Object>();
-        disclosureFields.put("id", id);
-        disclosureFields.put("version", version);
-        disclosureFields.put("merchantId", merchantId);
-        disclosureFields.put("spuId", spuId);
-        disclosureFields.put("skuCode", skuCode);
-        disclosureFields.put("title", title);
-        disclosureFields.put("category", category);
-        disclosureFields.put("unit", unit);
-        disclosureFields.put("minOrderQty", minOrderQty);
-        disclosureFields.put("purchaseStep", purchaseStep);
-        disclosureFields.put("tiers", tiers);
-        disclosureFields.put("mixedGroupId", mixedGroupId);
-        disclosureFields.put("deliveryMethods", deliveryMethods);
-        disclosureFields.put("deliveryFeeCents", deliveryFeeCents);
-        disclosureFields.put("description", description);
-        disclosureFields.put("images", images);
-        disclosureFields.put("specs", specs);
-        disclosureFields.put("fulfillmentMode", fulfillmentMode);
-        return disclosureFields;
+    public PublicDisclosure publicDisclosureMap() {
+        return new PublicDisclosure(
+                id,
+                version,
+                merchantId,
+                spuId,
+                skuCode,
+                title,
+                category,
+                unit,
+                minOrderQty,
+                purchaseStep,
+                tiers,
+                mixedGroupId,
+                deliveryMethods,
+                deliveryFeeCents,
+                description,
+                images,
+                specs,
+                fulfillmentMode);
     }
     public long unitPrice(int quantity, boolean waiveMinimum) {
         Checks.qty(quantity);

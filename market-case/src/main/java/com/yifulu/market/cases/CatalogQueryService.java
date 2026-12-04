@@ -91,7 +91,11 @@ public final class CatalogQueryService {
             result.put("servicePhone", storefront.map(Storefront::servicePhone).orElse(""));
             result.put("pickupAddress", storefront.map(Storefront::pickupAddress).orElse(""));
             result.put("categories", merchant.categories());
-            result.put("pickupPoints", detailHydrator.enabledPickupPoints(tx, merchant.id()));
+            result.put(
+                    "pickupPoints",
+                    detailHydrator.enabledPickupPoints(tx, merchant.id()).stream()
+                            .map(CatalogDetailHydrator.PickupPointView::toMap)
+                            .toList());
             return result;
         });
     }
@@ -117,52 +121,62 @@ public final class CatalogQueryService {
                 : (runtime.settings().enabledScenes().size() == 1
                         ? runtime.settings().enabledScenes().iterator().next().name()
                         : null);
-        return catalogReads.readCatalog(tx -> {
-            var rows = new ArrayList<Object>(CATALOG_PAGE_LIMIT);
-            var legacyAvailability = new ArrayList<CatalogDetailHydrator.LegacyAvailability>();
-            String scanCursor = blank(cursor);
-            String nextCursor = null;
-            while (rows.size() < CATALOG_PAGE_LIMIT) {
-                var batchIds = tx.searchCatalogIds(new CatalogReadRepository.CatalogQuery(
-                        effectiveScene,
-                        blank(category),
-                        blank(merchant),
-                        blank(spuId),
-                        blank(saleMode),
-                        blank(search),
-                        runtime.now(),
-                        scanCursor,
-                        CATALOG_PAGE_LIMIT));
-                if (batchIds.isEmpty()) {
-                    nextCursor = null;
-                    break;
-                }
-                var pageFacts = detailHydrator.newPageFacts(tx);
-                for (int index = 0; index < batchIds.size(); index++) {
-                    String id = batchIds.get(index);
-                    var view = detailHydrator.publicView(pageFacts, tx.get(Listing.class, id), legacyAvailability);
-                    if (view != null) {
-                        rows.add(view);
-                        if (rows.size() == CATALOG_PAGE_LIMIT) {
-                            boolean moreInBatch = (index + 1) < batchIds.size();
-                            boolean possiblyMoreInDb = batchIds.size() == CATALOG_PAGE_LIMIT;
-                            nextCursor = (moreInBatch || possiblyMoreInDb) ? id : null;
-                            break;
-                        }
+        return catalogReads.readCatalog(tx -> scanCatalogPage(
+                tx, effectiveScene, blank(category), blank(saleMode), blank(spuId), blank(search), blank(merchant),
+                blank(cursor)));
+    }
+
+    private ReadPage scanCatalogPage(
+            CatalogReadRepository tx,
+            String effectiveScene,
+            String category,
+            String saleMode,
+            String spuId,
+            String search,
+            String merchant,
+            String initialCursor) {
+        var views = new ArrayList<CatalogDetailHydrator.CatalogView>(CATALOG_PAGE_LIMIT);
+        var legacyAvailability = new ArrayList<CatalogDetailHydrator.LegacyAvailability>();
+        String scanCursor = initialCursor;
+        String nextCursor = null;
+        while (views.size() < CATALOG_PAGE_LIMIT) {
+            var batchIds = tx.searchCatalogIds(new CatalogReadRepository.CatalogQuery(
+                    effectiveScene, category, merchant, spuId, saleMode, search, runtime.now(), scanCursor,
+                    CATALOG_PAGE_LIMIT));
+            if (batchIds.isEmpty()) {
+                nextCursor = null;
+                break;
+            }
+            var pageFacts = detailHydrator.newPageFacts(tx);
+            for (int index = 0; index < batchIds.size(); index++) {
+                String id = batchIds.get(index);
+                var view = detailHydrator.publicView(
+                        pageFacts, tx.get(Listing.class, id), views.size(), legacyAvailability);
+                if (view != null) {
+                    views.add(view);
+                    if (views.size() == CATALOG_PAGE_LIMIT) {
+                        nextCursor = ((index + 1) < batchIds.size() || batchIds.size() == CATALOG_PAGE_LIMIT)
+                                ? id
+                                : null;
+                        break;
                     }
                 }
-                if (rows.size() == CATALOG_PAGE_LIMIT) {
-                    break;
-                }
-                if (batchIds.size() < CATALOG_PAGE_LIMIT) {
-                    nextCursor = null;
-                    break;
-                }
-                scanCursor = batchIds.get(batchIds.size() - 1);
             }
-            detailHydrator.applyLegacyAvailability(tx, legacyAvailability);
-            return new ReadPage(rows, nextCursor);
-        });
+            if (views.size() == CATALOG_PAGE_LIMIT) {
+                break;
+            }
+            if (batchIds.size() < CATALOG_PAGE_LIMIT) {
+                nextCursor = null;
+                break;
+            }
+            scanCursor = batchIds.get(batchIds.size() - 1);
+        }
+        detailHydrator.applyLegacyAvailability(tx, views, legacyAvailability);
+        var rows = new ArrayList<Object>(views.size());
+        for (var view : views) {
+            rows.add(view.toMap());
+        }
+        return new ReadPage(rows, nextCursor);
     }
 
     public Map<String, Object> detail(String id) {

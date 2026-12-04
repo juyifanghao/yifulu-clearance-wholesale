@@ -116,7 +116,7 @@ public final class ResponseShape {
             var fields = Map.copyOf(properties);
             var requiredFields = List.copyOf(required);
             return new ResponseShape(v -> {
-                var source = (Map<?, ?>) v;
+                var source = toFieldMap(v);
                 if (!source.keySet().containsAll(requiredFields))
                     throw new IllegalStateException("Missing required response field");
                 var result = new LinkedHashMap<String, Object>();
@@ -136,6 +136,24 @@ public final class ResponseShape {
                     schema.put("required", requiredFields);
                 return schema;
             });
+        }
+
+        private static Map<?, ?> toFieldMap(Object value) {
+            if (value instanceof Map<?, ?> map) {
+                return map;
+            }
+            if (value instanceof Record record) {
+                var map = new LinkedHashMap<String, Object>();
+                try {
+                    for (var component : record.getClass().getRecordComponents()) {
+                        map.put(component.getName(), component.getAccessor().invoke(record));
+                    }
+                } catch (ReflectiveOperationException ex) {
+                    throw new IllegalStateException(ex);
+                }
+                return map;
+            }
+            throw new ClassCastException(value.getClass().getName() + " cannot be projected as object fields");
         }
     }
 

@@ -34,6 +34,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -275,7 +276,7 @@ final class ResourceListEnricher {
                     : "批";
             row.put("_lotTitle", lot != null ? lot.title() : "");
             row.put("_lotUnit", unit);
-            row.put("_lot", lot == null ? null : (buyerScope ? lot.publicDisclosureMap() : lot));
+            row.put("_lot", lot == null ? null : (buyerScope ? recordToMap(lot.publicDisclosureMap()) : lot));
             row.put("_effectiveState", validity.effectiveState());
             row.put("_expired", validity.expired());
             row.put("_invalidReason", validity.invalidReason());
@@ -301,7 +302,7 @@ final class ResourceListEnricher {
         var parcelOptionsByOrder = new HashMap<String, Map<String, TransitRefundBalance>>();
         var openCasesByOrder = new HashMap<String, List<AfterSalesCase>>();
         var canSeeRawOrderByMerchant = new HashMap<String, Boolean>();
-        var stockReviewById = new HashMap<String, Map<String, Object>>();
+        var stockReviewById = new HashMap<String, Optional<LegacyStockReviewSummary>>();
         var enriched = new ArrayList<Object>(cases.size());
         for (var afterSales : cases) {
             var row = recordToMap(afterSales);
@@ -397,45 +398,35 @@ final class ResourceListEnricher {
         row.put("_historicalShipmentEvidenceOptions", documents);
     }
 
-    private Map<String, Map<String, Object>> buildLegacyStockReviews(
+    private Map<String, LegacyStockReviewSummary> buildLegacyStockReviews(
             ReadRepository tx,
             AfterSalesCase afterSales,
             TradeOrder order,
-            Map<String, Map<String, Object>> stockReviewById) {
-        var reviews = new TreeMap<String, Map<String, Object>>();
+            Map<String, Optional<LegacyStockReviewSummary>> stockReviewById) {
+        var reviews = new TreeMap<String, LegacyStockReviewSummary>();
         for (String lineId : afterSales.allocation().quantities().keySet()) {
             var stockId = order.line(lineId).stockId();
             var review = stockReviewById.computeIfAbsent(stockId, id -> {
                 var stock = tx.get(InventoryItem.class, id);
                 if (!stock.merchantId().equals(afterSales.merchantId())) {
-                    return Map.of();
+                    return Optional.empty();
                 }
                 boolean required = LegacyStockReview.legacyStockReviewRequired(tx, stock);
                 var count = stock.legacyStocktake();
                 if (!required && count == null) {
-                    return Map.of();
+                    return Optional.empty();
                 }
-                return Map.of(
-                        "stockId",
+                return Optional.of(new LegacyStockReviewSummary(
                         id,
-                        "saleMode",
                         tx.get(ClearanceLot.class, id).saleMode(),
-                        "version",
                         stock.version(),
-                        "countRequired",
                         required,
-                        "onHand",
                         stock.onHand(),
-                        "reserved",
                         stock.reserved(),
-                        "releaseLimit",
                         count == null ? 0 : Math.min(count.releaseLimit(), stock.frozenLegacyRestockQuota()),
-                        "pendingOrders",
-                        count == null ? List.of() : count.pendingOrders().stream().sorted().toList());
+                        count == null ? List.of() : count.pendingOrders().stream().sorted().toList()));
             });
-            if (!review.isEmpty()) {
-                reviews.put(lineId, review);
-            }
+            review.ifPresent(summary -> reviews.put(lineId, summary));
         }
         return reviews;
     }
