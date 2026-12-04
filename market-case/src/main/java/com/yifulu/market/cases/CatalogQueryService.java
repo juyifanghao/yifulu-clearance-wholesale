@@ -182,15 +182,7 @@ public final class CatalogQueryService {
             CommandValidation validation = runtime.validation();
             validation.requireSellerTypeAllowed(merchant.sellerType());
             var storefront = tx.find(Storefront.class, merchant.id());
-            var pickupPoints = detailHydrator.enabledPickupPoints(tx, merchant.id()).stream()
-                    .map(point -> new PickupPointView(
-                            point.id(),
-                            point.merchantId(),
-                            point.name(),
-                            point.address(),
-                            point.contactPhone(),
-                            point.businessHours()))
-                    .toList();
+            var pickupPoints = detailHydrator.enabledPickupPoints(tx, merchant.id());
             return new ShopView(
                     merchant.id(),
                     merchant.sellerType().name(),
@@ -240,7 +232,7 @@ public final class CatalogQueryService {
             String search,
             String merchant,
             String initialCursor) {
-        var views = new ArrayList<CatalogDetailHydrator.CatalogView>(CATALOG_PAGE_LIMIT);
+        var views = new ArrayList<CatalogItemView>(CATALOG_PAGE_LIMIT);
         var legacyAvailability = new ArrayList<CatalogDetailHydrator.LegacyAvailability>();
         String scanCursor = initialCursor;
         String nextCursor = null;
@@ -277,14 +269,10 @@ public final class CatalogQueryService {
             scanCursor = batchIds.get(batchIds.size() - 1);
         }
         detailHydrator.applyLegacyAvailability(tx, views, legacyAvailability);
-        var rows = new ArrayList<Object>(views.size());
-        for (var view : views) {
-            rows.add(view.toMap());
-        }
-        return new ReadPage(rows, nextCursor);
+        return new ReadPage(views, nextCursor);
     }
 
-    public Map<String, Object> detail(String id) {
+    public CatalogItemView detail(String id) {
         return catalogReads.readCatalog(tx -> detailHydrator.hydrateDetail(tx, id));
     }
 

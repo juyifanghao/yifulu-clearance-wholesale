@@ -75,7 +75,7 @@ class CatalogProjectionRebuildIT {
                 try (var live = new CoreVerification.Fixture(db)) {
                     assertEquals(List.of(legacy.id()), live.query.catalog("WHOLESALE", null, null, offer.spuId(),
                             offer.skuCode(), merchant.id(), null).items().stream()
-                            .map(row -> ((Map<?, ?>) row).get("id")).toList());
+                            .map(row -> ((com.yifulu.market.cases.CatalogItemView) row).id()).toList());
                     assertEquals(1, live.query.catalog("CLEARANCE", null, merchant.id(), null).items().size());
                     db.transact(tx -> {
                         tx.save(lotStock.reserve(1), lotStock.version());
@@ -215,7 +215,8 @@ class CatalogProjectionRebuildIT {
                     var catalog = new com.yifulu.market.cases.CatalogQueryService(app.support,
                             (JdbcUnitOfWork) app.support.uow);
                     assertEquals(List.of(listing.id()), catalog.catalog("WHOLESALE", null, f.merchant.id(), null)
-                            .items().stream().map(row -> ((Map<?, ?>) row).get("id")).toList());
+                            .items().stream().map(row -> ((com.yifulu.market.cases.CatalogItemView) row).id())
+                            .toList());
                 }
                 assertEquals(0, count(conn,
                         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='flyway_schema_history'"));

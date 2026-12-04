@@ -344,14 +344,14 @@ public final class MySqlVerification {
                 eq(page1.items().size(), 2);
                 eq(connections.get(), 1);
                 connections.set(0);
-                var detail = f.query.detail(w1.id());
-                eq(((List<?>) detail.get("siblingSkus")).size(), 2);
+                var detail = (CatalogItemView.WholesaleView) f.query.detail(w1.id());
+                eq(detail.siblingSkus().size(), 2);
                 eq(connections.get(), 1);
 
                 var listingIds = java.util.stream.Stream.of(w1.id(), w2.id()).sorted().toList();
                 var resumed = f.query.catalog("WHOLESALE", "PACKAGING", null, spu, null, f.merchant.id(),
                         listingIds.get(0));
-                eq(resumed.items().stream().map(row -> ((Map<?, ?>) row).get("id")).toList(),
+                eq(resumed.items().stream().map(row -> ((CatalogItemView) row).id()).toList(),
                         List.of(listingIds.get(1)));
                 eq(resumed.nextCursor(), null);
 
