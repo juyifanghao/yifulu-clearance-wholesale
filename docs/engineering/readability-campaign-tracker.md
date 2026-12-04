@@ -114,7 +114,7 @@
 | 2 | `market-case/.../QueryFacade.java` | 1 | 已审架构例外 | 仅余 `dashboard(...)` 一处透传 `DashboardQueryService.dashboard` 动态权限裁剪结果（其余 7 处已由 `#240`/`#268`/`#287`/`#289` 全部强类型化清零） |
 | 3 | `market-case/.../ResourceListEnricher.java` | 3 | 已审架构例外 | `recordToMap` 通用列表扁平富化边界，向多种异构领域 `Record` 动态追加 `_detail`/`_inventory`/`_conditionReviewRequired` 等元字段，避免为每种列表实体复制十余套重复扁平 DTO；`enrichListings` 长方法已由 `#279` 收敛至 9L |
 | 4 | `market-trigger/.../PublicRouteHandler.java` | 1 | 已审架构例外 | `handleHealth` 触发层线缆适配：仅当 `bankTransferEnabled=true` 时才写入 `bankPayee`（关闭时键物理缺席），且健康探测字段经 `SpecialContract.HEALTH` 显式投影 |
-| 5 | `market-case/.../FulfillmentCases.java` | 1 | 已审架构例外 | 仅余 `attributeHistoricalRefund` L305 条件审核留痕 `TreeMap<String, Object> audit`（传入 `EventJournal.recordReview` 按字典序落盘持久化，4 项佐证凭证键仅在 `requiresSupportingDocuments=true` 时写入；`lookupPickupByCode` 已由 `#302` 强类型化为 `PickupLookupView`） |
+| 5 | `market-case/.../FulfillmentCases.java` | 1 | 已审架构例外 | 仅余 `attributeHistoricalRefund` L326 条件审核留痕 `TreeMap<String, Object> audit`（传入 `EventJournal.recordReview` 按字典序落盘持久化，4 项佐证凭证键仅在 `requiresSupportingDocuments=true` 时写入；`lookupPickupByCode` 已由 `#302` 强类型化为 `PickupLookupView`） |
 
 ### 4.4 `frontend_file_lines` 剩余 44 项（28 项 B 类已审架构例外 + 16 项显式暂缓）
 
@@ -131,7 +131,7 @@
 
 ### 4.5 `frontend_component_use_state` 剩余 10 项（0 例外，全部归属显式暂缓清单）
 
-> 全部 27 个超高风险/高热组件（`BuyerCenterView` 48→7、`StorefrontApp` 36→6、`WholesaleCreateDrawer` 30→4、`PermissionsPage` 29→8、`SupplierPortalPage` 28→7、`ClearanceCreateDrawer` 28→4、`SuppliersPage` 26→7、`CheckoutModal` 26→6、`ShippingPage` 23→6、`OrderDrawer` 22→5、`ClearanceReviseDrawer` 22→3、`QuoteEditor` 22→5、`Products.tsx#ProductPage` 20→7、`ProductDetailModal` 19→4、`StoreSettingsPage` 19→6、`PlatformFinancePage` 17→7、`MerchantsPage` 16→7、`InquiriesPage` 13→8、`RefundsSection` 13→3、`AfterSalesOpenModal` 12→2、`InvoiceRequestModal` 12→≤8、`PaymentsSection` 11→6、`Buyer#AuthFormCore` 11→7、`Buyer#MerchantApplyFormCore` 9→7、`BankClaimModal` 10→4、`ReconcileStatementModal` 9→4、`AfterSalesPage` 9→4）均已收口达标。
+> 全部 27 个超高风险/高热组件（`BuyerCenterView` 48→7、`StorefrontApp` 36→6、`WholesaleCreateDrawer` 30→4、`PermissionsPage` 29→8、`SupplierPortalPage` 28→7、`ClearanceCreateDrawer` 28→4、`SuppliersPage` 26→7、`CheckoutModal` 26→6、`ShippingPage` 23→6、`OrderDrawer` 22→6、`ClearanceReviseDrawer` 22→3、`QuoteEditor` 22→5、`Products.tsx#ProductPage` 20→7、`ProductDetailModal` 19→4、`StoreSettingsPage` 19→6、`PlatformFinancePage` 17→7、`MerchantsPage` 16→7、`InquiriesPage` 13→8、`RefundsSection` 13→3、`AfterSalesOpenModal` 12→2、`InvoiceRequestModal` 12→4、`PaymentsSection` 11→6、`Buyer#AuthFormCore` 11→7、`Buyer#MerchantApplyFormCore` 9→7、`BankClaimModal` 10→4、`ReconcileStatementModal` 9→4、`AfterSalesPage` 9→4）均已收口达标。
 
 剩余 **10 项** 均纳入后续业务迭代按需收敛：
 - **Tier A-2 余项（4 项）**：`OffersPage`（24）、`SettingsPage`（17）、`ClearanceLotsPage`（15）、`MerchantAfterSalesPage`（9）。
@@ -149,7 +149,7 @@
 | **Wave 1** | Java 魔法字符串清零 + 盲区常量补漏 + fail-closed 实测 + 小程序 `app.wxss` 模块化 | **已完成（已合入）** | 3 份治理 PR（`#213`/`#214`/`#219`）+ 1 份独立 P1 修复 PR（`#228` Finding-G1），`java_magic_string` 与 `mini_app_wxss_lines` 双清零 |
 | **Wave 2（后端）** | `java_business_map` 强类型读模型与 `ResponseShape` Record 投影 | **已完成（已合入）** | 8 份 PR（并行 `#223` + 专项 B `#222`/`#236`/`#240`/`#257`/`#268`/`#287`/`#289`），非例外 `java_business_map` 经 W3-12b `#302` 全部清零，仅余 5 项架构例外 |
 | **Wave 2（小程序）** | 小程序 5 大核心 JS 模块（`api.js`、`checkout`、`detail`、`order`、`aftersales`）拆解与缺陷修复 | **已完成（已合入）** | 11 份 PR（`#217`/`#220`/`#224`/`#225`/`#229`/`#237`/`#241`/`#242`/`#243`/`#244`/`#245`，含 3 份独立 `fix`），小程序端零超标文件、微信真模拟器截图全通过 |
-| **Wave 2（Web 管理端与商城）** | Web 10 大热点 + Tier A-1（11 文件）+ Tier A-2 核心（7 文件）及并发/卸载/跨租户独立修复 | **已完成（已合入）** | 47 份 PR（并行 `#216` + 专项 C `#221`/`#226`/`#232`/`#234`/`#248`–`#254`/`#256`/`#259`/`#260`/`#263`–`#267`/`#269`–`#278`/`#280`–`#286`/`#288`/`#290`/`#294`–`#298`/`#301`，含 14 份独立 `fix`） |
+| **Wave 2（Web 管理端与商城）** | Web 10 大热点 + Tier A-1（11 文件）+ Tier A-2 核心（7 文件）及并发/卸载/跨租户独立修复 | **已完成（已合入）** | 45 份 PR（并行 `#216` + 专项 C `#221`/`#226`/`#232`/`#234`/`#248`–`#254`/`#256`/`#259`/`#260`/`#263`–`#267`/`#269`–`#278`/`#280`–`#286`/`#288`/`#290`/`#294`–`#298`/`#301`，含 14 份独立 `fix`） |
 | **Wave 3（后端复杂度）** | `java_control_depth` 全清零 + 全部非例外 `java_method_lines` 治理 + F-LC-07 独立修复 | **已完成（已合入）** | 16 份 PR（`#218`/`#227`/`#235`/`#238`/`#239`/`#246`/`#247`/`#255`/`#258`/`#261`/`#262`/`#279`/`#291`/`#292`/`#293`/`#302`，含 1 份独立 P1 `fix` `#255`），`java_control_depth` 清零至 0，`java_method_lines` 非例外归零 |
 | **Wave 4（最终收口）** | 全仓重采集、棘轮 `--shrink`、`--strict` 实测评估、#234 幂等注释收尾与终期交付报告 | **本 PR 收口** | `tools/readability-ratchet.json` 单调收紧（207→189→183→**66**），同步台账终期报告与 `WechatPaymentCases.AbnormalRefundResolvePayload` 1 行幂等指纹注释 |
 
@@ -204,7 +204,7 @@ Wave 1 初期避让的 2 个外部并行工作树均已正常合入主线并删�
 3. **小程序全量模块治理（`#214`/`#217`/`#224`/`#229`/`#237`/`#241`/`#243`–`#245`）**：
    - `app.wxss` 2019→6L 分层模块化并下沉 9 页样式；将 `utils/api.js`（541→412L）、`pages/checkout/index.js`（1445→410L）、`pages/detail/index.js`（631→403L）、`pages/order/index.js`（629→404L）、`pages/aftersales/index.js`（676→364L）按纯视图模型/事务句柄/核价对账/下单提交拆离，全部经 `test:mp-checkjs` 与微信开发者工具真模拟器截图等价验证。
 4. **Web 管理端与商城核心热点拆解（`#216`/`#221`/`#226`/`#234`/`#248`–`#251`/`#254`/`#256`/`#259`/`#260`/`#263`–`#265`/`#269`/`#271`/`#274`–`#278`/`#280`/`#282`/`#284`/`#286`/`#290`/`#294`/`#295`/`#297`/`#301`）**：
-   - 将服务层 `merchantApi.ts`（1909→333L）、`storefrontApi.ts`（#216）与 `services/api.ts`（1743→45L）拆为无环领域 DAG；将 `BuyerCenterView`（2361L/48 US→447L/7 US）、`CheckoutModal`（1797L/26 US→180L/6 US）、`ProductDetailModal`（1756L/19 US→374L/4 US）、`StorefrontApp`（1319L/36 US→449L/6 US）、`InquiriesPage`（1441→437L）、`SuppliersPage`（1406→443L）、`WholesaleCreateDrawer`（1392→447L）、`SupplierPortalPage`（1340→448L）、`Products`（1198→407L）、`ShippingPage`（1120→441L）、`QuoteEditor`（1028→431L）、`MerchantsPage`（986→423L）、`OrderDrawer`（964→443L）、`StoreSettingsPage`（947→446L）、`Buyer`（907→336L）、`PermissionsPage`（828→368L）、`AfterSalesPage`（801→283L）、`ClearanceCreateDrawer`/`ReviseDrawer`（762→245L / 630→305L）、`AfterSalesOpenModal`（639→337L）以及平台财务工作台全部 5 文件（`PlatformFinancePage` + 4 子分区 + `BankClaimModal`）拆为高内聚子组件、`useReducer` 判别联合与纯模型函数，零 UI 改版、零 `any`、零内联 `style={{}}`。
+   - 将服务层 `merchantApi.ts`（1909→333L）、`storefrontApi.ts`（#216）与 `services/api.ts`（1743→45L）拆为无环领域 DAG；将 `BuyerCenterView`（2361L/48 US→447L/7 US）、`CheckoutModal`（1797L/26 US→180L/6 US）、`ProductDetailModal`（1756L/19 US→374L/4 US）、`StorefrontApp`（1319L/36 US→449L/6 US）、`InquiriesPage`（1441→437L）、`SuppliersPage`（1406→443L）、`WholesaleCreateDrawer`（1392→447L）、`SupplierPortalPage`（1340→448L）、`Products`（1198→407L）、`ShippingPage`（1121→441L）、`QuoteEditor`（1033→433L）、`MerchantsPage`（986→423L）、`OrderDrawer`（970→443L）、`StoreSettingsPage`（960→446L）、`Buyer`（907→336L）、`PermissionsPage`（828→368L）、`AfterSalesPage`（801→283L）、`ClearanceCreateDrawer`/`ReviseDrawer`（765→245L / 634→305L）、`AfterSalesOpenModal`（639→337L）以及平台财务工作台全部 5 文件（`PlatformFinancePage` + 4 子分区 + `BankClaimModal`）拆为高内聚子组件、`useReducer` 判别联合与纯模型函数，零 UI 改版、零 `any`、零内联 `style={{}}`。
 5. **走查伴生发现的 19 份独立缺陷修复 PR（严格与重构剥离，均先 RED 复现后 GREEN 修复）**：
    - 后端（2 份）：`#228`（Finding-G1 买家注销被已取消退款永久阻断）、`#255`（F-LC-07 多行共享 `stockId` 核价超卖与预占覆盖）。
    - 小程序（3 份）：`#220`（结算核价过期响应竞态）、`#225`（商品详情重试误传 tap 事件 404）、`#242`（银行水单同版本倒序覆盖与查单收口）。
@@ -243,7 +243,7 @@ Wave 1 初期避让的 2 个外部并行工作树均已正常合入主线并删�
 |---|---|---|
 | **真实支付 / 银行 / WMS / 物流生产通道实测与签字业务验收** | **P0（发布门禁，非代码治理范围）** | 治理期间严格保持沙箱/模拟隔离与人工门控，待后续 Phase 4 业务验收与通道联调专项按规程推进 |
 | **`F-LC-01`（`CartCases` 取消勾选跳过校验语义）与 `F-ROLE-02/I1`（`PermissionsPage` 权限口径）** | **P1（待产品/业务拍板项）** | 属明确业务决策项，本轮严格按既有 v2.1 权威行为零改动保留并加特征测试锁死，不越权改写业务口径 |
-| **26 项显式暂缓低优先前端项（4 项 Tier A-2 余项 + 22 项 C 类条目）** | **P2（技术债可控）** | 其中 4 项 Tier A-2 页面的 P0 跨租户 `handleLoadMore*` 闭包缺陷已由 `#270` 根治；全部 26 项均受 66 项棘轮基线锁死防膨胀，随未来需求触及顺手 `--shrink` 收敛 |
+| **26 项显式暂缓低优先前端项（8 项 Tier A-2 余项［4 文件 × 行数/`useState` 双指标］+ 18 项 C 类条目［12 文件 + 6 组件］）** | **P2（技术债可控）** | 其中 4 项 Tier A-2 页面的 P0 跨租户 `handleLoadMore*` 闭包缺陷已由 `#270` 根治；全部 26 项均受 66 项棘轮基线锁死防膨胀，随未来需求触及顺手 `--shrink` 收敛 |
 | **`CatalogItemView.WholesaleDetailView.withMixedPolicy` 未使用辅助方法（#497 备忘）** | **P3（零运行时风险）** | 无外部调用、无安全或语义影响，可在后续目录小改动时顺手移除 |
 | **`#234` 复审备忘（`WechatPaymentCases.AbnormalRefundResolvePayload` 幂等指纹注释）** | **已随本 Wave 4 PR 关闭** | 已补充 1 行注释明示字段名、顺序与 `null` 语义参与历史命令幂等指纹不得调整 |
 
