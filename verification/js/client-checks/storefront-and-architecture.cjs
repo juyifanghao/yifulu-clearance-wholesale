@@ -349,7 +349,10 @@ async function registerChecks(ctx) {
       }
 
       // 2. U1 PC 商城：全页面详情、多规格批量采购矩阵、用户隔离地址簿、看货预约闭环
-      const sfApp = readWeb("pages/storefront/StorefrontApp.tsx");
+      const sfApp = readWebBundle(
+        "pages/storefront/StorefrontApp.tsx",
+        "pages/storefront/app",
+      );
       const sfDetail = readWebBundle(
         "pages/storefront/ProductDetailModal.tsx",
         "pages/storefront/product-detail",
