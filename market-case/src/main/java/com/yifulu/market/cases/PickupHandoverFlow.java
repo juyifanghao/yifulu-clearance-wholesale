@@ -116,7 +116,7 @@ final class PickupHandoverFlow {
 
     private record MatchedPickup(Shipment shipment, TradeOrder order, Map<String, Integer> delta) {}
 
-    Map<String, Object> lookupPickupByCode(Actor pickupOperator, String rawMerchantId, String rawCode) {
+    FulfillmentCases.PickupLookupView lookupPickupByCode(Actor pickupOperator, String rawMerchantId, String rawCode) {
         String merchantId = verifyPickupAccessForLookup(pickupOperator, rawMerchantId);
         Runnable releaseSlot = reservePickupAttempt(pickupOperator.userId() + "|" + merchantId);
         boolean invalidCode = false;
@@ -126,36 +126,34 @@ final class PickupHandoverFlow {
                 Shipment shipment = matched.shipment();
                 TradeOrder order = matched.order();
                 Map<String, Integer> delta = matched.delta();
-                var lines = new ArrayList<Map<String, Object>>();
+                var lines = new ArrayList<FulfillmentCases.PickupLookupLineView>();
                 for (var line : order.lines()) {
                     Integer shipmentQty = delta.get(line.lineId());
                     if (shipmentQty == null) {
                         continue;
                     }
-                    var row = new LinkedHashMap<String, Object>();
-                    row.put("lineId", line.lineId());
-                    row.put("title", line.title());
-                    row.put("shipmentQty", shipmentQty);
-                    row.put("orderedQty", line.quantity());
-                    row.put("receivedQty", order.received().getOrDefault(line.lineId(), 0));
-                    lines.add(row);
+                    lines.add(new FulfillmentCases.PickupLookupLineView(
+                            line.lineId(),
+                            line.title(),
+                            shipmentQty,
+                            line.quantity(),
+                            order.received().getOrDefault(line.lineId(), 0)));
                 }
                 boolean willCompleteOrder = order.receiveDelta(
                         delta, shipment.id(), shipment.quantities(), shipment.received(),
                         shipment.inTransitRefunded())
                         .stateEnum()
                         .isCompleted();
-                var out = new LinkedHashMap<String, Object>();
-                out.put("shipmentId", shipment.id());
-                out.put("orderId", order.id());
-                out.put("merchantId", shipment.merchantId());
-                out.put("receiver", order.delivery().receiver());
-                out.put("phone", order.delivery().phone());
-                out.put("pickupLocation", shipment.pickupLocation());
-                out.put("pickupExpiresAt", shipment.pickupExpiresAt());
-                out.put("lines", lines);
-                out.put("willCompleteOrder", willCompleteOrder);
-                return out;
+                return new FulfillmentCases.PickupLookupView(
+                        shipment.id(),
+                        order.id(),
+                        shipment.merchantId(),
+                        order.delivery().receiver(),
+                        order.delivery().phone(),
+                        shipment.pickupLocation(),
+                        shipment.pickupExpiresAt(),
+                        List.copyOf(lines),
+                        willCompleteOrder);
             });
         } catch (BusinessException ex) {
             if (FulfillmentErrorCode.INVALID_PICKUP_CODE.code().equals(ex.code())) {

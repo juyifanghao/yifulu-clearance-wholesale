@@ -3224,14 +3224,13 @@ public final class CoreVerification {
 
             // 1) 门店按8位提货码反查包裹预览，分批自提不提前完结订单
             var preview1 = f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), code1);
-            eq(preview1.get("shipmentId"), sh1.id());
-            eq(preview1.get("orderId"), order.id());
-            eq(preview1.get("willCompleteOrder"), false);
-            @SuppressWarnings("unchecked")
-            var previewLines = (List<Map<String, Object>>) preview1.get("lines");
-            eq(previewLines.get(0).get("shipmentQty"), 2);
-            eq(previewLines.get(0).get("orderedQty"), 5);
-            eq(previewLines.get(0).get("receivedQty"), 0);
+            eq(preview1.shipmentId(), sh1.id());
+            eq(preview1.orderId(), order.id());
+            eq(preview1.willCompleteOrder(), false);
+            var previewLines = preview1.lines();
+            eq(previewLines.get(0).shipmentQty(), 2);
+            eq(previewLines.get(0).orderedQty(), 5);
+            eq(previewLines.get(0).receivedQty(), 0);
 
             // 2) 跨商家隔离
             var pOther = f.proof(OTHER, "QUALIFICATION");
@@ -3254,7 +3253,7 @@ public final class CoreVerification {
                     new ScalarRequests.Ship(order.id(), Map.of(lineId, 3), "", "", "1号自提台",
                             f.time.instant().plusSeconds(3600)));
             String code2 = f.fulfill.pickupCode(BUYER, sh2.id());
-            eq(f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), code2).get("willCompleteOrder"), true);
+            eq(f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), code2).willCompleteOrder(), true);
             for (int i = 0; i < 8; i++) {
                 reject("INVALID_PICKUP_CODE",
                         () -> f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), "00000000"));

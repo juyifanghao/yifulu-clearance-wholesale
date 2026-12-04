@@ -457,8 +457,8 @@ class AfterSalesAndFulfillmentDecompositionTest {
 
             var pickupOperator = new Actor("pickup-op-1");
             var lookedUp = fulfillment.lookupPickupByCode(pickupOperator, "merchant-1", code);
-            assertEquals(shipmentId, lookedUp.get("shipmentId"));
-            assertEquals(Boolean.TRUE, lookedUp.get("willCompleteOrder"));
+            assertEquals(shipmentId, lookedUp.shipmentId());
+            assertTrue(lookedUp.willCompleteOrder());
 
             var bruteForceOp = new Actor("pickup-brute-force");
             for (int attempt = 0; attempt < 8; attempt++) {

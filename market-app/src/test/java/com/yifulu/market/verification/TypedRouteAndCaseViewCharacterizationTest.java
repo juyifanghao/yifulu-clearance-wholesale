@@ -8,6 +8,7 @@ import com.yifulu.market.api.dto.ScalarRequests.RoleCreate;
 import com.yifulu.market.api.dto.ScalarRequests.Ship;
 import com.yifulu.market.api.dto.ScalarRequests.SupplierCreate;
 import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.FulfillmentCases;
 import com.yifulu.market.cases.PlatformMaintenanceCases;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.cases.SupplierCases;
@@ -174,21 +175,25 @@ class TypedRouteAndCaseViewCharacterizationTest {
                     "", "", "萧山自提仓", f.time.instant().plusSeconds(600)));
             String code = f.fulfill.pickupCode(BUYER, shipment.id());
 
-            Map<String, Object> lookedUp = f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), code);
+            FulfillmentCases.PickupLookupView lookedUp = f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), code);
+            assertEquals(shipment.id(), lookedUp.shipmentId());
+            assertEquals(order.id(), lookedUp.orderId());
+            assertEquals(f.merchant.id(), lookedUp.merchantId());
+            assertEquals("萧山自提仓", lookedUp.pickupLocation());
+            assertEquals(shipment.pickupExpiresAt(), lookedUp.pickupExpiresAt());
+            assertEquals(true, lookedUp.willCompleteOrder());
+            assertEquals(1, lookedUp.lines().size());
+            var line = lookedUp.lines().get(0);
+            assertEquals(offerId, line.lineId());
+            assertEquals(2, line.shipmentQty());
+            assertEquals(2, line.orderedQty());
+            assertEquals(0, line.receivedQty());
+            var wirePayload = assertInstanceOf(Map.class, f.json.parse(f.json.encode(lookedUp)));
             assertEquals(Set.of("shipmentId", "orderId", "merchantId", "receiver", "phone",
-                    "pickupLocation", "pickupExpiresAt", "lines", "willCompleteOrder"), lookedUp.keySet());
-            assertEquals(shipment.id(), lookedUp.get("shipmentId"));
-            assertEquals(order.id(), lookedUp.get("orderId"));
-            assertEquals(f.merchant.id(), lookedUp.get("merchantId"));
-            assertEquals("萧山自提仓", lookedUp.get("pickupLocation"));
-            assertEquals(Boolean.TRUE, lookedUp.get("willCompleteOrder"));
-            var lines = assertInstanceOf(List.class, lookedUp.get("lines"));
-            assertEquals(1, lines.size());
-            var line = assertInstanceOf(Map.class, lines.get(0));
-            assertEquals(Set.of("lineId", "title", "shipmentQty", "orderedQty", "receivedQty"), line.keySet());
-            assertEquals(2, line.get("shipmentQty"));
-            assertEquals(2, line.get("orderedQty"));
-            assertEquals(0, line.get("receivedQty"));
+                    "pickupLocation", "pickupExpiresAt", "lines", "willCompleteOrder"), wirePayload.keySet());
+            var wireLines = assertInstanceOf(List.class, wirePayload.get("lines"));
+            var wireLine = assertInstanceOf(Map.class, wireLines.get(0));
+            assertEquals(Set.of("lineId", "title", "shipmentQty", "orderedQty", "receivedQty"), wireLine.keySet());
 
             BusinessException badFormat = assertThrows(BusinessException.class,
                     () -> f.fulfill.lookupPickupByCode(SELLER, f.merchant.id(), "not-8-digits"));
