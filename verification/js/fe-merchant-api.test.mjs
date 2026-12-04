@@ -439,3 +439,5 @@ test("merchant supplier & after-sales API: dispatchQuantity deducts refunded qty
   assert.equal(page.items[0].buyerDisplay, "李采购 · 139****2222");
   assert.equal(page.items[0].refundId, "ref_1");
 });
+
+import "./fe-supplier-portal.test.mjs";
