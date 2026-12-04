@@ -78,24 +78,39 @@ public record ClearanceLot(String id, long version, String merchantId, String ti
         this(id, version, merchantId, title, category, saleMode, assets, unitOrLotPriceCents, negotiable, disclosure,
                 deliveryMethods, deliveryFeeCents, expiresAt, FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
     }
+    public record PublicDisclosure(
+            String id,
+            long version,
+            String merchantId,
+            String title,
+            String category,
+            String saleMode,
+            List<AssetLine> assets,
+            long unitOrLotPriceCents,
+            boolean negotiable,
+            Disclosure disclosure,
+            Set<DeliveryMethod> deliveryMethods,
+            long deliveryFeeCents,
+            Instant expiresAt,
+            FulfillmentMode fulfillmentMode) {}
+
     /** 供订单披露快照使用的脱敏视图：不向买家暴露内部供应商成本与货号。 */
-    public Map<String, Object> publicDisclosureMap() {
-        var disclosureFields = new LinkedHashMap<String, Object>();
-        disclosureFields.put("id", id);
-        disclosureFields.put("version", version);
-        disclosureFields.put("merchantId", merchantId);
-        disclosureFields.put("title", title);
-        disclosureFields.put("category", category);
-        disclosureFields.put("saleMode", saleMode);
-        disclosureFields.put("assets", assets);
-        disclosureFields.put("unitOrLotPriceCents", unitOrLotPriceCents);
-        disclosureFields.put("negotiable", negotiable);
-        disclosureFields.put("disclosure", disclosure);
-        disclosureFields.put("deliveryMethods", deliveryMethods);
-        disclosureFields.put("deliveryFeeCents", deliveryFeeCents);
-        disclosureFields.put("expiresAt", expiresAt);
-        disclosureFields.put("fulfillmentMode", fulfillmentMode);
-        return disclosureFields;
+    public PublicDisclosure publicDisclosureMap() {
+        return new PublicDisclosure(
+                id,
+                version,
+                merchantId,
+                title,
+                category,
+                saleMode,
+                assets,
+                unitOrLotPriceCents,
+                negotiable,
+                disclosure,
+                deliveryMethods,
+                deliveryFeeCents,
+                expiresAt,
+                fulfillmentMode);
     }
     public ClearanceLot forConditionReview() {
         return new ClearanceLot(id, version + 1, merchantId, title, category, saleMode, assets, unitOrLotPriceCents,

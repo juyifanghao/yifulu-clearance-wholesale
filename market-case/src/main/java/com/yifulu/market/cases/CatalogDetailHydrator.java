@@ -1,24 +1,26 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.shared.model.valobj.MarketScene;
-import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
-import com.yifulu.market.domain.catalog.model.valobj.ListingState;
-import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.types.CommonErrorCode;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -32,8 +34,289 @@ import static com.yifulu.market.types.BusinessException.require;
 /** 公共目录单品/详情读模型组装、同款兄弟 SKU 聚合及批内快照只读缓存。 */
 final class CatalogDetailHydrator {
     private static final int MAX_SIBLING_SKUS = 500;
+    private static final String AVAILABILITY_AVAILABLE = "AVAILABLE";
+    private static final String AVAILABILITY_RESERVED = "RESERVED";
+    private static final String AVAILABILITY_SOLD_OUT = "SOLD_OUT";
+    private static final String AVAILABILITY_PAUSED = "PAUSED";
 
-    record LegacyAvailability(InventoryItem stock, Map<String, Object> row) {}
+    record LegacyAvailability(InventoryItem stock, int rowIndex) {}
+
+    record PickupPointView(
+            String id,
+            String merchantId,
+            String name,
+            String address,
+            String contactPhone,
+            String businessHours) {
+        Map<String, Object> toMap() {
+            var row = new LinkedHashMap<String, Object>();
+            row.put("id", id);
+            row.put("merchantId", merchantId);
+            row.put("name", name);
+            row.put("address", address);
+            row.put("contactPhone", contactPhone);
+            row.put("businessHours", businessHours);
+            return row;
+        }
+    }
+
+    private record BaseCatalogFields(
+            String id,
+            String scene,
+            String merchantId,
+            String merchantName,
+            String sellerType,
+            long listingVersion,
+            int available,
+            String availability) {
+        BaseCatalogFields withPausedAvailability() {
+            return new BaseCatalogFields(
+                    id, scene, merchantId, merchantName, sellerType, listingVersion, 0, AVAILABILITY_PAUSED);
+        }
+
+        LinkedHashMap<String, Object> toBaseMap() {
+            var out = new LinkedHashMap<String, Object>();
+            out.put("id", id);
+            out.put("scene", scene);
+            out.put("merchantId", merchantId);
+            out.put("merchantName", merchantName);
+            out.put("sellerType", sellerType);
+            out.put("listingVersion", listingVersion);
+            out.put("available", available);
+            out.put("availability", availability);
+            return out;
+        }
+    }
+
+    private record SiblingSkuView(
+            String listingId,
+            String offerId,
+            String skuCode,
+            String title,
+            Map<String, String> specs,
+            String unit,
+            int minOrderQty,
+            int purchaseStep,
+            List<WholesaleOffer.Tier> tiers,
+            long priceCents,
+            String mixedGroupId,
+            String fulfillmentMode,
+            long deliveryFeeCents,
+            int available,
+            String availability) {
+        Map<String, Object> toMap() {
+            var row = new LinkedHashMap<String, Object>();
+            row.put("listingId", listingId);
+            row.put("offerId", offerId);
+            row.put("skuCode", skuCode);
+            row.put("title", title);
+            row.put("specs", specs);
+            row.put("unit", unit);
+            row.put("minOrderQty", minOrderQty);
+            row.put("purchaseStep", purchaseStep);
+            row.put("tiers", tiers);
+            row.put("priceCents", priceCents);
+            row.put("mixedGroupId", mixedGroupId);
+            row.put("fulfillmentMode", fulfillmentMode);
+            row.put("deliveryFeeCents", deliveryFeeCents);
+            row.put("available", available);
+            row.put("availability", availability);
+            return row;
+        }
+    }
+
+    sealed interface CatalogView permits ClearanceCatalogView, WholesaleCatalogView {
+        CatalogView withPausedAvailability();
+
+        Map<String, Object> toMap();
+    }
+
+    record ClearanceCatalogView(
+            BaseCatalogFields base,
+            String title,
+            String category,
+            String saleMode,
+            long priceCents,
+            boolean negotiable,
+            Disclosure disclosure,
+            List<ClearanceLot.AssetLine> assets,
+            List<String> deliveryMethods,
+            long deliveryFeeCents,
+            String fulfillmentMode,
+            long contentVersion,
+            Instant expiresAt,
+            List<PickupPointView> pickupPoints) implements CatalogView {
+        @Override
+        public ClearanceCatalogView withPausedAvailability() {
+            return new ClearanceCatalogView(
+                    base.withPausedAvailability(),
+                    title,
+                    category,
+                    saleMode,
+                    priceCents,
+                    negotiable,
+                    disclosure,
+                    assets,
+                    deliveryMethods,
+                    deliveryFeeCents,
+                    fulfillmentMode,
+                    contentVersion,
+                    expiresAt,
+                    pickupPoints);
+        }
+
+        ClearanceCatalogView withPickupPoints(List<PickupPointView> points) {
+            return new ClearanceCatalogView(
+                    base,
+                    title,
+                    category,
+                    saleMode,
+                    priceCents,
+                    negotiable,
+                    disclosure,
+                    assets,
+                    deliveryMethods,
+                    deliveryFeeCents,
+                    fulfillmentMode,
+                    contentVersion,
+                    expiresAt,
+                    points);
+        }
+
+        @Override
+        public Map<String, Object> toMap() {
+            var result = base.toBaseMap();
+            result.put("title", title);
+            result.put("category", category);
+            result.put("saleMode", saleMode);
+            result.put("priceCents", priceCents);
+            result.put("negotiable", negotiable);
+            result.put("disclosure", disclosure);
+            result.put(
+                    "assets",
+                    assets.stream()
+                            .map(asset -> Map.of(
+                                    "name", asset.name(),
+                                    "quantity", asset.quantity(),
+                                    "unit", asset.unit()))
+                            .toList());
+            result.put("deliveryMethods", deliveryMethods);
+            result.put("deliveryFeeCents", deliveryFeeCents);
+            result.put("fulfillmentMode", fulfillmentMode);
+            result.put("contentVersion", contentVersion);
+            result.put("expiresAt", expiresAt);
+            if (pickupPoints != null) {
+                result.put("pickupPoints", pickupPoints.stream().map(PickupPointView::toMap).toList());
+            }
+            return result;
+        }
+    }
+
+    record WholesaleCatalogView(
+            BaseCatalogFields base,
+            String title,
+            String category,
+            String spuId,
+            String skuCode,
+            Map<String, String> specs,
+            String unit,
+            int minOrderQty,
+            int purchaseStep,
+            List<WholesaleOffer.Tier> tiers,
+            long priceCents,
+            String mixedGroupId,
+            MixedBatchPolicy mixedPolicy,
+            String description,
+            List<String> images,
+            List<String> deliveryMethods,
+            long deliveryFeeCents,
+            String fulfillmentMode,
+            long contentVersion,
+            List<PickupPointView> pickupPoints,
+            List<SiblingSkuView> siblingSkus) implements CatalogView {
+        @Override
+        public WholesaleCatalogView withPausedAvailability() {
+            return new WholesaleCatalogView(
+                    base.withPausedAvailability(),
+                    title,
+                    category,
+                    spuId,
+                    skuCode,
+                    specs,
+                    unit,
+                    minOrderQty,
+                    purchaseStep,
+                    tiers,
+                    priceCents,
+                    mixedGroupId,
+                    mixedPolicy,
+                    description,
+                    images,
+                    deliveryMethods,
+                    deliveryFeeCents,
+                    fulfillmentMode,
+                    contentVersion,
+                    pickupPoints,
+                    siblingSkus);
+        }
+
+        WholesaleCatalogView withDetailAttachments(List<PickupPointView> points, List<SiblingSkuView> siblings) {
+            return new WholesaleCatalogView(
+                    base,
+                    title,
+                    category,
+                    spuId,
+                    skuCode,
+                    specs,
+                    unit,
+                    minOrderQty,
+                    purchaseStep,
+                    tiers,
+                    priceCents,
+                    mixedGroupId,
+                    mixedPolicy,
+                    description,
+                    images,
+                    deliveryMethods,
+                    deliveryFeeCents,
+                    fulfillmentMode,
+                    contentVersion,
+                    points,
+                    siblings);
+        }
+
+        @Override
+        public Map<String, Object> toMap() {
+            var result = base.toBaseMap();
+            result.put("title", title);
+            result.put("category", category);
+            result.put("spuId", spuId);
+            result.put("skuCode", skuCode);
+            result.put("specs", specs);
+            result.put("unit", unit);
+            result.put("minOrderQty", minOrderQty);
+            result.put("purchaseStep", purchaseStep);
+            result.put("tiers", tiers);
+            result.put("priceCents", priceCents);
+            result.put("mixedGroupId", mixedGroupId);
+            if (mixedPolicy != null) {
+                result.put("mixedPolicy", mixedPolicy);
+            }
+            result.put("description", description);
+            result.put("images", images);
+            result.put("deliveryMethods", deliveryMethods);
+            result.put("deliveryFeeCents", deliveryFeeCents);
+            result.put("fulfillmentMode", fulfillmentMode);
+            result.put("contentVersion", contentVersion);
+            if (pickupPoints != null) {
+                result.put("pickupPoints", pickupPoints.stream().map(PickupPointView::toMap).toList());
+            }
+            if (siblingSkus != null) {
+                result.put("siblingSkus", siblingSkus.stream().map(SiblingSkuView::toMap).toList());
+            }
+            return result;
+        }
+    }
 
     /** Reuse shared lookup results only inside this batch and its existing read snapshot. */
     static final class PageFacts implements ReadRepository {
@@ -87,19 +370,22 @@ final class CatalogDetailHydrator {
         require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
         validation.requireSellerTypeAllowed(merchant.sellerType());
         var legacyAvailability = new ArrayList<LegacyAvailability>(1);
-        var result = publicView(tx, listing, legacyAvailability);
-        require(result != null, CommonErrorCode.NOT_FOUND);
-        applyLegacyAvailability(tx, legacyAvailability);
-        result.put("pickupPoints", enabledPickupPoints(tx, listing.merchantId()));
-        if (listing.sceneEnum() == MarketScene.WHOLESALE) {
-            String spuId = (String) result.get("spuId");
-            result.put("siblingSkus", hydrateSiblingSkus(tx, listing, merchant, spuId));
+        CatalogView view = publicView(tx, listing, 0, legacyAvailability);
+        require(view != null, CommonErrorCode.NOT_FOUND);
+        var single = new ArrayList<CatalogView>(1);
+        single.add(view);
+        applyLegacyAvailability(tx, single, legacyAvailability);
+        CatalogView hydrated = single.get(0);
+        List<PickupPointView> pickupPoints = enabledPickupPoints(tx, listing.merchantId());
+        if (hydrated instanceof WholesaleCatalogView wholesale) {
+            return wholesale.withDetailAttachments(
+                    pickupPoints, hydrateSiblingSkus(tx, listing, merchant, wholesale.spuId())).toMap();
         }
-        return result;
+        return ((ClearanceCatalogView) hydrated).withPickupPoints(pickupPoints).toMap();
     }
 
-    Map<String, Object> publicView(
-            ReadRepository tx, Listing listing, List<LegacyAvailability> legacyAvailability) {
+    CatalogView publicView(
+            ReadRepository tx, Listing listing, int rowIndex, List<LegacyAvailability> legacyAvailability) {
         if (listing.stateEnum() != ListingState.PUBLISHED || !runtime.settings().isSceneEnabled(listing.scene())) {
             return null;
         }
@@ -109,25 +395,26 @@ final class CatalogDetailHydrator {
                 || !runtime.settings().isSellerTypeAllowed(merchant.sellerType())) {
             return null;
         }
-        var result = new LinkedHashMap<String, Object>();
-        result.put("id", listing.id());
-        result.put("scene", listing.scene());
-        result.put("merchantId", listing.merchantId());
         String displayName = tx.find(Storefront.class, listing.merchantId())
                 .map(Storefront::shopName)
                 .orElse(merchant.legalName());
-        result.put("merchantName", displayName);
-        result.put("sellerType", merchant.sellerType().name());
-        result.put("listingVersion", listing.version());
-        result.put("available", stock.available());
-        result.put("availability", availabilityState(stock));
+        var base = new BaseCatalogFields(
+                listing.id(),
+                listing.scene(),
+                listing.merchantId(),
+                displayName,
+                merchant.sellerType().name(),
+                listing.version(),
+                stock.available(),
+                availabilityState(stock));
         if (listing.sceneEnum() == MarketScene.CLEARANCE) {
-            return hydrateClearanceView(tx, listing, merchant, stock, result, legacyAvailability);
+            return hydrateClearanceView(tx, listing, merchant, stock, base, rowIndex, legacyAvailability);
         }
-        return hydrateWholesaleView(tx, listing, merchant, result);
+        return hydrateWholesaleView(tx, listing, merchant, base);
     }
 
-    void applyLegacyAvailability(ReadRepository tx, List<LegacyAvailability> candidates) {
+    void applyLegacyAvailability(
+            ReadRepository tx, List<CatalogView> views, List<LegacyAvailability> candidates) {
         if (candidates.isEmpty()) {
             return;
         }
@@ -135,14 +422,14 @@ final class CatalogDetailHydrator {
                 tx, candidates.stream().map(LegacyAvailability::stock).toList());
         for (var candidate : candidates) {
             if (paused.contains(candidate.stock().id())) {
-                candidate.row().put("available", 0);
-                candidate.row().put("availability", "PAUSED");
+                int idx = candidate.rowIndex();
+                views.set(idx, views.get(idx).withPausedAvailability());
             }
         }
     }
 
-    List<Map<String, Object>> enabledPickupPoints(ReadRepository tx, String merchantId) {
-        var points = new ArrayList<Map<String, Object>>();
+    List<PickupPointView> enabledPickupPoints(ReadRepository tx, String merchantId) {
+        var points = new ArrayList<PickupPointView>();
         String cursor = null;
         do {
             var page = tx.query(PickupPoint.class, new Repository.Query(null, merchantId, "ACTIVE", cursor, 100));
@@ -150,14 +437,13 @@ final class CatalogDetailHydrator {
                 if (!point.enabled()) {
                     continue;
                 }
-                var row = new LinkedHashMap<String, Object>();
-                row.put("id", point.id());
-                row.put("merchantId", point.merchantId());
-                row.put("name", point.name());
-                row.put("address", point.address());
-                row.put("contactPhone", point.contactPhone());
-                row.put("businessHours", point.businessHours());
-                points.add(row);
+                points.add(new PickupPointView(
+                        point.id(),
+                        point.merchantId(),
+                        point.name(),
+                        point.address(),
+                        point.contactPhone(),
+                        point.businessHours()));
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
@@ -174,88 +460,116 @@ final class CatalogDetailHydrator {
                 .orElse(false);
     }
 
-    private Map<String, Object> hydrateClearanceView(
+    private ClearanceCatalogView hydrateClearanceView(
             ReadRepository tx,
             Listing listing,
             Merchant merchant,
             InventoryItem stock,
-            Map<String, Object> result,
+            BaseCatalogFields base,
+            int rowIndex,
             List<LegacyAvailability> legacyAvailability) {
         var lot = tx.get(ClearanceLot.class, listing.targetId());
         if (listing.contentVersion() != lot.version()
                 || !runtime.now().isBefore(lot.expiresAt())
                 || !merchant.categories().contains(lot.category())
-                || !runtime.validation().categoryAllowed(tx, lot.category(), "CLEARANCE")
+                || !runtime.validation().categoryAllowed(tx, lot.category(), MarketScene.CLEARANCE.name())
                 || !dropshipSupplierActive(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId())) {
             return null;
         }
         if (stock.legacySnapshot() && !stock.replenishable()) {
-            legacyAvailability.add(new LegacyAvailability(stock, result));
+            legacyAvailability.add(new LegacyAvailability(stock, rowIndex));
         }
-        result.put("title", lot.title());
-        result.put("category", lot.category());
-        result.put("saleMode", lot.saleMode());
-        result.put("priceCents", lot.unitOrLotPriceCents());
-        result.put("negotiable", lot.negotiable());
-        result.put("disclosure", lot.disclosure());
-        result.put(
-                "assets",
-                lot.assets().stream()
-                        .map(asset -> Map.of(
-                                "name", asset.name(),
-                                "quantity", asset.quantity(),
-                                "unit", asset.unit()))
-                        .toList());
-        result.put("deliveryMethods", lot.deliveryMethods().stream().map(Enum::name).sorted().toList());
-        result.put("deliveryFeeCents", lot.deliveryFeeCents());
-        result.put("fulfillmentMode", lot.fulfillmentMode().name());
-        result.put("contentVersion", lot.version());
-        result.put("expiresAt", lot.expiresAt());
-        return result;
+        return new ClearanceCatalogView(
+                base,
+                lot.title(),
+                lot.category(),
+                lot.saleMode(),
+                lot.unitOrLotPriceCents(),
+                lot.negotiable(),
+                lot.disclosure(),
+                lot.assets(),
+                lot.deliveryMethods().stream().map(Enum::name).sorted().toList(),
+                lot.deliveryFeeCents(),
+                lot.fulfillmentMode().name(),
+                lot.version(),
+                lot.expiresAt(),
+                null);
     }
 
-    private Map<String, Object> hydrateWholesaleView(
-            ReadRepository tx, Listing listing, Merchant merchant, Map<String, Object> result) {
+    private WholesaleCatalogView hydrateWholesaleView(
+            ReadRepository tx, Listing listing, Merchant merchant, BaseCatalogFields base) {
         var offer = tx.get(WholesaleOffer.class, listing.targetId());
         if (listing.contentVersion() != offer.version()
                 || !merchant.categories().contains(offer.category())
-                || !runtime.validation().categoryAllowed(tx, offer.category(), "WHOLESALE")
+                || !runtime.validation().categoryAllowed(tx, offer.category(), MarketScene.WHOLESALE.name())
                 || !dropshipSupplierActive(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId())) {
             return null;
         }
-        result.put("title", offer.title());
-        result.put("category", offer.category());
-        result.put("spuId", offer.spuId());
-        result.put("skuCode", offer.skuCode());
-        result.put("specs", offer.specs());
-        result.put("unit", offer.unit());
-        result.put("minOrderQty", offer.minOrderQty());
-        result.put("purchaseStep", offer.purchaseStep());
-        result.put("tiers", offer.tiers());
-        result.put("priceCents", offer.tiers().get(0).unitPriceCents());
-        result.put("mixedGroupId", offer.mixedGroupId());
-        if (!offer.mixedGroupId().isBlank()) {
-            result.put("mixedPolicy", tx.get(MixedBatchPolicy.class, offer.mixedGroupId()));
-        }
-        result.put("description", offer.description());
-        result.put("images", offer.images());
-        result.put("deliveryMethods", offer.deliveryMethods().stream().map(Enum::name).sorted().toList());
-        result.put("deliveryFeeCents", offer.deliveryFeeCents());
-        result.put("fulfillmentMode", offer.fulfillmentMode().name());
-        result.put("contentVersion", offer.version());
-        return result;
+        MixedBatchPolicy mixedPolicy = offer.mixedGroupId().isBlank()
+                ? null
+                : tx.get(MixedBatchPolicy.class, offer.mixedGroupId());
+        return new WholesaleCatalogView(
+                base,
+                offer.title(),
+                offer.category(),
+                offer.spuId(),
+                offer.skuCode(),
+                offer.specs(),
+                offer.unit(),
+                offer.minOrderQty(),
+                offer.purchaseStep(),
+                offer.tiers(),
+                offer.tiers().get(0).unitPriceCents(),
+                offer.mixedGroupId(),
+                mixedPolicy,
+                offer.description(),
+                offer.images(),
+                offer.deliveryMethods().stream().map(Enum::name).sorted().toList(),
+                offer.deliveryFeeCents(),
+                offer.fulfillmentMode().name(),
+                offer.version(),
+                null,
+                null);
     }
 
-    private List<Map<String, Object>> hydrateSiblingSkus(
+    private List<SiblingSkuView> hydrateSiblingSkus(
             CatalogReadRepository tx, Listing listing, Merchant merchant, String spuId) {
+        List<String> siblingIds = loadSiblingIds(tx, listing.merchantId(), spuId);
+        var siblingListings = tx.findAll(Listing.class, siblingIds);
+        var targetIds = siblingListings.values().stream().map(Listing::targetId).toList();
+        var stockIds = siblingListings.values().stream().map(Listing::stockId).toList();
+        var offers = tx.findAll(WholesaleOffer.class, targetIds);
+        var stocks = tx.findAll(InventoryItem.class, stockIds);
+        var siblings = new ArrayList<SiblingSkuView>();
+        for (String siblingId : siblingIds) {
+            var siblingListing = siblingListings.get(siblingId);
+            if (siblingListing == null) {
+                continue;
+            }
+            var sibling = buildSiblingSkuView(
+                    tx,
+                    listing.merchantId(),
+                    merchant,
+                    siblingListing,
+                    offers.get(siblingListing.targetId()),
+                    stocks.get(siblingListing.stockId()));
+            if (sibling != null) {
+                siblings.add(sibling);
+            }
+        }
+        siblings.sort(Comparator.comparing(SiblingSkuView::skuCode).thenComparing(SiblingSkuView::listingId));
+        return siblings;
+    }
+
+    private List<String> loadSiblingIds(CatalogReadRepository tx, String merchantId, String spuId) {
         var siblingIds = new ArrayList<String>();
         String siblingCursor = null;
         while (siblingIds.size() < MAX_SIBLING_SKUS) {
             int batchLimit = Math.min(100, MAX_SIBLING_SKUS - siblingIds.size());
             var pageIds = tx.searchCatalogIds(new CatalogReadRepository.CatalogQuery(
-                    "WHOLESALE",
+                    MarketScene.WHOLESALE.name(),
                     null,
-                    listing.merchantId(),
+                    merchantId,
                     spuId,
                     null,
                     null,
@@ -268,55 +582,48 @@ final class CatalogDetailHydrator {
             }
             siblingCursor = pageIds.get(pageIds.size() - 1);
         }
-        var siblingListings = tx.findAll(Listing.class, siblingIds);
-        var targetIds = siblingListings.values().stream().map(Listing::targetId).toList();
-        var stockIds = siblingListings.values().stream().map(Listing::stockId).toList();
-        var offers = tx.findAll(WholesaleOffer.class, targetIds);
-        var stocks = tx.findAll(InventoryItem.class, stockIds);
-        var siblings = new ArrayList<Map<String, Object>>();
-        for (String siblingId : siblingIds) {
-            var siblingListing = siblingListings.get(siblingId);
-            if (siblingListing == null) {
-                continue;
-            }
-            var offer = offers.get(siblingListing.targetId());
-            var stock = stocks.get(siblingListing.stockId());
-            if (offer == null
-                    || stock == null
-                    || siblingListing.stateEnum() != ListingState.PUBLISHED
-                    || siblingListing.contentVersion() != offer.version()) {
-                continue;
-            }
-            if (!merchant.categories().contains(offer.category())
-                    || !runtime.validation().categoryAllowed(tx, offer.category(), "WHOLESALE")
-                    || !dropshipSupplierActive(
-                            tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId())) {
-                continue;
-            }
-            var row = new LinkedHashMap<String, Object>();
-            row.put("listingId", siblingListing.id());
-            row.put("offerId", offer.id());
-            row.put("skuCode", offer.skuCode());
-            row.put("title", offer.title());
-            row.put("specs", offer.specs());
-            row.put("unit", offer.unit());
-            row.put("minOrderQty", offer.minOrderQty());
-            row.put("purchaseStep", offer.purchaseStep());
-            row.put("tiers", offer.tiers());
-            row.put("priceCents", offer.tiers().get(0).unitPriceCents());
-            row.put("mixedGroupId", offer.mixedGroupId());
-            row.put("fulfillmentMode", offer.fulfillmentMode().name());
-            row.put("deliveryFeeCents", offer.deliveryFeeCents());
-            row.put("available", stock.available());
-            row.put("availability", availabilityState(stock));
-            siblings.add(row);
+        return siblingIds;
+    }
+
+    private SiblingSkuView buildSiblingSkuView(
+            ReadRepository tx,
+            String merchantId,
+            Merchant merchant,
+            Listing siblingListing,
+            WholesaleOffer offer,
+            InventoryItem stock) {
+        if (offer == null
+                || stock == null
+                || siblingListing.stateEnum() != ListingState.PUBLISHED
+                || siblingListing.contentVersion() != offer.version()) {
+            return null;
         }
-        siblings.sort(Comparator.comparing((Map<String, Object> row) -> (String) row.get("skuCode"))
-                .thenComparing(row -> (String) row.get("listingId")));
-        return siblings;
+        if (!merchant.categories().contains(offer.category())
+                || !runtime.validation().categoryAllowed(tx, offer.category(), MarketScene.WHOLESALE.name())
+                || !dropshipSupplierActive(tx, merchantId, offer.fulfillmentMode(), offer.supplierId())) {
+            return null;
+        }
+        return new SiblingSkuView(
+                siblingListing.id(),
+                offer.id(),
+                offer.skuCode(),
+                offer.title(),
+                offer.specs(),
+                offer.unit(),
+                offer.minOrderQty(),
+                offer.purchaseStep(),
+                offer.tiers(),
+                offer.tiers().get(0).unitPriceCents(),
+                offer.mixedGroupId(),
+                offer.fulfillmentMode().name(),
+                offer.deliveryFeeCents(),
+                stock.available(),
+                availabilityState(stock));
     }
 
     private static String availabilityState(InventoryItem stock) {
-        return stock.available() > 0 ? "AVAILABLE" : stock.reserved() > 0 ? "RESERVED" : "SOLD_OUT";
+        return stock.available() > 0
+                ? AVAILABILITY_AVAILABLE
+                : stock.reserved() > 0 ? AVAILABILITY_RESERVED : AVAILABILITY_SOLD_OUT;
     }
 }
