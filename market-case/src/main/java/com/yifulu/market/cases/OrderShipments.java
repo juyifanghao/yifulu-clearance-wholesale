@@ -81,11 +81,80 @@ final class OrderShipments {
         return new AfterSalesCase.ParcelRefundFact(occurredAt, Map.of(), byLine, unordered, Map.of());
     }
 
+    private record LineShipmentSummary(
+            int missing,
+            Map<String, Integer> remaining,
+            Map<String, Integer> attributed,
+            Set<String> relevantShipmentIds) {}
+
+    private record ClaimParcelSets(
+            Set<String> possible,
+            Set<String> proven,
+            Map<String, Integer> booked) {}
+
+    private static final class HistoricalRefundCache {
+        private final ReadRepository tx;
+        private final Codec codec;
+        private final TradeOrder order;
+        private final List<AfterSalesCase> cases;
+        private final Set<String> shipmentIds;
+        private Map<String, List<AttributeRefundSource>> sourceReviews;
+        private Map<String, Instant> creationTimes;
+
+        private HistoricalRefundCache(
+                ReadRepository tx,
+                Codec codec,
+                TradeOrder order,
+                List<AfterSalesCase> cases,
+                Set<String> shipmentIds) {
+            this.tx = tx;
+            this.codec = codec;
+            this.order = order;
+            this.cases = cases;
+            this.shipmentIds = shipmentIds;
+        }
+
+        private Map<String, List<AttributeRefundSource>> sourceReviews() {
+            if (sourceReviews == null) {
+                var historicIds = new HashSet<String>();
+                cases.forEach(c -> historicIds.add(c.id()));
+                sourceReviews = OrderShipments.sourceReviews(tx, codec, order, historicIds);
+            }
+            return sourceReviews;
+        }
+
+        private Map<String, Instant> creationTimes() {
+            if (creationTimes == null) {
+                creationTimes = OrderShipments.creationTimes(tx, order, shipmentIds);
+            }
+            return creationTimes;
+        }
+
+        private Set<String> shipmentIds() {
+            return shipmentIds;
+        }
+    }
+
     static TransitRefundBalance refundBalance(ReadRepository tx, Codec codec, TradeOrder order,
             List<Shipment> shipments,
             String line) {
-        int total = order.refundBudget().inTransitRefundedQty().getOrDefault(line, 0);
-        int missing = total;
+        LineShipmentSummary summary = summarizeShipmentsForLine(order, shipments, line);
+        if (summary.missing() <= 0)
+            return TransitRefundBalance.unresolved(summary.missing(), summary.remaining());
+        List<AfterSalesCase> cases = listRefundedTransitCases(tx, order, line);
+        var cache = new HistoricalRefundCache(tx, codec, order, cases, summary.relevantShipmentIds());
+        var claims = new ArrayList<HistoricalParcelRefunds.Claim>();
+        for (var after : cases) {
+            HistoricalParcelRefunds.Claim claim = buildHistoricalClaim(tx, order, shipments, line, after, cache);
+            if (claim != null)
+                claims.add(claim);
+        }
+        return HistoricalParcelRefunds.balance(summary.missing(), summary.remaining(), summary.attributed(), claims);
+    }
+
+    private static LineShipmentSummary summarizeShipmentsForLine(
+            TradeOrder order, List<Shipment> shipments, String line) {
+        int missing = order.refundBudget().inTransitRefundedQty().getOrDefault(line, 0);
         var remaining = new TreeMap<String, Integer>();
         var attributed = new TreeMap<String, Integer>();
         var ids = new TreeSet<String>();
@@ -100,81 +169,106 @@ final class OrderShipments {
             if (available > 0 || booked > 0)
                 ids.add(shipment.id());
         }
-        if (missing <= 0)
-            return TransitRefundBalance.unresolved(missing, remaining);
+        return new LineShipmentSummary(missing, remaining, attributed, ids);
+    }
+
+    private static List<AfterSalesCase> listRefundedTransitCases(ReadRepository tx, TradeOrder order, String line) {
         var cases = new ArrayList<AfterSalesCase>();
         scan(tx, AfterSalesCase.class, order.ownerId(), order.merchantId(), "REFUNDED", after -> {
             if (after.orderId().equals(order.id()) && after.typeEnum().isRefundOnly()
                     && transitQuantity(after, line) > 0)
                 cases.add(after);
         });
-        Map<String, Instant> created = null;
-        Map<String, List<AttributeRefundSource>> oldReviews = null;
-        var claims = new ArrayList<HistoricalParcelRefunds.Claim>();
-        for (var after : cases) {
-            var fact = after.parcelRefundFact();
-            var possible = new HashSet<String>();
-            var proven = new HashSet<String>();
-            var booked = new TreeMap<String, Integer>();
-            int quantity = transitQuantity(after, line);
-            var reviewed = parcelQuantities(after.reviewedParcels(), line);
-            boolean mixed = fact == null && after.refundTarget() == null;
-            if (fact == null) {
-                var pending = order.refundBudget().pendingAttribution().getOrDefault(after.id(), Map.of()).get(line);
-                if (pending != null)
-                    quantity -= pending.quantity();
-            }
-            if (mixed) {
-                if (oldReviews == null) {
-                    var historicIds = new HashSet<String>();
-                    cases.forEach(c -> historicIds.add(c.id()));
-                    oldReviews = sourceReviews(tx, codec, order, historicIds);
-                }
-                for (var review : oldReviews.getOrDefault(after.id(), List.of())) {
-                    if (!line.equals(review.lineId()))
-                        continue;
-                    if (RefundBudget.UNSHIPPED.equals(review.source()) || RefundBudget.RECEIVED.equals(review.source()))
-                        quantity -= review.quantity();
-                    else
-                        reviewed.merge(review.source(), review.quantity(), Math::addExact);
-                }
-            }
-            if (quantity <= 0)
-                continue;
-            String selected = after.refundTarget() == null ? null : after.refundTarget().shipmentByLine().get(line);
-            if (fact != null) {
-                possible.addAll(fact.outstandingByLine().getOrDefault(line, Set.of()));
-                proven.addAll(possible);
-                proven.removeAll(fact.unordered());
-                booked.putAll(parcelQuantities(fact.bookedByParcel(), line));
-            } else {
-                var refund = tx.find(RefundOrder.class, "refund_" + after.id())
-                        .filter(r -> r.isSucceeded() && after.id().equals(r.afterSalesId())
-                                && order.id().equals(r.orderId()) && order.ownerId().equals(r.ownerId())
-                                && order.merchantId().equals(r.merchantId()));
-                if (refund.isEmpty())
-                    continue;
-                if (created == null)
-                    created = creationTimes(tx, order, ids);
-                var chronology = historicalChronology(after, refund.get(), ids, created, selected);
-                possible.addAll(chronology.possible());
-                proven.addAll(chronology.proven());
-            }
-            for (var shipment : shipments) {
-                if (shipment.refundCasesBeforeDispatch().contains(after.id())) {
-                    possible.remove(shipment.id());
-                    proven.remove(shipment.id());
-                }
-            }
-            if (selected != null) {
-                possible.retainAll(Set.of(selected));
-                proven.retainAll(possible);
-                booked.putIfAbsent(selected, quantity);
-            }
-            claims.add(new HistoricalParcelRefunds.Claim(after.id(), quantity, mixed,
-                    booked, possible, proven, reviewed));
+        return cases;
+    }
+
+    private static HistoricalParcelRefunds.Claim buildHistoricalClaim(
+            ReadRepository tx,
+            TradeOrder order,
+            List<Shipment> shipments,
+            String line,
+            AfterSalesCase after,
+            HistoricalRefundCache cache) {
+        var fact = after.parcelRefundFact();
+        int quantity = transitQuantity(after, line);
+        var reviewed = parcelQuantities(after.reviewedParcels(), line);
+        boolean mixed = fact == null && after.refundTarget() == null;
+        if (fact == null) {
+            var pending = order.refundBudget().pendingAttribution().getOrDefault(after.id(), Map.of()).get(line);
+            if (pending != null)
+                quantity -= pending.quantity();
         }
-        return HistoricalParcelRefunds.balance(missing, remaining, attributed, claims);
+        if (mixed) {
+            quantity = applyHistoricalSourceReviews(after.id(), line, cache.sourceReviews(), reviewed, quantity);
+        }
+        if (quantity <= 0)
+            return null;
+        String selected = after.refundTarget() == null ? null : after.refundTarget().shipmentByLine().get(line);
+        ClaimParcelSets parcels = resolveClaimParcelSets(tx, order, line, after, fact, selected, cache);
+        if (parcels == null)
+            return null;
+        for (var shipment : shipments) {
+            if (shipment.refundCasesBeforeDispatch().contains(after.id())) {
+                parcels.possible().remove(shipment.id());
+                parcels.proven().remove(shipment.id());
+            }
+        }
+        if (selected != null) {
+            parcels.possible().retainAll(Set.of(selected));
+            parcels.proven().retainAll(parcels.possible());
+            parcels.booked().putIfAbsent(selected, quantity);
+        }
+        return new HistoricalParcelRefunds.Claim(after.id(), quantity, mixed,
+                parcels.booked(), parcels.possible(), parcels.proven(), reviewed);
+    }
+
+    private static int applyHistoricalSourceReviews(
+            String caseId,
+            String line,
+            Map<String, List<AttributeRefundSource>> oldReviews,
+            Map<String, Integer> reviewed,
+            int initialQuantity) {
+        int quantity = initialQuantity;
+        for (var review : oldReviews.getOrDefault(caseId, List.of())) {
+            if (!line.equals(review.lineId()))
+                continue;
+            if (RefundBudget.UNSHIPPED.equals(review.source()) || RefundBudget.RECEIVED.equals(review.source()))
+                quantity -= review.quantity();
+            else
+                reviewed.merge(review.source(), review.quantity(), Math::addExact);
+        }
+        return quantity;
+    }
+
+    private static ClaimParcelSets resolveClaimParcelSets(
+            ReadRepository tx,
+            TradeOrder order,
+            String line,
+            AfterSalesCase after,
+            AfterSalesCase.ParcelRefundFact fact,
+            String selected,
+            HistoricalRefundCache cache) {
+        var possible = new HashSet<String>();
+        var proven = new HashSet<String>();
+        var booked = new TreeMap<String, Integer>();
+        if (fact != null) {
+            possible.addAll(fact.outstandingByLine().getOrDefault(line, Set.of()));
+            proven.addAll(possible);
+            proven.removeAll(fact.unordered());
+            booked.putAll(parcelQuantities(fact.bookedByParcel(), line));
+            return new ClaimParcelSets(possible, proven, booked);
+        }
+        var refund = tx.find(RefundOrder.class, "refund_" + after.id())
+                .filter(r -> r.isSucceeded() && after.id().equals(r.afterSalesId())
+                        && order.id().equals(r.orderId()) && order.ownerId().equals(r.ownerId())
+                        && order.merchantId().equals(r.merchantId()));
+        if (refund.isEmpty())
+            return null;
+        var chronology = historicalChronology(after, refund.get(), cache.shipmentIds(), cache.creationTimes(),
+                selected);
+        possible.addAll(chronology.possible());
+        proven.addAll(chronology.proven());
+        return new ClaimParcelSets(possible, proven, booked);
     }
 
     record ParcelChronology(Set<String> possible, Set<String> proven) {}

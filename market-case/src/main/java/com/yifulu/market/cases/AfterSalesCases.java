@@ -173,18 +173,11 @@ public final class AfterSalesCases {
                     returnFlow.authorizeReviewer(tx, reviewer, currentCase, isPlatform);
 
                     // 2. 推导审核/仲裁动作并执行领域状态流转
-                    AfterSalesTimelineAction reviewAction = isPlatform
-                            ? (command.approve()
-                                    ? AfterSalesTimelineAction.PLATFORM_ARBITRATED_APPROVE
-                                    : AfterSalesTimelineAction.PLATFORM_ARBITRATED_REJECT)
-                            : (command.approve()
-                                    ? AfterSalesTimelineAction.MERCHANT_APPROVED
-                                    : AfterSalesTimelineAction.MERCHANT_REJECTED);
                     AfterSalesCase.TimelineEntry entry = AfterSalesCase.TimelineEntry.of(
                             runtime.now(),
                             reviewer.userId(),
                             isPlatform ? AfterSalesActorRole.PLATFORM : AfterSalesActorRole.MERCHANT,
-                            reviewAction,
+                            resolveReviewTimelineAction(isPlatform, command.approve()),
                             currentCase.stateEnum(),
                             command.reason());
                     AfterSalesCase reviewedCase = currentCase.review(command.approve(), command.reason(),
@@ -197,35 +190,53 @@ public final class AfterSalesCases {
                         tx.save(order.budget(order.refundBudget().release(currentCase.allocation())), order.version());
                     }
                     tx.save(reviewedCase, currentCase.version());
-                    OutboxEventType eventType = command.approve()
-                            ? OutboxEventType.AFTER_SALES_APPROVED
-                            : reviewedCase.stateEnum() == AfterSalesState.CLOSED
-                                    ? OutboxEventType.AFTER_SALES_CLOSED
-                                    : OutboxEventType.AFTER_SALES_REJECTED;
-                    eventJournal.emit(tx, reviewer, eventType, reviewedCase);
+                    eventJournal.emit(tx, reviewer,
+                            resolveReviewEventType(command.approve(), reviewedCase.stateEnum()), reviewedCase);
                     return reviewedCase;
-                }, (tx, decision) -> {
-                    var current = tx.get(AfterSalesCase.class, decision.id());
-                    var history = decision.timeline();
-                    if (history.isEmpty()) {
-                        // Pre-timeline ReviewAfterSales receipts: the merchant reviewed APPLIED v0 once.
-                        // Each later review followed reviewer REJECTED -> DISPUTED pair (decision v3, v5, ...).
-                        long version = decision.version();
-                        require(version >= 1 && version % 2 == 1
-                                && EnumSet.of(AfterSalesState.REJECTED, AfterSalesState.APPROVED,
-                                        AfterSalesState.RETURN_REQUIRED).contains(decision.stateEnum()),
-                                CommonErrorCode.FORBIDDEN);
-                        returnFlow.authorizeReviewer(tx, reviewer, current, version > 1);
-                        return;
-                    }
-                    // The winning decision may have closed the dispute. Its timeline identifies
-                    // the reviewing side; membership, independence and permissions come from this snapshot.
-                    var decisionEntry = history.get(history.size() - 1);
-                    require(decisionEntry.actorId().equals(reviewer.userId())
-                            && AfterSalesActorRole.isReviewer(decisionEntry.actorRole()), CommonErrorCode.FORBIDDEN);
-                    returnFlow.authorizeReviewer(tx, reviewer, current,
-                            AfterSalesActorRole.isPlatform(decisionEntry.actorRole()));
-                });
+                }, (tx, decision) -> authorizeReviewReplay(tx, reviewer, decision));
+    }
+
+    private static AfterSalesTimelineAction resolveReviewTimelineAction(boolean isPlatform, boolean approve) {
+        if (isPlatform) {
+            return approve
+                    ? AfterSalesTimelineAction.PLATFORM_ARBITRATED_APPROVE
+                    : AfterSalesTimelineAction.PLATFORM_ARBITRATED_REJECT;
+        }
+        return approve
+                ? AfterSalesTimelineAction.MERCHANT_APPROVED
+                : AfterSalesTimelineAction.MERCHANT_REJECTED;
+    }
+
+    private static OutboxEventType resolveReviewEventType(boolean approve, AfterSalesState reviewedState) {
+        if (approve) {
+            return OutboxEventType.AFTER_SALES_APPROVED;
+        }
+        return reviewedState == AfterSalesState.CLOSED
+                ? OutboxEventType.AFTER_SALES_CLOSED
+                : OutboxEventType.AFTER_SALES_REJECTED;
+    }
+
+    private void authorizeReviewReplay(ReadRepository tx, Actor reviewer, AfterSalesCase decision) {
+        var current = tx.get(AfterSalesCase.class, decision.id());
+        var history = decision.timeline();
+        if (history.isEmpty()) {
+            // Pre-timeline ReviewAfterSales receipts: the merchant reviewed APPLIED v0 once.
+            // Each later review followed reviewer REJECTED -> DISPUTED pair (decision v3, v5, ...).
+            long version = decision.version();
+            require(version >= 1 && version % 2 == 1
+                    && EnumSet.of(AfterSalesState.REJECTED, AfterSalesState.APPROVED,
+                            AfterSalesState.RETURN_REQUIRED).contains(decision.stateEnum()),
+                    CommonErrorCode.FORBIDDEN);
+            returnFlow.authorizeReviewer(tx, reviewer, current, version > 1);
+            return;
+        }
+        // The winning decision may have closed the dispute. Its timeline identifies
+        // the reviewing side; membership, independence and permissions come from this snapshot.
+        var decisionEntry = history.get(history.size() - 1);
+        require(decisionEntry.actorId().equals(reviewer.userId())
+                && AfterSalesActorRole.isReviewer(decisionEntry.actorRole()), CommonErrorCode.FORBIDDEN);
+        returnFlow.authorizeReviewer(tx, reviewer, current,
+                AfterSalesActorRole.isPlatform(decisionEntry.actorRole()));
     }
 
     public AfterSalesCase dispute(Actor buyer, String key, ScalarRequests.AfterSalesDispute command) {
