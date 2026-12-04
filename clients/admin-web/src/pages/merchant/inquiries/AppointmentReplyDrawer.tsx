@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CopyId, Icon, shortCode } from "../../../components/ui";
 import { api } from "../../../services/api";
 import type { ToastMessage } from "../../../types";
@@ -36,6 +36,15 @@ export function AppointmentReplyDrawer({
   const [replyText, setReplyText] = useState(() => appointment.reply || "");
   const [busyMode, setBusyMode] = useState<"accept" | "decline" | null>(null);
   const [error, setError] = useState("");
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const meta =
     APPOINTMENT_STATE_META[appointment.state] ??
@@ -43,6 +52,7 @@ export function AppointmentReplyDrawer({
   const dirty = Boolean(isRequested && replyText.trim().length > 0);
 
   const submitReply = async (accept: boolean) => {
+    if (submittingRef.current) return;
     if (!canReply) {
       setError("当前岗位无看货预约接待回复权限");
       return;
@@ -53,6 +63,7 @@ export function AppointmentReplyDrawer({
       setError("婉拒或协商改期时请点选或填写说明原因，以便采购商调整行程");
       return;
     }
+    submittingRef.current = true;
     setError("");
     setBusyMode(accept ? "accept" : "decline");
     try {
@@ -74,6 +85,7 @@ export function AppointmentReplyDrawer({
           reply: effectiveReply,
         };
       }
+      if (!mountedRef.current) return;
       onReplied(updated);
       onNotify(
         accept ? "已确认接待该场实地看货预约" : "已回复采购商婉拒并建议改期",
@@ -81,9 +93,12 @@ export function AppointmentReplyDrawer({
       );
       onClose();
     } catch (cause) {
-      setError(formatMerchantError(cause, "提交看货预约回复失败"));
+      if (mountedRef.current) {
+        setError(formatMerchantError(cause, "提交看货预约回复失败"));
+      }
     } finally {
-      setBusyMode(null);
+      submittingRef.current = false;
+      if (mountedRef.current) setBusyMode(null);
     }
   };
 

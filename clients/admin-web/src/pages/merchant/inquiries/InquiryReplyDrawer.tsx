@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { multiplyYuanQtyToCents } from "../../../domain/money";
 import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
 import { Icon, formatCategory, shortCode } from "../../../components/ui";
@@ -42,7 +42,16 @@ export function InquiryReplyDrawer({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
   const readonly = quote.status !== "待回复";
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const dirty = !readonly && unitPrice !== initialUnitPrice;
 
@@ -91,6 +100,7 @@ export function InquiryReplyDrawer({
   }, [quote.target, referencePrice]);
 
   const submit = async () => {
+    if (submittingRef.current) return;
     if (!canReply) {
       setError("当前账号没有报价权限");
       return;
@@ -109,6 +119,7 @@ export function InquiryReplyDrawer({
       setError("报价有效期最长为 7 天");
       return;
     }
+    submittingRef.current = true;
     setError("");
     setBusy(true);
     try {
@@ -116,14 +127,18 @@ export function InquiryReplyDrawer({
         unitPrice,
         expiresAt: expiry.toISOString(),
       });
+      if (!mountedRef.current) return;
       onChange(updated);
       onNotify("专属报价已发送，等待买家确认下单", "success");
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "报价提交失败，请重试",
-      );
+      if (mountedRef.current) {
+        setError(
+          cause instanceof Error ? cause.message : "报价提交失败，请重试",
+        );
+      }
     } finally {
-      setBusy(false);
+      submittingRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
