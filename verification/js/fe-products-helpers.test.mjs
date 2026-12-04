@@ -223,3 +223,5 @@ test("buildProductStatusTabs summarizes counts for empty and mixed product lists
     { key: "已下架", label: "已下架", count: 3 },
   ]);
 });
+
+import "./fe-clearance-drawers.test.mjs";
