@@ -1671,12 +1671,13 @@ def seed_demo(
         existing_payments = client.query_items("payments", finance_token, scope="platform")
         bank_pay = next((p for p in existing_payments if p.get("channel") == "BANK"), None)
         if not bank_pay:
+            # 对公银行转账仅允许平台自营卖家（BANK_SELF_OPERATED_ONLY），选用自营仓储货架与周转箱样例
             preview_bank = client.cmd(
                 "checkout.preview",
                 {
                     "selections": [
-                        {"listingId": tape45_offer["id"], "quantity": 4, "quotationId": ""},
-                        {"listingId": tape60_offer["id"], "quantity": 6, "quotationId": ""},
+                        {"listingId": bin_offer["id"], "quantity": 10, "quotationId": ""},
+                        {"listingId": shelf_offer["id"], "quantity": 2, "quotationId": ""},
                     ],
                     "delivery": {
                         "method": "SHIP",
