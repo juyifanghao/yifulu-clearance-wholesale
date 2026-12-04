@@ -119,7 +119,7 @@
 **结论：在 `PINNED_SHA = 1c885b41` 下，未发现导致资金守恒破坏、跨租户数据泄露、权限提权或生产数据损坏的 P0 级阻断缺陷（P0 = 0）。**
 但本轮审计与实证复现共确认 **多处 P1（高优先级）与 P2（中优先级）真实代码缺陷**，在进入生产试点或全量业务验收前必须按独立切片清零（详见 [findings.md](./findings.md)）：
 - **已实证复现（`CONFIRMED`）的后端核心 P1 缺陷（4 项）**：
-  1. **`Finding-G1`（P1）**：`IdentityCases.hasActiveBuyerObligations` 误判 `!refundOrder.isSucceeded()`，导致有过 `CANCELLED` 历史退款单的买家永久无法自助注销（`409 ACCOUNT_HAS_ACTIVE_OBLIGATIONS`）——已由 `gov-java` 完成 RED→GREEN 单行修复并提交独立 PR `#228`；
+  1. **`Finding-G1`（P1）**：`IdentityCases.hasActiveBuyerObligations` 误判 `!refundOrder.isSucceeded()`，导致有过 `CANCELLED` 历史退款单的买家永久无法自助注销（`409 ACCOUNT_HAS_ACTIVE_OBLIGATIONS`）——**已由 `gov-java` 完成 RED→GREEN 单行修复并经 PR `#228` 合入 `origin/main@9320b2af`**（`1c885b41` 基线仍保留实证发现记录，待增量复验）；
   2. **`F-LC-01`（P1，MySQL 8.0.31 实证 `CONFIRMED`）**：混批组 `waiveSkuMinimum=true` 且单品 `minOrderQty % purchaseStep != 0` 时，单选合法数量可结算，再勾选第 2 个 SKU 凑混批反而报 `422 INVALID_PURCHASE_STEP`；
   3. **`F-LC-07`（P1 潜伏，MySQL 8.0.31 实证 `CONFIRMED`）**：同单多挂牌共享同一 `stockId` 时，`CheckoutCases.place` 用 `put` 覆盖 `StockReservation.quantities`，取消订单后 MySQL 永久泄漏 `InventoryItem.reserved`，且 `checkout.preview` 未按 `stockId` 合并校验；
   4. **`FIND-DEF-01`（P1，实证 `CONFIRMED`）**：电子面单外呼失败后 `WaybillPending` 回执无查询/恢复/取消路径（`CommandReceiptQueryService` 未注册 `ISSUE_WAYBILL`、`WaybillPort.cancel()` 零调用），且缺省键与 Web 端确定性键（`services/api.ts:1658`）在单次瞬断后永久卡死该订单取号。
@@ -173,4 +173,5 @@
 | **PR `#221`**（已合入） | `45598f46` | 商家端 `merchantApi.ts` 按业务域拆分并消除反向 UI 依赖 | 必跑：`build_console`、`test:fe-all`、`client-verification.cjs`、`live-behavioral-e2e.cjs`、`SpringMySqlBrowserE2EIT` |
 | **PR `#223`**（已合入） | `73731ce4` | 目录详情与列表富化读投影具名化、清零领域 Map 与收紧棘轮 | 必跑：`mvn -Pmysql-it clean verify`、`verify.py`、`http_acceptance.py --spawn`、`check_readability_ratchet.py` |
 | **PR `#224`**（已合入） | `c8332039` | 小程序商品详情视图模型与阶梯价模块抽离及行为测试 | 必跑：`test:mp-checkjs`、`test:fe-all`、`client-verification.cjs` 及后续小程序真模拟器核验 |
-| **在途 PR `#218`、`#220`、`#225`–`#229` 及后续 Wave 2/3/Fix PR**（未合入） | `CheckoutCases` / `ReconciliationCases` / `IdentityCases`（`Finding-G1` `#228`）/ Web & 小程序拆分 + `FIND-SEED-01` / `F-LC-07` / `F-MP-01`（`#220`）/ `F-MP-02`（`#225`）/ `W2C-10` | 覆盖核心结算下单、对账、账号注销、管理端与小程序多页 | 治理收官后需在新主线 SHA 上整体重跑 `pre_pr_check.py --all` + `mvn -Pmysql-it clean verify` + `SpringMySqlBrowserE2EIT` + `http_acceptance.py --spawn`，并同步开启 Phase 4.1 验收工作包 |
+| **PR `#228`**（已合入） | `9320b2af` | 修复 `Finding-G1`（`IdentityCases.hasActiveBuyerObligations` 退款终态判定）+ 双向回归测试 | 必跑：`mvn -Pmysql-it clean verify`（含 `AccountDeletionConcurrencyIT`）、Phase 4.1 `G-03` |
+| **在途 PR `#218`、`#220`、`#225`–`#227`、`#229`、`#231`、`#234`、`#235` 及后续 Wave 2/3/Fix PR**（未合入） | `CheckoutCases` / `ReconciliationCases` / Web & 小程序拆分 + `FIND-SEED-01`（`#231`）/ `F-LC-07` / `F-MP-01`（`#220`）/ `F-MP-02`（`#225`）/ `W2C-10` | 覆盖核心结算下单、对账、管理端与小程序多页及演示种子幂等 | 治理收官后需在新主线 SHA 上整体重跑 `pre_pr_check.py --all` + `mvn -Pmysql-it clean verify` + `SpringMySqlBrowserE2EIT` + `http_acceptance.py --spawn`，并同步开启 Phase 4.1 验收工作包 |
