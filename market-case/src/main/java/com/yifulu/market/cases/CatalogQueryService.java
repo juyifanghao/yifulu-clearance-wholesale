@@ -18,10 +18,111 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 公共目录、店铺、商品详情和进货车读模型；详情组装与进货车投影委托给专用协作者。 */
 public final class CatalogQueryService {
+    public record PickupPointView(
+            String id,
+            String merchantId,
+            String name,
+            String address,
+            String contactPhone,
+            String businessHours) {}
+
+    public record ShopView(
+            String merchantId,
+            String sellerType,
+            String legalName,
+            String shopName,
+            String logoRef,
+            String intro,
+            String servicePhone,
+            String pickupAddress,
+            Set<String> categories,
+            List<PickupPointView> pickupPoints) {}
+
+    public sealed interface CartLineView permits PricedCartLineView, UnavailableCartLineView {
+        String listingId();
+
+        String merchantId();
+
+        int quantity();
+
+        long seenVersion();
+
+        boolean selected();
+
+        String title();
+
+        boolean purchasable();
+
+        String statusCode();
+    }
+
+    public record UnavailableCartLineView(
+            String listingId,
+            String merchantId,
+            int quantity,
+            long seenVersion,
+            boolean selected,
+            String title,
+            boolean purchasable,
+            String statusCode) implements CartLineView {}
+
+    public record PricedCartLineView(
+            String listingId,
+            String merchantId,
+            int quantity,
+            long seenVersion,
+            boolean selected,
+            String title,
+            String skuCode,
+            String spuId,
+            Map<String, String> specs,
+            String unit,
+            int minOrderQty,
+            int purchaseStep,
+            int matchedTierThreshold,
+            long unitPriceCents,
+            long lineSubtotalCents,
+            int available,
+            String mixedGroupId,
+            boolean purchasable,
+            boolean versionChanged,
+            String statusCode) implements CartLineView {}
+
+    public record MixedBatchProgressView(
+            String mixedGroupId,
+            String thresholdType,
+            long minimum,
+            long current,
+            long shortfall,
+            boolean satisfied,
+            boolean waiveSkuMinimum,
+            boolean skuMinimumWaived,
+            String quantityUnit,
+            boolean unitConflict) {}
+
+    public record CartMerchantGroupView(
+            String merchantId,
+            String merchantName,
+            String sellerType,
+            boolean merchantActive,
+            List<CartLineView> lines,
+            List<MixedBatchProgressView> mixedProgress,
+            int selectedCount,
+            long selectedGoodsCents,
+            boolean canCheckout) {}
+
+    public record CartView(
+            String id,
+            long version,
+            String ownerId,
+            List<Cart.Item> items,
+            List<CartMerchantGroupView> merchantGroups) {}
+
     private static final int CATALOG_PAGE_LIMIT = 100;
 
     private final ActorAuthorization authorization;
@@ -74,29 +175,33 @@ public final class CatalogQueryService {
         });
     }
 
-    public Map<String, Object> shop(String merchantId) {
+    public ShopView shop(String merchantId) {
         return runtime.readOnly(tx -> {
             Merchant merchant = tx.get(Merchant.class, merchantId);
             require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
             CommandValidation validation = runtime.validation();
             validation.requireSellerTypeAllowed(merchant.sellerType());
             var storefront = tx.find(Storefront.class, merchant.id());
-            var result = new LinkedHashMap<String, Object>();
-            result.put("merchantId", merchant.id());
-            result.put("sellerType", merchant.sellerType().name());
-            result.put("legalName", merchant.legalName());
-            result.put("shopName", storefront.map(Storefront::shopName).orElse(merchant.legalName()));
-            result.put("logoRef", storefront.map(Storefront::logoRef).orElse(""));
-            result.put("intro", storefront.map(Storefront::intro).orElse(""));
-            result.put("servicePhone", storefront.map(Storefront::servicePhone).orElse(""));
-            result.put("pickupAddress", storefront.map(Storefront::pickupAddress).orElse(""));
-            result.put("categories", merchant.categories());
-            result.put(
-                    "pickupPoints",
-                    detailHydrator.enabledPickupPoints(tx, merchant.id()).stream()
-                            .map(CatalogDetailHydrator.PickupPointView::toMap)
-                            .toList());
-            return result;
+            var pickupPoints = detailHydrator.enabledPickupPoints(tx, merchant.id()).stream()
+                    .map(point -> new PickupPointView(
+                            point.id(),
+                            point.merchantId(),
+                            point.name(),
+                            point.address(),
+                            point.contactPhone(),
+                            point.businessHours()))
+                    .toList();
+            return new ShopView(
+                    merchant.id(),
+                    merchant.sellerType().name(),
+                    merchant.legalName(),
+                    storefront.map(Storefront::shopName).orElse(merchant.legalName()),
+                    storefront.map(Storefront::logoRef).orElse(""),
+                    storefront.map(Storefront::intro).orElse(""),
+                    storefront.map(Storefront::servicePhone).orElse(""),
+                    storefront.map(Storefront::pickupAddress).orElse(""),
+                    merchant.categories(),
+                    pickupPoints);
         });
     }
 
@@ -191,7 +296,7 @@ public final class CatalogQueryService {
         });
     }
 
-    public Map<String, Object> cartView(Actor actor) {
+    public CartView cartView(Actor actor) {
         return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
             var cart = tx.find(Cart.class, actor.userId())

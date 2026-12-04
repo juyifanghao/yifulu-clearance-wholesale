@@ -1472,8 +1472,9 @@ public final class CoreVerification {
                     "华东优选清仓总仓", logo.id(), "专注商用冷链与货架清仓", "400-800-0001", "杭州余杭提货仓"));
             eq(sf.shopName(), "华东优选清仓总仓");
             var pubShop = f.query.shop(f.merchant.id());
-            eq(pubShop.get("shopName"), "华东优选清仓总仓");
-            yes(!pubShop.containsKey("qualificationRef") && !pubShop.containsKey("payeeRef"));
+            eq(pubShop.shopName(), "华东优选清仓总仓");
+            var pubShopJson = (Map<?, ?>) f.json.parse(f.json.encode(pubShop));
+            yes(!pubShopJson.containsKey("qualificationRef") && !pubShopJson.containsKey("payeeRef"));
             reject("WRONG_EVIDENCE_PURPOSE",
                     () -> f.merchantCases.saveStorefront(SELLER, f.key(),
                             new ScalarRequests.StorefrontSave(f.merchant.id(),
@@ -1493,7 +1494,7 @@ public final class CoreVerification {
             var restored = f.merchantCases.restoreMerchant(REVIEWER, f.key(),
                     new ScalarRequests.MerchantStatusReason(f.merchant.id(), "复检合格恢复经营"));
             eq(restored.state(), "ACTIVE");
-            eq(f.query.shop(f.merchant.id()).get("shopName"), "华东优选清仓总仓");
+            eq(f.query.shop(f.merchant.id()).shopName(), "华东优选清仓总仓");
         });
         test("T105_immutable_review_records_survive_resubmission_and_revision", f -> {
             var p1 = f.proof(OTHER, "QUALIFICATION");
@@ -1690,23 +1691,20 @@ public final class CoreVerification {
             var c2 = f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(o2.id(), 10, c1.version(), true));
             var c3 = f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(oOther.id(), 2, c2.version(), true));
             var view = f.query.cartView(BUYER);
-            @SuppressWarnings("unchecked")
-            var groups = (List<Map<String, Object>>) view.get("merchantGroups");
+            var groups = view.merchantGroups();
             eq(groups.size(), 2);
-            var g1 = groups.stream().filter(g -> g.get("merchantId").equals(f.merchant.id())).findFirst().orElseThrow();
-            eq(g1.get("canCheckout"), true);
-            eq(g1.get("selectedGoodsCents"), 20000L);
+            var g1 = groups.stream().filter(g -> g.merchantId().equals(f.merchant.id())).findFirst().orElseThrow();
+            eq(g1.canCheckout(), true);
+            eq(g1.selectedGoodsCents(), 20000L);
             var c4 = f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(o2.id(), 10, c3.version(), false));
             var view2 = f.query.cartView(BUYER);
-            @SuppressWarnings("unchecked")
-            var groups2 = (List<Map<String, Object>>) view2.get("merchantGroups");
-            var g1After = groups2.stream().filter(g -> g.get("merchantId").equals(f.merchant.id())).findFirst()
+            var groups2 = view2.merchantGroups();
+            var g1After = groups2.stream().filter(g -> g.merchantId().equals(f.merchant.id())).findFirst()
                     .orElseThrow();
-            eq(g1After.get("canCheckout"), false);
-            @SuppressWarnings("unchecked")
-            var mp = (List<Map<String, Object>>) g1After.get("mixedProgress");
-            eq(mp.get(0).get("satisfied"), false);
-            eq(mp.get(0).get("shortfall"), 10L);
+            eq(g1After.canCheckout(), false);
+            var mp = g1After.mixedProgress();
+            eq(mp.get(0).satisfied(), false);
+            eq(mp.get(0).shortfall(), 10L);
             eq(c4.version(), 3L);
         });
         test("T111_bank_voucher_merchant_isolation_and_maker_checker_enforcement", f -> {
@@ -1860,7 +1858,7 @@ public final class CoreVerification {
             var catRow = (Map<String, Object>) f.query.catalog("WHOLESALE", null, mSelf.id(), null).items().get(0);
             eq(catRow.get("sellerType"), "SELF_OPERATED");
             eq(f.query.detail(selfOffer.id()).get("sellerType"), "SELF_OPERATED");
-            eq(f.query.shop(mSelf.id()).get("sellerType"), "SELF_OPERATED");
+            eq(f.query.shop(mSelf.id()).sellerType(), "SELF_OPERATED");
             eq(((Merchant) f.query.resource(OTHER, "merchants", mSelf.id())).sellerType(), SellerType.SELF_OPERATED);
             var meMerchants = f.query.me(OTHER).merchants();
             eq(meMerchants.get(0).sellerType(), "SELF_OPERATED");
@@ -1932,13 +1930,12 @@ public final class CoreVerification {
             eq(pp3Disabled.state(), "DISABLED");
             eq(pp3Disabled.enabled(), false);
             var offer = f.offer(1, 1, 20);
-            @SuppressWarnings("unchecked")
-            var shopPoints = (List<Map<String, Object>>) f.query.shop(f.merchant.id()).get("pickupPoints");
+            var shopPoints = f.query.shop(f.merchant.id()).pickupPoints();
             @SuppressWarnings("unchecked")
             var detailPoints = (List<Map<String, Object>>) f.query.detail(offer.id()).get("pickupPoints");
             eq(shopPoints.size(), 2);
             eq(detailPoints.size(), 2);
-            yes(shopPoints.stream().noneMatch(p -> p.get("id").equals(pp3.id())));
+            yes(shopPoints.stream().noneMatch(p -> p.id().equals(pp3.id())));
             eq(f.query.list(SELLER, "pickupPoints", "merchant", f.merchant.id(), null, null).items().size(), 3);
             eq(f.query.list(SELLER, "pickupPoints", "merchant", f.merchant.id(), null, "DISABLED").items().size(), 1);
             eq(((PickupPoint) f.query.resource(BUYER, "pickupPoints", pp3.id())).state(), "DISABLED");
@@ -3211,7 +3208,7 @@ public final class CoreVerification {
                     new Commands.Preview(List.of(new Commands.Selection(sku1.id(), 5, "")),
                             new Delivery(DeliveryMethod.PICKUP, "自提人", "13800000000", ""), null, false));
             eq(fallbackQuote.delivery().address(), "杭州余杭总仓自提台");
-            eq(f.query.shop(f.merchant.id()).get("legalName"), "测试清仓商家");
+            eq(f.query.shop(f.merchant.id()).legalName(), "测试清仓商家");
             @SuppressWarnings("unchecked")
             var sibs = (List<Map<String, Object>>) f.query.detail(sku1.id()).get("siblingSkus");
             eq(sibs.get(0).get("fulfillmentMode"), "COMPANY_WAREHOUSE");
@@ -5957,15 +5954,13 @@ public final class CoreVerification {
                     new Commands.Preview(List.of(new Commands.Selection(tpOffer.id(), 1, "")), delivery("SHIP"))));
 
             // P1-2 & P1-3: cartView marks disallowed sellerType purchasable=false, and buyer CAN uncheck/remove it
-            @SuppressWarnings("unchecked")
-            var cartGroups = (List<Map<String, Object>>) modeAFixture.query.cartView(BUYER).get("merchantGroups");
-            var tpGroup = cartGroups.stream().filter(g -> thirdPartyMer.id().equals(g.get("merchantId"))).findFirst()
+            var cartGroups = modeAFixture.query.cartView(BUYER).merchantGroups();
+            var tpGroup = cartGroups.stream().filter(g -> thirdPartyMer.id().equals(g.merchantId())).findFirst()
                     .orElseThrow();
-            eq(tpGroup.get("canCheckout"), false);
-            @SuppressWarnings("unchecked")
-            var tpLine = ((List<Map<String, Object>>) tpGroup.get("lines")).get(0);
-            eq(tpLine.get("statusCode"), "SELLER_TYPE_NOT_ENABLED");
-            eq(tpLine.get("purchasable"), false);
+            eq(tpGroup.canCheckout(), false);
+            var tpLine = tpGroup.lines().get(0);
+            eq(tpLine.statusCode(), "SELLER_TYPE_NOT_ENABLED");
+            eq(tpLine.purchasable(), false);
             var uncheckedTp = modeAFixture.cart.batchCart(BUYER, modeAFixture.key(),
                     new ScalarRequests.CartBatchChange(
                             List.of(new ScalarRequests.CartItemMutation(tpOffer.id(), 2, null, false)),

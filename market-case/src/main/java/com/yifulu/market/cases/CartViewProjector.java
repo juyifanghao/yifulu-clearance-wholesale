@@ -28,72 +28,6 @@ final class CartViewProjector {
         OK, SCENE_NOT_ENABLED, MERCHANT_INACTIVE, SELLER_TYPE_NOT_ENABLED, UNPUBLISHED, CATEGORY_NOT_ALLOWED, SUPPLIER_DISABLED, OUT_OF_STOCK, MIXED_THRESHOLD_NOT_MET, BELOW_MINIMUM, INVALID_PURCHASE_STEP
     }
 
-    private sealed interface CartLineView permits PricedCartLine, UnavailableCartLine {
-        String listingId();
-
-        String merchantId();
-
-        int quantity();
-
-        long seenVersion();
-
-        boolean selected();
-
-        String title();
-
-        boolean purchasable();
-
-        CartLineStatus status();
-    }
-
-    private record UnavailableCartLine(
-            String listingId,
-            String merchantId,
-            int quantity,
-            long seenVersion,
-            boolean selected,
-            String title,
-            boolean purchasable,
-            CartLineStatus status) implements CartLineView {
-        static UnavailableCartLine of(String merchantId, Cart.Item item) {
-            return new UnavailableCartLine(
-                    item.listingId(),
-                    merchantId,
-                    item.quantity(),
-                    item.seenVersion(),
-                    Boolean.TRUE.equals(item.selected()),
-                    UNAVAILABLE_LINE_TITLE,
-                    false,
-                    CartLineStatus.UNPUBLISHED);
-        }
-    }
-
-    private record PricedCartLine(
-            String listingId,
-            String merchantId,
-            int quantity,
-            long seenVersion,
-            boolean selected,
-            String title,
-            String skuCode,
-            String spuId,
-            Map<String, String> specs,
-            String unit,
-            int minOrderQty,
-            int purchaseStep,
-            int matchedTierThreshold,
-            long unitPriceCents,
-            long lineSubtotalCents,
-            int available,
-            String mixedGroupId,
-            boolean purchasable,
-            boolean versionChanged,
-            CartLineStatus status) implements CartLineView {
-        boolean isCheckoutReady() {
-            return status == CartLineStatus.OK;
-        }
-    }
-
     private record ResolvedCartItem(
             Cart.Item item,
             Listing listing,
@@ -111,20 +45,8 @@ final class CartViewProjector {
         }
     }
 
-    private record MixedBatchProgress(
-            String mixedGroupId,
-            String thresholdType,
-            long minimum,
-            long current,
-            long shortfall,
-            boolean satisfied,
-            boolean waiveSkuMinimum,
-            boolean skuMinimumWaived,
-            String quantityUnit,
-            boolean unitConflict) {}
-
     private record MixedBatchEvaluation(
-            List<MixedBatchProgress> mixedProgress,
+            List<CatalogQueryService.MixedBatchProgressView> mixedProgress,
             Map<String, MixedBatchPolicy> satisfiedPolicies,
             Map<String, List<WholesaleOffer>> selectedGroupOffers) {
         boolean waivesSkuMinimum(WholesaleOffer offer, boolean selected) {
@@ -140,17 +62,6 @@ final class CartViewProjector {
         }
     }
 
-    private record MerchantGroupView(
-            String merchantId,
-            String merchantName,
-            String sellerType,
-            boolean merchantActive,
-            List<CartLineView> lines,
-            List<MixedBatchProgress> mixedProgress,
-            int selectedCount,
-            long selectedGoodsCents,
-            boolean canCheckout) {}
-
     private final ReadOnlyCaseRuntime runtime;
 
     CartViewProjector(CaseSupport caseSupport) {
@@ -161,24 +72,18 @@ final class CartViewProjector {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
-    Map<String, Object> project(ReadRepository tx, Cart cart) {
+    CatalogQueryService.CartView project(ReadRepository tx, Cart cart) {
         var byMerchant = new LinkedHashMap<String, List<Cart.Item>>();
         for (var item : cart.items()) {
             byMerchant.computeIfAbsent(item.merchantId(), ignored -> new ArrayList<>()).add(item);
         }
         var groups = byMerchant.entrySet().stream()
-                .map(entry -> exportMerchantGroup(projectMerchantGroup(tx, entry.getKey(), entry.getValue())))
+                .map(entry -> projectMerchantGroup(tx, entry.getKey(), entry.getValue()))
                 .toList();
-        var result = new LinkedHashMap<String, Object>();
-        result.put("id", cart.id());
-        result.put("version", cart.version());
-        result.put("ownerId", cart.ownerId());
-        result.put("items", cart.items());
-        result.put("merchantGroups", groups);
-        return result;
+        return new CatalogQueryService.CartView(cart.id(), cart.version(), cart.ownerId(), cart.items(), groups);
     }
 
-    private MerchantGroupView projectMerchantGroup(
+    private CatalogQueryService.CartMerchantGroupView projectMerchantGroup(
             ReadRepository tx, String merchantId, List<Cart.Item> merchantItems) {
         Optional<Merchant> merchant = tx.find(Merchant.class, merchantId);
         boolean merchantActive = merchant.isPresent() && merchant.get().isActive();
@@ -192,18 +97,18 @@ final class CartViewProjector {
         boolean sellerTypeAllowed = merchant.isPresent()
                 && runtime.settings().isSellerTypeAllowed(merchant.get().sellerType());
 
-        var lines = new ArrayList<CartLineView>(resolvedItems.size());
+        var lines = new ArrayList<CatalogQueryService.CartLineView>(resolvedItems.size());
         int selectedCount = 0;
         long selectedGoodsCents = 0;
         boolean allSelectedValid = true;
         for (var resolved : resolvedItems) {
-            CartLineView line = projectLine(
+            CatalogQueryService.CartLineView line = projectLine(
                     merchantId, merchantActive, sceneEnabled, sellerTypeAllowed, resolved, mixedEvaluation);
-            if (line instanceof PricedCartLine priced) {
+            if (line instanceof CatalogQueryService.PricedCartLineView priced) {
                 if (priced.selected()) {
                     selectedCount++;
                     selectedGoodsCents = Checks.addAmount(selectedGoodsCents, priced.lineSubtotalCents());
-                    if (!priced.isCheckoutReady()) {
+                    if (!CartLineStatus.OK.name().equals(priced.statusCode())) {
                         allSelectedValid = false;
                     }
                 }
@@ -216,7 +121,7 @@ final class CartViewProjector {
         String sellerType = merchant
                 .map(groupMerchant -> groupMerchant.sellerType().name())
                 .orElse(SellerType.MERCHANT.name());
-        return new MerchantGroupView(
+        return new CatalogQueryService.CartMerchantGroupView(
                 merchantId,
                 merchantName,
                 sellerType,
@@ -281,7 +186,7 @@ final class CartViewProjector {
                         .add(offer);
             }
         }
-        var mixedProgress = new ArrayList<MixedBatchProgress>();
+        var mixedProgress = new ArrayList<CatalogQueryService.MixedBatchProgressView>();
         var satisfiedPolicies = new HashMap<String, MixedBatchPolicy>();
         for (var group : selectedGroupOffers.entrySet()) {
             Optional<MixedBatchPolicy> policyOptional = tx.find(MixedBatchPolicy.class, group.getKey());
@@ -289,7 +194,8 @@ final class CartViewProjector {
                 continue;
             }
             MixedBatchPolicy policy = policyOptional.get();
-            MixedBatchProgress progress = evaluateMixedPolicy(policy, group.getValue(), selectedQuantity);
+            CatalogQueryService.MixedBatchProgressView progress = evaluateMixedPolicy(
+                    policy, group.getValue(), selectedQuantity);
             if (progress.satisfied()) {
                 satisfiedPolicies.put(policy.id(), policy);
             }
@@ -298,7 +204,7 @@ final class CartViewProjector {
         return new MixedBatchEvaluation(mixedProgress, satisfiedPolicies, selectedGroupOffers);
     }
 
-    private static MixedBatchProgress evaluateMixedPolicy(
+    private static CatalogQueryService.MixedBatchProgressView evaluateMixedPolicy(
             MixedBatchPolicy policy, List<WholesaleOffer> groupOffers, Map<String, Integer> selectedQuantity) {
         long current = 0;
         boolean unitConflict = false;
@@ -317,7 +223,7 @@ final class CartViewProjector {
         boolean satisfied = !unitConflict && current >= policy.minimum();
         boolean skuMinimumWaived = satisfied && policy.waivesSkuMinimumFor(groupOffers.size());
         long shortfall = satisfied ? 0L : Math.max(0L, policy.minimum() - current);
-        return new MixedBatchProgress(
+        return new CatalogQueryService.MixedBatchProgressView(
                 policy.id(),
                 policy.thresholdType(),
                 policy.minimum(),
@@ -330,7 +236,7 @@ final class CartViewProjector {
                 unitConflict);
     }
 
-    private static CartLineView projectLine(
+    private static CatalogQueryService.CartLineView projectLine(
             String merchantId,
             boolean merchantActive,
             boolean sceneEnabled,
@@ -339,7 +245,15 @@ final class CartViewProjector {
             MixedBatchEvaluation mixedEvaluation) {
         Cart.Item item = resolved.item();
         if (!resolved.hasCompleteFacts()) {
-            return UnavailableCartLine.of(merchantId, item);
+            return new CatalogQueryService.UnavailableCartLineView(
+                    item.listingId(),
+                    merchantId,
+                    item.quantity(),
+                    item.seenVersion(),
+                    Boolean.TRUE.equals(item.selected()),
+                    UNAVAILABLE_LINE_TITLE,
+                    false,
+                    CartLineStatus.UNPUBLISHED.name());
         }
         WholesaleOffer offer = resolved.offer();
         InventoryItem stock = resolved.stock();
@@ -361,7 +275,7 @@ final class CartViewProjector {
                 && sceneEnabled
                 && sellerTypeAllowed
                 && stock.available() >= item.quantity();
-        return new PricedCartLine(
+        return new CatalogQueryService.PricedCartLineView(
                 item.listingId(),
                 merchantId,
                 item.quantity(),
@@ -381,7 +295,7 @@ final class CartViewProjector {
                 offer.mixedGroupId(),
                 purchasable,
                 offer.version() != item.seenVersion(),
-                status);
+                status.name());
     }
 
     private static CartLineStatus resolveLineStatus(
@@ -428,66 +342,5 @@ final class CartViewProjector {
             return CartLineStatus.INVALID_PURCHASE_STEP;
         }
         return CartLineStatus.OK;
-    }
-
-    private static Map<String, Object> exportMerchantGroup(MerchantGroupView group) {
-        var groupFields = new LinkedHashMap<String, Object>();
-        groupFields.put("merchantId", group.merchantId());
-        groupFields.put("merchantName", group.merchantName());
-        groupFields.put("sellerType", group.sellerType());
-        groupFields.put("merchantActive", group.merchantActive());
-        groupFields.put("lines", group.lines().stream().map(CartViewProjector::exportLine).toList());
-        groupFields.put(
-                "mixedProgress",
-                group.mixedProgress().stream().map(CartViewProjector::exportMixedProgress).toList());
-        groupFields.put("selectedCount", group.selectedCount());
-        groupFields.put("selectedGoodsCents", group.selectedGoodsCents());
-        groupFields.put("canCheckout", group.canCheckout());
-        return groupFields;
-    }
-
-    private static Map<String, Object> exportLine(CartLineView line) {
-        var row = new LinkedHashMap<String, Object>();
-        row.put("listingId", line.listingId());
-        row.put("merchantId", line.merchantId());
-        row.put("quantity", line.quantity());
-        row.put("seenVersion", line.seenVersion());
-        row.put("selected", line.selected());
-        row.put("title", line.title());
-        if (line instanceof PricedCartLine priced) {
-            row.put("skuCode", priced.skuCode());
-            row.put("spuId", priced.spuId());
-            row.put("specs", priced.specs());
-            row.put("unit", priced.unit());
-            row.put("minOrderQty", priced.minOrderQty());
-            row.put("purchaseStep", priced.purchaseStep());
-            row.put("matchedTierThreshold", priced.matchedTierThreshold());
-            row.put("unitPriceCents", priced.unitPriceCents());
-            row.put("lineSubtotalCents", priced.lineSubtotalCents());
-            row.put("available", priced.available());
-            row.put("mixedGroupId", priced.mixedGroupId());
-            row.put("purchasable", priced.purchasable());
-            row.put("versionChanged", priced.versionChanged());
-            row.put("statusCode", priced.status().name());
-            return row;
-        }
-        row.put("purchasable", line.purchasable());
-        row.put("statusCode", line.status().name());
-        return row;
-    }
-
-    private static Map<String, Object> exportMixedProgress(MixedBatchProgress progress) {
-        var progressFields = new LinkedHashMap<String, Object>();
-        progressFields.put("mixedGroupId", progress.mixedGroupId());
-        progressFields.put("thresholdType", progress.thresholdType());
-        progressFields.put("minimum", progress.minimum());
-        progressFields.put("current", progress.current());
-        progressFields.put("shortfall", progress.shortfall());
-        progressFields.put("satisfied", progress.satisfied());
-        progressFields.put("waiveSkuMinimum", progress.waiveSkuMinimum());
-        progressFields.put("skuMinimumWaived", progress.skuMinimumWaived());
-        progressFields.put("quantityUnit", progress.quantityUnit());
-        progressFields.put("unitConflict", progress.unitConflict());
-        return progressFields;
     }
 }

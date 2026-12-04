@@ -747,23 +747,24 @@ class QueryServiceDecompositionTest {
                         new Cart.Item("sku_mix_1", activeMerchantId, 6, 0L, true),
                         new Cart.Item("sku_mix_2", activeMerchantId, 5, 0L, true)));
         var happyView = uow.readOnly(tx -> projector.project(tx, happyCart));
-        var happyGroups = (List<Map<String, Object>>) happyView.get("merchantGroups");
+        var happyGroups = happyView.merchantGroups();
         assertEquals(1, happyGroups.size());
         var happyGroup = happyGroups.get(0);
-        assertEquals("优选批发馆", happyGroup.get("merchantName"));
-        assertEquals(true, happyGroup.get("canCheckout"));
-        assertEquals(2, happyGroup.get("selectedCount"));
-        assertEquals(6L * 800L + 5L * 1200L, happyGroup.get("selectedGoodsCents"));
-        var progressList = (List<Map<String, Object>>) happyGroup.get("mixedProgress");
+        assertEquals("优选批发馆", happyGroup.merchantName());
+        assertEquals(true, happyGroup.canCheckout());
+        assertEquals(2, happyGroup.selectedCount());
+        assertEquals(6L * 800L + 5L * 1200L, happyGroup.selectedGoodsCents());
+        var progressList = happyGroup.mixedProgress();
         assertEquals(1, progressList.size());
-        assertEquals(true, progressList.get(0).get("satisfied"));
-        assertEquals(true, progressList.get(0).get("skuMinimumWaived"));
-        assertEquals(0L, progressList.get(0).get("shortfall"));
-        var happyLines = (List<Map<String, Object>>) happyGroup.get("lines");
-        assertEquals("OK", happyLines.get(0).get("statusCode"));
-        assertEquals(5, happyLines.get(0).get("matchedTierThreshold"));
-        assertEquals(800L, happyLines.get(0).get("unitPriceCents"));
-        assertEquals(true, happyLines.get(0).get("versionChanged"));
+        assertEquals(true, progressList.get(0).satisfied());
+        assertEquals(true, progressList.get(0).skuMinimumWaived());
+        assertEquals(0L, progressList.get(0).shortfall());
+        var happyLines = happyGroup.lines();
+        var happyFirstLine = (CatalogQueryService.PricedCartLineView) happyLines.get(0);
+        assertEquals("OK", happyFirstLine.statusCode());
+        assertEquals(5, happyFirstLine.matchedTierThreshold());
+        assertEquals(800L, happyFirstLine.unitPriceCents());
+        assertEquals(true, happyFirstLine.versionChanged());
 
         // Counterexample path: missing listing, unit conflict, disabled supplier, suspended merchant
         var edgeCart = new Cart(
@@ -776,29 +777,29 @@ class QueryServiceDecompositionTest {
                         new Cart.Item("sku_sup_off", activeMerchantId, 2, 0L, true),
                         new Cart.Item("sku_inactive_m", suspendedMerchantId, 2, 0L, true)));
         var edgeView = uow.readOnly(tx -> projector.project(tx, edgeCart));
-        var edgeGroups = (List<Map<String, Object>>) edgeView.get("merchantGroups");
+        var edgeGroups = edgeView.merchantGroups();
         assertEquals(2, edgeGroups.size());
 
         var activeEdgeGroup = edgeGroups.get(0);
-        assertEquals(false, activeEdgeGroup.get("canCheckout"));
-        var activeEdgeLines = (List<Map<String, Object>>) activeEdgeGroup.get("lines");
-        assertEquals("已失效商品", activeEdgeLines.get(0).get("title"));
-        assertEquals("UNPUBLISHED", activeEdgeLines.get(0).get("statusCode"));
-        assertEquals(false, activeEdgeLines.get(0).get("purchasable"));
+        assertEquals(false, activeEdgeGroup.canCheckout());
+        var activeEdgeLines = activeEdgeGroup.lines();
+        assertEquals("已失效商品", activeEdgeLines.get(0).title());
+        assertEquals("UNPUBLISHED", activeEdgeLines.get(0).statusCode());
+        assertEquals(false, activeEdgeLines.get(0).purchasable());
 
-        assertEquals("MIXED_THRESHOLD_NOT_MET", activeEdgeLines.get(1).get("statusCode"));
-        var conflictProgress = (List<Map<String, Object>>) activeEdgeGroup.get("mixedProgress");
-        assertEquals(true, conflictProgress.get(0).get("unitConflict"));
-        assertEquals(false, conflictProgress.get(0).get("satisfied"));
+        assertEquals("MIXED_THRESHOLD_NOT_MET", activeEdgeLines.get(1).statusCode());
+        var conflictProgress = activeEdgeGroup.mixedProgress();
+        assertEquals(true, conflictProgress.get(0).unitConflict());
+        assertEquals(false, conflictProgress.get(0).satisfied());
 
-        assertEquals("SUPPLIER_DISABLED", activeEdgeLines.get(2).get("statusCode"));
-        assertEquals(false, activeEdgeLines.get(2).get("purchasable"));
+        assertEquals("SUPPLIER_DISABLED", activeEdgeLines.get(2).statusCode());
+        assertEquals(false, activeEdgeLines.get(2).purchasable());
 
         var suspendedGroup = edgeGroups.get(1);
-        assertEquals(false, suspendedGroup.get("merchantActive"));
-        assertEquals(false, suspendedGroup.get("canCheckout"));
-        var suspendedLines = (List<Map<String, Object>>) suspendedGroup.get("lines");
-        assertEquals("MERCHANT_INACTIVE", suspendedLines.get(0).get("statusCode"));
+        assertEquals(false, suspendedGroup.merchantActive());
+        assertEquals(false, suspendedGroup.canCheckout());
+        var suspendedLines = suspendedGroup.lines();
+        assertEquals("MERCHANT_INACTIVE", suspendedLines.get(0).statusCode());
     }
 
     @Test
@@ -954,17 +955,17 @@ class QueryServiceDecompositionTest {
 
         // 3) CatalogQueryService: catalog, shop, detail, cartView end-to-end parity
         var shop = catalogQuery.shop(merchantId);
-        assertEquals("端到端展示店铺", shop.get("shopName"));
+        assertEquals("端到端展示店铺", shop.shopName());
         var catalogPage = catalogQuery.catalog("WHOLESALE", "端到端", merchantId, null);
         assertEquals(1, catalogPage.items().size());
         var detail = catalogQuery.detail("off_e2e");
         assertEquals("端到端展示店铺", detail.get("merchantName"));
         assertEquals(1, ((List<?>) detail.get("siblingSkus")).size());
         var cartView = catalogQuery.cartView(BUYER);
-        var merchantGroups = (List<Map<String, Object>>) cartView.get("merchantGroups");
+        var merchantGroups = cartView.merchantGroups();
         assertEquals(1, merchantGroups.size());
-        assertEquals(true, merchantGroups.get(0).get("canCheckout"));
-        assertEquals(6000L, merchantGroups.get(0).get("selectedGoodsCents"));
+        assertEquals(true, merchantGroups.get(0).canCheckout());
+        assertEquals(6000L, merchantGroups.get(0).selectedGoodsCents());
     }
 
     @Test
