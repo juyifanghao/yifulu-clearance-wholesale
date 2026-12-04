@@ -260,6 +260,7 @@ Page({
     }, 480);
   },
   retryLoadContext() {
+    if (this._submitting) return Promise.resolve();
     if (this.data.selections && this.data.selections.length) {
       return this.loadContext(this.data.selections);
     }
@@ -383,8 +384,6 @@ Page({
       if (allowShip) deliveryMethods.push("SHIP");
       if (allowPickup) deliveryMethods.push("PICKUP");
       if (!deliveryMethods.length) deliveryMethods.push("SHIP", "PICKUP");
-      let method = this.data.method;
-      if (!deliveryMethods.includes(method)) method = deliveryMethods[0];
 
       let shopName = (valid[0] && valid[0].merchantName) || "";
       let shopLegalName = "";
@@ -425,6 +424,8 @@ Page({
           }
         }
       }
+      let method = this.data.method;
+      if (!deliveryMethods.includes(method)) method = deliveryMethods[0];
       const { list, chosenId, selected } = normalizePickupPoints(
         rawPoints,
         this.data.pickupPointId,
@@ -491,6 +492,7 @@ Page({
     }
   },
   input(e) {
+    if (this._submitting) return;
     const patch = Object.assign(form(e), {
       quote: null,
       lastShownQuote: null,
@@ -504,10 +506,10 @@ Page({
     this.schedulePreview();
   },
   importWechatAddress() {
-    if (typeof wx.chooseAddress !== "function") return;
+    if (this._submitting || typeof wx.chooseAddress !== "function") return;
     wx.chooseAddress({
       success: (res) => {
-        if (this._unloaded) return;
+        if (this._unloaded || this._submitting) return;
         const receiver = res.userName || this.data.receiver || "";
         const phone = res.telNumber || this.data.phone || "";
         const fullAddr = [
@@ -540,7 +542,7 @@ Page({
   },
   pickMethod(e) {
     const next = e.currentTarget.dataset.method;
-    if (!next || !this.data.deliveryMethods.includes(next)) {
+    if (this._submitting || !next || !this.data.deliveryMethods.includes(next)) {
       return Promise.resolve();
     }
     const { list, chosenId, selected } = normalizePickupPoints(
@@ -587,7 +589,7 @@ Page({
       e && e.currentTarget && e.currentTarget.dataset
         ? e.currentTarget.dataset.id
         : "";
-    if (!nextId) return Promise.resolve();
+    if (this._submitting || !nextId) return Promise.resolve();
     const { list, chosenId, selected } = normalizePickupPoints(
       this.data.pickupPoints,
       nextId,
@@ -624,7 +626,7 @@ Page({
       this.data.listingUnavailable ||
       this.data.contextLoadFailed
     ) {
-      return;
+      return false;
     }
     if (this._previewTimer && typeof clearTimeout === "function") {
       clearTimeout(this._previewTimer);
@@ -639,7 +641,7 @@ Page({
     this._activePreviewSeq = reqSeq;
     let cartChanged = false;
     this.setData({ busy: true, error: "", errorRef: "", authState: "" });
-    try {
+    const executeAttempt = async () => {
       let payload;
       if (this.data.method === "PICKUP") {
         const points = this.data.pickupPoints || [];
@@ -691,11 +693,11 @@ Page({
         q = await api.command("checkout.preview", payload);
       } catch (e) {
         if (this._unloaded || reqSeq !== this._previewSeq) {
-          return;
+          return false;
         }
         if (isListingUnavailableError(e)) {
           this.enterUnavailableState(e);
-          return;
+          return false;
         }
         if (
           e &&
@@ -704,7 +706,7 @@ Page({
           syncAttempt < 2
         ) {
           cartChanged = true;
-          return;
+          return false;
         }
         const hasQuotedSel = (this.data.selections || []).some((s) =>
           Boolean(s && s.quotationId),
@@ -715,7 +717,7 @@ Page({
         throw e;
       }
       if (this._unloaded || reqSeq !== this._previewSeq) {
-        return;
+        return false;
       }
       if (this.data.negotiatedQuoteFailed) {
         this.setData({ negotiatedQuoteFailed: false });
@@ -831,9 +833,14 @@ Page({
         patch.cartChangeNotice = null;
       }
       this.setData(patch);
+      return true;
+    };
+    let applied = false;
+    try {
+      applied = await executeAttempt();
     } catch (e) {
       if (this._unloaded || reqSeq !== this._previewSeq) {
-        return;
+        return false;
       }
       this.setData({
         error: (e && (e.message || e.errMsg)) || "操作失败",
@@ -845,37 +852,74 @@ Page({
               ? "FORBIDDEN"
               : "",
       });
+      return false;
     } finally {
       if (!this._unloaded && this._activePreviewSeq === reqSeq) {
         this._activePreviewSeq = 0;
         this.setData({ busy: false });
       }
     }
-    if (cartChanged && !this._unloaded && reqSeq === this._previewSeq) {
-      return this.syncCartAndRePreview(prevShown, syncAttempt);
+    if (
+      cartChanged &&
+      !this._unloaded &&
+      !this._submitting &&
+      reqSeq === this._previewSeq
+    ) {
+      return this.syncCartAndRePreview(prevShown, syncAttempt, reqSeq);
     }
+    return Boolean(applied);
   },
-  async syncCartAndRePreview(shownBefore, attempt) {
+  async syncCartAndRePreview(shownBefore, attempt, expectedSeq) {
     const syncAttempt = Number(attempt || 0);
+    if (this._unloaded || this._submitting) {
+      return false;
+    }
+    let syncSeq;
+    if (typeof expectedSeq === "number") {
+      if (expectedSeq !== this._previewSeq) {
+        return false;
+      }
+      syncSeq = expectedSeq;
+    } else {
+      syncSeq = (this._previewSeq || 0) + 1;
+      this._previewSeq = syncSeq;
+    }
+    const isStale = () =>
+      this._unloaded || this._submitting || syncSeq !== this._previewSeq;
     if (!api || typeof api.request !== "function") {
       this.setData({
         quote: null,
         error: "购物车已变更，请返回进货车重新核对",
       });
-      return;
+      return false;
     }
+    this._activePreviewSeq = syncSeq;
+    this.setData({ busy: true, error: "" });
     let latestCart;
     try {
       latestCart = await api.request("/api/cart");
     } catch (err) {
-      if (this._unloaded) return;
-      this.setData({
-        quote: null,
-        error: (err && err.message) || "购物车已变更，请返回进货车重新核对",
-      });
-      return;
+      if (!this._unloaded && this._activePreviewSeq === syncSeq) {
+        this._activePreviewSeq = 0;
+        if (!isStale()) {
+          this.setData({
+            busy: false,
+            quote: null,
+            error: (err && err.message) || "购物车已变更，请返回进货车重新核对",
+          });
+        } else {
+          this.setData({ busy: false });
+        }
+      }
+      return false;
     }
-    if (this._unloaded) return;
+    if (isStale()) {
+      if (!this._unloaded && this._activePreviewSeq === syncSeq) {
+        this._activePreviewSeq = 0;
+        this.setData({ busy: false });
+      }
+      return false;
+    }
     if (latestCart && typeof ui.syncCartBadge === "function") {
       ui.syncCartBadge(latestCart);
     }
@@ -897,7 +941,11 @@ Page({
     );
     if (reconciled.empty) {
       clearCheckoutDraftStorage();
+      if (this._activePreviewSeq === syncSeq) {
+        this._activePreviewSeq = 0;
+      }
       this.setData({
+        busy: false,
         selections: [],
         previewItems: [],
         quote: null,
@@ -913,7 +961,7 @@ Page({
         });
       }
       this.backCart();
-      return;
+      return false;
     }
     wx.setStorageSync(CHECKOUT_SELECTIONS_KEY, reconciled.nextSelections);
     const nextQtyById = Object.create(null);
@@ -927,7 +975,11 @@ Page({
           quantity: nextQtyById[pi.listingId],
         }),
       );
+    if (this._activePreviewSeq === syncSeq) {
+      this._activePreviewSeq = 0;
+    }
     this.setData({
+      busy: false,
       selections: reconciled.nextSelections,
       previewItems: nextPreviewItems,
       quote: null,
@@ -935,17 +987,24 @@ Page({
       priceDiffNotice: null,
       error: "",
     });
-    await this.preview({
+    const expectedNestedSeq = syncSeq + 1;
+    const repreviewApplied = await this.preview({
       preserveCartNotice: true,
       syncAttempt: syncAttempt + 1,
     });
-    if (this._unloaded) return;
+    if (
+      this._unloaded ||
+      this._submitting ||
+      this._previewSeq !== expectedNestedSeq
+    ) {
+      return false;
+    }
     const changeText = reconciled.changes
       .map(formatCartCheckoutDiffEntry)
       .filter(Boolean)
       .join("；");
     const refreshedQuote = this.data.quote;
-    if (refreshedQuote && !this.data.error) {
+    if (repreviewApplied && refreshedQuote && !this.data.error) {
       this.setData({
         cartChangeNotice: {
           summaryText: reconciled.summaryText,
@@ -979,11 +1038,13 @@ Page({
         },
       });
     }
+    return false;
   },
   async verifyPendingOrder() {
     const pending = this.data.pendingTx || this.syncPendingTx();
     const s = api && typeof api.session === "function" ? api.session() : null;
     if (
+      this._unloaded ||
       !pending ||
       !s ||
       !s.userId ||
@@ -1007,6 +1068,9 @@ Page({
       if (decision.clearCheckoutStorage) {
         clearCheckoutDraftStorage();
       }
+      if (this._unloaded) {
+        return;
+      }
       this.setData(decision.patch);
       if (decision.navigateUrl) {
         ui.go(
@@ -1015,17 +1079,30 @@ Page({
         );
       }
     } catch (e) {
+      if (this._unloaded) {
+        return;
+      }
       this.setData({
         error: (e && e.message) || PENDING_TX_MESSAGES.VERIFY_FAILED_FALLBACK,
       });
     } finally {
-      this.setData({ verifyingPending: false });
+      if (!this._unloaded) {
+        this.setData({ verifyingPending: false });
+      }
     }
   },
   async retryPendingOrder() {
     const pending = this.data.pendingTx;
     const s = api && typeof api.session === "function" ? api.session() : null;
-    if (!pending || !pending.quoteId || !s || !s.userId || this.data.busy) {
+    if (
+      this._unloaded ||
+      this._submitting ||
+      !pending ||
+      !pending.quoteId ||
+      !s ||
+      !s.userId ||
+      this.data.busy
+    ) {
       return;
     }
     this._submitting = true;
@@ -1040,6 +1117,9 @@ Page({
           );
           removePendingTxHandle(api, s.userId, pending.key);
           clearCheckoutDraftStorage();
+          if (this._unloaded) {
+            return;
+          }
           this.setData({
             pendingTx: null,
             canReplayPending: false,
@@ -1053,6 +1133,9 @@ Page({
           const decision = decideRetryPendingFailure(api, e);
           if (decision.removeHandle) {
             removePendingTxHandle(api, s.userId, pending.key);
+          }
+          if (this._unloaded) {
+            return;
           }
           this.setData(decision.patch);
           if (decision.enterUnavailable) {
@@ -1068,6 +1151,8 @@ Page({
   },
   async submit() {
     if (
+      this._unloaded ||
+      this._submitting ||
       this.data.busy ||
       this.data.listingUnavailable ||
       this.data.contextLoading ||
@@ -1096,13 +1181,23 @@ Page({
       return;
     }
     if (this.data.quoteDirty) {
-      await this.preview();
+      const applied = await this.preview();
       if (
+        !applied ||
+        this._unloaded ||
+        this._submitting ||
+        this.data.busy ||
+        this.data.quoteDirty ||
         this.data.error ||
         !this.data.quote ||
         this.data.priceDiffNotice ||
         this.data.cartChangeNotice
       ) {
+        return;
+      }
+      const blockingAfter = this.data.pendingTx || this.syncPendingTx();
+      if (blockingAfter) {
+        this.setData({ error: PENDING_TX_MESSAGES.BLOCKING_SUBMIT });
         return;
       }
     }
@@ -1148,6 +1243,9 @@ Page({
               })
               .catch(() => {});
           }
+          if (this._unloaded) {
+            return;
+          }
           this.setData({
             priceDiffNotice: null,
             cartChangeNotice: null,
@@ -1169,6 +1267,9 @@ Page({
           });
           if (decision.removeHandle) {
             removePendingTxHandle(api, s && s.userId, txKey);
+          }
+          if (this._unloaded) {
+            return;
           }
           if (decision.patch) {
             this.setData(decision.patch);
@@ -1193,14 +1294,17 @@ Page({
     } finally {
       this._submitting = false;
     }
-    if (cartChanged) {
+    if (cartChanged && !this._unloaded) {
       await this.syncCartAndRePreview(shownBeforePlace, 0);
       return;
     }
-    if (staleQuote) {
+    if (staleQuote && !this._unloaded) {
       this.setData({ quote: null, lastShownQuote: shownBeforePlace });
-      await this.preview();
+      const refreshed = await this.preview();
       if (
+        refreshed &&
+        !this._unloaded &&
+        this.data.quote &&
         !this.data.error &&
         !this.data.cartChangeNotice &&
         typeof wx.showToast === "function"
@@ -1215,6 +1319,7 @@ Page({
     }
   },
   fallbackToListingPrice() {
+    if (this._submitting) return Promise.resolve();
     const plainSelections = (this.data.selections || []).map((s) =>
       Object.assign({}, s, { quotationId: "" }),
     );

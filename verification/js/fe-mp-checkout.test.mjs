@@ -667,3 +667,339 @@ test("checkout race invariant: stale loadContext retry and post-unload responses
   assert.equal(pUnload.data.quote, null, "unloaded page must ignore late preview response");
 });
 
+test("checkout race invariant: preview() CART_CHANGED_REPREVIEW reconciles cart and discards superseded cart sync", async () => {
+  // 1. Triggering CART_CHANGED_REPREVIEW via page.preview() (not direct syncCartAndRePreview) must call /api/cart & re-preview
+  let previewCalls = 0;
+  let cartCalls = 0;
+  const toasts1 = [];
+  const env1 = createTxApi({
+    request: async (url) => {
+      if (url === "/api/cart") {
+        cartCalls += 1;
+        return {
+          items: [{ listingId: "lst_1", quantity: 5, selected: true }],
+          merchantGroups: [{ lines: [{ listingId: "lst_1", title: "商用打包带" }] }],
+        };
+      }
+      return {};
+    },
+    command: async (name) => {
+      if (name === "checkout.preview") {
+        previewCalls += 1;
+        if (previewCalls === 1) {
+          const err = new Error("购物车已变化");
+          err.code = "CART_CHANGED_REPREVIEW";
+          throw err;
+        }
+        return sampleQuote("q_reconciled", 2500, 0);
+      }
+      return {};
+    },
+  });
+  const p1 = harness.mockPage("checkout", env1.api, {
+    showToast: (o) => toasts1.push(o.title),
+  });
+  p1.setData({
+    fromCart: true,
+    selections: [{ listingId: "lst_1", quantity: 10, quotationId: "" }],
+    previewItems: [{ listingId: "lst_1", title: "商用打包带", quantity: 10 }],
+    lastShownQuote: { id: "q_prev", goodsCents: 5000, freightCents: 0, totalCents: 5000 },
+    receiver: "王",
+    phone: "13800138000",
+    address: "杭州1号",
+  });
+  await p1.preview();
+  assert.equal(cartCalls, 1, "preview() must reach syncCartAndRePreview on CART_CHANGED_REPREVIEW");
+  assert.equal(previewCalls, 2);
+  assert.equal(p1.data.selections[0].quantity, 5);
+  assert.equal(p1.data.quote.id, "q_reconciled");
+  assert.equal(p1.data.cartChangeNotice.hasAmountDiff, true);
+  assert.equal(p1.data.busy, false);
+  assert.equal(toasts1.at(-1), "购物车已变更，请核对后提交");
+
+  // 2. Buyer switches SHIP -> PICKUP while /api/cart is in-flight -> stale cart response must be discarded
+  const dCart = createDeferred();
+  const dPickup = createDeferred();
+  let cmd2Count = 0;
+  const env2 = createTxApi({
+    request: (url) => (url === "/api/cart" ? dCart.promise : Promise.resolve({})),
+    command: (name, body) => {
+      if (name === "checkout.preview") {
+        cmd2Count += 1;
+        if (cmd2Count === 1) {
+          const err = new Error("购物车已变化");
+          err.code = "CART_CHANGED_REPREVIEW";
+          return Promise.reject(err);
+        }
+        assert.equal(body.delivery.method, "PICKUP");
+        return dPickup.promise;
+      }
+      return Promise.resolve({});
+    },
+  });
+  const p2 = harness.mockPage("checkout", env2.api);
+  p2.setData({
+    fromCart: true,
+    selections: [{ listingId: "lst_1", quantity: 10, quotationId: "" }],
+    previewItems: [{ listingId: "lst_1", title: "商用打包带", quantity: 10 }],
+    deliveryMethods: ["SHIP", "PICKUP"],
+    method: "SHIP",
+    receiver: "王",
+    phone: "13800138000",
+    address: "杭州1号",
+  });
+  const pSync = p2.preview();
+  await Promise.resolve();
+  await Promise.resolve();
+  const pPick = p2.pickMethod({ currentTarget: { dataset: { method: "PICKUP" } } });
+  dPickup.resolve(
+    Object.assign(sampleQuote("q_pickup_fresh", 5000, 0), {
+      delivery: { method: "PICKUP", receiver: "王", phone: "13800138000", address: "到店自提" },
+    }),
+  );
+  await pPick;
+  dCart.resolve({
+    items: [{ listingId: "lst_1", quantity: 3, selected: true }],
+    merchantGroups: [{ lines: [{ listingId: "lst_1", title: "商用打包带" }] }],
+  });
+  await pSync;
+  assert.equal(p2.data.method, "PICKUP");
+  assert.equal(p2.data.selections[0].quantity, 10, "superseded /api/cart must not overwrite current selections");
+  assert.equal(p2.data.quote.id, "q_pickup_fresh");
+  assert.equal(p2.data.cartChangeNotice, null);
+  assert.equal(p2.data.busy, false);
+
+  // 3. Buyer clears address during nested re-preview inside syncCartAndRePreview -> no stale quote or cartChangeNotice
+  const dNested = createDeferred();
+  const toasts3 = [];
+  const env3 = createTxApi({
+    request: async (url) =>
+      url === "/api/cart"
+        ? {
+            items: [{ listingId: "lst_1", quantity: 6, selected: true }],
+            merchantGroups: [{ lines: [{ listingId: "lst_1", title: "商用打包带" }] }],
+          }
+        : {},
+    command: (name) => (name === "checkout.preview" ? dNested.promise : Promise.resolve({})),
+  });
+  const p3 = harness.mockPage("checkout", env3.api, {
+    showToast: (o) => toasts3.push(o.title),
+  });
+  p3.setData({
+    fromCart: true,
+    selections: [{ listingId: "lst_1", quantity: 10, quotationId: "" }],
+    previewItems: [{ listingId: "lst_1", title: "商用打包带", quantity: 10 }],
+    method: "SHIP",
+    receiver: "王",
+    phone: "13800138000",
+    address: "杭州1号",
+  });
+  const pRe = p3.syncCartAndRePreview(null, 0);
+  await Promise.resolve();
+  await Promise.resolve();
+  p3.input({ currentTarget: { dataset: { field: "address" } }, detail: { value: "" } });
+  dNested.resolve(sampleQuote("q_nested_stale", 3000, 0));
+  await pRe;
+  assert.equal(p3.data.quote, null);
+  assert.equal(p3.data.cartChangeNotice, null);
+  assert.equal(toasts3.length, 0);
+  assert.equal(p3.data.busy, false);
+});
+
+test("checkout race invariant: submit() with quoteDirty never writes phantom pendingTx or auto-places after interrupt/unload/switch", async () => {
+  // Counterexample A: refresh preview (#2) supersedes submit()'s preview (#1), then #1 rejects
+  const dA1 = createDeferred();
+  const dA2 = createDeferred();
+  let placeA = 0;
+  let previewA = 0;
+  const envA = createTxApi({
+    command: (name) => {
+      if (name === "order.place") {
+        placeA += 1;
+        return Promise.resolve({ id: "ord_bad_a" });
+      }
+      previewA += 1;
+      return previewA === 1 ? dA1.promise : dA2.promise;
+    },
+  });
+  const pA = harness.mockPage("checkout", envA.api);
+  pA.setData({
+    selections: [{ listingId: "lst_1", quantity: 10, quotationId: "" }],
+    previewItems: [{ listingId: "lst_1", title: "商用打包带", quantity: 10 }],
+    receiver: "王",
+    phone: "13800138000",
+    address: "杭州1号",
+    quote: sampleQuote("q_dirty_a", 5000, 0),
+    quoteDirty: true,
+  });
+  const subA = pA.submit();
+  const refA = pA.preview();
+  dA1.reject(new Error("旧核价超时"));
+  await subA;
+  assert.equal(placeA, 0, "interrupted submit() must not call order.place");
+  assert.equal(envA.handles.size, 0, "interrupted submit() must not persist phantom pendingTx");
+  assert.equal(pA.data.pendingTx, null);
+  assert.equal(pA.data.busy, true, "refresh preview #2 still in-flight");
+  dA2.resolve(sampleQuote("q_refreshed_a", 5000, 0));
+  await refA;
+  assert.equal(pA.data.busy, false);
+
+  // Counterexample B: onUnload() fires while submit()'s preview is in-flight
+  const dB = createDeferred();
+  let placeB = 0;
+  const envB = createTxApi({
+    command: (name) => {
+      if (name === "order.place") {
+        placeB += 1;
+        return Promise.resolve({ id: "ord_bad_b" });
+      }
+      return dB.promise;
+    },
+  });
+  const pB = harness.mockPage("checkout", envB.api);
+  pB.setData({
+    selections: [{ listingId: "lst_1", quantity: 10, quotationId: "" }],
+    previewItems: [{ listingId: "lst_1", title: "商用打包带", quantity: 10 }],
+    receiver: "王",
+    phone: "13800138000",
+    address: "杭州1号",
+    quote: sampleQuote("q_dirty_b", 5000, 0),
+    quoteDirty: true,
+  });
+  const subB = pB.submit();
+  pB.onUnload();
+  dB.reject(new Error("断网"));
+  await subB;
+  assert.equal(placeB, 0, "unloaded submit() must not call order.place");
+  assert.equal(envB.handles.size, 0, "unloaded submit() must not persist phantom pendingTx");
+
+  // Counterexample E: buyer switches SHIP -> PICKUP while submit()'s SHIP preview is in-flight and PICKUP quote arrives
+  const dEShip = createDeferred();
+  const dEPickup = createDeferred();
+  let placeE = 0;
+  const envE = createTxApi({
+    command: (name, body) => {
+      if (name === "order.place") {
+        placeE += 1;
+        return Promise.resolve({ id: "ord_bad_e" });
+      }
+      return body.delivery.method === "SHIP" ? dEShip.promise : dEPickup.promise;
+    },
+  });
+  const pE = harness.mockPage("checkout", envE.api);
+  pE.setData({
+    selections: [{ listingId: "lst_1", quantity: 10, quotationId: "" }],
+    previewItems: [{ listingId: "lst_1", title: "商用打包带", quantity: 10 }],
+    deliveryMethods: ["SHIP", "PICKUP"],
+    method: "SHIP",
+    receiver: "王",
+    phone: "13800138000",
+    address: "杭州1号",
+    quote: sampleQuote("q_dirty_e", 5000, 800),
+    quoteDirty: true,
+  });
+  const subE = pE.submit();
+  const pickE = pE.pickMethod({ currentTarget: { dataset: { method: "PICKUP" } } });
+  dEPickup.resolve(
+    Object.assign(sampleQuote("q_pickup_new", 5000, 0), {
+      delivery: { method: "PICKUP", receiver: "王", phone: "13800138000", address: "到店自提" },
+    }),
+  );
+  await pickE;
+  dEShip.reject(new Error("旧快递核价失败"));
+  await subE;
+  assert.equal(placeE, 0, "superseded submit() must NEVER auto-place newly switched PICKUP quote");
+  assert.equal(envE.handles.size, 0, "superseded submit() must not save tx handle");
+  assert.equal(pE.data.quote.id, "q_pickup_new");
+});
+
+test("checkout race invariant: _submitting locks edits, loadContext keeps late method choice, verifyPendingOrder cleans handle after unload", async () => {
+  // 1. While order.place is in-flight, pickMethod / selectPickupPoint / fallbackToListingPrice / input are ignored
+  const dPlace = createDeferred();
+  const env1 = createTxApi({
+    command: (name) => (name === "order.place" ? dPlace.promise : Promise.resolve({})),
+  });
+  const p1 = harness.mockPage("checkout", env1.api);
+  p1.setData({
+    selections: [{ listingId: "lst_1", quantity: 10, quotationId: "quo_1" }],
+    previewItems: [{ listingId: "lst_1", title: "货品", quantity: 10, negotiated: true }],
+    deliveryMethods: ["SHIP", "PICKUP"],
+    pickupPoints: [
+      { id: "pp_1", name: "一店", selected: true },
+      { id: "pp_2", name: "二店", selected: false },
+    ],
+    pickupPointId: "pp_1",
+    method: "SHIP",
+    receiver: "王",
+    phone: "13800138000",
+    address: "杭州1号",
+    quote: sampleQuote("q_submitting", 5000, 0),
+  });
+  const pSub = p1.submit();
+  await p1.pickMethod({ currentTarget: { dataset: { method: "PICKUP" } } });
+  await p1.selectPickupPoint({ currentTarget: { dataset: { id: "pp_2" } } });
+  await p1.fallbackToListingPrice();
+  p1.input({ currentTarget: { dataset: { field: "address" } }, detail: { value: "篡改地址" } });
+  assert.equal(p1.data.method, "SHIP");
+  assert.equal(p1.data.pickupPointId, "pp_1");
+  assert.equal(p1.data.address, "杭州1号");
+  assert.equal(p1.data.quote.id, "q_submitting");
+  dPlace.resolve({ id: "ord_done_1" });
+  await pSub;
+
+  // 2. loadContext reads current method AFTER /api/shops/... resolves so buyer's in-flight switch is preserved
+  const dShop = createDeferred();
+  const env2 = createTxApi({
+    request: (url) => {
+      if (url.startsWith("/api/catalog/")) {
+        return Promise.resolve({
+          id: "lst_1",
+          scene: "WHOLESALE",
+          merchantId: "m1",
+          merchantName: "好店",
+          sellerType: "SELF_OPERATED",
+          title: "货品",
+          unit: "件",
+          priceCents: 1000,
+          deliveryMethods: ["SHIP", "PICKUP"],
+        });
+      }
+      if (url.startsWith("/api/shops/")) {
+        return dShop.promise;
+      }
+      return Promise.resolve({});
+    },
+  });
+  const p2 = harness.mockPage("checkout", env2.api);
+  p2.setData({ selections: [{ listingId: "lst_1", quantity: 2, quotationId: "" }], method: "SHIP" });
+  const pLoad = p2.loadContext(p2.data.selections);
+  await Promise.resolve();
+  await Promise.resolve();
+  p2.setData({ method: "PICKUP" });
+  dShop.resolve({ shopName: "好店", sellerType: "SELF_OPERATED", pickupPoints: [] });
+  await pLoad;
+  assert.equal(p2.data.method, "PICKUP", "loadContext must preserve buyer method switched during shop fetch");
+
+  // 3. verifyPendingOrder after onUnload still cleans COMMITTED handle & draft storage without navigating
+  const dRec = createDeferred();
+  const env3 = createTxApi({
+    queryCommandReceipt: () => dRec.promise,
+  });
+  const saved3 = env3.api.saveTxHandle({
+    userId: "usr_ck",
+    command: "order.place",
+    key: "k_unload_ok",
+    quoteId: "q_unload_ok",
+  });
+  const p3 = harness.mockPage("checkout", env3.api);
+  p3._storage.set("market.checkout.selections", [{ listingId: "lst_1", quantity: 1 }]);
+  p3.setData({ pendingTx: saved3 });
+  const pVer = p3.verifyPendingOrder();
+  p3.onUnload();
+  dRec.resolve({ status: "COMMITTED", resultId: "ord_unloaded" });
+  await pVer;
+  assert.equal(env3.handles.size, 0, "COMMITTED handle must still be removed after unload");
+  assert.equal(p3._storage.has("market.checkout.selections"), false, "checkout draft must still be cleared");
+  assert.equal(p3._navCalls.length, 0, "unloaded page must not navigate");
+});
+
