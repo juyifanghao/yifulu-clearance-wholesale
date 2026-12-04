@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -194,6 +195,24 @@ public final class ReconciliationCases {
             boolean windowed,
             String filterChannel,
             String filterPayee) {
+        ExternalLedger external = parseExternalLedger(command, filterChannel, filterPayee);
+        PeriodPayments payments = loadPeriodPayments(
+                tx, command.merchantId(), periodStart, periodEnd, windowed, filterChannel, filterPayee);
+        RefundReconciliationContext refunds = loadPeriodRefundsAndResolveExceptions(
+                tx, command.merchantId(), periodStart, periodEnd, windowed, filterChannel, filterPayee, payments);
+
+        var problems = new ArrayList<>(
+                external.payments().comparePayments(payments.inPeriod(), refunds.unresolvedExceptions()));
+        problems.addAll(external.refunds().compareRefunds(refunds.periodRefunds(), payments.byId()));
+
+        int comparedPayments = payments.inPeriod().size();
+        int comparedRefunds = refunds.periodRefunds().size();
+        return new ReconSnapshot(sourceRef, problems, comparedPayments + comparedRefunds, periodStart, periodEnd,
+                filterChannel, filterPayee, comparedPayments, comparedRefunds);
+    }
+
+    private static ExternalLedger parseExternalLedger(
+            ScalarRequests.Reconcile command, String filterChannel, String filterPayee) {
         var externalPayments = new StatementMatching(command.rows().size());
         var externalRefunds = new StatementMatching(Math.min(command.rows().size(), 256));
         for (var row : command.rows()) {
@@ -213,36 +232,55 @@ public final class ReconciliationCases {
                     String refundNo = resolveRefundReference(row);
                     externalRefunds.addLedgerEntry(effectiveChannel, effectivePayee, refundNo, row.refundedCents());
                 }
-                case SUMMARY -> {
-                    require(row.paidCents() > 0 || row.refundedCents() > 0,
-                            OperationsErrorCode.STATEMENT_AMOUNT_INVALID);
-                    if (row.refundedCents() == 0) {
-                        String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
-                        externalPayments.addLedgerEntry(effectiveChannel, effectivePayee, tradeNo, row.paidCents());
-                    } else if (row.paidCents() == 0) {
-                        String rawTradeNo = nonBlank(row.providerTradeNo());
-                        if (rawTradeNo != null)
-                            Checks.text(rawTradeNo, "TRADE_NO", 160);
-                        String refundNo = Checks.text(nonBlank(row.providerRefundNo()), "REFUND_NO", 160);
-                        externalRefunds.addLedgerEntry(effectiveChannel, effectivePayee, refundNo, row.refundedCents());
-                    } else {
-                        String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
-                        String refundNo = Checks.text(nonBlank(row.providerRefundNo()), "REFUND_NO", 160);
-                        externalPayments.addLedgerEntry(effectiveChannel, effectivePayee, tradeNo, row.paidCents());
-                        externalRefunds.addLedgerEntry(effectiveChannel, effectivePayee, refundNo, row.refundedCents());
-                    }
-                }
+                case SUMMARY -> addSummaryLedgerRow(
+                        row, effectiveChannel, effectivePayee, externalPayments, externalRefunds);
             }
         }
+        return new ExternalLedger(externalPayments, externalRefunds);
+    }
 
+    private static void addSummaryLedgerRow(
+            ScalarRequests.StatementRow row,
+            String effectiveChannel,
+            String effectivePayee,
+            StatementMatching externalPayments,
+            StatementMatching externalRefunds) {
+        require(row.paidCents() > 0 || row.refundedCents() > 0, OperationsErrorCode.STATEMENT_AMOUNT_INVALID);
+        if (row.refundedCents() == 0) {
+            String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
+            externalPayments.addLedgerEntry(effectiveChannel, effectivePayee, tradeNo, row.paidCents());
+            return;
+        }
+        if (row.paidCents() == 0) {
+            String rawTradeNo = nonBlank(row.providerTradeNo());
+            if (rawTradeNo != null) {
+                Checks.text(rawTradeNo, "TRADE_NO", 160);
+            }
+            String refundNo = Checks.text(nonBlank(row.providerRefundNo()), "REFUND_NO", 160);
+            externalRefunds.addLedgerEntry(effectiveChannel, effectivePayee, refundNo, row.refundedCents());
+            return;
+        }
+        String tradeNo = Checks.text(row.providerTradeNo(), "TRADE_NO", 160);
+        String refundNo = Checks.text(nonBlank(row.providerRefundNo()), "REFUND_NO", 160);
+        externalPayments.addLedgerEntry(effectiveChannel, effectivePayee, tradeNo, row.paidCents());
+        externalRefunds.addLedgerEntry(effectiveChannel, effectivePayee, refundNo, row.refundedCents());
+    }
+
+    private static PeriodPayments loadPeriodPayments(
+            ReadRepository tx,
+            String merchantId,
+            Instant periodStart,
+            Instant periodEnd,
+            boolean windowed,
+            String filterChannel,
+            String filterPayee) {
         var allPayments = new LinkedHashMap<String, PaymentOrder>();
         var periodPayments = new ArrayList<PaymentOrder>();
         var orderIds = new ArrayList<String>();
         String paymentCursor = null;
         do {
             var page = tx.query(PaymentOrder.class,
-                    new Repository.Query(null, command.merchantId(), PaymentOrderState.SUCCEEDED.name(), paymentCursor,
-                            100));
+                    new Repository.Query(null, merchantId, PaymentOrderState.SUCCEEDED.name(), paymentCursor, 100));
             for (var payment : page) {
                 if (matchesScope(payment.channel(), payment.payeeRef(), filterChannel, filterPayee)
                         && (!windowed || inWindow(payment.paidAt(), periodStart, periodEnd))) {
@@ -253,15 +291,25 @@ public final class ReconciliationCases {
             }
             paymentCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (paymentCursor != null);
+        return new PeriodPayments(allPayments, periodPayments, orderIds);
+    }
 
+    private static RefundReconciliationContext loadPeriodRefundsAndResolveExceptions(
+            ReadRepository tx,
+            String merchantId,
+            Instant periodStart,
+            Instant periodEnd,
+            boolean windowed,
+            String filterChannel,
+            String filterPayee,
+            PeriodPayments payments) {
         var candidateRefunds = new ArrayList<RefundOrder>();
         var missingPaymentIds = new LinkedHashSet<String>();
-        var unresolvedExceptions = exceptionalOrderIds(tx, orderIds, windowed);
+        var unresolvedExceptions = exceptionalOrderIds(tx, payments.orderIds(), windowed);
         String refundCursor = null;
         do {
             var page = tx.query(RefundOrder.class,
-                    new Repository.Query(null, command.merchantId(), RefundOrderState.SUCCEEDED.name(), refundCursor,
-                            100));
+                    new Repository.Query(null, merchantId, RefundOrderState.SUCCEEDED.name(), refundCursor, 100));
             for (var refund : page) {
                 Instant occurredAt = refund.providerRefundedAt() != null
                         ? refund.providerRefundedAt()
@@ -269,39 +317,34 @@ public final class ReconciliationCases {
                 // A late-payment reversal can settle through a different channel from the receipt.
                 // Its effective time, including the exclusive period end, decides the historical exception.
                 if (windowed && refund.afterSalesId() == null && occurredAt != null && occurredAt.isBefore(periodEnd)) {
-                    var payment = allPayments.get(refund.paymentId());
+                    var payment = payments.byId().get(refund.paymentId());
                     if (payment != null && payment.orderId().equals(refund.orderId())
-                            && payment.amountCents() == refund.amountCents())
+                            && payment.amountCents() == refund.amountCents()) {
                         unresolvedExceptions.remove(refund.orderId());
+                    }
                 }
                 if (!windowed || inWindow(occurredAt, periodStart, periodEnd)) {
                     candidateRefunds.add(refund);
-                    if (!allPayments.containsKey(refund.paymentId()))
+                    if (!payments.byId().containsKey(refund.paymentId())) {
                         missingPaymentIds.add(refund.paymentId());
+                    }
                 }
             }
             refundCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (refundCursor != null);
-        if (!missingPaymentIds.isEmpty())
-            allPayments.putAll(tx.findAll(PaymentOrder.class, missingPaymentIds));
+        if (!missingPaymentIds.isEmpty()) {
+            payments.byId().putAll(tx.findAll(PaymentOrder.class, missingPaymentIds));
+        }
 
         var periodRefunds = new ArrayList<RefundOrder>();
         for (var refund : candidateRefunds) {
-            PaymentOrder parent = allPayments.get(refund.paymentId());
+            PaymentOrder parent = payments.byId().get(refund.paymentId());
             if (parent != null && matchesScope(refund.effectiveChannel(parent.channel()), parent.payeeRef(),
                     filterChannel, filterPayee)) {
                 periodRefunds.add(refund);
             }
         }
-
-        var problems = new ArrayList<>(
-                externalPayments.comparePayments(periodPayments, unresolvedExceptions));
-        problems.addAll(externalRefunds.compareRefunds(periodRefunds, allPayments));
-
-        int comparedPayments = periodPayments.size();
-        int comparedRefunds = periodRefunds.size();
-        return new ReconSnapshot(sourceRef, problems, comparedPayments + comparedRefunds, periodStart, periodEnd,
-                filterChannel, filterPayee, comparedPayments, comparedRefunds);
+        return new RefundReconciliationContext(periodRefunds, unresolvedExceptions);
     }
 
     private static Set<String> exceptionalOrderIds(ReadRepository tx, List<String> orderIds, boolean historical) {
@@ -360,6 +403,17 @@ public final class ReconciliationCases {
         String stripped = raw.strip();
         return stripped.isEmpty() ? null : stripped;
     }
+
+    private record ExternalLedger(StatementMatching payments, StatementMatching refunds) {}
+
+    private record PeriodPayments(
+            Map<String, PaymentOrder> byId,
+            List<PaymentOrder> inPeriod,
+            List<String> orderIds) {}
+
+    private record RefundReconciliationContext(
+            List<RefundOrder> periodRefunds,
+            Set<String> unresolvedExceptions) {}
 
     private record ReconSnapshot(
             String sourceReference,
