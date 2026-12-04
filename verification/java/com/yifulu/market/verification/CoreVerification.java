@@ -2328,13 +2328,12 @@ public final class CoreVerification {
                     new ScalarRequests.Ship(order.id(), Map.of(drop.id(), 3), "顺丰", "SF-REC-1", "", null, "SF"));
             f.fulfill.receive(BUYER, f.key(), new ScalarRequests.Receive(sh.id(), Map.of(drop.id(), 2)));
             var rep = f.query.supplierReconciliation(SELLER, f.merchant.id(), sup.id(), null, null);
-            @SuppressWarnings("unchecked")
-            var sum = (Map<String, Object>) rep.get("summary");
-            eq(sum.get("orderedQty"), 4L);
-            eq(sum.get("shippedQty"), 3L);
-            eq(sum.get("receivedQty"), 2L);
-            eq(sum.get("estimatedShippedCostCents"), 3750L);
-            eq(sum.get("estimatedReceivedCostCents"), 2500L);
+            var sum = rep.summary();
+            eq(sum.orderedQty(), 4L);
+            eq(sum.shippedQty(), 3L);
+            eq(sum.receivedQty(), 2L);
+            eq(sum.estimatedShippedCostCents(), 3750L);
+            eq(sum.estimatedReceivedCostCents(), 2500L);
             String csv = f.query.supplierReconciliationCsv(rep);
             yes(csv.startsWith("\uFEFFdispatchId,"));
             yes(csv.contains("'=公式注入商品名"));

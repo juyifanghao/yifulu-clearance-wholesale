@@ -770,22 +770,20 @@ public final class Round4TradeAuthVerification {
                 // Half-open [from, to): to == tDispatch excludes dispatch; [tDispatch, tDispatch+1s) includes it!
                 var excludedAtUpper = f.query.supplierReconciliation(SELLER, f.merchant.id(), sup.id(),
                         tDispatch.minusSeconds(60), tDispatch);
-                @SuppressWarnings("unchecked")
-                var sumExcluded = (Map<String, Object>) excludedAtUpper.get("summary");
-                eq(sumExcluded.get("rowCount"), 0);
+                var sumExcluded = excludedAtUpper.summary();
+                eq(sumExcluded.rowCount(), 0);
 
                 var includedNet = f.query.supplierReconciliation(SELLER, f.merchant.id(), sup.id(),
                         tDispatch, tDispatch.plusSeconds(1));
-                @SuppressWarnings("unchecked")
-                var sumIncluded = (Map<String, Object>) includedNet.get("summary");
-                eq(sumIncluded.get("orderedQty"), 5L);
-                eq(sumIncluded.get("shippedQty"), 5L);
-                eq(sumIncluded.get("receivedQty"), 5L);
-                eq(sumIncluded.get("refundedQty"), 2L);
-                eq(sumIncluded.get("netShippedQty"), 3L);
-                eq(sumIncluded.get("netReceivedQty"), 3L);
-                eq(sumIncluded.get("estimatedShippedCostCents"), 3600L);
-                eq(sumIncluded.get("estimatedReceivedCostCents"), 3600L);
+                var sumIncluded = includedNet.summary();
+                eq(sumIncluded.orderedQty(), 5L);
+                eq(sumIncluded.shippedQty(), 5L);
+                eq(sumIncluded.receivedQty(), 5L);
+                eq(sumIncluded.refundedQty(), 2L);
+                eq(sumIncluded.netShippedQty(), 3L);
+                eq(sumIncluded.netReceivedQty(), 3L);
+                eq(sumIncluded.estimatedShippedCostCents(), 3600L);
+                eq(sumIncluded.estimatedReceivedCostCents(), 3600L);
 
                 // 8d) Buyer quotation.withdraw & appointment.cancel + stale/disabled-scene unblock for deleteAccount
                 var lot = f.lot("PIECE", 5);

@@ -134,7 +134,7 @@ public final class QueryFacade {
         return resources.list(actor, view, scope, merchantId, supplierId, cursor, state, orderId, enrich);
     }
 
-    public Map<String, Object> supplierReconciliation(
+    public SupplierReconciliationQueryService.ReconciliationReport supplierReconciliation(
             Actor actor,
             String merchantId,
             String supplierId,
@@ -152,7 +152,7 @@ public final class QueryFacade {
         return supplierReconciliation.reportCsv(actor, merchantId, supplierId, from, to);
     }
 
-    public String supplierReconciliationCsv(Map<String, Object> report) {
+    public String supplierReconciliationCsv(SupplierReconciliationQueryService.ReconciliationReport report) {
         return supplierReconciliation.toCsv(report);
     }
 

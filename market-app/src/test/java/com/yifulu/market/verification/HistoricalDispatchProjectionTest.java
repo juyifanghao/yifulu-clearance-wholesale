@@ -92,17 +92,19 @@ class HistoricalDispatchProjectionTest {
                 }
             }
             var report = f.query.supplierReconciliation(SELLER, f.merchant.id(), supplier.id(), null, null);
-            var row = (Map<?, ?>) ((List<?>) report.get("rows")).get(0);
-            assertEquals(2, row.get("pendingAttributionQty"));
-            assertEquals(2, row.get("pendingUnshippedQty"));
-            assertEquals(1, row.get("shippableQty"));
-            assertEquals(3, row.get("netShippedQty"));
-            assertEquals(1, row.get("netReceivedQty"));
+            var row = report.rows().get(0);
+            assertEquals(2, row.pendingAttributionQty());
+            assertEquals(2, row.pendingUnshippedQty());
+            assertEquals(1, row.shippableQty());
+            assertEquals(3, row.netShippedQty());
+            assertEquals(1, row.netReceivedQty());
             String[] csv = f.query.supplierReconciliationCsv(report).lines().toArray(String[]::new);
             var headers = Arrays.asList(csv[0].split(","));
             var cells = csv[1].split(",", -1);
-            for (String key : List.of("pendingAttributionQty", "pendingUnshippedQty", "shippableQty"))
-                assertEquals(row.get(key).toString(), cells[headers.indexOf(key)]);
+            assertEquals(Integer.toString(row.pendingAttributionQty()),
+                    cells[headers.indexOf("pendingAttributionQty")]);
+            assertEquals(Integer.toString(row.pendingUnshippedQty()), cells[headers.indexOf("pendingUnshippedQty")]);
+            assertEquals(Integer.toString(row.shippableQty()), cells[headers.indexOf("shippableQty")]);
             var clerk = f.identity.register("pending_dispatch_clerk", "SafePass_123456!");
             f.merchantCases.member(SELLER, f.key(),
                     new MemberChange(f.merchant.id(), clerk.userId(), Set.of("FULFILLMENT")));
