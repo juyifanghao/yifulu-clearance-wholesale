@@ -332,7 +332,7 @@ public final class IdentityCases {
         do {
             var page = tx.query(RefundOrder.class, new Repository.Query(userId, null, null, cursor, 100));
             for (var refundOrder : page) {
-                if (!refundOrder.isSucceeded())
+                if (!refundOrder.isTerminal())
                     return true;
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
