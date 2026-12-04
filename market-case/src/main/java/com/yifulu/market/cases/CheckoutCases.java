@@ -129,11 +129,7 @@ public final class CheckoutCases {
                     } else {
                         buildWholesalePreviewLines(tx, scope, command.delivery(), sortedSelections, draft);
                     }
-                    CheckoutStockRepository inventory = stockRepository.apply(tx);
-                    for (OrderLine line : draft.lines()) {
-                        require(inventory.availableQuantity(line.stockId()) >= line.quantity(),
-                                InventoryErrorCode.OUT_OF_STOCK);
-                    }
+                    verifyAvailableStockByStockId(tx, draft.lines());
                     Delivery resolvedDelivery = resolvePreviewDelivery(
                             tx, command, scope.merchant().id(), draft.versions());
                     long goodsTotalCents = draft.lines().stream()
@@ -357,6 +353,18 @@ public final class CheckoutCases {
         return policiesByGroupId;
     }
 
+    private void verifyAvailableStockByStockId(Repository tx, List<OrderLine> lines) {
+        CheckoutStockRepository inventory = stockRepository.apply(tx);
+        var requestedByStockId = new TreeMap<String, Long>();
+        for (OrderLine line : lines) {
+            requestedByStockId.merge(line.stockId(), (long) line.quantity(), Long::sum);
+        }
+        for (var entry : requestedByStockId.entrySet()) {
+            require(inventory.availableQuantity(entry.getKey()) >= entry.getValue(),
+                    InventoryErrorCode.OUT_OF_STOCK);
+        }
+    }
+
     private Delivery resolvePreviewDelivery(
             ReadRepository tx, Commands.Preview command, String merchantId, Map<String, Long> versions) {
         String deliveryPointId = command.delivery().pickupPointId();
@@ -465,15 +473,20 @@ public final class CheckoutCases {
         CheckoutStockRepository inventory = stockRepository.apply(tx);
         var stocktakeCandidates = new TreeMap<String, Set<String>>();
         var reservedQuantityByStockId = new TreeMap<String, Integer>();
-        for (OrderLine line : quote.lines().stream().sorted(Comparator.comparing(OrderLine::stockId)).toList()) {
-            reserveLineAndConsumeQuotation(
+        var linesByStockId = new TreeMap<String, List<OrderLine>>();
+        for (OrderLine line : quote.lines()) {
+            linesByStockId.computeIfAbsent(line.stockId(), ignored -> new ArrayList<>()).add(line);
+        }
+        for (var entry : linesByStockId.entrySet()) {
+            reserveStockGroupAndConsumeQuotations(
                     tx,
                     buyer,
                     quote,
                     merchant,
                     orderId,
                     inventory,
-                    line,
+                    entry.getKey(),
+                    entry.getValue(),
                     stocktakeCandidates,
                     reservedQuantityByStockId);
         }
@@ -526,18 +539,43 @@ public final class CheckoutCases {
         return !tx.query(PickupPoint.class, new Repository.Query(null, merchantId, null, null, 1)).isEmpty();
     }
 
-    private void reserveLineAndConsumeQuotation(
+    private void reserveStockGroupAndConsumeQuotations(
             Repository tx,
             Actor buyer,
             CheckoutQuote quote,
             Merchant merchant,
             String orderId,
             CheckoutStockRepository inventory,
-            OrderLine line,
+            String stockId,
+            List<OrderLine> stockLines,
             Map<String, Set<String>> stocktakeCandidates,
             Map<String, Integer> reservedQuantityByStockId) {
-        InventoryItem item = inventory.lockForReservation(line.stockId());
+        InventoryItem item = inventory.lockForReservation(stockId);
         LegacyStockReview.requireSaleAllowed(tx, item);
+        var listings = new ArrayList<Listing>(stockLines.size());
+        long totalQuantity = 0L;
+        for (OrderLine line : stockLines) {
+            listings.add(validateLineForPlacement(tx, quote, merchant, line));
+            totalQuantity = Math.addExact(totalQuantity, line.quantity());
+        }
+        require(totalQuantity <= item.available(), InventoryErrorCode.OUT_OF_STOCK);
+        int reservedQuantity = Math.toIntExact(totalQuantity);
+        inventory.reserve(item, reservedQuantity);
+        Set<String> candidates = item.stocktakeSaleCandidates();
+        if (!candidates.isEmpty()) {
+            stocktakeCandidates.put(item.id(), candidates);
+        }
+        reservedQuantityByStockId.put(item.id(), reservedQuantity);
+        for (int i = 0; i < stockLines.size(); i++) {
+            OrderLine line = stockLines.get(i);
+            if (!line.quotationId().isBlank()) {
+                consumeLineQuotation(tx, buyer, orderId, line, listings.get(i).targetId());
+            }
+        }
+    }
+
+    private Listing validateLineForPlacement(
+            ReadRepository tx, CheckoutQuote quote, Merchant merchant, OrderLine line) {
         Listing listing = tx.get(Listing.class, line.listingId());
         listing.purchasable();
         CommandValidation validation = runtime.validation();
@@ -556,20 +594,18 @@ public final class CheckoutCases {
             merchant.sell(offer.category());
             validation.requireCategory(tx, offer.category(), "WHOLESALE");
         }
-        inventory.reserve(item, line.quantity());
-        Set<String> candidates = item.stocktakeSaleCandidates();
-        if (!candidates.isEmpty())
-            stocktakeCandidates.put(item.id(), candidates);
-        reservedQuantityByStockId.put(item.id(), line.quantity());
-        if (!line.quotationId().isBlank()) {
-            Quotation quotation = tx.getForUpdate(Quotation.class, line.quotationId());
-            ClearanceLot lot = tx.get(ClearanceLot.class, listing.targetId());
-            quotation.validate(buyer.userId(), lot.id(), lot.version(), lot.saleMode(), line.quantity(),
-                    runtime.now());
-            tx.claim("quotationUse", quotation.id(), orderId);
-            Quotation consumedQuotation = quotation.consume(orderId);
-            tx.save(consumedQuotation, quotation.version());
-        }
+        return listing;
+    }
+
+    private void consumeLineQuotation(
+            Repository tx, Actor buyer, String orderId, OrderLine line, String clearanceLotId) {
+        Quotation quotation = tx.getForUpdate(Quotation.class, line.quotationId());
+        ClearanceLot lot = tx.get(ClearanceLot.class, clearanceLotId);
+        quotation.validate(buyer.userId(), lot.id(), lot.version(), lot.saleMode(), line.quantity(),
+                runtime.now());
+        tx.claim("quotationUse", quotation.id(), orderId);
+        Quotation consumedQuotation = quotation.consume(orderId);
+        tx.save(consumedQuotation, quotation.version());
     }
 
     private void deductOrderedItemsFromCart(
