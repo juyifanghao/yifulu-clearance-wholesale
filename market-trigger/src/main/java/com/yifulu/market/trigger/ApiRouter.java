@@ -306,69 +306,72 @@ public final class ApiRouter {
         boolean commandWrite = HttpStatusMapper.isCommandWriteRoute(request.method(), request.path());
         try (var txScope = CaseSupport.openCommandOutcomeScope()) {
             try {
-                int maxBytes = maxBodyBytes(request.method(), request.path());
-                if (HttpStatusMapper.exceedsUtf8Bytes(request.body(), maxBytes)) {
-                    String payloadLargeCode = TransportErrorCode.REQUEST_TOO_LARGE.code();
-                    runtime.log().warn("http.payload_too_large",
-                            requestFields(requestId, request, actorRef[0], 413, payloadLargeCode, startNanos));
-                    return HttpStatusMapper.withRequestId(
-                            commandWrite
-                                    ? commandError(413, payloadLargeCode, requestId,
-                                            TxOutcome.UNKNOWN.name())
-                                    : error(413, payloadLargeCode, requestId),
-                            requestId);
-                }
-                var publicResult = publicRoutes.dispatch(request, requestId, startNanos,
-                        resolvedActor -> actorRef[0] = resolvedActor);
-                if (publicResult != null) {
-                    return publicResult.logRequest()
-                            ? completeSuccess(request, actorRef[0], requestId, startNanos, publicResult.response())
-                            : HttpStatusMapper.withRequestId(publicResult.response(), requestId);
-                }
-                Actor actor = identity.authenticate(HttpStatusMapper.bearerToken(request));
-                actorRef[0] = actor.userId();
-                if ("POST".equals(request.method()) && request.path().startsWith("/api/commands/")) {
-                    Response commandResponse = dispatchCommand(request, actor, requestId, routePreflighted,
-                            txScope::outcome);
-                    return completeSuccess(request, actorRef[0], requestId, startNanos, commandResponse);
-                }
-                Response specialResponse = specialRoutes.dispatchAuthenticated(request, actor, requestId, commandWrite,
-                        txScope::outcome);
-                if (specialResponse != null) {
-                    return completeSuccess(request, actorRef[0], requestId, startNanos, specialResponse);
-                }
-                throw new BusinessException(CommonErrorCode.NOT_FOUND);
+                return dispatchWithinScope(
+                        request, requestId, startNanos, commandWrite, routePreflighted, actorRef, txScope::outcome);
             } catch (BusinessException requestFailure) {
                 int statusCode = HttpStatusMapper.httpStatus(requestFailure);
                 var fields = requestFields(requestId, request, actorRef[0], statusCode, requestFailure.code(),
                         startNanos);
                 logRejection(requestFailure, statusCode, fields);
-                return HttpStatusMapper.withRequestId(
-                        commandWrite
-                                ? commandError(statusCode, requestFailure.code(), requestId,
-                                        txScope.outcome().txOutcome().name())
-                                : error(statusCode, requestFailure.code(), requestId),
-                        requestId);
+                return buildErrorResponse(commandWrite, statusCode, requestFailure.code(), requestId,
+                        txScope.outcome().txOutcome());
             } catch (IllegalArgumentException invalidArg) {
                 String invalidRequestCode = TransportErrorCode.INVALID_REQUEST.code();
                 runtime.log().warn("http.invalid_request",
                         requestFields(requestId, request, actorRef[0], 400, invalidRequestCode, startNanos));
-                return HttpStatusMapper.withRequestId(
-                        commandWrite
-                                ? commandError(400, invalidRequestCode, requestId, TxOutcome.UNKNOWN.name())
-                                : error(400, invalidRequestCode, requestId),
-                        requestId);
+                return buildErrorResponse(commandWrite, 400, invalidRequestCode, requestId, TxOutcome.UNKNOWN);
             } catch (RuntimeException unexpected) {
                 String internalCode = TransportErrorCode.INTERNAL_ERROR.code();
                 var fields = requestFields(requestId, request, actorRef[0], 500, internalCode, startNanos);
                 runtime.log().error("http.internal_error", fields, unexpected);
-                return HttpStatusMapper.withRequestId(
-                        commandWrite
-                                ? commandError(500, internalCode, requestId, TxOutcome.UNKNOWN.name())
-                                : error(500, internalCode, requestId),
-                        requestId);
+                return buildErrorResponse(commandWrite, 500, internalCode, requestId, TxOutcome.UNKNOWN);
             }
         }
+    }
+
+    private Response dispatchWithinScope(
+            Request request,
+            String requestId,
+            long startNanos,
+            boolean commandWrite,
+            boolean routePreflighted,
+            String[] actorRef,
+            Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
+        int maxBytes = maxBodyBytes(request.method(), request.path());
+        if (HttpStatusMapper.exceedsUtf8Bytes(request.body(), maxBytes)) {
+            String payloadLargeCode = TransportErrorCode.REQUEST_TOO_LARGE.code();
+            runtime.log().warn("http.payload_too_large",
+                    requestFields(requestId, request, actorRef[0], 413, payloadLargeCode, startNanos));
+            return buildErrorResponse(commandWrite, 413, payloadLargeCode, requestId, TxOutcome.UNKNOWN);
+        }
+        var publicResult = publicRoutes.dispatch(request, requestId, startNanos,
+                resolvedActor -> actorRef[0] = resolvedActor);
+        if (publicResult != null) {
+            return publicResult.logRequest()
+                    ? completeSuccess(request, actorRef[0], requestId, startNanos, publicResult.response())
+                    : HttpStatusMapper.withRequestId(publicResult.response(), requestId);
+        }
+        Actor actor = identity.authenticate(HttpStatusMapper.bearerToken(request));
+        actorRef[0] = actor.userId();
+        if ("POST".equals(request.method()) && request.path().startsWith("/api/commands/")) {
+            Response commandResponse = dispatchCommand(request, actor, requestId, routePreflighted, txOutcomeSupplier);
+            return completeSuccess(request, actorRef[0], requestId, startNanos, commandResponse);
+        }
+        Response specialResponse = specialRoutes.dispatchAuthenticated(request, actor, requestId, commandWrite,
+                txOutcomeSupplier);
+        if (specialResponse != null) {
+            return completeSuccess(request, actorRef[0], requestId, startNanos, specialResponse);
+        }
+        throw new BusinessException(CommonErrorCode.NOT_FOUND);
+    }
+
+    private Response buildErrorResponse(
+            boolean commandWrite, int statusCode, String code, String requestId, TxOutcome txOutcome) {
+        return HttpStatusMapper.withRequestId(
+                commandWrite
+                        ? commandError(statusCode, code, requestId, txOutcome.name())
+                        : error(statusCode, code, requestId),
+                requestId);
     }
 
     private Response dispatchCommand(Request request, Actor actor, String requestId, boolean routePreflighted,
