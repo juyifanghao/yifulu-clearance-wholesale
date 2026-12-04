@@ -11,11 +11,8 @@ import type {
 } from "../../types";
 import { Drawer, ModalDialog } from "../../components/Overlays";
 import { CopyId, EmptyState, Icon, StatusBadge } from "../../components/ui";
-import {
-  formatShanghaiDateTime,
-  parseShanghaiInputTime,
-  humanizeReconciliationMismatch,
-} from "../../constants/domainLabels";
+import { formatShanghaiDateTime, parseShanghaiInputTime, humanizeReconciliationMismatch } from "../../constants/domainLabels";
+import { useFinanceWriteGuard } from "../../utils/useFinanceWriteGuard";
 
 type ReconEntryType = "SUMMARY" | "PAYMENT" | "REFUND";
 
@@ -356,6 +353,7 @@ export function ReconcileStatementModal({
   ]);
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
+  const { runExclusive } = useFinanceWriteGuard();
 
   const isRowTouched = (r: EditableStatementRow): boolean =>
     Boolean(
@@ -574,23 +572,22 @@ export function ReconcileStatementModal({
       }
     }
 
-    setActionBusy(true);
+    const payload = {
+      merchantId: reconMerchantId.trim(),
+      sourceReference: reconSourceRef.trim(),
+      rows: cleanRows,
+      periodStart: isoPeriodStart,
+      periodEnd: isoPeriodEnd,
+      channel: reconChannel || null,
+      payeeRef: reconPayeeRef.trim() || null,
+    };
     setModalError("");
-    try {
+    void runExclusive(setActionBusy, async ({ isMounted }) => {
       if (api.isLive()) {
-        const result = await api.runCommand<
-          "finance.reconcile",
-          PlatformReconciliationItem
-        >("finance.reconcile", {
-          merchantId: reconMerchantId.trim(),
-          sourceReference: reconSourceRef.trim(),
-          rows: cleanRows,
-          periodStart: isoPeriodStart,
-          periodEnd: isoPeriodEnd,
-          channel: reconChannel || null,
-          payeeRef: reconPayeeRef.trim() || null,
-        });
+        const result = await api.runCommand<"finance.reconcile", PlatformReconciliationItem>("finance.reconcile", payload);
+        if (!isMounted()) return;
         await onCompleted();
+        if (!isMounted()) return;
         onNotify(
           result.mismatches.length === 0
             ? `对账核对完成（核对 ${result.comparedRows} 笔，账实一致）`
@@ -599,14 +596,11 @@ export function ReconcileStatementModal({
         );
       } else {
         await onCompleted();
+        if (!isMounted()) return;
         onNotify("对账批次已生成", "success");
       }
       onClose();
-    } catch (cause) {
-      setModalError(cause instanceof Error ? cause.message : "对账提交失败");
-    } finally {
-      setActionBusy(false);
-    }
+    }, (cause) => setModalError(cause instanceof Error ? cause.message : "对账提交失败"));
   };
 
   return (

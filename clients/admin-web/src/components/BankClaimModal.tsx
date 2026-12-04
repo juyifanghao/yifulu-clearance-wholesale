@@ -1,6 +1,7 @@
 import { toLocalDateTimeInputValue } from "../domain/dateTime";
 import { centsToYuanInput, parseYuanToCents } from "../domain/money";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useFinanceWriteGuard } from "../utils/useFinanceWriteGuard";
 import { api } from "../services/api";
 import type { CommandsBankClaim } from "../generated/contracts";
 import type { PlatformPaymentItem } from "../types";
@@ -28,8 +29,12 @@ export function BankClaimModal({
   const [lookupBusy, setLookupBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const { runExclusive, isMounted } = useFinanceWriteGuard();
+  const lookupSeqRef = useRef(0);
 
   useEffect(() => {
+    lookupSeqRef.current += 1;
+    setLookupBusy(false);
     if (!open) return;
     const nowInput = toLocalDateTimeInputValue(new Date());
     setError("");
@@ -44,9 +49,16 @@ export function BankClaimModal({
     setNote("");
   }, [open, preset]);
 
+  useEffect(() => {
+    lookupSeqRef.current += 1;
+    setLookupBusy(false);
+  }, [orderId]);
+
   const lookupOrderInfo = async () => {
     const oid = orderId.trim();
     if (!oid || !api.isLive()) return;
+    lookupSeqRef.current += 1;
+    const seq = lookupSeqRef.current;
     setLookupBusy(true);
     setError("");
     try {
@@ -54,20 +66,24 @@ export function BankClaimModal({
         totalCents?: number;
         payeeRef?: string;
       }>("orders", oid);
+      if (!isMounted() || lookupSeqRef.current !== seq) return;
       if (ord?.payeeRef) setPayeeRef(String(ord.payeeRef));
       if (typeof ord?.totalCents === "number" && ord.totalCents > 0) {
         setAmountYuan(centsToYuanInput(ord.totalCents));
       }
     } catch {
+      if (!isMounted() || lookupSeqRef.current !== seq) return;
       setError(
         "未能自动读取该订单详情，请核对网银回单填写收款账户引用与到账金额",
       );
     } finally {
-      setLookupBusy(false);
+      if (isMounted() && lookupSeqRef.current === seq) {
+        setLookupBusy(false);
+      }
     }
   };
 
-  const handleSubmit = async (event: FormEvent) => {
+  const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const trimmedOrder = orderId.trim();
     const trimmedRef = bankRef.trim();
@@ -95,25 +111,25 @@ export function BankClaimModal({
       setError("请填写有效的企业网银实际到账时间");
       return;
     }
-    setBusy(true);
     setError("");
-    try {
-      await onSubmitClaim({
-        orderId: trimmedOrder,
-        bankReference: trimmedRef.slice(0, 160),
-        amountCents,
-        payeeRef: trimmedPayee,
-        receivedAt: new Date(receivedMs).toISOString(),
-        note: trimmedNote ? trimmedNote.slice(0, 500) : null,
-      });
-      onClose();
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "无水单银行到账登记失败",
-      );
-    } finally {
-      setBusy(false);
-    }
+    void runExclusive(
+      setBusy,
+      async ({ isMounted: stillMounted }) => {
+        await onSubmitClaim({
+          orderId: trimmedOrder,
+          bankReference: trimmedRef.slice(0, 160),
+          amountCents,
+          payeeRef: trimmedPayee,
+          receivedAt: new Date(receivedMs).toISOString(),
+          note: trimmedNote ? trimmedNote.slice(0, 500) : null,
+        });
+        if (stillMounted()) onClose();
+      },
+      (cause) =>
+        setError(
+          cause instanceof Error ? cause.message : "无水单银行到账登记失败",
+        ),
+    );
   };
 
   const isDirty = Boolean(

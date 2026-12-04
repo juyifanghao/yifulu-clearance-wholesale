@@ -16,6 +16,7 @@ import {
   formatShanghaiDateTime,
   paymentChannelDisplay,
 } from "../../constants/domainLabels";
+import { useFinanceWriteGuard } from "../../utils/useFinanceWriteGuard";
 
 export function RefundsSection({
   visibleRefunds,
@@ -63,6 +64,7 @@ export function RefundsSection({
   const [cancelReasonInput, setCancelReasonInput] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
+  const { runExclusive } = useFinanceWriteGuard();
 
   const openRefundAction = (refund: PlatformRefundItem) => {
     const payment = paymentById.get(refund.paymentId);
@@ -115,32 +117,26 @@ export function RefundsSection({
         isoRefundedAt = new Date(parsedMs).toISOString();
       }
     }
-    setActionBusy(true);
+    const externalRef = refundExternalRef.trim();
     setModalError("");
-    try {
+    void runExclusive(setActionBusy, async ({ isMounted }) => {
       let wechatExecuting = false;
       if (api.isLive()) {
         if (isWechat) {
-          const result = (await api.wechatRefund(refund.id)) as
-            | { state?: string }
-            | undefined;
+          const result = (await api.wechatRefund(refund.id)) as { state?: string } | undefined;
           wechatExecuting = result?.state === "EXECUTING";
         } else {
           await api.runCommand("refund.confirm", {
-            refundId: refund.id,
-            amountCents: refund.amountCents,
-            externalReference: refundExternalRef.trim(),
-            refundedAt: isoRefundedAt,
+            refundId: refund.id, amountCents: refund.amountCents,
+            externalReference: externalRef, refundedAt: isoRefundedAt,
           });
         }
+        if (!isMounted()) return;
         await onMutated();
       } else {
-        onDemoRefundConfirmed(
-          refund.id,
-          isWechat ? "SIMULATED_REFUND_DEMO" : refundExternalRef.trim(),
-          isoRefundedAt,
-        );
+        onDemoRefundConfirmed(refund.id, isWechat ? "SIMULATED_REFUND_DEMO" : externalRef, isoRefundedAt);
       }
+      if (!isMounted()) return;
       onNotify(
         isWechat
           ? wechatExecuting
@@ -152,11 +148,7 @@ export function RefundsSection({
         "success",
       );
       setRefundModal(null);
-    } catch (cause) {
-      setModalError(cause instanceof Error ? cause.message : "退款执行失败");
-    } finally {
-      setActionBusy(false);
-    }
+    }, (cause) => setModalError(cause instanceof Error ? cause.message : "退款执行失败"));
   };
 
   const openAbnormalResolve = (refund: PlatformRefundItem) => {
@@ -202,29 +194,22 @@ export function RefundsSection({
       }
     }
     const isoRefundedAt = new Date(parsedMs).toISOString();
-    setActionBusy(true);
     setModalError("");
-    try {
+    void runExclusive(setActionBusy, async ({ isMounted }) => {
       if (api.isLive()) {
         await api.resolveWechatAbnormalRefund({
-          refundId: refund.id,
-          offlineReference: trimmedRef.slice(0, 160),
-          amountCents,
-          refundedAt: isoRefundedAt,
+          refundId: refund.id, offlineReference: trimmedRef.slice(0, 160),
+          amountCents, refundedAt: isoRefundedAt,
         });
+        if (!isMounted()) return;
         await onMutated();
       } else {
         onDemoRefundConfirmed(refund.id, trimmedRef.slice(0, 160), isoRefundedAt);
       }
+      if (!isMounted()) return;
       onNotify("微信异常退款已完成线下打款收口", "success");
       setAbnormalModal(null);
-    } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "登记线下退款收口失败",
-      );
-    } finally {
-      setActionBusy(false);
-    }
+    }, (cause) => setModalError(cause instanceof Error ? cause.message : "登记线下退款收口失败"));
   };
 
   const openCancelRefund = (refund: PlatformRefundItem) => {
@@ -233,33 +218,23 @@ export function RefundsSection({
     setCancelModal(refund);
   };
 
-  const submitCancelRefund = async (event: FormEvent) => {
+  const submitCancelRefund = (event: FormEvent) => {
     event.preventDefault();
     if (!cancelModal) return;
+    const target = cancelModal;
     const trimmedReason = cancelReasonInput.trim();
-    if (!trimmedReason) {
-      setModalError("请填写取消零出金退款单的核实原因");
-      return;
-    }
-    setActionBusy(true);
+    if (!trimmedReason) { setModalError("请填写取消零出金退款单的核实原因"); return; }
     setModalError("");
-    try {
+    void runExclusive(setActionBusy, async ({ isMounted }) => {
       if (api.isLive()) {
-        await api.runCommand("refund.cancel", {
-          refundId: cancelModal.id,
-          reason: trimmedReason,
-        });
+        await api.runCommand("refund.cancel", { refundId: target.id, reason: trimmedReason });
+        if (!isMounted()) return;
         await onMutated();
       }
+      if (!isMounted()) return;
       onNotify("已取消零出金退款单并释放订单冻结退款预算", "success");
       setCancelModal(null);
-    } catch (cause) {
-      setModalError(
-        cause instanceof Error ? cause.message : "取消退款单失败",
-      );
-    } finally {
-      setActionBusy(false);
-    }
+    }, (cause) => setModalError(cause instanceof Error ? cause.message : "取消退款单失败"));
   };
 
   return (

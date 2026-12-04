@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useFinanceWriteGuard } from "../../../utils/useFinanceWriteGuard";
 import { EvidenceImage } from "../../../components/EvidenceImage";
 import { Drawer, PresetReasonPills } from "../../../components/Overlays";
 import { CopyId, Icon } from "../../../components/ui";
@@ -41,6 +42,7 @@ export function BankVerificationDrawer({
     message: string;
   }>({ target: null, message: "" });
   const [busy, setBusy] = useState(false);
+  const { runExclusive } = useFinanceWriteGuard();
 
   const draft =
     draftState.target === target
@@ -62,28 +64,28 @@ export function BankVerificationDrawer({
     setErrorState({ target, message });
   };
 
-  const handleSubmit = async (event: FormEvent) => {
+  const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!target) return;
+    const activeTarget = target;
     const validation = buildBankVerificationCommandPayload(
-      target.payment,
-      target.voucher,
+      activeTarget.payment,
+      activeTarget.voucher,
       draft,
     );
     if (!validation.ok) {
       setError(validation.error);
       return;
     }
-    setBusy(true);
     setError("");
-    try {
-      await onSubmitVerify(validation.payload, target);
-      onClose();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "银行凭证核验失败");
-    } finally {
-      setBusy(false);
-    }
+    void runExclusive(
+      setBusy,
+      async ({ isMounted }) => {
+        await onSubmitVerify(validation.payload, activeTarget);
+        if (isMounted()) onClose();
+      },
+      (cause) => setError(cause instanceof Error ? cause.message : "银行凭证核验失败"),
+    );
   };
 
   return (
