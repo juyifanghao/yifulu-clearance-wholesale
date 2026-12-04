@@ -1,6 +1,8 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
 import java.time.Clock;
 import java.util.Locale;
 import java.util.function.Supplier;
@@ -99,7 +101,8 @@ final class ApiRateLimiters {
         try {
             return loginAction.get();
         } catch (BusinessException failure) {
-            if ("INVALID_CREDENTIALS".equals(failure.code()) || "ACCOUNT_DISABLED".equals(failure.code())) {
+            if (CommonErrorCode.INVALID_CREDENTIALS.code().equals(failure.code())
+                    || CommonErrorCode.ACCOUNT_DISABLED.code().equals(failure.code())) {
                 authFailed = true;
             }
             throw failure;
@@ -119,7 +122,7 @@ final class ApiRateLimiters {
             ipPermit = supplierAuthIpFailures.reserve(ipKey, MAX_SUPPLIER_AUTH_IP_FAILURES);
             return authAction.get();
         } catch (BusinessException failure) {
-            if ("UNAUTHORIZED".equals(failure.code())) {
+            if (CommonErrorCode.UNAUTHORIZED.code().equals(failure.code())) {
                 authFailed = true;
             }
             throw failure;
@@ -143,7 +146,7 @@ final class ApiRateLimiters {
             ipPermit = pickupIpFailures.reserve(ipKey, MAX_PICKUP_IP_FAILURES);
             return pickupAction.get();
         } catch (BusinessException failure) {
-            if ("INVALID_PICKUP_CODE".equals(failure.code())) {
+            if (FulfillmentErrorCode.INVALID_PICKUP_CODE.code().equals(failure.code())) {
                 invalidCode = true;
             }
             throw failure;

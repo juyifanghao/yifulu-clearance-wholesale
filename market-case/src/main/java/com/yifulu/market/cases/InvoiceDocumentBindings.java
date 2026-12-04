@@ -175,7 +175,8 @@ final class InvoiceDocumentBindings {
 
     private static boolean isDocumentReceipt(CommandReceipt receipt) {
         return "InvoiceRequest".equals(receipt.resultType())
-                && ("IssueInvoice".equals(receipt.command()) || "MarkInvoiceRedFlushed".equals(receipt.command()));
+                && (CommandId.INVOICE_ISSUE.receiptAction().equals(receipt.command())
+                        || CommandId.INVOICE_MARK_RED_FLUSHED.receiptAction().equals(receipt.command()));
     }
 
     private static void visitLegacyDocuments(ReadRepository tx, Codec codec, Consumer<Binding> visitor) {

@@ -1,8 +1,8 @@
-# 可读性治理台账与基线追踪（Wave 0 初始基线）
+# 可读性治理台账与基线追踪（Wave 0 ～ Wave 4）
 
-> **生成日期**：2026-12-03｜**代码基准**：`main@fdad7b16`（PR #195–#211 合入后，含 12 路可读性重构落地）+ Wave 0 三件采集/棘轮集成
+> **更新日期**：2026-12-04｜**当前代码基准**：`origin/main@333f0846`（PR #212 / #213 / #214 / #215 已合入）｜**Wave 0 初始基准**：`main@fdad7b16`（207 项）
 >
-> **状态声明**：本文档与 `tools/readability-ratchet.json` 为 Wave 0 集成候选基线与治理台账；工具层严格正反例验收归独立验收（V0），本文档登记本工作树实测数值，不替代独立验收结论。
+> **状态声明**：本文档与 `tools/readability-ratchet.json` 为本仓唯一可读性治理台账；所有实测数值均由 `python tools/check_readability_ratchet.py` 在对应基准提交上实测采集，未验证项均明确标注，不替代独立复审与 CI 门禁。
 >
 > **关联权威文档**：[自动化防回归规则（GUARD-21 ～ GUARD-26）](../arch-governance/06-guardrails.md) · [编码、分层对象与接口契约规范](coding-and-api-conventions.md) · [AGENTS.md](../../AGENTS.md)
 
@@ -29,21 +29,22 @@
 
 ---
 
-## 2. 本轮真实初始基线总览（7 项计数分 6 组）
+## 2. 真实基线总览与演进对照（7 项计数分 6 组）
 
-> 采集命令：`python tools/check_readability_ratchet.py --init`（工件：[tools/readability-ratchet.json](../../tools/readability-ratchet.json)，`schemaVersion = 1`）。
-> 首次落地防虚高复核：`python tools/check_readability_ratchet.py --base-ref origin/main --allow-initial-baseline` → **PASS（0 违规、0 虚高、0 触碰文件豁免）**。
+> Wave 0 初始基线（#212，`main@90e719ef`）：**207 项**。
+> 当前实测基准（`origin/main@333f0846`，#213 / #214 / #215 合入后）：**189 项**。
+> 复核命令：`python tools/check_readability_ratchet.py --base-ref origin/main --allow-initial-baseline` → **PASS（0 违规、0 漂移、0 可收紧项）**；6 组 fail-closed 实测反例（注入魔法字符串、同 PR 扩线加键、篡改阈值、Java 语法错误、TS 语法错误、缺失 `typescript` 依赖）全部退出非零阻断。
 
-| 组号 | 指标组（6 组） | 指标键（7 项） | 阈值 | 扫描对象数 | 超阈值 / 基线项数 | 对应 GUARD |
-|---|---|---|---|---:|---:|---|
-| 1 | `frontend_file_lines` | `frontend_file_lines` | `<= 450` 行 | 218 文件 | **79** | `GUARD-22` |
-| 2 | `frontend_component_use_state` | `frontend_component_use_state` | `<= 8` 个 | 124 组件 | **37** | `GUARD-23` |
-| 3 | `mini_app_wxss_lines` | `mini_app_wxss_lines` | `<= 400` 行 | 1 文件 | **1** | `GUARD-22` |
-| 4 | `java_method_complexity`（组计 5214 / **55**） | `java_method_lines` | `<= 65` 行 | 2607 方法/构造器 | **48** | `GUARD-24` |
-| 4 | `java_method_complexity`（同组） | `java_control_depth` | `<= 4` 层 | 2607 方法/构造器 | **7** | `GUARD-24` |
-| 5 | `java_business_map` | `java_business_map` | `<= 0` 处 | 255 文件 | **19** | `GUARD-25` |
-| 6 | `java_magic_string` | `java_magic_string` | `<= 0` 处 | 203 文件 | **16** | `GUARD-26` |
-| **合计** | **6 组** | **7 项** | — | 218 前端文件 / 124 组件 / 2607 Java 方法 | **207** | `GUARD-21`～`GUARD-26` |
+| 组号 | 指标组（6 组） | 指标键（7 项） | 阈值 | Wave 0 基线(#212) | 当前扫描对象数(`333f0846`) | 当前超阈值 / 基线项数 | 变化 | 对应 GUARD |
+|---|---|---|---|---:|---:|---:|---:|---|
+| 1 | `frontend_file_lines` | `frontend_file_lines` | `<= 450` 行 | 79 | 223 文件 | **78** | -1 (#214) | `GUARD-22` |
+| 2 | `frontend_component_use_state` | `frontend_component_use_state` | `<= 8` 个 | 37 | 124 组件 | **37** | 0 | `GUARD-23` |
+| 3 | `mini_app_wxss_lines` | `mini_app_wxss_lines` | `<= 400` 行 | 1 | 1 文件 | **0** | -1 (#214) | `GUARD-22` |
+| 4 | `java_method_complexity`（组计 5246 / **55**） | `java_method_lines` | `<= 65` 行 | 48 | 2623 方法/构造器 | **48** | 0 | `GUARD-24` |
+| 4 | `java_method_complexity`（同组） | `java_control_depth` | `<= 4` 层 | 7 | 2623 方法/构造器 | **7** | 0 | `GUARD-24` |
+| 5 | `java_business_map` | `java_business_map` | `<= 0` 处 | 19 | 258 文件 | **19** | 0 | `GUARD-25` |
+| 6 | `java_magic_string` | `java_magic_string` | `<= 0` 处 | 16 | 206 文件 | **0** | -16 (#213) | `GUARD-26` |
+| **合计** | **6 组** | **7 项** | — | **207** | 223 前端文件 / 124 组件 / 2623 Java 方法 | **189** | **-18** | `GUARD-21`～`GUARD-26` |
 
 ---
 
@@ -88,20 +89,20 @@
 
 ## 4. 各项指标 Top 10 热点实测清单
 
-### 4.1 `frontend_file_lines`（阈值 `<= 450`，共 79 项，列 Top 10）
+### 4.1 `frontend_file_lines`（阈值 `<= 450`，当前 78 项，列 Top 10）
 
 | 排名 | 目标文件 | 当前行数 | 超出阈值 |
 |---:|---|---:|---:|
 | 1 | `clients/admin-web/src/pages/storefront/BuyerCenterView.tsx` | 2361 | +1911 |
-| 2 | `clients/mini-program/app.wxss` | 2019 | +1569 |
-| 3 | `clients/admin-web/src/pages/merchant/merchantApi.ts` | 1909 | +1459 |
-| 4 | `clients/admin-web/src/pages/storefront/CheckoutModal.tsx` | 1797 | +1347 |
-| 5 | `clients/admin-web/src/pages/storefront/ProductDetailModal.tsx` | 1756 | +1306 |
-| 6 | `clients/admin-web/src/services/api.ts` | 1743 | +1293 |
-| 7 | `clients/mini-program/pages/checkout/index.js` | 1445 | +995 |
-| 8 | `clients/admin-web/src/pages/merchant/InquiriesPage.tsx` | 1441 | +991 |
-| 9 | `clients/admin-web/src/pages/merchant/SuppliersPage.tsx` | 1406 | +956 |
-| 10 | `clients/admin-web/src/pages/merchant/offers/WholesaleCreateDrawer.tsx` | 1392 | +942 |
+| 2 | `clients/admin-web/src/pages/merchant/merchantApi.ts` | 1909 | +1459 |
+| 3 | `clients/admin-web/src/pages/storefront/CheckoutModal.tsx` | 1797 | +1347 |
+| 4 | `clients/admin-web/src/pages/storefront/ProductDetailModal.tsx` | 1756 | +1306 |
+| 5 | `clients/admin-web/src/services/api.ts` | 1743 | +1293 |
+| 6 | `clients/mini-program/pages/checkout/index.js` | 1445 | +995 |
+| 7 | `clients/admin-web/src/pages/merchant/InquiriesPage.tsx` | 1441 | +991 |
+| 8 | `clients/admin-web/src/pages/merchant/SuppliersPage.tsx` | 1406 | +956 |
+| 9 | `clients/admin-web/src/pages/merchant/offers/WholesaleCreateDrawer.tsx` | 1392 | +942 |
+| 10 | `clients/admin-web/src/pages/SupplierPortalPage.tsx` | 1340 | +890 |
 
 ### 4.2 `frontend_component_use_state`（阈值 `<= 8`，共 37 项，列 Top 10）
 
@@ -118,11 +119,9 @@
 | 9 | `clients/admin-web/src/pages/merchant/OffersPage.tsx#OffersPage` | 24 | +16 |
 | 10 | `clients/admin-web/src/pages/merchant/ShippingPage.tsx#ShippingPage` | 23 | +15 |
 
-### 4.3 `mini_app_wxss_lines`（阈值 `<= 400`，全量 1 项）
+### 4.3 `mini_app_wxss_lines`（阈值 `<= 400`，当前 **0 项**）
 
-| 排名 | 目标文件 | 当前行数 | 超出阈值 |
-|---:|---|---:|---:|
-| 1 | `clients/mini-program/app.wxss` | 2019 | +1619 |
+- PR `#214`（`1c885b41`）已将 `clients/mini-program/app.wxss` 从 2019 行拆至 6 行（引入 `styles/01..05-*.wxss`，210~323 行）并下沉 9 页专属 `index.wxss`（全量最大 `pages/detail/index.wxss` 351 行，均 `<= 400`），静态指标已归零；已完成静态层叠守恒核查（261 = 179 全局 + 82 下沉，0 逆序、0 跨页误匹配）及微信开发者工具真模拟器 7 页前后同尺寸截图对比（6 页逐字节 0.0000% 差异，`detail` 仅规格行折行修复 0.6691% 差异，SKU 切换交互通过）。
 
 ### 4.4 `java_method_lines`（阈值 `<= 65`，共 48 项，列 Top 10）
 
@@ -166,31 +165,45 @@
 | 9 | `market-case/.../CommandReceiptQueryService.java` | 3 | 回执查询视图 |
 | 10 | `market-case/.../IdentityQueryService.java` | 3 | 身份/权限查询视图 |
 
-### 4.7 `java_magic_string`（阈值 `<= 0`，共 16 项，列 Top 10）
+### 4.7 `java_magic_string`（阈值 `<= 0`，当前 **0 项**）
 
-| 排名 | 目标文件 | 当前处数 | 备注 |
-|---:|---|---:|---|
-| 1 | `market-case/.../InventoryCases.java` | 8 | 库存盘点/状态字面量，优先收敛为领域枚举 |
-| 2 | `market-domain/.../aftersales/service/RefundTargetPolicy.java` | 4 | 退款目标策略，资金守恒高风险区 |
-| 3 | `market-case/.../AccessPolicy.java` | 3 | 权限/角色比对 |
-| 4 | `market-case/.../WechatPaymentCases.java` | 3 | 微信支付状态判断（需区分外部 wire 状态与内部枚举） |
-| 5 | `market-case/.../AfterSalesRefundFlow.java` | 2 | 售后退款主链 |
-| 6 | `market-case/.../CaseSupport.java` | 2 | 幂等写内核 |
-| 7 | `market-case/.../CheckoutCases.java` | 2 | 结算主链 |
-| 8 | `market-case/.../HistoricalRefundAllocation.java` | 2 | 历史退款分摊 |
-| 9 | `market-case/.../JobLeaseCoordinator.java` | 2 | 多实例分布式调度租约 |
-| 10 | `market-case/.../PickupHandoverFlow.java` | 2 | 门店自提核销 |
+- PR `#213`（`c4781d2d`）已将 AST 扫描检出的全部 16 个文件清零（以 `RefundSourcePool`、`LegacyUnitDisposition`、`LegacyOriginalUnitDisposition`、`AfterSalesActorRole`、`RoleScopeType`、`PaymentChannel::isCaseSensitiveTradeNo`、`PermissionCatalog.ROLE_ADMIN`、`MarketScene`、`SellerType`、`SchedulerLease.isIdle()`、`ErrorCode.isPersistenceContention()`、`SimulatedPaymentOutcome` 等受控类型替代，非扩大白名单）。
+- Wave 1 人工盲区核查补漏：进一步消除静态扫描器未覆盖的 `.contains`/`Set.of`/`role()` 裸角色字符串（`PermissionCatalog.ROLE_*`、`RoleScopeType`、`SupplierState.ACTIVE`、`AccountLifecycleState.ACTIVE`）、`InvoiceDocumentBindings` 裸回执命令名（`CommandId.INVOICE_*`）以及 `market-trigger` 中 `ApiRateLimiters` 裸错误码字面量（`CommonErrorCode`/`FulfillmentErrorCode`）；`CommandReceiptQueryService` 5 处裸常量交 Wave 2 B3 一并清理；外部协议字段（微信 V3 `tradeState`/`refundFact.status`/`CNY`/`WECHAT_HTTP_404`、承运商编码、MIME 类型、HTTP 方法与路由、历史持久化目标类型与确认短语）经审保留不机械枚举化。
 
 ---
 
-## 5. 后续清理优先级与波次推进纪律
+## 5. 波次执行进度、外部占用暂缓清单与架构例外登记
 
-| 优先级 / 波次 | 目标焦点 | 建议策略与注意事项 |
+### 5.1 波次执行状态（持续滚动更新）
+
+| 波次 | 目标焦点 | 当前状态 | 关键证据与说明 |
+|---|---|---|---|
+| **Wave 0** | 可读性采集器、棘轮引擎、CI/预检接入与初始基线 | **已完成（已合并 #212）** | `90e719ef`，207 项初始基线，PR Governance & Quality Gate 全绿 |
+| **Wave 1** | Java 魔法字符串清零 + 盲区补漏 + 棘轮 fail-closed 验证 + 小程序 `app.wxss` 模块化 | **本 PR 合入后闭环** | `#213` (`c4781d2d`, 16→0)、`#214` (`1c885b41`, `app.wxss` 2019→6L，已完成静态层叠核查 + 微信真模拟器 7 页前后截图对比 6 页零差异/1 页吻合修复) 已合入；6 组 fail-closed 反例全过；盲区常量收口随本 PR 提交 |
+| **Wave 2（后端）** | `java_business_map` 强类型读模型治理（避让外部占用 5 文件） | **进行中** | 按 B1 (`CartViewProjector` + `DashboardQueryService`) → B2a (`ResponseShape` 支持 Record) → B2b (`SupplierReconciliationQueryService`) → B3 (`IdentityQueryService` + `CommandReceiptQueryService`) → B4 (`ReadContracts`/`SpecialRouteDispatcher`/`Settings`/`SupplierCases`/`PickupHandoverFlow`) 推进 |
+| **Wave 2（前端/小程序）** | 管理端/商城 9 大热点拆分 + 竞态/重提独立修复 + 小程序 `checkout/index.js` | **进行中** | 按 `W2C-01` (`merchantApi`) → `W2C-10a` (资金/会话缺陷独立修复) → 其余组件拆分推进；小程序推进 `pages/checkout/index.js` 治理 |
+| **Wave 3** | 剩余 `java_control_depth`（7→0）与高风险 `java_method_lines` | **进行中** | 按 交易结算(`CheckoutCases`) → 对账(`ReconciliationCases`) → 退款售后 → 库存履约 → 权限 → 可靠性租约 → 持久化恢复 → 密钥轮换 推进 |
+| **Wave 4** | 全仓重采集、基线 `--shrink`、`--strict` 评估与终期交付报告 | **待 Wave 2/3 收口后执行** | 收紧时保留外部占用文件条目原值不冲突，对保留例外逐项给出架构理由 |
+
+### 5.2 外部会话占用暂缓清单（本轮全程避让，不修改、不覆盖）
+
+以下文件在并行非治理工作树中存在用户未提交本地修改，经确认全程避让并在 Wave 4 保持对应棘轮基线条目原值不动：
+
+| 外部工作树 | 暂缓文件（禁止触碰） | 当前棘轮占比 |
 |---|---|---|
-| **P0（Wave 1）** | `java_magic_string`（18 项，优先 `InventoryCases` / `RefundTargetPolicy` / `AfterSalesRefundFlow` / `CheckoutCases`）+ 小程序 `app.wxss`（2366 → `<= 400`）+ `DashboardQueryService` / `SupplierReconciliationQueryService` 局部拆解 | 涉及资金/库存/权限的清理必先补反证单测；`app.wxss` 按页面下沉样式至各页面 `index.wxss`，避免破坏 WXML 样式层叠 |
-| **P1（Wave 2）** | `java_business_map` 读投影大户（`CatalogDetailHydrator` / `CartViewProjector` / `QueryFacade` / `ResourceListEnricher`）+ 管理端巨型页面状态与文件拆分（`BuyerCenterView` / `CheckoutModal` / `StorefrontApp` / `WholesaleCreateDrawer` / `merchantApi` / `api.ts`） | 保持 HTTP JSON 响应契约 100% 兼容（跑 `verify.py`、`client-verification.cjs` 与 `test:fe-all`）；前端按领域子视图与 reducer/state-machine 拆解，避免假拆分 |
-| **P2（Wave 3）** | 剩余 `java_control_depth`（9 项，含 `JdbcKeyRotation`、`RestoreIntegrityVerifier`、`AfterSalesRefundFlow`、`ReliabilityJobs`）+ 剩余 `java_method_lines` 与中等前端页面 | 持久化与密钥轮换链路改动须补充 MySQL IT / 恢复验证证据 |
-| **收口（Wave 4）** | 基线归零与严格模式评估（`python tools/check_readability_ratchet.py --strict`） | 仅当存量基线收清（或经正式架构评审明确豁免边界）后切换 `--strict` 零债门禁 |
+| `refactor-wave2-catalog-detail-typed-views` | `CatalogDetailHydrator.java`、`CatalogQueryService.java`、`ResourceListEnricher.java`、`ClearanceLot.java`、`WholesaleOffer.java` | `java_business_map`: 5 文件（30 处）；`java_method_lines`: 2 方法（`CatalogDetailHydrator.hydrateSiblingSkus` 69L、`ResourceListEnricher.enrichListings` 73L） |
+| `refactor-wave2-storefront-api-buyer-split` | `clients/admin-web/src/pages/storefront/BuyerCenterModals.tsx`、`clients/admin-web/src/pages/storefront/storefrontApi.ts`、`verification/js/fe-api-boundary.test.mjs`（以及未追踪新文件名 `TrackingDetailModal.tsx`、`storefrontBuyerReads.ts`、`storefrontCatalogCache.ts`） | `frontend_file_lines`: 2 文件（`BuyerCenterModals.tsx` 459L、`storefrontApi.ts` 712L）；`frontend_component_use_state`: 1 组件（`InvoiceRequestModal` 12） |
+
+### 5.3 已评审保留例外与 Wave 4 待终审例外候选
+
+- **已评审保留例外（严禁机械清零破坏契约）**：
+  1. `DashboardQueryService.dashboard`（及 `QueryFacade.dashboard` 透传）：按细粒度权限动态裁剪指标键，未授权键必须物理缺席而非置 `null`。
+  2. `RecordLegacyStocktake.fingerprintFields`、`ScalarRequests.fingerprintFields`、`InvoiceCases.redFlushFingerprint`、`WechatPaymentCases.resolveAbnormalRefund`：历史命令幂等哈希指纹输入仅写入非空可选扩展字段。
+  3. `FulfillmentCases.attributeHistoricalRefund`（条件审计快照键值）与 `PublicRouteHandler.handleHealth`（HTTP 边界 `bankPayee` 条件缺席投影）。
+  4. `DiagnosticLogPort`、`HttpEnvelope`、`ResponseShape`、`HistoricalSnapshot`、`ApiRouter.{logRejection,requestFields}`：结构化观测日志与通用 HTTP JSON 线缆投影基础设施。
+- **Wave 3 / Wave 2 候选保留例外（待 Wave 4 汇总终审）**：
+  - 后端方法长度候选：`ReadAccessPolicy.buildMatrix`（99L，权威权限矩阵表）、`SnapshotUpcasters.defaults`（74L，历史快照演进表）、`RuntimeWiring.<init>`（158L，唯一组合根）、`RecordJsonCodec.{convertType,Parser.value,write}`（反射/语法分发器）、`TrustedProxyResolver.parseIpv6Raw`（74L，RFC 解析）、`ApiRouter.handle`（71L，顶层请求分发器）。
+  - 前端文件长度候选：纯字典/映射/图标/类型与已分片样式文件（`errorCatalog.ts`、`domainLabels.ts`、`StorefrontIcons.tsx`、`types.ts`、`storefrontTypes.ts`、`mock.ts`、`styles/**/*.css`）。
 
 ### 棘轮收紧操作规范（每个清理 PR 必执行）
 

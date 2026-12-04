@@ -7,12 +7,14 @@ import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
+import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
 import com.yifulu.market.domain.identity.model.valobj.MerchantScope;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.model.valobj.SupplierScope;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.merchant.model.valobj.SupplierState;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
@@ -64,7 +66,7 @@ public final class AccessPolicy {
 
     /** Caller holds the account lock. Keep the contributing role definitions stable through publication. */
     void requirePlatformAnyForPublication(Repository tx, Actor actor, Set<String> permissions) {
-        var granted = dynamicPermissions(tx, actor.userId(), "PLATFORM", "",
+        var granted = dynamicPermissions(tx, actor.userId(), RoleScopeType.PLATFORM.name(), "",
                 roleId -> tx.findForUpdate(RoleDefinition.class, roleId));
         require(permissions.stream().anyMatch(granted::contains), CommonErrorCode.FORBIDDEN);
     }
@@ -81,7 +83,7 @@ public final class AccessPolicy {
     public Set<String> platformPermissions(ReadRepository tx, Actor actor) {
         user(tx, actor);
         var result = new TreeSet<String>();
-        result.addAll(dynamicPermissions(tx, actor.userId(), "PLATFORM", ""));
+        result.addAll(dynamicPermissions(tx, actor.userId(), RoleScopeType.PLATFORM.name(), ""));
         return Collections.unmodifiableSet(result);
     }
 
@@ -92,7 +94,7 @@ public final class AccessPolicy {
 
     public Set<String> platformRolesForUser(ReadRepository tx, String userId) {
         tx.get(UserAccount.class, userId);
-        return Collections.unmodifiableSet(dynamicRoleCodes(tx, userId, "PLATFORM", ""));
+        return Collections.unmodifiableSet(dynamicRoleCodes(tx, userId, RoleScopeType.PLATFORM.name(), ""));
     }
 
     public Merchant merchant(ReadRepository tx, Actor actor, String id, String permission) {
@@ -122,10 +124,10 @@ public final class AccessPolicy {
         var result = new TreeSet<String>();
         if (merchant.ownerId().equals(actor.userId())) {
             PermissionCatalog.ALL.stream()
-                    .filter(permission -> permission.startsWith("merchant."))
+                    .filter(permission -> permission.startsWith(RoleScopeType.MERCHANT.permissionPrefix()))
                     .forEach(result::add);
         }
-        result.addAll(dynamicPermissions(tx, actor.userId(), "MERCHANT", id));
+        result.addAll(dynamicPermissions(tx, actor.userId(), RoleScopeType.MERCHANT.name(), id));
         return Collections.unmodifiableSet(result);
     }
 
@@ -133,14 +135,14 @@ public final class AccessPolicy {
         user(tx, actor);
         tx.get(Merchant.class, id);
         var result = new TreeSet<String>();
-        result.addAll(dynamicRoleCodes(tx, actor.userId(), "MERCHANT", id));
+        result.addAll(dynamicRoleCodes(tx, actor.userId(), RoleScopeType.MERCHANT.name(), id));
         return Collections.unmodifiableSet(result);
     }
 
     public Set<String> merchantRolesForUser(ReadRepository tx, String userId, String id) {
         tx.get(UserAccount.class, userId);
         tx.get(Merchant.class, id);
-        return Collections.unmodifiableSet(dynamicRoleCodes(tx, userId, "MERCHANT", id));
+        return Collections.unmodifiableSet(dynamicRoleCodes(tx, userId, RoleScopeType.MERCHANT.name(), id));
     }
 
     public boolean isMerchantMember(ReadRepository tx, Actor actor, String id) {
@@ -149,7 +151,7 @@ public final class AccessPolicy {
         if (merchant.ownerId().equals(actor.userId())) {
             return true;
         }
-        return !activeBindings(tx, actor.userId(), "MERCHANT", id).isEmpty();
+        return !activeBindings(tx, actor.userId(), RoleScopeType.MERCHANT.name(), id).isEmpty();
     }
 
     public long permissionRevision(ReadRepository tx, String scopeType, String scopeId) {
@@ -188,7 +190,7 @@ public final class AccessPolicy {
                             owner,
                             roles,
                             merchantPermissions(tx, actor, merchant.id()),
-                            permissionRevision(tx, "MERCHANT", merchant.id())));
+                            permissionRevision(tx, RoleScopeType.MERCHANT.name(), merchant.id())));
                 }
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
@@ -196,7 +198,8 @@ public final class AccessPolicy {
         var supplierScopes = new LinkedHashMap<String, SupplierScope>();
         String supCursor = null;
         do {
-            var page = tx.query(Supplier.class, new Repository.Query(null, null, "ACTIVE", supCursor, 100));
+            var page = tx.query(Supplier.class,
+                    new Repository.Query(null, null, SupplierState.ACTIVE.name(), supCursor, 100));
             for (var supplier : page) {
                 if (supplier.hasMember(actor.userId())) {
                     supplierScopes.put(supplier.id(), new SupplierScope(
@@ -211,10 +214,10 @@ public final class AccessPolicy {
         return new AccessContext(
                 user.id(),
                 user.login(),
-                platformRoles(tx, actor).contains("ADMIN"),
+                platformRoles(tx, actor).contains(PermissionCatalog.ROLE_ADMIN),
                 platformRoles(tx, actor),
                 platformPermissions(tx, actor),
-                permissionRevision(tx, "PLATFORM", ""),
+                permissionRevision(tx, RoleScopeType.PLATFORM.name(), ""),
                 scopes,
                 supplierScopes);
     }
@@ -241,7 +244,8 @@ public final class AccessPolicy {
         var ids = new LinkedHashSet<String>();
         String cursor = null;
         do {
-            var page = tx.query(Supplier.class, new Repository.Query(null, null, "ACTIVE", cursor, 100));
+            var page = tx.query(Supplier.class,
+                    new Repository.Query(null, null, SupplierState.ACTIVE.name(), cursor, 100));
             for (var supplier : page) {
                 if (supplier.hasMember(actor.userId()))
                     ids.add(supplier.id());
@@ -260,7 +264,8 @@ public final class AccessPolicy {
         var result = new ArrayList<RoleBinding>();
         String cursor = null;
         do {
-            var page = tx.query(RoleBinding.class, new Repository.Query(userId, target, "ACTIVE", cursor, 100));
+            var page = tx.query(RoleBinding.class,
+                    new Repository.Query(userId, target, AccountLifecycleState.ACTIVE.name(), cursor, 100));
             for (var binding : page) {
                 if (binding.scopeType().equals(scopeType) && binding.scopeId().equals(target)) {
                     result.add(binding);
