@@ -445,3 +445,6 @@ test("shop metadata, scene filter, phone calls and missing merchant", async () =
   assert.equal(urls.length, 4);
 });
 
+import "./fe-mp-checkout.test.mjs";
+
+

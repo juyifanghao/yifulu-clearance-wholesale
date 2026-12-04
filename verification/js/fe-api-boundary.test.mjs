@@ -150,3 +150,45 @@ test("storefront catalog and buyer queries normalize every page before following
     }
   }
 });
+
+test("storefront catalog and buyer queries paginate past 5 pages and break on cyclic cursors", async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: () => null } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "sessionStorage", original);
+    else delete globalThis.sessionStorage;
+  });
+  const modulePath = new URL("../pages/storefront/storefrontApi.ts", source);
+  const { module: { storefrontApi } } = await runnerImport(fileURLToPath(modulePath), { configFile: false });
+  const fetch = t.mock.method(globalThis, "fetch");
+
+  for (const load of [() => storefrontApi.loadCatalog(), () => storefrontApi.loadBuyerView("orders")]) {
+    let calls = 0;
+    fetch.mock.mockImplementation(async () => {
+      calls += 1;
+      return Response.json({
+        data: {
+          items: [{ id: `row_${calls}`, title: `T${calls}`, merchantName: "M" }],
+          nextCursor: calls < 7 ? `cur_${calls}` : null,
+        },
+      });
+    });
+    const rows = await load();
+    assert.equal(rows.length, 7);
+    assert.equal(calls, 7);
+  }
+
+  let cycleCalls = 0;
+  fetch.mock.mockImplementation(async () => {
+    cycleCalls += 1;
+    return Response.json({
+      data: {
+        items: [{ id: `cyc_${cycleCalls}`, title: "T", merchantName: "M" }],
+        nextCursor: "same_cursor",
+      },
+    });
+  });
+  const cycleRows = await storefrontApi.loadBuyerView("orders");
+  assert.equal(cycleCalls, 2);
+  assert.equal(cycleRows.length, 2);
+});

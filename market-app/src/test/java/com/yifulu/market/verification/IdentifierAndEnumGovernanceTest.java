@@ -7,11 +7,15 @@ import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesReturnDisposition;
 import com.yifulu.market.domain.aftersales.model.valobj.RefundSourcePool;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentDispatchState;
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.fulfillment.model.valobj.WechatShippingSyncState;
+import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.model.valobj.LegacyOriginalUnitDisposition;
 import com.yifulu.market.domain.inventory.model.valobj.LegacyUnitDisposition;
+import com.yifulu.market.domain.merchant.model.valobj.SupplierState;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.operations.model.valobj.AuditAction;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
@@ -26,6 +30,7 @@ import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
+import com.yifulu.market.types.CommonErrorCode;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -221,6 +226,56 @@ class IdentifierAndEnumGovernanceTest {
             }
         }
         assertEquals(List.of(), rawViolations, "Commands and Outbox events must use CommandId / OutboxEventType");
+    }
+
+    @Test
+    void wave1BlindspotConstantsMatchPersistedAndWireValuesVerbatimAndStayClean() throws IOException {
+        // Verbatim compatibility lock for persisted role bindings, scopes, lifecycle queries, receipts, and error codes.
+        assertEquals("ADMIN", PermissionCatalog.ROLE_ADMIN);
+        assertEquals("REVIEWER", PermissionCatalog.ROLE_REVIEWER);
+        assertEquals("FINANCE", PermissionCatalog.ROLE_FINANCE);
+        assertEquals("SUPPORT", PermissionCatalog.ROLE_SUPPORT);
+        assertEquals("PLATFORM", RoleScopeType.PLATFORM.name());
+        assertEquals("MERCHANT", RoleScopeType.MERCHANT.name());
+        assertEquals("platform.", RoleScopeType.PLATFORM.permissionPrefix());
+        assertEquals("merchant.", RoleScopeType.MERCHANT.permissionPrefix());
+        assertEquals("ACTIVE", SupplierState.ACTIVE.name());
+        assertEquals("ACTIVE", AccountLifecycleState.ACTIVE.name());
+        assertEquals("IssueInvoice", CommandId.INVOICE_ISSUE.receiptAction());
+        assertEquals("MarkInvoiceRedFlushed", CommandId.INVOICE_MARK_RED_FLUSHED.receiptAction());
+        assertEquals("INVALID_CREDENTIALS", CommonErrorCode.INVALID_CREDENTIALS.code());
+        assertEquals("ACCOUNT_DISABLED", CommonErrorCode.ACCOUNT_DISABLED.code());
+        assertEquals("UNAUTHORIZED", CommonErrorCode.UNAUTHORIZED.code());
+        assertEquals("INVALID_PICKUP_CODE", FulfillmentErrorCode.INVALID_PICKUP_CODE.code());
+
+        Path repoRoot = resolveRepoRoot();
+        String rateLimiters = stripComments(Files.readString(
+                repoRoot.resolve("market-trigger/src/main/java/com/yifulu/market/trigger/ApiRateLimiters.java")));
+        for (String rawCode : List.of("INVALID_CREDENTIALS", "ACCOUNT_DISABLED", "UNAUTHORIZED",
+                "INVALID_PICKUP_CODE")) {
+            assertFalse(rateLimiters.contains("\"" + rawCode + "\""),
+                    "ApiRateLimiters must reference controlled ErrorCode instead of raw \"" + rawCode + "\"");
+        }
+
+        List<String> cleanedRoleFiles = List.of(
+                "market-case/src/main/java/com/yifulu/market/cases/AccessPolicy.java",
+                "market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java",
+                "market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java",
+                "market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java",
+                "market-case/src/main/java/com/yifulu/market/cases/PlatformMaintenanceCases.java",
+                "market-case/src/main/java/com/yifulu/market/cases/ReadAccessPolicy.java",
+                "market-case/src/main/java/com/yifulu/market/cases/ResourceMaskingPolicy.java");
+        for (String relPath : cleanedRoleFiles) {
+            String clean = stripComments(Files.readString(repoRoot.resolve(relPath)));
+            assertFalse(clean.contains("\"ADMIN\""), relPath + " must use PermissionCatalog.ROLE_ADMIN");
+        }
+
+        String invoiceBindings = stripComments(Files.readString(
+                repoRoot.resolve("market-case/src/main/java/com/yifulu/market/cases/InvoiceDocumentBindings.java")));
+        assertFalse(invoiceBindings.contains("\"IssueInvoice\""),
+                "InvoiceDocumentBindings must use CommandId.INVOICE_ISSUE.receiptAction()");
+        assertFalse(invoiceBindings.contains("\"MarkInvoiceRedFlushed\""),
+                "InvoiceDocumentBindings must use CommandId.INVOICE_MARK_RED_FLUSHED.receiptAction()");
     }
 
     private static Path resolveRepoRoot() {

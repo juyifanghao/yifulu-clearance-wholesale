@@ -13,7 +13,6 @@ import {
   createBoundedIdempotencyPool,
   fetchJsonRequest,
 } from "../../services/webTransport";
-import type { CommandReceiptResult } from "../../services/txRecoveryStore";
 import { formatSurfaceError } from "../../domain/errorCatalog";
 import {
   api,
@@ -29,7 +28,6 @@ import type {
   BuyerPayment,
   BuyerQuote,
   BuyerShipment,
-  BuyerVoucher,
   CartView,
   CatalogDetail,
   CatalogItem,
@@ -39,7 +37,27 @@ import type {
   ShopDetail,
   TrackingResultView,
 } from "./storefrontTypes";
-import { catalogImageIds } from "./storefrontFormat";
+import {
+  MAX_CATALOG_CACHE_ENTRIES,
+  getCachedListingImage,
+  getCachedListingMeta,
+  hasCachedListingImage,
+  rememberCatalogItems,
+} from "./storefrontCatalogCache";
+import {
+  MAX_STOREFRONT_CURSOR_PAGES,
+  type NormalizedPage,
+  collectCursorPages,
+  createStorefrontBuyerReads,
+} from "./storefrontBuyerReads";
+
+export {
+  MAX_CATALOG_CACHE_ENTRIES,
+  MAX_STOREFRONT_CURSOR_PAGES,
+  getCachedListingImage,
+  getCachedListingMeta,
+  rememberCatalogItems,
+};
 
 const configuredBase = configuredApiBase;
 const tokenKey = "yifulu.market.console.token";
@@ -56,52 +74,6 @@ function readStoredSessionToken(): string {
   } catch {
     return "";
   }
-}
-
-export const MAX_CATALOG_CACHE_ENTRIES = 500;
-const listingImageCache = new Map<string, string>();
-const catalogTitleCache = new Map<
-  string,
-  { title: string; merchantName: string; sellerType?: string }
->();
-
-function putBoundedCache<V>(
-  cache: Map<string, V>,
-  key: string,
-  value: V,
-  maxEntries = MAX_CATALOG_CACHE_ENTRIES,
-): void {
-  cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > maxEntries) {
-    const oldestKey = cache.keys().next().value;
-    if (oldestKey === undefined) break;
-    cache.delete(oldestKey);
-  }
-}
-
-export function rememberCatalogItems(items: CatalogItem[]): void {
-  for (const item of items) {
-    const imgs = catalogImageIds(item);
-    if (imgs[0]) {
-      putBoundedCache(listingImageCache, item.id, imgs[0]);
-    }
-    putBoundedCache(catalogTitleCache, item.id, {
-      title: item.title,
-      merchantName: item.merchantName,
-      sellerType: item.sellerType,
-    });
-  }
-}
-
-export function getCachedListingImage(listingId: string): string {
-  return listingImageCache.get(listingId) ?? "";
-}
-
-export function getCachedListingMeta(
-  listingId: string,
-): { title: string; merchantName: string; sellerType?: string } | undefined {
-  return catalogTitleCache.get(listingId);
 }
 
 export function mediaUrlOf(listingId: string, imageId: string): string {
@@ -186,48 +158,53 @@ async function runCommand<N extends CommandName, T = unknown>(
   }
 }
 
+export interface CatalogQueryParams {
+  scene?: string;
+  category?: string;
+  q?: string;
+  merchantId?: string;
+  saleMode?: string;
+  cursor?: string;
+  maxPages?: number;
+}
+
+const buyerReads = createStorefrontBuyerReads(
+  <T>(path: string, init?: RequestInit) => rawRequest<T>(path, init),
+  runCommand,
+);
+
 export const storefrontApi = {
+  ...buyerReads,
   hasSession: () => api.hasSession(),
-  hasSessionToken: (): boolean =>
-    Boolean(api.hasSession() || readStoredSessionToken()),
+  hasSessionToken: (): boolean => Boolean(api.hasSession() || readStoredSessionToken()),
   runCommand,
   login: (login: string, password: string) => api.login(login, password),
   register: (login: string, password: string) => api.register(login, password),
   logout: () => api.logout(),
   me: () => api.me(),
   health: (): Promise<HealthStatus> => api.health(),
-  loadCategories: (scene?: string): Promise<CategoryOption[]> =>
-    api.loadCategories(scene),
+  loadCategories: (scene?: string): Promise<CategoryOption[]> => api.loadCategories(scene),
 
-  async loadCatalog(
-    params: {
-      scene?: string;
-      category?: string;
-      q?: string;
-      merchantId?: string;
-      saleMode?: string;
-    } = {},
-  ): Promise<CatalogItem[]> {
-    const items: CatalogItem[] = [];
-    let cursor = "";
-    for (let pageIdx = 0; pageIdx < 5; pageIdx += 1) {
-      const qs = new URLSearchParams();
-      if (params.scene && params.scene !== "ALL") qs.set("scene", params.scene);
-      if (params.category && params.category !== "ALL")
-        qs.set("category", params.category);
-      if (params.q && params.q.trim()) qs.set("q", params.q.trim());
-      if (params.merchantId) qs.set("merchantId", params.merchantId);
-      if (params.saleMode) qs.set("saleMode", params.saleMode);
-      if (cursor) qs.set("cursor", cursor);
-      const queryStr = qs.toString();
-      const raw = await rawRequest<unknown>(`/api/catalog${queryStr ? `?${queryStr}` : ""}`);
-      const page = normalizePageResponse<CatalogItem>(raw);
-      items.push(...page.items);
-      if (!page.nextCursor) break;
-      cursor = page.nextCursor;
-    }
-    rememberCatalogItems(items);
-    return items;
+  async loadCatalogPage(params: CatalogQueryParams = {}): Promise<NormalizedPage<CatalogItem>> {
+    const qs = new URLSearchParams();
+    if (params.scene && params.scene !== "ALL") qs.set("scene", params.scene);
+    if (params.category && params.category !== "ALL") qs.set("category", params.category);
+    if (params.q && params.q.trim()) qs.set("q", params.q.trim());
+    if (params.merchantId) qs.set("merchantId", params.merchantId);
+    if (params.saleMode) qs.set("saleMode", params.saleMode);
+    if (params.cursor) qs.set("cursor", params.cursor);
+    const queryStr = qs.toString();
+    const raw = await rawRequest<unknown>(`/api/catalog${queryStr ? `?${queryStr}` : ""}`);
+    const page = normalizePageResponse<CatalogItem>(raw);
+    rememberCatalogItems(page.items);
+    return page;
+  },
+
+  async loadCatalog(params: CatalogQueryParams = {}): Promise<CatalogItem[]> {
+    return collectCursorPages<CatalogItem>(
+      (cursor) => this.loadCatalogPage({ ...params, cursor }),
+      params.maxPages,
+    );
   },
 
   async loadCatalogDetail(listingId: string): Promise<CatalogDetail> {
@@ -240,24 +217,24 @@ export const storefrontApi = {
 
   async ensureListingImages(listingIds: string[]): Promise<Record<string, string>> {
     const missing = Array.from(new Set(listingIds)).filter(
-      (id) => id && !listingImageCache.has(id),
+      (id) => id && !hasCachedListingImage(id),
     );
     if (missing.length > 0) {
       await Promise.allSettled(missing.map((id) => this.loadCatalogDetail(id)));
     }
     const map: Record<string, string> = {};
     for (const id of listingIds) {
-      const cached = listingImageCache.get(id);
+      const cached = getCachedListingImage(id);
       if (cached) map[id] = cached;
     }
     return map;
   },
 
-  async loadShop(merchantId: string): Promise<ShopDetail> {
+  loadShop(merchantId: string): Promise<ShopDetail> {
     return rawRequest<ShopDetail>(`/api/shops/${encodeURIComponent(merchantId)}`);
   },
 
-  async loadCart(): Promise<CartView> {
+  loadCart(): Promise<CartView> {
     return rawRequest<CartView>("/api/cart");
   },
 
@@ -269,60 +246,7 @@ export const storefrontApi = {
     return this.loadCart();
   },
 
-  async changeCartBatch(
-    mutations: Array<{
-      listingId: string;
-      quantity?: number | null;
-      delta?: number | null;
-      selected?: boolean | null;
-    }>,
-    expectedVersion?: number | null,
-    idempotencyKey?: string,
-  ): Promise<CartView> {
-    if (mutations.length === 0) {
-      return this.loadCart();
-    }
-    await runCommand(
-      "cart.batchChange",
-      {
-        expectedVersion:
-          typeof expectedVersion === "number" ? expectedVersion : null,
-        items: mutations.map((m) => ({
-          listingId: m.listingId,
-          ...(typeof m.delta === "number"
-            ? { delta: m.delta }
-            : { quantity: m.quantity ?? 0 }),
-          ...(m.selected !== undefined ? { selected: m.selected } : {}),
-        })),
-      },
-      idempotencyKey,
-    );
-    return this.loadCart();
-  },
-
-  async addItemsToCart(
-    entries: Array<{ listingId: string; quantity: number }>,
-    idempotencyKey?: string,
-  ): Promise<CartView> {
-    const validEntries = entries.filter((entry) => entry.quantity > 0);
-    if (validEntries.length === 0) {
-      return this.loadCart();
-    }
-    await runCommand(
-      "cart.batchChange",
-      {
-        items: validEntries.map((entry) => ({
-          listingId: entry.listingId,
-          delta: entry.quantity,
-          selected: true,
-        })),
-      },
-      idempotencyKey,
-    );
-    return this.loadCart();
-  },
-
-  async previewCheckout(
+  previewCheckout(
     payload: CommandPayloads["checkout.preview"],
     idempotencyKey?: string,
   ): Promise<CheckoutQuoteView> {
@@ -333,51 +257,24 @@ export const storefrontApi = {
     );
   },
 
-  async placeOrder(
-    checkoutQuoteId: string,
-    idempotencyKey?: string,
-  ): Promise<BuyerOrder> {
+  placeOrder(checkoutQuoteId: string, idempotencyKey?: string): Promise<BuyerOrder> {
     return runCommand<"order.place", BuyerOrder>(
       "order.place",
-      {
-        checkoutQuoteId,
-      },
+      { checkoutQuoteId },
       idempotencyKey,
     );
   },
 
-  async queryCommandReceipt(
-    command: string,
-    key: string,
-    quoteId?: string,
-  ): Promise<CommandReceiptResult> {
-    const qs = new URLSearchParams({ command, key });
-    if (quoteId) qs.set("quoteId", quoteId);
-    return rawRequest<CommandReceiptResult>(
-      `/api/command-receipts?${qs.toString()}`,
-    );
-  },
-
-  async createPayment(
+  createPayment(
     orderId: string,
     channel: "WECHAT" | "BANK",
     idempotencyKey?: string,
   ): Promise<BuyerPayment> {
     return runCommand<"payment.create", BuyerPayment>(
       "payment.create",
-      {
-        orderId,
-        channel,
-      },
+      { orderId, channel },
       idempotencyKey,
     );
-  },
-
-  async queryWechatPayment(paymentId: string): Promise<void> {
-    await rawRequest("/api/wechat/query", {
-      method: "POST",
-      body: JSON.stringify({ paymentId }),
-    });
   },
 
   async payBySimulatedWechat(
@@ -418,130 +315,49 @@ export const storefrontApi = {
     });
   },
 
-  async cancelOrder(orderId: string): Promise<BuyerOrder> {
-    return runCommand<"order.cancel", BuyerOrder>("order.cancel", {
-      orderId,
-    });
+  cancelOrder(orderId: string): Promise<BuyerOrder> {
+    return runCommand<"order.cancel", BuyerOrder>("order.cancel", { orderId });
   },
 
-  async receiveShipment(
+  receiveShipment(
     shipmentId: string,
     cumulative: Record<string, number>,
   ): Promise<BuyerShipment> {
-    return runCommand<"shipment.receive", BuyerShipment>(
-      "shipment.receive",
-      {
-        shipmentId,
-        cumulative,
-      },
-    );
-  },
-
-  async requestQuotation(
-    lotId: string,
-    quantity: number,
-    message: string,
-  ): Promise<BuyerQuote> {
-    return runCommand<"quotation.request", BuyerQuote>(
-      "quotation.request",
-      {
-        lotId,
-        quantity,
-        message,
-      },
-    );
-  },
-
-  async acceptQuotation(quotationId: string): Promise<BuyerQuote> {
-    return runCommand<"quotation.accept", BuyerQuote>("quotation.accept", {
-      quotationId,
+    return runCommand<"shipment.receive", BuyerShipment>("shipment.receive", {
+      shipmentId,
+      cumulative,
     });
   },
 
-  async withdrawQuote(
-    quotationId: string,
-    idempotencyKey?: string,
-  ): Promise<BuyerQuote> {
-    return runCommand<"quotation.withdraw", BuyerQuote>(
-      "quotation.withdraw",
-      { quotationId },
-      idempotencyKey,
-    );
+  requestQuotation(lotId: string, quantity: number, message: string): Promise<BuyerQuote> {
+    return runCommand<"quotation.request", BuyerQuote>("quotation.request", {
+      lotId,
+      quantity,
+      message,
+    });
   },
 
-  async requestAppointment(
+  acceptQuotation(quotationId: string): Promise<BuyerQuote> {
+    return runCommand<"quotation.accept", BuyerQuote>("quotation.accept", { quotationId });
+  },
+
+  requestAppointment(
     lotId: string,
     requestedAt: string,
     message: string,
   ): Promise<BuyerAppointment> {
-    return runCommand<"appointment.request", BuyerAppointment>(
-      "appointment.request",
-      {
-        lotId,
-        requestedAt,
-        message,
-      },
-    );
+    return runCommand<"appointment.request", BuyerAppointment>("appointment.request", {
+      lotId,
+      requestedAt,
+      message,
+    });
   },
 
-  async cancelAppointment(
-    appointmentId: string,
-    idempotencyKey?: string,
-  ): Promise<BuyerAppointment> {
-    return runCommand<"appointment.cancel", BuyerAppointment>(
-      "appointment.cancel",
-      { appointmentId },
-      idempotencyKey,
-    );
+  openAfterSales(payload: CommandPayloads["aftersales.open"]): Promise<BuyerAfterSales> {
+    return runCommand<"aftersales.open", BuyerAfterSales>("aftersales.open", payload);
   },
 
-  async openAfterSales(
-    payload: CommandPayloads["aftersales.open"],
-  ): Promise<BuyerAfterSales> {
-    return runCommand<"aftersales.open", BuyerAfterSales>(
-      "aftersales.open",
-      payload,
-    );
-  },
-
-  async returnAfterSales(
-    afterSalesId: string,
-    carrier: string,
-    trackingNo: string,
-  ): Promise<BuyerAfterSales> {
-    return runCommand<"aftersales.return", BuyerAfterSales>(
-      "aftersales.return",
-      {
-        afterSalesId,
-        carrier,
-        trackingNo,
-      },
-    );
-  },
-
-  async disputeAfterSales(
-    afterSalesId: string,
-    reason: string,
-  ): Promise<BuyerAfterSales> {
-    return runCommand<"aftersales.dispute", BuyerAfterSales>(
-      "aftersales.dispute",
-      {
-        afterSalesId,
-        reason,
-      },
-    );
-  },
-
-  async withdrawAfterSales(afterSalesId: string): Promise<BuyerAfterSales> {
-    return runCommand<"aftersales.withdraw", BuyerAfterSales>(
-      "aftersales.withdraw",
-      {
-        afterSalesId,
-      },
-    );
-  },
-
-  async saveInvoiceProfile(
+  saveInvoiceProfile(
     payload: CommandPayloads["invoice.profileSave"],
   ): Promise<InvoiceProfileItem> {
     return runCommand<"invoice.profileSave", InvoiceProfileItem>(
@@ -550,105 +366,8 @@ export const storefrontApi = {
     );
   },
 
-  async deleteInvoiceProfile(profileId: string): Promise<InvoiceProfileItem> {
-    return runCommand<"invoice.profileDelete", InvoiceProfileItem>(
-      "invoice.profileDelete",
-      { profileId },
-    );
-  },
-
-  async requestInvoice(
-    payload: CommandPayloads["invoice.request"],
-  ): Promise<InvoiceRequestItem> {
-    return runCommand<"invoice.request", InvoiceRequestItem>(
-      "invoice.request",
-      payload,
-    );
-  },
-
-  async uploadBuyerEvidence(
-    file: File,
-    purpose: string,
-  ): Promise<{ id: string }> {
-    return api.uploadEvidence(file, purpose);
-  },
-
-  async loadBuyerView<T>(
-    view: string,
-    state?: string,
-    options?: { enrich?: boolean },
-  ): Promise<T[]> {
-    const items: T[] = [];
-    let cursor = "";
-    for (let pageIdx = 0; pageIdx < 5; pageIdx += 1) {
-      const qs = new URLSearchParams({ view, scope: "buyer" });
-      if (state) qs.set("state", state);
-      if (options?.enrich) qs.set("enrich", "true");
-      if (cursor) qs.set("cursor", cursor);
-      const raw = await rawRequest<unknown>(`/api/query?${qs.toString()}`);
-      const page = normalizePageResponse<T>(raw);
-      items.push(...page.items);
-      if (!page.nextCursor) break;
-      cursor = page.nextCursor;
-    }
-    return items;
-  },
-
-  async loadBuyerOrders(state?: string): Promise<BuyerOrder[]> {
-    return this.loadBuyerView<BuyerOrder>("orders", state);
-  },
-
-  async loadOrderDetail(orderId: string): Promise<BuyerOrder> {
-    return rawRequest<BuyerOrder>(
-      `/api/resources/orders/${encodeURIComponent(orderId)}`,
-    );
-  },
-
-  async loadAfterSalesPools(
-    orderId: string,
-  ): Promise<import("../../domain/afterSalesPoolCap").AfterSalesPoolsSnapshot> {
-    return rawRequest<
-      import("../../domain/afterSalesPoolCap").AfterSalesPoolsSnapshot
-    >(`/api/orders/${encodeURIComponent(orderId)}/aftersales-pools`);
-  },
-
-  async loadBuyerShipments(): Promise<BuyerShipment[]> {
-    return this.loadBuyerView<BuyerShipment>("shipments");
-  },
-
-  async loadBuyerPayments(): Promise<BuyerPayment[]> {
-    return this.loadBuyerView<BuyerPayment>("payments");
-  },
-
-  async loadBuyerVouchers(): Promise<BuyerVoucher[]> {
-    return this.loadBuyerView<BuyerVoucher>("vouchers");
-  },
-
-  async loadBuyerQuotes(): Promise<BuyerQuote[]> {
-    return this.loadBuyerView<BuyerQuote>("quotes", undefined, {
-      enrich: true,
-    });
-  },
-
-  async loadBuyerAppointments(): Promise<BuyerAppointment[]> {
-    return this.loadBuyerView<BuyerAppointment>("appointments");
-  },
-
-  async loadBuyerAfterSales(): Promise<BuyerAfterSales[]> {
-    return this.loadBuyerView<BuyerAfterSales>("aftersales");
-  },
-
-  async loadInvoiceProfiles(): Promise<InvoiceProfileItem[]> {
-    const all = await this.loadBuyerView<InvoiceProfileItem>("invoiceProfiles");
-    return all.filter((item) => item.state === "ACTIVE");
-  },
-
-  async loadInvoiceDetail(id: string): Promise<InvoiceRequestItem> {
-    return rawRequest<InvoiceRequestItem>(`/api/resources/invoices/${encodeURIComponent(id)}`);
-  },
-
-  async loadBuyerInvoices(): Promise<InvoiceRequestItem[]> {
-    return this.loadBuyerView<InvoiceRequestItem>("invoices");
+  requestInvoice(payload: CommandPayloads["invoice.request"]): Promise<InvoiceRequestItem> {
+    return runCommand<"invoice.request", InvoiceRequestItem>("invoice.request", payload);
   },
 
   async loadPickupCode(shipmentId: string): Promise<string> {
@@ -658,16 +377,13 @@ export const storefrontApi = {
     return res?.code ?? "";
   },
 
-  async loadTracking(shipmentId: string): Promise<TrackingResultView> {
+  loadTracking(shipmentId: string): Promise<TrackingResultView> {
     return rawRequest<TrackingResultView>(
       `/api/shipments/${encodeURIComponent(shipmentId)}/tracking`,
     );
   },
 
-  async fetchOrderMediaObjectUrl(
-    orderId: string,
-    imageId: string,
-  ): Promise<string> {
+  async fetchOrderMediaObjectUrl(orderId: string, imageId: string): Promise<string> {
     const currentToken = readStoredSessionToken();
     const reqEpoch = getSessionEpoch();
     const headers = new Headers();
@@ -680,33 +396,11 @@ export const storefrontApi = {
       throw new Error("订单快照图片读取失败");
     }
     const blob = await response.blob();
-    if (
-      getSessionEpoch() !== reqEpoch ||
-      readStoredSessionToken() !== currentToken
-    ) {
+    if (getSessionEpoch() !== reqEpoch || readStoredSessionToken() !== currentToken) {
       const aborted = new Error("会话已变更，已取消加载订单图片");
       aborted.name = "AbortError";
       throw aborted;
     }
     return URL.createObjectURL(blob);
-  },
-
-  async downloadEvidenceFile(
-    evidenceId: string,
-    filename: string,
-  ): Promise<void> {
-    const url = await api.fetchEvidenceObjectUrl(evidenceId);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-  },
-
-  async deleteAccount(confirmation: string): Promise<void> {
-    await runCommand("identity.deleteAccount", { confirmation });
-    api.clearSession();
   },
 };

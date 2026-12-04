@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.valobj.AuditAction;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -25,7 +26,7 @@ public final class PlatformMaintenanceCases {
 
     public void requireAdministrator(Actor actor) {
         runtime.uow().readOnly(tx -> {
-            authorization.role(tx, actor, "ADMIN");
+            authorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN);
             return null;
         });
     }

@@ -10,6 +10,7 @@ import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
@@ -120,7 +121,7 @@ public final class MerchantOnboardingCases {
                 tx -> {
                     actorAuthorization.lockActiveUser(tx, actor);
                     if (runtime.settings().allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
-                            && !actorAuthorization.platformRoles(tx, actor).contains("ADMIN")) {
+                            && !actorAuthorization.platformRoles(tx, actor).contains(PermissionCatalog.ROLE_ADMIN)) {
                         throw new BusinessException(CommonErrorCode.SELLER_TYPE_NOT_ENABLED);
                     }
                     require(command.categories() != null && !command.categories().isEmpty(),
@@ -245,13 +246,13 @@ public final class MerchantOnboardingCases {
         return commandKernel.write(actor, CommandId.MERCHANT_RESUBMIT, key, command, Merchant.class, tx -> {
             actorAuthorization.owner(actor, tx.get(Merchant.class, command.merchantId()));
             if (runtime.settings().allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
-                    && !actorAuthorization.platformRoles(tx, actor).contains("ADMIN")) {
+                    && !actorAuthorization.platformRoles(tx, actor).contains(PermissionCatalog.ROLE_ADMIN)) {
                 throw new BusinessException(CommonErrorCode.SELLER_TYPE_NOT_ENABLED);
             }
         }, tx -> {
             actorAuthorization.lockActiveUser(tx, actor);
             if (runtime.settings().allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
-                    && !actorAuthorization.platformRoles(tx, actor).contains("ADMIN")) {
+                    && !actorAuthorization.platformRoles(tx, actor).contains(PermissionCatalog.ROLE_ADMIN)) {
                 throw new BusinessException(CommonErrorCode.SELLER_TYPE_NOT_ENABLED);
             }
             var merchant = tx.getForUpdate(Merchant.class, command.merchantId());
@@ -523,7 +524,7 @@ public final class MerchantOnboardingCases {
                     authorization.replacePresetRoles(
                             tx,
                             command.userId(),
-                            "MERCHANT",
+                            RoleScopeType.MERCHANT,
                             command.merchantId(),
                             command.roles());
                     eventJournal.emit(tx, actor, OutboxEventType.MERCHANT_MEMBER_CHANGED, merchant);
@@ -539,14 +540,15 @@ public final class MerchantOnboardingCases {
         require(!targetUserId.equals(actor.userId()), CommonErrorCode.SELF_ROLE_BINDING_FORBIDDEN);
         var held = actorAuthorization.merchantPermissions(tx, actor, merchant.id());
         for (String code : desiredRoles) {
-            require(PermissionCatalog.isPreset("MERCHANT", code), IdentityErrorCode.INVALID_ROLE_CODE);
-            require(held.containsAll(PermissionCatalog.preset("MERCHANT", code)),
+            require(PermissionCatalog.isPreset(RoleScopeType.MERCHANT, code), IdentityErrorCode.INVALID_ROLE_CODE);
+            require(held.containsAll(PermissionCatalog.preset(RoleScopeType.MERCHANT, code)),
                     CommonErrorCode.PRIVILEGE_ESCALATION_FORBIDDEN);
         }
         if (tx.find(com.yifulu.market.domain.identity.model.aggregate.UserAccount.class, targetUserId).isPresent()) {
             for (String existingCode : actorAuthorization.merchantRolesForUser(tx, targetUserId, merchant.id())) {
-                if (PermissionCatalog.isPreset("MERCHANT", existingCode) && !desiredRoles.contains(existingCode)) {
-                    require(held.containsAll(PermissionCatalog.preset("MERCHANT", existingCode)),
+                if (PermissionCatalog.isPreset(RoleScopeType.MERCHANT, existingCode)
+                        && !desiredRoles.contains(existingCode)) {
+                    require(held.containsAll(PermissionCatalog.preset(RoleScopeType.MERCHANT, existingCode)),
                             CommonErrorCode.PRIVILEGE_ESCALATION_FORBIDDEN);
                 }
             }
