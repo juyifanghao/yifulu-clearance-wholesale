@@ -137,3 +137,4 @@ test("handles concurrent increase without dropping selection when another line t
 });
 
 import "./fe-checkout-cashier.test.mjs";
+import "./fe-checkout-confirm.test.mjs";

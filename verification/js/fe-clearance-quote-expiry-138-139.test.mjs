@@ -242,8 +242,22 @@ test("Issue #139 Scenario A: failed negotiated quote never displays 已锁定议
 test("Issue #138 & #139 wiring invariants: UI pages delegate to canonical validity and fallback helpers", () => {
   const read = (rel) =>
     fs.readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8");
+  const readDirBundle = (entryRel, dirRel) => {
+    const dirUrl = new URL(`../../${dirRel}/`, import.meta.url);
+    const dirFiles = fs.existsSync(dirUrl)
+      ? fs
+          .readdirSync(dirUrl)
+          .filter((name) => /\.(ts|tsx)$/.test(name))
+          .sort()
+          .map((name) => read(`${dirRel}/${name}`))
+      : [];
+    return [read(entryRel), ...dirFiles].join("\n");
+  };
 
-  const checkoutSrc = read("clients/admin-web/src/pages/storefront/CheckoutModal.tsx");
+  const checkoutSrc = readDirBundle(
+    "clients/admin-web/src/pages/storefront/CheckoutModal.tsx",
+    "clients/admin-web/src/pages/storefront/checkout",
+  );
   assert.match(checkoutSrc, /shouldOverwriteRepreviewError/);
   assert.match(checkoutSrc, /resolveCheckoutLineLabel/);
   assert.match(checkoutSrc, /stripNegotiatedQuotations/);
@@ -303,10 +317,20 @@ test("B010 regression: in-flight checkout submission renders 提交中… and hi
   });
   assert.deepEqual(settledUnknown, { mode: "PENDING_HANDLE", label: "请先核对原订单" });
 
-  const checkoutSrc = fs.readFileSync(
-    new URL("../../clients/admin-web/src/pages/storefront/CheckoutModal.tsx", import.meta.url),
-    "utf8",
-  );
+  const checkoutDirUrl = new URL("../../clients/admin-web/src/pages/storefront/checkout/", import.meta.url);
+  const checkoutSrc = [
+    fs.readFileSync(
+      new URL("../../clients/admin-web/src/pages/storefront/CheckoutModal.tsx", import.meta.url),
+      "utf8",
+    ),
+    ...(fs.existsSync(checkoutDirUrl)
+      ? fs
+          .readdirSync(checkoutDirUrl)
+          .filter((name) => /\.(ts|tsx)$/.test(name))
+          .sort()
+          .map((name) => fs.readFileSync(new URL(name, checkoutDirUrl), "utf8"))
+      : []),
+  ].join("\n");
   assert.match(
     checkoutSrc,
     /pendingHandle\s*&&\s*!submitting\s*&&/,
