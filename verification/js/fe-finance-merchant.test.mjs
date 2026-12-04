@@ -189,6 +189,9 @@ test("static regression guard: least-privilege accessControl preserved, enrich w
     "clients/admin-web/src/pages/finance/RefundsSection.tsx",
     "clients/admin-web/src/pages/finance/PaymentsSection.tsx",
     "clients/admin-web/src/pages/finance/ReconciliationSection.tsx",
+    "clients/admin-web/src/pages/finance/payments/PaymentActionModals.tsx",
+    "clients/admin-web/src/pages/finance/refunds/RefundConfirmAndCancelModals.tsx",
+    "clients/admin-web/src/pages/finance/refunds/AbnormalRefundResolveModal.tsx",
   ]) {
     assert.ok(!read(rel).includes('"入驻商家"'), `${rel} must not contain dishonest "入驻商家" fallback`);
   }
