@@ -164,3 +164,5 @@ test("epoch tracks identity, membership and authority independently of grant ord
     base, LOADING_ACCESS, ANONYMOUS_ACCESS, resolve("platform", { isLive: false }), resolve("merchant", { isLive: false })];
   assert.equal(new Set(contexts.map(getAccessEpochKey)).size, contexts.length);
 });
+
+import "./fe-buyer-auth-onboarding.test.mjs";
