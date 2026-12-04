@@ -8,6 +8,8 @@ const admin = createRequire(
 );
 const { runnerImport } = await import(pathToFileURL(admin.resolve("vite")));
 const React = admin("react");
+const { act } = React;
+const { createRoot } = admin("react-dom/client");
 const { renderToStaticMarkup } = admin("react-dom/server");
 
 const srcRoot = fileURLToPath(
@@ -34,6 +36,7 @@ async function loadWholesaleModules() {
             load(id) {
               if (id === "\0" + entry) {
                 return [
+                  `export { api } from "/@fs/${srcRoot}services/api.ts";`,
                   `export { WholesaleCreateDrawer } from "/@fs/${srcRoot}pages/merchant/offers/WholesaleCreateDrawer.tsx";`,
                   `export * as createModel from "/@fs/${srcRoot}pages/merchant/offers/wholesaleCreateModel.ts";`,
                   `export * as formReducer from "/@fs/${srcRoot}pages/merchant/offers/wholesaleCreateFormReducer.ts";`,
@@ -53,6 +56,7 @@ async function loadWholesaleModules() {
 }
 
 const {
+  api,
   WholesaleCreateDrawer,
   createModel,
   formReducer,
@@ -687,4 +691,847 @@ test("hydrateWholesaleDraftImages: fetches evidence URLs only in live mode and m
   assert.deepEqual(mockImages, [
     { id: "ev_3", name: "c.png", previewUrl: undefined },
   ]);
+});
+
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function createMiniDomEnv(t) {
+  const createdUrls = [];
+  const revokedUrls = [];
+  const localStore = new Map();
+  let blobSeq = 0;
+
+  class MiniNode extends EventTarget {
+    constructor(nodeType, ownerDocument) {
+      super();
+      this.nodeType = nodeType;
+      this.ownerDocument = ownerDocument;
+      this.parentNode = null;
+      this.childNodes = [];
+    }
+    get firstChild() {
+      return this.childNodes[0] ?? null;
+    }
+    get lastChild() {
+      return this.childNodes[this.childNodes.length - 1] ?? null;
+    }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const idx = this.parentNode.childNodes.indexOf(this);
+      return idx >= 0 ? (this.parentNode.childNodes[idx + 1] ?? null) : null;
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    insertBefore(child, before) {
+      if (!before) return this.appendChild(child);
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const idx = this.childNodes.indexOf(before);
+      child.parentNode = this;
+      if (idx === -1) this.childNodes.push(child);
+      else this.childNodes.splice(idx, 0, child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx !== -1) this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    }
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    get textContent() {
+      if (this.nodeType === 3) return this.nodeValue ?? "";
+      return this.childNodes.map((c) => c.textContent).join("");
+    }
+    set textContent(val) {
+      for (const c of this.childNodes) c.parentNode = null;
+      this.childNodes = [];
+      if (val !== "" && val != null) {
+        this.appendChild(new MiniText(String(val), this.ownerDocument));
+      }
+    }
+  }
+
+  class MiniText extends MiniNode {
+    constructor(text, ownerDocument) {
+      super(3, ownerDocument);
+      this.nodeValue = String(text);
+    }
+  }
+
+  class MiniComment extends MiniNode {
+    constructor(text, ownerDocument) {
+      super(8, ownerDocument);
+      this.nodeValue = String(text);
+    }
+  }
+
+  class MiniElement extends MiniNode {
+    constructor(tagName, ownerDocument, namespaceURI = "http://www.w3.org/1999/xhtml") {
+      super(1, ownerDocument);
+      this.tagName = String(tagName).toUpperCase();
+      this.nodeName = this.tagName;
+      this.namespaceURI = namespaceURI;
+      this.attributes = new Map();
+      this.style = {};
+      this.hidden = false;
+      this.tabIndex = -1;
+      this.value = "";
+      this.checked = false;
+      this.selected = false;
+      this.defaultSelected = false;
+      this.disabled = false;
+      this.className = "";
+    }
+    get options() {
+      const list = [];
+      const collect = (node) => {
+        for (const child of node.childNodes) {
+          if (child.tagName === "OPTION") list.push(child);
+          else if (child.childNodes?.length) collect(child);
+        }
+      };
+      collect(this);
+      return list;
+    }
+    setAttribute(name, value) {
+      const str = String(value);
+      this.attributes.set(name, str);
+      if (name === "class") this.className = str;
+      if (name === "disabled") this.disabled = true;
+      if (name === "tabindex") this.tabIndex = Number(str);
+    }
+    setAttributeNS(_ns, name, value) {
+      this.setAttribute(name, value);
+    }
+    getAttribute(name) {
+      return this.attributes.get(name) ?? null;
+    }
+    hasAttribute(name) {
+      return this.attributes.has(name);
+    }
+    removeAttribute(name) {
+      this.attributes.delete(name);
+      if (name === "disabled") this.disabled = false;
+    }
+    querySelectorAll() {
+      return [];
+    }
+    focus() {
+      if (this.ownerDocument) this.ownerDocument.activeElement = this;
+    }
+    blur() {}
+  }
+
+  const host = new EventTarget();
+  host.HTMLElement = MiniElement;
+  host.HTMLIFrameElement = class {};
+  host.Node = MiniNode;
+  host.setTimeout = globalThis.setTimeout.bind(globalThis);
+  host.clearTimeout = globalThis.clearTimeout.bind(globalThis);
+  host.getComputedStyle = () => ({ display: "block", visibility: "visible" });
+
+  const doc = new MiniNode(9, null);
+  doc.ownerDocument = doc;
+  doc.defaultView = host;
+  doc.activeElement = null;
+  doc.documentElement = new MiniElement("HTML", doc);
+  doc.body = new MiniElement("BODY", doc);
+  doc.documentElement.appendChild(doc.body);
+  doc.createElement = (tag) => new MiniElement(tag, doc);
+  doc.createElementNS = (ns, tag) => new MiniElement(tag, doc, ns);
+  doc.createTextNode = (text) => new MiniText(text, doc);
+  doc.createComment = (text) => new MiniComment(text, doc);
+  host.document = doc;
+
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  const savedGlobals = [
+    "window",
+    "document",
+    "HTMLElement",
+    "Node",
+    "localStorage",
+    "sessionStorage",
+    "IS_REACT_ACT_ENVIRONMENT",
+  ].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  const origCreateObjUrl = URL.createObjectURL;
+  const origRevokeObjUrl = URL.revokeObjectURL;
+
+  Object.defineProperty(globalThis, "window", { configurable: true, value: host });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: doc });
+  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: MiniElement });
+  Object.defineProperty(globalThis, "Node", { configurable: true, value: MiniNode });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k) => localStore.get(k) ?? null,
+      setItem: (k, v) => localStore.set(k, String(v)),
+      removeItem: (k) => localStore.delete(k),
+      clear: () => localStore.clear(),
+    },
+  });
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: () => "tok_test",
+      setItem: () => {},
+      removeItem: () => {},
+      clear: () => {},
+    },
+  });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  URL.createObjectURL = () => {
+    blobSeq += 1;
+    const url = `blob:drawer-test-${blobSeq}`;
+    createdUrls.push(url);
+    return url;
+  };
+  URL.revokeObjectURL = (url) => {
+    revokedUrls.push(url);
+  };
+
+  const root = createRoot(container);
+  let mounted = true;
+  const unmount = () => {
+    if (mounted) {
+      act(() => root.unmount());
+      mounted = false;
+    }
+  };
+
+  t.after(() => {
+    unmount();
+    api.clearSession();
+    URL.createObjectURL = origCreateObjUrl;
+    URL.revokeObjectURL = origRevokeObjUrl;
+    for (const [k, desc] of savedGlobals) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
+  });
+
+  const walk = (node, predicate, out = []) => {
+    if (node.nodeType === 1 && predicate(node)) out.push(node);
+    for (const child of node.childNodes) walk(child, predicate, out);
+    return out;
+  };
+  const reactProps = (el) => {
+    const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+    return key ? el[key] : null;
+  };
+
+  return {
+    container,
+    root,
+    localStore,
+    createdUrls,
+    revokedUrls,
+    unmount,
+    findAll: (pred) => walk(container, pred),
+    reactProps,
+  };
+}
+
+function makeFakePng(name) {
+  return new File([new Uint8Array(64).fill(1)], name, { type: "image/png" });
+}
+
+test("W2C-05-fix RED/GREEN: mock upload revokes local blob URLs on remove, upload error, and unmount without publish", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => false);
+
+  act(() => {
+    dom.root.render(
+      React.createElement(WholesaleCreateDrawer, makeDrawerProps()),
+    );
+  });
+
+  const fileInput = dom.findAll(
+    (el) =>
+      el.tagName === "INPUT" &&
+      (el.type === "file" || el.getAttribute("type") === "file"),
+  )[0];
+  assert.ok(fileInput, "expected gallery file input");
+
+  await act(async () => {
+    await dom.reactProps(fileInput).onChange({
+      target: { files: [makeFakePng("a.png"), makeFakePng("b.png")], value: "" },
+    });
+  });
+
+  assert.deepEqual(dom.createdUrls, [
+    "blob:drawer-test-1",
+    "blob:drawer-test-2",
+  ]);
+  assert.deepEqual(dom.revokedUrls, []);
+
+  // Remove first image -> immediately revokes blob:drawer-test-1 ONLY
+  const removeBtn = dom.findAll(
+    (el) =>
+      el.tagName === "BUTTON" &&
+      el.getAttribute("aria-label") === "移除第1张图片",
+  )[0];
+  assert.ok(removeBtn, "expected remove button for first image");
+  act(() => {
+    dom.reactProps(removeBtn).onClick();
+  });
+  assert.deepEqual(dom.revokedUrls, ["blob:drawer-test-1"]);
+
+  // Unmount drawer without publishing -> revokes remaining blob:drawer-test-2
+  dom.unmount();
+  assert.deepEqual(dom.revokedUrls, [
+    "blob:drawer-test-1",
+    "blob:drawer-test-2",
+  ]);
+});
+
+test("W2C-05-fix RED/GREEN: live upload reuses api.getCachedEvidenceUrl without duplicate createObjectURL and revokes local fallback URLs on partial failure", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  let uploadCalls = 0;
+  t.mock.method(api, "uploadEvidence", async () => {
+    uploadCalls += 1;
+    if (uploadCalls === 1) {
+      api.cacheEvidenceUrl("ev_cached_1", "blob:api-owned-1");
+      return { id: "ev_cached_1" };
+    }
+    if (uploadCalls === 2) {
+      // Uncached evidence id -> drawer must create local URL
+      return { id: "ev_uncached_2" };
+    }
+    throw new Error("UPLOAD_FAILED");
+  });
+
+  act(() => {
+    dom.root.render(
+      React.createElement(WholesaleCreateDrawer, makeDrawerProps()),
+    );
+  });
+
+  const fileInput = dom.findAll(
+    (el) =>
+      el.tagName === "INPUT" &&
+      (el.type === "file" || el.getAttribute("type") === "file"),
+  )[0];
+
+  // Upload 1 cached file: must reuse api-owned URL without calling URL.createObjectURL
+  await act(async () => {
+    await dom.reactProps(fileInput).onChange({
+      target: { files: [makeFakePng("cached.png")], value: "" },
+    });
+  });
+  assert.deepEqual(dom.createdUrls, []);
+
+  // Upload 2 files where 2nd fails: 1st uncached local URL must be revoked on catch
+  await act(async () => {
+    await dom.reactProps(fileInput).onChange({
+      target: { files: [makeFakePng("u1.png"), makeFakePng("u2.png")], value: "" },
+    });
+  });
+  assert.deepEqual(dom.createdUrls, ["blob:drawer-test-1"]);
+  assert.deepEqual(dom.revokedUrls, ["blob:drawer-test-1"]);
+
+  // Unmount must NOT revoke api-owned blob:api-owned-1
+  dom.unmount();
+  assert.deepEqual(dom.revokedUrls, ["blob:drawer-test-1"]);
+  api.clearSession();
+});
+
+test("W2C-05-fix RED/GREEN: handleRestoreDraft ignores late async image hydration after draft discard or drawer unmount", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+  t.mock.method(api, "hasSession", () => true);
+  t.mock.method(api, "getCachedEvidenceUrl", () => undefined);
+
+  const hydrationDeferred = createDeferred();
+  t.mock.method(api, "fetchEvidenceObjectUrl", () => hydrationDeferred.promise);
+
+  offerHelpers.writeSavedWholesaleDraft("m_ws_1", {
+    savedAt: "2026-12-04T00:00:00Z",
+    publishMode: "SINGLE",
+    category: "PACKAGING",
+    title: "被丢弃的草稿",
+    appendSpecToTitle: true,
+    spuId: "SPU-D1",
+    skuCode: "SKU-D1",
+    unit: "箱",
+    minOrderQty: "10",
+    purchaseStep: "1",
+    tiers: [{ threshold: "1", unitPrice: "32.00" }],
+    specs: [{ key: "", value: "" }],
+    batchSpecKeys: ["规格"],
+    batchRows: [],
+    mixedGroupId: "",
+    fulfillmentMode: "COMPANY_WAREHOUSE",
+    supplierId: "",
+    supplierSkuCode: "",
+    supplierCostYuan: "",
+    deliveryMethods: ["SHIP"],
+    deliveryFeeYuan: "0",
+    initialStock: "50",
+    description: "",
+    images: [{ id: "ev_late_draft", name: "late.png" }],
+  });
+
+  act(() => {
+    dom.root.render(
+      React.createElement(WholesaleCreateDrawer, makeDrawerProps()),
+    );
+  });
+
+  const restoreBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("恢复未提交草稿"),
+  )[0];
+  const discardBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("清空草稿"),
+  )[0];
+  assert.ok(restoreBtn && discardBtn);
+
+  // Start async restore (hydrationDeferred stays pending), then user clicks 清空草稿
+  let restorePromise;
+  act(() => {
+    restorePromise = dom.reactProps(restoreBtn).onClick();
+  });
+  act(() => {
+    dom.reactProps(discardBtn).onClick();
+  });
+
+  // Late hydration resolves after discard
+  await act(async () => {
+    hydrationDeferred.resolve("blob:late-ev");
+    await restorePromise;
+  });
+
+  // Must NOT hydrate images from the discarded restore
+  const imgsAfterDiscard = dom.findAll((el) => el.tagName === "IMG");
+  assert.equal(imgsAfterDiscard.length, 0);
+  // Wait past 350ms autosave debounce: discarded draft must NOT be resurrected in localStorage
+  await new Promise((r) => setTimeout(r, 420));
+  assert.equal(offerHelpers.readSavedWholesaleDraft("m_ws_1"), null);
+});
+
+test("W2C-05-fix RED/GREEN: synchronous re-entry guard prevents duplicate wholesale.create requests on rapid double-click in SINGLE mode", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  // --- SINGLE mode ---
+  const singleDeferred = createDeferred();
+  let singleCalls = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("/api/commands/wholesale.create")) {
+      singleCalls += 1;
+      await singleDeferred.promise;
+      return Response.json({ data: { id: `off_single_${singleCalls}` } });
+    }
+    return Response.json({ data: {} });
+  });
+
+  act(() => {
+    dom.root.render(
+      React.createElement(
+        WholesaleCreateDrawer,
+        makeDrawerProps({
+          seed: {
+            spuId: "SPU-REENTRY",
+            title: "重入测试单品",
+            category: "PACKAGING",
+            unit: "箱",
+            minOrderQty: 10,
+            purchaseStep: 5,
+            tiers: [{ threshold: 1, unitPrice: 32 }],
+            deliveryMethods: ["SHIP"],
+            deliveryFeeCents: 0,
+            fulfillmentMode: "COMPANY_WAREHOUSE",
+            images: [{ id: "ev_seed_1", name: "seed.png" }],
+          },
+        }),
+      ),
+    );
+  });
+
+  const specValInput = dom.findAll(
+    (el) => el.tagName === "INPUT" && el.getAttribute("aria-label") === "规格值1",
+  )[0];
+  assert.ok(specValInput);
+  act(() => {
+    dom.reactProps(specValInput).onChange({ target: { value: "标准款" } });
+  });
+
+  const singleBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("确认发布并送审"),
+  )[0];
+  assert.ok(singleBtn);
+
+  // Fire onClick twice synchronously in the same tick before React re-renders disabled={submitting}
+  act(() => {
+    dom.reactProps(singleBtn).onClick();
+    dom.reactProps(singleBtn).onClick();
+  });
+  await act(async () => {
+    singleDeferred.resolve();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(singleCalls, 1, "SINGLE mode double-click must send exactly 1 wholesale.create");
+});
+
+test("W2C-05-fix RED/GREEN: synchronous re-entry guard prevents duplicate wholesale.create requests on rapid double-click in BATCH mode", async (t) => {
+  const batchDom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  let batchCalls = 0;
+  const batchDeferred = createDeferred();
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("/api/commands/wholesale.create")) {
+      batchCalls += 1;
+      await batchDeferred.promise;
+      return Response.json({ data: { id: `off_batch_${batchCalls}` } });
+    }
+    return Response.json({ data: {} });
+  });
+
+  act(() => {
+    batchDom.root.render(
+      React.createElement(
+        WholesaleCreateDrawer,
+        makeDrawerProps({
+          initialMode: "BATCH",
+          seed: {
+            spuId: "SPU-BATCH-RE",
+            title: "重入测试批量",
+            category: "PACKAGING",
+            unit: "箱",
+            minOrderQty: 10,
+            purchaseStep: 5,
+            tiers: [{ threshold: 1, unitPrice: 32 }],
+            deliveryMethods: ["SHIP"],
+            deliveryFeeCents: 0,
+            fulfillmentMode: "COMPANY_WAREHOUSE",
+            images: [{ id: "ev_seed_1", name: "seed.png" }],
+          },
+        }),
+      ),
+    );
+  });
+
+  const specInputs = batchDom.findAll(
+    (el) =>
+      el.tagName === "INPUT" && el.getAttribute("placeholder") === "填写规格",
+  );
+  assert.equal(specInputs.length, 2);
+  act(() => {
+    batchDom.reactProps(specInputs[0]).onChange({ target: { value: "大号" } });
+    batchDom.reactProps(specInputs[1]).onChange({ target: { value: "中号" } });
+  });
+
+  const batchBtn = batchDom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("批量发布 2 个规格并送审"),
+  )[0];
+  assert.ok(batchBtn);
+
+  act(() => {
+    batchDom.reactProps(batchBtn).onClick();
+    batchDom.reactProps(batchBtn).onClick();
+  });
+  await act(async () => {
+    batchDeferred.resolve();
+    await new Promise((r) => setTimeout(r, 40));
+  });
+  assert.equal(batchCalls, 2, "BATCH mode double-click with 2 rows must send exactly 2 wholesale.create");
+});
+
+test("W2C-05-fix GREEN: mock publish hands off uploaded blob URL to api cache instead of revoking on close", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => false);
+  const created = [];
+
+  act(() => {
+    dom.root.render(
+      React.createElement(
+        WholesaleCreateDrawer,
+        makeDrawerProps({
+          onBatchItemCreated: (product) => created.push(product),
+        }),
+      ),
+    );
+  });
+
+  const titleInput = dom.findAll(
+    (el) =>
+      el.tagName === "INPUT" &&
+      String(el.getAttribute("placeholder") ?? "").includes("纸箱"),
+  )[0];
+  assert.ok(titleInput, "expected title input");
+  act(() => {
+    dom.reactProps(titleInput).onChange({ target: { value: "模拟发布测试品" } });
+  });
+
+  const fileInput = dom.findAll(
+    (el) =>
+      el.tagName === "INPUT" &&
+      (el.type === "file" || el.getAttribute("type") === "file"),
+  )[0];
+  await act(async () => {
+    await dom.reactProps(fileInput).onChange({
+      target: { files: [makeFakePng("pub.png")], value: "" },
+    });
+  });
+
+  const submitBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("确认发布并送审"),
+  )[0];
+  await act(async () => {
+    dom.reactProps(submitBtn).onClick();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+
+  assert.equal(created.length, 1);
+  const handedUrl = created[0].imageUrl;
+  assert.equal(handedUrl, "blob:drawer-test-1");
+
+  // Unmounting after successful publish keeps blob URL alive in api cache
+  dom.unmount();
+  assert.deepEqual(dom.revokedUrls, []);
+  assert.equal(api.getCachedEvidenceUrl(created[0].evidenceId), handedUrl);
+
+  // Session clear revokes it cleanly
+  api.clearSession();
+  assert.deepEqual(dom.revokedUrls, [handedUrl]);
+});
+
+test("W2C-05-fix RED/GREEN (#308-1): unmounting during in-flight BATCH submit stops subsequent wholesale.create calls and suppresses parent callbacks", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  let createCalls = 0;
+  let row1Resolve;
+  const row1Gate = new Promise((r) => {
+    row1Resolve = r;
+  });
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("/api/commands/wholesale.create")) {
+      createCalls += 1;
+      if (createCalls === 1) await row1Gate;
+      return Response.json({ data: { id: `off_unmount_${createCalls}` } });
+    }
+    return Response.json({ data: {} });
+  });
+
+  const itemCreated = [];
+  let completedCalls = 0;
+
+  act(() => {
+    dom.root.render(
+      React.createElement(
+        WholesaleCreateDrawer,
+        makeDrawerProps({
+          initialMode: "BATCH",
+          onBatchItemCreated: (p) => itemCreated.push(p),
+          onCompleted: () => {
+            completedCalls += 1;
+          },
+          seed: {
+            spuId: "SPU-BATCH-UNMOUNT",
+            title: "卸载中止批量测试",
+            category: "PACKAGING",
+            unit: "箱",
+            minOrderQty: 10,
+            purchaseStep: 5,
+            tiers: [{ threshold: 1, unitPrice: 32 }],
+            deliveryMethods: ["SHIP"],
+            deliveryFeeCents: 0,
+            fulfillmentMode: "COMPANY_WAREHOUSE",
+            images: [{ id: "ev_seed_1", name: "seed.png" }],
+          },
+        }),
+      ),
+    );
+  });
+
+  const specInputs = dom.findAll(
+    (el) =>
+      el.tagName === "INPUT" && el.getAttribute("placeholder") === "填写规格",
+  );
+  assert.equal(specInputs.length, 2);
+  act(() => {
+    dom.reactProps(specInputs[0]).onChange({ target: { value: "规格A" } });
+    dom.reactProps(specInputs[1]).onChange({ target: { value: "规格B" } });
+  });
+
+  const batchBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("批量发布 2 个规格并送审"),
+  )[0];
+  assert.ok(batchBtn);
+
+  act(() => {
+    dom.reactProps(batchBtn).onClick();
+  });
+  assert.equal(createCalls, 1, "first row request should be in flight");
+
+  // Unmount while row 1 is still in flight
+  dom.unmount();
+
+  await act(async () => {
+    row1Resolve();
+    await new Promise((r) => setTimeout(r, 40));
+  });
+
+  assert.equal(createCalls, 1, "must NOT send row 2 wholesale.create after drawer unmount");
+  assert.equal(itemCreated.length, 0, "must NOT invoke onBatchItemCreated after drawer unmount");
+  assert.equal(completedCalls, 0, "must NOT invoke onCompleted after drawer unmount");
+});
+
+test("W2C-05-fix RED/GREEN (#308-2): unmounting during in-flight SINGLE submit never delivers revoked blob URL or invokes onCompleted", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  t.mock.method(api, "uploadEvidence", async () => ({ id: "ev_uncached_single" }));
+  let submitResolve;
+  const submitGate = new Promise((r) => {
+    submitResolve = r;
+  });
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("/api/commands/wholesale.create")) {
+      await submitGate;
+      return Response.json({ data: { id: "off_single_unmount" } });
+    }
+    return Response.json({ data: {} });
+  });
+
+  const itemCreated = [];
+  let completedCalls = 0;
+
+  act(() => {
+    dom.root.render(
+      React.createElement(
+        WholesaleCreateDrawer,
+        makeDrawerProps({
+          onBatchItemCreated: (p) => itemCreated.push(p),
+          onCompleted: () => {
+            completedCalls += 1;
+          },
+          seed: {
+            spuId: "SPU-SINGLE-UNMOUNT",
+            title: "卸载单品测试",
+            category: "PACKAGING",
+            unit: "箱",
+            minOrderQty: 10,
+            purchaseStep: 5,
+            tiers: [{ threshold: 1, unitPrice: 28 }],
+            deliveryMethods: ["SHIP"],
+            deliveryFeeCents: 0,
+            fulfillmentMode: "COMPANY_WAREHOUSE",
+            images: [],
+          },
+        }),
+      ),
+    );
+  });
+
+  const fileInput = dom.findAll(
+    (el) =>
+      el.tagName === "INPUT" &&
+      (el.type === "file" || el.getAttribute("type") === "file"),
+  )[0];
+  await act(async () => {
+    await dom.reactProps(fileInput).onChange({
+      target: { files: [makeFakePng("single.png")], value: "" },
+    });
+  });
+  assert.deepEqual(dom.createdUrls, ["blob:drawer-test-1"]);
+
+  const specValInput = dom.findAll(
+    (el) => el.tagName === "INPUT" && el.getAttribute("aria-label") === "规格值1",
+  )[0];
+  assert.ok(specValInput);
+  act(() => {
+    dom.reactProps(specValInput).onChange({ target: { value: "标准款" } });
+  });
+
+  const submitBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("确认发布并送审"),
+  )[0];
+  act(() => {
+    dom.reactProps(submitBtn).onClick();
+  });
+
+  // Unmount while single submit is in flight -> revokes blob:drawer-test-1
+  dom.unmount();
+  assert.deepEqual(dom.revokedUrls, ["blob:drawer-test-1"]);
+
+  await act(async () => {
+    submitResolve();
+    await new Promise((r) => setTimeout(r, 40));
+  });
+
+  assert.equal(itemCreated.length, 0, "must NOT deliver revoked blob URL to onBatchItemCreated after unmount");
+  assert.equal(completedCalls, 0, "must NOT invoke onCompleted after unmount");
+});
+
+test("W2C-05-fix RED/GREEN (#308-3): unmounting during multi-file upload stops subsequent evidence.upload calls and avoids extra blob creation", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  let uploadCalls = 0;
+  let firstUploadResolve;
+  const firstUploadGate = new Promise((r) => {
+    firstUploadResolve = r;
+  });
+  t.mock.method(api, "uploadEvidence", async () => {
+    uploadCalls += 1;
+    if (uploadCalls === 1) await firstUploadGate;
+    return { id: `ev_multi_unmount_${uploadCalls}` };
+  });
+
+  act(() => {
+    dom.root.render(
+      React.createElement(WholesaleCreateDrawer, makeDrawerProps()),
+    );
+  });
+
+  const fileInput = dom.findAll(
+    (el) =>
+      el.tagName === "INPUT" &&
+      (el.type === "file" || el.getAttribute("type") === "file"),
+  )[0];
+
+  let uploadPromise;
+  act(() => {
+    uploadPromise = dom.reactProps(fileInput).onChange({
+      target: { files: [makeFakePng("1.png"), makeFakePng("2.png")], value: "" },
+    });
+  });
+  assert.equal(uploadCalls, 1, "first upload should be in flight");
+
+  // Unmount while file 1 is still uploading
+  dom.unmount();
+
+  await act(async () => {
+    firstUploadResolve();
+    await uploadPromise;
+  });
+
+  assert.equal(uploadCalls, 1, "must NOT send evidence.upload for file 2 after unmount");
+  assert.deepEqual(dom.createdUrls, [], "must NOT allocate new blob URL after unmount");
 });
