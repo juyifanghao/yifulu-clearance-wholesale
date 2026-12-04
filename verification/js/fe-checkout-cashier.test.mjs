@@ -1,0 +1,527 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { after, before, describe, test } from "node:test";
+
+const admin = createRequire(
+  new URL("../../clients/admin-web/package.json", import.meta.url),
+);
+const { createServer, createServerModuleRunner } = await import(
+  pathToFileURL(admin.resolve("vite"))
+);
+const reactPlugin = (await import(pathToFileURL(admin.resolve("@vitejs/plugin-react")))).default;
+const { act, createElement } = admin("react");
+const { createRoot } = admin("react-dom/client");
+
+const srcRoot = new URL("../../clients/admin-web/src/", import.meta.url);
+const srcPath = (rel) => fileURLToPath(new URL(rel, srcRoot));
+
+async function flushMicrotasks(rounds = 8) {
+  for (let i = 0; i < rounds; i += 1) await Promise.resolve();
+}
+
+class FakeNode extends EventTarget {
+  constructor(nodeType, ownerDocument) {
+    super();
+    this.nodeType = nodeType;
+    this.ownerDocument = ownerDocument;
+    this.parentNode = null;
+    this.childNodes = [];
+    this._nodeValue = "";
+  }
+  get firstChild() { return this.childNodes[0] ?? null; }
+  get lastChild() { return this.childNodes[this.childNodes.length - 1] ?? null; }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.childNodes.indexOf(this);
+    return idx >= 0 ? (this.parentNode.childNodes[idx + 1] ?? null) : null;
+  }
+  get previousSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.childNodes.indexOf(this);
+    return idx > 0 ? this.parentNode.childNodes[idx - 1] : null;
+  }
+  get nodeValue() { return this._nodeValue; }
+  set nodeValue(val) { this._nodeValue = val == null ? "" : String(val); }
+  get textContent() {
+    if (this.nodeType === 3 || this.nodeType === 8) return this._nodeValue;
+    return this.childNodes.map((c) => c.textContent).join("");
+  }
+  set textContent(val) {
+    if (this.nodeType === 3 || this.nodeType === 8) {
+      this._nodeValue = val == null ? "" : String(val);
+      return;
+    }
+    for (const child of this.childNodes) child.parentNode = null;
+    this.childNodes = [];
+    if (val != null && String(val) !== "") {
+      this.appendChild(this.ownerDocument.createTextNode(String(val)));
+    }
+  }
+  appendChild(child) {
+    if (child.nodeType === 11) {
+      for (const item of [...child.childNodes]) this.appendChild(item);
+      return child;
+    }
+    if (child.parentNode) child.parentNode.removeChild(child);
+    child.parentNode = this;
+    this.childNodes.push(child);
+    return child;
+  }
+  insertBefore(child, before) {
+    if (!before) return this.appendChild(child);
+    if (child.nodeType === 11) {
+      for (const item of [...child.childNodes]) this.insertBefore(item, before);
+      return child;
+    }
+    if (child.parentNode) child.parentNode.removeChild(child);
+    const idx = this.childNodes.indexOf(before);
+    child.parentNode = this;
+    if (idx < 0) this.childNodes.push(child);
+    else this.childNodes.splice(idx, 0, child);
+    return child;
+  }
+  removeChild(child) {
+    const idx = this.childNodes.indexOf(child);
+    if (idx >= 0) {
+      this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+    }
+    return child;
+  }
+  contains(node) {
+    let cur = node;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+}
+
+class FakeElement extends FakeNode {
+  constructor(tagName, ownerDocument, namespaceURI = "http://www.w3.org/1999/xhtml") {
+    super(1, ownerDocument);
+    this.tagName = namespaceURI === "http://www.w3.org/1999/xhtml" ? tagName.toUpperCase() : tagName;
+    this.nodeName = this.tagName;
+    this.namespaceURI = namespaceURI;
+    this._attrs = new Map();
+    this.style = {};
+    this.value = "";
+    this.checked = false;
+    this.disabled = false;
+    this.width = 0;
+    this.height = 0;
+  }
+  get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+  get className() { return this._attrs.get("class") ?? ""; }
+  set className(val) { this._attrs.set("class", val == null ? "" : String(val)); }
+  setAttribute(name, value) {
+    const key = String(name).toLowerCase();
+    const str = String(value);
+    this._attrs.set(key, str);
+    if (key === "disabled") this.disabled = true;
+    if (key === "value") this.value = str;
+  }
+  getAttribute(name) {
+    const key = String(name).toLowerCase();
+    return this._attrs.has(key) ? this._attrs.get(key) : null;
+  }
+  removeAttribute(name) {
+    const key = String(name).toLowerCase();
+    this._attrs.delete(key);
+    if (key === "disabled") this.disabled = false;
+  }
+  getContext() { return null; }
+  focus() {}
+  blur() {}
+}
+
+function installFakeDom(t) {
+  const storageMap = new Map();
+  const localMap = new Map();
+  const doc = new FakeNode(9, null);
+  doc.ownerDocument = doc;
+  const host = new EventTarget();
+  host.document = doc;
+  host.location = { hash: "#market", href: "http://localhost/#market", pathname: "/", search: "" };
+  host.history = { pushState: () => {}, replaceState: () => {} };
+  host.setTimeout = setTimeout;
+  host.clearTimeout = clearTimeout;
+  host.setInterval = setInterval;
+  host.clearInterval = clearInterval;
+  host.HTMLIFrameElement = class {};
+  host.Node = FakeNode;
+  host.Element = FakeElement;
+  host.HTMLElement = FakeElement;
+  host.SVGElement = FakeElement;
+  host.Event = Event;
+  host.CustomEvent = CustomEvent;
+  host.localStorage = {
+    get length() { return localMap.size; },
+    key: (i) => Array.from(localMap.keys())[i] ?? null,
+    getItem: (k) => localMap.get(k) ?? null,
+    setItem: (k, v) => localMap.set(k, String(v)),
+    removeItem: (k) => localMap.delete(k),
+    clear: () => localMap.clear(),
+  };
+  host.sessionStorage = {
+    getItem: (k) => storageMap.get(k) ?? null,
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: (k) => storageMap.delete(k),
+    clear: () => storageMap.clear(),
+  };
+
+  doc.defaultView = host;
+  doc.activeElement = null;
+  doc.createElement = (tag) => new FakeElement(tag, doc);
+  doc.createElementNS = (ns, tag) => new FakeElement(tag, doc, ns);
+  doc.createTextNode = (text) => {
+    const node = new FakeNode(3, doc);
+    node.nodeValue = text;
+    return node;
+  };
+  doc.createComment = (text) => {
+    const node = new FakeNode(8, doc);
+    node.nodeValue = text;
+    return node;
+  };
+  doc.createDocumentFragment = () => new FakeNode(11, doc);
+  doc.documentElement = doc.createElement("html");
+  doc.body = doc.createElement("body");
+  doc.documentElement.appendChild(doc.body);
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  const keys = [
+    "window", "document", "sessionStorage", "localStorage",
+    "Node", "Element", "HTMLElement", "SVGElement", "IS_REACT_ACT_ENVIRONMENT",
+  ];
+  const saved = keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  Object.defineProperty(globalThis, "window", { configurable: true, value: host });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: doc });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: host.sessionStorage });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: host.localStorage });
+  Object.defineProperty(globalThis, "Node", { configurable: true, value: FakeNode });
+  Object.defineProperty(globalThis, "Element", { configurable: true, value: FakeElement });
+  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: FakeElement });
+  Object.defineProperty(globalThis, "SVGElement", { configurable: true, value: FakeElement });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  const roots = [];
+  function createTrackedRoot() {
+    const r = createRoot(container);
+    roots.push(r);
+    return r;
+  }
+  t.after(() => {
+    for (const r of roots) act(() => r.unmount());
+    for (const [key, desc] of saved) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete globalThis[key];
+    }
+  });
+  return { host, container, createTrackedRoot };
+}
+
+function findAll(root, predicate, out = []) {
+  if (root.nodeType === 1 && predicate(root)) out.push(root);
+  for (const child of root.childNodes) findAll(child, predicate, out);
+  return out;
+}
+
+function getReactProps(el) {
+  const propKey = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+  return propKey ? el[propKey] : {};
+}
+
+function patchObject(t, target, overrides) {
+  const originals = Object.entries(overrides).map(([k]) => [k, target[k]]);
+  Object.assign(target, overrides);
+  t.after(() => {
+    for (const [k, v] of originals) target[k] = v;
+  });
+}
+
+function makeOrder(overrides = {}) {
+  return {
+    id: "ORD-CASHIER-01",
+    merchantId: "M-SELF",
+    sellerType: "SELF_OPERATED",
+    paymentState: "UNPAID",
+    fulfillmentState: "PENDING",
+    state: "PENDING_PAYMENT",
+    totalCents: 25800,
+    goodsCents: 25800,
+    freightCents: 0,
+    createdAt: "2026-12-04T02:00:00Z",
+    lines: [
+      {
+        lineId: "L-1",
+        listingId: "ITEM-1",
+        title: "仓库货架套装",
+        quantity: 2,
+        unitPriceCents: 12900,
+        goodsCents: 25800,
+      },
+    ],
+    delivery: {
+      method: "PICKUP",
+      pickupPointName: "杭州滨江自营仓自提点",
+      address: "滨江区江南大道 588 号",
+      receiver: "王采购",
+      phone: "13957106688",
+    },
+    ...overrides,
+  };
+}
+
+let shared;
+
+describe("CheckoutModal cashier & done step behavioral lock (W2C-07a)", () => {
+  before(async () => {
+    const server = await createServer({
+      configFile: false,
+      cacheDir: path.join(os.tmpdir(), "vite-checkout-cashier-test"),
+      logLevel: "silent",
+      plugins: [reactPlugin()],
+      server: { middlewareMode: true, ws: false },
+      appType: "custom",
+      optimizeDeps: { noDiscovery: true },
+    });
+    const runner = createServerModuleRunner(server.environments.ssr);
+    const [checkoutMod, apiMod] = await Promise.all([
+      runner.import(srcPath("pages/storefront/CheckoutModal.tsx")),
+      runner.import(srcPath("pages/storefront/storefrontApi.ts")),
+    ]);
+    shared = {
+      CheckoutModal: checkoutMod.CheckoutModal,
+      storefrontApi: apiMod.storefrontApi,
+      close: async () => {
+        await runner.close();
+        await server.close();
+      },
+    };
+  });
+
+  after(async () => {
+    if (shared) await shared.close();
+  });
+
+  test("simulated WeChat payment marks paid, notifies, and renders PICKUP done view with pickup store details", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+    const order = makeOrder();
+    const paidOrderIds = [];
+    const notifications = [];
+    const viewedOrderIds = [];
+    let simPayArgs = null;
+
+    patchObject(t, storefrontApi, {
+      health: async () => ({
+        liveMode: false,
+        wechatPayments: false,
+        wechatPaySimulator: true,
+        wechatPayMode: "SIMULATOR",
+        bankTransfer: true,
+      }),
+      loadBuyerPayments: async () => [],
+      loadShop: async () => ({
+        id: "M-SELF",
+        sellerType: "SELF_OPERATED",
+        shopName: "易富路自营店",
+        legalName: "浙江易富路供应链有限公司",
+        pickupPoints: [],
+      }),
+      payBySimulatedWechat: async (orderId, existing) => {
+        simPayArgs = { orderId, existing };
+      },
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-1", login: "buyer1", displayName: "buyer1", roles: ["BUYER"], merchants: [] },
+          initialOrder: order,
+          onClose: () => {},
+          onOrderPaid: (id) => paidOrderIds.push(id),
+          onViewOrderInCenter: (id) => viewedOrderIds.push(id),
+          onNotify: (msg, tone) => notifications.push({ msg, tone }),
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    const payBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("演示免扣款"),
+    )[0];
+    assert.ok(payBtn, "simulated WeChat payment button with 演示免扣款 must render");
+    assert.ok(container.textContent.includes("不产生真实扣款"), "demo non-charging badge must render");
+
+    await act(async () => {
+      getReactProps(payBtn).onClick();
+      await flushMicrotasks();
+    });
+
+    assert.deepEqual(simPayArgs, { orderId: order.id, existing: null });
+    assert.deepEqual(paidOrderIds, [order.id]);
+    assert.equal(notifications[0]?.tone, "success");
+    assert.ok(container.textContent.includes("支付成功，订单已进入备货流程"));
+    assert.ok(container.textContent.includes("杭州滨江自营仓自提点"));
+
+    const viewBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("查看订单与自提码"),
+    )[0];
+    assert.ok(viewBtn, "pickup done view must show 查看订单与自提码");
+    await act(async () => {
+      getReactProps(viewBtn).onClick();
+    });
+    assert.deepEqual(viewedOrderIds, [order.id]);
+  });
+
+  test("self-operated bank transfer validates missing file and supports 1-click sandbox voucher submission", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+    const order = makeOrder({
+      id: "ORD-BANK-01",
+      delivery: { method: "SHIP", receiver: "张三", phone: "13800000000", address: "杭州市" },
+    });
+    const paidOrderIds = [];
+    const viewedOrderIds = [];
+    let voucherSubmitPayload = null;
+
+    patchObject(t, storefrontApi, {
+      health: async () => ({
+        liveMode: false,
+        wechatPayments: false,
+        wechatPaySimulator: true,
+        wechatPayMode: "SIMULATOR",
+        bankTransfer: true,
+      }),
+      loadBuyerPayments: async () => [],
+      loadShop: async () => ({
+        id: "M-SELF",
+        sellerType: "SELF_OPERATED",
+        shopName: "易富路自营店",
+        legalName: "浙江易富路供应链有限公司",
+        pickupPoints: [],
+      }),
+      submitBankVoucher: async (orderId, file, note, existing) => {
+        voucherSubmitPayload = { orderId, fileName: file.name, fileType: file.type, note, existing };
+      },
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-1", login: "buyer1", displayName: "buyer1", roles: ["BUYER"], merchants: [] },
+          initialOrder: order,
+          onClose: () => {},
+          onOrderPaid: (id) => paidOrderIds.push(id),
+          onViewOrderInCenter: (id) => viewedOrderIds.push(id),
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    // Expand bank voucher form
+    const toggleBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("上传电子回单"),
+    )[0];
+    assert.ok(toggleBtn, "bank voucher toggle must render for SELF_OPERATED order");
+    await act(async () => {
+      getReactProps(toggleBtn).onClick();
+      await flushMicrotasks();
+    });
+
+    assert.ok(container.textContent.includes("浙江易富路自营供应链有限公司（演示沙箱户）"));
+
+    // Submitting empty form shows validation error without calling API
+    const form = findAll(container, (el) => el.className.includes("sf-voucher-form"))[0];
+    await act(async () => {
+      getReactProps(form).onSubmit({ preventDefault() {} });
+      await flushMicrotasks();
+    });
+    assert.ok(container.textContent.includes("请上传银行电子回单图片"));
+    assert.equal(voucherSubmitPayload, null);
+
+    // Clicking sandbox 1-click button generates PNG file and submits
+    const sandboxBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("一键生成模拟回单并提交核验"),
+    )[0];
+    assert.ok(sandboxBtn, "sandbox bank voucher button must render in demo mode");
+    await act(async () => {
+      getReactProps(sandboxBtn).onClick();
+      await flushMicrotasks();
+    });
+
+    assert.equal(voucherSubmitPayload?.orderId, order.id);
+    assert.equal(voucherSubmitPayload?.fileType, "image/png");
+    assert.ok(voucherSubmitPayload?.note.includes("[模拟沙箱]"));
+    assert.deepEqual(paidOrderIds, [order.id]);
+    assert.deepEqual(viewedOrderIds, [order.id]);
+  });
+
+  test("existing BANK payment auto-expands voucher form and pay-later button navigates to order center", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+    const order = makeOrder({ id: "ORD-BANK-EXISTING" });
+    const viewedOrderIds = [];
+
+    patchObject(t, storefrontApi, {
+      health: async () => ({
+        liveMode: false,
+        wechatPayments: false,
+        wechatPaySimulator: true,
+        wechatPayMode: "SIMULATOR",
+        bankTransfer: true,
+      }),
+      loadBuyerPayments: async () => [
+        { id: "PAY-BANK-99", orderId: order.id, channel: "BANK", status: "PENDING" },
+      ],
+      loadShop: async () => ({
+        id: "M-SELF",
+        sellerType: "SELF_OPERATED",
+        shopName: "易富路自营店",
+        legalName: "浙江易富路供应链有限公司",
+        pickupPoints: [],
+      }),
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-1", login: "buyer1", displayName: "buyer1", roles: ["BUYER"], merchants: [] },
+          initialOrder: order,
+          onClose: () => {},
+          onViewOrderInCenter: (id) => viewedOrderIds.push(id),
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    const forms = findAll(container, (el) => el.className.includes("sf-voucher-form"));
+    assert.equal(forms.length, 1, "existing BANK payment must auto-expand voucher form");
+
+    const laterBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("稍后付款，前往我的订单"),
+    )[0];
+    assert.ok(laterBtn);
+    await act(async () => {
+      getReactProps(laterBtn).onClick();
+    });
+    assert.deepEqual(viewedOrderIds, [order.id]);
+  });
+});
