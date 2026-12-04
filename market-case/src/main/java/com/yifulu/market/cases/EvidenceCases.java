@@ -48,6 +48,52 @@ public final class EvidenceCases {
     }
 
     public Evidence upload(Actor actor, String key, ScalarRequests.EvidenceUpload command) {
+        ValidatedUpload validated = decodeAndValidateUpload(command);
+        EvidencePurpose purpose = validated.purpose();
+        var receipt = commandKernel.receiptIdentity(actor, CommandId.EVIDENCE_UPLOAD, key,
+                Map.of("hash", validated.checksum(), "purpose", purpose.name(), "mediaType", command.mediaType()));
+        var prior = runtime.uow().transact(tx -> {
+            authorizeUpload(tx, actor, purpose);
+            return commandKernel.priorResult(tx, receipt, Evidence.class);
+        });
+        if (prior.isPresent()) {
+            commandKernel.recordCommandOutcome(CommandExecutionOutcome.committed(true));
+            return prior.get();
+        }
+        require(!purpose.requiresPdf() || (validated.isPdf() && command.mediaType().equals("application/pdf")),
+                OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
+
+        String evidenceId = runtime.id("file");
+        String storageKey = blobs.store(evidenceId, validated.bytes());
+        Evidence result;
+        try {
+            result = runtime.uow().transact(tx -> {
+                authorizeUpload(tx, actor, purpose);
+                return commandKernel.executeWithReceipt(tx, actor, CommandId.EVIDENCE_UPLOAD, key, receipt,
+                        Evidence.class,
+                        repository -> {
+                            var evidence = new Evidence(evidenceId, 0, actor.userId(), command.mediaType(),
+                                    validated.checksum(), validated.bytes().length, storageKey, purpose.name(),
+                                    runtime.now());
+                            repository.save(evidence, -1);
+                            return evidence;
+                        });
+            });
+        } catch (RuntimeException failure) {
+            handleUploadPublicationFailure(actor, evidenceId, storageKey, failure);
+            throw failure;
+        }
+        // Another upload with the same command key committed during file publication.
+        boolean replayed = !result.id().equals(evidenceId);
+        if (replayed)
+            discardUnreferencedFile(evidenceId, storageKey);
+        commandKernel.recordCommandOutcome(CommandExecutionOutcome.committed(replayed));
+        return result;
+    }
+
+    private record ValidatedUpload(EvidencePurpose purpose, byte[] bytes, boolean isPdf, String checksum) {}
+
+    private ValidatedUpload decodeAndValidateUpload(ScalarRequests.EvidenceUpload command) {
         Checks.text(command.base64(), "FILE", 3_000_000);
         EvidencePurpose purpose = EvidencePurpose.parse(command.purpose());
         byte[] bytes;
@@ -66,60 +112,27 @@ public final class EvidenceCases {
                 || (purpose.allowsPdf()
                         && "application/pdf".equals(command.mediaType()) && pdf),
                 OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
-        String checksum = runtime.security().hashBytes(bytes);
-        var receipt = commandKernel.receiptIdentity(actor, CommandId.EVIDENCE_UPLOAD, key,
-                Map.of("hash", checksum, "purpose", purpose.name(), "mediaType", command.mediaType()));
-        var prior = runtime.uow().transact(tx -> {
-            authorizeUpload(tx, actor, purpose);
-            return commandKernel.priorResult(tx, receipt, Evidence.class);
-        });
-        if (prior.isPresent()) {
-            commandKernel.recordCommandOutcome(CommandExecutionOutcome.committed(true));
-            return prior.get();
-        }
-        require(!purpose.requiresPdf() || (pdf && command.mediaType().equals("application/pdf")),
-                OperationsErrorCode.UNSUPPORTED_FILE_TYPE);
+        return new ValidatedUpload(purpose, bytes, pdf, runtime.security().hashBytes(bytes));
+    }
 
-        String evidenceId = runtime.id("file");
-        String storageKey = blobs.store(evidenceId, bytes);
-        Evidence result;
-        try {
-            result = runtime.uow().transact(tx -> {
-                authorizeUpload(tx, actor, purpose);
-                return commandKernel.executeWithReceipt(tx, actor, CommandId.EVIDENCE_UPLOAD, key, receipt,
-                        Evidence.class,
-                        repository -> {
-                            var evidence = new Evidence(evidenceId, 0, actor.userId(), command.mediaType(), checksum,
-                                    bytes.length, storageKey, purpose.name(), runtime.now());
-                            repository.save(evidence, -1);
-                            return evidence;
-                        });
-            });
-        } catch (RuntimeException failure) {
-            var outcome = publicationOutcome(actor, evidenceId, failure);
-            if (outcome == PublicationOutcome.ROLLED_BACK) {
-                try {
-                    discardUnreferencedFile(evidenceId, storageKey);
-                } catch (RuntimeException cleanupFailure) {
-                    if (cleanupFailure != failure)
-                        failure.addSuppressed(cleanupFailure);
-                }
-                if (failure instanceof BusinessException bex && CaseSupport.isDefiniteActionRejection(bex)) {
-                    commandKernel.recordCommandOutcome(CommandExecutionOutcome.REJECTED_OUTCOME);
-                } else {
-                    commandKernel.recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
-                }
+    private void handleUploadPublicationFailure(Actor actor, String evidenceId, String storageKey,
+            RuntimeException failure) {
+        var outcome = publicationOutcome(actor, evidenceId, failure);
+        if (outcome == PublicationOutcome.ROLLED_BACK) {
+            try {
+                discardUnreferencedFile(evidenceId, storageKey);
+            } catch (RuntimeException cleanupFailure) {
+                if (cleanupFailure != failure)
+                    failure.addSuppressed(cleanupFailure);
+            }
+            if (failure instanceof BusinessException bex && CaseSupport.isDefiniteActionRejection(bex)) {
+                commandKernel.recordCommandOutcome(CommandExecutionOutcome.REJECTED_OUTCOME);
             } else {
                 commandKernel.recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
             }
-            throw failure;
+        } else {
+            commandKernel.recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
         }
-        // Another upload with the same command key committed during file publication.
-        boolean replayed = !result.id().equals(evidenceId);
-        if (replayed)
-            discardUnreferencedFile(evidenceId, storageKey);
-        commandKernel.recordCommandOutcome(CommandExecutionOutcome.committed(replayed));
-        return result;
     }
 
     private void authorizeUpload(Repository tx, Actor actor, EvidencePurpose purpose) {

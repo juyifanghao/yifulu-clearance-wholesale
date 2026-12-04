@@ -306,34 +306,10 @@ public final class PaymentCases {
                     // 1. 锁定已有支付单或按未付订单补建 BANK 支付单
                     var existing = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
                     boolean wasSucceeded = existing.isPresent() && existing.get().isPaid();
-                    PaymentOrder confirmed;
-                    if (existing.isPresent()) {
-                        var targetPayment = existing.get();
-                        if (!targetPayment.isBank()) {
-                            require(targetPayment.isClosed(), PaymentErrorCode.NOT_BANK_PAYMENT);
-                            targetPayment = targetPayment.switchClosedChannelToBank();
-                            tx.save(targetPayment, existing.get().version());
-                        } else if (!wasSucceeded) {
-                            require(!hasSubmittedVoucher(tx, targetPayment), PaymentErrorCode.VOUCHER_REVIEW_REQUIRED);
-                        }
-                        confirmed = applyFact(tx, bankClaimOperator, targetPayment, command.amountCents(),
-                                command.payeeRef(), bankReference,
-                                command.receivedAt());
-                        closeSiblingSubmittedVouchers(tx, confirmed, bankClaimOperator.userId(), bankReference, null);
-                    } else {
-                        require((order.stateEnum().isPayableWindow() || order.stateEnum().isCancelled())
-                                && order.paymentStateEnum() == OrderPaymentState.UNPAID,
-                                TradeErrorCode.ORDER_NOT_PAYABLE);
-                        var initialState = order.stateEnum() == TradeOrderState.CANCELLED
-                                ? PaymentOrderState.CLOSED
-                                : PaymentOrderState.PENDING;
-                        var paymentOrder = new PaymentOrder("pay_" + order.id(), 0, order.ownerId(), order.merchantId(),
-                                order.id(), PaymentChannel.BANK.name(), order.payeeRef(), order.totalCents(),
-                                initialState.name(), null, null, 0, null, null, null);
-                        tx.save(paymentOrder, -1);
-                        confirmed = applyFact(tx, bankClaimOperator, paymentOrder, command.amountCents(),
-                                command.payeeRef(), bankReference, command.receivedAt());
-                    }
+                    PaymentOrder confirmed = existing.isPresent()
+                            ? confirmExistingBankClaim(tx, bankClaimOperator, existing.get(), wasSucceeded,
+                                    bankReference, command)
+                            : createAndConfirmBankClaim(tx, bankClaimOperator, order, bankReference, command);
                     if (!wasSucceeded) {
                         eventJournal.recordReview(tx, bankClaimOperator, confirmed.merchantId(),
                                 Aggregate.typeCode(PaymentOrder.class),
@@ -347,6 +323,38 @@ public final class PaymentCases {
                             && !authorization.isMerchantMember(tx, bankClaimOperator, committed.merchantId()),
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
+    }
+
+    private PaymentOrder confirmExistingBankClaim(Repository tx, Actor bankClaimOperator, PaymentOrder existing,
+            boolean wasSucceeded, String bankReference, ScalarRequests.BankClaim command) {
+        var targetPayment = existing;
+        if (!targetPayment.isBank()) {
+            require(targetPayment.isClosed(), PaymentErrorCode.NOT_BANK_PAYMENT);
+            targetPayment = targetPayment.switchClosedChannelToBank();
+            tx.save(targetPayment, existing.version());
+        } else if (!wasSucceeded) {
+            require(!hasSubmittedVoucher(tx, targetPayment), PaymentErrorCode.VOUCHER_REVIEW_REQUIRED);
+        }
+        PaymentOrder confirmed = applyFact(tx, bankClaimOperator, targetPayment, command.amountCents(),
+                command.payeeRef(), bankReference, command.receivedAt());
+        closeSiblingSubmittedVouchers(tx, confirmed, bankClaimOperator.userId(), bankReference, null);
+        return confirmed;
+    }
+
+    private PaymentOrder createAndConfirmBankClaim(Repository tx, Actor bankClaimOperator, TradeOrder order,
+            String bankReference, ScalarRequests.BankClaim command) {
+        require((order.stateEnum().isPayableWindow() || order.stateEnum().isCancelled())
+                && order.paymentStateEnum() == OrderPaymentState.UNPAID,
+                TradeErrorCode.ORDER_NOT_PAYABLE);
+        var initialState = order.stateEnum() == TradeOrderState.CANCELLED
+                ? PaymentOrderState.CLOSED
+                : PaymentOrderState.PENDING;
+        var paymentOrder = new PaymentOrder("pay_" + order.id(), 0, order.ownerId(), order.merchantId(),
+                order.id(), PaymentChannel.BANK.name(), order.payeeRef(), order.totalCents(),
+                initialState.name(), null, null, 0, null, null, null);
+        tx.save(paymentOrder, -1);
+        return applyFact(tx, bankClaimOperator, paymentOrder, command.amountCents(),
+                command.payeeRef(), bankReference, command.receivedAt());
     }
     public PaymentOrder testConfirm(Actor financeOperator, String key, ScalarRequests.TestPayment command) {
         return commandKernel.write(financeOperator, CommandId.PAYMENT_TEST_CONFIRM, key, command, PaymentOrder.class,

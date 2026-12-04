@@ -16,6 +16,7 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceProfileState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
+import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
@@ -114,39 +115,7 @@ public final class InvoiceCases {
             require(invoicableCents > 0, InvoiceErrorCode.INVOICE_AMOUNT_INVALID);
 
             // 2. 固化抬头快照（引用本人有效抬头档案或本次直填字段）
-            String invoiceType;
-            String buyerKind;
-            String title;
-            String taxId;
-            String email;
-            String bankName;
-            String bankAccount;
-            String registerAddress;
-            String registerPhone;
-            if (command.profileId() != null && !command.profileId().isBlank()) {
-                var profile = tx.get(InvoiceProfile.class, command.profileId().strip());
-                authorization.owner(buyer, profile);
-                require(profile.isActive(), InvoiceErrorCode.INVOICE_PROFILE_DELETED);
-                invoiceType = profile.invoiceType();
-                buyerKind = profile.buyerKind();
-                title = profile.title();
-                taxId = profile.taxId();
-                email = profile.email();
-                bankName = profile.bankName();
-                bankAccount = profile.bankAccount();
-                registerAddress = profile.registerAddress();
-                registerPhone = profile.registerPhone();
-            } else {
-                invoiceType = command.invoiceType();
-                buyerKind = command.buyerKind();
-                title = command.title();
-                taxId = command.taxId();
-                email = command.email();
-                bankName = command.bankName();
-                bankAccount = command.bankAccount();
-                registerAddress = command.registerAddress();
-                registerPhone = command.registerPhone();
-            }
+            InvoiceHeaderSnapshot header = resolveHeaderSnapshot(tx, buyer, command);
 
             // 3. 首次创建开票申请或在驳回/全额核验红冲后发起新一轮重提
             String invoiceId = invoiceIdForOrder(order.id());
@@ -155,22 +124,50 @@ public final class InvoiceCases {
             if (existing.isEmpty()) {
                 saved = InvoiceRequest.create(
                         invoiceId, buyer.userId(), order.merchantId(), order.id(), invoicableCents,
-                        invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress,
-                        registerPhone,
+                        header.invoiceType(), header.buyerKind(), header.title(), header.taxId(), header.email(),
+                        header.bankName(), header.bankAccount(), header.registerAddress(), header.registerPhone(),
                         runtime.now());
                 tx.save(saved, -1);
             } else {
                 var current = existing.get();
                 saved = current.resubmit(
                         invoicableCents,
-                        invoiceType, buyerKind, title, taxId, email, bankName, bankAccount, registerAddress,
-                        registerPhone,
+                        header.invoiceType(), header.buyerKind(), header.title(), header.taxId(), header.email(),
+                        header.bankName(), header.bankAccount(), header.registerAddress(), header.registerPhone(),
                         runtime.now());
                 tx.save(saved, current.version());
             }
             eventJournal.emit(tx, buyer, OutboxEventType.INVOICE_REQUESTED, saved);
             return saved;
         }, (tx, committed) -> authorization.owner(buyer, committed));
+    }
+
+    private record InvoiceHeaderSnapshot(
+            String invoiceType,
+            String buyerKind,
+            String title,
+            String taxId,
+            String email,
+            String bankName,
+            String bankAccount,
+            String registerAddress,
+            String registerPhone) {}
+
+    private InvoiceHeaderSnapshot resolveHeaderSnapshot(
+            ReadRepository tx, Actor buyer, ScalarRequests.InvoiceRequestCreate command) {
+        if (command.profileId() != null && !command.profileId().isBlank()) {
+            var profile = tx.get(InvoiceProfile.class, command.profileId().strip());
+            authorization.owner(buyer, profile);
+            require(profile.isActive(), InvoiceErrorCode.INVOICE_PROFILE_DELETED);
+            return new InvoiceHeaderSnapshot(
+                    profile.invoiceType(), profile.buyerKind(), profile.title(), profile.taxId(),
+                    profile.email(), profile.bankName(), profile.bankAccount(),
+                    profile.registerAddress(), profile.registerPhone());
+        }
+        return new InvoiceHeaderSnapshot(
+                command.invoiceType(), command.buyerKind(), command.title(), command.taxId(),
+                command.email(), command.bankName(), command.bankAccount(),
+                command.registerAddress(), command.registerPhone());
     }
 
     public InvoiceRequest issue(Actor invoiceIssuer, String key, ScalarRequests.InvoiceIssue command) {
