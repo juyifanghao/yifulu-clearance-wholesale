@@ -45,7 +45,7 @@ export function ProductDetailActionBar({
               已选 <b>{matrixSummary.selectedSkuCount}</b> 款规格 · 共{" "}
               <b>{matrixSummary.totalQty}</b> {unit}
             </span>
-            {detail.mixedPolicy?.enabled && (
+            {detail.mixedPolicy?.enabled && matrixSummary.inPolicyCount > 0 && (
               <small
                 className={
                   matrixSummary.mixSatisfied
@@ -53,9 +53,11 @@ export function ProductDetailActionBar({
                     : "sf-mix-tag-pending"
                 }
               >
-                {matrixSummary.mixSatisfied
-                  ? "已满混批门槛"
-                  : "可先加入进货单与本店其他商品凑混批"}
+                {matrixSummary.unitConflict
+                  ? `混批单位不一致（规则要求：${detail.mixedPolicy.quantityUnit || unit}）`
+                  : matrixSummary.mixSatisfied
+                    ? "已满混批门槛"
+                    : "可先加入进货单与本店其他商品凑混批"}
               </small>
             )}
           </div>

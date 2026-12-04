@@ -374,9 +374,13 @@ test("productDetailMatrix: computes tier pricing, quantity/amount mixed policies
   assert.equal(singleCannotWaive.addCartError, "");
 
   // AMOUNT policy threshold check + stock overflow + tier match
+  const amountSiblings = siblings.map((sku) => ({
+    ...sku,
+    mixedGroupId: "mix_amt",
+  }));
   const amountUnder = detailMatrix.computeProductDetailMatrix({
     isMultiSku: true,
-    siblings,
+    siblings: amountSiblings,
     skuDrafts: { lst_sku_a: "20", lst_sku_b: "0" },
     mixedPolicy: {
       id: "mix_amt",

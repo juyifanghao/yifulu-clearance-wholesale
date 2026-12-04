@@ -337,6 +337,7 @@ export function ProductDetailModal({
           </div>
 
           <ProductDetailLowerTabs
+            key={itemResetSeq}
             detail={detail}
             isClearance={isClearance}
             unit={unit}
@@ -344,12 +345,12 @@ export function ProductDetailModal({
             stepQty={stepQty}
             mixedBanner={mixedBanner}
             deadlineInfo={deadlineInfo}
-            resetSeq={itemResetSeq}
           />
         </section>
       )}
 
       <ProductInquiryDrawer
+        key={`${activeId}:${itemResetSeq}`}
         mode={panelState.mode}
         openToken={panelState.openToken}
         hidden={Boolean(unavailableReason)}

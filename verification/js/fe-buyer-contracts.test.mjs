@@ -507,3 +507,4 @@ test("Issue #194 web parity: formatBuyerInvoiceReason strips internal refund_as_
 });
 
 import "./fe-product-detail.test.mjs";
+import "./fe-product-detail-invariants.test.mjs";

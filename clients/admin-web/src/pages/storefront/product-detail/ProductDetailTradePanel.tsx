@@ -25,6 +25,7 @@ import {
   computeSnappedMatrixQty,
   computeSteppedMatrixQty,
   defaultInitialQty,
+  isSkuMinWaived,
   resolveAddCartEntries,
   resolveBatchIdemKey,
   resolveBuyNowSelections,
@@ -113,6 +114,20 @@ export function ProductDetailTradePanel({
     signature: string;
     key: string;
   } | null>(null);
+  const cartInFlightRef = useRef(false);
+  const activeRef = useRef(true);
+  const itemResetSeqRef = useRef(itemResetSeq);
+
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    itemResetSeqRef.current = itemResetSeq;
+  }, [itemResetSeq]);
 
   const [skuDrafts, setSkuDrafts] = useState<Record<string, string>>(() => ({
     [initialItem.id]: String(Math.max(1, initialItem.minOrderQty || 1)),
@@ -242,7 +257,7 @@ export function ProductDetailTradePanel({
       sku,
       skuDrafts[sku.listingId],
       delta,
-      matrixSummary.waiveMin,
+      isSkuMinWaived(sku, matrixSummary, detail.mixedPolicy),
     );
     if (next === null) return;
     setSkuDrafts((prev) => ({ ...prev, [sku.listingId]: String(next) }));
@@ -253,7 +268,7 @@ export function ProductDetailTradePanel({
     const snapped = computeSnappedMatrixQty(
       sku,
       skuDrafts[sku.listingId],
-      matrixSummary.waiveMin,
+      isSkuMinWaived(sku, matrixSummary, detail.mixedPolicy),
     );
     setSkuDrafts((prev) => ({ ...prev, [sku.listingId]: String(snapped) }));
   };
@@ -279,7 +294,7 @@ export function ProductDetailTradePanel({
   };
 
   const triggerAddCart = async () => {
-    if (unavailableReason) return;
+    if (unavailableReason || cartInFlightRef.current) return;
     const resolved = resolveAddCartEntries({
       isMultiSku,
       detail,
@@ -299,14 +314,28 @@ export function ProductDetailTradePanel({
       signature,
     );
     const idemKey = pendingBatchIdemKeyRef.current.key;
+    const requestResetSeq = itemResetSeqRef.current;
 
     const execute = async () => {
+      if (
+        cartInFlightRef.current ||
+        !activeRef.current ||
+        itemResetSeqRef.current !== requestResetSeq
+      ) {
+        return;
+      }
+      cartInFlightRef.current = true;
       setCartBusy(true);
       clearErrors();
       try {
         await onAddBatchToCart(entriesToAdd, idemKey);
-        pendingBatchIdemKeyRef.current = null;
+        if (itemResetSeqRef.current === requestResetSeq) {
+          pendingBatchIdemKeyRef.current = null;
+        }
       } catch (cause) {
+        if (!activeRef.current || itemResetSeqRef.current !== requestResetSeq) {
+          return;
+        }
         if (isListingUnavailableError(cause)) {
           const unavailableMsg = resolveListingUnavailableMessage(cause);
           const singleActiveListing =
@@ -324,7 +353,10 @@ export function ProductDetailTradePanel({
         setInlineError(msg);
         onNotify(msg, "warning");
       } finally {
-        setCartBusy(false);
+        cartInFlightRef.current = false;
+        if (activeRef.current) {
+          setCartBusy(false);
+        }
       }
     };
 
