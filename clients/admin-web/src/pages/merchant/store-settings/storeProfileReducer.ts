@@ -138,6 +138,8 @@ export function storeProfileReducer(
         logoPreview: null,
         approvedCategories: [],
         storefrontLoadError: null,
+        savingShop: false,
+        uploadingLogo: false,
         shopError: "",
       };
     case "LOAD_START":
@@ -191,4 +193,53 @@ export function storeProfileReducer(
     case "SAVE_END":
       return { ...state, savingShop: false };
   }
+}
+
+export interface MerchantWriteGate {
+  epoch: number;
+  mounted: boolean;
+  savingShop: boolean;
+  uploadingLogo: boolean;
+  togglingIds: Set<string>;
+  copyTimer: number | null;
+}
+
+export function createMerchantWriteGate(): MerchantWriteGate {
+  return {
+    epoch: 0,
+    mounted: true,
+    savingShop: false,
+    uploadingLogo: false,
+    togglingIds: new Set<string>(),
+    copyTimer: null,
+  };
+}
+
+export function resetMerchantWriteGate(gate: MerchantWriteGate): void {
+  gate.epoch += 1;
+  gate.savingShop = false;
+  gate.uploadingLogo = false;
+  gate.togglingIds.clear();
+  if (gate.copyTimer !== null) {
+    window.clearTimeout(gate.copyTimer);
+    gate.copyTimer = null;
+  }
+}
+
+export function isGateActive(gate: MerchantWriteGate, reqEpoch: number): boolean {
+  return gate.mounted && gate.epoch === reqEpoch;
+}
+
+export function validateStorefrontSave(
+  profile: StoreProfileState,
+  canEditShop: boolean,
+  canSaveStorefrontState: boolean,
+): string | null {
+  if (profile.storefrontLoadError || profile.loadingShop) {
+    return "店铺原资料尚未成功加载，请点击重新加载后再修改保存";
+  }
+  if (!canEditShop) return "当前岗位无店铺资料编辑权限";
+  if (!canSaveStorefrontState) return "商家尚未通过准入审核，暂不可保存公开店铺资料";
+  if (!profile.shopName.trim()) return "请填写公开展示店铺名称";
+  return null;
 }
