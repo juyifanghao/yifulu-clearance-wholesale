@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type AccessContext, ANONYMOUS_ACCESS, hasAnyPermission, hasPermission } from "../../domain/accessControl";
 import { Icon, QueryErrorBanner } from "../../components/ui";
 import { api } from "../../services/api";
@@ -56,6 +56,7 @@ export function SuppliersPage({
   const [query, setQuery] = useState("");
   const [filterSupplierId, setFilterSupplierId] = useState("");
   const [csvBusy, setCsvBusy] = useState(false);
+  const [keyOpBusy, setKeyOpBusy] = useState(false);
   const [overlay, setOverlay] = useState<ActiveSupplierOverlay>(null);
   const [feed, setFeed] = useState<SuppliersFeedState>(() => ({
     loading: Boolean(api.isLive()),
@@ -70,21 +71,31 @@ export function SuppliersPage({
   const effectiveMerchantId = merchantId || "m-001";
   const canManageSuppliers = hasPermission(access, "merchant.staff.manage");
   const canReadDispatches = hasAnyPermission(access, ["merchant.order.read", "merchant.order.ship"]);
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const { nextEpoch, isCurrent } = useRequestEpoch(
+    `${effectiveMerchantId}:${filterSupplierId}`,
+  );
+  const loadingMoreRef = useRef(false);
+  const csvBusyRef = useRef(false);
+  const keyOpBusyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const merchantRef = useRef(effectiveMerchantId);
 
   useEffect(() => {
-    setFeed({
-      loading: Boolean(api.isLive()),
-      loadError: null,
-      suppliers: [],
-      dispatches: [],
-      dispatchesNextCursor: null,
-      loadingMoreDispatches: false,
-      report: null,
-    });
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
+    merchantRef.current = effectiveMerchantId;
+    loadingMoreRef.current = false;
+    keyOpBusyRef.current = false;
+    setKeyOpBusy(false);
+    setFeed({ loading: Boolean(api.isLive()), loadError: null, suppliers: [], dispatches: [], dispatchesNextCursor: null, loadingMoreDispatches: false, report: null });
     setFilterSupplierId("");
     setOverlay(null);
   }, [effectiveMerchantId]);
+
+  useEffect(() => { loadingMoreRef.current = false; }, [filterSupplierId]);
 
   const supplierNames = useMemo(
     () => new Map(feed.suppliers.map((item) => [item.id, item.name])),
@@ -103,7 +114,13 @@ export function SuppliersPage({
       setFeed((prev) => ({ ...prev, loading: false }));
       return;
     }
-    setFeed((prev) => ({ ...prev, loading: true, loadError: null }));
+    setFeed((prev) => ({
+      ...prev,
+      loading: true,
+      loadingMoreDispatches: false,
+      loadError: null,
+    }));
+    loadingMoreRef.current = false;
     try {
       const [supItems, dispPage, reconReport] = await Promise.all([
         loadMerchantSuppliers(merchantId, signal),
@@ -139,18 +156,27 @@ export function SuppliersPage({
   }, [loadAll]);
 
   const handleLoadMoreDispatches = async () => {
-    if (!feed.dispatchesNextCursor || feed.loadingMoreDispatches || !merchantId) {
+    if (
+      loadingMoreRef.current ||
+      feed.loading ||
+      !feed.dispatchesNextCursor ||
+      feed.loadingMoreDispatches ||
+      !merchantId
+    ) {
       return;
     }
     const activeMerchant = merchantId;
     const cursor = feed.dispatchesNextCursor;
+    const { epoch, signal } = nextEpoch();
+    loadingMoreRef.current = true;
     setFeed((prev) => ({ ...prev, loadingMoreDispatches: true }));
     try {
       const next = await loadMerchantDispatchesPage(activeMerchant, {
         supplierId: filterSupplierId || undefined,
         cursor,
+        signal,
       });
-      if (activeMerchant !== merchantId) return;
+      if (!isCurrent(epoch)) return;
       setFeed((prev) => {
         const seen = new Set(prev.dispatches.map((d) => d.id));
         return {
@@ -163,14 +189,19 @@ export function SuppliersPage({
         };
       });
     } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
       onNotify(formatMerchantError(cause, "加载更多代发派单失败"), "warning");
     } finally {
-      setFeed((prev) => ({ ...prev, loadingMoreDispatches: false }));
+      if (isCurrent(epoch)) {
+        loadingMoreRef.current = false;
+        setFeed((prev) => ({ ...prev, loadingMoreDispatches: false }));
+      }
     }
   };
 
   const handleDownloadCsv = async () => {
-    if (!merchantId && api.isLive()) return;
+    if (csvBusyRef.current || (!merchantId && api.isLive())) return;
+    csvBusyRef.current = true;
     setCsvBusy(true);
     try {
       if (api.isLive() && merchantId) {
@@ -181,11 +212,16 @@ export function SuppliersPage({
       } else {
         exportOfflineReconciliationCsv(feed.report, feed.suppliers);
       }
-      onNotify("供应商代发对账单 CSV 已开始下载", "success");
+      if (mountedRef.current) {
+        onNotify("供应商代发对账单 CSV 已开始下载", "success");
+      }
     } catch (cause) {
-      onNotify(formatMerchantError(cause, "导出对账 CSV 失败"), "warning");
+      if (mountedRef.current) {
+        onNotify(formatMerchantError(cause, "导出对账 CSV 失败"), "warning");
+      }
     } finally {
-      setCsvBusy(false);
+      csvBusyRef.current = false;
+      if (mountedRef.current) setCsvBusy(false);
     }
   };
 
@@ -315,6 +351,11 @@ export function SuppliersPage({
         ) : tab === "suppliers" ? (
           <SupplierDirectoryTab
             key={effectiveMerchantId}
+            effectiveMerchantId={effectiveMerchantId}
+            keyOpBusy={keyOpBusy}
+            keyOpBusyRef={keyOpBusyRef}
+            onKeyOpBusyChange={(v) => { if (mountedRef.current) setKeyOpBusy(v); }}
+            isPageActive={(mId) => mountedRef.current && merchantRef.current === mId}
             suppliers={filteredSuppliers}
             canManageSuppliers={canManageSuppliers}
             onEdit={(item) => setOverlay({ kind: "edit", mode: "edit", item })}

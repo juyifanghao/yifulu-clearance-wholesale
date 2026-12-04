@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOverlayLayer } from "../../../components/Overlays";
 import type { ToastMessage } from "../../../types";
 import { copyTextToClipboard } from "../shared";
@@ -23,6 +23,19 @@ export function SupplierApiKeyModal({
 }: SupplierApiKeyModalProps) {
   const modalRef = useRef<HTMLDivElement | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useOverlayLayer(true, {
     onEscape: onClose,
@@ -32,9 +45,16 @@ export function SupplierApiKeyModal({
 
   const handleCopyKeyField = async (field: string, value: string) => {
     const ok = await copyTextToClipboard(value);
+    if (!mountedRef.current) return;
     if (ok) {
       setCopiedField(field);
-      window.setTimeout(() => setCopiedField(null), 1600);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current) setCopiedField(null);
+      }, 1600);
       onNotify("已复制到剪贴板", "success");
     } else {
       onNotify("当前环境不支持自动复制，请手动复制", "warning");

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "../../../components/ui";
 import { api } from "../../../services/api";
 import type { SupplierItem, ToastMessage } from "../../../types";
@@ -45,6 +45,15 @@ export function SupplierFormDrawer({
   );
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const dirty =
     mode === "create"
@@ -64,10 +73,12 @@ export function SupplierFormDrawer({
 
   const submitSupplierForm = async (event: FormEvent) => {
     event.preventDefault();
+    if (submittingRef.current) return;
     if (!formName.trim()) {
       setModalError("请填写代发供应商名称");
       return;
     }
+    submittingRef.current = true;
     setBusy(true);
     setModalError("");
     try {
@@ -90,6 +101,7 @@ export function SupplierFormDrawer({
             note: formNote.trim() || null,
           });
         }
+        if (!mountedRef.current) return;
         await onLiveSaved();
       } else if (mode === "create") {
         onMockCreated({
@@ -111,15 +123,19 @@ export function SupplierFormDrawer({
           note: formNote.trim() || null,
         });
       }
+      if (!mountedRef.current) return;
       onNotify(
         mode === "create" ? "代发供应商已建档" : "代发供应商资料已更新",
         "success",
       );
       onClose();
     } catch (cause) {
-      setModalError(formatMerchantError(cause, "保存代发供应商失败"));
+      if (mountedRef.current) {
+        setModalError(formatMerchantError(cause, "保存代发供应商失败"));
+      }
     } finally {
-      setBusy(false);
+      submittingRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 

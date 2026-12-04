@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "../../../components/ui";
 import { api } from "../../../services/api";
 import type { SupplierItem, ToastMessage } from "../../../types";
@@ -29,13 +29,24 @@ export function SupplierStateDrawer({
   const [stateReason, setStateReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const submitStateChange = async (event: FormEvent) => {
     event.preventDefault();
+    if (submittingRef.current) return;
     if (!stateReason.trim()) {
       setModalError("请选择或填写状态变更原因");
       return;
     }
+    submittingRef.current = true;
     setBusy(true);
     setModalError("");
     try {
@@ -45,19 +56,24 @@ export function SupplierStateDrawer({
           state: nextState,
           reason: stateReason.trim(),
         });
+        if (!mountedRef.current) return;
         await onLiveSaved();
       } else {
         onMockUpdated(item.id, nextState);
       }
+      if (!mountedRef.current) return;
       onNotify(
         nextState === "ACTIVE" ? "代发供应商已恢复启用" : "代发供应商已停用",
         "info",
       );
       onClose();
     } catch (cause) {
-      setModalError(formatMerchantError(cause, "变更供应商状态失败"));
+      if (mountedRef.current) {
+        setModalError(formatMerchantError(cause, "变更供应商状态失败"));
+      }
     } finally {
-      setBusy(false);
+      submittingRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 

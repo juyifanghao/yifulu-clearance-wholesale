@@ -583,3 +583,393 @@ test("SuppliersPage: supplier CRUD, member tag binding, state toggle, key rotati
     { supplierId: "sup_active_1" },
   ]);
 });
+
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test("W2C-04-fix RED/GREEN: handleLoadMoreDispatches guards filterSupplierId switch, merchant switch, and rapid double-click", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  const staleFilterPage2 = createDeferred();
+  let page2Calls = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const href = String(url);
+    if (href.includes("view=suppliers")) {
+      return Response.json({ data: { items: SAMPLE_SUPPLIERS, nextCursor: null } });
+    }
+    if (href.includes("/api/reports/supplier-reconciliation")) {
+      return Response.json({ data: SAMPLE_REPORT });
+    }
+    if (href.includes("view=dispatches") && href.includes("cursor=cur_all_1")) {
+      page2Calls += 1;
+      await staleFilterPage2.promise;
+      return Response.json({
+        data: {
+          items: [
+            {
+              id: "dsp_stale_sup1",
+              version: 1,
+              orderId: "ord_stale_1",
+              merchantId: "m_sup_1",
+              supplierId: "sup_disabled_2",
+              state: "PENDING",
+              receiver: "过期分页客户",
+              phone: "13600009999",
+              address: "过期地址",
+              lines: [{ lineId: "ls1", title: "串筛选商品", quantity: 5 }],
+              shipped: {},
+            },
+          ],
+          nextCursor: "cur_stale_2",
+        },
+      });
+    }
+    if (href.includes("view=dispatches") && href.includes("supplierId=sup_disabled_2")) {
+      return Response.json({
+        data: {
+          items: [
+            {
+              id: "dsp_sup2_only",
+              version: 1,
+              orderId: "ord_sup2",
+              merchantId: "m_sup_1",
+              supplierId: "sup_disabled_2",
+              state: "SHIPPED",
+              receiver: "二厂收件人",
+              phone: "13600002222",
+              address: "杭州",
+              lines: [{ lineId: "l2", title: "二厂专供件", quantity: 10 }],
+              shipped: { l2: 10 },
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    }
+    if (href.includes("view=dispatches")) {
+      return Response.json({
+        data: { items: SAMPLE_DISPATCHES, nextCursor: "cur_all_1" },
+      });
+    }
+    return Response.json({ data: {} });
+  });
+
+  await act(async () => {
+    dom.root.render(
+      React.createElement(SuppliersPage, {
+        merchantId: "m_sup_1",
+        access: makeAccess(["merchant.order.read"]),
+        onNotify: () => {},
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+  });
+
+  const dispTab = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("代发派单"),
+  )[0];
+  act(() => dom.reactProps(dispTab).onClick());
+
+  const loadMoreBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "加载更多",
+  )[0];
+  assert.ok(loadMoreBtn);
+
+  // Rapid same-frame double click must fire ONLY 1 cursor fetch
+  act(() => {
+    dom.reactProps(loadMoreBtn).onClick();
+    dom.reactProps(loadMoreBtn).onClick();
+  });
+  assert.equal(page2Calls, 1, "rapid double-click on 加载更多 must send only 1 request");
+
+  // Switch supplier filter while previous page 2 is still in-flight
+  const supSelect = dom.findAll(
+    (el) => el.tagName === "SELECT" && el.getAttribute("aria-label") === "按供应商筛选",
+  )[0];
+  assert.ok(supSelect);
+  await act(async () => {
+    dom.reactProps(supSelect).onChange({ target: { value: "sup_disabled_2" } });
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.match(dom.container.textContent, /二厂专供件/);
+
+  // Stale page 2 from unfiltered query resolves late -> MUST NOT pollute sup_disabled_2 view or overwrite null cursor
+  await act(async () => {
+    staleFilterPage2.resolve();
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.doesNotMatch(
+    dom.container.textContent,
+    /串筛选商品/,
+    "stale unfiltered page 2 must NOT append into filtered supplier dispatches",
+  );
+  const strayLoadMore = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "加载更多",
+  );
+  assert.equal(strayLoadMore.length, 0, "stale cursor must NOT overwrite null cursor after filter change");
+});
+
+test("W2C-04-fix RED/GREEN: synchronous re-entry guard prevents duplicate key rotation and form creation on rapid double-click", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  const rotateDeferred = createDeferred();
+  const createDeferredReq = createDeferred();
+  let rotateCalls = 0;
+  let createCalls = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const href = String(url);
+    if (href.includes("view=suppliers")) {
+      return Response.json({ data: { items: SAMPLE_SUPPLIERS, nextCursor: null } });
+    }
+    if (href.includes("/api-key")) {
+      rotateCalls += 1;
+      await rotateDeferred.promise;
+      return Response.json({
+        data: {
+          supplierId: "sup_active_1",
+          apiKey: `sk_rot_${rotateCalls}`,
+          apiKeyPrefix: "sk_rot_",
+        },
+      });
+    }
+    if (href.includes("/api/commands/supplier.create")) {
+      createCalls += 1;
+      await createDeferredReq.promise;
+      return Response.json({ data: { id: `sup_new_${createCalls}` } });
+    }
+    return Response.json({ data: { items: [], nextCursor: null } });
+  });
+
+  await act(async () => {
+    dom.root.render(
+      React.createElement(SuppliersPage, {
+        merchantId: "m_sup_1",
+        access: makeAccess(["merchant.staff.manage"]),
+        onNotify: () => {},
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+  });
+
+  // 1. Rapid double-click on 轮换密钥
+  const rotateBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "轮换密钥",
+  )[0];
+  act(() => {
+    dom.reactProps(rotateBtn).onClick();
+    dom.reactProps(rotateBtn).onClick();
+  });
+  await act(async () => {
+    rotateDeferred.resolve();
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.equal(rotateCalls, 1, "rapid double-click on 轮换密钥 must issue exactly 1 API key");
+
+  // Close key modal, open create drawer, fire onSubmit twice synchronously
+  const closeKeyBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("我已妥善保存"),
+  )[0];
+  act(() => dom.reactProps(closeKeyBtn).onClick());
+
+  const addBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("新增代发供应商"),
+  )[0];
+  act(() => dom.reactProps(addBtn).onClick());
+
+  const nameInput = dom.findAll(
+    (el) => el.tagName === "INPUT" && String(el.getAttribute("placeholder") ?? "").includes("直发一厂"),
+  )[0];
+  act(() => dom.reactProps(nameInput).onChange({ target: { value: "双点防重测试厂" } }));
+
+  const form = dom.findAll((el) => el.tagName === "FORM")[0];
+  act(() => {
+    dom.reactProps(form).onSubmit({ preventDefault: () => {} });
+    dom.reactProps(form).onSubmit({ preventDefault: () => {} });
+  });
+  await act(async () => {
+    createDeferredReq.resolve();
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.equal(createCalls, 1, "double submit on SupplierFormDrawer must send exactly 1 supplier.create");
+});
+
+test("W2C-04-fix RED/GREEN: SupplierApiKeyModal clears copy-feedback timer on unmount and rapid re-copy", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => false);
+
+  const timers = new Map();
+  let seq = 0;
+  globalThis.window.setTimeout = (fn, delay) => {
+    const id = ++seq;
+    timers.set(id, { fn, delay });
+    return id;
+  };
+  globalThis.window.clearTimeout = (id) => {
+    timers.delete(id);
+  };
+  const origNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { clipboard: { writeText: async () => {} } },
+  });
+  t.after(() => {
+    if (origNav) Object.defineProperty(globalThis, "navigator", origNav);
+    else delete globalThis.navigator;
+  });
+
+  await act(async () => {
+    dom.root.render(
+      React.createElement(SuppliersPage, {
+        merchantId: "m_sup_1",
+        access: makeAccess(["merchant.staff.manage"]),
+        onNotify: () => {},
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+  });
+
+  const rotateBtn = dom.findAll(
+    (el) =>
+      el.tagName === "BUTTON" &&
+      (el.textContent.trim() === "轮换密钥" || el.textContent.trim() === "签发密钥"),
+  )[0];
+  assert.ok(rotateBtn, "expected rotate/issue key button in mock mode");
+  await act(async () => {
+    await dom.reactProps(rotateBtn).onClick();
+  });
+
+  const copyIdBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("复制 ID"),
+  )[0];
+  const copyKeyBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("复制密钥"),
+  )[0];
+  assert.ok(copyIdBtn && copyKeyBtn);
+
+  await act(async () => {
+    await dom.reactProps(copyIdBtn).onClick();
+    await dom.reactProps(copyKeyBtn).onClick();
+  });
+  assert.equal(timers.size, 1, "rapid re-copy must clear previous copy timer instead of stacking");
+
+  // Closing modal must clear the active copy timer
+  const closeBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("我已妥善保存"),
+  )[0];
+  act(() => dom.reactProps(closeBtn).onClick());
+  assert.equal(timers.size, 0, "unmounting SupplierApiKeyModal must clear pending copy timer");
+});
+
+test("W2C-04-fix GREEN: rotate key preserves mutex across tab switches and still fires toast across slow reload skeleton", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  let rotateCalls = 0;
+  let loadCount = 0;
+  const rotateGate = createDeferred();
+  const reloadGate = createDeferred();
+  const notifications = [];
+
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const href = String(url);
+    if (href.includes("view=suppliers")) {
+      loadCount += 1;
+      if (loadCount >= 2) await reloadGate.promise;
+      return Response.json({
+        data: {
+          items: [
+            {
+              id: "sup_tab_1",
+              version: 1,
+              merchantId: "m_sup_tab",
+              name: "切页防重厂",
+              state: "ACTIVE",
+              memberUserIds: [],
+              apiKeyPrefix: "sk_old",
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    }
+    if (href.includes("/api/suppliers/sup_tab_1/api-key")) {
+      rotateCalls += 1;
+      await rotateGate.promise;
+      return Response.json({
+        data: {
+          supplierId: "sup_tab_1",
+          apiKey: "sk_sup_live_new_999",
+          apiKeyPrefix: "sk_new",
+        },
+      });
+    }
+    if (href.includes("view=fulfillmentDispatches")) {
+      return Response.json({ data: { items: [], nextCursor: null } });
+    }
+    if (href.includes("/api/reports/supplier-reconciliation")) {
+      return Response.json({
+        data: { rows: [], summary: { totalDispatches: 0, totalQty: 0, totalCostCents: 0 } },
+      });
+    }
+    return Response.json({ data: {} });
+  });
+
+  await act(async () => {
+    dom.root.render(
+      React.createElement(SuppliersPage, {
+        merchantId: "m_sup_tab",
+        access: makeAccess(["merchant.staff.manage", "merchant.order.read"]),
+        onNotify: (msg) => notifications.push(msg),
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+  });
+
+  const findRotateBtn = () =>
+    dom.findAll((el) => el.tagName === "BUTTON" && el.textContent.trim() === "轮换密钥")[0];
+  const findTabBtn = (label) =>
+    dom.findAll(
+      (el) =>
+        el.tagName === "BUTTON" &&
+        !el.textContent.includes("新增") &&
+        el.textContent.includes(label),
+    )[0];
+
+  const btn1 = findRotateBtn();
+  assert.ok(btn1, "expected rotate key button");
+  act(() => dom.reactProps(btn1).onClick());
+  assert.equal(rotateCalls, 1);
+
+  // Switch away to dispatches tab and back to suppliers while rotate is still in flight
+  act(() => dom.reactProps(findTabBtn("代发派单")).onClick());
+  act(() => dom.reactProps(findTabBtn("代发供应商")).onClick());
+
+  const btnAfterSwitch = findRotateBtn();
+  assert.ok(btnAfterSwitch, "expected rotate key button after switching back");
+  act(() => dom.reactProps(btnAfterSwitch).onClick());
+  assert.equal(rotateCalls, 1, "tab switch while rotate is in flight must NOT bypass keyOpBusyRef mutex");
+
+  // Resolve rotate -> triggers loadAll() which mounts skeleton and unmounts SupplierDirectoryTab
+  await act(async () => {
+    rotateGate.resolve();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  // Resolve slow reload -> toast MUST still fire even though SupplierDirectoryTab unmounted during loading skeleton
+  await act(async () => {
+    reloadGate.resolve();
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.ok(
+    notifications.some((m) => m.includes("已签发新的打单回调密钥")),
+    `expected success toast after slow reload skeleton, got: ${JSON.stringify(notifications)}`,
+  );
+});

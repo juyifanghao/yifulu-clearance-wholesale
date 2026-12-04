@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { CopyId, EmptyState } from "../../../components/ui";
 import { api } from "../../../services/api";
 import type { SupplierItem, ToastMessage } from "../../../types";
@@ -6,6 +6,11 @@ import { formatMerchantError } from "../merchantApi";
 import type { IssuedSupplierKeyInfo } from "./SupplierApiKeyModal";
 
 export interface SupplierDirectoryTabProps {
+  effectiveMerchantId: string;
+  keyOpBusy: boolean;
+  keyOpBusyRef: MutableRefObject<boolean>;
+  onKeyOpBusyChange: (busy: boolean) => void;
+  isPageActive: (merchantId: string) => boolean;
   suppliers: SupplierItem[];
   canManageSuppliers: boolean;
   onEdit: (item: SupplierItem) => void;
@@ -18,6 +23,11 @@ export interface SupplierDirectoryTabProps {
 }
 
 export function SupplierDirectoryTab({
+  effectiveMerchantId,
+  keyOpBusy: busy,
+  keyOpBusyRef,
+  onKeyOpBusyChange: setBusy,
+  isPageActive,
   suppliers,
   canManageSuppliers,
   onEdit,
@@ -29,9 +39,19 @@ export function SupplierDirectoryTab({
   onNotify,
 }: SupplierDirectoryTabProps) {
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleRotateKey = async (item: SupplierItem) => {
+    if (keyOpBusyRef.current) return;
+    const activeMerchant = effectiveMerchantId;
+    keyOpBusyRef.current = true;
     setBusy(true);
     try {
       const issued = api.isLive()
@@ -41,6 +61,7 @@ export function SupplierDirectoryTab({
             apiKey: `sk_sup_demo_${Date.now().toString(36)}`,
             apiKeyPrefix: "sk_sup_d",
           };
+      if (!isPageActive(activeMerchant)) return;
       onKeyIssued({
         supplierName: item.name,
         supplierId: issued.supplierId,
@@ -56,19 +77,30 @@ export function SupplierDirectoryTab({
           ),
         );
       }
-      onNotify("已签发新的打单回调密钥，请立即复制保存", "success");
+      if (isPageActive(activeMerchant)) {
+        onNotify("已签发新的打单回调密钥，请立即复制保存", "success");
+      }
     } catch (cause) {
-      onNotify(formatMerchantError(cause, "签发回调密钥失败"), "warning");
+      if (isPageActive(activeMerchant)) {
+        onNotify(formatMerchantError(cause, "签发回调密钥失败"), "warning");
+      }
     } finally {
-      setBusy(false);
+      if (isPageActive(activeMerchant)) {
+        keyOpBusyRef.current = false;
+        setBusy(false);
+      }
     }
   };
 
   const handleRevokeKey = async (item: SupplierItem) => {
+    if (keyOpBusyRef.current) return;
+    const activeMerchant = effectiveMerchantId;
+    keyOpBusyRef.current = true;
     setBusy(true);
     try {
       if (api.isLive()) {
         await api.runCommand("supplier.revokeApiKey", { supplierId: item.id });
+        if (!isPageActive(activeMerchant)) return;
         await onLiveMutated();
       } else {
         onMockMutated((prev) =>
@@ -77,12 +109,19 @@ export function SupplierDirectoryTab({
           ),
         );
       }
-      setConfirmRevokeId(null);
-      onNotify("已吊销该供应商的打单回调密钥", "info");
+      if (mountedRef.current) setConfirmRevokeId(null);
+      if (isPageActive(activeMerchant)) {
+        onNotify("已吊销该供应商的打单回调密钥", "info");
+      }
     } catch (cause) {
-      onNotify(formatMerchantError(cause, "吊销回调密钥失败"), "warning");
+      if (isPageActive(activeMerchant)) {
+        onNotify(formatMerchantError(cause, "吊销回调密钥失败"), "warning");
+      }
     } finally {
-      setBusy(false);
+      if (isPageActive(activeMerchant)) {
+        keyOpBusyRef.current = false;
+        setBusy(false);
+      }
     }
   };
 
