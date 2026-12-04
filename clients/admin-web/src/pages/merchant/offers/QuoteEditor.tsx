@@ -262,6 +262,23 @@ export function QuoteEditor({
     }
   };
 
+  const handleResubmit = async () => {
+    if (!canEdit || !onResubmit || busyRef.current || uploadingRef.current) return;
+    busyRef.current = true;
+    setError("");
+    setBusy(true);
+    try {
+      await onResubmit();
+    } catch (cause) {
+      if (mountedRef.current) {
+        setError(formatMerchantError(cause, "重新提审失败"));
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
   const stockSubtitle = hasStockAccess
     ? `可售库存 ${product.stock.toLocaleString()} ${product.unit ?? "件"}`
     : canReadInventory
@@ -381,8 +398,8 @@ export function QuoteEditor({
           <button
             type="button"
             className="supplier-outline-button"
-            disabled={!canEdit || busy}
-            onClick={() => void onResubmit()}
+            disabled={!canEdit || busy || uploading}
+            onClick={() => void handleResubmit()}
           >
             直接重新提审
           </button>
@@ -391,7 +408,7 @@ export function QuoteEditor({
           <button
             type="button"
             className="supplier-primary-button"
-            disabled={!canEdit || busy}
+            disabled={!canEdit || busy || uploading}
             onClick={() => void savePricing()}
           >
             {busy ? "保存中…" : canEdit ? "保存并重新审核" : "无编辑权限"}

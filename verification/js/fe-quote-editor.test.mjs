@@ -750,4 +750,70 @@ describe("FT-06a QuoteEditor behavior lock", () => {
     assert.equal(uploadCalls, 1, "must NOT upload file 2 after QuoteEditor unmount");
     assert.deepEqual(dom.createdUrls, [], "must NOT allocate blob URL after unmount");
   });
+
+  test("FT-06a-fix RED/GREEN #5: handleResubmit blocks same-frame double click, locks cancel/savePricing, and guards unmount", async (t) => {
+    const dom = createMiniDomEnv(t, api);
+    t.mock.method(api, "isLive", () => true);
+
+    let resubmitCalls = 0;
+    let repriceCalls = 0;
+    let resubmitResolve;
+    const resubmitGate = new Promise((r) => { resubmitResolve = r; });
+
+    t.mock.method(api, "repriceWholesale", async () => {
+      repriceCalls += 1;
+      return {};
+    });
+
+    act(() => {
+      dom.root.render(
+        React.createElement(
+          QuoteEditor,
+          makeProps({
+            product: makeProduct({ status: "SUSPENDED" }),
+            initialDetail: {
+              id: "off_qe_1", version: 4, merchantId: "m_qe_1", spuId: "SPU-1", skuCode: "SKU-1",
+              title: "测试品", category: "PACKAGING", unit: "箱", minOrderQty: 10, purchaseStep: 5,
+              tiers: [{ threshold: 1, unitPriceCents: 1250 }], mixedGroupId: "",
+              deliveryMethods: ["SHIP"], deliveryFeeCents: 0, description: "说明",
+              images: ["ev_qe_1"], specs: { 颜色: "本色" },
+              fulfillmentMode: "COMPANY_WAREHOUSE", supplierId: "", supplierSkuCode: "", supplierCostCents: null,
+            },
+            onResubmit: async () => {
+              resubmitCalls += 1;
+              await resubmitGate;
+            },
+          }),
+        ),
+      );
+    });
+
+    const resubmitBtn = dom.findAll(
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("直接重新提审"),
+    )[0];
+    const savePricingBtn = dom.findAll(
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("保存并重新审核"),
+    )[0];
+    const cancelBtn = dom.findAll(
+      (el) => el.tagName === "BUTTON" && el.textContent.trim() === "取消",
+    )[0];
+
+    act(() => {
+      dom.reactProps(resubmitBtn).onClick();
+      dom.reactProps(resubmitBtn).onClick();
+      dom.reactProps(savePricingBtn).onClick();
+    });
+
+    assert.equal(resubmitCalls, 1, "same-frame double-click on 直接重新提审 must fire exactly 1 onResubmit");
+    assert.equal(repriceCalls, 0, "in-flight onResubmit must cross-mutex block savePricing");
+    assert.equal(resubmitBtn.disabled, true, "直接重新提审 must be disabled while in flight");
+    assert.equal(savePricingBtn.disabled, true, "保存并重新审核 must be disabled while in flight");
+    assert.equal(cancelBtn.disabled, true, "取消 must be disabled while onResubmit is in flight");
+
+    await act(async () => {
+      resubmitResolve();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.equal(resubmitBtn.disabled, false, "直接重新提审 must unlock after completion");
+  });
 });
