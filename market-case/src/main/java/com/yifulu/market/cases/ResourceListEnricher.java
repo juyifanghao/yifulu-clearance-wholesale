@@ -85,8 +85,29 @@ final class ResourceListEnricher {
         };
     }
 
+    private record ListingEnrichmentBatch(
+            List<Listing> listings,
+            Map<String, WholesaleOffer> offers,
+            Map<String, ClearanceLot> lots,
+            Map<String, InventoryItem> inventories,
+            Map<String, Merchant> merchants,
+            Map<String, Storefront> storefronts,
+            Map<String, Boolean> invPermByMerchant,
+            boolean canReviewCondition) {}
+
     ReadPage enrichListings(ReadRepository tx, Actor actor, ReadPage page, boolean platformScope) {
-        var listings = new ArrayList<Listing>(page.items().size());
+        var batch = loadListingEnrichmentBatch(tx, actor, page.items(), platformScope);
+        Instant now = runtime.now();
+        var enriched = new ArrayList<Object>(batch.listings().size());
+        for (var listing : batch.listings()) {
+            enriched.add(enrichListingRow(listing, batch, now));
+        }
+        return new ReadPage(enriched, page.nextCursor());
+    }
+
+    private ListingEnrichmentBatch loadListingEnrichmentBatch(
+            ReadRepository tx, Actor actor, List<?> items, boolean platformScope) {
+        var listings = new ArrayList<Listing>(items.size());
         var wholesaleIds = new ArrayList<String>();
         var clearanceIds = new ArrayList<String>();
         var merchantIds = new LinkedHashSet<String>();
@@ -95,7 +116,7 @@ final class ResourceListEnricher {
                 && authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_CLEARANCE_REVIEW);
         var invPermByMerchant = new HashMap<String, Boolean>();
         var allowedStockIds = new ArrayList<String>();
-        for (Object raw : page.items()) {
+        for (Object raw : items) {
             var listing = (Listing) raw;
             listings.add(listing);
             if (listing.sceneEnum() == MarketScene.WHOLESALE) {
@@ -123,40 +144,39 @@ final class ResourceListEnricher {
                 : tx.findAll(InventoryItem.class, allowedStockIds);
         var merchants = tx.findAll(Merchant.class, merchantIds);
         var storefronts = tx.findAll(Storefront.class, merchantIds);
-        Instant now = runtime.now();
+        return new ListingEnrichmentBatch(
+                listings, offers, lots, inventories, merchants, storefronts, invPermByMerchant, canReviewCondition);
+    }
 
-        var enriched = new ArrayList<Object>(listings.size());
-        for (var listing : listings) {
-            var row = recordToMap(listing);
-            Object detail = listing.sceneEnum() == MarketScene.WHOLESALE
-                    ? offers.get(listing.targetId())
-                    : lots.get(listing.targetId());
-            boolean canReadInv = Boolean.TRUE.equals(invPermByMerchant.get(listing.merchantId()));
-            var merchant = merchants.get(listing.merchantId());
-            var storefront = storefronts.get(listing.merchantId());
-            String merchantName = resolveMerchantDisplayName(merchant, storefront);
-            boolean expired = listing.sceneEnum() == MarketScene.CLEARANCE
-                    && detail instanceof ClearanceLot lot
-                    && lot.isExpired(now);
-            String effectiveState = listing.stateEnum() == ListingState.PUBLISHED && expired
-                    ? "EXPIRED"
-                    : listing.state();
-            row.put("_detail", detail);
-            row.put("_inventory", canReadInv ? inventories.get(listing.stockId()) : null);
-            if (canReviewCondition && listing.sceneEnum() == MarketScene.CLEARANCE) {
-                var stock = inventories.get(listing.stockId());
-                if (stock != null && stock.conditionReviewPending()) {
-                    row.put("_conditionReviewRequired", true);
-                }
+    private Object enrichListingRow(Listing listing, ListingEnrichmentBatch batch, Instant now) {
+        var row = recordToMap(listing);
+        Object detail = listing.sceneEnum() == MarketScene.WHOLESALE
+                ? batch.offers().get(listing.targetId())
+                : batch.lots().get(listing.targetId());
+        boolean canReadInv = Boolean.TRUE.equals(batch.invPermByMerchant().get(listing.merchantId()));
+        var merchant = batch.merchants().get(listing.merchantId());
+        var storefront = batch.storefronts().get(listing.merchantId());
+        String merchantName = resolveMerchantDisplayName(merchant, storefront);
+        boolean expired = listing.sceneEnum() == MarketScene.CLEARANCE
+                && detail instanceof ClearanceLot lot
+                && lot.isExpired(now);
+        String effectiveState = listing.stateEnum() == ListingState.PUBLISHED && expired
+                ? "EXPIRED"
+                : listing.state();
+        row.put("_detail", detail);
+        row.put("_inventory", canReadInv ? batch.inventories().get(listing.stockId()) : null);
+        if (batch.canReviewCondition() && listing.sceneEnum() == MarketScene.CLEARANCE) {
+            var stock = batch.inventories().get(listing.stockId());
+            if (stock != null && stock.conditionReviewPending()) {
+                row.put("_conditionReviewRequired", true);
             }
-            row.put("_merchantName", merchantName);
-            row.put("_sellerType", merchant != null ? merchant.sellerType().name() : null);
-            row.put("_merchantActive", merchant != null && merchant.stateEnum() == MerchantState.ACTIVE);
-            row.put("_expired", expired);
-            row.put("_effectiveState", effectiveState);
-            enriched.add(row);
         }
-        return new ReadPage(enriched, page.nextCursor());
+        row.put("_merchantName", merchantName);
+        row.put("_sellerType", merchant != null ? merchant.sellerType().name() : null);
+        row.put("_merchantActive", merchant != null && merchant.stateEnum() == MerchantState.ACTIVE);
+        row.put("_expired", expired);
+        row.put("_effectiveState", effectiveState);
+        return row;
     }
 
     ReadPage enrichFinanceMerchants(ReadRepository tx, ReadPage page) {
