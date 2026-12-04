@@ -329,4 +329,16 @@ test("static regression guard: PermissionsPage uses enrich=true for roleBindings
   );
   assert.ok(!pageSrc.includes("style={{"), "PermissionsPage must not use inline styles");
   assert.ok(!sectionSrc.includes("style={{"), "RoleBindingsSection must not use inline styles");
+  for (const sub of [
+    "RoleEditorDrawer.tsx",
+    "PlatformRoleGrantModal.tsx",
+    "RoleBindingModal.tsx",
+    "UserStatusModal.tsx",
+  ]) {
+    const subSrc = read(`clients/admin-web/src/pages/management/permissions/${sub}`);
+    assert.ok(!subSrc.includes("style={{"), `${sub} must not use inline styles`);
+    assert.ok(!subSrc.includes("已授权成员 ${shortId"), `${sub} must not use opaque quick-pick labels`);
+  }
 });
+
+import "./fe-permissions-modals.test.mjs";

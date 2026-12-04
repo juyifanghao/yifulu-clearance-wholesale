@@ -285,11 +285,14 @@ async function registerChecks(ctx) {
         `PlatformFinancePage.tsx coordinator should be <=600 lines, got ${finLines}`,
       );
       const mgmtSubFiles = listWebDirFiles("pages/management");
+      const mgmtPageFiles = mgmtSubFiles.filter(([rel]) =>
+        /^pages\/management\/[^/]+Page\.tsx$/.test(rel),
+      );
       const finSubFiles = listWebDirFiles("pages/finance");
       const finSectionFiles = finSubFiles.filter(([rel]) =>
         /^pages\/finance\/[^/]+Section\.tsx$/.test(rel),
       );
-      assert.strictEqual(mgmtSubFiles.length, 7, "expected 7 management sub-pages");
+      assert.strictEqual(mgmtPageFiles.length, 7, "expected 7 management sub-pages");
       assert.strictEqual(finSectionFiles.length, 5, "expected 5 finance sub-sections");
       for (const [subRel, text] of [...mgmtSubFiles, ...finSubFiles]) {
         const lineCount = text.split(/\r?\n/).length;

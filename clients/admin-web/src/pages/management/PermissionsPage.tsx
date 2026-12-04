@@ -4,30 +4,20 @@ import {
   buildMemberAccountIndex,
   buildQuickPickAccounts,
   formatMemberTargetLabel,
-  formatSelectedAccountHint,
   normalizeRoleBindingItem,
   type RoleBindingMemberItem,
 } from "../../domain/permissionMembers";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../services/api";
 import type { LiveUser, Merchant, ToastMessage } from "../../types";
-import {
-  AccountQuickPickBar, Drawer, ModalDialog, PermissionMatrix, PresetReasonPills,
-} from "../../components/Overlays";
-import {
-  Icon, PageTitle, QueryErrorBanner, shortId,
-} from "../../components/ui";
-import {
-  MERCHANT_PERM_GROUPS, PLATFORM_PERM_GROUPS, PLATFORM_PRESET_ROLE_OPTIONS,
-  ROLE_CODE_LABEL, USER_STATUS_PRESETS,
-} from "../../constants/domainLabels";
+import { Icon, PageTitle, QueryErrorBanner } from "../../components/ui";
+import { ROLE_CODE_LABEL } from "../../constants/domainLabels";
 import { classifyQueryError, type QueryErrorInfo } from "../../utils/useRequestEpoch";
 import { RoleBindingsSection } from "../../components/RoleBindingsSection";
-
-interface RemoteRoleItem {
-  id: string; code: string; name: string; scopeType: string;
-  scopeId: string; permissions: string[]; enabled: boolean;
-}
+import { PlatformRoleGrantModal } from "./permissions/PlatformRoleGrantModal";
+import { RoleBindingModal, type RoleBindRequest } from "./permissions/RoleBindingModal";
+import { RoleEditorDrawer, type RemoteRoleItem, type RoleEditorTarget } from "./permissions/RoleEditorDrawer";
+import { UserStatusModal, type UserStatusRequest } from "./permissions/UserStatusModal";
 
 const DEMO_PLATFORM_ROLES = [
   { id: "demo-admin", name: "平台管理员", scope: "平台全局", members: 2, permissions: 10, color: "blue", bindableRoleId: "role_demo_admin", editableRole: undefined },
@@ -51,35 +41,10 @@ export function PermissionsPage({
   merchants?: Merchant[];
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  const [roleEditor, setRoleEditor] = useState<{ mode: "create" | "edit"; role?: RemoteRoleItem } | null>(null);
-  const [roleName, setRoleName] = useState("");
-  const [roleCode, setRoleCode] = useState("");
-  const [roleEnabled, setRoleEnabled] = useState(true);
-  const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
-  const [roleBusy, setRoleBusy] = useState(false);
-  const [roleError, setRoleError] = useState("");
-
+  const [roleEditor, setRoleEditor] = useState<RoleEditorTarget | null>(null);
   const [grantModal, setGrantModal] = useState(false);
-  const [grantUserId, setGrantUserId] = useState("");
-  const [grantRoles, setGrantRoles] = useState<string[]>(["REVIEWER"]);
-  const [grantBusy, setGrantBusy] = useState(false);
-  const [grantError, setGrantError] = useState("");
-
-  const [bindModal, setBindModal] = useState(false);
-  const [bindUserId, setBindUserId] = useState("");
-  const [bindScopeType, setBindScopeType] = useState<"PLATFORM" | "MERCHANT">(isPlatform ? "PLATFORM" : "MERCHANT");
-  const [bindScopeId, setBindScopeId] = useState("");
-  const [bindRoleId, setBindRoleId] = useState("");
-  const [bindBusy, setBindBusy] = useState(false);
-  const [bindError, setBindError] = useState("");
-
-  const [statusModal, setStatusModal] = useState(false);
-  const [statusUserId, setStatusUserId] = useState("");
-  const [statusEnabled, setStatusEnabled] = useState(false);
-  const [statusReason, setStatusReason] = useState("");
-  const [statusBusy, setStatusBusy] = useState(false);
-  const [statusError, setStatusError] = useState("");
-
+  const [bindModal, setBindModal] = useState<RoleBindRequest | null>(null);
+  const [statusModal, setStatusModal] = useState<UserStatusRequest | null>(null);
   const [remoteRoles, setRemoteRoles] = useState<RemoteRoleItem[]>([]);
   const [remoteBindings, setRemoteBindings] = useState<RoleBindingMemberItem[]>([]);
   const [bindingKeyword, setBindingKeyword] = useState("");
@@ -164,20 +129,7 @@ export function PermissionsPage({
     [liveUser, remoteBindings, merchants],
   );
 
-  const statusSelectedHint = useMemo(
-    () => formatSelectedAccountHint(statusUserId, memberAccountIndex),
-    [statusUserId, memberAccountIndex],
-  );
-  const grantSelectedHint = useMemo(
-    () => formatSelectedAccountHint(grantUserId, memberAccountIndex),
-    [grantUserId, memberAccountIndex],
-  );
-  const bindSelectedHint = useMemo(
-    () => formatSelectedAccountHint(bindUserId, memberAccountIndex),
-    [bindUserId, memberAccountIndex],
-  );
-
-  const roleById = new Map(remoteRoles.map((r) => [r.id, r]));
+  const roleById = useMemo(() => new Map(remoteRoles.map((r) => [r.id, r])), [remoteRoles]);
   const activeCountByRole = new Map<string, number>();
   for (const b of remoteBindings) {
     if (b.enabled) activeCountByRole.set(b.roleId, (activeCountByRole.get(b.roleId) ?? 0) + 1);
@@ -213,202 +165,18 @@ export function PermissionsPage({
       ? DEMO_PLATFORM_ROLES
       : [{ id: "m-owner", name: "店铺负责人", scope: "演示商家", members: 1, permissions: 16, color: "blue", bindableRoleId: "", editableRole: undefined }];
 
-  const permGroups = isPlatform ? PLATFORM_PERM_GROUPS : MERCHANT_PERM_GROUPS;
-
-  const openCreateRoleDrawer = () => {
-    setRoleError("");
-    setRoleName("");
-    setRoleCode("");
-    setRoleEnabled(true);
-    setSelectedPermissions(isPlatform ? ["platform.catalog.manage"] : ["merchant.inventory.adjust"]);
-    setRoleEditor({ mode: "create" });
-  };
-
-  const openEditRoleDrawer = (role: RemoteRoleItem) => {
-    setRoleError("");
-    setRoleName(role.name);
-    setRoleCode(role.code);
-    setRoleEnabled(role.enabled);
-    setSelectedPermissions([...role.permissions]);
-    setRoleEditor({ mode: "edit", role });
-  };
-
-  const togglePermission = (code: string) => {
-    setSelectedPermissions((prev) =>
-      prev.includes(code) ? prev.filter((item) => item !== code) : [...prev, code],
-    );
-  };
-
-  const togglePermGroup = (groupCodes: readonly string[]) => {
-    const allChecked = groupCodes.every((c) => selectedPermissions.includes(c));
-    setSelectedPermissions((prev) =>
-      allChecked
-        ? prev.filter((c) => !groupCodes.includes(c))
-        : Array.from(new Set([...prev, ...groupCodes])),
-    );
-  };
-
-  const submitRoleForm = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!roleEditor) return;
-    if (!roleName.trim()) return setRoleError("请填写角色中文名称");
-    if (roleEditor.mode === "create" && !roleCode.trim()) {
-      return setRoleError("请填写角色编码标识（如 CATALOG_AUDITOR）");
-    }
-    if (selectedPermissions.length === 0) return setRoleError("请至少勾选一项业务权限");
-    setRoleBusy(true);
-    setRoleError("");
-    try {
-      if (roleEditor.mode === "create") {
-        const normalizedCode = roleCode.trim().toUpperCase();
-        if (api.isLive()) {
-          await api.runCommand("role.create", {
-            scopeType: isPlatform ? "PLATFORM" : "MERCHANT",
-            scopeId: isPlatform ? "" : merchantId,
-            code: normalizedCode,
-            name: roleName.trim(),
-            permissions: selectedPermissions,
-          });
-          await loadGovernanceRoles();
-        }
-        onNotify(`角色「${roleName.trim()}」已创建`, "success");
-      } else if (roleEditor.role) {
-        if (api.isLive()) {
-          await api.runCommand("role.update", {
-            roleId: roleEditor.role.id,
-            name: roleName.trim(),
-            permissions: selectedPermissions,
-            enabled: roleEnabled,
-          });
-          await loadGovernanceRoles();
-        }
-        onNotify(`角色「${roleName.trim()}」权限已更新`, "success");
-      }
-      setRoleEditor(null);
-    } catch (cause) {
-      setRoleError(cause instanceof Error ? cause.message : "角色保存失败，请重试");
-    } finally {
-      setRoleBusy(false);
-    }
-  };
-
-  const toggleGrantPreset = (code: string) => {
-    setGrantRoles((prev) =>
-      prev.includes(code) ? prev.filter((item) => item !== code) : [...prev, code],
-    );
-  };
-
-  const submitGrantPlatformRoles = async (event: FormEvent) => {
-    event.preventDefault();
-    const targetUser = grantUserId.trim();
-    if (!targetUser) return setGrantError("请选择或输入目标成员账号编号");
-    setGrantBusy(true);
-    setGrantError("");
-    try {
-      if (api.isLive()) {
-        await api.runCommand("platform.roles", { userId: targetUser, roles: grantRoles });
-        await loadGovernanceRoles();
-      }
-      const roleNames = grantRoles.map((c) => ROLE_CODE_LABEL[c] ?? c).join(" / ");
-      const targetLabel = formatMemberTargetLabel(targetUser, memberAccountIndex);
-      onNotify(
-        grantRoles.length > 0
-          ? `已为账号 ${targetLabel} 授予岗位：${roleNames}`
-          : `已清空账号 ${targetLabel} 的平台预置岗位`,
-        "success",
-      );
-      setGrantModal(false);
-      setGrantUserId("");
-    } catch (cause) {
-      setGrantError(cause instanceof Error ? cause.message : "授予平台岗位失败");
-    } finally {
-      setGrantBusy(false);
-    }
-  };
-
   const openBindModal = (prefillRoleId?: string, prefillUserId?: string) => {
-    setBindError("");
-    const defaultScope = isPlatform ? "PLATFORM" : "MERCHANT";
-    setBindScopeType(defaultScope);
-    setBindScopeId(defaultScope === "MERCHANT" ? merchantId || merchants[0]?.id || "" : "");
-    setBindRoleId(prefillRoleId || remoteRoles[0]?.id || "");
-    setBindUserId(prefillUserId || "");
-    setBindModal(true);
-  };
-
-  const submitRoleBinding = async (event: FormEvent) => {
-    event.preventDefault();
-    const targetUser = bindUserId.trim();
-    const targetRole = bindRoleId.trim();
-    const effectiveScopeId = bindScopeType === "PLATFORM" ? "" : bindScopeId.trim();
-    if (!targetUser) return setBindError("请选择或输入目标成员账号编号");
-    if (!targetRole) return setBindError("请选择要分配的角色");
-    if (bindScopeType === "MERCHANT" && !effectiveScopeId) {
-      return setBindError("商家范围授权请选择对应的所属店铺");
-    }
-    setBindBusy(true);
-    setBindError("");
-    try {
-      if (api.isLive()) {
-        await api.runCommand("role.binding", {
-          userId: targetUser, roleId: targetRole, scopeType: bindScopeType,
-          scopeId: effectiveScopeId, enabled: true,
-        });
-        await loadGovernanceRoles();
-      }
-      const rObj = roleById.get(targetRole);
-      const rName = rObj ? (ROLE_CODE_LABEL[rObj.code] ?? rObj.name) : shortId(targetRole, 6);
-      const targetLabel = formatMemberTargetLabel(targetUser, memberAccountIndex);
-      onNotify(`已将角色「${rName}」分配给成员 ${targetLabel}`, "success");
-      setBindModal(false);
-      setBindUserId("");
-    } catch (cause) {
-      setBindError(cause instanceof Error ? cause.message : "角色绑定变更失败");
-    } finally {
-      setBindBusy(false);
-    }
+    const defaultScopeType = isPlatform ? "PLATFORM" : "MERCHANT";
+    setBindModal({
+      defaultScopeType,
+      defaultScopeId: defaultScopeType === "MERCHANT" ? merchantId || merchants[0]?.id || "" : "",
+      defaultRoleId: prefillRoleId || remoteRoles[0]?.id || "",
+      prefillUserId: prefillUserId || "",
+    });
   };
 
   const openUserStatusModal = (prefillUserId = "", enableAccount = false) => {
-    setStatusError("");
-    setStatusUserId(prefillUserId);
-    setStatusEnabled(enableAccount);
-    setStatusReason(enableAccount ? USER_STATUS_PRESETS.enable[0] : USER_STATUS_PRESETS.disable[0]);
-    setStatusModal(true);
-  };
-
-  const submitUserStatusChange = async (event: FormEvent) => {
-    event.preventDefault();
-    const targetUser = statusUserId.trim();
-    const reasonText = statusReason.trim();
-    if (!targetUser) return setStatusError("请选择或输入目标账号编号");
-    if (liveUser?.id && targetUser === liveUser.id) {
-      return setStatusError("不能停用或变更当前正在登录的管理员账号");
-    }
-    if (!reasonText) return setStatusError("请填写账号状态变更的审计原因");
-    setStatusBusy(true);
-    setStatusError("");
-    try {
-      if (api.isLive()) {
-        await api.runCommand("platform.userStatus", {
-          userId: targetUser, enabled: statusEnabled, reason: reasonText,
-        });
-        await loadGovernanceRoles();
-      }
-      const targetLabel = formatMemberTargetLabel(targetUser, memberAccountIndex);
-      onNotify(
-        statusEnabled
-          ? `账号 ${targetLabel} 已恢复`
-          : `账号 ${targetLabel} 已停用`,
-        statusEnabled ? "success" : "info",
-      );
-      setStatusModal(false);
-      setStatusUserId("");
-    } catch (cause) {
-      setStatusError(cause instanceof Error ? cause.message : "账号状态变更失败");
-    } finally {
-      setStatusBusy(false);
-    }
+    setStatusModal({ prefillUserId, enableAccount });
   };
 
   const toggleExistingBinding = async (binding: RoleBindingMemberItem) => {
@@ -428,18 +196,6 @@ export function PermissionsPage({
       onNotify(cause instanceof Error ? cause.message : "更新绑定状态失败", "warning");
     }
   };
-
-  const isRoleDrawerDirty = useMemo(() => {
-    if (!roleEditor) return false;
-    if (roleEditor.mode === "create") return Boolean(roleName.trim() || roleCode.trim());
-    const orig = roleEditor.role;
-    if (!orig) return false;
-    if (roleName.trim() !== orig.name || roleEnabled !== orig.enabled) return true;
-    return (
-      selectedPermissions.length !== orig.permissions.length ||
-      selectedPermissions.some((p) => !orig.permissions.includes(p))
-    );
-  }, [roleEditor, roleName, roleCode, roleEnabled, selectedPermissions]);
 
   return (
     <div className="list-page">
@@ -464,7 +220,7 @@ export function PermissionsPage({
                   className="btn btn-primary"
                   disabled={!isAdmin}
                   title={isAdmin ? undefined : "仅系统管理员可分配平台岗位角色"}
-                  onClick={() => { setGrantError(""); setGrantModal(true); }}
+                  onClick={() => setGrantModal(true)}
                 >
                   <Icon name="shield" size={16} />
                   授予平台岗位
@@ -486,7 +242,7 @@ export function PermissionsPage({
               className="btn btn-secondary"
               disabled={!canManageRoles}
               title={canManageRoles ? undefined : "当前账号无角色管理权限"}
-              onClick={openCreateRoleDrawer}
+              onClick={() => setRoleEditor({ mode: "create" })}
             >
               <Icon name="plus" size={16} />
               新建角色
@@ -505,44 +261,44 @@ export function PermissionsPage({
         {roles.map((role) => {
           const editableRole = role.editableRole;
           return (
-          <div className="role-card" key={role.id}>
-            <div className={`role-avatar role-${role.color}`}>
-              <Icon name="users" size={21} />
-            </div>
-            <div className="role-body">
-              <div className="role-title"><b>{role.name}</b></div>
-              <span className="role-scope">{role.scope}</span>
-              <div className="role-meta">
-                <span><b>{role.members}</b> 在岗成员</span>
-                <span><b>{role.permissions}</b> 项权限</span>
+            <div className="role-card" key={role.id}>
+              <div className={`role-avatar role-${role.color}`}>
+                <Icon name="users" size={21} />
               </div>
-              {role.bindableRoleId ? (
-                <div className="role-card-actions">
-                  {editableRole && (
+              <div className="role-body">
+                <div className="role-title"><b>{role.name}</b></div>
+                <span className="role-scope">{role.scope}</span>
+                <div className="role-meta">
+                  <span><b>{role.members}</b> 在岗成员</span>
+                  <span><b>{role.permissions}</b> 项权限</span>
+                </div>
+                {role.bindableRoleId ? (
+                  <div className="role-card-actions">
+                    {editableRole && (
+                      <button
+                        type="button"
+                        className="role-edit"
+                        disabled={!canManageRoles}
+                        onClick={() => setRoleEditor({ mode: "edit", role: editableRole })}
+                      >
+                        编辑权限
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="role-edit"
                       disabled={!canManageRoles}
-                      onClick={() => openEditRoleDrawer(editableRole)}
+                      title={canManageRoles ? undefined : "当前账号无角色绑定管理权限"}
+                      onClick={() => openBindModal(role.bindableRoleId)}
                     >
-                      编辑权限
+                      分配成员 <Icon name="arrow" size={13} />
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    className="role-edit"
-                    disabled={!canManageRoles}
-                    title={canManageRoles ? undefined : "当前账号无角色绑定管理权限"}
-                    onClick={() => openBindModal(role.bindableRoleId)}
-                  >
-                    分配成员 <Icon name="arrow" size={13} />
-                  </button>
-                </div>
-              ) : (
-                <span className="role-scope role-scope-note">当前账号权限</span>
-              )}
+                  </div>
+                ) : (
+                  <span className="role-scope role-scope-note">当前账号权限</span>
+                )}
+              </div>
             </div>
-          </div>
           );
         })}
       </div>
@@ -564,265 +320,49 @@ export function PermissionsPage({
         onToggleBinding={toggleExistingBinding}
       />
 
-      <ModalDialog
-        open={Boolean(statusModal && isPlatform)}
-        title="停用 / 恢复账号"
-        dirty={Boolean(statusUserId.trim())}
-        busy={statusBusy}
-        onClose={() => !statusBusy && setStatusModal(false)}
-      >
-        <form onSubmit={submitUserStatusChange}>
-          <AccountQuickPickBar
-            accounts={manageableStatusAccounts}
-            value={statusUserId}
-            onSelect={setStatusUserId}
-            label="快捷选择成员："
-          />
-          <label className="form-field mt-10">
-            <span>目标账号 <em>*</em></span>
-            <input
-              value={statusUserId}
-              onChange={(e) => setStatusUserId(e.target.value)}
-              placeholder="选择上方账号或输入用户账号 ID"
-            />
-          </label>
-          {statusSelectedHint && <div className="selected-account-hint">{statusSelectedHint}</div>}
-          <div className="segmented modal-segmented mt-12">
-            <button
-              type="button"
-              className={!statusEnabled ? "selected" : ""}
-              onClick={() => {
-                setStatusEnabled(false);
-                if (USER_STATUS_PRESETS.enable.includes(statusReason)) setStatusReason(USER_STATUS_PRESETS.disable[0]);
-              }}
-            >
-              停用账号
-            </button>
-            <button
-              type="button"
-              className={statusEnabled ? "selected" : ""}
-              onClick={() => {
-                setStatusEnabled(true);
-                if (USER_STATUS_PRESETS.disable.includes(statusReason)) setStatusReason(USER_STATUS_PRESETS.enable[0]);
-              }}
-            >
-              恢复账号
-            </button>
-          </div>
-          <div className="mt-12">
-            <PresetReasonPills
-              options={statusEnabled ? USER_STATUS_PRESETS.enable : USER_STATUS_PRESETS.disable}
-              value={statusReason}
-              onSelect={setStatusReason}
-              label="常用原因："
-            />
-            <label className="form-field mt-10">
-              <span>变更原因 <em>*</em></span>
-              <textarea
-                rows={3}
-                value={statusReason}
-                onChange={(e) => setStatusReason(e.target.value)}
-                placeholder="填写操作原因，将记入操作日志"
-              />
-            </label>
-          </div>
-          {statusError && (
-            <div className="form-error"><Icon name="alert" size={15} /><span>{statusError}</span></div>
-          )}
-          <div className="modal-form-actions">
-            <button type="button" className="btn btn-secondary" disabled={statusBusy} onClick={() => setStatusModal(false)}>
-              取消
-            </button>
-            <button type="submit" className={`btn ${statusEnabled ? "btn-primary" : "btn-danger"}`} disabled={statusBusy}>
-              {statusBusy ? "执行中…" : statusEnabled ? "确认恢复账号" : "确认停用账号"}
-            </button>
-          </div>
-        </form>
-      </ModalDialog>
+      <UserStatusModal
+        request={statusModal}
+        isPlatform={isPlatform}
+        liveUserId={liveUser?.id}
+        manageableStatusAccounts={manageableStatusAccounts}
+        memberAccountIndex={memberAccountIndex}
+        onClose={() => setStatusModal(null)}
+        onSaved={loadGovernanceRoles}
+        onNotify={onNotify}
+      />
 
-      <ModalDialog
+      <PlatformRoleGrantModal
         open={Boolean(grantModal && isPlatform)}
-        title="授予平台预置岗位"
-        dirty={Boolean(grantUserId.trim())}
-        busy={grantBusy}
-        onClose={() => !grantBusy && setGrantModal(false)}
-      >
-        <form onSubmit={submitGrantPlatformRoles}>
-          <AccountQuickPickBar accounts={knownAccounts} value={grantUserId} onSelect={setGrantUserId} />
-          <label className="form-field mt-10">
-            <span>目标成员账号编号 <em>*</em></span>
-            <input
-              value={grantUserId}
-              onChange={(e) => setGrantUserId(e.target.value)}
-              placeholder="点击上方快捷选择，或粘贴成员账号编号"
-            />
-          </label>
-          {grantSelectedHint && <div className="selected-account-hint">{grantSelectedHint}</div>}
-          <div className="form-field mt-14">
-            <span>勾选要授予的平台岗位（可多选）</span>
-            <div className="preset-role-checklist">
-              {PLATFORM_PRESET_ROLE_OPTIONS.map((opt) => (
-                <label className="preset-role-option" key={opt.code}>
-                  <input
-                    type="checkbox"
-                    checked={grantRoles.includes(opt.code)}
-                    onChange={() => toggleGrantPreset(opt.code)}
-                  />
-                  <div><b>{opt.label}</b><small>{opt.desc}</small></div>
-                </label>
-              ))}
-            </div>
-          </div>
-          {grantError && (
-            <div className="form-error"><Icon name="alert" size={15} /><span>{grantError}</span></div>
-          )}
-          <div className="modal-form-actions">
-            <button type="button" className="btn btn-secondary" disabled={grantBusy} onClick={() => setGrantModal(false)}>
-              取消
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={grantBusy}>
-              {grantBusy ? "授权提交中…" : "确认授予岗位"}
-            </button>
-          </div>
-        </form>
-      </ModalDialog>
+        knownAccounts={knownAccounts}
+        memberAccountIndex={memberAccountIndex}
+        onClose={() => setGrantModal(false)}
+        onSaved={loadGovernanceRoles}
+        onNotify={onNotify}
+      />
 
-      <ModalDialog
-        open={bindModal}
-        title="分配角色成员"
-        dirty={Boolean(bindUserId.trim())}
-        busy={bindBusy}
-        onClose={() => !bindBusy && setBindModal(false)}
-      >
-        <form onSubmit={submitRoleBinding}>
-          <AccountQuickPickBar accounts={knownAccounts} value={bindUserId} onSelect={setBindUserId} label="已知成员快捷填入：" />
-          <div className="form-grid mt-10">
-            <label className="form-field full">
-              <span>目标成员账号编号 <em>*</em></span>
-              <input
-                value={bindUserId}
-                onChange={(e) => setBindUserId(e.target.value)}
-                placeholder="点击上方快捷选择，或粘贴成员账号编号"
-              />
-              {bindSelectedHint && <div className="selected-account-hint">{bindSelectedHint}</div>}
-            </label>
-            <label className="form-field">
-              <span>适用范围 <em>*</em></span>
-              <select
-                value={bindScopeType}
-                onChange={(e) => {
-                  const next = e.target.value as "PLATFORM" | "MERCHANT";
-                  setBindScopeType(next);
-                  if (next === "PLATFORM") setBindScopeId("");
-                  else if (!bindScopeId) setBindScopeId(merchantId || merchants[0]?.id || "");
-                }}
-              >
-                {isPlatform && <option value="PLATFORM">平台全局</option>}
-                <option value="MERCHANT">指定商家</option>
-              </select>
-            </label>
-            <label className="form-field">
-              <span>所属商家{bindScopeType === "MERCHANT" && <em> *</em>}</span>
-              {bindScopeType === "PLATFORM" ? (
-                <input value="平台全局" disabled readOnly />
-              ) : merchants.length > 0 ? (
-                <select value={bindScopeId} onChange={(e) => setBindScopeId(e.target.value)}>
-                  <option value="">-- 请选择商家 --</option>
-                  {merchants.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                </select>
-              ) : (
-                <input value={bindScopeId} onChange={(e) => setBindScopeId(e.target.value)} placeholder="输入所属商家编号" />
-              )}
-            </label>
-            <label className="form-field full">
-              <span>选择分配角色 <em>*</em></span>
-              {remoteRoles.length > 0 ? (
-                <select value={bindRoleId} onChange={(e) => setBindRoleId(e.target.value)}>
-                  <option value="">-- 请选择角色 --</option>
-                  {remoteRoles.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {ROLE_CODE_LABEL[r.code] ?? r.name}（{r.permissions.length} 项权限）
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input value={bindRoleId} onChange={(e) => setBindRoleId(e.target.value)} placeholder="请先新建角色" />
-              )}
-            </label>
-          </div>
-          {bindError && (
-            <div className="form-error"><Icon name="alert" size={15} /><span>{bindError}</span></div>
-          )}
-          <div className="modal-form-actions">
-            <button type="button" className="btn btn-secondary" disabled={bindBusy} onClick={() => setBindModal(false)}>
-              取消
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={bindBusy}>
-              {bindBusy ? "保存中…" : "确认提交授权"}
-            </button>
-          </div>
-        </form>
-      </ModalDialog>
+      <RoleBindingModal
+        request={bindModal}
+        isPlatform={isPlatform}
+        merchantId={merchantId}
+        merchants={merchants}
+        remoteRoles={remoteRoles}
+        roleById={roleById}
+        knownAccounts={knownAccounts}
+        memberAccountIndex={memberAccountIndex}
+        onClose={() => setBindModal(null)}
+        onSaved={loadGovernanceRoles}
+        onNotify={onNotify}
+      />
 
-      <Drawer
-        open={Boolean(roleEditor)}
-        width="lg"
-        dirty={isRoleDrawerDirty}
-        busy={roleBusy}
-        title={roleEditor?.mode === "edit" ? `编辑角色权限 · ${roleEditor.role?.name ?? ""}` : "新建自定义角色"}
-        subtitle={`已勾选 ${selectedPermissions.length} 项权限 · 适用范围：${scopeLabel}`}
-        onClose={() => !roleBusy && setRoleEditor(null)}
-        footer={
-          <>
-            <button type="button" className="btn btn-secondary" disabled={roleBusy} onClick={() => setRoleEditor(null)}>
-              取消
-            </button>
-            <button type="submit" form="role-matrix-form" className="btn btn-primary" disabled={roleBusy}>
-              {roleBusy ? "保存中…" : roleEditor?.mode === "edit" ? "保存角色变更" : "创建角色"}
-            </button>
-          </>
-        }
-      >
-        {roleEditor && (
-          <form id="role-matrix-form" onSubmit={submitRoleForm}>
-            <div className="form-grid">
-              <label className="form-field">
-                <span>角色名称 <em>*</em></span>
-                <input value={roleName} onChange={(event) => setRoleName(event.target.value)} placeholder="例如：商品巡检专员" />
-              </label>
-              <label className="form-field">
-                <span>角色编码 <em>*</em></span>
-                <input
-                  value={roleCode}
-                  disabled={roleEditor.mode === "edit"}
-                  onChange={(event) => setRoleCode(event.target.value.toUpperCase())}
-                  placeholder="大写英文，如 CATALOG_AUDITOR"
-                />
-              </label>
-              {roleEditor.mode === "edit" && (
-                <div className="form-field full">
-                  <span>角色状态</span>
-                  <div className="check-group">
-                    <label>
-                      <input type="checkbox" checked={roleEnabled} onChange={(e) => setRoleEnabled(e.target.checked)} />
-                      保持启用该角色（停用后无法新增绑定）
-                    </label>
-                  </div>
-                </div>
-              )}
-            </div>
-            <PermissionMatrix
-              groups={permGroups}
-              selected={selectedPermissions}
-              onToggleCode={togglePermission}
-              onToggleGroup={togglePermGroup}
-            />
-            {roleError && (
-              <div className="form-error"><Icon name="alert" size={15} /><span>{roleError}</span></div>
-            )}
-          </form>
-        )}
-      </Drawer>
+      <RoleEditorDrawer
+        editor={roleEditor}
+        isPlatform={isPlatform}
+        merchantId={merchantId}
+        scopeLabel={scopeLabel}
+        onClose={() => setRoleEditor(null)}
+        onSaved={loadGovernanceRoles}
+        onNotify={onNotify}
+      />
     </div>
   );
 }
