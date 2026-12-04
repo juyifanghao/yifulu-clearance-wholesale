@@ -354,8 +354,7 @@ class FulfillmentNullMapGuardTest {
                     "INVALID_QUANTITY");
 
             // 2. POST /api/supplier-api/shipments: omitted / null / {} / null-value
-            var apiHeaders = Map.of("x-supplier-id", sup.id(), "x-supplier-key",
-                    String.valueOf(rotatedKey.get("apiKey")));
+            var apiHeaders = Map.of("x-supplier-id", sup.id(), "x-supplier-key", rotatedKey.apiKey());
             for (String body : List.of(
                     "{\"dispatchId\":\"" + dispatch.id()
                             + "\",\"externalShipmentNo\":\"EXT-1\",\"carrier\":\"顺丰\",\"trackingNo\":\"SF4001\"}",

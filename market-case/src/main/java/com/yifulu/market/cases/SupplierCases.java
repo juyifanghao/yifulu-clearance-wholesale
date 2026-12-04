@@ -14,8 +14,6 @@ import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.Checks;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
@@ -143,11 +141,13 @@ public final class SupplierCases {
                 });
     }
 
+    public record SupplierApiKeyView(String supplierId, String apiKeyPrefix, String apiKey) {}
+
     /**
      * 签发或轮换供应商回传 API 密钥。
      * 明文仅本次响应返回一次，绝不写入数据库、CommandReceipt、AuditEntry 或 Outbox。
      */
-    public Map<String, Object> rotateApiKey(Actor actor, String supplierId) {
+    public SupplierApiKeyView rotateApiKey(Actor actor, String supplierId) {
         Checks.text(supplierId, "SUPPLIER_ID", 80);
         return runtime.uow().transact(tx -> {
             authorization.lockActiveUser(tx, actor);
@@ -164,11 +164,7 @@ public final class SupplierCases {
                     AuditAction.ROTATE_SUPPLIER_API_KEY.code(), Aggregate.typeCode(Supplier.class), next.id(),
                     "prefix:" + prefix, runtime.now()), -1);
             eventJournal.emit(tx, actor, OutboxEventType.SUPPLIER_API_KEY_ROTATED, next);
-            var out = new LinkedHashMap<String, Object>();
-            out.put("supplierId", next.id());
-            out.put("apiKeyPrefix", prefix);
-            out.put("apiKey", rawKey);
-            return out;
+            return new SupplierApiKeyView(next.id(), prefix, rawKey);
         });
     }
 }

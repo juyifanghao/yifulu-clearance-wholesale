@@ -12,6 +12,31 @@ public final class PlatformMaintenanceCases {
     public record RotationResult(int batchLimit, int reencrypted, String activeKeyId, long remainingUnencrypted,
             long remainingStaleKey) {}
 
+    public record PiiEncryptionStatusView(
+            int sensitiveTypeCount,
+            long unencryptedCount,
+            long staleKeyCount,
+            String activeKeyId,
+            boolean allowPlaintextRead,
+            boolean fullyEncrypted) {
+        public static PiiEncryptionStatusView from(UnitOfWork.PiiEncryptionStatus status) {
+            Objects.requireNonNull(status, "status");
+            return new PiiEncryptionStatusView(
+                    status.sensitiveTypeCount(),
+                    status.unencryptedCount(),
+                    status.staleKeyCount(),
+                    status.activeKeyId(),
+                    status.allowPlaintextRead(),
+                    status.fullyEncrypted());
+        }
+    }
+
+    public record AdminJobRunResult(
+            int expiredOrders,
+            int deliveredEvents,
+            Map<String, Integer> wechatSweep,
+            Map<String, Integer> wechatShippingSweep) {}
+
     private final ActorAuthorization authorization;
     private final CaseRuntime runtime;
 

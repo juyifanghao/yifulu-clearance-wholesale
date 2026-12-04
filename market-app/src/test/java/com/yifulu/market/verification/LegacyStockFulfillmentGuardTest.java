@@ -36,7 +36,7 @@ class LegacyStockFulfillmentGuardTest {
             var supplier = f.suppliers.create(SELLER, f.key(), new SupplierCreate(f.merchant.id(),
                     "清仓代发门店", "门店", "13933330001", ""));
             f.suppliers.setMembers(SELLER, f.key(), new SupplierMembersSet(supplier.id(), Set.of(OTHER.userId())));
-            String apiKey = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
+            String apiKey = f.suppliers.rotateApiKey(SELLER, supplier.id()).apiKey();
             var disclosure = new Disclosure("USED_EQUIPMENT", "轻微划痕", 2025, "门店",
                     List.of(f.proof(SELLER, "PRODUCT").id()), "现场装卸", "按约定", "policy-v1");
             var lot = f.listings.clearance(SELLER, f.key(), new Commands.ClearanceCreate(f.merchant.id(), "清仓设备",

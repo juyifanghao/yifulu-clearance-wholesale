@@ -281,8 +281,8 @@ class TypeSafetyAndGatewayHardeningTest {
                     new ScalarRequests.SupplierCreate(applied.id(), "源头代发厂", "李厂长", "13800138000", ""));
 
             locks.clear();
-            Map<String, Object> rotated = suppliers.rotateApiKey(sellerActor, supplier.id());
-            assertTrue(String.valueOf(rotated.get("apiKey")).startsWith("supk_"));
+            SupplierCases.SupplierApiKeyView rotated = suppliers.rotateApiKey(sellerActor, supplier.id());
+            assertTrue(rotated.apiKey().startsWith("supk_"));
             assertEquals(
                     List.of("UserAccount:" + sellerActor.userId(), "Supplier:" + supplier.id()),
                     locks,
