@@ -239,3 +239,5 @@ test("the merchant dictionary exposes only catalog keys", async t => {
 test("invalid JSON on a successful HTTP response is a server error", () => {
   assert.equal(classifyErrorCode("INVALID_RESPONSE", 200), "SERVER");
 });
+
+import "./fe-aftersales-page.test.mjs";
