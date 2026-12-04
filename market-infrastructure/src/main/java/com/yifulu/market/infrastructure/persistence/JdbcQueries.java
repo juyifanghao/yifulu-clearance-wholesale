@@ -2,6 +2,7 @@ package com.yifulu.market.infrastructure.persistence;
 import com.yifulu.market.domain.shared.Aggregate;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -18,6 +19,7 @@ import com.yifulu.market.domain.shared.Repository.Query;
 import static com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork.sqlError;
 
 class JdbcQueries implements CatalogReadRepository {
+    private static final int ER_KEY_DOES_NOT_EXIST = 1176;
     private static final Runnable NOOP_DRIFT_LISTENER = () -> {
     };
     final Connection connection;
@@ -103,50 +105,106 @@ class JdbcQueries implements CatalogReadRepository {
         Objects.requireNonNull(state);
         var ids = List.copyOf(merchantIds);
         var counts = new HashMap<String, Long>();
+        String typeName = AggregateTypes.name(type);
         for (int start = 0; start < ids.size(); start += 200) {
             var page = ids.subList(start, Math.min(start + 200, ids.size()));
-            String placeholders = String.join(",", Collections.nCopies(page.size(), "?"));
-            String sql = "SELECT merchant_id,COUNT(*) FROM aggregate_snapshot WHERE aggregate_type=?"
-                    + " AND aggregate_state=? AND merchant_id IN (" + placeholders + ") GROUP BY merchant_id";
-            try (var statement = connection.prepareStatement(sql)) {
-                statement.setString(1, AggregateTypes.name(type));
-                statement.setString(2, state);
-                for (int i = 0; i < page.size(); i++)
-                    statement.setString(i + 3, page.get(i));
-                try (var rows = statement.executeQuery()) {
-                    while (rows.next())
-                        counts.put(rows.getString(1), rows.getLong(2));
-                }
-            } catch (SQLException e) {
-                throw sqlError(e);
-            }
+            queryMerchantCountsPage(typeName, state, page, counts);
         }
         return Map.copyOf(counts);
     }
+
+    private void queryMerchantCountsPage(
+            String typeName,
+            String state,
+            List<String> page,
+            Map<String, Long> counts) {
+        try {
+            executeMerchantCountsPage(typeName, state, page, counts, true);
+        } catch (SQLException sqlException) {
+            if (sqlException.getErrorCode() != ER_KEY_DOES_NOT_EXIST) {
+                throw sqlError(sqlException);
+            }
+            try {
+                executeMerchantCountsPage(typeName, state, page, counts, false);
+            } catch (SQLException fallbackException) {
+                throw sqlError(fallbackException);
+            }
+        }
+    }
+
+    private void executeMerchantCountsPage(
+            String typeName,
+            String state,
+            List<String> page,
+            Map<String, Long> counts,
+            boolean forceIndex)
+            throws SQLException {
+        String indexHint = forceIndex ? " FORCE INDEX (ix_merchant_state)" : "";
+        String placeholders = String.join(",", Collections.nCopies(page.size(), "?"));
+        String sql = "SELECT merchant_id,COUNT(*) FROM aggregate_snapshot" + indexHint
+                + " WHERE aggregate_type=? AND aggregate_state=? AND merchant_id IN (" + placeholders
+                + ") GROUP BY merchant_id";
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, typeName);
+            statement.setString(2, state);
+            for (int index = 0; index < page.size(); index++) {
+                statement.setString(index + 3, page.get(index));
+            }
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    counts.put(rows.getString(1), rows.getLong(2));
+                }
+            }
+        }
+    }
+
     @Override
     public <T extends Aggregate> Map<String, Long> countByState(Class<T> type, String merchantId) {
+        String typeName = AggregateTypes.name(type);
+        try {
+            return executeCountByState(typeName, merchantId, true);
+        } catch (SQLException sqlException) {
+            if (sqlException.getErrorCode() != ER_KEY_DOES_NOT_EXIST) {
+                throw sqlError(sqlException);
+            }
+            try {
+                return executeCountByState(typeName, merchantId, false);
+            } catch (SQLException fallbackException) {
+                throw sqlError(fallbackException);
+            }
+        }
+    }
+
+    private Map<String, Long> executeCountByState(String typeName, String merchantId, boolean forceIndex)
+            throws SQLException {
+        String indexHint = forceIndex
+                ? (merchantId == null ? " FORCE INDEX (ix_state)" : " FORCE INDEX (ix_merchant_state)")
+                : "";
         String sql = merchantId == null
-                ? "SELECT aggregate_state,COUNT(*) FROM aggregate_snapshot WHERE aggregate_type=? GROUP BY aggregate_state"
-                : "SELECT aggregate_state,COUNT(*) FROM aggregate_snapshot WHERE aggregate_type=? AND merchant_id=? GROUP BY aggregate_state";
+                ? "SELECT aggregate_state,COUNT(*) FROM aggregate_snapshot" + indexHint
+                        + " WHERE aggregate_type=? GROUP BY aggregate_state"
+                : "SELECT aggregate_state,COUNT(*) FROM aggregate_snapshot" + indexHint
+                        + " WHERE aggregate_type=? AND merchant_id=? GROUP BY aggregate_state";
         var counts = new HashMap<String, Long>();
         try (var statement = connection.prepareStatement(sql)) {
-            statement.setString(1, AggregateTypes.name(type));
-            if (merchantId != null)
+            statement.setString(1, typeName);
+            if (merchantId != null) {
                 statement.setString(2, merchantId);
-            try (var rows = statement.executeQuery()) {
-                while (rows.next())
-                    counts.put(rows.getString(1), rows.getLong(2));
             }
-        } catch (SQLException e) {
-            throw sqlError(e);
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    counts.put(rows.getString(1), rows.getLong(2));
+                }
+            }
         }
         return Map.copyOf(counts);
     }
+
     @Override
     public Optional<TradeDashboardSummary> summarizeTradeDashboard(
             String merchantId,
-            java.time.Instant windowStart,
-            java.time.Instant windowEnd,
+            Instant windowStart,
+            Instant windowEnd,
             boolean includeOrders,
             boolean includePendingShipments,
             boolean includeFinance) {
@@ -160,8 +218,53 @@ class JdbcQueries implements CatalogReadRepository {
                     includePendingShipments,
                     includeFinance,
                     onDashboardDrift);
-        } catch (SQLException e) {
-            throw sqlError(e);
+        } catch (SQLException sqlException) {
+            throw sqlError(sqlException);
+        }
+    }
+
+    @Override
+    public Optional<CatalogDashboardSummary> summarizeCatalogDashboard(String merchantId, Instant activeAt) {
+        try {
+            return JdbcCatalogDashboardSummary.summarize(connection, merchantId, activeAt);
+        } catch (SQLException sqlException) {
+            throw sqlError(sqlException);
+        }
+    }
+
+    @Override
+    public Optional<List<String>> findSucceededPaymentIdsInWindow(
+            String merchantId,
+            Instant periodStart,
+            Instant periodEnd) {
+        try {
+            return JdbcDashboardProjection.findSucceededPaymentIdsInWindow(
+                    connection,
+                    merchantId,
+                    periodStart,
+                    periodEnd,
+                    onDashboardDrift);
+        } catch (SQLException sqlException) {
+            throw sqlError(sqlException);
+        }
+    }
+
+    @Override
+    public Optional<List<String>> findSucceededRefundIdsForReconciliation(
+            String merchantId,
+            Instant periodStart,
+            Instant periodEnd,
+            Set<String> exceptionOrderIds) {
+        try {
+            return JdbcDashboardProjection.findSucceededRefundIdsForReconciliation(
+                    connection,
+                    merchantId,
+                    periodStart,
+                    periodEnd,
+                    exceptionOrderIds,
+                    onDashboardDrift);
+        } catch (SQLException sqlException) {
+            throw sqlError(sqlException);
         }
     }
     @Override
@@ -276,9 +379,58 @@ class JdbcQueries implements CatalogReadRepository {
     }
     @Override
     public List<String> searchCatalogIds(CatalogQuery catalogQuery) {
+        String indexHint = resolveCatalogBrowseIndexHint(catalogQuery);
+        try {
+            return executeSearchCatalogIds(catalogQuery, indexHint);
+        } catch (SQLException sqlException) {
+            if (indexHint.isEmpty() || sqlException.getErrorCode() != ER_KEY_DOES_NOT_EXIST) {
+                throw sqlError(sqlException);
+            }
+            try {
+                return executeSearchCatalogIds(catalogQuery, "");
+            } catch (SQLException fallbackException) {
+                throw sqlError(fallbackException);
+            }
+        }
+    }
+
+    private static String resolveCatalogBrowseIndexHint(CatalogQuery catalogQuery) {
+        if (catalogQuery.merchantId() != null
+                || catalogQuery.spuId() != null
+                || catalogQuery.saleMode() != null
+                || catalogQuery.category() != null) {
+            return "";
+        }
+        String indexName = catalogQuery.scene() == null ? "ix_catalog_public_browse" : "ix_catalog_public_scene";
+        return catalogQuery.keyword() == null
+                ? " FORCE INDEX (" + indexName + ")"
+                : " USE INDEX (" + indexName + ")";
+    }
+
+    private List<String> executeSearchCatalogIds(CatalogQuery catalogQuery, String indexHint) throws SQLException {
         StringBuilder sql = new StringBuilder(
-                "SELECT listing_id FROM catalog_projection WHERE listing_state='PUBLISHED' AND merchant_state='ACTIVE' AND (expires_at_ms IS NULL OR expires_at_ms>?)");
+                "SELECT listing_id FROM catalog_projection" + indexHint
+                        + " WHERE listing_state='PUBLISHED' AND merchant_state='ACTIVE'"
+                        + " AND (expires_at_ms IS NULL OR expires_at_ms>?)");
         var args = new ArrayList<Object>();
+        appendCatalogFilters(sql, args, catalogQuery);
+        sql.append(" ORDER BY listing_id LIMIT ?");
+        args.add(catalogQuery.limit());
+        try (var statement = connection.prepareStatement(sql.toString())) {
+            for (int index = 0; index < args.size(); index++) {
+                statement.setObject(index + 1, args.get(index));
+            }
+            try (var rows = statement.executeQuery()) {
+                var out = new ArrayList<String>();
+                while (rows.next()) {
+                    out.add(rows.getString(1));
+                }
+                return out;
+            }
+        }
+    }
+
+    private static void appendCatalogFilters(StringBuilder sql, List<Object> args, CatalogQuery catalogQuery) {
         args.add(catalogQuery.activeAt().toEpochMilli());
         if (catalogQuery.scene() != null) {
             sql.append(" AND scene=?");
@@ -310,20 +462,6 @@ class JdbcQueries implements CatalogReadRepository {
         if (catalogQuery.afterId() != null) {
             sql.append(" AND listing_id>?");
             args.add(catalogQuery.afterId());
-        }
-        sql.append(" ORDER BY listing_id LIMIT ?");
-        args.add(catalogQuery.limit());
-        try (var p = connection.prepareStatement(sql.toString())) {
-            for (int i = 0; i < args.size(); i++)
-                p.setObject(i + 1, args.get(i));
-            try (var r = p.executeQuery()) {
-                var out = new ArrayList<String>();
-                while (r.next())
-                    out.add(r.getString(1));
-                return out;
-            }
-        } catch (SQLException e) {
-            throw sqlError(e);
         }
     }
     @Override
