@@ -1170,3 +1170,4 @@ test("issue #182 managementHelpers & InventoryPage: partial pagination discloses
 
 import "./fe-wholesale-create-drawer.test.mjs";
 import "./fe-suppliers-page.test.mjs";
+import "./fe-inquiries-page.test.mjs";
