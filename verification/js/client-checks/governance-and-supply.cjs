@@ -162,9 +162,9 @@ async function registerChecks(ctx) {
         "pages/PlatformFinancePage.tsx",
         "pages/finance",
       );
-      const suppliers = fs.readFileSync(
-        path.join(root, "clients/admin-web/src/pages/merchant/SuppliersPage.tsx"),
-        "utf8",
+      const suppliers = readWebBundle(
+        "pages/merchant/SuppliersPage.tsx",
+        "pages/merchant/suppliers",
       );
       const portal = fs.readFileSync(
         path.join(root, "clients/admin-web/src/pages/SupplierPortalPage.tsx"),
