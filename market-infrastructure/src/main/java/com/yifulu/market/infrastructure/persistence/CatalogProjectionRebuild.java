@@ -172,6 +172,8 @@ public final class CatalogProjectionRebuild {
         }
     }
 
+    private record PageDiff(long missing, long different) {}
+
     private Report compare(boolean repair) throws SQLException {
         long listings = 0, missing = 0, different = 0;
         String cursor = null;
@@ -183,50 +185,64 @@ public final class CatalogProjectionRebuild {
                 var page = listingPage(cursor);
                 if (page.isEmpty())
                     break;
-                var ids = new LinkedHashSet<String>();
-                var stockIds = new HashSet<String>();
-                var lots = new HashSet<String>();
-                var offers = new HashSet<String>();
-                var merchants = new HashSet<String>();
-                for (var listing : page) {
-                    ids.add(listing.id());
-                    merchants.add(listing.merchantId());
-                    stockIds.add(listing.stockId());
-                    (listing.scene().equals("CLEARANCE") ? lots : offers).add(listing.targetId());
-                }
-                var stockRows = sources(InventoryItem.class, stockIds);
-                var lotRows = sources(ClearanceLot.class, lots);
-                var offerRows = sources(WholesaleOffer.class, offers);
-                var merchantRows = sources(Merchant.class, merchants);
-                var projected = projectionRows(ids);
-                for (var listing : page) {
-                    var stock = stockRows.get(listing.stockId());
-                    boolean clearance = listing.scene().equals("CLEARANCE");
-                    var lot = clearance ? lotRows.get(listing.targetId()) : null;
-                    var offer = clearance ? null : offerRows.get(listing.targetId());
-                    var merchant = merchantRows.get(listing.merchantId());
-                    if (merchant == null || stock == null || (clearance ? lot == null : offer == null))
-                        throw new IllegalStateException("Missing catalog source for Listing " + listing.id());
-                    var expected = JdbcCatalogProjection.listingRow(listing, merchant.state(), stock, lot, offer);
-                    var actual = projected.get(listing.id());
-                    if (expected.equals(actual))
-                        continue;
-                    if (actual == null)
-                        missing++;
-                    else
-                        different++;
-                    if (repair) {
-                        if (actual != null) {
-                            delete.setString(1, listing.id());
-                            delete.executeUpdate();
-                        }
-                        dao.upsert(expected);
-                    }
-                }
+                var diff = reconcileListingPage(page, dao, delete, repair);
+                missing += diff.missing();
+                different += diff.different();
                 listings += page.size();
                 cursor = page.get(page.size() - 1).id();
             }
         }
+        long orphan = reconcileOrphans(repair);
+        return new Report(listings, missing, different, orphan);
+    }
+
+    private PageDiff reconcileListingPage(List<Listing> page, CatalogProjectionDao dao, PreparedStatement delete,
+            boolean repair) throws SQLException {
+        var ids = new LinkedHashSet<String>();
+        var stockIds = new HashSet<String>();
+        var lots = new HashSet<String>();
+        var offers = new HashSet<String>();
+        var merchants = new HashSet<String>();
+        for (var listing : page) {
+            ids.add(listing.id());
+            merchants.add(listing.merchantId());
+            stockIds.add(listing.stockId());
+            (listing.scene().equals("CLEARANCE") ? lots : offers).add(listing.targetId());
+        }
+        var stockRows = sources(InventoryItem.class, stockIds);
+        var lotRows = sources(ClearanceLot.class, lots);
+        var offerRows = sources(WholesaleOffer.class, offers);
+        var merchantRows = sources(Merchant.class, merchants);
+        var projected = projectionRows(ids);
+        long missing = 0, different = 0;
+        for (var listing : page) {
+            var stock = stockRows.get(listing.stockId());
+            boolean clearance = listing.scene().equals("CLEARANCE");
+            var lot = clearance ? lotRows.get(listing.targetId()) : null;
+            var offer = clearance ? null : offerRows.get(listing.targetId());
+            var merchant = merchantRows.get(listing.merchantId());
+            if (merchant == null || stock == null || (clearance ? lot == null : offer == null))
+                throw new IllegalStateException("Missing catalog source for Listing " + listing.id());
+            var expected = JdbcCatalogProjection.listingRow(listing, merchant.state(), stock, lot, offer);
+            var actual = projected.get(listing.id());
+            if (expected.equals(actual))
+                continue;
+            if (actual == null)
+                missing++;
+            else
+                different++;
+            if (repair) {
+                if (actual != null) {
+                    delete.setString(1, listing.id());
+                    delete.executeUpdate();
+                }
+                dao.upsert(expected);
+            }
+        }
+        return new PageDiff(missing, different);
+    }
+
+    private long reconcileOrphans(boolean repair) throws SQLException {
         long orphan;
         try (var statement = connection.createStatement();
                 var rows = statement.executeQuery("SELECT COUNT(*)" + ORPHAN)) {
@@ -238,7 +254,7 @@ public final class CatalogProjectionRebuild {
                 statement.executeLargeUpdate("DELETE p" + ORPHAN);
             }
         }
-        return new Report(listings, missing, different, orphan);
+        return orphan;
     }
 
     private static final String SNAPSHOT_COLUMNS = "aggregate_id,payload_schema_version,owner_id,merchant_id,version,aggregate_state,payload";

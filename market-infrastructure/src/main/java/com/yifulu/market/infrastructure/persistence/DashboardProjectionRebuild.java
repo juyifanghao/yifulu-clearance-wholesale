@@ -148,61 +148,14 @@ public final class DashboardProjectionRebuild {
         connection.setAutoCommit(false);
         boolean completed = false;
         try {
-            if (!repair) {
-                Boolean ready = queryReady(connection, false);
-                if (ready == null) {
-                    connection.rollback();
-                    completed = true;
-                    return null;
-                }
-                long driftedOrders = countDriftedRows(connection, "TradeOrder", "dashboard_order_fact", "order_id");
-                long driftedPayments = countDriftedRows(
-                        connection, "PaymentOrder", "dashboard_payment_fact", "payment_id");
-                long driftedRefunds = countDriftedRows(
-                        connection, "RefundOrder", "dashboard_refund_fact", "refund_id");
-                long orphanCount = countOrDeleteOrphans(connection, false);
+            Report report = repair
+                    ? repairDriftedUnderLock(connection, snapshots, skipIfCleanUnderLock)
+                    : measureAllDrift(connection);
+            if (!repair || report == null) {
                 connection.rollback();
-                completed = true;
-                return new Report(driftedOrders, driftedPayments, driftedRefunds, orphanCount);
+            } else {
+                connection.commit();
             }
-
-            Boolean lockedReady = lockReadyRow(connection);
-            if (lockedReady == null) {
-                connection.rollback();
-                completed = true;
-                return null;
-            }
-            if (skipIfCleanUnderLock && lockedReady) {
-                Boolean stillDrifted = hasAnyDrift(connection);
-                if (stillDrifted == null || !stillDrifted) {
-                    connection.commit();
-                    completed = true;
-                    return new Report(0, 0, 0, 0);
-                }
-            }
-
-            Report report;
-            try {
-                long repairedOrders = repairDriftedType(
-                        connection, snapshots, TradeOrder.class, "dashboard_order_fact", "order_id");
-                long repairedPayments = repairDriftedType(
-                        connection, snapshots, PaymentOrder.class, "dashboard_payment_fact", "payment_id");
-                long repairedRefunds = repairDriftedType(
-                        connection, snapshots, RefundOrder.class, "dashboard_refund_fact", "refund_id");
-                long deletedOrphans = countOrDeleteOrphans(connection, true);
-                report = new Report(repairedOrders, repairedPayments, repairedRefunds, deletedOrphans);
-            } catch (SQLException sqlException) {
-                if (sqlException.getErrorCode() != 1054) {
-                    throw sqlException;
-                }
-                // Pre-V8 synthetic test schema fallback when V8 columns do not exist.
-                report = backfillLegacyV7IfPending(connection, snapshots, lockedReady);
-            }
-
-            try (var statement = connection.createStatement()) {
-                statement.executeUpdate("UPDATE dashboard_rebuild_state SET ready=TRUE WHERE generation=1");
-            }
-            connection.commit();
             completed = true;
             return report;
         } catch (SQLException | RuntimeException | Error failure) {
@@ -227,6 +180,56 @@ public final class DashboardProjectionRebuild {
             } catch (SQLException ignored) {
             }
         }
+    }
+
+    private static Report measureAllDrift(Connection connection) throws SQLException {
+        Boolean ready = queryReady(connection, false);
+        if (ready == null) {
+            return null;
+        }
+        long driftedOrders = countDriftedRows(connection, "TradeOrder", "dashboard_order_fact", "order_id");
+        long driftedPayments = countDriftedRows(connection, "PaymentOrder", "dashboard_payment_fact", "payment_id");
+        long driftedRefunds = countDriftedRows(connection, "RefundOrder", "dashboard_refund_fact", "refund_id");
+        long orphanCount = countOrDeleteOrphans(connection, false);
+        return new Report(driftedOrders, driftedPayments, driftedRefunds, orphanCount);
+    }
+
+    private static Report repairDriftedUnderLock(
+            Connection connection,
+            JdbcSnapshotMapper snapshots,
+            boolean skipIfCleanUnderLock)
+            throws SQLException {
+        Boolean lockedReady = lockReadyRow(connection);
+        if (lockedReady == null) {
+            return null;
+        }
+        if (skipIfCleanUnderLock && lockedReady) {
+            Boolean stillDrifted = hasAnyDrift(connection);
+            if (stillDrifted == null || !stillDrifted) {
+                return new Report(0, 0, 0, 0);
+            }
+        }
+        Report report;
+        try {
+            long repairedOrders = repairDriftedType(
+                    connection, snapshots, TradeOrder.class, "dashboard_order_fact", "order_id");
+            long repairedPayments = repairDriftedType(
+                    connection, snapshots, PaymentOrder.class, "dashboard_payment_fact", "payment_id");
+            long repairedRefunds = repairDriftedType(
+                    connection, snapshots, RefundOrder.class, "dashboard_refund_fact", "refund_id");
+            long deletedOrphans = countOrDeleteOrphans(connection, true);
+            report = new Report(repairedOrders, repairedPayments, repairedRefunds, deletedOrphans);
+        } catch (SQLException sqlException) {
+            if (sqlException.getErrorCode() != 1054) {
+                throw sqlException;
+            }
+            // Pre-V8 synthetic test schema fallback when V8 columns do not exist.
+            report = backfillLegacyV7IfPending(connection, snapshots, lockedReady);
+        }
+        try (var statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE dashboard_rebuild_state SET ready=TRUE WHERE generation=1");
+        }
+        return report;
     }
 
     private static Boolean queryReady(Connection connection, boolean forUpdate) throws SQLException {
