@@ -42,4 +42,9 @@ public enum PersistenceErrorCode implements ErrorCode {
     public boolean definiteRejection() {
         return definiteRejection;
     }
+
+    @Override
+    public boolean isPersistenceContention() {
+        return this == DUPLICATE_OR_BAD_INSERT;
+    }
 }

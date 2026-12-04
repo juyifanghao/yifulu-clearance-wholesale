@@ -1,12 +1,18 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.cases.CaseSupport;
 import com.yifulu.market.cases.CommandId;
+import com.yifulu.market.cases.JobLeaseCoordinator;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesReturnDisposition;
+import com.yifulu.market.domain.aftersales.model.valobj.RefundSourcePool;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentDispatchState;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.fulfillment.model.valobj.WechatShippingSyncState;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.inventory.model.valobj.LegacyOriginalUnitDisposition;
+import com.yifulu.market.domain.inventory.model.valobj.LegacyUnitDisposition;
+import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.operations.model.valobj.AuditAction;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
@@ -17,6 +23,7 @@ import com.yifulu.market.domain.payment.model.valobj.PaymentVoucherState;
 import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.domain.wholesale.model.valobj.MixedThresholdType;
 import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
+import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CodedEnum;
 import java.io.IOException;
@@ -24,6 +31,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -34,7 +42,9 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -62,12 +72,51 @@ class IdentifierAndEnumGovernanceTest {
                 PaymentVoucherState.SUBMITTED,
                 RefundOrderState.REQUESTED,
                 AfterSalesReturnDisposition.ACCEPT_RETURN,
+                RefundSourcePool.PRE_RECEIPT,
+                LegacyUnitDisposition.REFUND_CREDIT,
+                LegacyOriginalUnitDisposition.ORIGINAL_UNSOLD,
                 MixedThresholdType.QUANTITY,
                 StatementEntryType.SUMMARY);
         for (CodedEnum sample : codedSamples) {
             assertNotNull(sample.invalidError(), sample.getClass().getSimpleName());
             assertEquals(sample.invalidError().code(), sample.invalidCode());
         }
+
+        assertNull(RefundSourcePool.parseNullable(null));
+        assertSame(RefundSourcePool.PRE_RECEIPT, RefundSourcePool.parseNullable("PRE_RECEIPT"));
+        assertSame(RefundSourcePool.POST_RECEIPT, RefundSourcePool.parseNullable("POST_RECEIPT"));
+        for (String invalidPool : List.of("", "  ", "PRE_RECEIPT ", "UNKNOWN")) {
+            BusinessException badPool = assertThrows(BusinessException.class,
+                    () -> RefundSourcePool.parseNullable(invalidPool));
+            assertSame(AfterSalesErrorCode.INVALID_REFUND_POOL, badPool.errorCode().orElseThrow());
+        }
+
+        assertSame(LegacyUnitDisposition.REFUND_CREDIT, LegacyUnitDisposition.tryParse("REFUND_CREDIT").orElseThrow());
+        assertSame(LegacyUnitDisposition.PREVIOUSLY_BOOKED,
+                LegacyUnitDisposition.tryParse("PREVIOUSLY_BOOKED").orElseThrow());
+        assertSame(LegacyUnitDisposition.NEW_RETURN, LegacyUnitDisposition.tryParse("NEW_RETURN").orElseThrow());
+        assertTrue(LegacyUnitDisposition.tryParse(null).isEmpty());
+        assertTrue(LegacyUnitDisposition.tryParse("UNKNOWN").isEmpty());
+
+        assertSame(LegacyOriginalUnitDisposition.ORIGINAL_UNSOLD,
+                LegacyOriginalUnitDisposition.tryParse("ORIGINAL_UNSOLD").orElseThrow());
+        assertSame(LegacyOriginalUnitDisposition.SOURCE_UNRESOLVED,
+                LegacyOriginalUnitDisposition.tryParse("SOURCE_UNRESOLVED").orElseThrow());
+        assertTrue(LegacyOriginalUnitDisposition.tryParse(null).isEmpty());
+        assertTrue(LegacyOriginalUnitDisposition.tryParse("UNKNOWN").isEmpty());
+
+        assertTrue(PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT.isPersistenceContention());
+        assertFalse(PersistenceErrorCode.INVALID_AGGREGATE_VERSION.isPersistenceContention());
+        assertTrue(JobLeaseCoordinator.isLeaseContention(
+                new BusinessException(PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT)));
+
+        Instant t0 = Instant.parse("2026-12-04T00:00:00Z");
+        SchedulerLease leased = SchedulerLease.initial("lease:test", "holder-1", t0.plusSeconds(60), t0);
+        assertFalse(leased.isIdle());
+        assertTrue(leased.release(t0.plusSeconds(1)).isIdle());
+
+        assertFalse(CaseSupport.isDefiniteActionRejection(new BusinessException("REQUEST_TIMEOUT")));
+        assertFalse(CaseSupport.isDefiniteActionRejection(new BusinessException("INTERNAL_ERROR")));
 
         assertSame(AfterSalesReturnDisposition.REQUIRE_RESHIP, AfterSalesReturnDisposition.parse("REQUIRE_RESHIP"));
         BusinessException badDisp = assertThrows(BusinessException.class,

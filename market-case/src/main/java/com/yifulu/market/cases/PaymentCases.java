@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Locale;
 import java.util.Objects;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -197,7 +198,7 @@ public final class PaymentCases {
     }
     private void requireSelfOperatedForBank(ReadRepository tx, TradeOrder order) {
         boolean selfOp = !order.sellerType().isBlank()
-                ? order.sellerType().equals("SELF_OPERATED")
+                ? SellerType.SELF_OPERATED.name().equals(order.sellerType())
                 : tx.get(Merchant.class, order.merchantId()).selfOperated();
         require(selfOp, PaymentErrorCode.BANK_SELF_OPERATED_ONLY);
     }

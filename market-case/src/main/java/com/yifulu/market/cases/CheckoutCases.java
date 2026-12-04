@@ -101,11 +101,11 @@ public final class CheckoutCases {
                     require(listings.stream().map(Listing::scene).distinct().count() == 1,
                             TradeErrorCode.ONE_SCENE_PER_ORDER);
                     String merchantId = listings.get(0).merchantId();
-                    String scene = listings.get(0).scene();
+                    MarketScene scene = listings.get(0).sceneEnum();
                     CommandValidation validation = runtime.validation();
-                    validation.requireSceneEnabled(scene);
+                    validation.requireSceneEnabled(scene.name());
                     if (fromCart) {
-                        require(!scene.equals("CLEARANCE"), CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
+                        require(scene != MarketScene.CLEARANCE, CatalogErrorCode.CLEARANCE_DIRECT_BUY_ONLY);
                         previewCart.requireCoversSelectedCheckout(merchantId, requestedByListing);
                     }
                     Merchant merchant = tx.get(Merchant.class, merchantId);
@@ -118,7 +118,7 @@ public final class CheckoutCases {
                     var pricing = new ArrayList<LinePricing>();
                     var freight = new CheckoutFreight();
                     Instant expiry = runtime.now().plus(runtime.settings().quoteTtl());
-                    if (scene.equals("CLEARANCE")) {
+                    if (scene == MarketScene.CLEARANCE) {
                         require(sortedSelections.size() == 1, CatalogErrorCode.ONE_CLEARANCE_LOT_PER_ORDER);
                         expiry = buildClearancePreviewLine(
                                 tx,
@@ -159,7 +159,7 @@ public final class CheckoutCases {
                             0,
                             buyer.userId(),
                             merchantId,
-                            scene,
+                            scene.name(),
                             lines,
                             pricing,
                             resolvedDelivery,

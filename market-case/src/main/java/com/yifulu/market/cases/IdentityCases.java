@@ -155,7 +155,7 @@ public final class IdentityCases {
                 return created;
             });
         } catch (BusinessException conflict) {
-            if (!"UNIQUE_CLAIM_CONFLICT".equals(conflict.code())) {
+            if (!CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code().equals(conflict.code())) {
                 throw conflict;
             }
             user = runtime.uow().readOnly(tx -> {

@@ -228,14 +228,17 @@ final class AfterSalesRefundFlow {
         String effectiveChannel = settlementChannel != null && !settlementChannel.isBlank()
                 ? settlementChannel.strip().toUpperCase(Locale.ROOT)
                 : payment.channel();
-        String claimRef = effectiveChannel.equals("WECHAT")
+        boolean caseSensitiveRef = PaymentChannel.tryParse(effectiveChannel)
+                .map(PaymentChannel::isCaseSensitiveTradeNo)
+                .orElse(false);
+        String claimRef = caseSensitiveRef
                 ? normalizedExternal
                 : normalizedExternal.toUpperCase(Locale.ROOT);
         tx.claim("refundProvider",
                 runtime.security().hash(effectiveChannel + ":" + payment.payeeRef() + ":" + claimRef),
                 lockedRefund.id());
         if (lockedRefund.stateEnum() == RefundOrderState.SUCCEEDED) {
-            require(effectiveChannel.equals("WECHAT")
+            require(caseSensitiveRef
                     ? normalizedExternal.equals(lockedRefund.providerRefundNo())
                     : normalizedExternal.equalsIgnoreCase(lockedRefund.providerRefundNo()),
                     AfterSalesErrorCode.REFUND_REFERENCE_MISMATCH);

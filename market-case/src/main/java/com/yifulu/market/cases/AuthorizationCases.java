@@ -181,7 +181,7 @@ public final class AuthorizationCases {
                             }
                             requireSubsetGrant(tx, actor, scopeId, role.permissions());
                         }
-                    } else if (role.code().equals("ADMIN") && !command.enabled()) {
+                    } else if (PermissionCatalog.ROLE_ADMIN.equals(role.code()) && !command.enabled()) {
                         tx.getForUpdate(RoleDefinition.class, role.id());
                         require(hasOtherActiveAdmin(tx, role.id(), command.userId()),
                                 IdentityErrorCode.LAST_ADMIN_CANNOT_BE_REMOVED);
