@@ -88,6 +88,57 @@ class CheckoutCasesComplexityBehaviorTest {
     }
 
     @Test
+    void placeLocksInventoryInAscendingStockIdOrderEvenWhenQuoteLinesHaveDescendingStockIds() {
+        try (var f = new CoreVerification.Fixture()) {
+            String img = f.proof(SELLER, "PRODUCT").id();
+            var offerA = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
+                    f.merchant.id(), "spu-rev-a", "SKU-REV-A", "逆序锁序商品A", "GENERAL", "件",
+                    1, 1, List.of(new WholesaleOffer.Tier(1, 1000)), "",
+                    Set.of(DeliveryMethod.SHIP), 300, "说明A", List.of(img), 20));
+            var offerB = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
+                    f.merchant.id(), "spu-rev-b", "SKU-REV-B", "逆序锁序商品B", "GENERAL", "件",
+                    1, 1, List.of(new WholesaleOffer.Tier(1, 1500)), "",
+                    Set.of(DeliveryMethod.SHIP), 400, "说明B", List.of(img), 20));
+
+            // 构造 listingId 升序但 stockId 严格降序的挂牌：lst_a_first -> stk_z_high，lst_b_second -> stk_a_low
+            String firstListingId = "lst_a_first";
+            String secondListingId = "lst_b_second";
+            String highStockId = "stk_z_high";
+            String lowStockId = "stk_a_low";
+            f.db.transact(tx -> {
+                tx.save(new InventoryItem(highStockId, 0, f.merchant.id(), 20, 0, 0, true), -1);
+                tx.save(new InventoryItem(lowStockId, 0, f.merchant.id(), 20, 0, 0, true), -1);
+                tx.save(new Listing(firstListingId, 0, f.merchant.id(), "WHOLESALE", offerA.id(), offerA.version(),
+                        "PUBLISHED", "通过", f.time.instant(), highStockId), -1);
+                tx.save(new Listing(secondListingId, 0, f.merchant.id(), "WHOLESALE", offerB.id(), offerB.version(),
+                        "PUBLISHED", "通过", f.time.instant(), lowStockId), -1);
+                return null;
+            });
+
+            var lockedStockOrder = new ArrayList<String>();
+            var instrumentedCheckout = new CheckoutCases(f.s, tx -> recordingStockRepo(tx, lockedStockOrder));
+
+            CheckoutQuote quote = instrumentedCheckout.preview(BUYER, f.key(), new Commands.Preview(
+                    List.of(
+                            new Commands.Selection(secondListingId, 3, ""),
+                            new Commands.Selection(firstListingId, 2, "")),
+                    CoreVerification.delivery("SHIP"), null, false));
+            // preview 按 listingId 升序输出，导致 quote.lines() 中的 stockId 为降序 [stk_z_high, stk_a_low]
+            assertEquals(List.of(firstListingId, secondListingId),
+                    quote.lines().stream().map(OrderLine::listingId).toList());
+            assertEquals(List.of(highStockId, lowStockId),
+                    quote.lines().stream().map(OrderLine::stockId).toList());
+
+            // place 必须独立按 stockId 升序 [stk_a_low, stk_z_high] 加锁（删掉排序会在此必挂）
+            TradeOrder order = instrumentedCheckout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
+            assertEquals(List.of(lowStockId, highStockId), lockedStockOrder);
+            assertEquals(quote.totalCents(), order.totalCents());
+            assertEquals(2, f.get(InventoryItem.class, highStockId).reserved());
+            assertEquals(3, f.get(InventoryItem.class, lowStockId).reserved());
+        }
+    }
+
+    @Test
     void pickupEligibilityAndStorefrontFallbackHoldIdenticallyAcrossPreviewAndPlace() {
         try (var f = new CoreVerification.Fixture()) {
             var offer = f.offer(1, 1, 20);
