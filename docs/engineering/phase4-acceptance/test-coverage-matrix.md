@@ -24,7 +24,7 @@
 ### 2.1 总览规模（源码与实跑日志交叉核实）
 - **契约基线**：80 条 `/api/commands/*`（`CommandId` 83 项）、116 条 OpenAPI 路径、170 个 Schema、29 个 `ReadView`、26 个 `PermissionCatalog` 权限、398 个 `ErrorCode`、38 个聚合根、8 个迁移（`V1–V8`）、15 个微信小程序页面、17 份 SDD。
 - **Java 测试资产（集中于 `market-app/src/test/java` + `verification/java/`）**：
-  - **Surefire（单元/契约/架构）**：实跑 **90 个测试类、488 个测试、0 失败、0 错误、0 跳过**（含 `ArchitectureTest` 20 条、`CodeHygieneArchitectureTest` 7 条 `@ArchTest` + 7 条 `@Test` 负例、`OfflineVerificationTest` 内部 225 项、`MarketApplicationTests` 3 项）。
+  - **Surefire（单元/契约/架构）**：实跑 **89 个测试类文件 / 90 个 Surefire 执行套件（含嵌套测试类）、488 个测试、0 失败、0 错误、0 跳过**（含 `ArchitectureTest` 20 条、`CodeHygieneArchitectureTest` 7 条 `@ArchTest` + 7 条 `@Test` 负例、`OfflineVerificationTest` 内部 225 项、`MarketApplicationTests` 3 项）。
   - **Failsafe（`-Pmysql-it` 真实 MySQL 集成）**：实跑 **28 个 `*IT.java` 类、74 个测试、0 失败、0 错误、0 跳过**（含 `MySqlIT` 内部 24 项、`SpringMySqlBrowserE2EIT` B001–B011 11 项、`PiiEncryptionAndBackupIT`、`FlywayMySqlIT` 等）。
   - **`@Disabled` = 0**；**H2 / 伪数据库依赖 = 0**。
 
@@ -74,7 +74,7 @@
 ### 2.8 维度八：微信小程序模拟器与真机证据
 - **现状判定**：**自动化端到端 `L5 = 0`，真机与提审 `L6 = 0`**。
   - 15 个原生页面目前自动化验证止步于 **L2**（`test:mp-checkjs`、`C001–C046` Mock `wx`、`fe-miniprogram-catalog-ui.test.mjs`、WXML 正则检查）。
-  - **补充说明**：在 `PINNED_SHA=1c885b41` 上，治理专项 `gov-miniapp` 在微信开发者工具模拟器完成过 **7/15 页静态/展示渲染截图抽查**（`home`/`wholesale`/`clearance`/`detail`/`cart`/`checkout`/`account`，用于 WXSS 拆分回归），**属于局部视觉抽查而非完整多角色业务操作 E2E**，且 `project.config.json` 仍为 `touristappid`，真实 `wx.login`/`wx.requestPayment`/真机联调均未执行。
+  - **补充说明**：在 `PINNED_SHA=1c885b41` 上，治理专项 `gov-miniapp` 在微信开发者工具模拟器完成过 **7 张渲染截图抽查**（`home`、`detail`、`detail_spec`、`checkout`、`orders`、`order_unpaid`、`order_paid`，覆盖 4 页 7 态，用于 WXSS 拆分回归；**未测 `wholesale`、`clearance`、`cart`、`account` 等其余 11 页**），**属于局部视觉抽查而非完整多角色业务操作 E2E**，且 `project.config.json` 仍为 `touristappid`，真实 `wx.login`/`wx.requestPayment`/真机联调均未执行。
 
 ### 2.9 维度九：数据库性能、迁移与恢复专项（严格隔离历史 SHA 证据）
 - **`1c885b41` 当期有效证据**：`FlywayMySqlIT`、`PiiEncryptionAndBackupIT`（含加密备份/最小权限恢复校验）、`DashboardProjectionMySqlIT` & `DashboardQueryBenchmarkMySqlIT`、`CatalogProjectionRebuildIT` & `CatalogCutoverCounterexamplesIT`、`PickupCountIT`、`MultiInstanceJobCoordinationMySqlIT`、`JdbcContentionIT`（均已实跑通过），外加独立 CLI `backup_market.py` + `restore_verify.py` 闭环验证（见 [baseline-results.md](baseline-results.md)）。

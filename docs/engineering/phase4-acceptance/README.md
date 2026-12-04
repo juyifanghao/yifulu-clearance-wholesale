@@ -16,7 +16,7 @@
 - `docs/product/00-产品现状与规划.md`（当前产品现状与首期 Mode-A 试点方向；**当前尚无已签字的正式商业 PRD**）
 - `docs/baseline/06-b2b-p0-prd-vnext-dev-baseline.md`（**vNext 候选设计，非当前已承诺范围**，不计入首期缺失）
 - `docs/baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md`（需求映射表，其中 16 条提案级路径标注为 vNext 非现网路由）
-- `docs/sdd/001–017`（17 份领域架构与设计文档）
+- `docs/sdd/SDD-000`–`SDD-016`（17 份领域架构与设计文档）
 
 ### 1.2 本阶段明确不做（专项边界）
 - 不开展全仓可读性重构、不重复 DDD 架构治理（由并行治理轨道独立推进，零触碰其源码与工作树）；
@@ -48,18 +48,18 @@
 | 维度 | 本地隔离验收环境（Windows） | 远端 CI 基准环境（GitHub Actions） |
 |---|---|---|
 | **锁定代码 SHA** | `1c885b4128f9344e8e65358d52f170b0e5be21e3` | `1c885b4128f9344e8e65358d52f170b0e5be21e3`（`Quality Gate` Run `47252009263`） |
-| **JDK / Maven** | Eclipse Temurin `JDK 17.0.12` / `Maven 3.8.8` | Java 17 / Maven |
-| **Node / Python** | `Node v22.14.0` / `npm 10.9.2` / `Python 3.11.9` | Node 22 / Python 3.11 |
+| **JDK / Maven** | Oracle Java HotSpot(TM) `17.0.12` / `Maven 3.8.8` | Java 17 / Maven |
+| **Node / Python** | `Node v22.16.0` / `npm 10.9.2` / `Python 3.11.9` | Node 22 / Python 3.11 |
 | **正式后端宿主** | Spring Boot `3.5.16` fat-jar（`market-app-2.1.0-candidate.jar`，端口 `18080` / `18081`） | Spring Boot `3.5.16` fat-jar + Docker 生产硬化镜像（`LIVE_MODE=true`） |
 | **真实 MySQL** | **本地 MySQL `8.0.31` 一次性隔离实例**（`--no-defaults --initialize-insecure`，仅绑定 `127.0.0.1:13306` / `13313` / `13314`，独立 `p4acc_*_test` 库与临时 datadir，跑完 `mysqladmin shutdown` 并删除；**零触碰本机 3306 与生产库**） | 官方 **`mysql:8.4`** 服务容器（`yifulu_market_test`） |
 | **数据库迁移** | Flyway `11.7.2`（`V1`–`V8`，含 `V6__rebuild_catalog_history.java` JDBC 迁移） | Flyway `11.7.2` + `V1`–`V8` |
-| **前端与浏览器** | `clients/admin-web`（Vite 6 + React 19 + TS 5.8，编译产出嵌入 `market-app/.../static/console`；Playwright / Headless Chrome） | 同左 + Headless Chrome |
+| **前端与浏览器** | `clients/admin-web`（`Vite 8.3.8 + React 19.3.1 + TypeScript 7.0.2`，编译产出嵌入 `market-app/.../static/console`；Playwright / Headless Chrome） | 同左 + Headless Chrome |
 | **微信小程序** | 源码检查 `test:mp-checkjs` + Node Mock `wx` 契约/行为单测（无自动化真机/模拟器端到端流水线） | 同左 |
 
 ### 3.2 代码事实与基线实测规模（`1c885b41` 源码与运行核实）
 - **接口与契约**：`116` 条 OpenAPI 3.0 路径（`80` 条 `/api/commands/*` + `36` 条专用端点）、`83` 个 `CommandId`（80 命令路径 + `WECHAT_REFUND_ABNORMAL_RESOLVE` / `ISSUE_WAYBILL` / `SUPPLIER_API_SHIP`）、`170` 个 Schema、`29` 个 `ReadView`、`26` 个 `PermissionCatalog` 权限码、`398` 个受控 `ErrorCode`（分布在 `19` 个枚举中）、`38` 个领域聚合、`9` 张业务 SQL 表 + `flyway_schema_history`、`8` 个 Flyway 迁移（`V1–V8`）、`15` 个小程序页面、`17` 份 SDD、`16` 条 vNext 提案路径（非现网）。
 - **自动化验证实测**：
-  - Maven Surefire（单测 + ArchUnit + 离线 225 项）：**90 类 / `488 passed, 0 failed, 0 errors, 0 skipped`**；
+  - Maven Surefire（单测 + ArchUnit + 离线 225 项）：**89 个测试类文件 / 90 个 Surefire 执行套件 / `488 passed, 0 failed, 0 errors, 0 skipped`**；
   - Maven Failsafe（真实 MySQL 8.0.31 + CI MySQL 8.4）：**28 个 `*IT.java` / `74 passed, 0 failed, 0 errors, 0 skipped`**（5 个 `Assumptions.assumeTrue` IT 均核实 **0 skip**）；
   - HTTP 验收（`http_acceptance.py --spawn`，LocalServer + File，含 2 次重启）：**`H001–H074` 74/0**（覆盖 35/80 命令）；
   - 浏览器 E2E（`live-behavioral-e2e.cjs` + `SpringMySqlBrowserE2EIT`）：**`B001–B011` 11/0**（覆盖 30/80 命令）；
@@ -126,12 +126,12 @@
 - **其余关键 P1 风险/端侧缺陷**：`FIND-DEF-04`（4 处全表扫描/N+1 随数据量退化，且过期 `READY` 自提单永不清理）、`FIND-DEF-08`（L4/L5/L6 覆盖缺口）、`F-MP-01`（小程序结算页核价竞态，已在 PR `#220` 修复中）、`F-MP-02`（小程序详情页重试点击事件传参导致 404 误报下架，已在 PR `#225` 修复中）、`F-MP-04`（小程序订单页支付确认丢弃查询结果）、`F-FE-01`~`F-FE-09`（Web 端注销切号竞态、重复提交与 blob 泄漏，纳入 `W2C-10` 独立修复）；以及 `1c885b41` 演示脚本 `seed_demo.py(BANK=true)` 失败（PR `#215` 修复后又在双跑中引入 **`FIND-SEED-01`** P2 幂等回归，已由 `acc-mysql` 实证并单独立项修复）。
 
 ### 问题 5：Phase 4.1 应该优先完成哪些具体场景？
-[phase4.1-execution-plan.md](./phase4.1-execution-plan.md) 已将缺口沉淀为 **44 条 11 要素齐全、去重后的可执行多角色 API 生命周期用例（31 P0 / 10 P1 / 3 P2）**，直接复用 `Spring Boot + MySQL 8` 与现有 HTTP/Failsafe 夹具分 5 个工作包实施，**优先顺序（P0 必做工作包）**：
-1. **WP-1（资金与单一收款主体守恒 — P0 核心）**：对公转账完整闭环（水单驳回重传→核验放行→投影一致性）、无水单认领与迟到款 `PAYMENT_EXCEPTION -> reverseLate -> REFUNDED_EXCEPTION`、并发同 `bankReference` 核验防重与“核验 vs 关单”并发竞争、HTTP 真实 `finance.reconcile`（匹配/缺单/跨日退款/2 MiB 越权拦截）、双人复核（Maker-Checker）退款确认/取消与非整除清仓分币守恒。
-2. **WP-2（多租户鉴权、撤权即时性与隔离 — P0 红线）**：商家冻结/恢复与自审回避（`SELF_APPROVAL_FORBIDDEN`）、自定义角色授权与立即撤权（含历史幂等回执重放失效）、供应商停用/移出成员即时失效与跨租户脱敏防泄露（零售价/零成本）、遗留 `merchant.member` 越权负向校验。
-3. **WP-3（批发、清仓与库存守恒 — P0 核心）**：批发阶梯价/同店混批/拆单单一商家守恒与 `F-LC-01` / `F-LC-07` 修复后回归、清仓 `TAKE_ALL` & `PIECE` 直购与议价转单并发唯一消费（`unique_claim("quotationUse")`）、清仓退货质检受控手动返仓（`refundRestockQuota`）与留货仅退款零增库负向守恒。
-4. **WP-4（仓库自提并发、代发全链与售后/发票闭环 — P0 核心）**：双操作员并发核销同一 8 位自提码（MySQL 行锁防双核销）与 8 次错码限流、供应商代发门户 + ERP API 双通道全链与对账 CSV 防注入、售后争议仲裁（`ACCEPT_RETURN` / `REQUIRE_RESHIP`）、专票全额红冲与按剩余实付净额重开票。
-5. **WP-5（Spring+MySQL 重启恢复与门禁收口 — P0 可靠性）**：真实 `Spring Boot + MySQL` 进程重启前后会话/幂等回执/在途单/定时租约一致性、账号注销活动义务守恒（含 `Finding-G1` 回归）、将 5 个 `Assumptions.assumeTrue` MySQL IT 收口为 fail-fast 并把孤儿测试 `fe-mp-ui-invoice-history-193-194.test.mjs` 正式接入 CI。
+[phase4.1-execution-plan.md](./phase4.1-execution-plan.md) 已将缺口沉淀为 **44 条 11 要素齐全、去重后的可执行多角色 API 生命周期用例（31 P0 / 10 P1 / 3 P2）+ 2 项门禁收口配套任务**，直接复用 `Spring Boot + MySQL 8` 与现有 HTTP/Failsafe 夹具分 **`WP-P0-01`–`WP-P0-09`**（以及 `WP-P1`、`WP-P2`）工作包实施，**P0 必做优先顺序**：
+1. **`WP-P0-01` & `WP-P0-02`（认证、多租户隔离、商家治理与动态 RBAC — 8 条 P0）**：`RBAC-01/02/05/07` 与 `A-01/02/03`、`I-03`——伪造头拦截与 `PC_STOREFRONT_ENABLED=false` 门禁、跨商家 403/404 防枚举、自审回避（`SELF_APPROVAL_FORBIDDEN`）、自定义角色子集授权与立即撤权（含旧幂等键 403）、商家冻结放行存量履约、账号停用与并发末位 `ADMIN` 保底。
+2. **`WP-P0-03`（批发混批、对公银行与微信 `UNKNOWN` 守恒 — 5 条 P0）**：`B-01`、`F-01`–`F-04`——阶梯价/同店混批（含 `F-LC-01` 回归）、对公水单驳回重传→核验放行→跨单同 `bankReference` 互斥、无水单认领与迟到款 `PAYMENT_EXCEPTION -> reverseLate -> REFUNDED_EXCEPTION`（含 `FIND-DEF-06`）、`LIVE_MODE` 禁模拟器与微信 120s 保护窗 `UNKNOWN`/并发回调。
+3. **`WP-P0-04` & `WP-P0-05`（企业清仓议价返仓、公司仓并发自提与面单 `UNKNOWN` — 7 条 P0）**：`C-01/02/03` 与 `D-01/02/03/04`——`TAKE_ALL` 议价并发抢单不耗败方报价（`unique_claim("quotationUse")`）、`PIECE` 退货自动下架+受控手动返仓（`refundRestockQuota`）+非整除分币尾差（33+33+34）、留货仅退款零返仓（`F-LC-08`）、双店员并发核销同自提码+429+`F-LC-07`（子场景 `B-04b`）、双员工并发防超发、电子面单 `UNKNOWN` 卡死锁定（`FIND-DEF-01`）。
+4. **`WP-P0-06` & `WP-P0-07`（供应商代发全链、售后仲裁、多轮开票红冲与 HTTP 对账 — 9 条 P0）**：`E-01/02/03` 与 `G-01/03/04`、`H-01/02`、`F-05`——代发拆派/脱敏/门户与 ERP 并发发货/对账 CSV 防注入、移出成员与停用/密钥吊销即时失效、售后退货拒收仲裁（`ACCEPT_RETURN`/`REQUIRE_RESHIP`）、`refund.cancel` 与 `Finding-G1` 回归、专票多轮蓝红冲按净额重开与并发锁序、真实 HTTP `finance.reconcile`（2 MiB 预检/跨日退款/6 类边界）。
+5. **`WP-P0-08` & `WP-P0-09`（Spring+MySQL 冷重启恢复、幂等收敛与门禁防假绿收口 — 2 条 P0 + 2 项门禁任务）**：`I-01`（真实 Spring Boot + MySQL 进程冷停止重启恢复会话/撤权/回执/Outbox/租约）、`I-04`（双连接同键收敛与 `/api/command-receipts` 只读防预言机），以及配套门禁任务 `GATE-01`（将 5 个 `Assumptions.assumeTrue` MySQL IT 收口为 fail-fast，`FIND-GATE-01`）与 `GATE-02`（将孤儿测试 `fe-mp-ui-invoice-history-193-194.test.mjs` 接入 `test:fe-all` 与 CI，`FIND-GATE-02`）。
 
 ### 问题 6：哪些事项只能等待业务方确认或真实外部渠道接入？
 以下事项**无法通过工程自测闭环**，必须由业务方书面拍板或外部真实资质/通道就绪后进入 L6 验收：

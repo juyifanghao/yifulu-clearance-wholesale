@@ -24,19 +24,20 @@
 
 ---
 
-## 2. 工作包排期与覆盖总览（44 条：31 P0 + 10 P1 + 3 P2）
+## 2. 工作包排期与覆盖总览（44 条业务用例：31 P0 + 10 P1 + 3 P2；另含 `WP-P0-09` 2 项门禁收口配套任务）
 
-| 优先级 | 工作包 | 用例编号 | 覆盖不变量与核心缺口 | 复用载体 |
+| 优先级 | 工作包 | 用例 / 任务编号 | 覆盖不变量与核心缺口 | 复用载体 |
 |---|---|---|---|---|
 | **P0** | **WP-P0-01 认证、多租户隔离与脱敏** | `RBAC-01`, `RBAC-02`, `RBAC-05`, `RBAC-07` | 伪造头/登出/`PC_STOREFRONT_ENABLED=false`、跨商家 403/404 防枚举、自审回避与 Maker-Checker、看板物理缺席与 PII/成本脱敏 | Carrier-A |
 | **P0** | **WP-P0-02 商家准入、动态 RBAC 与账号治理** | `A-01`, `A-02`, `A-03`, `I-03` | 入驻驳回重提/唯一收款户、动态子集授权/并发撤权/旧幂等键 403、商家暂停放行存量履约、账号停用/并发末位 `ADMIN` 保底 | Carrier-A + B |
-| **P0** | **WP-P0-03 批发混批、银行对公与微信 UNKNOWN** | `B-01`, `F-01`, `F-02`, `F-03`, `F-04` | 阶梯价/混批/改价锁价（含 `F-LC-01`）、对公水单≠到账/核验/跨单流水互斥、`claimBank`+迟到款冲正、`LIVE_MODE` 禁模拟器、微信 120s 保护窗 `UNKNOWN` 与并发回调 | Carrier-A + B |
+| **P0** | **WP-P0-03 批发混批、银行对公与微信 UNKNOWN** | `B-01`, `F-01`, `F-02`, `F-03`, `F-04` | 阶梯价/混批/改价锁价（含 `F-LC-01`）、对公水单≠到账/核验/跨单流水互斥、`claimBank`+迟到款冲正（含 `FIND-DEF-06`）、`LIVE_MODE` 禁模拟器、微信 120s 保护窗 `UNKNOWN` 与并发回调 | Carrier-A + B |
 | **P0** | **WP-P0-04 企业清仓议价抢购与返仓守恒** | `C-01`, `C-02`, `C-03` | `TAKE_ALL` 议价转单+双买家并发抢单不耗败方报价、`PIECE` 退货自动下架+返仓配额+33+33+34 分币守恒、留货仅退款零返仓（`F-LC-08`） | Carrier-A + B |
-| **P0** | **WP-P0-05 公司仓、自提并发与面单 UNKNOWN** | `D-01`, `D-02`, `D-03`, `D-04` | 分批发货/单次改单号/累计签收、双店员并发核销同码+429+`extendPickup`+`F-LC-07`、双员工并发防超发、面单 `UNKNOWN`+`FIND-DEF-01` | Carrier-A + B |
+| **P0** | **WP-P0-05 公司仓、自提并发与面单 UNKNOWN** | `D-01`, `D-02`, `D-03`, `D-04` | 分批发货/单次改单号/累计签收、双店员并发核销同码+429+`extendPickup`+`F-LC-07`（子场景 `B-04b`）、双员工并发防超发、面单 `UNKNOWN`+`FIND-DEF-01` | Carrier-A + B |
 | **P0** | **WP-P0-06 供应商代发全链与并发隔离** | `E-01`, `E-02`, `E-03` | 混合单自动拆派/门户与 ERP 发货/脱敏隔离/对账 CSV、门户 vs ERP 并发抢发与退款互斥、移出成员/停用/轮换吊销密钥与 429 | Carrier-A + B |
 | **P0** | **WP-P0-07 售后仲裁、多轮开票红冲与对账** | `G-01`, `G-03`, `G-04`, `H-01`, `H-02`, `F-05` | `RETURN_REFUND` 验货拒收/申诉/双仲裁、`refund.cancel`+`Finding-G1` 回归、多池并发与尾差、多轮蓝红冲+撤权禁下 PDF、开票/退款锁序并发、`finance.reconcile` 双模式与 6 类边界 | Carrier-A + B |
 | **P0** | **WP-P0-08 进程冷重启与幂等恢复基线** | `I-01`, `I-04` | **Spring Boot + MySQL 进程冷停止重启恢复**（Session/撤权/密钥吊销/回执/Outbox/微信发货/租约）、并发同键收敛与 `/api/command-receipts` 只读恢复 | Carrier-A + B |
-| **P1** | **WP-P1 扩展边界、运维与容量采样** | `A-04`, `C-04`, `D-05`, `E-04`, `G-05`, `G-06`, `H-04`, `I-05`, `I-06`, `PERF-01` | Mode-A 全开关矩阵、清仓修订与预约、微信拆单发货重试、代发退款对账、微信 `ABNORMAL` 线下收口、双 7 天超窗、两步红冲 `Finding-H1`、双实例租约/`Finding-I3`/回调防伪、PII 轮换与备份恢复、`FIND-DEF-04` 千级容量基线 | Carrier-A + B + C |
+| **P0（配套）** | **WP-P0-09 门禁防假绿与孤儿测试收口** | `GATE-01`, `GATE-02` | `FIND-GATE-01`（5 个 `Assumptions.assumeTrue` MySQL IT 收口为 fail-fast）与 `FIND-GATE-02`（孤儿测试 `fe-mp-ui-invoice-history-193-194.test.mjs` 正式接入 `test:fe-all` 与 CI） | Failsafe / npm 门禁 |
+| **P1** | **WP-P1 扩展边界、运维与容量采样** | `A-04`, `C-04`, `D-05`, `E-04`, `G-05`, `G-06`, `H-04`, `I-05`, `I-06`, `PERF-01` | Mode-A 全开关矩阵、清仓修订与预约（含 `F-LC-06`）、微信拆单发货重试、代发退款对账、微信 `ABNORMAL` 线下收口、双 7 天超窗、两步红冲 `Finding-H1`、双实例租约/`Finding-I3`/回调防伪、PII 轮换与备份恢复、`FIND-DEF-04` 千级容量基线 | Carrier-A + B + C |
 | **P2** | **WP-P2 已知缺陷/待决策锁定锚点** | `RBAC-12`, `RBAC-13`, `RBAC-14` | 锁定 `F-ROLE-01`（待审商品图）、`F-ROLE-03`（供应商探测预言机）、`F-ROLE-02`（`platform.role.manage` 待业务拍板），修复后翻转断言 | Carrier-B |
 
 ---
@@ -220,7 +221,7 @@
 - **测试前置数据**：`ENABLED_SCENES=CLEARANCE,WHOLESALE`；活跃商家 `merA(ownerA, staffQuote)`、`reviewer`、`fin1`、`buyer1`、`buyer2`。
 - **参与身份及作用域**：`ownerA`/`staffQuote`、`reviewer`/`fin1`、`buyer1`/`buyer2`。
 - **完整 API 请求序列**：1) 建 `TAKE_ALL` 批 `lot1`（`assetRef="EQ-2026-001", qty=10台, price=500000, negotiable=true`）→ 重复 `" eq-2026-001 "`（拒）→ `reviewer` 审核上架；2) 负向：`cart.change(lot1)`（拒）、`preview(qty=2)`（拒）、`staffQuote` 自询自报（拒）、`buyer2` 越权接受 `buyer1` 报价（拒）；3) `buyer1`/`buyer2` 分别询价 → 商家分别报价 `420000`/`430000` → 双方均 `quotation.accept` → 断言 `InventoryItem.reserved==0, catalog.available==1`；4) **双买家并发抢购（`CyclicBarrier(2)`）**：各自 `checkout.preview(quotationId)` 后并发 `order.place` → 校验恰 1 胜出（`Quotation=CONSUMED`）、1 败（`409 OUT_OF_STOCK` 且 `GET /api/resources/quotes/{qLose}` 仍 `ACCEPTED`）；5) 胜方再复用 `qWin` 预览（拒）→ 完成付款发货签收。
-- **HTTP 状态及错误码断言**：重资产 `409 UNIQUE_CLAIM_CONFLICT`；入车 `422 CLEARANCE_DIRECT_BUY_ONLY`；`qty=2` `422 TAKE_ALL_REQUIRES_ONE_LOT`；自报 `403 SELF_APPROVAL_FORBIDDEN`；越权接单 `422 QUOTE_NOT_OWNED`（或 `403`）；并发 `{200, 409 OUT_OF_STOCK}`；复用已耗报价 `422 QUOTE_EXPIRED_OR_UNAVAILABLE`。
+- **HTTP 状态及错误码断言**：重资产 `409 UNIQUE_CLAIM_CONFLICT`；入车 `422 CLEARANCE_DIRECT_BUY_ONLY`；`qty=2` `422 TAKE_ALL_REQUIRES_ONE_LOT`；自报 `403 SELF_APPROVAL_FORBIDDEN`；越权接单 `404 NOT_FOUND`（`QuotationCases.java:149` 经 `authorization.owner` 防 ID 枚举；另 `checkout.preview` 误用他人报价返 `422 QUOTE_NOT_OWNED`）；并发 `{200, 409 OUT_OF_STOCK}`；复用已耗报价 `422 QUOTE_EXPIRED_OR_UNAVAILABLE`。
 - **业务状态断言**：成交价按议价单而非标牌价且不乘 10 台；`InventoryItem` 终态 `onHand=0, reserved=0, sold=1`。
 - **数据库与业务不变量断言**：`TradeOrder` 仅 1 行；`unique_claim(quotationUse)` 仅绑定胜方 `qWin -> ordWin`；`catalog_projection.available_qty == 0`。
 - **幂等及并发要求**：`CyclicBarrier(2)` 真实 MySQL 行锁串行化零死锁。
@@ -291,7 +292,7 @@
 - **对应业务规则**：外呼 `WaybillPort` 前先落 `CommandReceipt(WaybillPending)`；外部异常返 `422 WAYBILL_OUTCOME_UNKNOWN`（`txOutcome="UNKNOWN"`）且同键重放不二次外呼；撤权优先于回执复用；锁定 `FIND-DEF-01`（省 `Idempotency-Key` 卡死且 `/api/command-receipts` 不可查）。
 - **测试前置数据**：已付单 `O1` + 可控 `WaybillPort` 桩（`SF` 正常/`LOST` 超时/阻塞 `CountDownLatch`）。
 - **参与身份及作用域**：`owner1`、`staffShip`、`otherMerchant`。
-- **完整 API 请求序列**：1) `otherMerchant` 越权取号（403/404）；2) 显式 `k_lost` 调 `LOST` → `422 WAYBILL_OUTCOME_UNKNOWN`（重放 2 次，外呼次数恒 `=1`）；3) **锁定 `FIND-DEF-01`**：省略 `Idempotency-Key` 调 `LOST` → 恢复桩健康再不带 key 重试 → 仍卡 `422 WAYBILL_OUTCOME_UNKNOWN`，查 `/api/command-receipts` 不可恢复；4) 阻塞态并发同键（`422 UNKNOWN`）、同键异载（`409`）、在途撤权（`403` 不泄面单）、复权后重放（`200 replayed=true`，外呼 `=1`）。
+- **完整 API 请求序列**：1) `otherMerchant` 越权取号（403/404）；2) 显式 `k_lost` 调 `LOST` → `422 WAYBILL_OUTCOME_UNKNOWN`（重放 2 次，外呼次数恒 `=1`）；3) **锁定 `FIND-DEF-01`**：省略 `Idempotency-Key` 调 `LOST` → 恢复桩健康再不带 key 重试 → 仍卡 `422 WAYBILL_OUTCOME_UNKNOWN`，查 `/api/command-receipts` 不可恢复；4) 阻塞态并发同键（`422 WAYBILL_OUTCOME_UNKNOWN`）、同键异载（`409`）、在途撤权（`403` 不泄面单）、复权后重放（`200 replayed=true`，外呼 `=1`）。
 - **HTTP 状态、业务与数据库断言**：见上；`CommandReceipt(k_lost).resultType == "WaybillPending"`；`O1.shipped == 0`；外呼严格 `= 1`。
 - **幂等及并发要求**：`CountDownLatch` 覆盖在途并发与撤权窗口。
 - **清理与重复执行策略**：通用策略。
@@ -427,34 +428,46 @@
 
 ---
 
-## 4. P1 可执行验收用例摘要表（10 条，均具备完整 11 项要素落地规范）
+### WP-P0-09：门禁防假绿与孤儿测试收口（配套 P0 治理任务，2 项）
 
-> 每条 P1 用例与 P0 遵循完全相同的独立隔离库、fail-fast、零新框架与 `try/finally` 清理策略。
-
-| 编号 | 载体 | 业务规则与前置数据 | 核心 API 序列与关键断言（L1 推导预期） | 业务/DB 不变量与历史缺口 |
-|---|---|---|---|---|
-| **`A-04`** | Carrier-A（多配置短进程） | Mode-A 生产收口门禁（`Settings.java:26-75`） | 4 组 `LIVE_MODE=true` 混开 `TEST`/模拟器/缺审批文号启动非 0 退出；`ALLOWED_SELLER_TYPES=SELF_OPERATED`+`ENABLED_SCENES=WHOLESALE`+`PC_STOREFRONT_ENABLED=false` 运行态：游客注册 `403 PC_STOREFRONT_DISABLED`、`admin` 代建 `200`、非 `ADMIN` 入驻或审 `FACTORY`/恢复非自营 `422 SELLER_TYPE_NOT_ENABLED`、清仓全接口 `422 SCENE_NOT_ENABLED`、`TEST` 支付 `422 TEST_CHANNEL_DISABLED` | 零伪造状态落库；补齐 fat-jar+MySQL Mode-A 全开关矩阵空白 |
-| **`C-04`** | Carrier-A | 清仓修订约束 + 看货预约零锁库（`ClearanceListingFlow`/`AppointmentCases`） | `appointment.{request,reply,cancel}` 全程 `InventoryItem.version/onHand/reserved` 零变更；`PUBLISHED` 修订 `422 SUSPEND_BEFORE_REVISION`、有预占修订 `422 RESERVED_LOT_CANNOT_CHANGE`；无预占修订升级 `v1` 后旧 `ACCEPTED` 报价结算 `422 QUOTE_SCOPE_MISMATCH`；`TAKE_ALL` 已售修订/预约 `422 LOT_ALREADY_SOLD`、无库 `PIECE` 预约 `409 OUT_OF_STOCK`；同步记录 `F-LC-06` | `catalog_projection.price_cents` 同步；补齐 `clearance.revise` 与 `appointment.*` L4 空白 |
-| **`D-05`** | Carrier-A + B | 模拟微信分批拆单同步与 `wechatShipping.retry` | 微信单拆 2 包发货→`run-jobs` 断言 `S1.isAllDelivered=false`、`S2.isAllDelivered=true`；对已 `SYNCED` 调 `retry` 拒 `422 WECHAT_SHIPPING_NOT_RETRYABLE`；非财务调 `retry` 返 `403`；Carrier-B 注入首轮 `FAILED` 后 `wechatShipping.retry` 恢复 `SYNCED` | `OutboxEvent` 零 `DEAD`，重复 `run-jobs` 不增 `attempts`；补齐 `retry` L4 HTTP 空白 |
-| **`E-04`** | Carrier-A | 代发部分发货+未发退款联动派单与对账扣减 | 代发 5 件先发 2 件→未发 3 件 `REFUND_ONLY` 实退→派单自动转 `SHIPPED`（再发拒 `422 DISPATCH_NOT_SHIPPABLE`/`OVERSHIP`）→商家对账 `shippedQty==2, estimatedShippedCostCents==2200` | `shipped(2)+unshippedRefunded(3)==ordered(5)`、`refundRestockQuota==3` 不加 `onHand` |
-| **`G-05`** | Carrier-B + A | 微信退款 `UNKNOWN` 原号补偿与 `ABNORMAL` 双人线下银行收口 | 合成桩抛 500→`RefundOrder=UNKNOWN` 锁 `wxRefund`；桩改 `ABNORMAL`→`sweep` 置 `ABNORMAL`→`refund.cancel` 拒 `409 REFUND_CANCEL_STATE_CONFLICT`；同经办人调 `/api/wechat/refund-abnormal-resolve` 拒 `403 MAKER_CHECKER_REQUIRED`；第二财务带幂等键收口 `200 SUCCEEDED(settlementChannel=BANK)` | `unique_claim(refundProvider)` 绑 `BANK:<payee>:<offlineRef>` 防跨单复用 |
-| **`G-06`** | Carrier-B | 退货 7×24h 寄回与申诉 7 天双超窗并发调度 | 构造 `REJECTED`/`RETURN_REQUIRED`/`RETURN_IN_TRANSIT` 3 笔售后，推进 `Clock +7d`→买家申诉/填单拒 `422 DISPUTE_WINDOW_EXPIRED`/`RETURN_SHIPMENT_WINDOW_EXPIRED`→双线程并发 `jobs.expire()` 精确关闭前 2 笔释放预算 1 次、第 3 笔保留 | `OutboxEvent(AFTER_SALES_CLOSED)==2`，`RefundBudget.held` 守恒 |
-| **`H-04`** | Carrier-A | 两步红冲核验（`RED_FLUSH_PENDING_VERIFICATION`）防篡改与 `Finding-H1` | 省金额登记红冲→`RED_FLUSH_PENDING_VERIFICATION`；重开票 `422 INVOICE_ALREADY_EXISTS`、注销 `409 ACCOUNT_HAS_ACTIVE_OBLIGATIONS`、二次核验补改附件 `422 RED_FLUSH_DOCUMENT_MISMATCH`、错额 `422 RED_FLUSH_AMOUNT_MISMATCH`；期间二次部分退款观测 `Finding-H1`（`redFlushReason` 未追加）；核验全额 `RED_FLUSHED` 后重开按扣净额计算 | 净额守恒零误差；补齐两步红冲异常路径 L4 HTTP |
-| **`I-05`** | Carrier-A（双进程）+ B | 双实例 `run-jobs` 租约、`Outbox DEAD` 恢复、`Finding-I3`、`merchant.member` 历史命令与运维/微信回调防伪（合并 `RBAC-10`/`RBAC-11`） | 1) 双 Spring 进程并发 `POST /api/admin/run-jobs` 断言 `expiredOrders`/`deliveredEvents` 合计数等于真实待处理数，观测 `Finding-I3`；2) 注入失败 8 次 `OutboxEvent->DEAD` 后撤故障恢复 `SENT`；3) 非 `ADMIN` 调 `/api/admin/*` 与 `view=outbox` 返 `403`，`merchant.member` 越权/提权/改店主返 `403`/`422`；4) 微信 `/api/wechat/notify/{key}` 错签名/过期时间戳/篡改密文/跨商户/错 `payerOpenId` 均拒 `422`/`503`，合法并发回调 2 线程仅入账 1 次返 `204` | `SchedulerLease` 归 `IDLE`、`InboxEntry` 与 `WECHAT_PAYMENT_VERIFIED` 零重复 |
-| **`I-06`** | Carrier-A + CLI | PII 在线 CAS 密钥轮换、`PII_ALLOW_PLAINTEXT_READ=false` 封口门禁与加密备份恢复 | 以 `k1` 写数据→人为插入 1 明文 `UserAccount`→`allowPlaintext=false` 启动拒 `PII_PLAINTEXT_FORBIDDEN`→切 `true`+`k2` 启动→非 `ADMIN` 调 `/api/admin/*` 返 `403`→`ADMIN` 轮换至 `remaining=0`（业务 `version` 不变、写审计）→切 `false` 重启成功→`backup_market.py` + 最小权限 `restore_verify.py` 输出 `RESTORE_VERIFIED` | 零明文 PII、零旧密钥 `k1`、100% 证据 SHA-256 通过 |
-| **`PERF-01`** | Carrier-C（合并 `D-06`/`E-05`/`F-07`） | **代表体量读成本采样（锁定 `FIND-DEF-04` 4 热点）+ V8 财务投影守恒** | 1) 1,000 过期 `READY` 自提单验证 `expire()` 不回收并测 `lookupPickupByCode` 分页查询数/扫行数；2) 3 商家 1,000 代发单测 `view=shipments&scope=supplier` 与 `/api/reports/supplier-reconciliation` N+1 SQL 次数/耗时（含 `=SUM(A1)` CSV 转义）；3) 1,000 历史支付+100 退款单测 7 天窗口 `finance.reconcile` 扫行数，并核对 `dashboard_{payment,refund}_fact` 与 `aggregate_snapshot` 逐分一致 | 产出优化前真实 MySQL `Com_select`/扫行数/P95 基线，为 `FIND-DEF-04` 优化切片与 Phase 4.3 立据 |
+- **`GATE-01`（`FIND-GATE-01` — 5 个 `Assumptions.assumeTrue` MySQL IT 收口为 fail-fast）**：
+  - **目标文件**：`DashboardProjectionMySqlIT`、`DashboardQueryBenchmarkMySqlIT`、`MerchantPayeeBackfillMySqlIT`、`MultiInstanceJobCoordinationMySqlIT`、`RepositoryContractMySqlIT`（`market-app/src/test/java/`）。
+  - **要求与验证**：移除静默 `Assumptions.assumeTrue(...)`，统一复用与其余 23 个 `*IT` 一致的 fail-fast 环境守卫（缺 `ALLOW_TEST_DATABASE=true` 或 `MYSQL_TEST_URL` 非 `*_test` 时直接抛异常失败）；先在无环境变量状态下跑 `-Pmysql-it` 复现 RED（此前静默 `Skipped`），改造后无环境变量明确 FAIL、配齐隔离 MySQL 环境变量后 5/5 PASS 且 `Skipped: 0`。
+- **`GATE-02`（`FIND-GATE-02` — 孤儿小程序测试正式接入 `test:fe-all` 与 CI）**：
+  - **目标文件**：`verification/js/fe-mp-ui-invoice-history-193-194.test.mjs`（实测 4/4 PASS），经 `clients/admin-web/package.json`（与共享热点负责人协调）或现有小程序聚合单测入口正式纳入 `npm --prefix clients/admin-web run test:fe-all` 及远端 `Quality Gate`，确保后续回归持续生效（零弱化原断言）。
 
 ---
 
-## 5. P2 已知缺陷/待决策锁定锚点与后续阶段衔接
+## 4. P1 可执行验收用例摘要表（10 条，均含全部 11 项要素）
 
-| 编号 | 载体 | 锁定对象 | `1c885b41` 基线现状断言 | 修复/拍板后目标断言 |
-|---|---|---|---|---|
-| **`RBAC-12`** | Carrier-B | **`F-ROLE-01`**（待审商品 `PRODUCT` 图审核员与同店同事不可见） | 审核员与同店店主 `GET /api/evidence/{img}` 返回 `404 NOT_FOUND`；游客 `/api/media` 返回 `422 LISTING_NOT_PUBLISHED` | 审核员与同店授权成员返回 `200`（`Cache-Control: no-store`）；游客/跨店/无关买家继续严格拒 |
-| **`RBAC-13`** | Carrier-B | **`F-ROLE-03` / `FIND-DEF-03`**（`AccessPolicy.supplier` 存在性与停用探测预言机） | 无关买家传 `missing/disabled/active` 三个 `supplierId` 分别返回 `404` / `403 SUPPLIER_DISABLED` / `403 FORBIDDEN` | 调换 `hasMember` 先于 `active()` 后，三者统一返回 `403 FORBIDDEN` |
-| **`RBAC-14`** | Carrier-B | **`F-ROLE-02` / `Finding-I1`**（`platform.role.manage` 平台写权限边界 — **待业务方决策**） | 非 `ADMIN` 仅持 `platform.role.manage` 读列表 `200`，写 `role.{create,binding}` 恒返 `403 FORBIDDEN` | 若业务拍板维持后端仅 `ADMIN` 并收紧前端按钮，继续锁 `403`；若拍板下放，同步补子集防提权与末位 `ADMIN` 测试 |
+> **统一前置与清理说明**：每条 P1 用例与 P0 遵循完全相同的独立 MySQL 8 隔离库（`p4acc_p41_<id>_<8hex>_test` + Flyway `V1–V8`）、fail-fast、零新框架与 `try/finally` 停服删库清理策略。
+
+| 编号 | 载体 | 业务规则与前置数据 | 参与身份与作用域 | 核心 API 序列、HTTP/错误码与状态断言（L1 推导预期） | 业务/DB 不变量与幂等/并发要求 | 对应源码与历史证据 |
+|---|---|---|---|---|---|---|
+| **`A-04`** | Carrier-A（多配置短进程） | Mode-A 生产收口门禁；空库多组环境变量启动 | 游客、`admin(PLATFORM:ADMIN)`、普通买家、非自营商家 | 4 组 `LIVE_MODE=true` 混开 `TEST`/模拟器/缺审批文号启动非 0 退出；`ALLOWED_SELLER_TYPES=SELF_OPERATED`+`ENABLED_SCENES=WHOLESALE`+`PC_STOREFRONT_ENABLED=false` 运行态：游客注册 `403 PC_STOREFRONT_DISABLED`、`admin` 代建 `200`、非 `ADMIN` 入驻或审 `FACTORY`/恢复非自营 `422 SELLER_TYPE_NOT_ENABLED`、清仓全接口 `422 SCENE_NOT_ENABLED`、`TEST` 支付 `422 TEST_CHANNEL_DISABLED` | 零伪造状态落库；重复启动幂等且每轮停服清库 | `Settings.java:26-75`、`PublicRouteHandler.java`；补齐 fat-jar+MySQL Mode-A 全开关矩阵空白 |
+| **`C-04`** | Carrier-A | 清仓修订约束 + 看货预约零锁库；上架 `TAKE_ALL` & `PIECE` 批与在途报价 | `ownerA(MERCHANT:merA)`、`reviewer`、`buyer1` | `appointment.{request,reply,cancel}` 全程 `InventoryItem.version/onHand/reserved` 零变更；`PUBLISHED` 修订 `422 SUSPEND_BEFORE_REVISION`、有预占修订 `422 RESERVED_LOT_CANNOT_CHANGE`；无预占修订升级 `v1` 后旧 `ACCEPTED` 报价结算 `422 QUOTE_SCOPE_MISMATCH`；`TAKE_ALL` 已售修订/预约 `422 LOT_ALREADY_SOLD`、无库 `PIECE` 预约 `409 OUT_OF_STOCK`；同步锁定 `F-LC-06` | `catalog_projection.price_cents` 同步；同键重放幂等、旧 `expectedContentVersion` 拒 `409 VERSION_CONFLICT` | `ClearanceListingFlow.java`、`AppointmentCases.java:71-75`、`QuotationCases.java:58-68`；此前 L4 为 0 |
+| **`D-05`** | Carrier-A + B | 模拟微信分批拆单同步与 `wechatShipping.retry`；已付微信单拆 2 包 | `staffShip(MERCHANT)`、`fin1(PLATFORM:FINANCE)`、`buyer1`、`admin` | 微信单拆 2 包发货→`run-jobs` 断言 `S1.isAllDelivered=false`、`S2.isAllDelivered=true`；对已 `SYNCED` 调 `retry` 拒 `422 WECHAT_SHIPPING_NOT_RETRYABLE`；非财务调 `retry` 返 `403 FORBIDDEN`；Carrier-B 注入首轮 `FAILED` 后 `wechatShipping.retry` 恢复 `SYNCED` | `OutboxEvent` 零 `DEAD`；重复 `run-jobs` 与同键 `retry` 幂等不增 `attempts` | `WechatShippingSyncCases.java`、`WechatSplitDeliveryIT`（补齐 `retry` L4 HTTP 空白） |
+| **`E-04`** | Carrier-A | 代发部分发货+未发退款联动派单与对账扣减；5 件代发已付单 | `supUser(SUPPLIER)`、`owner1(MERCHANT)`、`buyer1`、`fin1`/`fin2` | 代发 5 件先发 2 件→未发 3 件 `REFUND_ONLY` 实退→派单自动转 `SHIPPED`（再发拒 `422 DISPATCH_NOT_SHIPPABLE`/`OVERSHIP`）→商家对账 `shippedQty==2, estimatedShippedCostCents==2200` | `shipped(2)+unshippedRefunded(3)==ordered(5)`、`refundRestockQuota==3` 不加 `onHand`；退款确认重放不双叠 | `SupplierDropshipFlow.java`、`SupplierReconciliationQueryService.java`、`AfterSalesRefundFlow.java` |
+| **`G-05`** | Carrier-B + A | 微信退款 `UNKNOWN` 原号补偿与 `ABNORMAL` 双人线下银行收口；已付微信单+可控 `WechatPayPort` 桩 | `buyer1`、`fin1`/`fin2(PLATFORM:FINANCE)` | 合成桩抛 500→`RefundOrder=UNKNOWN` 锁 `wxRefund`；桩改 `ABNORMAL`→`sweep` 置 `ABNORMAL`→`refund.cancel` 拒 `409 REFUND_CANCEL_STATE_CONFLICT`；同经办人调 `/api/wechat/refund-abnormal-resolve` 拒 `403 MAKER_CHECKER_REQUIRED`；第二财务带幂等键收口 `200 SUCCEEDED(settlementChannel=BANK)` | `unique_claim(refundProvider)` 绑 `BANK:<payee>:<offlineRef>` 防跨单复用；双财务并发收口仅 1 胜 | `WechatPaymentCases.java`、`AfterSalesRefundFlow.java`；补齐真实 MySQL HTTP 收口 |
+| **`G-06`** | Carrier-B | 退货 7×24h 寄回与申诉 7 天双超窗并发调度；3 笔 `REJECTED`/`RETURN_REQUIRED`/`RETURN_IN_TRANSIT` 售后 | `buyer1`、`owner1`、系统定时作业 | 推进 `Clock +7d`→买家申诉/填单拒 `422 DISPUTE_WINDOW_EXPIRED`/`RETURN_SHIPMENT_WINDOW_EXPIRED`→双线程并发 `jobs.expire()` 精确关闭前 2 笔释放预算 1 次、第 3 笔保留 | `OutboxEvent(AFTER_SALES_CLOSED)==2`，`RefundBudget.held` 守恒；双线程并发零重复释放 | `ReliabilityJobs.java`、`ReturnShipmentDeadlineIT`（扩展至双超窗并发） |
+| **`H-04`** | Carrier-A | 两步红冲核验（`RED_FLUSH_PENDING_VERIFICATION`）防篡改与 `Finding-H1`；已开蓝票自营单+2 笔部分退款 | `buyer1`、`fin1`/`fin2(PLATFORM:FINANCE)` | 省金额登记红冲→`RED_FLUSH_PENDING_VERIFICATION`；重开票 `422 INVOICE_ALREADY_EXISTS`、注销 `409 ACCOUNT_HAS_ACTIVE_OBLIGATIONS`、二次核验补改附件 `422 RED_FLUSH_DOCUMENT_MISMATCH`、错额 `422 RED_FLUSH_AMOUNT_MISMATCH`；期间二次部分退款观测 `Finding-H1`（`redFlushReason` 未追加）；核验全额 `RED_FLUSHED` 后重开按扣净额计算 | 净额守恒零误差；同键红冲/重开幂等，异载 `409 IDEMPOTENCY_CONFLICT` | `InvoiceCases.java`、`AfterSalesRefundFlow.java:391-406`、`InvoiceRoundHistoryTest`（补齐 L4 HTTP） |
+| **`I-05`** | Carrier-A（双进程）+ B | 双实例 `run-jobs` 租约、`Outbox DEAD` 恢复、`Finding-I3`、`merchant.member` 历史命令与运维/微信回调防伪（合并 `RBAC-10`/`RBAC-11`） | `admin`、`owner1`、`buyer1`、外部微信回调身份 | 1) 双 Spring 进程并发 `POST /api/admin/run-jobs` 断言 `expiredOrders`/`deliveredEvents` 合计数等于真实待处理数，观测 `Finding-I3`；2) 注入失败 8 次 `OutboxEvent->DEAD` 后撤故障恢复 `SENT`；3) 非 `ADMIN` 调 `/api/admin/*` 与 `view=outbox` 返 `403 FORBIDDEN`，`merchant.member` 越权/提权/改店主返 `403`/`422`；4) 微信 `/api/wechat/notify/{key}` 错签名/过期时间戳/篡改密文/跨商户/错 `payerOpenId` 均拒 `422`/`503`，合法并发回调 2 线程仅入账 1 次返 `204` | `SchedulerLease` 归 `IDLE`、`InboxEntry` 与 `WECHAT_PAYMENT_VERIFIED` 零重复；双进程并发零重复投递 | `SpecialRouteDispatcher.java:296-307`、`MerchantOnboardingCases.java:491-532`、`MultiInstanceJobCoordinationMySqlIT` |
+| **`I-06`** | Carrier-A + CLI | PII 在线 CAS 密钥轮换、`PII_ALLOW_PLAINTEXT_READ=false` 封口门禁与加密备份恢复；`k1` 写数据+人为插 1 明文行 | `admin(PLATFORM:ADMIN)`、非 `ADMIN`、最小权限恢复账号 `yifulu_restore_drill` | `allowPlaintext=false` 启动拒 `PII_PLAINTEXT_FORBIDDEN`→切 `true`+`k2` 启动→非 `ADMIN` 调 `/api/admin/*` 返 `403 FORBIDDEN`→`ADMIN` 轮换至 `remaining=0`（业务 `version` 不变、写审计）→切 `false` 重启成功→`backup_market.py` + 最小权限 `restore_verify.py` 输出 `RESTORE_VERIFIED` | 零明文 PII、零旧密钥 `k1`、100% 证据 SHA-256 通过；重复轮换幂等零版本漂移 | `PiiEnvelopeCipher.java`、`PiiEncryptionAndBackupIT`、`tools/backup_market.py`、`tools/restore_verify.py` |
+| **`PERF-01`** | Carrier-C（合并 `D-06`/`E-05`/`F-07`） | **代表体量读成本采样（锁定 `FIND-DEF-04` 4 热点）+ V8 财务投影守恒**；独立隔离库 1,000 级批量造数 | `owner1`、`supUser`、`fin1`、`clerkA` | 1) 1,000 过期 `READY` 自提单验证 `expire()` 不回收并测 `lookupPickupByCode` 分页查询数/扫行数；2) 3 商家 1,000 代发单测 `view=shipments&scope=supplier` 与 `/api/reports/supplier-reconciliation` N+1 SQL 次数/耗时（含 `=SUM(A1)` CSV 转义）；3) 1,000 历史支付+100 退款单测 7 天窗口 `finance.reconcile` 扫行数，并核对 `dashboard_{payment,refund}_fact` 与 `aggregate_snapshot` 逐分一致 | 产出优化前真实 MySQL `Com_select`/扫行数/P95 基线；只读采样幂等、跑完清库 | `PickupHandoverFlow.java:130-137`、`ResourceQueryService.java:186-192`、`SupplierReconciliationQueryService.java:220-325`、`ReconciliationCases.java:238-285`、`DashboardQueryBenchmarkMySqlIT` |
+
+---
+
+## 5. P2 已知缺陷/待决策锁定锚点与后续阶段衔接（3 条，均含全部 11 项要素）
+
+> **统一前置、幂等与清理说明**：3 条 P2 锚点均在独立 MySQL 8 隔离库（`Carrier-B`）运行，前置现造独立商家/商品/供应商/角色，只读与写负向请求均验证零持久化副作用且同参数重复调用结果一致，`try/finally` 无条件删库清理。
+
+| 编号 | 载体 | 锁定对象与业务规则 | 参与身份与作用域 | API 序列与 `1c885b41` 基线现状断言（含幂等/DB 零污染） | 修复/拍板后目标断言 | 对应源码与历史证据 |
+|---|---|---|---|---|---|---|
+| **`RBAC-12`** | Carrier-B | **`F-ROLE-01`**（待审 `PENDING_REVIEW` 商品 `PRODUCT` 图审核员与同店同事不可见） | `staffCatalog(上传人)`、`ownerA(非上传店主)`、`reviewer(PLATFORM:REVIEWER)`、`admin`、游客 | 传 `PRODUCT` 图建待审批发/清仓单；`reviewer`/`ownerA`/`admin` 调 `GET /api/evidence/{img}` 返 `404 NOT_FOUND`，调 `GET /api/media/{id}/{img}` 返 `422 LISTING_NOT_PUBLISHED`；数据库零写入、重复请求稳定一致 | 审核员与同店授权成员返回 `200`（`Cache-Control: no-store`）；游客/跨店/无关买家继续严格拒 | `EvidenceCases.java:170-262`、`FindingsRoleReproTest`（已 `CONFIRMED`） |
+| **`RBAC-13`** | Carrier-B | **`F-ROLE-03` / `FIND-DEF-03`**（`AccessPolicy.supplier` 存在性与停用探测预言机） | 无关已登录买家（零商家/供应商归属）、对照合法 `supMember` | 无关买家调 `GET /api/query?view={dispatches,shipments}&scope=supplier&supplierId=...` 与 `POST /api/commands/dispatch.ship` 探测 `missing/disabled/active` 三态，基线分别返 `404 NOT_FOUND` / `403 SUPPLIER_DISABLED` / `403 FORBIDDEN`；零写落库 | 调换 `hasMember` 先于 `active()` 后，三态对非成员统一返回 `403 FORBIDDEN`（或 `404`） | `AccessPolicy.java:222-228`、`ReadAccessPolicy.java:240`、`FindingsRoleReproTest`（已 `CONFIRMED`） |
+| **`RBAC-14`** | Carrier-B | **`F-ROLE-02` / `Finding-I1`**（`platform.role.manage` 平台写权限边界 — **待业务方决策**） | `admin(PLATFORM:ADMIN)`、仅持 `platform.role.manage` 自定义平台角色用户 `uOps` | `uOps` 读 `GET /api/query?view={roles,roleBindings}&scope=platform` 返 `200`，提交 `POST /api/commands/role.create` / `POST /api/commands/role.binding`（`scopeType=PLATFORM`）恒返 `403 FORBIDDEN`；`RoleDefinition`/`RoleBinding` 与 `PermissionRevision` 零变更 | 若业务拍板维持后端仅 `ADMIN` 并收紧前端按钮，继续锁 `403`；若拍板下放，同步补子集防提权与并发末位 `ADMIN` 保底测试 | `AuthorizationCases.java:460-461`、`ReadAccessPolicy.java:208-210`、`PermissionsPage.tsx:96-97,474-493` |
 
 ### 与 Phase 4.2（全端 E2E）及 L6（外部渠道/业务签收）的衔接边界
-- **Phase 4.1 完成退出标准**：WP-P0-01 至 WP-P0-08 全部 31 条 P0 用例在真实 Spring Boot + MySQL 8 隔离库 0 skip 全绿（`Finding-G1` 与 `F-LC-01` 独立修复 PR 合并后对应锚点翻转 GREEN），10 条 P1 用例全绿且产出 `PERF-01` 容量基线报告。
+- **Phase 4.1 完成退出标准**：`WP-P0-01` 至 `WP-P0-08` 全部 31 条 P0 用例与 `WP-P0-09`（`GATE-01`/`GATE-02`）在真实 Spring Boot + MySQL 8 隔离库 0 skip 全绿（`Finding-G1`、`F-LC-01`、`F-LC-07` 独立修复 PR 合并后对应锚点翻转 GREEN），10 条 P1 用例全绿且产出 `PERF-01` 容量基线报告。
 - **转入 Phase 4.2（全端 L5 E2E）**：补充 Web 端非 B001–B011 页面（商家准入审核、清仓议价返仓、退货仲裁、动态 RBAC、代发门户发货、财务对账）真后端 Playwright E2E，并在微信开发者工具模拟器完成小程序 15 页端到端下单/支付/售后/开票操作验证（同时修复 `F-MP-01`~`F-MP-04` 与 Web `F-FE-01`~`09` 竞态缺陷）。
-- **转入 L6（真实外部渠道与业务方 UAT，不在 Phase 4.1 伪造）**：老板书面拍板 D1–D9、微信普通商户号 0.01 元实付/回调/原路退款/发货上报、正式小程序 AppID 真机提审、公司真实对公账户流水核对、真实物流/电子面单服务商联调及生产托管 MySQL 8.4/离机恢复签收。
+- **转入 L6（真实外部渠道与业务方 UAT，不在 Phase 4.1 伪造）**：业务方书面拍板 6 项待决规则（详见 [findings.md](./findings.md) 第五节）、微信普通商户号 0.01 元实付/回调/原路退款/发货上报、正式小程序 AppID 真机提审、公司真实对公账户流水核对、真实物流/电子面单服务商联调及生产托管 MySQL 8.4/离机恢复签收。
