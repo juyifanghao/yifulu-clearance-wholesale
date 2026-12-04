@@ -49,9 +49,9 @@ async function registerChecks(ctx) {
         path.join(sfDir, "storefrontApi.ts"),
         "utf8",
       );
-      const detailSrc = fs.readFileSync(
-        path.join(sfDir, "ProductDetailModal.tsx"),
-        "utf8",
+      const detailSrc = readWebBundle(
+        "pages/storefront/ProductDetailModal.tsx",
+        "pages/storefront/product-detail",
       );
       const checkoutSrc = fs.readFileSync(
         path.join(sfDir, "CheckoutModal.tsx"),
@@ -344,7 +344,10 @@ async function registerChecks(ctx) {
 
       // 2. U1 PC 商城：全页面详情、多规格批量采购矩阵、用户隔离地址簿、看货预约闭环
       const sfApp = readWeb("pages/storefront/StorefrontApp.tsx");
-      const sfDetail = readWeb("pages/storefront/ProductDetailModal.tsx");
+      const sfDetail = readWebBundle(
+        "pages/storefront/ProductDetailModal.tsx",
+        "pages/storefront/product-detail",
+      );
       const sfCheckout = readWeb("pages/storefront/CheckoutModal.tsx");
       const sfCenter = readWeb("pages/storefront/BuyerCenterView.tsx");
       assert(sfApp.includes('"product"'), "StorefrontApp must support full-page product view");

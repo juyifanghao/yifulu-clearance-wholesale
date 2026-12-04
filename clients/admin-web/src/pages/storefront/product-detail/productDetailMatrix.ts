@@ -1,0 +1,198 @@
+import { formatShanghaiDate } from "../../../domain/dateTime";
+import type {
+  CatalogItem,
+  MixedPolicyView,
+  SiblingSkuItem,
+} from "../storefrontTypes";
+import {
+  formatYuan,
+  matchWholesaleTier,
+  snapQuantity,
+} from "../storefrontFormat";
+
+export interface ProductDetailMatrixEntry {
+  sku: SiblingSkuItem;
+  qty: number;
+  unitCents: number;
+  subtotalCents: number;
+}
+
+export interface ProductDetailMatrixSummary {
+  entries: ProductDetailMatrixEntry[];
+  selectedSkuCount: number;
+  totalQty: number;
+  totalCents: number;
+  mixSatisfied: boolean;
+  waiveMin: boolean;
+  buyNowError: string;
+  addCartError: string;
+}
+
+export function defaultVisitDate(): string {
+  return formatShanghaiDate(Date.now() + 24 * 3600 * 1000);
+}
+
+export function defaultInitialQty(
+  item: Pick<CatalogItem, "scene" | "saleMode" | "minOrderQty">,
+): number {
+  return item.scene === "CLEARANCE" && item.saleMode === "TAKE_ALL"
+    ? 1
+    : Math.max(1, item.minOrderQty || 1);
+}
+
+export function skuLabelOf(sku: SiblingSkuItem): string {
+  const specStr = Object.values(sku.specs ?? {})
+    .filter(Boolean)
+    .join(" · ");
+  return specStr || sku.title || sku.skuCode;
+}
+
+export function computeProductDetailMatrix({
+  isMultiSku,
+  siblings,
+  skuDrafts,
+  mixedPolicy,
+  unit,
+}: {
+  isMultiSku: boolean;
+  siblings: SiblingSkuItem[];
+  skuDrafts: Record<string, string>;
+  mixedPolicy?: MixedPolicyView;
+  unit: string;
+}): ProductDetailMatrixSummary {
+  if (!isMultiSku) {
+    return {
+      entries: [],
+      selectedSkuCount: 0,
+      totalQty: 0,
+      totalCents: 0,
+      mixSatisfied: false,
+      waiveMin: false,
+      buyNowError: "",
+      addCartError: "",
+    };
+  }
+
+  const entries: ProductDetailMatrixEntry[] = [];
+  for (const sku of siblings) {
+    const raw = Number(skuDrafts[sku.listingId] ?? "0");
+    const qty = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+    if (qty > 0) {
+      const hit = matchWholesaleTier(sku.tiers, qty);
+      const unitCents = hit ? hit.unitPriceCents : sku.priceCents;
+      entries.push({
+        sku,
+        qty,
+        unitCents,
+        subtotalCents: unitCents * qty,
+      });
+    }
+  }
+
+  const totalQty = entries.reduce((sum, entry) => sum + entry.qty, 0);
+  const totalCents = entries.reduce(
+    (sum, entry) => sum + entry.subtotalCents,
+    0,
+  );
+
+  let mixSatisfied = false;
+  let waiveMin = false;
+  if (mixedPolicy?.enabled) {
+    const metric =
+      mixedPolicy.thresholdType === "QUANTITY" ? totalQty : totalCents;
+    mixSatisfied = metric >= mixedPolicy.minimum;
+    waiveMin =
+      mixSatisfied && mixedPolicy.waiveSkuMinimum && entries.length >= 2;
+  }
+
+  let addCartError = "";
+  let buyNowError = "";
+  if (entries.length === 0) {
+    addCartError = "请在规格表中至少选择 1 款规格的采购数量";
+    buyNowError = addCartError;
+  } else {
+    for (const entry of entries) {
+      if (entry.qty > entry.sku.available) {
+        const msg = `规格「${skuLabelOf(entry.sku)}」库存仅剩 ${entry.sku.available}${entry.sku.unit}`;
+        addCartError = addCartError || msg;
+        buyNowError = buyNowError || msg;
+      }
+      const step = Math.max(1, entry.sku.purchaseStep || 1);
+      const min = Math.max(1, entry.sku.minOrderQty || 1);
+      if (waiveMin) {
+        if (entry.qty % step !== 0) {
+          const msg = `规格「${skuLabelOf(entry.sku)}」需按 ${step}${entry.sku.unit} 的整数倍采购`;
+          addCartError = addCartError || msg;
+          buyNowError = buyNowError || msg;
+        }
+      } else {
+        if (entry.qty < min) {
+          const msg = `规格「${skuLabelOf(entry.sku)}」最低 ${min}${entry.sku.unit} 起批`;
+          buyNowError = buyNowError || msg;
+          if (!mixedPolicy?.enabled || !mixedPolicy.waiveSkuMinimum) {
+            addCartError = addCartError || msg;
+          } else if (entry.qty % step !== 0) {
+            addCartError =
+              addCartError ||
+              `规格「${skuLabelOf(entry.sku)}」加入进货单需按 ${step}${entry.sku.unit} 的整数倍采购`;
+          }
+        } else if ((entry.qty - min) % step !== 0) {
+          const msg = `规格「${skuLabelOf(entry.sku)}」需从 ${min}${entry.sku.unit} 起按 ${step}${entry.sku.unit} 递增`;
+          addCartError = addCartError || msg;
+          buyNowError = buyNowError || msg;
+        }
+      }
+    }
+    if (!buyNowError && mixedPolicy?.enabled && !mixSatisfied) {
+      if (mixedPolicy.thresholdType === "QUANTITY") {
+        const u = mixedPolicy.quantityUnit || unit;
+        buyNowError = `立即订购需满同店混批门槛 ${mixedPolicy.minimum}${u}（当前共 ${totalQty}${u}，或先加入进货单与其他商品凑单）`;
+      } else {
+        buyNowError = `立即订购需满混批金额 ¥${formatYuan(mixedPolicy.minimum)}（或先加入进货单凑单）`;
+      }
+    }
+  }
+
+  return {
+    entries,
+    selectedSkuCount: entries.length,
+    totalQty,
+    totalCents,
+    mixSatisfied,
+    waiveMin,
+    buyNowError,
+    addCartError,
+  };
+}
+
+export function computeSteppedMatrixQty(
+  sku: SiblingSkuItem,
+  currentDraft: string | undefined,
+  delta: number,
+  waiveMin: boolean,
+): number | null {
+  if (sku.available <= 0) return null;
+  const step = Math.max(1, sku.purchaseStep || 1);
+  const min = waiveMin ? step : Math.max(1, sku.minOrderQty || 1);
+  const current = Math.max(0, Math.floor(Number(currentDraft ?? "0") || 0));
+  if (delta > 0) {
+    return current === 0
+      ? Math.min(sku.available, min)
+      : Math.min(sku.available, current + step);
+  }
+  return current - step < min ? 0 : current - step;
+}
+
+export function computeSnappedMatrixQty(
+  sku: SiblingSkuItem,
+  currentDraft: string | undefined,
+  waiveMin: boolean,
+): number {
+  const raw = Number(currentDraft ?? "0");
+  if (!Number.isFinite(raw) || raw <= 0 || sku.available <= 0) {
+    return 0;
+  }
+  const step = Math.max(1, sku.purchaseStep || 1);
+  const min = waiveMin ? step : Math.max(1, sku.minOrderQty || 1);
+  return snapQuantity(raw, min, step, sku.available);
+}

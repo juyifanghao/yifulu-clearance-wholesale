@@ -505,3 +505,5 @@ test("Issue #194 web parity: formatBuyerInvoiceReason strips internal refund_as_
   assert.match(financeInvoicesSrc, /inv\.rejectReason/);
   assert.doesNotMatch(financeInvoicesSrc, /formatBuyerInvoiceReason/);
 });
+
+import "./fe-product-detail.test.mjs";

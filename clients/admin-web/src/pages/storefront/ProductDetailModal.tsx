@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CategoryOption } from "../../types";
 import type {
   BuyerInquirySubTab,
@@ -34,24 +34,24 @@ import {
   isListingUnavailableError,
   resolveListingUnavailableMessage,
 } from "../../domain/listingAvailability";
-import { formatShanghaiDate } from "../../domain/dateTime";
 import {
   PriceDisplay,
   ProductPhoto,
   SellerBadge,
   SfIcon,
 } from "./StorefrontIcons";
-
-function defaultVisitDate(): string {
-  return formatShanghaiDate(Date.now() + 24 * 3600 * 1000);
-}
-
-function skuLabelOf(sku: SiblingSkuItem): string {
-  const specStr = Object.values(sku.specs ?? {})
-    .filter(Boolean)
-    .join(" · ");
-  return specStr || sku.title || sku.skuCode;
-}
+import {
+  computeProductDetailMatrix,
+  computeSnappedMatrixQty,
+  computeSteppedMatrixQty,
+  defaultInitialQty,
+  skuLabelOf,
+} from "./product-detail/productDetailMatrix";
+import { ProductDetailLowerTabs } from "./product-detail/ProductDetailLowerTabs";
+import {
+  ProductInquiryDrawer,
+  type ProductInquiryDrawerMode,
+} from "./product-detail/ProductInquiryDrawer";
 
 export function ProductDetailModal({
   initialItem,
@@ -104,18 +104,23 @@ export function ProductDetailModal({
   useEffect(() => {
     onListingUnavailableRef.current = onListingUnavailable;
   }, [onListingUnavailable]);
-  const [detail, setDetail] = useState<CatalogDetail>(initialItem);
-  const [loading, setLoading] = useState(true);
-  const [unavailableReason, setUnavailableReason] = useState("");
+  const [detailView, setDetailView] = useState<{
+    detail: CatalogDetail;
+    loading: boolean;
+    unavailableReason: string;
+    itemResetSeq: number;
+  }>(() => ({
+    detail: initialItem,
+    loading: true,
+    unavailableReason: "",
+    itemResetSeq: 0,
+  }));
+  const { detail, loading, unavailableReason, itemResetSeq } = detailView;
   const [activeImageIdx, setActiveImageIdx] = useState(0);
 
   // Single-SKU / Clearance quantity
   const [qtyText, setQtyText] = useState(() =>
-    String(
-      initialItem.scene === "CLEARANCE" && initialItem.saleMode === "TAKE_ALL"
-        ? 1
-        : Math.max(1, initialItem.minOrderQty || 1),
-    ),
+    String(defaultInitialQty(initialItem)),
   );
 
   // Multi-SKU Batch Purchase Matrix quantities: listingId -> string
@@ -125,24 +130,28 @@ export function ProductDetailModal({
 
   const [cartBusy, setCartBusy] = useState(false);
 
-  // Lower detail tabs
-  const [clearanceTab, setClearanceTab] = useState<
-    "manifest" | "condition" | "guarantee"
-  >("manifest");
-  const [wholesaleTab, setWholesaleTab] = useState<"detail" | "guide">("detail");
-
-  // Slide / Popover Drawer for Bid & Viewing Appointment
-  const [panelMode, setPanelMode] = useState<"none" | "bid" | "visit">(() =>
-    initialAction === "bid" && initialItem.negotiable ? "bid" : "none",
-  );
-  const [bidPriceYuan, setBidPriceYuan] = useState("");
-  const [bidNote, setBidNote] = useState("");
-  const [visitDate, setVisitDate] = useState(defaultVisitDate);
-  const [visitTime, setVisitTime] = useState("10:00");
-  const [visitNote, setVisitNote] = useState("");
-  const [submittingAction, setSubmittingAction] = useState(false);
+  // Slide / Popover Drawer mode for Bid & Viewing Appointment
+  const [panelState, setPanelState] = useState<{
+    mode: ProductInquiryDrawerMode;
+    openToken: number;
+  }>(() => ({
+    mode: initialAction === "bid" && initialItem.negotiable ? "bid" : "none",
+    openToken: 0,
+  }));
   const [inlineError, setInlineError] = useState("");
-  const [drawerError, setDrawerError] = useState("");
+
+  const closeInquiryDrawer = useCallback(() => {
+    setPanelState((prev) => ({ ...prev, mode: "none" }));
+  }, []);
+
+  const handleDrawerUnavailable = useCallback(
+    (listingId: string, message: string) => {
+      setDetailView((prev) => ({ ...prev, unavailableReason: message }));
+      setPanelState((prev) => ({ ...prev, mode: "none" }));
+      onListingUnavailableRef.current?.(listingId);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (initialItem.id === activeIdRef.current) {
@@ -151,46 +160,36 @@ export function ProductDetailModal({
     activeIdRef.current = initialItem.id;
     pendingBatchIdemKeyRef.current = null;
     setActiveId(initialItem.id);
-    setDetail(initialItem);
-    setClearanceTab("manifest");
-    setWholesaleTab("detail");
-    setPanelMode(
-      initialAction === "bid" && initialItem.negotiable ? "bid" : "none",
-    );
+    setDetailView((prev) => ({
+      ...prev,
+      detail: initialItem,
+      itemResetSeq: prev.itemResetSeq + 1,
+    }));
+    setPanelState((prev) => ({
+      ...prev,
+      mode: initialAction === "bid" && initialItem.negotiable ? "bid" : "none",
+    }));
     setSkuDrafts({
       [initialItem.id]: String(Math.max(1, initialItem.minOrderQty || 1)),
     });
   }, [initialItem, initialAction]);
 
   useEffect(() => {
-    if (panelMode === "none") return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setPanelMode("none");
-        setDrawerError("");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [panelMode]);
-
-  useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    setDetailView((prev) => ({ ...prev, loading: true, unavailableReason: "" }));
     setInlineError("");
-    setUnavailableReason("");
     storefrontApi
       .loadCatalogDetail(activeId)
       .then((loaded) => {
         if (cancelled) return;
         activeIdRef.current = loaded.id;
-        setDetail(loaded);
-        setUnavailableReason("");
+        setDetailView((prev) => ({
+          ...prev,
+          detail: loaded,
+          unavailableReason: "",
+        }));
         setActiveImageIdx(0);
-        const defaultQty =
-          loaded.scene === "CLEARANCE" && loaded.saleMode === "TAKE_ALL"
-            ? 1
-            : Math.max(1, loaded.minOrderQty || 1);
+        const defaultQty = defaultInitialQty(loaded);
         setQtyText(String(defaultQty));
         setSkuDrafts((prev) => {
           if (Object.keys(prev).length > 0) return prev;
@@ -201,16 +200,20 @@ export function ProductDetailModal({
       .catch((err) => {
         if (cancelled) return;
         if (isListingUnavailableError(err)) {
-          setUnavailableReason(resolveListingUnavailableMessage(err));
-          setPanelMode("none");
-          setDrawerError("");
+          setDetailView((prev) => ({
+            ...prev,
+            unavailableReason: resolveListingUnavailableMessage(err),
+          }));
+          setPanelState((prev) => ({ ...prev, mode: "none" }));
           onListingUnavailableRef.current?.(activeId);
           return;
         }
         setInlineError(translateStorefrontError(err, "商品详情加载失败"));
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setDetailView((prev) => ({ ...prev, loading: false }));
+        }
       });
     return () => {
       cancelled = true;
@@ -271,118 +274,17 @@ export function ProductDetailModal({
   const estTotalCents = activeUnitCents * (isTakeAll ? 1 : safeQty);
 
   // Multi-SKU live matrix summary & validation
-  const matrixSummary = useMemo(() => {
-    if (!isMultiSku) {
-      return {
-        entries: [] as Array<{
-          sku: SiblingSkuItem;
-          qty: number;
-          unitCents: number;
-          subtotalCents: number;
-        }>,
-        selectedSkuCount: 0,
-        totalQty: 0,
-        totalCents: 0,
-        mixSatisfied: false,
-        waiveMin: false,
-        buyNowError: "",
-        addCartError: "",
-      };
-    }
-
-    const entries: Array<{
-      sku: SiblingSkuItem;
-      qty: number;
-      unitCents: number;
-      subtotalCents: number;
-    }> = [];
-    for (const sku of siblings) {
-      const raw = Number(skuDrafts[sku.listingId] ?? "0");
-      const qty = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
-      if (qty > 0) {
-        const hit = matchWholesaleTier(sku.tiers, qty);
-        const unitCents = hit ? hit.unitPriceCents : sku.priceCents;
-        entries.push({
-          sku,
-          qty,
-          unitCents,
-          subtotalCents: unitCents * qty,
-        });
-      }
-    }
-
-    const totalQty = entries.reduce((s, e) => s + e.qty, 0);
-    const totalCents = entries.reduce((s, e) => s + e.subtotalCents, 0);
-
-    const policy = detail.mixedPolicy;
-    let mixSatisfied = false;
-    let waiveMin = false;
-    if (policy?.enabled) {
-      const metric =
-        policy.thresholdType === "QUANTITY" ? totalQty : totalCents;
-      mixSatisfied = metric >= policy.minimum;
-      waiveMin = mixSatisfied && policy.waiveSkuMinimum && entries.length >= 2;
-    }
-
-    let addCartError = "";
-    let buyNowError = "";
-    if (entries.length === 0) {
-      addCartError = "请在规格表中至少选择 1 款规格的采购数量";
-      buyNowError = addCartError;
-    } else {
-      for (const e of entries) {
-        if (e.qty > e.sku.available) {
-          const msg = `规格「${skuLabelOf(e.sku)}」库存仅剩 ${e.sku.available}${e.sku.unit}`;
-          addCartError = addCartError || msg;
-          buyNowError = buyNowError || msg;
-        }
-        const step = Math.max(1, e.sku.purchaseStep || 1);
-        const min = Math.max(1, e.sku.minOrderQty || 1);
-        if (waiveMin) {
-          if (e.qty % step !== 0) {
-            const msg = `规格「${skuLabelOf(e.sku)}」需按 ${step}${e.sku.unit} 的整数倍采购`;
-            addCartError = addCartError || msg;
-            buyNowError = buyNowError || msg;
-          }
-        } else {
-          if (e.qty < min) {
-            const msg = `规格「${skuLabelOf(e.sku)}」最低 ${min}${e.sku.unit} 起批`;
-            buyNowError = buyNowError || msg;
-            if (!policy?.enabled || !policy.waiveSkuMinimum) {
-              addCartError = addCartError || msg;
-            } else if (e.qty % step !== 0) {
-              addCartError =
-                addCartError ||
-                `规格「${skuLabelOf(e.sku)}」加入进货单需按 ${step}${e.sku.unit} 的整数倍采购`;
-            }
-          } else if ((e.qty - min) % step !== 0) {
-            const msg = `规格「${skuLabelOf(e.sku)}」需从 ${min}${e.sku.unit} 起按 ${step}${e.sku.unit} 递增`;
-            addCartError = addCartError || msg;
-            buyNowError = buyNowError || msg;
-          }
-        }
-      }
-      if (!buyNowError && policy?.enabled && !mixSatisfied) {
-        if (policy.thresholdType === "QUANTITY") {
-          const u = policy.quantityUnit || unit;
-          buyNowError = `立即订购需满同店混批门槛 ${policy.minimum}${u}（当前共 ${totalQty}${u}，或先加入进货单与其他商品凑单）`;
-        } else {
-          buyNowError = `立即订购需满混批金额 ¥${formatYuan(policy.minimum)}（或先加入进货单凑单）`;
-        }
-      }
-    }
-
-    return {
-      entries,
-      selectedSkuCount: entries.length,
-      totalQty,
-      totalCents,
-      mixSatisfied,
-      waiveMin,
-      buyNowError,
-      addCartError,
-    };
-  }, [detail.mixedPolicy, isMultiSku, siblings, skuDrafts, unit]);
+  const matrixSummary = useMemo(
+    () =>
+      computeProductDetailMatrix({
+        isMultiSku,
+        siblings,
+        skuDrafts,
+        mixedPolicy: detail.mixedPolicy,
+        unit,
+      }),
+    [detail.mixedPolicy, isMultiSku, siblings, skuDrafts, unit],
+  );
 
   const pickupStores = useMemo(() => {
     if (!supportsPickup(detail)) return [];
@@ -428,36 +330,23 @@ export function ProductDetailModal({
   };
 
   const stepMatrixSku = (sku: SiblingSkuItem, delta: number) => {
-    if (sku.available <= 0) return;
-    const step = Math.max(1, sku.purchaseStep || 1);
-    const min = matrixSummary.waiveMin
-      ? step
-      : Math.max(1, sku.minOrderQty || 1);
-    const current = Math.max(
-      0,
-      Math.floor(Number(skuDrafts[sku.listingId] ?? "0") || 0),
+    const next = computeSteppedMatrixQty(
+      sku,
+      skuDrafts[sku.listingId],
+      delta,
+      matrixSummary.waiveMin,
     );
-    let next = current;
-    if (delta > 0) {
-      next = current === 0 ? Math.min(sku.available, min) : Math.min(sku.available, current + step);
-    } else {
-      next = current - step < min ? 0 : current - step;
-    }
+    if (next === null) return;
     setSkuDrafts((prev) => ({ ...prev, [sku.listingId]: String(next) }));
     setInlineError("");
   };
 
   const snapMatrixSkuBlur = (sku: SiblingSkuItem) => {
-    const raw = Number(skuDrafts[sku.listingId] ?? "0");
-    if (!Number.isFinite(raw) || raw <= 0 || sku.available <= 0) {
-      setSkuDrafts((prev) => ({ ...prev, [sku.listingId]: "0" }));
-      return;
-    }
-    const step = Math.max(1, sku.purchaseStep || 1);
-    const min = matrixSummary.waiveMin
-      ? step
-      : Math.max(1, sku.minOrderQty || 1);
-    const snapped = snapQuantity(raw, min, step, sku.available);
+    const snapped = computeSnappedMatrixQty(
+      sku,
+      skuDrafts[sku.listingId],
+      matrixSummary.waiveMin,
+    );
     setSkuDrafts((prev) => ({ ...prev, [sku.listingId]: String(snapped) }));
   };
 
@@ -552,9 +441,11 @@ export function ProductDetailModal({
           const singleActiveListing =
             entriesToAdd.length === 1 && entriesToAdd[0].listingId === detail.id;
           if (singleActiveListing) {
-            setUnavailableReason(unavailableMsg);
-            setPanelMode("none");
-            setDrawerError("");
+            setDetailView((prev) => ({
+              ...prev,
+              unavailableReason: unavailableMsg,
+            }));
+            setPanelState((prev) => ({ ...prev, mode: "none" }));
             onListingUnavailableRef.current?.(detail.id);
           } else {
             setInlineError(unavailableMsg);
@@ -578,96 +469,6 @@ export function ProductDetailModal({
       return;
     }
     await execute();
-  };
-
-  const submitBid = async (event: FormEvent) => {
-    event.preventDefault();
-    if (unavailableReason) return;
-    const qty = isTakeAll
-      ? 1
-      : snapQuantity(parsedQty || minQty, minQty, stepQty, detail.available);
-    const priceHint = bidPriceYuan.trim()
-      ? `意向总价 ¥${bidPriceYuan.trim()}；`
-      : "";
-    const message = `${priceHint}${bidNote.trim() || "诚意采购，申请优惠报价"}`;
-
-    const runBid = async () => {
-      setSubmittingAction(true);
-      setDrawerError("");
-      try {
-        await storefrontApi.requestQuotation(detail.id, qty, message);
-        onNotify("议价单已提交，可在“议价与看货”跟踪商家报价", "success");
-        setPanelMode("none");
-        setBidPriceYuan("");
-        setBidNote("");
-      } catch (cause) {
-        if (isListingUnavailableError(cause)) {
-          const unavailableMsg = resolveListingUnavailableMessage(cause);
-          setUnavailableReason(unavailableMsg);
-          setPanelMode("none");
-          setDrawerError("");
-          onListingUnavailableRef.current?.(detail.id);
-          onNotify(unavailableMsg, "warning");
-          return;
-        }
-        setDrawerError(translateStorefrontError(cause, "提交议价失败"));
-      } finally {
-        setSubmittingAction(false);
-      }
-    };
-
-    if (!isLoggedIn) {
-      onRequireLogin(() => {
-        void runBid();
-      });
-      return;
-    }
-    await runBid();
-  };
-
-  const submitVisit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (unavailableReason) return;
-    const dt = new Date(`${visitDate}T${visitTime || "10:00"}:00+08:00`);
-    if (!Number.isFinite(dt.getTime())) {
-      setDrawerError("请选择有效的预约看货日期与时间");
-      return;
-    }
-    const runVisit = async () => {
-      setSubmittingAction(true);
-      setDrawerError("");
-      try {
-        await storefrontApi.requestAppointment(
-          detail.id,
-          dt.toISOString(),
-          visitNote.trim() || "预约到仓现场验货",
-        );
-        onNotify("看货预约已提交，可在“议价与看货”查看接待回复", "success");
-        setPanelMode("none");
-        setVisitNote("");
-      } catch (cause) {
-        if (isListingUnavailableError(cause)) {
-          const unavailableMsg = resolveListingUnavailableMessage(cause);
-          setUnavailableReason(unavailableMsg);
-          setPanelMode("none");
-          setDrawerError("");
-          onListingUnavailableRef.current?.(detail.id);
-          onNotify(unavailableMsg, "warning");
-          return;
-        }
-        setDrawerError(translateStorefrontError(cause, "预约看货提交失败"));
-      } finally {
-        setSubmittingAction(false);
-      }
-    };
-
-    if (!isLoggedIn) {
-      onRequireLogin(() => {
-        void runVisit();
-      });
-      return;
-    }
-    await runVisit();
   };
 
   return (
@@ -1260,8 +1061,10 @@ export function ProductDetailModal({
                   type="button"
                   className="sf-btn sf-btn-add-cart"
                   onClick={() => {
-                    setDrawerError("");
-                    setPanelMode("bid");
+                    setPanelState((prev) => ({
+                      mode: "bid",
+                      openToken: prev.openToken + 1,
+                    }));
                   }}
                 >
                   <SfIcon name="gavel" size={17} />
@@ -1274,8 +1077,10 @@ export function ProductDetailModal({
                   type="button"
                   className="sf-btn sf-btn-outline"
                   onClick={() => {
-                    setDrawerError("");
-                    setPanelMode("visit");
+                    setPanelState((prev) => ({
+                      mode: "visit",
+                      openToken: prev.openToken + 1,
+                    }));
                   }}
                 >
                   <SfIcon name="calendar" size={17} />
@@ -1341,416 +1146,39 @@ export function ProductDetailModal({
           </aside>
         </div>
 
-        <div className="sf-detail-bottom">
-          {isClearance ? (
-            <>
-              <div className="sf-detail-section-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={clearanceTab === "manifest"}
-                  className={clearanceTab === "manifest" ? "is-active" : ""}
-                  onClick={() => setClearanceTab("manifest")}
-                >
-                  实物交接清单
-                  {Array.isArray(detail.assets) && detail.assets.length > 0
-                    ? ` (${detail.assets.length})`
-                    : ""}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={clearanceTab === "condition"}
-                  className={clearanceTab === "condition" ? "is-active" : ""}
-                  onClick={() => setClearanceTab("condition")}
-                >
-                  成色与验货说明
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={clearanceTab === "guarantee"}
-                  className={clearanceTab === "guarantee" ? "is-active" : ""}
-                  onClick={() => setClearanceTab("guarantee")}
-                >
-                  提货与交易保障
-                </button>
-              </div>
-
-              {clearanceTab === "manifest" && (
-                <div className="sf-detail-panel">
-                  <table className="sf-manifest-table">
-                    <thead>
-                      <tr>
-                        <th>序号</th>
-                        <th>物品名称与规格</th>
-                        <th>数量</th>
-                        <th>单位</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(detail.assets ?? []).map((asset, index) => (
-                        <tr key={`${asset.name}-${index}`}>
-                          <td>{index + 1}</td>
-                          <td>{asset.name}</td>
-                          <td>{asset.quantity}</td>
-                          <td>{asset.unit}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {clearanceTab === "condition" && (
-                <div className="sf-detail-panel">
-                  <dl className="sf-disclosure-dl">
-                    <div>
-                      <dt>实物成色</dt>
-                      <dd>{conditionLabelOf(detail.disclosure?.condition)}</dd>
-                    </div>
-                    {detail.disclosure?.manufactureYear ? (
-                      <div>
-                        <dt>购置年份</dt>
-                        <dd>{detail.disclosure.manufactureYear} 年</dd>
-                      </div>
-                    ) : null}
-                    {detail.disclosure?.publicLocation && (
-                      <div>
-                        <dt>存放仓库</dt>
-                        <dd>{detail.disclosure.publicLocation}</dd>
-                      </div>
-                    )}
-                    <div>
-                      <dt>实况说明</dt>
-                      <dd>
-                        {detail.disclosure?.defects ||
-                          "现场实物完好，支持预约到仓实地通电查验。"}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              )}
-
-              {clearanceTab === "guarantee" && (
-                <div className="sf-detail-panel">
-                  <dl className="sf-disclosure-dl">
-                    <div>
-                      <dt>交接与提货</dt>
-                      <dd>
-                        {detail.disclosure?.handoverTerms ||
-                          "支持快递或门店自提当面验货。"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>售后约定</dt>
-                      <dd>
-                        {detail.disclosure?.afterSalesTerms ||
-                          "按披露清单与实拍成色交接，签收异常可凭实拍照片发起售后处理。"}
-                      </dd>
-                    </div>
-                    {deadlineInfo && (
-                      <div>
-                        <dt>清仓有效期</dt>
-                        <dd>
-                          截止 {deadlineInfo.dateText}
-                          {deadlineInfo.remainText
-                            ? `（${deadlineInfo.remainText}）`
-                            : ""}
-                        </dd>
-                      </div>
-                    )}
-                  </dl>
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <div className="sf-detail-section-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={wholesaleTab === "detail"}
-                  className={wholesaleTab === "detail" ? "is-active" : ""}
-                  onClick={() => setWholesaleTab("detail")}
-                >
-                  商品详情与参数
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={wholesaleTab === "guide"}
-                  className={wholesaleTab === "guide" ? "is-active" : ""}
-                  onClick={() => setWholesaleTab("guide")}
-                >
-                  采购说明
-                </button>
-              </div>
-
-              {wholesaleTab === "detail" ? (
-                <div className="sf-detail-panel">
-                  <p className="sf-wholesale-desc">
-                    {detail.description || "源头现货直供，按量享阶梯批价。"}
-                  </p>
-                  <div className="sf-spec-kv-grid">
-                    <div>
-                      <span>计价单位</span>
-                      <b>{unit}</b>
-                    </div>
-                    <div>
-                      <span>最低起批量</span>
-                      <b>
-                        {minQty} {unit}
-                      </b>
-                    </div>
-                    <div>
-                      <span>加购步长</span>
-                      <b>
-                        {stepQty} {unit}
-                      </b>
-                    </div>
-                    <div>
-                      <span>当前现货库存</span>
-                      <b>
-                        {detail.available} {unit}
-                      </b>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="sf-detail-panel">
-                  <dl className="sf-disclosure-dl">
-                    <div>
-                      <dt>阶梯价</dt>
-                      <dd>达对应数量自动享阶梯价，支持同店多款合并结算。</dd>
-                    </div>
-                    {mixedBanner && (
-                      <div>
-                        <dt>同店混批</dt>
-                        <dd>{mixedBanner}</dd>
-                      </div>
-                    )}
-                    <div>
-                      <dt>配送方式</dt>
-                      <dd>
-                        {supportsPickup(detail)
-                          ? "支持快递寄送与门店免费自提。"
-                          : "快递发货，物流轨迹可查。"}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              )}
-            </>
-          )}
-        </div>
+        <ProductDetailLowerTabs
+          detail={detail}
+          isClearance={isClearance}
+          unit={unit}
+          minQty={minQty}
+          stepQty={stepQty}
+          mixedBanner={mixedBanner}
+          deadlineInfo={deadlineInfo}
+          resetSeq={itemResetSeq}
+        />
       </section>
-
-      {panelMode === "bid" && detail.negotiable && (
-        <div
-          className="sf-modal-backdrop"
-          onClick={() => {
-            setPanelMode("none");
-            setDrawerError("");
-          }}
-        >
-          <div
-            className="sf-compact-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="在线议价"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sf-compact-modal-head">
-              <h3>在线出价议价</h3>
-              <button
-                type="button"
-                className="sf-modal-close"
-                onClick={() => {
-                  setPanelMode("none");
-                  setDrawerError("");
-                }}
-                aria-label="关闭议价窗口"
-              >
-                <SfIcon name="close" size={18} />
-              </button>
-            </div>
-            <form className="sf-compact-modal-body" onSubmit={submitBid}>
-              <div className="sf-drawer-item-brief">
-                <b>{detail.title}</b>
-                <small>
-                  当前挂牌价 ¥{formatYuan(estTotalCents)} · 数量{" "}
-                  {isTakeAll ? "1 整批" : `${safeQty} ${unit}`}
-                </small>
-              </div>
-
-              <label className="sf-block-field">
-                <span>意向目标总价（元，选填）</span>
-                <input
-                  type="number"
-                  min="1"
-                  step="0.01"
-                  value={bidPriceYuan}
-                  onChange={(e) => setBidPriceYuan(e.target.value)}
-                  placeholder={`挂牌价 ¥${formatYuan(estTotalCents)}`}
-                />
-              </label>
-
-              <label className="sf-block-field">
-                <span>采购与提货说明</span>
-                <input
-                  type="text"
-                  value={bidNote}
-                  onChange={(e) => setBidNote(e.target.value)}
-                  placeholder="如：本周可安排车辆自提，诚意求整批底价"
-                />
-              </label>
-
-              {drawerError && (
-                <div className="sf-inline-alert">{drawerError}</div>
-              )}
-
-              <div className="sf-compact-modal-foot sf-compact-foot-between">
-                <button
-                  type="button"
-                  className="sf-link-btn"
-                  onClick={() => {
-                    setPanelMode("none");
-                    onOpenMyQuotes("quotes");
-                  }}
-                >
-                  查看我的议价单 &gt;
-                </button>
-                <div className="sf-foot-btn-pair">
-                  <button
-                    type="button"
-                    className="sf-btn sf-btn-ghost"
-                    onClick={() => setPanelMode("none")}
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="submit"
-                    className="sf-btn sf-btn-primary"
-                    disabled={submittingAction}
-                  >
-                    {submittingAction ? "正在提交…" : "提交议价申请"}
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {panelMode === "visit" && (
-        <div
-          className="sf-modal-backdrop"
-          onClick={() => {
-            setPanelMode("none");
-            setDrawerError("");
-          }}
-        >
-          <div
-            className="sf-compact-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="预约看货"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sf-compact-modal-head">
-              <h3>预约现场看货</h3>
-              <button
-                type="button"
-                className="sf-modal-close"
-                onClick={() => {
-                  setPanelMode("none");
-                  setDrawerError("");
-                }}
-                aria-label="关闭预约看货窗口"
-              >
-                <SfIcon name="close" size={18} />
-              </button>
-            </div>
-            <form className="sf-compact-modal-body" onSubmit={submitVisit}>
-              <div className="sf-drawer-item-brief">
-                <b>免费预约到仓验货，满意再下单</b>
-                <small>
-                  看货地址：
-                  {detail.disclosure?.publicLocation ||
-                    detail.merchantName + " 现货仓库"}
-                </small>
-              </div>
-
-              <div className="sf-form-row-2">
-                <label className="sf-block-field">
-                  <span>预约日期 *</span>
-                  <input
-                    type="date"
-                    value={visitDate}
-                    onChange={(e) => setVisitDate(e.target.value)}
-                    required
-                  />
-                </label>
-                <label className="sf-block-field">
-                  <span>预计到场时间 *</span>
-                  <input
-                    type="time"
-                    value={visitTime}
-                    onChange={(e) => setVisitTime(e.target.value)}
-                    required
-                  />
-                </label>
-              </div>
-
-              <label className="sf-block-field">
-                <span>到场人数与验货需求</span>
-                <input
-                  type="text"
-                  value={visitNote}
-                  onChange={(e) => setVisitNote(e.target.value)}
-                  placeholder="如：2人到场核点层板数量与设备通电状态"
-                />
-              </label>
-
-              {drawerError && (
-                <div className="sf-inline-alert">{drawerError}</div>
-              )}
-
-              <div className="sf-compact-modal-foot sf-compact-foot-between">
-                <button
-                  type="button"
-                  className="sf-link-btn"
-                  onClick={() => {
-                    setPanelMode("none");
-                    onOpenMyQuotes("appointments");
-                  }}
-                >
-                  查看预约看货记录 &gt;
-                </button>
-                <div className="sf-foot-btn-pair">
-                  <button
-                    type="button"
-                    className="sf-btn sf-btn-ghost"
-                    onClick={() => setPanelMode("none")}
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="submit"
-                    className="sf-btn sf-btn-primary"
-                    disabled={submittingAction}
-                  >
-                    {submittingAction ? "正在预约…" : "确认预约看货"}
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
         </>
       )}
+
+      <ProductInquiryDrawer
+        mode={panelState.mode}
+        openToken={panelState.openToken}
+        hidden={Boolean(unavailableReason)}
+        detail={detail}
+        isTakeAll={isTakeAll}
+        safeQty={safeQty}
+        parsedQty={parsedQty}
+        minQty={minQty}
+        stepQty={stepQty}
+        unit={unit}
+        estTotalCents={estTotalCents}
+        isLoggedIn={isLoggedIn}
+        onClose={closeInquiryDrawer}
+        onRequireLogin={onRequireLogin}
+        onOpenMyQuotes={onOpenMyQuotes}
+        onUnavailable={handleDrawerUnavailable}
+        onNotify={onNotify}
+      />
     </div>
   );
 }
