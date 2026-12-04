@@ -2,14 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { useOverlayLayer } from "../components/Overlays";
 import { Icon } from "../components/ui";
 import { api } from "../services/api";
-import type {
-  FulfillmentDispatchItem,
-  HealthStatus,
-  LiveUser,
-  SupplierShipmentItem,
-  ToastMessage,
-  Workspace,
-} from "../types";
+import type { FulfillmentDispatchItem, HealthStatus, LiveUser, SupplierShipmentItem, ToastMessage, Workspace } from "../types";
 import { classifyQueryError, useRequestEpoch } from "../utils/useRequestEpoch";
 import { formatMerchantError, isAbortError, resolveCarrierCode } from "./merchant/merchantApi";
 import { loadSupplierDispatchesPage, loadSupplierShipmentsPage } from "./merchant/api/merchantSupplierApi";
@@ -26,6 +19,7 @@ import {
   createInitialPortalDataState,
   createOpenCorrectModalState,
   createOpenShipModalState,
+  createSupplierWriteGate,
   exportPortalStatementCsv,
   filterSupplierDispatches,
   filterSupplierShipments,
@@ -37,6 +31,7 @@ import {
   type PortalViewState,
   type ShipModalState,
   type SubmitState,
+  type SupplierWriteGate,
 } from "./supplier/supplierPortalModel";
 
 export function SupplierPortalPage({
@@ -64,6 +59,23 @@ export function SupplierPortalPage({
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const shipModalRef = useRef<HTMLDivElement | null>(null);
   const correctModalRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const gateRef = useRef<SupplierWriteGate | null>(null);
+  const getGate = useCallback(() => (gateRef.current ??= createSupplierWriteGate()), []);
+
+  useEffect(() => {
+    const gate = getGate();
+    gate.activate();
+    return () => {
+      gate.dispose();
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    };
+  }, [getGate]);
+
+  useEffect(() => {
+    getGate().syncContext(selectedSupplierId, shipState.item?.id ?? null);
+  }, [getGate, selectedSupplierId, shipState.item]);
 
   const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } =
     useRequestEpoch(selectedSupplierId);
@@ -89,11 +101,12 @@ export function SupplierPortalPage({
 
   // Immediately clear cross-tenant state and close modals on supplier switch
   useEffect(() => {
+    getGate().resetTenant();
     setPortal((prev) => ({ ...prev, ...EMPTY_PORTAL_DATA_FIELDS, loadError: null }));
-    setShipState((prev) => ({ ...prev, item: null, dirtyConfirm: false, issuedWaybill: null }));
+    setShipState((prev) => ({ ...prev, item: null, dirtyConfirm: false, waybillBusy: false, issuedWaybill: null }));
     setCorrectState((prev) => ({ ...prev, item: null, dirtyConfirm: false }));
-    setSubmitState((prev) => ({ ...prev, modalError: "" }));
-  }, [selectedSupplierId]);
+    setSubmitState({ busy: false, modalError: "" });
+  }, [getGate, selectedSupplierId]);
 
   const shipDirty = Boolean(shipState.item && shipState.trackingNo.trim().length > 0);
   const correctDirty = Boolean(
@@ -109,29 +122,17 @@ export function SupplierPortalPage({
       setShipState((prev) => ({ ...prev, dirtyConfirm: true }));
       return;
     }
-    setShipState((prev) => ({ ...prev, item: null, dirtyConfirm: false }));
-  }, [submitState.busy, shipDirty]);
+    getGate().resetWaybill();
+    setShipState((prev) => ({ ...prev, item: null, dirtyConfirm: false, waybillBusy: false }));
+  }, [getGate, submitState.busy, shipDirty]);
 
   const requestCloseCorrectModal = useCallback(() => {
     if (submitState.busy) return;
-    if (correctDirty) {
-      setCorrectState((prev) => ({ ...prev, dirtyConfirm: true }));
-      return;
-    }
-    setCorrectState((prev) => ({ ...prev, item: null, dirtyConfirm: false }));
+    setCorrectState((prev) => (correctDirty ? { ...prev, dirtyConfirm: true } : { ...prev, item: null, dirtyConfirm: false }));
   }, [submitState.busy, correctDirty]);
 
-  useOverlayLayer(Boolean(shipState.item), {
-    onEscape: requestCloseShipModal,
-    containerRef: shipModalRef,
-    trapFocus: true,
-  });
-
-  useOverlayLayer(Boolean(correctState.item), {
-    onEscape: requestCloseCorrectModal,
-    containerRef: correctModalRef,
-    trapFocus: true,
-  });
+  useOverlayLayer(Boolean(shipState.item), { onEscape: requestCloseShipModal, containerRef: shipModalRef, trapFocus: true });
+  useOverlayLayer(Boolean(correctState.item), { onEscape: requestCloseCorrectModal, containerRef: correctModalRef, trapFocus: true });
 
   const loadPortalData = useCallback(async () => {
     if (!api.isLive() || !selectedSupplierId) {
@@ -218,9 +219,14 @@ export function SupplierPortalPage({
 
   const handleCopyAddress = async (d: FulfillmentDispatchItem) => {
     const ok = await copyTextToClipboard(formatDispatchReceiverText(d));
+    if (!getGate().isMounted()) return;
     if (ok) {
       patchView({ copiedId: d.id });
-      window.setTimeout(() => patchView({ copiedId: null }), 1500);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (getGate().isMounted()) patchView({ copiedId: null });
+      }, 1500);
       onNotify("收件人地址与电话已复制", "success");
     } else {
       onNotify("当前环境不支持自动复制，请手动复制", "warning");
@@ -228,68 +234,73 @@ export function SupplierPortalPage({
   };
 
   const openShipModal = (item: FulfillmentDispatchItem) => {
+    getGate().resetWaybill();
     setSubmitState((prev) => ({ ...prev, modalError: "" }));
     setShipState(createOpenShipModalState(item));
   };
 
   const handleIssueDispatchWaybill = async () => {
-    if (!shipState.item || !api.isLive()) return;
+    const target = shipState.item;
+    if (!target || !api.isLive()) return;
+    const guard = getGate().beginWaybill(selectedSupplierId, target.id);
+    if (!guard) return;
     const resolvedCode = resolveCarrierCode(shipState.carrier.trim()) || "SF";
     setSubmitState((prev) => ({ ...prev, modalError: "" }));
     patchShip({ waybillBusy: true });
     try {
-      const shippedTotal = Object.values(shipState.item.shipped ?? {}).reduce((t, q) => t + q, 0);
+      const shippedTotal = Object.values(target.shipped ?? {}).reduce((t, q) => t + q, 0);
       const res = await api.issueWaybill(
-        { supplierId: shipState.item.supplierId, dispatchId: shipState.item.id, carrierCode: resolvedCode },
+        { supplierId: target.supplierId, dispatchId: target.id, carrierCode: resolvedCode },
         shippedTotal,
       );
+      if (!guard.isCurrent()) return;
       patchShip({ trackingNo: res.trackingNo, issuedWaybill: res });
       onNotify(
-        res.provider === "SIMULATOR"
-          ? `已生成模拟电子面单 ${res.trackingNo}`
-          : `已获取电子面单 ${res.trackingNo}`,
+        res.provider === "SIMULATOR" ? `已生成模拟电子面单 ${res.trackingNo}` : `已获取电子面单 ${res.trackingNo}`,
         "success",
       );
     } catch (cause) {
-      setSubmitState((prev) => ({
-        ...prev,
-        modalError: formatMerchantError(cause, "获取电子面单失败，请手动输入运单号"),
-      }));
+      if (!guard.isCurrent()) return;
+      setSubmitState((prev) => ({ ...prev, modalError: formatMerchantError(cause, "获取电子面单失败，请手动输入运单号") }));
     } finally {
-      patchShip({ waybillBusy: false });
+      guard.finish(() => patchShip({ waybillBusy: false }));
     }
   };
 
   const submitShip = async (event: FormEvent) => {
     event.preventDefault();
-    if (!shipState.item) return;
+    const target = shipState.item;
+    if (!target) return;
     if (!shipState.carrier.trim() || !shipState.trackingNo.trim()) {
       setSubmitState((prev) => ({ ...prev, modalError: "请选择快递公司并填写运单号" }));
       return;
     }
-    const { quantities, error } = validateDispatchShipQuantities(shipState.item, shipState.lineQtys);
+    const { quantities, error } = validateDispatchShipQuantities(target, shipState.lineQtys);
     if (error) {
       setSubmitState((prev) => ({ ...prev, modalError: error }));
       return;
     }
+    const guard = getGate().beginSubmit(selectedSupplierId, true);
+    if (!guard) return;
     const resolvedCarrier = shipState.carrier.trim();
-    const resolvedCode = resolveCarrierCode(resolvedCarrier);
     setSubmitState({ busy: true, modalError: "" });
     try {
       await api.runCommand("dispatch.ship", {
-        dispatchId: shipState.item.id,
+        dispatchId: target.id,
         carrier: resolvedCarrier,
-        carrierCode: resolvedCode || null,
+        carrierCode: resolveCarrierCode(resolvedCarrier) || null,
         trackingNo: shipState.trackingNo.trim(),
         quantities,
       });
+      if (!guard.isCurrent()) return;
       onNotify("代发包裹已成功录入并发货", "success");
       patchShip({ item: null, dirtyConfirm: false });
       await loadPortalData();
     } catch (cause) {
+      if (!guard.isCurrent()) return;
       setSubmitState((prev) => ({ ...prev, modalError: formatMerchantError(cause, "代发录单发货失败") }));
     } finally {
-      setSubmitState((prev) => ({ ...prev, busy: false }));
+      guard.finish(() => setSubmitState((prev) => ({ ...prev, busy: false })));
     }
   };
 
@@ -300,29 +311,33 @@ export function SupplierPortalPage({
 
   const submitCorrectTracking = async (event: FormEvent) => {
     event.preventDefault();
-    if (!correctState.item) return;
+    const target = correctState.item;
+    if (!target) return;
     if (!correctState.carrier.trim() || !correctState.trackingNo.trim() || !correctState.reason.trim()) {
       setSubmitState((prev) => ({ ...prev, modalError: "请填写快递公司、新运单号及更正原因" }));
       return;
     }
+    const guard = getGate().beginSubmit(selectedSupplierId);
+    if (!guard) return;
     const resolvedCarrier = correctState.carrier.trim();
-    const resolvedCode = resolveCarrierCode(resolvedCarrier);
     setSubmitState({ busy: true, modalError: "" });
     try {
       await api.runCommand("shipment.correctTracking", {
-        shipmentId: correctState.item.id,
+        shipmentId: target.id,
         carrier: resolvedCarrier,
-        carrierCode: resolvedCode || null,
+        carrierCode: resolveCarrierCode(resolvedCarrier) || null,
         trackingNo: correctState.trackingNo.trim(),
         reason: correctState.reason.trim(),
       });
+      if (!guard.isCurrent()) return;
       onNotify("物流单号更正成功", "success");
       patchCorrect({ item: null, dirtyConfirm: false });
       await loadPortalData();
     } catch (cause) {
+      if (!guard.isCurrent()) return;
       setSubmitState((prev) => ({ ...prev, modalError: formatMerchantError(cause, "更正物流单号失败") }));
     } finally {
-      setSubmitState((prev) => ({ ...prev, busy: false }));
+      guard.finish(() => setSubmitState((prev) => ({ ...prev, busy: false })));
     }
   };
 
@@ -409,7 +424,11 @@ export function SupplierPortalPage({
         onCopyAddress={(d) => void handleCopyAddress(d)}
         onIssueWaybill={() => void handleIssueDispatchWaybill()}
         onRequestClose={requestCloseShipModal}
-        onDiscardClose={() => patchShip({ item: null, dirtyConfirm: false })}
+        onDiscardClose={() => {
+          if (submitState.busy) return;
+          getGate().resetWaybill();
+          patchShip({ item: null, dirtyConfirm: false, waybillBusy: false });
+        }}
         onSubmit={submitShip}
       />
 

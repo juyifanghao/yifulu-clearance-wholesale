@@ -83,6 +83,78 @@ export function mergeUniqueById<T extends { id: string }>(prev: T[], next: T[]):
   return [...prev, ...next.filter((item) => !seen.has(item.id))];
 }
 
+export interface SupplierWriteGate {
+  activate: () => void;
+  dispose: () => void;
+  syncContext: (supplierId: string, shipDispatchId: string | null) => void;
+  resetTenant: () => void;
+  resetWaybill: () => void;
+  beginSubmit: (supplierId: string, blockOnWaybill?: boolean) => { isCurrent: () => boolean; finish: (onClear: () => void) => void } | null;
+  beginWaybill: (supplierId: string, dispatchId: string) => { isCurrent: () => boolean; finish: (onClear: () => void) => void } | null;
+  isMounted: () => boolean;
+}
+
+export function createSupplierWriteGate(): SupplierWriteGate {
+  let mounted = true;
+  let activeSupplierId = "";
+  let activeShipDispatchId: string | null = null;
+  let submitGen = 0;
+  let waybillGen = 0;
+  let submitting = false;
+  let waybillBusy = false;
+
+  return {
+    activate: () => { mounted = true; },
+    dispose: () => { mounted = false; },
+    syncContext: (supplierId, shipDispatchId) => {
+      if (activeShipDispatchId !== shipDispatchId) {
+        waybillGen += 1;
+        waybillBusy = false;
+      }
+      activeSupplierId = supplierId;
+      activeShipDispatchId = shipDispatchId;
+    },
+    resetTenant: () => {
+      submitGen += 1;
+      waybillGen += 1;
+      submitting = false;
+      waybillBusy = false;
+    },
+    resetWaybill: () => {
+      waybillGen += 1;
+      waybillBusy = false;
+    },
+    beginSubmit: (supplierId, blockOnWaybill = false) => {
+      if (submitting || (blockOnWaybill && waybillBusy)) return null;
+      const gen = ++submitGen;
+      submitting = true;
+      return {
+        isCurrent: () => mounted && submitGen === gen && activeSupplierId === supplierId,
+        finish: (onClear) => {
+          if (submitGen !== gen) return;
+          submitting = false;
+          if (mounted) onClear();
+        },
+      };
+    },
+    beginWaybill: (supplierId, dispatchId) => {
+      if (waybillBusy || submitting) return null;
+      const gen = ++waybillGen;
+      waybillBusy = true;
+      return {
+        isCurrent: () =>
+          mounted && waybillGen === gen && activeSupplierId === supplierId && activeShipDispatchId === dispatchId,
+        finish: (onClear) => {
+          if (waybillGen !== gen) return;
+          waybillBusy = false;
+          if (mounted) onClear();
+        },
+      };
+    },
+    isMounted: () => mounted,
+  };
+}
+
 export const INITIAL_SHIP_MODAL_STATE: ShipModalState = {
   item: null,
   carrier: "顺丰速运",
@@ -168,11 +240,15 @@ export function validateDispatchShipQuantities(
 ): { quantities: Record<string, number>; error: string } {
   const quantities: Record<string, number> = {};
   for (const line of item.lines) {
-    const val = Number(lineQtys[line.lineId] ?? 0);
+    const raw = (lineQtys[line.lineId] ?? "0").trim();
+    const val = raw === "" ? 0 : Number(raw);
+    if (!Number.isInteger(val) || val < 0) {
+      return { quantities: {}, error: "请输入有效的非负整数发货数量" };
+    }
     if (val > (item.shippableQty?.[line.lineId] ?? 0)) {
       return { quantities: {}, error: "发货数量超过该行安全可发量" };
     }
-    if (Number.isInteger(val) && val > 0) {
+    if (val > 0) {
       quantities[line.lineId] = val;
     }
   }

@@ -25,8 +25,9 @@ async function loadSupplierPortalModules() {
   const runner = createServerModuleRunner(server.environments.ssr);
   try {
     const { api } = await runner.import(srcPath("services/api.ts"));
+    const supplierModel = await runner.import(srcPath("pages/supplier/supplierPortalModel.ts"));
     const { SupplierPortalPage } = await runner.import(srcPath("pages/SupplierPortalPage.tsx"));
-    return { SupplierPortalPage, api, server, runner };
+    return { SupplierPortalPage, api, supplierModel, server, runner };
   } catch (err) {
     await runner.close();
     await server.close();
@@ -35,7 +36,7 @@ async function loadSupplierPortalModules() {
 }
 
 const loaded = await loadSupplierPortalModules();
-const { SupplierPortalPage, api } = loaded;
+const { SupplierPortalPage, api, supplierModel } = loaded;
 
 test.after(async () => {
   await loaded.runner.close();
@@ -633,5 +634,381 @@ test("SupplierPortalPage dispatches/shipments tabs, filters, ship modal & correc
     carrierCode: "SF",
     trackingNo: "SF-FIXED-999",
     reason: "面单破损重打",
+  });
+});
+
+test("SupplierPortalPage cross-tenant write guards: blocks stale supplier refetch after switch, isolates waybill responses, enforces double-submit mutex and rejects fractional quantities", async (t) => {
+  const { act, root, container, reactPropsOf, findButton } = createMinimalReactDom(t);
+  const liveMock = t.mock.method(api, "isLive", () => true);
+  const healthMock = t.mock.method(api, "health", async () => ({
+    waybillConfigured: true,
+    waybillProvider: "SIMULATOR",
+  }));
+
+  const supADisp = [makeDispatch({ id: "disp_a_race", receiver: "华东收件人甲" })];
+  const supBDisp = [
+    makeDispatch({
+      id: "disp_b_race",
+      orderId: "ord_b_race",
+      supplierId: "sup_b",
+      receiver: "华南收件人乙",
+      lines: [{ lineId: "ln_b1", title: "出口保温杯", quantity: 10 }],
+      quantities: { ln_b1: 10 },
+      shipped: { ln_b1: 0 },
+      shippableQty: { ln_b1: 10 },
+    }),
+  ];
+
+  let switchedToB = false;
+  let supAFetchesAfterSwitchToB = 0;
+  const fetchMock = t.mock.method(globalThis, "fetch", (url) => {
+    const u = String(url);
+    if (u.includes("supplierId=sup_a")) {
+      if (switchedToB) supAFetchesAfterSwitchToB += 1;
+      if (u.includes("view=dispatches")) return Promise.resolve(jsonResponse({ items: supADisp, nextCursor: null }));
+      return Promise.resolve(jsonResponse({ items: [], nextCursor: null }));
+    }
+    if (u.includes("supplierId=sup_b")) {
+      if (u.includes("view=dispatches")) return Promise.resolve(jsonResponse({ items: supBDisp, nextCursor: null }));
+      return Promise.resolve(jsonResponse({ items: [], nextCursor: null }));
+    }
+    return Promise.resolve(jsonResponse({ items: [], nextCursor: null }));
+  });
+
+  const shipCmds = [];
+  let pendingShipDeferred = null;
+  const cmdMock = t.mock.method(api, "runCommand", (name, payload) => {
+    shipCmds.push({ name, payload });
+    if (payload.trackingNo === "SF-A-INFLIGHT" || payload.trackingNo === "SF-DOUBLE-CLICK") {
+      pendingShipDeferred = makeDeferred();
+      return pendingShipDeferred.promise;
+    }
+    return Promise.resolve({});
+  });
+
+  let pendingWaybillDeferred = null;
+  const wbMock = t.mock.method(api, "issueWaybill", () => {
+    pendingWaybillDeferred = makeDeferred();
+    return pendingWaybillDeferred.promise;
+  });
+
+  const notices = [];
+  t.after(() => {
+    liveMock.mock.restore();
+    healthMock.mock.restore();
+    fetchMock.mock.restore();
+    cmdMock.mock.restore();
+    wbMock.mock.restore();
+  });
+
+  await act(async () => {
+    root.render(
+      React.createElement(SupplierPortalPage, {
+        liveUser: makeLiveUser(),
+        availableWorkspaces: ["supplier"],
+        onWorkspaceChange: () => {},
+        onNotify: (text, tone) => notices.push({ text, tone }),
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  // 1. P0: Submit dispatch.ship on sup_a, switch to sup_b mid-flight, resolve sup_a -> MUST NOT refetch sup_a or overwrite sup_b screen
+  await act(async () => {
+    reactPropsOf(findButton("录单发货")).onClick();
+  });
+  const trackInputA = container
+    .querySelectorAll("input")
+    .find((i) => (reactPropsOf(i)?.placeholder ?? "").includes("粘贴或扫码录入运单号"));
+  await act(async () => {
+    reactPropsOf(trackInputA).onChange({ target: { value: "SF-A-INFLIGHT" } });
+  });
+  let supAShipPromise;
+  await act(async () => {
+    supAShipPromise = reactPropsOf(container.querySelectorAll("form")[0]).onSubmit({ preventDefault: () => {} });
+    await Promise.resolve();
+  });
+  assert.ok(pendingShipDeferred, "sup_a ship command must be in-flight");
+
+  const supplierSelect = container
+    .querySelectorAll("select")
+    .find((s) => reactPropsOf(s)?.["aria-label"] === "选择代发供应商");
+  switchedToB = true;
+  await act(async () => {
+    reactPropsOf(supplierSelect).onChange({ target: { value: "sup_b" } });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.ok(container.textContent.includes("华南收件人乙"), "supplier B data must render after switch");
+
+  const supADeferred = pendingShipDeferred;
+  await act(async () => {
+    supADeferred.resolve({});
+    await supAShipPromise;
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.equal(
+    supAFetchesAfterSwitchToB,
+    0,
+    "stale sup_a ship completion must NOT invoke stale loadPortalData() for sup_a",
+  );
+  assert.equal(
+    container.textContent.includes("华东收件人甲"),
+    false,
+    "supplier B view must NOT be contaminated by supplier A data after in-flight ship settles",
+  );
+  assert.equal(
+    notices.filter((n) => n.text.includes("代发包裹已成功录入并发货")).length,
+    0,
+    "stale sup_a ship completion must NOT emit success toast after switching to sup_b",
+  );
+
+  // 2. Cross-op mutex (waybill in-flight blocks ship) + waybill cross-supplier isolation
+  await act(async () => {
+    reactPropsOf(findButton("录单发货")).onClick();
+  });
+  const trackInputB = container
+    .querySelectorAll("input")
+    .find((i) => (reactPropsOf(i)?.placeholder ?? "").includes("粘贴或扫码录入运单号"));
+  await act(async () => {
+    reactPropsOf(trackInputB).onChange({ target: { value: "SF-B-STALE" } });
+  });
+  const wbBtnB = container.querySelectorAll("button").find((b) => b.textContent.includes("电子面单"));
+  assert.ok(wbBtnB, "waybill button must exist in ship modal");
+  const countBeforeWbRace = shipCmds.length;
+  let wbPromiseB;
+  await act(async () => {
+    wbPromiseB = reactPropsOf(wbBtnB).onClick();
+    await reactPropsOf(container.querySelectorAll("form")[0]).onSubmit({ preventDefault: () => {} });
+  });
+  assert.equal(
+    shipCmds.length,
+    countBeforeWbRace,
+    "submitShip must be blocked while issueWaybill is in-flight",
+  );
+
+  // Switch back to sup_a and open sup_a ship modal, then resolve sup_b's waybill -> MUST NOT leak into sup_a modal
+  switchedToB = false;
+  await act(async () => {
+    reactPropsOf(supplierSelect).onChange({ target: { value: "sup_a" } });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    reactPropsOf(findButton("录单发货")).onClick();
+  });
+  await act(async () => {
+    pendingWaybillDeferred.resolve({ trackingNo: "WB-LEAK-FROM-B", provider: "SIMULATOR" });
+    await wbPromiseB;
+  });
+  const trackInputAAgain = container
+    .querySelectorAll("input")
+    .find((i) => (reactPropsOf(i)?.placeholder ?? "").includes("粘贴或扫码录入运单号"));
+  assert.equal(
+    reactPropsOf(trackInputAAgain).value,
+    "",
+    "delayed sup_b waybill response must NOT populate sup_a trackingNo input",
+  );
+
+  // 3. Same-frame double submit on dispatch.ship must fire ONLY once
+  await act(async () => {
+    reactPropsOf(trackInputAAgain).onChange({ target: { value: "SF-DOUBLE-CLICK" } });
+  });
+  const countBeforeDouble = shipCmds.length;
+  const shipForm = container.querySelectorAll("form")[0];
+  let d1;
+  let d2;
+  await act(async () => {
+    d1 = reactPropsOf(shipForm).onSubmit({ preventDefault: () => {} });
+    d2 = reactPropsOf(shipForm).onSubmit({ preventDefault: () => {} });
+    await Promise.resolve();
+  });
+  assert.equal(
+    shipCmds.length - countBeforeDouble,
+    1,
+    "same-frame double submit of dispatch.ship must be blocked by synchronous ref mutex",
+  );
+  act(() => root.unmount());
+  await act(async () => {
+    pendingShipDeferred.resolve({});
+    await Promise.all([d1, d2]);
+  });
+
+  // 4. Non-integer / negative quantities in multi-line dispatch must NOT be silently dropped
+  const twoLineDispatch = makeDispatch({
+    lines: [
+      { lineId: "ln_1", title: "收纳箱", quantity: 10 },
+      { lineId: "ln_2", title: "保温桶", quantity: 10 },
+    ],
+    shippableQty: { ln_1: 10, ln_2: 10 },
+  });
+  assert.ok(
+    supplierModel.validateDispatchShipQuantities(twoLineDispatch, { ln_1: "2", ln_2: "1.5" }).error,
+    "fractional ship quantity must be rejected instead of silently dropped",
+  );
+  assert.ok(
+    supplierModel.validateDispatchShipQuantities(twoLineDispatch, { ln_1: "2", ln_2: "-1" }).error,
+    "negative ship quantity must be rejected instead of silently dropped",
+  );
+});
+
+test("SupplierPortalPage waybill close/reopen lifecycle: closing modal mid-waybill does not deadlock sibling dispatch and abandoned waybill cannot overwrite reopened dispatch", async (t) => {
+  const { act, root, container, reactPropsOf, findButton } = createMinimalReactDom(t);
+  const liveMock = t.mock.method(api, "isLive", () => true);
+  const healthMock = t.mock.method(api, "health", async () => ({
+    waybillConfigured: true,
+    waybillProvider: "SIMULATOR",
+  }));
+
+  const dispatches = [
+    makeDispatch({ id: "dsp_1", orderId: "ord_1", receiver: "客户一" }),
+    makeDispatch({ id: "dsp_2", orderId: "ord_2", receiver: "客户二" }),
+  ];
+  const fetchMock = t.mock.method(globalThis, "fetch", (url) => {
+    const u = String(url);
+    if (u.includes("view=dispatches")) return Promise.resolve(jsonResponse({ items: dispatches, nextCursor: null }));
+    return Promise.resolve(jsonResponse({ items: [], nextCursor: null }));
+  });
+
+  const waybillDeferreds = [];
+  const wbMock = t.mock.method(api, "issueWaybill", () => {
+    const d = makeDeferred();
+    waybillDeferreds.push(d);
+    return d.promise;
+  });
+  const shipCmds = [];
+  const cmdMock = t.mock.method(api, "runCommand", async (name, payload) => {
+    shipCmds.push({ name, payload });
+    return {};
+  });
+  const notices = [];
+
+  t.after(() => {
+    liveMock.mock.restore();
+    healthMock.mock.restore();
+    fetchMock.mock.restore();
+    wbMock.mock.restore();
+    cmdMock.mock.restore();
+  });
+
+  await act(async () => {
+    root.render(
+      React.createElement(
+        React.StrictMode,
+        null,
+        React.createElement(SupplierPortalPage, {
+          liveUser: makeLiveUser(),
+          availableWorkspaces: ["supplier"],
+          onWorkspaceChange: () => {},
+          onNotify: (text, tone) => notices.push({ text, tone }),
+        }),
+      ),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  const shipBtns = container.querySelectorAll("button").filter((b) => b.textContent.trim() === "录单发货");
+  assert.equal(shipBtns.length, 2);
+
+  // 1. Open dsp_1, start slow issueWaybill, close modal via "取消", reopen dsp_1 and manually type trackingNo
+  await act(async () => {
+    reactPropsOf(shipBtns[0]).onClick();
+  });
+  let wb1Promise;
+  await act(async () => {
+    wb1Promise = reactPropsOf(container.querySelectorAll("button").find((b) => b.textContent.includes("电子面单"))).onClick();
+    await Promise.resolve();
+  });
+  assert.equal(waybillDeferreds.length, 1);
+
+  await act(async () => {
+    reactPropsOf(findButton("取消")).onClick();
+  });
+  // Reopen dsp_1 and enter manual tracking number BEFORE abandoned wb1 settles
+  await act(async () => {
+    reactPropsOf(container.querySelectorAll("button").filter((b) => b.textContent.trim() === "录单发货")[0]).onClick();
+  });
+  const trackReopened = container
+    .querySelectorAll("input")
+    .find((i) => (reactPropsOf(i)?.placeholder ?? "").includes("粘贴或扫码录入运单号"));
+  await act(async () => {
+    reactPropsOf(trackReopened).onChange({ target: { value: "YT-MANUAL-888" } });
+  });
+  await act(async () => {
+    waybillDeferreds[0].resolve({ trackingNo: "WB-STALE-ABANDONED", provider: "SIMULATOR" });
+    await wb1Promise;
+  });
+  const trackAfterStale = container
+    .querySelectorAll("input")
+    .find((i) => (reactPropsOf(i)?.placeholder ?? "").includes("粘贴或扫码录入运单号"));
+  assert.equal(
+    reactPropsOf(trackAfterStale).value,
+    "YT-MANUAL-888",
+    "abandoned waybill from closed dsp_1 modal must NOT overwrite reopened dsp_1 manual trackingNo",
+  );
+  assert.equal(
+    notices.filter((n) => n.text.includes("WB-STALE-ABANDONED")).length,
+    0,
+    "abandoned waybill must NOT emit stale toast",
+  );
+
+  // Close dirty dsp_1 modal via discard
+  await act(async () => {
+    reactPropsOf(findButton("取消")).onClick();
+  });
+  await act(async () => {
+    reactPropsOf(findButton("放弃关闭")).onClick();
+  });
+
+  // 2. Open dsp_1, start slow issueWaybill #2, close modal, open sibling dsp_2 -> both issueWaybill and submitShip MUST work (no deadlock!)
+  await act(async () => {
+    reactPropsOf(container.querySelectorAll("button").filter((b) => b.textContent.trim() === "录单发货")[0]).onClick();
+  });
+  let wb2Promise;
+  await act(async () => {
+    wb2Promise = reactPropsOf(container.querySelectorAll("button").find((b) => b.textContent.includes("电子面单"))).onClick();
+    await Promise.resolve();
+  });
+  assert.equal(waybillDeferreds.length, 2);
+  await act(async () => {
+    reactPropsOf(findButton("取消")).onClick();
+  });
+
+  // Open sibling dsp_2 -> verify waybill button works (no deadlock) then close & reopen dsp_2 and submit manual ship
+  await act(async () => {
+    reactPropsOf(container.querySelectorAll("button").filter((b) => b.textContent.trim() === "录单发货")[1]).onClick();
+  });
+  let wb3Promise;
+  await act(async () => {
+    wb3Promise = reactPropsOf(container.querySelectorAll("button").find((b) => b.textContent.includes("电子面单"))).onClick();
+    await Promise.resolve();
+  });
+  assert.equal(waybillDeferreds.length, 3, "sibling dsp_2 issueWaybill must NOT be deadlocked by closed dsp_1 abandoned waybill");
+  await act(async () => {
+    waybillDeferreds[2].resolve({ trackingNo: "WB-DSP2-OK", provider: "SIMULATOR" });
+    await wb3Promise;
+  });
+  const trackDsp2 = container
+    .querySelectorAll("input")
+    .find((i) => (reactPropsOf(i)?.placeholder ?? "").includes("粘贴或扫码录入运单号"));
+  await act(async () => {
+    reactPropsOf(trackDsp2).onChange({ target: { value: "SF-MANUAL-DSP2" } });
+  });
+  await act(async () => {
+    await reactPropsOf(container.querySelectorAll("form")[0]).onSubmit({ preventDefault: () => {} });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.equal(
+    shipCmds.filter((c) => c.payload.dispatchId === "dsp_2").length,
+    1,
+    "sibling dsp_2 submitShip must NOT be deadlocked by closed dsp_1 abandoned waybill",
+  );
+  await act(async () => {
+    waybillDeferreds[1].resolve({ trackingNo: "WB-STALE-2", provider: "SIMULATOR" });
+    await wb2Promise;
   });
 });
