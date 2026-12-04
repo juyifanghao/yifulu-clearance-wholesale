@@ -18,6 +18,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -107,39 +108,48 @@ public final class WechatShippingSyncCases {
         String txId = paymentOpt
                 .map(paymentOrder -> paymentOrder.providerTradeNo() == null ? "" : paymentOrder.providerTradeNo())
                 .orElse("");
-        String snapshottedOpenId = paymentOpt.map(PaymentOrder::payerOpenId).filter(v -> !v.isBlank()).orElse("");
-        if (snapshottedOpenId.isEmpty()) {
-            snapshottedOpenId = tx.find(UserAccount.class, shipment.ownerId())
+        String snapshottedOpenId = resolvePayerOpenId(tx, shipment, paymentOpt);
+
+        // 2. 按支付渠道实收事实与通道开关决定初始同步状态并落库
+        InitialSyncDecision decision = decideInitialSyncState(paymentOpt, txId);
+        var sync = new WechatShippingSync(
+                syncId, 0, shipment.ownerId(), shipment.merchantId(), shipment.orderId(), shipment.id(),
+                paymentId, txId, logisticsType, expressCompany, shipment.trackingNo(),
+                decision.state().name(), 0, decision.note(), "", runtime.now(), null, runtime.now(),
+                snapshottedOpenId);
+        tx.save(sync, -1);
+    }
+
+    private String resolvePayerOpenId(ReadRepository tx, Shipment shipment, Optional<PaymentOrder> paymentOpt) {
+        String openId = paymentOpt.map(PaymentOrder::payerOpenId).filter(v -> !v.isBlank()).orElse("");
+        if (openId.isEmpty()) {
+            openId = tx.find(UserAccount.class, shipment.ownerId())
                     .map(u -> u.openId() == null ? "" : u.openId().strip())
                     .orElse("");
         }
-        if (snapshottedOpenId.isEmpty() && simulator()) {
-            snapshottedOpenId = "sim_openid_" + shipment.ownerId();
+        if (openId.isEmpty() && simulator()) {
+            openId = "sim_openid_" + shipment.ownerId();
         }
+        return openId;
+    }
 
-        // 2. 按支付渠道实收事实与通道开关决定初始同步状态并落库
-        WechatShippingSyncState initialState;
-        String note = "";
+    private record InitialSyncDecision(WechatShippingSyncState state, String note) {}
+
+    private InitialSyncDecision decideInitialSyncState(Optional<PaymentOrder> paymentOpt, String txId) {
         boolean simTx = txId.startsWith("SIMULATED_");
         if (paymentOpt.isEmpty()
                 || !paymentOpt.get().isWechat()
                 || !paymentOpt.get().isPaid()
                 || txId.isBlank()
                 || (simTx && !simulator())) {
-            initialState = WechatShippingSyncState.SKIPPED_NON_WECHAT;
-            note = "非真实微信支付订单，无需上报微信发货信息";
-        } else if (!configured()) {
-            initialState = WechatShippingSyncState.SKIPPED_NOT_CONFIGURED;
-            note = "未配置小程序发货上报凭证（WECHAT_SHIPPING_UPLOAD_ENABLED）";
-        } else {
-            initialState = WechatShippingSyncState.PENDING;
+            return new InitialSyncDecision(WechatShippingSyncState.SKIPPED_NON_WECHAT,
+                    "非真实微信支付订单，无需上报微信发货信息");
         }
-
-        var sync = new WechatShippingSync(
-                syncId, 0, shipment.ownerId(), shipment.merchantId(), shipment.orderId(), shipment.id(),
-                paymentId, txId, logisticsType, expressCompany, shipment.trackingNo(),
-                initialState.name(), 0, note, "", runtime.now(), null, runtime.now(), snapshottedOpenId);
-        tx.save(sync, -1);
+        if (!configured()) {
+            return new InitialSyncDecision(WechatShippingSyncState.SKIPPED_NOT_CONFIGURED,
+                    "未配置小程序发货上报凭证（WECHAT_SHIPPING_UPLOAD_ENABLED）");
+        }
+        return new InitialSyncDecision(WechatShippingSyncState.PENDING, "");
     }
 
     /** 多实例后台定时扫描入口：先竞争数据库调度租约，未抢到租约的实例静默跳过。 */

@@ -12,7 +12,6 @@ import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -270,44 +269,17 @@ public final class WechatPaymentCases {
         PaymentOrder paymentOrder = authorized(requestingActor, id);
         return closeVerified(paymentOrder);
     }
+    private record InitialCloseQueryResult(WechatPayPort.PaymentFact fact, TradeOrder terminalOrder) {}
+
     private TradeOrder closeVerified(PaymentOrder paymentOrder) {
         TradeOrder order = runtime.uow().readOnly(tx -> tx.get(TradeOrder.class, paymentOrder.orderId()));
         require(order.stateEnum() == TradeOrderState.CLOSING, TradeErrorCode.ORDER_NOT_CLOSING);
         String channelOutNo = channelOutNo(paymentOrder.id());
-        WechatPayPort.PaymentFact fact;
-        try {
-            fact = port.query(paymentOrder.merchantId(), paymentOrder.payeeRef(), channelOutNo);
-        } catch (BusinessException paymentQueryFailure) {
-            if (simulator() && paymentQueryFailure.code().equals("WECHAT_HTTP_404")) {
-                ((WechatPaySimulatorPort) port).sealUncreatedClosed(paymentOrder.merchantId(), paymentOrder.payeeRef(),
-                        channelOutNo,
-                        paymentOrder.amountCents());
-                fact = port.query(paymentOrder.merchantId(), paymentOrder.payeeRef(), channelOutNo);
-            } else if (!simulator() && paymentQueryFailure.code().equals("WECHAT_HTTP_404")) {
-                PaymentOrder currentSnap = runtime.uow()
-                        .readOnly(tx -> tx.get(PaymentOrder.class, paymentOrder.id()));
-                if (currentSnap.isPaid())
-                    return runtime.uow().readOnly(tx -> tx.get(TradeOrder.class, paymentOrder.orderId()));
-                if (currentSnap.prepayRequestedAt() != null
-                        && runtime.now()
-                                .isBefore(currentSnap.prepayRequestedAt().plusSeconds(INFLIGHT_PREPAY_GUARD_SECONDS)))
-                    throw new BusinessException(PaymentErrorCode.PAYMENT_RESULT_UNKNOWN);
-                try {
-                    port.close(paymentOrder.merchantId(), paymentOrder.payeeRef(), channelOutNo);
-                } catch (BusinessException closeEx) {
-                    if (!closeEx.code().equals("WECHAT_HTTP_404"))
-                        throw closeEx;
-                }
-                try {
-                    fact = port.query(paymentOrder.merchantId(), paymentOrder.payeeRef(), channelOutNo);
-                } catch (BusinessException queryAgainEx) {
-                    if (!queryAgainEx.code().equals("WECHAT_HTTP_404"))
-                        throw queryAgainEx;
-                    return closeUncreatedVerified(paymentOrder);
-                }
-            } else
-                throw paymentQueryFailure;
+        InitialCloseQueryResult initial = queryFactForClose(paymentOrder, channelOutNo);
+        if (initial.terminalOrder() != null) {
+            return initial.terminalOrder();
         }
+        WechatPayPort.PaymentFact fact = initial.fact();
         if (fact.tradeState().equals("SUCCESS")) {
             applyPayment(fact);
             return runtime.uow().readOnly(tx -> tx.get(TradeOrder.class, paymentOrder.orderId()));
@@ -327,7 +299,54 @@ public final class WechatPaymentCases {
             return runtime.uow().readOnly(tx -> tx.get(TradeOrder.class, paymentOrder.orderId()));
         }
         require(fact.tradeState().equals("CLOSED"), PaymentErrorCode.PAYMENT_RESULT_UNKNOWN);
-        var closedFact = fact;
+        return commitWechatOrderClosed(paymentOrder, fact);
+    }
+
+    private InitialCloseQueryResult queryFactForClose(PaymentOrder paymentOrder, String channelOutNo) {
+        try {
+            return new InitialCloseQueryResult(
+                    port.query(paymentOrder.merchantId(), paymentOrder.payeeRef(), channelOutNo), null);
+        } catch (BusinessException paymentQueryFailure) {
+            if (simulator() && paymentQueryFailure.code().equals("WECHAT_HTTP_404")) {
+                ((WechatPaySimulatorPort) port).sealUncreatedClosed(paymentOrder.merchantId(), paymentOrder.payeeRef(),
+                        channelOutNo, paymentOrder.amountCents());
+                return new InitialCloseQueryResult(
+                        port.query(paymentOrder.merchantId(), paymentOrder.payeeRef(), channelOutNo), null);
+            }
+            if (!simulator() && paymentQueryFailure.code().equals("WECHAT_HTTP_404")) {
+                return handleLiveUncreatedQuery404(paymentOrder, channelOutNo);
+            }
+            throw paymentQueryFailure;
+        }
+    }
+
+    private InitialCloseQueryResult handleLiveUncreatedQuery404(PaymentOrder paymentOrder, String channelOutNo) {
+        PaymentOrder currentSnap = runtime.uow().readOnly(tx -> tx.get(PaymentOrder.class, paymentOrder.id()));
+        if (currentSnap.isPaid()) {
+            return new InitialCloseQueryResult(null,
+                    runtime.uow().readOnly(tx -> tx.get(TradeOrder.class, paymentOrder.orderId())));
+        }
+        if (currentSnap.prepayRequestedAt() != null
+                && runtime.now().isBefore(currentSnap.prepayRequestedAt().plusSeconds(INFLIGHT_PREPAY_GUARD_SECONDS))) {
+            throw new BusinessException(PaymentErrorCode.PAYMENT_RESULT_UNKNOWN);
+        }
+        try {
+            port.close(paymentOrder.merchantId(), paymentOrder.payeeRef(), channelOutNo);
+        } catch (BusinessException closeEx) {
+            if (!closeEx.code().equals("WECHAT_HTTP_404"))
+                throw closeEx;
+        }
+        try {
+            return new InitialCloseQueryResult(
+                    port.query(paymentOrder.merchantId(), paymentOrder.payeeRef(), channelOutNo), null);
+        } catch (BusinessException queryAgainEx) {
+            if (!queryAgainEx.code().equals("WECHAT_HTTP_404"))
+                throw queryAgainEx;
+            return new InitialCloseQueryResult(null, closeUncreatedVerified(paymentOrder));
+        }
+    }
+
+    private TradeOrder commitWechatOrderClosed(PaymentOrder paymentOrder, WechatPayPort.PaymentFact closedFact) {
         return runtime.uow().transact(tx -> {
             var currentOrder = tx.getForUpdate(TradeOrder.class, paymentOrder.orderId());
             var current = tx.getForUpdate(PaymentOrder.class, paymentOrder.id());
@@ -394,14 +413,17 @@ public final class WechatPaymentCases {
         }
         return sendRefund(refund);
     }
+    public record AbnormalRefundResolvePayload(
+            String refundId,
+            String offlineReference,
+            long amountCents,
+            String refundedAt) {}
+
     public RefundOrder resolveAbnormalRefund(Actor financeOperator, String idempotencyKey, String refundId,
             String offlineReference,
             long amountCents, Instant refundedAt) {
-        var payload = new LinkedHashMap<String, Object>();
-        payload.put("refundId", refundId);
-        payload.put("offlineReference", offlineReference);
-        payload.put("amountCents", amountCents);
-        payload.put("refundedAt", refundedAt == null ? null : refundedAt.toString());
+        var payload = new AbnormalRefundResolvePayload(
+                refundId, offlineReference, amountCents, refundedAt == null ? null : refundedAt.toString());
         return commandKernel.write(financeOperator, CommandId.WECHAT_REFUND_ABNORMAL_RESOLVE, idempotencyKey, payload,
                 RefundOrder.class,
                 tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
