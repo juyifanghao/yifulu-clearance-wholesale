@@ -77,6 +77,87 @@ export async function hydrateWholesaleDraftImages(
   );
 }
 
+export interface OwnedBlobUrlRegistry {
+  trackAll: (entries: ReadonlyMap<string, string>) => void;
+  revoke: (id: string) => void;
+  handoff: (
+    images: ReadonlyArray<{ id: string }>,
+    cacheUrl: (id: string, url: string) => void,
+  ) => void;
+  revokeAll: () => void;
+}
+
+export function createOwnedBlobUrlRegistry(): OwnedBlobUrlRegistry {
+  const urls = new Map<string, string>();
+  return {
+    trackAll(entries) {
+      for (const [id, url] of entries) {
+        const previous = urls.get(id);
+        if (previous && previous !== url) URL.revokeObjectURL(previous);
+        urls.set(id, url);
+      }
+    },
+    revoke(id) {
+      const owned = urls.get(id);
+      if (owned) {
+        URL.revokeObjectURL(owned);
+        urls.delete(id);
+      }
+    },
+    handoff(images, cacheUrl) {
+      for (const img of images) {
+        const owned = urls.get(img.id);
+        if (owned) {
+          cacheUrl(img.id, owned);
+          urls.delete(img.id);
+        }
+      }
+    },
+    revokeAll() {
+      for (const url of urls.values()) URL.revokeObjectURL(url);
+      urls.clear();
+    },
+  };
+}
+
+export async function uploadWholesaleGalleryFiles(
+  files: ReadonlyArray<File>,
+  deps: {
+    isLive: boolean;
+    uploadProductImage: (file: File) => Promise<string>;
+    getCachedEvidenceUrl: (evidenceId: string) => string | undefined;
+  },
+): Promise<{
+  uploaded: GalleryImageItem[];
+  localUrls: Map<string, string>;
+}> {
+  const uploaded: GalleryImageItem[] = [];
+  const localUrls = new Map<string, string>();
+  try {
+    for (const file of files) {
+      const evidenceId = deps.isLive
+        ? await deps.uploadProductImage(file)
+        : `mock_img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const cachedUrl = deps.getCachedEvidenceUrl(evidenceId);
+      const previewUrl = cachedUrl ?? URL.createObjectURL(file);
+      if (!cachedUrl) {
+        const previous = localUrls.get(evidenceId);
+        if (previous && previous !== previewUrl) {
+          URL.revokeObjectURL(previous);
+        }
+        localUrls.set(evidenceId, previewUrl);
+      }
+      uploaded.push({ id: evidenceId, name: file.name, previewUrl });
+    }
+    return { uploaded, localUrls };
+  } catch (cause) {
+    for (const url of localUrls.values()) {
+      URL.revokeObjectURL(url);
+    }
+    throw cause;
+  }
+}
+
 function extractCreatedOfferId(res: unknown, fallbackId: string): string {
   if (
     typeof res === "object" &&

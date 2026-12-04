@@ -1,18 +1,8 @@
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Icon } from "../../../components/ui";
 import { api } from "../../../services/api";
-import type {
-  CategoryOption,
-  FulfillmentMode,
-  Product,
-  SupplierItem,
-} from "../../../types";
-import type { GalleryImageItem } from "../ProductGalleryUploader";
-import {
-  fetchAuthorizedEvidenceUrl,
-  formatMerchantError,
-  uploadProductImage,
-} from "../merchantApi";
+import type { CategoryOption, FulfillmentMode, Product, SupplierItem } from "../../../types";
+import { fetchAuthorizedEvidenceUrl, formatMerchantError, uploadProductImage } from "../merchantApi";
 import {
   createWholesaleOffer,
   createWholesaleOfferWithKey,
@@ -47,9 +37,11 @@ import { WholesaleModeFulfillmentSection } from "./WholesaleModeFulfillmentSecti
 import { WholesalePricingSpecsSection } from "./WholesalePricingSpecsSection";
 import { WholesaleVariantEditor } from "./WholesaleVariantEditor";
 import {
+  createOwnedBlobUrlRegistry,
   hydrateWholesaleDraftImages,
   submitBatchWholesaleOffers,
   submitSingleWholesaleOffer,
+  uploadWholesaleGalleryFiles,
 } from "./wholesaleCreateSubmit";
 
 export interface WholesaleCreateDrawerProps {
@@ -65,14 +57,8 @@ export interface WholesaleCreateDrawerProps {
   canCreate: boolean;
   onOpenMixedSettings: () => void;
   onClose: () => void;
-  onBatchItemCreated: (
-    product: Product,
-    detail: MerchantWholesaleDetail,
-  ) => void;
-  onCompleted: (
-    publishedCount: number,
-    usedBatchMode: boolean,
-  ) => Promise<void> | void;
+  onBatchItemCreated: (product: Product, detail: MerchantWholesaleDetail) => void;
+  onCompleted: (publishedCount: number, usedBatchMode: boolean) => Promise<void> | void;
 }
 
 export function WholesaleCreateDrawer({
@@ -93,16 +79,11 @@ export function WholesaleCreateDrawer({
 }: WholesaleCreateDrawerProps) {
   const selectableCategories = useMemo(() => {
     if (!approvedCategories.length) return categoryOptions;
-    const matched = categoryOptions.filter((item) =>
-      approvedCategories.includes(item.code),
-    );
+    const matched = categoryOptions.filter((item) => approvedCategories.includes(item.code));
     return matched.length > 0 ? matched : categoryOptions;
   }, [categoryOptions, approvedCategories]);
 
-  const baseCodeSeed = useMemo(
-    () => Date.now().toString(36).toUpperCase(),
-    [],
-  );
+  const baseCodeSeed = useMemo(() => Date.now().toString(36).toUpperCase(), []);
   const baseSkuPrefix = `SKU-${baseCodeSeed}`;
 
   const [form, dispatchForm] = useReducer(
@@ -126,6 +107,21 @@ export function WholesaleCreateDrawer({
     useState<WholesaleSavedDraft | null>(() =>
       seed ? null : readSavedWholesaleDraft(merchantId),
     );
+  const mountedRef = useRef(true);
+  const blobUrlsRef = useRef(createOwnedBlobUrlRegistry());
+  const restoreEpochRef = useRef(0);
+  const submittingRef = useRef(false);
+  const uploadingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const registry = blobUrlsRef.current;
+    return () => {
+      mountedRef.current = false;
+      restoreEpochRef.current += 1;
+      registry.revokeAll();
+    };
+  }, []);
 
   const setField = <K extends WholesaleScalarField>(
     field: K,
@@ -180,6 +176,7 @@ export function WholesaleCreateDrawer({
 
   const handleRestoreDraft = async () => {
     if (!recoverableDraft) return;
+    const restoreEpoch = ++restoreEpochRef.current;
     const d = recoverableDraft;
     const hasDraftImages = Boolean(d.images?.length);
     dispatchForm({
@@ -194,12 +191,16 @@ export function WholesaleCreateDrawer({
         api.isLive(),
         fetchAuthorizedEvidenceUrl,
       );
+      if (!mountedRef.current || restoreEpochRef.current !== restoreEpoch) return;
       dispatchForm({ type: "FINISH_RESTORE_DRAFT_IMAGES", images: hydrated });
     }
-    setRecoverableDraft(null);
+    if (mountedRef.current && restoreEpochRef.current === restoreEpoch) {
+      setRecoverableDraft(null);
+    }
   };
 
   const handleDiscardDraft = () => {
+    restoreEpochRef.current += 1;
     clearSavedWholesaleDraft(merchantId);
     setRecoverableDraft(null);
   };
@@ -220,30 +221,39 @@ export function WholesaleCreateDrawer({
     });
   };
 
+  const handleRemoveImage = (id: string) => {
+    restoreEpochRef.current += 1;
+    blobUrlsRef.current.revoke(id);
+    dispatchForm({ type: "REMOVE_IMAGE", id });
+  };
+
   const addFiles = async (files: File[]) => {
+    if (uploadingRef.current || submittingRef.current) return;
     if (form.images.length + files.length > 8) {
       setError("最多可上传 8 张商品实拍图");
       return;
     }
+    restoreEpochRef.current += 1;
+    uploadingRef.current = true;
     setError("");
     setUploading(true);
     try {
-      const uploaded: GalleryImageItem[] = [];
-      for (const file of files) {
-        const evidenceId = api.isLive()
-          ? await uploadProductImage(file)
-          : `mock_img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        uploaded.push({
-          id: evidenceId,
-          name: file.name,
-          previewUrl: URL.createObjectURL(file),
-        });
+      const { uploaded, localUrls } = await uploadWholesaleGalleryFiles(files, {
+        isLive: api.isLive(),
+        uploadProductImage,
+        getCachedEvidenceUrl: (id) => api.getCachedEvidenceUrl(id),
+      });
+      if (!mountedRef.current) {
+        for (const url of localUrls.values()) URL.revokeObjectURL(url);
+        return;
       }
+      blobUrlsRef.current.trackAll(localUrls);
       dispatchForm({ type: "APPEND_IMAGES", items: uploaded });
     } catch (cause) {
-      setError(formatMerchantError(cause, "商品图片上传失败"));
+      if (mountedRef.current) setError(formatMerchantError(cause, "商品图片上传失败"));
     } finally {
-      setUploading(false);
+      uploadingRef.current = false;
+      if (mountedRef.current) setUploading(false);
     }
   };
 
@@ -274,6 +284,25 @@ export function WholesaleCreateDrawer({
     return result.value;
   };
 
+  const handleItemCreated = (product: Product, detail: MerchantWholesaleDetail) => {
+    blobUrlsRef.current.handoff(form.images, (id, url) => api.cacheEvidenceUrl(id, url));
+    onBatchItemCreated(product, detail);
+  };
+
+  const runGuardedSubmit = async (
+    task: (shared: ValidatedSharedWholesaleFields) => Promise<void>,
+  ) => {
+    if (submittingRef.current || uploadingRef.current) return;
+    const shared = validateSharedFields();
+    if (!shared) return;
+    submittingRef.current = true;
+    try {
+      await task(shared);
+    } finally {
+      submittingRef.current = false;
+    }
+  };
+
   const buildSubmitBase = (shared: ValidatedSharedWholesaleFields) => ({
     form,
     merchantId,
@@ -282,35 +311,33 @@ export function WholesaleCreateDrawer({
     isLive: api.isLive(),
     formatError: formatMerchantError,
     clearDraft: clearSavedWholesaleDraft,
-    setSubmitting,
-    setError,
-    onItemCreated: onBatchItemCreated,
+    setSubmitting: (busy: boolean) => {
+      if (mountedRef.current) setSubmitting(busy);
+    },
+    setError: (msg: string) => {
+      if (mountedRef.current) setError(msg);
+    },
+    onItemCreated: handleItemCreated,
     onCompleted,
   });
 
-  const submitSingle = async () => {
-    const shared = validateSharedFields();
-    if (!shared) return;
-    await submitSingleWholesaleOffer({
-      ...buildSubmitBase(shared),
-      createOffer: createWholesaleOffer,
-    });
-  };
+  const submitSingle = () =>
+    runGuardedSubmit((shared) =>
+      submitSingleWholesaleOffer({ ...buildSubmitBase(shared), createOffer: createWholesaleOffer }),
+    );
 
-  const submitBatch = async () => {
-    const shared = validateSharedFields();
-    if (!shared) return;
-    await submitBatchWholesaleOffers({
-      ...buildSubmitBase(shared),
-      createOfferWithKey: createWholesaleOfferWithKey,
-      onRowSubmitting: (rowId) =>
-        dispatchForm({ type: "MARK_BATCH_ROW_SUBMITTING", rowId }),
-      onRowSucceeded: (rowId, createdOfferId) =>
-        dispatchForm({ type: "MARK_BATCH_ROW_SUCCEEDED", rowId, createdOfferId }),
-      onRowFailed: (rowId, errorMsg) =>
-        dispatchForm({ type: "MARK_BATCH_ROW_FAILED", rowId, errorMsg }),
-    });
-  };
+  const submitBatch = () =>
+    runGuardedSubmit((shared) =>
+      submitBatchWholesaleOffers({
+        ...buildSubmitBase(shared),
+        createOfferWithKey: createWholesaleOfferWithKey,
+        onRowSubmitting: (rowId) => dispatchForm({ type: "MARK_BATCH_ROW_SUBMITTING", rowId }),
+        onRowSucceeded: (rowId, createdOfferId) =>
+          dispatchForm({ type: "MARK_BATCH_ROW_SUCCEEDED", rowId, createdOfferId }),
+        onRowFailed: (rowId, errorMsg) =>
+          dispatchForm({ type: "MARK_BATCH_ROW_FAILED", rowId, errorMsg }),
+      }),
+    );
 
   const {
     succeededCount: succeededBatchCount,
@@ -373,7 +400,7 @@ export function WholesaleCreateDrawer({
           form={form}
           uploading={uploading}
           onAddFiles={addFiles}
-          onRemoveImage={(id) => dispatchForm({ type: "REMOVE_IMAGE", id })}
+          onRemoveImage={handleRemoveImage}
           dispatch={dispatchForm}
         />
 
@@ -406,12 +433,7 @@ export function WholesaleCreateDrawer({
           <button
             type="button"
             className="supplier-primary-button"
-            disabled={
-              !canCreate ||
-              uploading ||
-              submitting ||
-              pendingBatchCount === 0
-            }
+            disabled={!canCreate || uploading || submitting || pendingBatchCount === 0}
             onClick={() => void submitBatch()}
           >
             {submitting
