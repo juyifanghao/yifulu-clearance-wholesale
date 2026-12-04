@@ -37,7 +37,7 @@ public final class QueryFacade {
         this.commandReceipts = new CommandReceiptQueryService(authorization, runtime);
     }
 
-    public Map<String, Object> me(Actor actor) {
+    public IdentityQueryService.IdentityView me(Actor actor) {
         return identity.me(actor);
     }
 
@@ -156,7 +156,8 @@ public final class QueryFacade {
         return supplierReconciliation.toCsv(report);
     }
 
-    public Map<String, Object> commandReceipt(Actor actor, String command, String key, String quoteId) {
+    public CommandReceiptQueryService.CommandReceiptView commandReceipt(
+            Actor actor, String command, String key, String quoteId) {
         return commandReceipts.query(actor, command, key, quoteId);
     }
 

@@ -1047,21 +1047,21 @@ public final class MySqlVerification {
                     var auditsBefore = db.readOnly(tx -> tx.query(AuditEntry.class,
                             new Repository.Query(buyer.userId(), null, null, null, 200))).size();
                     var committedReceipt = f.query.commandReceipt(buyer, "order.place", winnerKey, winnerQuoteId);
-                    eq(committedReceipt.get("status"), "COMMITTED");
-                    eq(committedReceipt.get("resultId"), winner.id());
-                    eq(committedReceipt.get("resultType"), "TradeOrder");
+                    eq(committedReceipt.status(), "COMMITTED");
+                    eq(committedReceipt.resultId(), winner.id());
+                    eq(committedReceipt.resultType(), "TradeOrder");
                     var auditsAfter = db.readOnly(tx -> tx.query(AuditEntry.class,
                             new Repository.Query(buyer.userId(), null, null, null, 200))).size();
                     eq(auditsBefore, auditsAfter);
 
                     // Losing key reports NOT_FOUND + ACTIVE before expiry, EXPIRED_UNCLAIMED after expiry
                     var loserActive = f.query.commandReceipt(buyer, "order.place", loserKey, loserQuoteId);
-                    eq(loserActive.get("status"), "NOT_FOUND");
-                    eq(loserActive.get("quoteStatus"), "ACTIVE");
+                    eq(loserActive.status(), "NOT_FOUND");
+                    eq(loserActive.quoteStatus(), "ACTIVE");
                     f.time.add(2_000);
                     var loserExpired = f.query.commandReceipt(buyer, "order.place", loserKey, loserQuoteId);
-                    eq(loserExpired.get("status"), "NOT_FOUND");
-                    eq(loserExpired.get("quoteStatus"), "EXPIRED_UNCLAIMED");
+                    eq(loserExpired.status(), "NOT_FOUND");
+                    eq(loserExpired.quoteStatus(), "EXPIRED_UNCLAIMED");
                 } finally {
                     pool.shutdownNow();
                 }

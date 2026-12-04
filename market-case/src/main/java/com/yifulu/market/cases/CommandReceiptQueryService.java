@@ -61,6 +61,17 @@ import java.util.Set;
 public final class CommandReceiptQueryService {
     private static final String CHECKOUT_QUOTE_CLAIM_SCOPE = "checkoutQuote";
 
+    public record CommandReceiptView(
+            String status,
+            String command,
+            String idempotencyKey,
+            String resultId,
+            String resultType,
+            String resultState,
+            Instant committedAt,
+            Instant serverNow,
+            String quoteStatus) {}
+
     enum ReceiptStatus {
         COMMITTED, NOT_FOUND
     }
@@ -94,7 +105,7 @@ public final class CommandReceiptQueryService {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
-    public Map<String, Object> query(Actor actor, String httpCommand, String key, String optionalQuoteId) {
+    public CommandReceiptView query(Actor actor, String httpCommand, String key, String optionalQuoteId) {
         String command = Checks.text(httpCommand, "COMMAND", 100);
         String idempotencyKey = Checks.text(key, "IDEMPOTENCY_KEY", 100);
         Entry entry = REGISTRY.get(command);
@@ -356,7 +367,7 @@ public final class CommandReceiptQueryService {
         return QuoteStatus.ACTIVE;
     }
 
-    private static Map<String, Object> buildResponse(
+    private static CommandReceiptView buildResponse(
             ReceiptStatus status,
             String command,
             String idempotencyKey,
@@ -366,17 +377,16 @@ public final class CommandReceiptQueryService {
             Instant committedAt,
             Instant serverNow,
             QuoteStatus quoteStatus) {
-        var out = new LinkedHashMap<String, Object>();
-        out.put("status", status.name());
-        out.put("command", command);
-        out.put("idempotencyKey", idempotencyKey);
-        out.put("resultId", resultId);
-        out.put("resultType", resultType);
-        out.put("resultState", resultState);
-        out.put("committedAt", committedAt);
-        out.put("serverNow", serverNow);
-        out.put("quoteStatus", quoteStatus == null ? null : quoteStatus.name());
-        return out;
+        return new CommandReceiptView(
+                status.name(),
+                command,
+                idempotencyKey,
+                resultId,
+                resultType,
+                resultState,
+                committedAt,
+                serverNow,
+                quoteStatus == null ? null : quoteStatus.name());
     }
 
     private static void register(Map<String, Entry> map, CommandId cmd, Entry entry) {

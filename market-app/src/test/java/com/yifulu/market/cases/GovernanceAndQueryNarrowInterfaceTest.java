@@ -204,7 +204,6 @@ class GovernanceAndQueryNarrowInterfaceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void identityQueryServiceExecutesWithNarrowStubsWithoutCaseSupport() throws Exception {
         var codec = new RecordJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
@@ -233,15 +232,23 @@ class GovernanceAndQueryNarrowInterfaceTest {
             var runtime = new StubCaseRuntime(uow, codec, security, clock, Settings.local());
             var service = new IdentityQueryService(auth, runtime);
 
-            var me = service.me(new Actor("usr-1"));
-            assertEquals("usr-1", me.get("id"));
-            assertEquals("ops_user", me.get("login"));
-            assertEquals(List.of("BUYER", "MERCHANT", "PLATFORM", "SUPPLIER"), me.get("workspaces"));
-            assertEquals(Set.of("FINANCE"), me.get("platformRoles"));
-            assertEquals(Set.of("platform.reconciliation.read"), me.get("permissions"));
-            assertEquals(3L, me.get("platformRevision"));
-            assertEquals(1, ((List<Map<String, Object>>) me.get("merchants")).size());
-            assertEquals(1, ((List<Map<String, Object>>) me.get("suppliers")).size());
+            IdentityQueryService.IdentityView me = service.me(new Actor("usr-1"));
+            assertEquals("usr-1", me.id());
+            assertEquals("ops_user", me.login());
+            assertEquals(List.of("BUYER", "MERCHANT", "PLATFORM", "SUPPLIER"), me.workspaces());
+            assertEquals(Set.of("FINANCE"), me.platformRoles());
+            assertEquals(Set.of("platform.reconciliation.read"), me.permissions());
+            assertEquals(3L, me.platformRevision());
+            assertEquals(1, me.merchants().size());
+            assertEquals("m-1", me.merchants().get(0).id());
+            assertEquals("MERCHANT", me.merchants().get(0).sellerType());
+            assertEquals(true, me.merchants().get(0).owner());
+            assertEquals(Set.of("OWNER"), me.merchants().get(0).roles());
+            assertEquals(Set.of("merchant.order.read"), me.merchants().get(0).permissions());
+            assertEquals(2L, me.merchants().get(0).revision());
+            assertEquals(1, me.suppliers().size());
+            assertEquals("sup-1", me.suppliers().get(0).id());
+            assertEquals("m-1", me.suppliers().get(0).merchantId());
 
             // 负向反例：已禁用/未授权账号应透传拒绝错误码
             auth.rejectAccessContextWith = "ACCOUNT_DISABLED";
