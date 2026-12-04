@@ -148,60 +148,76 @@ public final class ReliabilityJobs {
     private int expireUnderLease() {
         int changed = 0;
         for (TradeOrderState targetState : List.of(TradeOrderState.PENDING_PAYMENT, TradeOrderState.CLOSING)) {
-            String cursor = null;
-            do {
-                final String after = cursor;
-                var page = runtime.uow().readOnly(tx -> tx.query(TradeOrder.class,
-                        new Repository.Query(null, null, targetState.name(), after, 100)));
-                JobProgress.advanced();
-                var ids = page.stream().filter(tradeOrder -> runtime.now().isAfter(tradeOrder.expiresAt()))
-                        .map(TradeOrder::id).toList();
-                for (String id : ids) {
-                    JobProgress.advanced();
-                    try {
-                        boolean transitioned = runtime.uow().transact(tx -> {
-                            TradeOrder order = tx.getForUpdate(TradeOrder.class, id);
-                            if (order.stateEnum() != targetState || !runtime.now().isAfter(order.expiresAt()))
-                                return false;
-                            var existingPayment = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
-                            if (existingPayment.isEmpty() || existingPayment.get().isClosed()) {
-                                payments.cancelAndRelease(tx, SYSTEM, order);
-                                return true;
-                            }
-                            if (existingPayment.get().isTest() && !runtime.settings().liveMode()
-                                    && existingPayment.get().isPending()) {
-                                tx.save(existingPayment.get().close(), existingPayment.get().version());
-                                payments.cancelAndRelease(tx, SYSTEM, order);
-                                return true;
-                            }
-                            if (existingPayment.get().isBank()
-                                    && existingPayment.get().isPending()
-                                    && !payments.hasSubmittedVoucher(tx, existingPayment.get())) {
-                                tx.save(existingPayment.get().close(), existingPayment.get().version());
-                                payments.cancelAndRelease(tx, SYSTEM, order);
-                                return true;
-                            }
-                            if (targetState == TradeOrderState.PENDING_PAYMENT
-                                    && existingPayment.get().isPending()) {
-                                TradeOrder closing = order.closing();
-                                tx.save(closing, order.version());
-                                eventJournal.emit(tx, SYSTEM, OutboxEventType.ORDER_CLOSE_REQUESTED, closing);
-                                return true;
-                            }
-                            return false;
-                        });
-                        if (transitioned)
-                            changed++;
-                    } catch (RuntimeException error) {
-                        runtime.log().error("job.expire.order_failed", Map.of("orderId", id), error);
-                    }
-                }
-                cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-            } while (cursor != null);
+            changed += expireOrdersInState(targetState);
         }
         expireAfterSales(AfterSalesState.REJECTED);
         expireAfterSales(AfterSalesState.RETURN_REQUIRED);
         return changed;
+    }
+
+    private int expireOrdersInState(TradeOrderState targetState) {
+        int changed = 0;
+        String cursor = null;
+        do {
+            final String after = cursor;
+            var page = runtime.uow().readOnly(tx -> tx.query(TradeOrder.class,
+                    new Repository.Query(null, null, targetState.name(), after, 100)));
+            JobProgress.advanced();
+            var ids = page.stream().filter(tradeOrder -> runtime.now().isAfter(tradeOrder.expiresAt()))
+                    .map(TradeOrder::id).toList();
+            for (String id : ids) {
+                JobProgress.advanced();
+                if (tryExpireOrder(id, targetState)) {
+                    changed++;
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return changed;
+    }
+
+    private boolean tryExpireOrder(String orderId, TradeOrderState targetState) {
+        try {
+            return runtime.uow().transact(tx -> expireOrderInTransaction(tx, orderId, targetState));
+        } catch (RuntimeException error) {
+            runtime.log().error("job.expire.order_failed", Map.of("orderId", orderId), error);
+            return false;
+        }
+    }
+
+    private boolean expireOrderInTransaction(Repository tx, String orderId, TradeOrderState targetState) {
+        TradeOrder order = tx.getForUpdate(TradeOrder.class, orderId);
+        if (order.stateEnum() != targetState || !runtime.now().isAfter(order.expiresAt())) {
+            return false;
+        }
+        var existingPayment = tx.findForUpdate(PaymentOrder.class, "pay_" + order.id());
+        if (existingPayment.isEmpty() || existingPayment.get().isClosed()) {
+            payments.cancelAndRelease(tx, SYSTEM, order);
+            return true;
+        }
+        PaymentOrder payment = existingPayment.get();
+        if (!payment.isPending()) {
+            return false;
+        }
+        if (canAutoClosePendingPayment(tx, payment)) {
+            tx.save(payment.close(), payment.version());
+            payments.cancelAndRelease(tx, SYSTEM, order);
+            return true;
+        }
+        if (targetState == TradeOrderState.PENDING_PAYMENT) {
+            TradeOrder closing = order.closing();
+            tx.save(closing, order.version());
+            eventJournal.emit(tx, SYSTEM, OutboxEventType.ORDER_CLOSE_REQUESTED, closing);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean canAutoClosePendingPayment(Repository tx, PaymentOrder payment) {
+        if (payment.isTest() && !runtime.settings().liveMode()) {
+            return true;
+        }
+        return payment.isBank() && !payments.hasSubmittedVoucher(tx, payment);
     }
     private void expireAfterSales(AfterSalesState targetState) {
         String afterId = null;
