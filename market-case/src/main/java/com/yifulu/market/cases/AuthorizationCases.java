@@ -18,6 +18,7 @@ import com.yifulu.market.domain.shared.Repository;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -145,101 +146,138 @@ public final class AuthorizationCases {
                 });
     }
 
+    private record VerifiedBindingTarget(RoleScopeType scope, String scopeId, RoleDefinition role) {}
+
     public RoleBinding bind(Actor actor, String key, ScalarRequests.RoleBindingChange command) {
         return commandKernel.write(actor, CommandId.ROLE_BINDING, key, command, RoleBinding.class,
-                tx -> {
-                    RoleScopeType scope = authorizeScope(tx, actor, command.scopeType(), command.scopeId(),
-                            command.enabled());
-                    if (scope.isMerchant()) {
-                        String targetScope = scope.normalizeScopeId(command.scopeId());
-                        var roleOpt = tx.find(RoleDefinition.class, command.roleId());
-                        if (roleOpt.isPresent()
-                                && roleOpt.get().scopeTypeEnum().isMerchant()
-                                && roleOpt.get().scopeId().equals(targetScope)) {
-                            requireSubsetGrant(tx, actor, targetScope, roleOpt.get().permissions());
-                        }
-                    }
-                },
+                tx -> authorizeBindingCommand(tx, actor, command),
                 tx -> {
                     // 1. 先锁目标账号，再校验角色作用域、启用状态及商家子集授权 / 末位管理员保底
-                    RoleScopeType scope = RoleScopeType.parse(command.scopeType());
-                    var lockedUser = tx.getForUpdate(UserAccount.class, command.userId());
-                    if (command.enabled()) {
-                        require(lockedUser.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
-                    }
-                    var role = tx.get(RoleDefinition.class, command.roleId());
-                    require(role.scopeTypeEnum() == scope, IdentityErrorCode.ROLE_SCOPE_MISMATCH);
-                    String scopeId = scope.normalizeScopeId(command.scopeId());
-                    require(role.scopeId().equals(scopeId), IdentityErrorCode.ROLE_SCOPE_MISMATCH);
-                    require(role.enabled() || !command.enabled(), IdentityErrorCode.ROLE_DISABLED);
-                    if (scope.isMerchant()) {
-                        var merchant = tx.get(Merchant.class, scopeId);
-                        if (!merchant.ownerId().equals(actor.userId())) {
-                            if (command.enabled()) {
-                                require(!command.userId().equals(actor.userId()),
-                                        CommonErrorCode.SELF_ROLE_BINDING_FORBIDDEN);
-                            }
-                            requireSubsetGrant(tx, actor, scopeId, role.permissions());
-                        }
-                    } else if (PermissionCatalog.ROLE_ADMIN.equals(role.code()) && !command.enabled()) {
-                        tx.getForUpdate(RoleDefinition.class, role.id());
-                        require(hasOtherActiveAdmin(tx, role.id(), command.userId()),
-                                IdentityErrorCode.LAST_ADMIN_CANNOT_BE_REMOVED);
-                    }
+                    VerifiedBindingTarget target = lockAndValidateBindingTarget(tx, actor, command);
                     // 2. 合并历史重复绑定并按确定性绑定 ID 幂等落库、递增权限修订号
-                    var matching = new ArrayList<RoleBinding>();
-                    String cursor = null;
-                    do {
-                        var page = tx.query(RoleBinding.class,
-                                new Repository.Query(command.userId(), scopeId, null, cursor, 100));
-                        for (var binding : page) {
-                            if (binding.roleId().equals(role.id())
-                                    && binding.scopeTypeEnum() == scope
-                                    && binding.scopeId().equals(scopeId)) {
-                                matching.add(binding);
-                            }
-                        }
-                        cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-                    } while (cursor != null);
-                    String detBindingId = PermissionCatalog.isPreset(role.scopeTypeEnum(), role.code())
-                            && role.id().equals(presetRoleId(role.scopeTypeEnum(), scopeId, role.code()))
-                                    ? presetBindingId(command.userId(), role.scopeTypeEnum(), scopeId, role.code())
-                                    : roleBindingId(command.userId(), scope, scopeId, role.id());
-                    RoleBinding next;
-                    if (!matching.isEmpty()) {
-                        var primary = matching.get(0);
-                        next = primary.enabled() == command.enabled() ? primary : primary.enable(command.enabled());
-                        if (next != primary) {
-                            tx.save(next, primary.version());
-                        }
-                        for (int i = 1; i < matching.size(); i++) {
-                            var dup = matching.get(i);
-                            if (dup.enabled()) {
-                                tx.save(dup.enable(false), dup.version());
-                            }
-                        }
-                        authorization.bumpPermissionRevision(tx, scope.name(), scopeId);
-                    } else if (command.enabled()) {
-                        next = new RoleBinding(detBindingId, 0, command.userId(), scope.name(), scopeId,
-                                role.id(), true);
-                        tx.save(next, -1);
-                        authorization.bumpPermissionRevision(tx, scope.name(), scopeId);
-                    } else {
-                        next = new RoleBinding(detBindingId, 0, command.userId(), scope.name(), scopeId,
-                                role.id(), false);
-                    }
+                    List<RoleBinding> matching = findMatchingRoleBindings(
+                            tx, command.userId(), target.scope(), target.scopeId(), target.role().id());
+                    RoleBinding next = persistDeduplicatedRoleBinding(tx, command, target, matching);
                     eventJournal.emit(tx, actor,
                             command.enabled() ? OutboxEventType.ROLE_BOUND : OutboxEventType.ROLE_UNBOUND, next);
                     return next;
                 },
-                (tx, binding) -> {
-                    RoleScopeType scope = binding.scopeTypeEnum();
-                    authorizeScope(tx, actor, scope, binding.scopeId(), binding.enabled());
-                    if (scope.isMerchant()) {
-                        var boundRole = tx.get(RoleDefinition.class, binding.roleId());
-                        requireSubsetGrant(tx, actor, binding.scopeId(), boundRole.permissions());
-                    }
-                });
+                (tx, binding) -> authorizeBindingReplay(tx, actor, binding));
+    }
+
+    private void authorizeBindingCommand(ReadRepository tx, Actor actor, ScalarRequests.RoleBindingChange command) {
+        RoleScopeType scope = authorizeScope(tx, actor, command.scopeType(), command.scopeId(), command.enabled());
+        if (!scope.isMerchant()) {
+            return;
+        }
+        String targetScope = scope.normalizeScopeId(command.scopeId());
+        var roleOpt = tx.find(RoleDefinition.class, command.roleId());
+        if (roleOpt.isPresent()
+                && roleOpt.get().scopeTypeEnum().isMerchant()
+                && roleOpt.get().scopeId().equals(targetScope)) {
+            requireSubsetGrant(tx, actor, targetScope, roleOpt.get().permissions());
+        }
+    }
+
+    private VerifiedBindingTarget lockAndValidateBindingTarget(
+            Repository tx, Actor actor, ScalarRequests.RoleBindingChange command) {
+        RoleScopeType scope = RoleScopeType.parse(command.scopeType());
+        var lockedUser = tx.getForUpdate(UserAccount.class, command.userId());
+        if (command.enabled()) {
+            require(lockedUser.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
+        }
+        var role = tx.get(RoleDefinition.class, command.roleId());
+        require(role.scopeTypeEnum() == scope, IdentityErrorCode.ROLE_SCOPE_MISMATCH);
+        String scopeId = scope.normalizeScopeId(command.scopeId());
+        require(role.scopeId().equals(scopeId), IdentityErrorCode.ROLE_SCOPE_MISMATCH);
+        require(role.enabled() || !command.enabled(), IdentityErrorCode.ROLE_DISABLED);
+        if (scope.isMerchant()) {
+            enforceMerchantBindingAuthority(tx, actor, scopeId, command, role);
+        } else if (PermissionCatalog.ROLE_ADMIN.equals(role.code()) && !command.enabled()) {
+            tx.getForUpdate(RoleDefinition.class, role.id());
+            require(hasOtherActiveAdmin(tx, role.id(), command.userId()),
+                    IdentityErrorCode.LAST_ADMIN_CANNOT_BE_REMOVED);
+        }
+        return new VerifiedBindingTarget(scope, scopeId, role);
+    }
+
+    private void enforceMerchantBindingAuthority(
+            Repository tx,
+            Actor actor,
+            String scopeId,
+            ScalarRequests.RoleBindingChange command,
+            RoleDefinition role) {
+        var merchant = tx.get(Merchant.class, scopeId);
+        if (merchant.ownerId().equals(actor.userId())) {
+            return;
+        }
+        if (command.enabled()) {
+            require(!command.userId().equals(actor.userId()), CommonErrorCode.SELF_ROLE_BINDING_FORBIDDEN);
+        }
+        requireSubsetGrant(tx, actor, scopeId, role.permissions());
+    }
+
+    private List<RoleBinding> findMatchingRoleBindings(
+            Repository tx, String userId, RoleScopeType scope, String scopeId, String roleId) {
+        var matching = new ArrayList<RoleBinding>();
+        String cursor = null;
+        do {
+            var page = tx.query(RoleBinding.class, new Repository.Query(userId, scopeId, null, cursor, 100));
+            for (var binding : page) {
+                if (binding.roleId().equals(roleId)
+                        && binding.scopeTypeEnum() == scope
+                        && binding.scopeId().equals(scopeId)) {
+                    matching.add(binding);
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return matching;
+    }
+
+    private RoleBinding persistDeduplicatedRoleBinding(
+            Repository tx,
+            ScalarRequests.RoleBindingChange command,
+            VerifiedBindingTarget target,
+            List<RoleBinding> matching) {
+        RoleScopeType scope = target.scope();
+        String scopeId = target.scopeId();
+        RoleDefinition role = target.role();
+        String detBindingId = PermissionCatalog.isPreset(role.scopeTypeEnum(), role.code())
+                && role.id().equals(presetRoleId(role.scopeTypeEnum(), scopeId, role.code()))
+                        ? presetBindingId(command.userId(), role.scopeTypeEnum(), scopeId, role.code())
+                        : roleBindingId(command.userId(), scope, scopeId, role.id());
+        if (!matching.isEmpty()) {
+            var primary = matching.get(0);
+            RoleBinding next = primary.enabled() == command.enabled() ? primary : primary.enable(command.enabled());
+            if (next != primary) {
+                tx.save(next, primary.version());
+            }
+            for (int i = 1; i < matching.size(); i++) {
+                var dup = matching.get(i);
+                if (dup.enabled()) {
+                    tx.save(dup.enable(false), dup.version());
+                }
+            }
+            authorization.bumpPermissionRevision(tx, scope.name(), scopeId);
+            return next;
+        }
+        if (command.enabled()) {
+            var created = new RoleBinding(detBindingId, 0, command.userId(), scope.name(), scopeId, role.id(), true);
+            tx.save(created, -1);
+            authorization.bumpPermissionRevision(tx, scope.name(), scopeId);
+            return created;
+        }
+        return new RoleBinding(detBindingId, 0, command.userId(), scope.name(), scopeId, role.id(), false);
+    }
+
+    private void authorizeBindingReplay(ReadRepository tx, Actor actor, RoleBinding binding) {
+        RoleScopeType scope = binding.scopeTypeEnum();
+        authorizeScope(tx, actor, scope, binding.scopeId(), binding.enabled());
+        if (scope.isMerchant()) {
+            var boundRole = tx.get(RoleDefinition.class, binding.roleId());
+            requireSubsetGrant(tx, actor, binding.scopeId(), boundRole.permissions());
+        }
     }
 
     /**

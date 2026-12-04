@@ -40,6 +40,9 @@ public final class ReadAccessPolicy {
             "storefronts", "pickupPoints", "categories", "suppliers", "dispatches", "wechatShipping");
     private static final Set<String> NO_OWNER_FAST_PATH_KINDS = Set.of(
             "suppliers", "dispatches", "reviews", "reconciliation", "audit", "outbox", "roles", "roleBindings");
+    private static final Set<String> ROLE_RESOURCE_KINDS = Set.of("roles", "roleBindings");
+    private static final Set<String> NON_MERCHANT_RESOURCE_KINDS = Set.of(
+            "vouchers", "reconciliation", "inbox", "audit", "outbox");
 
     /** Single source of truth for view -> platform list / platform resource / merchant permissions. */
     private static final Map<String, ReadRule> MATRIX = buildMatrix();
@@ -258,71 +261,68 @@ public final class ReadAccessPolicy {
         if (authorization.platformRoles(tx, actor).contains(PermissionCatalog.ROLE_ADMIN)) {
             return;
         }
-        if (Set.of("roles", "roleBindings").contains(kind)) {
-            if (target.merchantId().isBlank()
-                    ? authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_ROLE_MANAGE)
-                    : authorization.hasMerchantPermission(tx, actor, target.merchantId(),
-                            PermissionCatalog.MERCHANT_STAFF_MANAGE)) {
+        if (ROLE_RESOURCE_KINDS.contains(kind)) {
+            if (hasRoleResourceAccess(tx, actor, target)) {
                 return;
             }
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
+        if (hasPlatformOrSupplierResourceAccess(tx, actor, target, kind)
+                || hasMerchantResourceAccess(tx, actor, target, kind)) {
+            return;
+        }
+        throw new BusinessException(CommonErrorCode.NOT_FOUND);
+    }
+
+    private boolean hasRoleResourceAccess(ReadRepository tx, Actor actor, Aggregate target) {
+        return target.merchantId().isBlank()
+                ? authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_ROLE_MANAGE)
+                : authorization.hasMerchantPermission(
+                        tx, actor, target.merchantId(), PermissionCatalog.MERCHANT_STAFF_MANAGE);
+    }
+
+    private boolean hasPlatformOrSupplierResourceAccess(
+            ReadRepository tx, Actor actor, Aggregate target, String kind) {
         if (kind.equals("listings")) {
             String scenePermission = ((Listing) target).sceneEnum() == MarketScene.CLEARANCE
                     ? PermissionCatalog.PLATFORM_CLEARANCE_REVIEW
                     : PermissionCatalog.PLATFORM_WHOLESALE_REVIEW;
-            if (authorization.hasPlatformAny(tx, actor,
-                    Set.of(scenePermission, PermissionCatalog.PLATFORM_CATALOG_MANAGE))) {
-                return;
-            }
-        } else if (kind.equals("shipments")) {
-            if (authorization.hasPlatformAny(tx, actor, platformResource("shipments")))
-                return;
-            if (target instanceof Shipment sh
-                    && sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
-                    && authorization.isActiveSupplierMember(tx, actor, sh.supplierId())) {
-                return;
-            }
-        } else if (kind.equals("dispatches")) {
-            if (authorization.hasPlatformAny(tx, actor, platformResource("dispatches")))
-                return;
-            if (target instanceof FulfillmentDispatch d
-                    && authorization.isActiveSupplierMember(tx, actor, d.supplierId())) {
-                return;
-            }
-        } else {
-            var platform = platformResource(kind);
-            if (!platform.isEmpty() && authorization.hasPlatformAny(tx, actor, platform)) {
-                return;
-            }
+            return authorization.hasPlatformAny(tx, actor,
+                    Set.of(scenePermission, PermissionCatalog.PLATFORM_CATALOG_MANAGE));
         }
-        if (!target.merchantId().isBlank()
-                && !Set.of("vouchers", "reconciliation", "inbox", "audit", "outbox").contains(kind)) {
-            if (kind.equals("merchants")
-                    && !authorization.merchantPermissions(tx, actor, target.merchantId()).isEmpty()) {
-                return;
-            }
-            if (kind.equals("listings")) {
-                var permissions = ((Listing) target).sceneEnum() == MarketScene.CLEARANCE
-                        ? Set.of(PermissionCatalog.MERCHANT_CLEARANCE_CREATE, PermissionCatalog.MERCHANT_CLEARANCE_EDIT,
-                                PermissionCatalog.MERCHANT_INVENTORY_READ)
-                        : Set.of(
-                                PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
-                                PermissionCatalog.MERCHANT_WHOLESALE_EDIT,
-                                PermissionCatalog.MERCHANT_INVENTORY_READ);
-                if (authorization.hasMerchantAny(tx, actor, target.merchantId(), permissions)) {
-                    return;
-                }
-            } else if (!kind.equals("merchants")
-                    && authorization.hasMerchantAny(
-                            tx,
-                            actor,
-                            target.merchantId(),
-                            merchantReadPermissions(kind))) {
-                return;
-            }
+        if (kind.equals("shipments")) {
+            return authorization.hasPlatformAny(tx, actor, platformResource("shipments"))
+                    || (target instanceof Shipment sh
+                            && sh.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
+                            && authorization.isActiveSupplierMember(tx, actor, sh.supplierId()));
         }
-        throw new BusinessException(CommonErrorCode.NOT_FOUND);
+        if (kind.equals("dispatches")) {
+            return authorization.hasPlatformAny(tx, actor, platformResource("dispatches"))
+                    || (target instanceof FulfillmentDispatch d
+                            && authorization.isActiveSupplierMember(tx, actor, d.supplierId()));
+        }
+        var platform = platformResource(kind);
+        return !platform.isEmpty() && authorization.hasPlatformAny(tx, actor, platform);
+    }
+
+    private boolean hasMerchantResourceAccess(ReadRepository tx, Actor actor, Aggregate target, String kind) {
+        if (target.merchantId().isBlank() || NON_MERCHANT_RESOURCE_KINDS.contains(kind)) {
+            return false;
+        }
+        if (kind.equals("merchants")) {
+            return !authorization.merchantPermissions(tx, actor, target.merchantId()).isEmpty();
+        }
+        if (kind.equals("listings")) {
+            var permissions = ((Listing) target).sceneEnum() == MarketScene.CLEARANCE
+                    ? Set.of(PermissionCatalog.MERCHANT_CLEARANCE_CREATE, PermissionCatalog.MERCHANT_CLEARANCE_EDIT,
+                            PermissionCatalog.MERCHANT_INVENTORY_READ)
+                    : Set.of(
+                            PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
+                            PermissionCatalog.MERCHANT_WHOLESALE_EDIT,
+                            PermissionCatalog.MERCHANT_INVENTORY_READ);
+            return authorization.hasMerchantAny(tx, actor, target.merchantId(), permissions);
+        }
+        return authorization.hasMerchantAny(tx, actor, target.merchantId(), merchantReadPermissions(kind));
     }
 
     private void platformRead(ReadRepository tx, Actor actor, String view) {
