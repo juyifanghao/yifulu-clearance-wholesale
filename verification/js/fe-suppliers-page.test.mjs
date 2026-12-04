@@ -1,0 +1,585 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import test from "node:test";
+
+const admin = createRequire(
+  new URL("../../clients/admin-web/package.json", import.meta.url),
+);
+const { runnerImport } = await import(pathToFileURL(admin.resolve("vite")));
+const React = admin("react");
+const { act } = React;
+const { createRoot } = admin("react-dom/client");
+const { renderToStaticMarkup } = admin("react-dom/server");
+
+const srcRoot = fileURLToPath(
+  new URL("../../clients/admin-web/src/", import.meta.url),
+).replaceAll("\\", "/");
+
+async function loadSuppliersModules() {
+  const entry = "virtual:suppliers-page-test";
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: { getItem: () => null },
+  });
+  try {
+    return (
+      await runnerImport(entry, {
+        configFile: false,
+        plugins: [
+          {
+            name: "suppliers-page-test-entry",
+            resolveId(id) {
+              if (id === entry) return "\0" + entry;
+            },
+            load(id) {
+              if (id === "\0" + entry) {
+                return [
+                  `export { api } from "/@fs/${srcRoot}services/api.ts";`,
+                  `export { SuppliersPage } from "/@fs/${srcRoot}pages/merchant/SuppliersPage.tsx";`,
+                ].join("\n");
+              }
+            },
+          },
+        ],
+      })
+    ).module;
+  } finally {
+    if (storage) Object.defineProperty(globalThis, "sessionStorage", storage);
+    else delete globalThis.sessionStorage;
+  }
+}
+
+const { api, SuppliersPage } = await loadSuppliersModules();
+
+function makeAccess(permissions) {
+  return {
+    kind: "authenticated",
+    scope: "merchant",
+    userId: "usr_sup_mgr",
+    platformRoles: [],
+    merchantId: "m_sup_1",
+    merchantRoles: ["OWNER"],
+    permissions,
+  };
+}
+
+const SAMPLE_SUPPLIERS = [
+  {
+    id: "sup_active_1",
+    version: 1,
+    merchantId: "m_sup_1",
+    name: "义乌直发一厂",
+    contactName: "陈厂长",
+    contactPhone: "13800001111",
+    state: "ACTIVE",
+    memberUserIds: ["usr_op_1"],
+    apiKeyPrefix: "sk_sup_a",
+    note: "16:00截单",
+  },
+  {
+    id: "sup_disabled_2",
+    version: 1,
+    merchantId: "m_sup_1",
+    name: "杭州备选二厂",
+    contactName: "王厂长",
+    contactPhone: "13900002222",
+    state: "DISABLED",
+    memberUserIds: [],
+    apiKeyPrefix: null,
+    note: "盘点暂停",
+  },
+];
+
+const SAMPLE_DISPATCHES = [
+  {
+    id: "dsp_1",
+    version: 1,
+    orderId: "ord_1",
+    merchantId: "m_sup_1",
+    supplierId: "sup_active_1",
+    state: "PARTIALLY_SHIPPED",
+    receiver: "刘老板",
+    phone: "13700003333",
+    address: "杭州市滨江区",
+    lines: [{ lineId: "l1", title: "五层纸箱", quantity: 100 }],
+    shipped: { l1: 40 },
+    pendingAttributionQty: { l1: 10 },
+    shippableQty: { l1: 50 },
+  },
+];
+
+const SAMPLE_REPORT = {
+  summary: {
+    estimatedShippedCostCents: 125000,
+    estimatedReceivedCostCents: null,
+    shippedQty: 40,
+    refundedOrderCount: 1,
+  },
+  rows: [
+    {
+      orderId: "ord_1",
+      dispatchId: "dsp_1",
+      lineId: "l1",
+      supplierName: "义乌直发一厂",
+      title: "五层纸箱",
+      supplierSkuCode: "FAC-BOX-1",
+      orderedQty: 100,
+      shippedQty: 40,
+      receivedQty: 20,
+      pendingAttributionQty: 10,
+      pendingUnshippedQty: 5,
+      shippableQty: 50,
+      dispatchState: "PARTIALLY_SHIPPED",
+      shippedCostCents: 125000,
+      receivedCostCents: null,
+      trackingSummary: "SF123456",
+      refundedQty: 2,
+    },
+  ],
+};
+
+function createMiniDomEnv(t) {
+  class MiniNode extends EventTarget {
+    constructor(nodeType, ownerDocument) {
+      super();
+      this.nodeType = nodeType;
+      this.ownerDocument = ownerDocument;
+      this.parentNode = null;
+      this.childNodes = [];
+    }
+    get firstChild() {
+      return this.childNodes[0] ?? null;
+    }
+    get lastChild() {
+      return this.childNodes[this.childNodes.length - 1] ?? null;
+    }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const idx = this.parentNode.childNodes.indexOf(this);
+      return idx >= 0 ? (this.parentNode.childNodes[idx + 1] ?? null) : null;
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    insertBefore(child, before) {
+      if (!before) return this.appendChild(child);
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const idx = this.childNodes.indexOf(before);
+      child.parentNode = this;
+      if (idx === -1) this.childNodes.push(child);
+      else this.childNodes.splice(idx, 0, child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx !== -1) this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    }
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    get textContent() {
+      if (this.nodeType === 3) return this.nodeValue ?? "";
+      return this.childNodes.map((c) => c.textContent).join("");
+    }
+    set textContent(val) {
+      for (const c of this.childNodes) c.parentNode = null;
+      this.childNodes = [];
+      if (val !== "" && val != null) {
+        this.appendChild(new MiniText(String(val), this.ownerDocument));
+      }
+    }
+  }
+  class MiniText extends MiniNode {
+    constructor(text, ownerDocument) {
+      super(3, ownerDocument);
+      this.nodeValue = String(text);
+    }
+  }
+  class MiniComment extends MiniNode {
+    constructor(text, ownerDocument) {
+      super(8, ownerDocument);
+      this.nodeValue = String(text);
+    }
+  }
+  class MiniElement extends MiniNode {
+    constructor(tagName, ownerDocument, namespaceURI = "http://www.w3.org/1999/xhtml") {
+      super(1, ownerDocument);
+      this.tagName = String(tagName).toUpperCase();
+      this.nodeName = this.tagName;
+      this.namespaceURI = namespaceURI;
+      this.attributes = new Map();
+      this.style = {};
+      this.hidden = false;
+      this.tabIndex = -1;
+      this.value = "";
+      this.checked = false;
+      this.selected = false;
+      this.defaultSelected = false;
+      this.disabled = false;
+      this.className = "";
+    }
+    get options() {
+      const list = [];
+      const collect = (node) => {
+        for (const child of node.childNodes) {
+          if (child.tagName === "OPTION") list.push(child);
+          else if (child.childNodes?.length) collect(child);
+        }
+      };
+      collect(this);
+      return list;
+    }
+    setAttribute(name, value) {
+      const str = String(value);
+      this.attributes.set(name, str);
+      if (name === "class") this.className = str;
+      if (name === "disabled") this.disabled = true;
+      if (name === "tabindex") this.tabIndex = Number(str);
+    }
+    setAttributeNS(_ns, name, value) {
+      this.setAttribute(name, value);
+    }
+    getAttribute(name) {
+      return this.attributes.get(name) ?? null;
+    }
+    hasAttribute(name) {
+      return this.attributes.has(name);
+    }
+    removeAttribute(name) {
+      this.attributes.delete(name);
+      if (name === "disabled") this.disabled = false;
+    }
+    querySelectorAll() {
+      return [];
+    }
+    focus() {
+      if (this.ownerDocument) this.ownerDocument.activeElement = this;
+    }
+    blur() {}
+  }
+
+  const host = new EventTarget();
+  host.HTMLElement = MiniElement;
+  host.HTMLIFrameElement = class {};
+  host.Node = MiniNode;
+  host.setTimeout = globalThis.setTimeout.bind(globalThis);
+  host.clearTimeout = globalThis.clearTimeout.bind(globalThis);
+  host.getComputedStyle = () => ({ display: "block", visibility: "visible" });
+
+  const doc = new MiniNode(9, null);
+  doc.ownerDocument = doc;
+  doc.defaultView = host;
+  doc.activeElement = null;
+  doc.documentElement = new MiniElement("HTML", doc);
+  doc.body = new MiniElement("BODY", doc);
+  doc.documentElement.appendChild(doc.body);
+  doc.createElement = (tag) => new MiniElement(tag, doc);
+  doc.createElementNS = (ns, tag) => new MiniElement(tag, doc, ns);
+  doc.createTextNode = (text) => new MiniText(text, doc);
+  doc.createComment = (text) => new MiniComment(text, doc);
+  host.document = doc;
+
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  const savedGlobals = [
+    "window",
+    "document",
+    "HTMLElement",
+    "Node",
+    "sessionStorage",
+    "IS_REACT_ACT_ENVIRONMENT",
+  ].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+
+  Object.defineProperty(globalThis, "window", { configurable: true, value: host });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: doc });
+  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: MiniElement });
+  Object.defineProperty(globalThis, "Node", { configurable: true, value: MiniNode });
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: { getItem: () => "tok_sup", setItem: () => {}, removeItem: () => {}, clear: () => {} },
+  });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  const root = createRoot(container);
+  let mounted = true;
+  const unmount = () => {
+    if (mounted) {
+      act(() => root.unmount());
+      mounted = false;
+    }
+  };
+  t.after(() => {
+    unmount();
+    api.clearSession();
+    for (const [k, desc] of savedGlobals) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
+  });
+
+  const walk = (node, pred, out = []) => {
+    if (node.nodeType === 1 && pred(node)) out.push(node);
+    for (const child of node.childNodes) walk(child, pred, out);
+    return out;
+  };
+  const reactProps = (el) => {
+    const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+    return key ? el[key] : null;
+  };
+
+  return { container, root, unmount, findAll: (pred) => walk(container, pred), reactProps };
+}
+
+test("SuppliersPage SSR: disables create button when merchant.staff.manage is absent and enables it when granted", () => {
+  const deniedHtml = renderToStaticMarkup(
+    React.createElement(SuppliersPage, {
+      merchantId: "m_sup_1",
+      access: makeAccess(["merchant.order.read"]),
+      onNotify: () => {},
+    }),
+  );
+  assert.match(deniedHtml, /代发供应商与对账/);
+  assert.match(deniedHtml, /title="需商家成员管理权限"/);
+  assert.match(deniedHtml, /disabled=""[^>]*title="需商家成员管理权限"|title="需商家成员管理权限"[^>]*disabled/);
+
+  const grantedHtml = renderToStaticMarkup(
+    React.createElement(SuppliersPage, {
+      merchantId: "m_sup_1",
+      access: makeAccess(["merchant.staff.manage"]),
+      onNotify: () => {},
+    }),
+  );
+  assert.doesNotMatch(grantedHtml, /title="需商家成员管理权限"/);
+});
+
+test("SuppliersPage RBAC boundary: merchant.staff.manage ONLY skips dispatches/reconciliation queries and disables CSV export", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  const requestedUrls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const href = String(url);
+    requestedUrls.push(href);
+    if (href.includes("view=suppliers")) {
+      return Response.json({ data: { items: SAMPLE_SUPPLIERS, nextCursor: null } });
+    }
+    return Response.json({ data: { items: [], nextCursor: null } });
+  });
+
+  await act(async () => {
+    dom.root.render(
+      React.createElement(SuppliersPage, {
+        merchantId: "m_sup_1",
+        access: makeAccess(["merchant.staff.manage"]),
+        onNotify: () => {},
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+  });
+
+  assert.ok(requestedUrls.some((u) => u.includes("view=suppliers")));
+  assert.equal(
+    requestedUrls.some((u) => u.includes("view=dispatches")),
+    false,
+    "without merchant.order.read|ship must NOT query dispatches",
+  );
+  assert.equal(
+    requestedUrls.some((u) => u.includes("/api/reports/supplier-reconciliation")),
+    false,
+    "without merchant.order.read|ship must NOT query reconciliation report",
+  );
+
+  // Management row buttons ARE enabled for ACTIVE supplier, rotate stays disabled for DISABLED supplier
+  const rotateButtons = dom.findAll(
+    (el) =>
+      el.tagName === "BUTTON" &&
+      (el.textContent.trim() === "轮换密钥" || el.textContent.trim() === "签发密钥"),
+  );
+  assert.equal(rotateButtons.length, 2);
+  assert.equal(rotateButtons[0].disabled, false, "ACTIVE supplier can rotate key");
+  assert.equal(rotateButtons[1].disabled, true, "DISABLED supplier cannot issue key");
+
+  // Switch to reconciliation tab -> 导出对账 CSV button MUST be disabled without merchant.order.*
+  const reconTab = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("代发对账单"),
+  )[0];
+  act(() => dom.reactProps(reconTab).onClick());
+  const csvBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("导出对账 CSV"),
+  )[0];
+  assert.ok(csvBtn);
+  assert.equal(csvBtn.disabled, true, "CSV export must be disabled without merchant.order.read|ship");
+});
+
+test("SuppliersPage RBAC boundary: merchant.order.read|ship WITHOUT merchant.staff.manage reads dispatches/reconciliation and disables all supplier mutations", async (t) => {
+  for (const perm of ["merchant.order.read", "merchant.order.ship"]) {
+    await t.test(`permission=${perm}`, async (subT) => {
+      const dom = createMiniDomEnv(subT);
+      subT.mock.method(api, "isLive", () => true);
+
+      const requestedUrls = [];
+      subT.mock.method(globalThis, "fetch", async (url) => {
+        const href = String(url);
+        requestedUrls.push(href);
+        if (href.includes("view=suppliers")) {
+          return Response.json({ data: { items: SAMPLE_SUPPLIERS, nextCursor: null } });
+        }
+        if (href.includes("view=dispatches")) {
+          return Response.json({ data: { items: SAMPLE_DISPATCHES, nextCursor: null } });
+        }
+        if (href.includes("/api/reports/supplier-reconciliation")) {
+          return Response.json({ data: SAMPLE_REPORT });
+        }
+        return Response.json({ data: {} });
+      });
+
+      await act(async () => {
+        dom.root.render(
+          React.createElement(SuppliersPage, {
+            merchantId: "m_sup_1",
+            access: makeAccess([perm]),
+            onNotify: () => {},
+          }),
+        );
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      assert.ok(requestedUrls.some((u) => u.includes("view=dispatches")));
+      assert.ok(requestedUrls.some((u) => u.includes("/api/reports/supplier-reconciliation")));
+      // KPI shows 成本不完整 when estimatedReceivedCostCents is null
+      assert.match(dom.container.textContent, /成本不完整/);
+
+      // All mutation controls in supplier table MUST be disabled
+      for (const label of ["新增代发供应商", "编辑", "绑定账号", "轮换密钥", "吊销", "停用"]) {
+        const btn = dom.findAll(
+          (el) => el.tagName === "BUTTON" && el.textContent.includes(label),
+        )[0];
+        assert.ok(btn, `expected button ${label}`);
+        assert.equal(btn.disabled, true, `${label} must be disabled without merchant.staff.manage`);
+      }
+
+      // Dispatches tab shows PARTIALLY_SHIPPED -> 部分发货
+      const dispTab = dom.findAll(
+        (el) => el.tagName === "BUTTON" && el.textContent.includes("代发派单"),
+      )[0];
+      act(() => dom.reactProps(dispTab).onClick());
+      assert.match(dom.container.textContent, /部分发货/);
+      assert.match(dom.container.textContent, /已发 40 \/ 应发 100 件/);
+
+      // Reconciliation tab enables CSV export and renders refund/tracking annotations
+      const reconTab = dom.findAll(
+        (el) => el.tagName === "BUTTON" && el.textContent.includes("代发对账单"),
+      )[0];
+      act(() => dom.reactProps(reconTab).onClick());
+      assert.match(dom.container.textContent, /本行已退 2 件/);
+      assert.match(dom.container.textContent, /SF123456/);
+      const csvBtn = dom.findAll(
+        (el) => el.tagName === "BUTTON" && el.textContent.includes("导出对账 CSV"),
+      )[0];
+      assert.equal(csvBtn.disabled, false, `CSV export must be enabled with ${perm}`);
+    });
+  }
+});
+
+test("SuppliersPage: supplier CRUD, member tag binding, state toggle, key rotation modal and inline revoke work with merchant.staff.manage", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  const commands = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const href = String(url);
+    if (href.includes("view=suppliers")) {
+      return Response.json({ data: { items: SAMPLE_SUPPLIERS, nextCursor: null } });
+    }
+    if (href.includes("/api/commands/")) {
+      const cmd = href.split("/api/commands/")[1];
+      commands.push([cmd, JSON.parse(String(init?.body ?? "{}"))]);
+      return Response.json({ data: { id: "ok" } });
+    }
+    if (href.includes("/api-key")) {
+      commands.push(["rotateApiKey", href]);
+      return Response.json({
+        data: {
+          supplierId: "sup_active_1",
+          apiKey: "sk_live_secret_once",
+          apiKeyPrefix: "sk_live_",
+        },
+      });
+    }
+    return Response.json({ data: { items: [], nextCursor: null } });
+  });
+
+  await act(async () => {
+    dom.root.render(
+      React.createElement(SuppliersPage, {
+        merchantId: "m_sup_1",
+        access: makeAccess(["merchant.staff.manage"]),
+        onNotify: () => {},
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+  });
+
+  // 1. Open members drawer, paste comma/whitespace separated IDs, submit supplier.setMembers
+  const bindBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "绑定账号",
+  )[0];
+  act(() => dom.reactProps(bindBtn).onClick());
+  const draftInput = dom.findAll(
+    (el) => el.tagName === "INPUT" && String(el.getAttribute("placeholder") ?? "").includes("usr_xxx"),
+  )[0];
+  act(() => dom.reactProps(draftInput).onChange({ target: { value: "usr_op_2，usr_op_1; usr_op_3" } }));
+  const membersForm = dom.findAll((el) => el.tagName === "FORM")[0];
+  await act(async () => {
+    await dom.reactProps(membersForm).onSubmit({ preventDefault: () => {} });
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.deepEqual(commands[0], [
+    "supplier.setMembers",
+    { supplierId: "sup_active_1", memberUserIds: ["usr_op_1", "usr_op_2", "usr_op_3"] },
+  ]);
+
+  // 2. Rotate key -> opens one-time plaintext modal
+  const rotateBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "轮换密钥",
+  )[0];
+  await act(async () => {
+    await dom.reactProps(rotateBtn).onClick();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.match(dom.container.textContent, /sk_live_secret_once/);
+  const closeKeyBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("我已妥善保存"),
+  )[0];
+  act(() => dom.reactProps(closeKeyBtn).onClick());
+
+  // 3. Inline revoke confirm -> calls supplier.revokeApiKey
+  const revokeBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "吊销",
+  )[0];
+  act(() => dom.reactProps(revokeBtn).onClick());
+  const confirmRevokeBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "确认吊销",
+  )[0];
+  await act(async () => {
+    await dom.reactProps(confirmRevokeBtn).onClick();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.deepEqual(commands.at(-1), [
+    "supplier.revokeApiKey",
+    { supplierId: "sup_active_1" },
+  ]);
+});
