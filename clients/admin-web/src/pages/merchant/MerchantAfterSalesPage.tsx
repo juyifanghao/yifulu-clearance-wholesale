@@ -223,7 +223,8 @@ export function MerchantAfterSalesPage({
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } =
+    useRequestEpoch(effectiveMerchantId);
 
   useEffect(() => {
     setSelectedId(null);
@@ -252,6 +253,7 @@ export function MerchantAfterSalesPage({
         signal,
       });
       if (!isCurrent(epoch)) return;
+      resetLoadMore();
       setCases(page.items);
       setNextCursor(page.nextCursor);
       setLoadError(null);
@@ -267,7 +269,7 @@ export function MerchantAfterSalesPage({
         setLoading(false);
       }
     }
-  }, [effectiveMerchantId, nextEpoch, isCurrent]);
+  }, [effectiveMerchantId, nextEpoch, isCurrent, resetLoadMore]);
 
   useEffect(() => {
     void reload();
@@ -289,25 +291,23 @@ export function MerchantAfterSalesPage({
     };
   }, [effectiveMerchantId]);
 
-  const handleLoadMore = async () => {
-    if (!nextCursor || loadingMore || !effectiveMerchantId) return;
+  const handleLoadMore = () => {
+    if (!nextCursor || loading || !effectiveMerchantId) return;
     const activeMerchant = effectiveMerchantId;
-    setLoadingMore(true);
-    try {
-      const more = await loadMerchantAfterSales(activeMerchant, {
-        cursor: nextCursor,
-      });
-      if (activeMerchant !== effectiveMerchantId) return;
-      setCases((prev) => {
-        const seen = new Set(prev.map((item) => item.id));
-        return [...prev, ...more.items.filter((item) => !seen.has(item.id))];
-      });
-      setNextCursor(more.nextCursor);
-    } catch (error) {
-      onNotify(formatMerchantError(error, "加载更多售后工单失败"), "warning");
-    } finally {
-      setLoadingMore(false);
-    }
+    const cursor = nextCursor;
+    return runLoadMore(
+      setLoadingMore,
+      async ({ signal, isCurrent: isLoadMoreCurrent }) => {
+        const more = await loadMerchantAfterSales(activeMerchant, { cursor, signal });
+        if (!isLoadMoreCurrent()) return;
+        setCases((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...more.items.filter((item) => !seen.has(item.id))];
+        });
+        setNextCursor(more.nextCursor);
+      },
+      (error) => onNotify(formatMerchantError(error, "加载更多售后工单失败"), "warning"),
+    );
   };
 
   const counts = useMemo(() => {

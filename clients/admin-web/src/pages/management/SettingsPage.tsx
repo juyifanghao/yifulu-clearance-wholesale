@@ -1,4 +1,4 @@
-import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, isPlatformAdmin } from "../../domain/accessControl";
+import { type AccessContext, ANONYMOUS_ACCESS, getAccessEpochKey, hasPermission, isPlatformAdmin } from "../../domain/accessControl";
 import { formatShanghaiTimeOnly } from "../../domain/dateTime";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../services/api";
@@ -28,7 +28,7 @@ import {
   humanizeAuditCommand,
   humanizeAuditTarget,
 } from "../../constants/domainLabels";
-import { classifyQueryError, type QueryErrorInfo } from "../../utils/useRequestEpoch";
+import { classifyQueryError, useRequestEpoch, type QueryErrorInfo } from "../../utils/useRequestEpoch";
 
 const DEMO_AUDIT_LOGS: AuditLogItem[] = [
   {
@@ -98,19 +98,21 @@ export function SettingsPage({
   const [auditGroup, setAuditGroup] = useState("全部操作");
 
   const [jobsRunning, setJobsRunning] = useState(false);
-  const [lastJobsResult, setLastJobsResult] =
-    useState<SystemJobsResult | null>(null);
+  const [lastJobsResult, setLastJobsResult] = useState<SystemJobsResult | null>(null);
   const [lastJobsAt, setLastJobsAt] = useState("");
-  const [piiStatus, setPiiStatus] = useState<PiiEncryptionStatusInfo | null>(
-    null,
-  );
+  const [piiStatus, setPiiStatus] = useState<PiiEncryptionStatusInfo | null>(null);
   const [piiLoading, setPiiLoading] = useState(false);
   const [piiRotating, setPiiRotating] = useState(false);
   const [piiError, setPiiError] = useState<QueryErrorInfo | null>(null);
 
-  const canReadAudit =
-    hasPermission(access, "platform.audit.read");
+  const canReadAudit = hasPermission(access, "platform.audit.read");
   const isAdmin = isPlatformAdmin(access);
+  const auditScopeKey = `${isPlatform ? "platform" : "merchant"}:${getAccessEpochKey(access)}`;
+  const { nextEpoch: nextAuditEpoch, isCurrent: isAuditCurrent, resetLoadMore: resetAuditLoadMore, runLoadMore: runAuditLoadMore } = useRequestEpoch(auditScopeKey);
+
+  useEffect(() => {
+    if (api.isLive()) { setAuditLogs([]); setAuditNextCursor(null); setAuditError(null); }
+  }, [auditScopeKey]);
 
   const loadHealthStatus = useCallback(async () => {
     if (!isPlatform) return;
@@ -135,9 +137,7 @@ export function SettingsPage({
       const h = await api.health();
       setHealth(h);
     } catch (cause) {
-      setHealthError(
-        classifyQueryError(cause, "服务运行状态读取失败，请检查网络后重试"),
-      );
+      setHealthError(classifyQueryError(cause, "服务运行状态读取失败，请检查网络后重试"));
     } finally {
       setHealthLoading(false);
     }
@@ -145,40 +145,35 @@ export function SettingsPage({
 
   const loadAudit = useCallback(async () => {
     if (!isPlatform || !canReadAudit || !api.isLive()) return;
+    const { epoch } = nextAuditEpoch();
     setAuditLoading(true);
     setAuditError(null);
     try {
       const page = await api.loadAuditLogsPage();
+      if (!isAuditCurrent(epoch)) return;
+      resetAuditLoadMore();
       setAuditLogs(page.items);
       setAuditNextCursor(page.nextCursor ?? null);
     } catch (cause) {
-      setAuditError(
-        classifyQueryError(cause, "读取平台审计日志失败，请稍后刷新重试"),
-      );
+      if (!isAuditCurrent(epoch)) return;
+      setAuditError(classifyQueryError(cause, "读取平台审计日志失败，请稍后刷新重试"));
     } finally {
-      setAuditLoading(false);
+      if (isAuditCurrent(epoch)) setAuditLoading(false);
     }
-  }, [isPlatform, canReadAudit]);
+  }, [isPlatform, canReadAudit, nextAuditEpoch, isAuditCurrent, resetAuditLoadMore]);
 
-  const loadMoreAudit = async () => {
-    if (!auditNextCursor || auditLoadingMore) return;
-    setAuditLoadingMore(true);
-    try {
-      const page = await api.loadAuditLogsPage(auditNextCursor);
+  const loadMoreAudit = () => {
+    if (!auditNextCursor || auditLoading || !isPlatform || !canReadAudit) return;
+    const cursor = auditNextCursor;
+    return runAuditLoadMore(setAuditLoadingMore, async ({ isCurrent: isLoadMoreCurrent }) => {
+      const page = await api.loadAuditLogsPage(cursor);
+      if (!isLoadMoreCurrent()) return;
       setAuditLogs((prev) => {
         const seen = new Set(prev.map((item) => item.id));
-        const extra = page.items.filter((item) => !seen.has(item.id));
-        return [...prev, ...extra];
+        return [...prev, ...page.items.filter((item) => !seen.has(item.id))];
       });
       setAuditNextCursor(page.nextCursor ?? null);
-    } catch (cause) {
-      onNotify?.(
-        cause instanceof Error ? cause.message : "加载更多审计记录失败",
-        "warning",
-      );
-    } finally {
-      setAuditLoadingMore(false);
-    }
+    }, (cause) => onNotify?.(cause instanceof Error ? cause.message : "加载更多审计记录失败", "warning"));
   };
 
   const loadPiiStatus = useCallback(async () => {

@@ -200,7 +200,12 @@ export function SupplierPortalPage({
     null,
   );
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(selectedSupplierId);
+  const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } =
+    useRequestEpoch(selectedSupplierId);
+
+  useEffect(() => {
+    resetLoadMore();
+  }, [tab, resetLoadMore]);
 
   useEffect(() => {
     if (
@@ -280,6 +285,7 @@ export function SupplierPortalPage({
         loadSupplierShipmentsPage(selectedSupplierId, { signal }),
       ]);
       if (!isCurrent(epoch)) return;
+      resetLoadMore();
       setDispatches(dispPage.items);
       setDispatchesNextCursor(dispPage.nextCursor);
       setShipments(shipPage.items);
@@ -299,7 +305,7 @@ export function SupplierPortalPage({
         setLoading(false);
       }
     }
-  }, [selectedSupplierId, nextEpoch, isCurrent]);
+  }, [selectedSupplierId, nextEpoch, isCurrent, resetLoadMore]);
 
   useEffect(() => {
     void loadPortalData();
@@ -321,46 +327,42 @@ export function SupplierPortalPage({
     };
   }, []);
 
-  const handleLoadMoreDispatches = async () => {
-    if (!dispatchesNextCursor || loadingMore || !selectedSupplierId) return;
+  const handleLoadMoreDispatches = () => {
+    if (!dispatchesNextCursor || loading || !selectedSupplierId) return;
     const activeId = selectedSupplierId;
-    setLoadingMore(true);
-    try {
-      const next = await loadSupplierDispatchesPage(activeId, {
-        cursor: dispatchesNextCursor,
-      });
-      if (activeId !== selectedSupplierId) return;
-      setDispatches((prev) => {
-        const seen = new Set(prev.map((item) => item.id));
-        return [...prev, ...next.items.filter((item) => !seen.has(item.id))];
-      });
-      setDispatchesNextCursor(next.nextCursor);
-    } catch (cause) {
-      onNotify(formatMerchantError(cause, "加载更多代发派单失败"), "warning");
-    } finally {
-      setLoadingMore(false);
-    }
+    const cursor = dispatchesNextCursor;
+    return runLoadMore(
+      setLoadingMore,
+      async ({ signal, isCurrent: isLoadMoreCurrent }) => {
+        const next = await loadSupplierDispatchesPage(activeId, { cursor, signal });
+        if (!isLoadMoreCurrent()) return;
+        setDispatches((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...next.items.filter((item) => !seen.has(item.id))];
+        });
+        setDispatchesNextCursor(next.nextCursor);
+      },
+      (cause) => onNotify(formatMerchantError(cause, "加载更多代发派单失败"), "warning"),
+    );
   };
 
-  const handleLoadMoreShipments = async () => {
-    if (!shipmentsNextCursor || loadingMore || !selectedSupplierId) return;
+  const handleLoadMoreShipments = () => {
+    if (!shipmentsNextCursor || loading || !selectedSupplierId) return;
     const activeId = selectedSupplierId;
-    setLoadingMore(true);
-    try {
-      const next = await loadSupplierShipmentsPage(activeId, {
-        cursor: shipmentsNextCursor,
-      });
-      if (activeId !== selectedSupplierId) return;
-      setShipments((prev) => {
-        const seen = new Set(prev.map((item) => item.id));
-        return [...prev, ...next.items.filter((item) => !seen.has(item.id))];
-      });
-      setShipmentsNextCursor(next.nextCursor);
-    } catch (cause) {
-      onNotify(formatMerchantError(cause, "加载更多包裹记录失败"), "warning");
-    } finally {
-      setLoadingMore(false);
-    }
+    const cursor = shipmentsNextCursor;
+    return runLoadMore(
+      setLoadingMore,
+      async ({ signal, isCurrent: isLoadMoreCurrent }) => {
+        const next = await loadSupplierShipmentsPage(activeId, { cursor, signal });
+        if (!isLoadMoreCurrent()) return;
+        setShipments((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...next.items.filter((item) => !seen.has(item.id))];
+        });
+        setShipmentsNextCursor(next.nextCursor);
+      },
+      (cause) => onNotify(formatMerchantError(cause, "加载更多包裹记录失败"), "warning"),
+    );
   };
 
   const handleCopyAddress = async (d: FulfillmentDispatchItem) => {
