@@ -85,20 +85,7 @@ public final class ListingLifecycleCases {
                 CommandValidation validation = runtime.validation();
                 validation.requireSceneEnabled(listing.scene());
                 validation.requireSellerTypeAllowed(tx.get(Merchant.class, listing.merchantId()).sellerType());
-                if (clearanceScene) {
-                    var lot = tx.find(ClearanceLot.class, listing.targetId());
-                    if (lot.isPresent()) {
-                        runtime.validation().requireCategory(tx, lot.get().category(), MarketScene.CLEARANCE.name());
-                        validateSupplier(tx, listing.merchantId(), lot.get().fulfillmentMode(), lot.get().supplierId());
-                    }
-                } else {
-                    var offer = tx.find(WholesaleOffer.class, listing.targetId());
-                    if (offer.isPresent()) {
-                        runtime.validation().requireCategory(tx, offer.get().category(), MarketScene.WHOLESALE.name());
-                        validateSupplier(tx, listing.merchantId(), offer.get().fulfillmentMode(),
-                                offer.get().supplierId());
-                    }
-                }
+                validateListingTargetInGuard(tx, listing);
             }
         }, tx -> {
             // 1. 按库存 -> 挂牌 -> 内容聚合顺序加锁，校验商家经营态与内容版本防 TOCTOU
@@ -119,25 +106,11 @@ public final class ListingLifecycleCases {
             require(current == command.expectedContentVersion(), CatalogErrorCode.CONTENT_VERSION_CONFLICT);
             // 2. 审核通过时复核类目、有效期、供应商与历史清仓成色复核状态并落库
             if (command.approve()) {
-                if (content instanceof ClearanceLot lot) {
-                    merchant.sell(lot.category());
-                    runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
-                    require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
-                    validateSupplier(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId());
-                } else if (content instanceof WholesaleOffer offer) {
-                    merchant.sell(offer.category());
-                    runtime.validation().requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
-                    validateSupplier(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId());
-                }
+                validateApprovedContent(tx, merchant, listing, content);
             }
             var next = listing.review(command.approve(), command.reason(), current, runtime.now());
-            if (command.approve() && stock.conditionReviewPending()) {
-                var approvedStock = stock.approveRecoveredCondition();
-                tx.save(approvedStock, stock.version());
-                eventJournal.recordReview(tx, actor, stock.merchantId(), "InventoryItem", stock.id(),
-                        approvedStock.version(), "LEGACY_STOCK_CONDITION_APPROVED", command.reason(),
-                        Map.of("listingId", listing.id(), "listingVersion", next.version(),
-                                "countedIdentities", stock.legacyStocktake().units().identities().shelf()));
+            if (command.approve()) {
+                approvePendingLegacyConditionIfNeeded(tx, actor, stock, listing, next, command.reason());
             }
             tx.save(next, listing.version());
             eventJournal.recordReview(
@@ -154,6 +127,49 @@ public final class ListingLifecycleCases {
                     command.approve() ? OutboxEventType.LISTING_PUBLISHED : OutboxEventType.LISTING_REJECTED, next);
             return next;
         });
+    }
+
+    private void validateListingTargetInGuard(ReadRepository tx, Listing listing) {
+        if (listing.sceneEnum() == MarketScene.CLEARANCE) {
+            var lot = tx.find(ClearanceLot.class, listing.targetId());
+            if (lot.isPresent()) {
+                runtime.validation().requireCategory(tx, lot.get().category(), MarketScene.CLEARANCE.name());
+                validateSupplier(tx, listing.merchantId(), lot.get().fulfillmentMode(), lot.get().supplierId());
+            }
+            return;
+        }
+        var offer = tx.find(WholesaleOffer.class, listing.targetId());
+        if (offer.isPresent()) {
+            runtime.validation().requireCategory(tx, offer.get().category(), MarketScene.WHOLESALE.name());
+            validateSupplier(tx, listing.merchantId(), offer.get().fulfillmentMode(), offer.get().supplierId());
+        }
+    }
+
+    private void validateApprovedContent(
+            ReadRepository tx, Merchant merchant, Listing listing, Aggregate content) {
+        if (content instanceof ClearanceLot lot) {
+            merchant.sell(lot.category());
+            runtime.validation().requireCategory(tx, lot.category(), MarketScene.CLEARANCE.name());
+            require(runtime.now().isBefore(lot.expiresAt()), CatalogErrorCode.LISTING_EXPIRED);
+            validateSupplier(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId());
+        } else if (content instanceof WholesaleOffer offer) {
+            merchant.sell(offer.category());
+            runtime.validation().requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
+            validateSupplier(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId());
+        }
+    }
+
+    private void approvePendingLegacyConditionIfNeeded(
+            Repository tx, Actor actor, InventoryItem stock, Listing listing, Listing reviewed, String reason) {
+        if (!stock.conditionReviewPending()) {
+            return;
+        }
+        var approvedStock = stock.approveRecoveredCondition();
+        tx.save(approvedStock, stock.version());
+        eventJournal.recordReview(tx, actor, stock.merchantId(), "InventoryItem", stock.id(),
+                approvedStock.version(), "LEGACY_STOCK_CONDITION_APPROVED", reason,
+                Map.of("listingId", listing.id(), "listingVersion", reviewed.version(),
+                        "countedIdentities", stock.legacyStocktake().units().identities().shelf()));
     }
 
     public Listing suspendListing(Actor actor, String key, ScalarRequests.ListingSuspend command) {
@@ -191,19 +207,7 @@ public final class ListingLifecycleCases {
                             : PermissionCatalog.MERCHANT_WHOLESALE_EDIT);
             runtime.validation().requireSceneEnabled(listing.scene());
             runtime.validation().requireSellerTypeAllowed(merchant.sellerType());
-            if (clearanceScene) {
-                var lot = tx.find(ClearanceLot.class, listing.targetId());
-                if (lot.isPresent()) {
-                    runtime.validation().requireCategory(tx, lot.get().category(), MarketScene.CLEARANCE.name());
-                    validateSupplier(tx, listing.merchantId(), lot.get().fulfillmentMode(), lot.get().supplierId());
-                }
-            } else {
-                var offer = tx.find(WholesaleOffer.class, listing.targetId());
-                if (offer.isPresent()) {
-                    runtime.validation().requireCategory(tx, offer.get().category(), MarketScene.WHOLESALE.name());
-                    validateSupplier(tx, listing.merchantId(), offer.get().fulfillmentMode(), offer.get().supplierId());
-                }
-            }
+            validateListingTargetInGuard(tx, listing);
         }, tx -> {
             // 1. 按库存 -> 挂牌顺序加锁，校验板块、商家与目标商品可重新送审条件
             var listingPeek = tx.get(Listing.class, command.listingId());
@@ -265,6 +269,70 @@ public final class ListingLifecycleCases {
                 return;
             cursor = page.get(page.size() - 1).id();
         }
+    }
+
+    record RevisedFulfillment(
+            FulfillmentMode mode,
+            String supplierId,
+            String supplierSkuCode,
+            Long supplierCostCents) {}
+
+    static RevisedFulfillment resolveAndValidateRevisedFulfillment(
+            ReadRepository tx,
+            String merchantId,
+            FulfillmentMode existingMode,
+            String existingSupplierId,
+            String existingSupplierSkuCode,
+            Long existingSupplierCostCents,
+            FulfillmentMode requestedMode,
+            String requestedSupplierId,
+            String requestedSupplierSkuCode,
+            Long requestedSupplierCostCents) {
+        FulfillmentMode resolvedMode = requestedMode == null ? existingMode : requestedMode;
+        String resolvedSupplier = requestedSupplierId == null
+                ? (resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE ? "" : existingSupplierId)
+                : requestedSupplierId.strip();
+        String resolvedSku = resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE
+                ? (requestedSupplierSkuCode == null ? "" : requestedSupplierSkuCode.strip())
+                : (requestedSupplierSkuCode == null ? existingSupplierSkuCode : requestedSupplierSkuCode.strip());
+        Long resolvedCost = resolvedMode == FulfillmentMode.COMPANY_WAREHOUSE
+                ? requestedSupplierCostCents
+                : (requestedSupplierCostCents == null ? existingSupplierCostCents : requestedSupplierCostCents);
+        validateSupplier(tx, merchantId, resolvedMode, resolvedSupplier);
+        return new RevisedFulfillment(resolvedMode, resolvedSupplier, resolvedSku, resolvedCost);
+    }
+
+    static void saveInitialPendingListing(
+            Repository tx, String targetId, String merchantId, MarketScene scene, long contentVersion) {
+        tx.save(
+                new Listing(
+                        targetId,
+                        0,
+                        merchantId,
+                        scene.name(),
+                        targetId,
+                        contentVersion,
+                        ListingState.PENDING_REVIEW.name(),
+                        "",
+                        null,
+                        targetId),
+                -1);
+    }
+
+    static void savePendingReviewListing(Repository tx, Listing listing, long nextContentVersion, String reviewNote) {
+        tx.save(
+                new Listing(
+                        listing.id(),
+                        listing.version() + 1,
+                        listing.merchantId(),
+                        listing.scene(),
+                        listing.targetId(),
+                        nextContentVersion,
+                        ListingState.PENDING_REVIEW.name(),
+                        reviewNote,
+                        null,
+                        listing.stockId()),
+                listing.version());
     }
 
     static void validateSupplier(ReadRepository tx, String merchantId, FulfillmentMode fulfillmentMode,
