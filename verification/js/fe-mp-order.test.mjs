@@ -451,3 +451,167 @@ test("order pay cancel, queryPay, voucher channel guard, cancel modal, pickup ex
   assert.equal(steps.filter((s) => s[0] === "clip").length, 4);
   assert.deepEqual(steps.at(-1), ["phone", "0571-0000"]);
 });
+
+test("order latestVoucher picks newest REJECTED/SUBMITTED voucher regardless of list order or equal version", async () => {
+  const newestRejectedFirst = [
+    {
+      id: "voc_new",
+      paymentId: "pay_1",
+      state: "REJECTED",
+      version: 1,
+      bankReference: "REJECT: 第二次回单收款账号错误",
+      submittedAt: "2026-12-01T11:00:00Z",
+    },
+    {
+      id: "voc_old",
+      paymentId: "pay_1",
+      state: "REJECTED",
+      version: 1,
+      bankReference: "REJECT: 第一次回单图片模糊",
+      submittedAt: "2026-12-01T09:00:00Z",
+    },
+  ];
+  const oldestSubmittedFirst = [
+    {
+      id: "voc_sub_old",
+      paymentId: "pay_1",
+      state: "SUBMITTED",
+      version: 0,
+      submittedAt: "2026-12-01T08:00:00Z",
+    },
+    {
+      id: "voc_sub_new",
+      paymentId: "pay_1",
+      state: "SUBMITTED",
+      version: 0,
+      submittedAt: "2026-12-01T12:00:00Z",
+    },
+  ];
+  let vouchersFixture = newestRejectedFirst;
+  const page = harness.mockPage("order", {
+    request: async (url) => {
+      if (url === "/api/resources/orders/ord_voc") return sampleOrder({ id: "ord_voc" });
+      if (url === "/api/health") return { bankTransfer: true, liveMode: false };
+      return {};
+    },
+    all: async (view) => {
+      if (view === "payments") return [{ id: "pay_1", orderId: "ord_voc", channel: "BANK", state: "PENDING" }];
+      if (view === "vouchers") return vouchersFixture;
+      return [];
+    },
+  });
+  page.onLoad({ id: "ord_voc" });
+  await page.load();
+  assert.equal(page.data.latestVoucher.id, "voc_new");
+  assert.equal(page.data.latestVoucher.rejectReason, "第二次回单收款账号错误");
+
+  vouchersFixture = oldestSubmittedFirst;
+  await page.load();
+  assert.equal(page.data.latestVoucher.id, "voc_sub_new");
+});
+
+test("order pay() trusts authoritative /api/wechat/query SUCCEEDED over client cancel or fail and reloads server state", async () => {
+  const toasts = [];
+  let clientBehavior = "cancel";
+  let queryBehavior = "SUCCEEDED";
+  let loadCalls = 0;
+  const page = harness.mockPage(
+    "order",
+    {
+      command: async () => ({ id: "pay_wx_1", channel: "WECHAT", state: "PENDING" }),
+      request: async (url) => {
+        if (url === "/api/wechat/prepay") {
+          return { timeStamp: "1", nonceStr: "n", packageValue: "p=1", signType: "RSA", paySign: "s" };
+        }
+        if (url === "/api/wechat/query") {
+          if (queryBehavior === "THROW") throw new Error("查单网络超时");
+          return { id: "pay_wx_1", channel: "WECHAT", state: queryBehavior };
+        }
+        return {};
+      },
+    },
+    {
+      requestPayment: ({ success, fail }) => {
+        if (clientBehavior === "success") return success();
+        if (clientBehavior === "cancel") return fail({ errMsg: "requestPayment:fail cancel" });
+        return fail({ errMsg: "requestPayment:fail system error" });
+      },
+      showToast: (o) => toasts.push(o),
+    },
+  );
+  page.load = async () => {
+    loadCalls += 1;
+  };
+  page.setData({ id: "ord_pay_1" });
+
+  // 1. Client cancel raced with server SUCCEEDED -> must NOT show cancel toast, must reload
+  await page.pay();
+  assert.equal(toasts.length, 0, "must not toast '已取消支付' when server confirms SUCCEEDED");
+  assert.equal(page.data.error, "");
+  assert.equal(page.data.payment.state, "SUCCEEDED");
+  assert.equal(page.data.order, null, "must never fabricate order PAID locally before load()");
+  assert.equal(loadCalls, 1);
+
+  // 2. Client fail + server SUCCEEDED -> must recover cleanly via load() instead of staying stuck on UNPAID error
+  page.setData({ payment: null, error: "" });
+  clientBehavior = "fail";
+  queryBehavior = "SUCCEEDED";
+  await page.pay();
+  assert.equal(page.data.error, "");
+  assert.equal(page.data.payment.state, "SUCCEEDED");
+  assert.equal(loadCalls, 2);
+
+  // 3. Client fail + server PENDING -> must preserve original client error and NOT wipe it with load()
+  page.setData({ payment: null, error: "" });
+  clientBehavior = "fail";
+  queryBehavior = "PENDING";
+  await page.pay();
+  assert.equal(page.data.error, "requestPayment:fail system error");
+  assert.equal(loadCalls, 2);
+
+  // 4. Client fail + query throws -> must preserve original client error without masking it
+  page.setData({ payment: null, error: "" });
+  clientBehavior = "fail";
+  queryBehavior = "THROW";
+  await page.pay();
+  assert.equal(page.data.error, "requestPayment:fail system error");
+  assert.equal(loadCalls, 2);
+
+  // 5. Client success + query throws -> must surface query error and NOT call load()
+  page.setData({ payment: null, error: "" });
+  clientBehavior = "success";
+  queryBehavior = "THROW";
+  await page.pay();
+  assert.equal(page.data.error, "查单网络超时");
+  assert.equal(loadCalls, 2);
+
+  // 6. Client cancel + query throws -> must surface query error instead of misleading cancel toast
+  page.setData({ payment: null, error: "" });
+  clientBehavior = "cancel";
+  queryBehavior = "THROW";
+  await page.pay();
+  assert.equal(page.data.error, "查单网络超时");
+  assert.equal(toasts.length, 0);
+  assert.equal(loadCalls, 2);
+
+  // 7. Existing SUCCEEDED payment short-circuits prepay/query and reloads authoritative order
+  let extraRequests = 0;
+  const settledPage = harness.mockPage("order", {
+    request: async () => {
+      extraRequests += 1;
+      return {};
+    },
+  });
+  let settledLoads = 0;
+  settledPage.load = async () => {
+    settledLoads += 1;
+  };
+  settledPage.setData({
+    id: "ord_pay_2",
+    payment: { id: "pay_wx_done", channel: "WECHAT", state: "SUCCEEDED" },
+  });
+  await settledPage.pay();
+  assert.equal(extraRequests, 0);
+  assert.equal(settledPage.data.error, "");
+  assert.equal(settledLoads, 1);
+});
