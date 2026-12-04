@@ -1,1 +1,197 @@
 /* 页面复用 app.wxss 的表单、卡片与状态样式。 */
+
+/* 以下为 orders 页面专属样式（按原 app.wxss 层叠顺序下沉）。 */
+
+/* 订单列表：1688 买家服务中枢卡片 + 4 宫格快捷服务栏 */
+
+.buyer-hub {
+  background: linear-gradient(135deg, #ff5800 0%, #ff7a1a 100%);
+  border-radius: 22rpx;
+  padding: 24rpx 24rpx 20rpx;
+  margin-bottom: 16rpx;
+  color: #ffffff;
+  box-shadow: 0 6rpx 20rpx rgba(255, 80, 0, 0.18);
+}
+
+.buyer-hub-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 18rpx;
+  border-bottom: 1rpx solid rgba(255, 255, 255, 0.18);
+}
+
+.buyer-avatar {
+  width: 68rpx;
+  height: 68rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 16rpx;
+  flex: none;
+}
+
+.buyer-name {
+  font-size: 29rpx;
+  font-weight: 800;
+}
+
+.service-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10rpx;
+  padding-top: 16rpx;
+}
+
+.service-cell {
+  position: relative;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 14rpx;
+  padding: 14rpx 6rpx;
+  text-align: center;
+  color: #ffffff;
+}
+
+.service-cell-label {
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.service-badge {
+  position: absolute;
+  top: 4rpx;
+  right: 8rpx;
+  min-width: 28rpx;
+  height: 28rpx;
+  line-height: 28rpx;
+  padding: 0 6rpx;
+  border-radius: 14rpx;
+  background: #ffffff;
+  color: #e02e24;
+  font-size: 18rpx;
+  font-weight: 800;
+}
+
+.tab-count {
+  display: inline-block;
+  margin-left: 4rpx;
+  font-size: 20rpx;
+  color: #ff5000;
+  font-weight: 700;
+}
+
+.order-line-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 10rpx 0;
+}
+
+/* 统一极简线性 CSS 图标（替代单汉字占位） */
+
+.service-cell-icon-box {
+  width: 44rpx;
+  height: 44rpx;
+  margin: 0 auto 8rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.css-icon-quote {
+  width: 30rpx;
+  height: 24rpx;
+  border: 3rpx solid currentColor;
+  border-radius: 6rpx;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.css-icon-quote::after {
+  content: "";
+  position: absolute;
+  left: 6rpx;
+  right: 6rpx;
+  top: 8rpx;
+  height: 3rpx;
+  background: currentColor;
+  border-radius: 2rpx;
+}
+
+.css-icon-refund {
+  width: 28rpx;
+  height: 28rpx;
+  border: 3rpx solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.css-icon-refund::before {
+  content: "";
+  position: absolute;
+  right: -2rpx;
+  top: -3rpx;
+  width: 9rpx;
+  height: 9rpx;
+  border-top: 3rpx solid currentColor;
+  border-right: 3rpx solid currentColor;
+  transform: rotate(25deg);
+}
+
+.css-icon-invoice {
+  width: 26rpx;
+  height: 30rpx;
+  border: 3rpx solid currentColor;
+  border-radius: 4rpx;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.css-icon-invoice::before {
+  content: "";
+  position: absolute;
+  left: 4rpx;
+  right: 4rpx;
+  top: 7rpx;
+  height: 3rpx;
+  background: currentColor;
+  box-shadow: 0 8rpx 0 currentColor;
+}
+
+.css-icon-user {
+  width: 28rpx;
+  height: 28rpx;
+  position: relative;
+}
+
+.css-icon-user::before {
+  content: "";
+  position: absolute;
+  left: 7rpx;
+  top: 1rpx;
+  width: 12rpx;
+  height: 12rpx;
+  border: 3rpx solid currentColor;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.css-icon-user::after {
+  content: "";
+  position: absolute;
+  left: 1rpx;
+  bottom: 0;
+  width: 26rpx;
+  height: 12rpx;
+  border: 3rpx solid currentColor;
+  border-bottom: 0;
+  border-radius: 14rpx 14rpx 0 0;
+  box-sizing: border-box;
+}

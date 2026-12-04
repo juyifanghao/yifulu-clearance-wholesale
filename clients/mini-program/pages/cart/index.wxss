@@ -1,1 +1,107 @@
 /* 页面复用 app.wxss 的表单、卡片与状态样式。 */
+
+/* 以下为 cart 页面专属样式（按原 app.wxss 层叠顺序下沉）。 */
+
+/* 进货车 */
+
+.cart-group {
+  background: #ffffff;
+  border-radius: 20rpx;
+  margin-bottom: 18rpx;
+  padding: 10rpx 22rpx 20rpx;
+  box-shadow: 0 4rpx 18rpx rgba(15, 23, 42, 0.04);
+}
+
+.group-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f2f3f5;
+}
+
+.group-name {
+  font-weight: 700;
+  font-size: 28rpx;
+  color: #1f2329;
+}
+
+.cart-line {
+  display: flex;
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid #f5f6f8;
+}
+
+.check {
+  width: 56rpx;
+  flex: none;
+  padding-top: 6rpx;
+}
+
+.check-box {
+  width: 38rpx;
+  height: 38rpx;
+  border-radius: 50%;
+  border: 2rpx solid #c9cdd4;
+  text-align: center;
+  line-height: 38rpx;
+  font-size: 22rpx;
+  color: #ffffff;
+}
+
+.check-box.on {
+  background: #ff5000;
+  border-color: #ff5000;
+}
+
+.line-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 12rpx;
+  gap: 12rpx;
+}
+
+.line-status {
+  color: #e02e24;
+  font-size: 22rpx;
+  margin-top: 6rpx;
+}
+
+.link-btn {
+  color: #86909c;
+  font-size: 23rpx;
+  padding: 4rpx 0 4rpx 14rpx;
+}
+
+.group-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 18rpx;
+  gap: 16rpx;
+}
+
+.mixed.short {
+  background: #fff7e8;
+  color: #d46b08;
+}
+
+.quick-fix-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 8rpx;
+}
+
+.quick-fix-pill {
+  display: inline-block;
+  padding: 4rpx 16rpx;
+  border-radius: 22rpx;
+  background: #fff3eb;
+  color: #ff5000;
+  border: 1rpx solid #ffb894;
+  font-size: 21rpx;
+  font-weight: 600;
+}

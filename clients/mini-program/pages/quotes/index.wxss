@@ -1,1 +1,30 @@
 /* 页面复用 app.wxss 的表单、卡片与状态样式。 */
+
+/* 以下为 quotes 页面专属样式（按原 app.wxss 层叠顺序下沉）。 */
+
+/* 议价与看货双栏页 */
+
+.quote-media-row {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  padding: 8rpx 0 12rpx;
+}
+
+.quote-thumb {
+  width: 116rpx;
+  height: 116rpx;
+  border-radius: 14rpx;
+  background: #f2f3f5;
+  flex: none;
+}
+
+.reply-box {
+  background: #fff7f2;
+  border: 1rpx solid #ffd9c2;
+  border-radius: 14rpx;
+  padding: 14rpx 18rpx;
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #9e3600;
+}

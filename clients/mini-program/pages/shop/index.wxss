@@ -1,1 +1,35 @@
 /* 店铺主页复用 app.wxss 中的 shop-head / tabs / goods 样式。 */
+
+/* 以下为 shop 页面专属样式（按原 app.wxss 层叠顺序下沉）。 */
+
+/* 店铺头部与顶栏切换 */
+
+.shop-head {
+  background: linear-gradient(180deg, #fff4ec 0%, #ffffff 100%);
+  border: 1rpx solid #ffe4d1;
+  border-radius: 22rpx;
+  padding: 26rpx 24rpx;
+  margin-bottom: 16rpx;
+  box-shadow: 0 4rpx 18rpx rgba(15, 23, 42, 0.04);
+}
+
+.shop-avatar {
+  width: 76rpx;
+  height: 76rpx;
+  border-radius: 18rpx;
+  background: linear-gradient(135deg, #ff7300, #ff5000);
+  color: #ffffff;
+  font-size: 34rpx;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-right: 18rpx;
+}
+
+.shop-name {
+  font-size: 32rpx;
+  font-weight: 800;
+  color: #1f2329;
+}

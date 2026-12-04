@@ -31,3 +31,43 @@
 .disclosure-card .kv {
   margin-top: 10rpx;
 }
+
+/* 以下为 checkout 页面专属样式（按原 app.wxss 层叠顺序下沉）。 */
+
+/* 结算底部固定提交栏 */
+
+.checkout-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20rpx;
+  background: #ffffff;
+  border-top: 1rpx solid #eceef2;
+  padding: 16rpx 24rpx;
+  padding-bottom: calc(16rpx + env(safe-area-inset-bottom));
+  z-index: 15;
+  box-shadow: 0 -4rpx 20rpx rgba(15, 23, 42, 0.05);
+}
+
+.checkout-submit-btn {
+  margin: 0;
+  padding: 0 44rpx;
+  height: 80rpx;
+  line-height: 80rpx;
+  border-radius: 40rpx;
+  font-size: 28rpx;
+  font-weight: 700;
+  flex: none;
+}
+
+.checkout-thumb {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 14rpx;
+  background: #f2f3f5;
+  flex: none;
+}

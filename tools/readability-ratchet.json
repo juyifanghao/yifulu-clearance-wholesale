@@ -84,7 +84,6 @@
       "clients/admin-web/src/styles/storefront/07-u1-cart-checkout-buyer.css": 466,
       "clients/admin-web/src/styles/storefront/08-u1-disclosures-responsive.css": 860,
       "clients/admin-web/src/types.ts": 685,
-      "clients/mini-program/app.wxss": 2019,
       "clients/mini-program/pages/aftersales/index.js": 676,
       "clients/mini-program/pages/checkout/index.js": 1445,
       "clients/mini-program/pages/detail/index.js": 631,
@@ -130,9 +129,7 @@
       "clients/admin-web/src/pages/storefront/ProductDetailModal.tsx#ProductDetailModal": 19,
       "clients/admin-web/src/pages/storefront/StorefrontApp.tsx#StorefrontApp": 36
     },
-    "mini_app_wxss_lines": {
-      "clients/mini-program/app.wxss": 2019
-    },
+    "mini_app_wxss_lines": {},
     "java_method_lines": {
       "market-app/src/main/java/com/yifulu/market/app/LocalServer.java#LocalServer.main(String[])": 166,
       "market-app/src/main/java/com/yifulu/market/app/RuntimeWiring.java#RuntimeWiring.<init>(Map<String,String>,DataSource,WechatShippingPort,DiagnosticLogPort)": 158,

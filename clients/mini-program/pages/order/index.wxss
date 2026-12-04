@@ -9,3 +9,67 @@
 .seg-btn{flex:1;text-align:center;padding:14rpx 12rpx;border-radius:10rpx;background:#f7f8fa;border:2rpx solid #e5e6eb;font-size:24rpx;color:#555}
 .seg-btn.active{background:#fff3e8;border-color:#ff6a00;color:#ff6a00;font-weight:600}
 .seg-btn.disabled{opacity:0.45}
+
+/* 以下为 order 页面专属样式（按原 app.wxss 层叠顺序下沉）。 */
+
+.code-panel {
+  background: linear-gradient(180deg, #fff8f0 0%, #ffffff 100%);
+  border: 2rpx dashed #ff5000;
+  border-radius: 20rpx;
+  padding: 28rpx 24rpx;
+  text-align: center;
+  margin: 16rpx 0;
+}
+
+.code-num {
+  font-size: 52rpx;
+  font-weight: 800;
+  color: #e02e24;
+  letter-spacing: 8rpx;
+  margin: 10rpx 0;
+}
+
+/* 订单详情：4 步履约进度条 */
+
+.step-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 20rpx;
+  padding-top: 18rpx;
+  border-top: 1rpx solid rgba(255, 255, 255, 0.22);
+}
+
+.step-node {
+  flex: 1;
+  text-align: center;
+  position: relative;
+}
+
+.step-dot {
+  width: 20rpx;
+  height: 20rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  margin: 0 auto 6rpx;
+}
+
+.step-node.done .step-dot {
+  background: #ffffff;
+}
+
+.step-node.current .step-dot {
+  background: #ffffff;
+  box-shadow: 0 0 0 6rpx rgba(255, 255, 255, 0.32);
+}
+
+.step-label {
+  font-size: 20rpx;
+  color: rgba(255, 255, 255, 0.76);
+}
+
+.step-node.done .step-label,
+.step-node.current .step-label {
+  color: #ffffff;
+  font-weight: 700;
+}
