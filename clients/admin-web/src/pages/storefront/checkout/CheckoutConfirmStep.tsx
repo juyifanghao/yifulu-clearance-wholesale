@@ -83,6 +83,7 @@ export function CheckoutConfirmStep({
   const activeSelectionsRef = useRef<CheckoutSelection[]>(selections ?? []);
   const detailsRef = useRef<CatalogDetail[]>([]);
   const contactRef = useRef<CheckoutContactInput>({ receiver: "", phone: "", address: "" });
+  const addressBookRef = useRef<SavedBuyerAddress[]>([]);
   const resetQuoteStateRef = useRef<() => void>(() => undefined);
   const callbacksRef = useRef({ onShopLoaded, onFallbackSellerType, onListingUnavailable });
 
@@ -98,6 +99,7 @@ export function CheckoutConfirmStep({
   );
   useEffect(() => { contactRef.current = contact; }, [contact]);
   useEffect(() => { detailsRef.current = initState.details; }, [initState.details]);
+  useEffect(() => { addressBookRef.current = delivery.addressBook; }, [delivery.addressBook]);
 
   const handleListingUnavailableBlocked = useCallback((msg: string) => {
     setInitState((prev) => ({ ...prev, blockedUnavailableMessage: msg }));
@@ -141,6 +143,7 @@ export function CheckoutConfirmStep({
         callbacksRef.current.onFallbackSellerType(res.details[0]?.sellerType);
         callbacksRef.current.onShopLoaded(res.shop);
         contactRef.current = { receiver: res.receiver, phone: res.phone, address: res.address };
+        addressBookRef.current = res.addressBook;
         setInitState((prev) => ({ ...prev, details: res.details }));
         setDelivery({
           method: res.method, pickupPointId: res.pickupPointId,
@@ -183,21 +186,22 @@ export function CheckoutConfirmStep({
     resetQuoteStateRef.current = preview.resetQuoteState;
   }, [preview.resetQuoteState]);
 
+  const { fallbackToListingPrice } = preview;
   const handleFallbackToListingPrice = useCallback(async () => {
     const plainSelections = stripNegotiatedQuotations(activeSelectionsRef.current);
-    await preview.fallbackToListingPrice(plainSelections, {
+    await fallbackToListingPrice(plainSelections, {
       receiver: delivery.receiver.trim(),
       phone: delivery.phone.trim(),
       address: delivery.address.trim(),
     });
-  }, [delivery.address, delivery.phone, delivery.receiver, preview]);
+  }, [delivery.address, delivery.phone, delivery.receiver, fallbackToListingPrice]);
 
   const handlePersistShipAddress = useCallback(
     (cleanContact: CheckoutContactInput) => {
-      setDelivery((prev) => ({
-        ...prev,
-        addressBook: persistUserAddress(user?.id, cleanContact, prev.addressBook),
-      }));
+      // Persist synchronously outside setDelivery updater so parent unmount (step -> "pay") never drops localStorage write.
+      const nextBook = persistUserAddress(user?.id, cleanContact, addressBookRef.current);
+      addressBookRef.current = nextBook;
+      setDelivery((prev) => ({ ...prev, addressBook: nextBook }));
     },
     [user?.id],
   );

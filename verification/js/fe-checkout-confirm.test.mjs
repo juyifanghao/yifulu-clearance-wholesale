@@ -610,4 +610,73 @@ describe("W2C-07b CheckoutModal Step 1 confirm behavior lock", () => {
     });
     assert.equal(secondPlaceCalls, 0, "unmounting during handlePlaceOrder preview must NOT invoke placeOrder");
   });
+
+  test("Step 1 SHIP order.place COMMITTED persists new shipping address to localStorage before CheckoutConfirmStep unmounts", async (t) => {
+    const { host, container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+
+    patchObject(t, storefrontApi, {
+      health: async () => ({ liveMode: false, wechatPaySimulator: true, bankTransfer: true }),
+      loadCatalogDetail: async () => makeDetail(),
+      loadBuyerOrders: async () => [],
+      loadShop: async () => makeShop(),
+      loadBuyerPayments: async () => [],
+      previewCheckout: async (payload) => makeQuote({ delivery: payload.delivery }),
+      placeOrder: async (quoteId) => ({
+        id: "ORD-ADDR-1",
+        version: 1,
+        ownerId: "U-ADDR-PERSIST",
+        merchantId: "M-SELF-1",
+        sellerType: "SELF_OPERATED",
+        scene: "WHOLESALE",
+        lines: makeQuote().lines,
+        goodsCents: 23000,
+        freightCents: 0,
+        totalCents: 23000,
+        delivery: { method: "SHIP", receiver: "buyerAddr", phone: "13957106688", address: "杭州市滨江区江南大道588号企业集采收货处" },
+        state: "PENDING_PAYMENT",
+        paymentState: "UNPAID",
+        quoteId,
+      }),
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-ADDR-PERSIST", login: "buyerAddr", roles: ["BUYER"] },
+          selections: [{ listingId: "LST-CONF-1", quantity: 2, quotationId: "" }],
+          onClose: () => {},
+          onViewOrderInCenter: () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(14);
+    });
+
+    // Fill demo shipping address (triggers previewCheckout) then submit SHIP order
+    const demoFillBtn = findAll(container, (el) => el.className.includes("sf-demo-fill-chip"))[0];
+    assert.ok(demoFillBtn, "demo fill button must render");
+    await act(async () => {
+      getReactProps(demoFillBtn).onClick();
+      await flushMicrotasks(14);
+    });
+
+    const submitBtn = findAll(container, (el) => el.className.includes("sf-btn-submit-order"))[0];
+    assert.ok(submitBtn, "submit button must render");
+    await act(async () => {
+      getReactProps(submitBtn).onClick();
+      await flushMicrotasks(14);
+    });
+
+    assert.ok(
+      container.textContent.includes("订单已生成，请完成付款"),
+      "COMMITTED order must advance to Step 2 cashier",
+    );
+    const rawSaved = host.localStorage.getItem("yifulu.buyer.addresses.U-ADDR-PERSIST");
+    assert.ok(rawSaved, "new shipping address must be persisted in localStorage before CheckoutConfirmStep unmounts");
+    const parsed = JSON.parse(rawSaved);
+    assert.equal(parsed[0]?.receiver, "buyerAddr");
+    assert.equal(parsed[0]?.phone, "13957106688");
+  });
 });
