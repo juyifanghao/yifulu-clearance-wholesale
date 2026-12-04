@@ -24,14 +24,8 @@ import {
   useRequestEpoch,
   type QueryErrorInfo,
 } from "../../utils/useRequestEpoch";
-import {
-  formatMerchantError,
-  isAbortError,
-  loadMerchantAppointments,
-  replyMerchantAppointment,
-  resolveCurrentMerchantId,
-  type MerchantAppointmentItem,
-} from "./merchantApi";
+import { formatMerchantError, isAbortError, resolveCurrentMerchantId } from "./merchantApi";
+import { loadMerchantAppointments, replyMerchantAppointment, type MerchantAppointmentItem } from "./api/merchantClearanceApi";
 import {
   SupplierDrawer,
   SupplierKpiStrip,

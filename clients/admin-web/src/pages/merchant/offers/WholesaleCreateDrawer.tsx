@@ -10,15 +10,8 @@ import type {
 } from "../../../types";
 import { FulfillmentModeFields } from "../FulfillmentModeFields";
 import { ProductGalleryUploader, type GalleryImageItem } from "../ProductGalleryUploader";
-import {
-  createWholesaleOffer,
-  createWholesaleOfferWithKey,
-  fetchAuthorizedEvidenceUrl,
-  formatMerchantError,
-  uploadProductImage,
-  type MerchantMixedPolicy,
-  type MerchantWholesaleDetail,
-} from "../merchantApi";
+import { fetchAuthorizedEvidenceUrl, formatMerchantError, uploadProductImage } from "../merchantApi";
+import { createWholesaleOffer, createWholesaleOfferWithKey, type MerchantMixedPolicy, type MerchantWholesaleDetail } from "../api/merchantWholesaleApi";
 import { SupplierDrawer } from "../shared";
 import {
   type PublishMode,

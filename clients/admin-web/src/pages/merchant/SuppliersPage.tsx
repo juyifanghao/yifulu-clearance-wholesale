@@ -30,13 +30,12 @@ import {
   useRequestEpoch,
   type QueryErrorInfo,
 } from "../../utils/useRequestEpoch";
+import { formatMerchantError, isAbortError } from "./merchantApi";
 import {
   dispatchQuantity,
-  formatMerchantError,
-  isAbortError,
   loadMerchantDispatchesPage,
   loadMerchantSuppliers,
-} from "./merchantApi";
+} from "./api/merchantSupplierApi";
 import {
   SupplierDrawer,
   SupplierKpiStrip,

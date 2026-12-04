@@ -17,14 +17,9 @@ import type {
 } from "../../../types";
 import { FulfillmentModeFields } from "../FulfillmentModeFields";
 import { ProductGalleryUploader, type GalleryImageItem } from "../ProductGalleryUploader";
-import {
-  formatMerchantError,
-  loadMerchantOfferDetail,
-  reviseMerchantWholesale,
-  suspendMerchantListing,
-  uploadProductImage,
-  type MerchantWholesaleDetail,
-} from "../merchantApi";
+import { formatMerchantError, uploadProductImage } from "../merchantApi";
+import { suspendMerchantListing } from "../api/merchantListingApi";
+import { loadMerchantOfferDetail, reviseMerchantWholesale, type MerchantWholesaleDetail } from "../api/merchantWholesaleApi";
 import { SupplierDrawer } from "../shared";
 import {
   type EditorTab,

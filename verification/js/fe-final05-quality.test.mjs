@@ -23,6 +23,9 @@ async function loadWebModule(relPath) {
 
 const apiBoundary = await loadWebModule("services/apiBoundary.ts");
 const merchantApi = await loadWebModule("pages/merchant/merchantApi.ts");
+const merchantSupplierApi = await loadWebModule(
+  "pages/merchant/api/merchantSupplierApi.ts",
+);
 const shippingHelpers = await loadWebModule(
   "pages/merchant/shipping/shippingHelpers.ts",
 );
@@ -118,8 +121,8 @@ test("FINAL-05 (1.2): OrderDrawer shipment validation handles empty pickupExpire
 });
 
 test("FINAL-05 (1.3): normalizeSupplierShipment coalesces nullable carrier/trackingNo to empty string and omits phantom shippedAt", () => {
-  assert.equal(typeof merchantApi.normalizeSupplierShipment, "function");
-  const normalized = merchantApi.normalizeSupplierShipment({
+  assert.equal(typeof merchantSupplierApi.normalizeSupplierShipment, "function");
+  const normalized = merchantSupplierApi.normalizeSupplierShipment({
     id: "ship_sup_1",
     version: 2,
     orderId: "ord_1",

@@ -2,7 +2,7 @@ import { formatMoneyFromCents } from "../../../domain/money";
 import { isRecord } from "../../../services/apiBoundary";
 import type { DeliveryMethod, FulfillmentMode, PriceTier, Product } from "../../../types";
 import type { GalleryImageItem } from "../ProductGalleryUploader";
-import type { MerchantMixedPolicy } from "../merchantApi";
+import type { MerchantMixedPolicy } from "../api/merchantWholesaleApi";
 
 export type QuoteTab = "all" | "published" | "suspended" | "pending" | "abnormal";
 export type EditorTab = "pricing" | "profile";

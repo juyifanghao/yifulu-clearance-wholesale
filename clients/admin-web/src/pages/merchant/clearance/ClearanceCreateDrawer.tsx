@@ -13,11 +13,8 @@ import {
   ProductGalleryUploader,
   type GalleryImageItem,
 } from "../ProductGalleryUploader";
-import {
-  createClearanceLot,
-  formatMerchantError,
-  uploadProductImage,
-} from "../merchantApi";
+import { formatMerchantError, uploadProductImage } from "../merchantApi";
+import { createClearanceLot } from "../api/merchantClearanceApi";
 import { SupplierDrawer, formatDateTimeInput } from "../shared";
 import {
   CLEARANCE_UNIT_PILLS,

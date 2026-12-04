@@ -32,15 +32,8 @@ import {
   useRequestEpoch,
   type QueryErrorInfo,
 } from "../utils/useRequestEpoch";
-import {
-  EXPRESS_CARRIER_OPTIONS,
-  dispatchQuantity,
-  formatMerchantError,
-  isAbortError,
-  loadSupplierDispatchesPage,
-  loadSupplierShipmentsPage,
-  resolveCarrierCode,
-} from "./merchant/merchantApi";
+import { EXPRESS_CARRIER_OPTIONS, formatMerchantError, isAbortError, resolveCarrierCode } from "./merchant/merchantApi";
+import { dispatchQuantity, loadSupplierDispatchesPage, loadSupplierShipmentsPage } from "./merchant/api/merchantSupplierApi";
 import {
   SupplierKpiStrip,
   SupplierPageHeading,

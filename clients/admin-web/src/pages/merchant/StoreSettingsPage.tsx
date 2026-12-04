@@ -14,21 +14,8 @@ import {
   useRequestEpoch,
   type QueryErrorInfo,
 } from "../../utils/useRequestEpoch";
-import {
-  SELLER_TYPE_META,
-  createMerchantPickupPoint,
-  fetchAuthorizedEvidenceUrl,
-  formatMerchantError,
-  isAbortError,
-  loadMerchantPickupPoints,
-  loadMerchantStorefront,
-  normalizeSellerType,
-  saveMerchantStorefront,
-  updateMerchantPickupPoint,
-  uploadProductImage,
-  type PickupPointItem,
-  type SellerType,
-} from "./merchantApi";
+import { SELLER_TYPE_META, fetchAuthorizedEvidenceUrl, formatMerchantError, isAbortError, normalizeSellerType, uploadProductImage, type SellerType } from "./merchantApi";
+import { createMerchantPickupPoint, loadMerchantPickupPoints, loadMerchantStorefront, saveMerchantStorefront, updateMerchantPickupPoint, type PickupPointItem } from "./api/merchantStoreApi";
 import {
   SupplierDrawer,
   SupplierPageHeading,

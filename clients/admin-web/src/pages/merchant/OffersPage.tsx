@@ -22,18 +22,11 @@ import {
   type QueryErrorInfo,
 } from "../../utils/useRequestEpoch";
 import type { GalleryImageItem } from "./ProductGalleryUploader";
-import {
-  formatMerchantError,
-  isAbortError,
-  loadMerchantMixedPolicies,
-  loadMerchantStorefront,
-  loadMerchantSuppliers,
-  loadMerchantWholesaleCatalog,
-  loadSceneCategories,
-  resubmitMerchantListing,
-  type MerchantMixedPolicy,
-  type MerchantWholesaleDetail,
-} from "./merchantApi";
+import { formatMerchantError, isAbortError } from "./merchantApi";
+import { loadSceneCategories, resubmitMerchantListing } from "./api/merchantListingApi";
+import { loadMerchantStorefront } from "./api/merchantStoreApi";
+import { loadMerchantSuppliers } from "./api/merchantSupplierApi";
+import { loadMerchantMixedPolicies, loadMerchantWholesaleCatalog, type MerchantMixedPolicy, type MerchantWholesaleDetail } from "./api/merchantWholesaleApi";
 import {
   SupplierKpiStrip,
   SupplierPageHeading,

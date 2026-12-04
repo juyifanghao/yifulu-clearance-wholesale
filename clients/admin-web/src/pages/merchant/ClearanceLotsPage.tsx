@@ -22,18 +22,11 @@ import {
   useRequestEpoch,
   type QueryErrorInfo,
 } from "../../utils/useRequestEpoch";
-import {
-  adjustMerchantStock,
-  formatMerchantError,
-  isAbortError,
-  loadMerchantClearanceLotsPage,
-  loadMerchantStorefront,
-  loadMerchantSuppliers,
-  loadSceneCategories,
-  resubmitMerchantListing,
-  suspendMerchantListing,
-  type ClearanceLotRecord,
-} from "./merchantApi";
+import { formatMerchantError, isAbortError } from "./merchantApi";
+import { loadMerchantClearanceLotsPage, type ClearanceLotRecord } from "./api/merchantClearanceApi";
+import { adjustMerchantStock, loadSceneCategories, resubmitMerchantListing, suspendMerchantListing } from "./api/merchantListingApi";
+import { loadMerchantStorefront } from "./api/merchantStoreApi";
+import { loadMerchantSuppliers } from "./api/merchantSupplierApi";
 import {
   SupplierKpiStrip,
   SupplierPageHeading,
