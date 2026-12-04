@@ -1,10 +1,10 @@
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { MerchantProductVisual } from "../../../components/MerchantProductVisual";
 import { Icon } from "../../../components/ui";
 import { api } from "../../../services/api";
 import type { Product, SupplierItem, ToastMessage } from "../../../types";
-import type { GalleryImageItem } from "../ProductGalleryUploader";
 import { formatMerchantError, uploadProductImage } from "../merchantApi";
+import { createOwnedBlobUrlRegistry, uploadMerchantGalleryFiles } from "../ownedBlobUrls";
 import { suspendMerchantListing } from "../api/merchantListingApi";
 import {
   loadMerchantOfferDetail,
@@ -60,6 +60,19 @@ export function QuoteEditor({
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const busyRef = useRef(false);
+  const uploadingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const blobUrlsRef = useRef(createOwnedBlobUrlRegistry());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const registry = blobUrlsRef.current;
+    return () => {
+      mountedRef.current = false;
+      registry.revokeAll();
+    };
+  }, []);
 
   const seedTiers = product.tiers?.length
     ? product.tiers
@@ -120,6 +133,7 @@ export function QuoteEditor({
   const dirty = canEdit && (pricingDirty || form.profileEdited);
 
   const savePricing = async () => {
+    if (busyRef.current || uploadingRef.current) return;
     const validation = validateQuotePricing(
       form.minOrderQty,
       form.purchaseStep,
@@ -129,53 +143,67 @@ export function QuoteEditor({
       setError(validation.error);
       return;
     }
+    busyRef.current = true;
     setError("");
     setBusy(true);
     try {
       const updated = await api.repriceWholesale(product, validation.value);
+      if (!mountedRef.current) return;
       onNotify("报价已更新并提交平台重新审核", "success");
       onSaved(updated);
     } catch (cause) {
-      setError(formatMerchantError(cause, "报价保存失败，请重试"));
+      if (mountedRef.current) setError(formatMerchantError(cause, "报价保存失败，请重试"));
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
+  const handleRemoveImage = (id: string) => {
+    blobUrlsRef.current.revoke(id);
+    dispatch({ type: "REMOVE_IMAGE", id });
+  };
+
   const addRevFiles = async (files: File[]) => {
+    if (uploadingRef.current || busyRef.current) return;
     if (form.revImages.length + files.length > 8) {
       setError("最多保留 8 张商品实拍图");
       return;
     }
+    uploadingRef.current = true;
     setUploading(true);
     setError("");
     try {
-      const uploaded: GalleryImageItem[] = [];
-      for (const file of files) {
-        const id = api.isLive()
-          ? await uploadProductImage(file)
-          : `mock_rev_off_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-        uploaded.push({
-          id,
-          name: file.name,
-          previewUrl: URL.createObjectURL(file),
-        });
+      const { uploaded, localUrls } = await uploadMerchantGalleryFiles(files, {
+        isLive: api.isLive(),
+        mockPrefix: "mock_rev_off",
+        uploadProductImage,
+        getCachedEvidenceUrl: (id) => api.getCachedEvidenceUrl(id),
+        isMounted: () => mountedRef.current,
+      });
+      if (!mountedRef.current) {
+        for (const url of localUrls.values()) URL.revokeObjectURL(url);
+        return;
       }
+      blobUrlsRef.current.trackAll(localUrls);
       dispatch({ type: "APPEND_IMAGES", items: uploaded });
     } catch (cause) {
-      setError(formatMerchantError(cause, "上传实拍图片失败"));
+      if (mountedRef.current) setError(formatMerchantError(cause, "上传实拍图片失败"));
     } finally {
-      setUploading(false);
+      uploadingRef.current = false;
+      if (mountedRef.current) setUploading(false);
     }
   };
 
   const saveProfileRevision = async () => {
+    if (busyRef.current || uploadingRef.current) return;
     const validation = validateQuoteProfileRevision(canEdit, form, product);
     if (!validation.ok) {
       setError(validation.error);
       return;
     }
     const v = validation.value;
+    busyRef.current = true;
     setError("");
     setBusy(true);
     try {
@@ -185,6 +213,7 @@ export function QuoteEditor({
       if (api.isLive()) {
         if (product.status === "PUBLISHED") {
           await suspendMerchantListing(listingId, "下架修改商品资料与代发设置");
+          if (!mountedRef.current) return;
         }
         savedDetail = await reviseMerchantWholesale({
           offerId,
@@ -200,6 +229,7 @@ export function QuoteEditor({
           supplierSkuCode: v.supplierSkuCode,
           supplierCostCents: v.resolvedCostCents,
         });
+        if (!mountedRef.current) return;
       } else {
         savedDetail = buildMockRevisedWholesaleDetail({
           offerId,
@@ -209,6 +239,7 @@ export function QuoteEditor({
           validated: v,
         });
       }
+      blobUrlsRef.current.handoff(form.revImages, (id, url) => api.cacheEvidenceUrl(id, url));
       const nextProduct = buildRevisedWholesaleProduct({
         product,
         form,
@@ -224,9 +255,10 @@ export function QuoteEditor({
       );
       onSaved(nextProduct, savedDetail);
     } catch (cause) {
-      setError(formatMerchantError(cause, "保存商品资料失败"));
+      if (mountedRef.current) setError(formatMerchantError(cause, "保存商品资料失败"));
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -323,6 +355,7 @@ export function QuoteEditor({
             uploading={uploading}
             onCloneVariant={onCloneVariant}
             onAddFiles={(files) => void addRevFiles(files)}
+            onRemoveImage={handleRemoveImage}
             dispatch={dispatch}
           />
         )}
