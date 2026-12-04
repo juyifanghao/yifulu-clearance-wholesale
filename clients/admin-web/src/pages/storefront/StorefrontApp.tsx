@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -17,30 +18,16 @@ import type {
   BuyerCenterTab,
   BuyerInquirySubTab,
   BuyerLiveStats,
-  BuyerOrder,
   BuyerOrderBucket,
   CartView,
   CatalogItem,
   CheckoutSelection,
   StorefrontPageView,
-  StorefrontScene,
-  StorefrontSort,
 } from "./storefrontTypes";
-import {
-  lowestUnitPriceCents,
-  orderStatusInfo,
-  supportsPickup,
-} from "./storefrontFormat";
+import { orderStatusInfo } from "./storefrontFormat";
 import { resolveQuoteValidity } from "../../domain/clearanceValidity";
 import { isListingUnavailableError } from "../../domain/listingAvailability";
 import { storefrontApi, translateStorefrontError } from "./storefrontApi";
-import { executeCheckoutSubmit } from "./checkoutTxController";
-import {
-  readPendingCheckoutHandle,
-  reconcilePendingCheckoutHandle,
-  subscribeTxHandles,
-  type TxRecoveryHandle,
-} from "../../services/txRecoveryStore";
 import {
   SESSION_CLEARED_EVENT,
   SESSION_EXPIRED_EVENT,
@@ -57,6 +44,17 @@ import {
 } from "./storefrontRouting";
 import { useStorefrontLocationSync } from "./useStorefrontLocationSync";
 import { useRequestEpoch } from "../../utils/useRequestEpoch";
+import {
+  INITIAL_STOREFRONT_FILTER_STATE,
+  filterAndSortCatalogItems,
+  storefrontFilterReducer,
+} from "./app/storefrontFilterReducer";
+import { StorefrontRecoveryBanner } from "./app/StorefrontRecoveryBanner";
+import {
+  StorefrontOverlays,
+  type StorefrontAuthModalState,
+  type StorefrontCheckoutState,
+} from "./app/StorefrontOverlays";
 
 const ProductDetailModal = lazy(() =>
   import("./ProductDetailModal").then((m) => ({
@@ -66,20 +64,8 @@ const ProductDetailModal = lazy(() =>
 const ShopView = lazy(() =>
   import("./ShopView").then((m) => ({ default: m.ShopView })),
 );
-const CartDrawer = lazy(() =>
-  import("./CartDrawer").then((m) => ({ default: m.CartDrawer })),
-);
-const CheckoutModal = lazy(() =>
-  import("./CheckoutModal").then((m) => ({ default: m.CheckoutModal })),
-);
 const BuyerCenterView = lazy(() =>
   import("./BuyerCenterView").then((m) => ({ default: m.BuyerCenterView })),
-);
-const StorefrontAuthModal = lazy(() =>
-  import("../Buyer").then((m) => ({ default: m.StorefrontAuthModal })),
-);
-const StorefrontOpenShopModal = lazy(() =>
-  import("../Buyer").then((m) => ({ default: m.StorefrontOpenShopModal })),
 );
 
 function StorefrontRouteFallback() {
@@ -162,15 +148,10 @@ export function StorefrontApp({
   const [buyerStats, setBuyerStats] = useState<BuyerLiveStats>(EMPTY_STATS);
 
   // Search & filter state
-  const [scene, setScene] = useState<StorefrontScene>("ALL");
-  const [keywordInput, setKeywordInput] = useState("");
-  const [appliedKeyword, setAppliedKeyword] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("ALL");
-  const [sellerFilter, setSellerFilter] = useState<
-    "ALL" | "SELF_OPERATED" | "FACTORY" | "MERCHANT"
-  >("ALL");
-  const [pickupOnly, setPickupOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<StorefrontSort>("RECOMMENDED");
+  const [filters, dispatchFilter] = useReducer(
+    storefrontFilterReducer,
+    INITIAL_STOREFRONT_FILTER_STATE,
+  );
 
   // Full-page Product Detail + Cold-load hydration
   const [detailItem, setDetailItem] = useState<CatalogItem | null>(null);
@@ -188,19 +169,10 @@ export function StorefrontApp({
   const [cart, setCart] = useState<CartView | null>(null);
   const [cartLoading, setCartLoading] = useState(false);
 
-  const [checkoutState, setCheckoutState] = useState<{
-    selections?: CheckoutSelection[];
-    fromCart?: boolean;
-    initialOrder?: BuyerOrder | null;
-  } | null>(null);
+  const [checkoutState, setCheckoutState] =
+    useState<StorefrontCheckoutState | null>(null);
 
-  const [pendingCheckoutHandle, setPendingCheckoutHandle] =
-    useState<TxRecoveryHandle | null>(() => readPendingCheckoutHandle(user?.id));
-  const [recoveryCollapsed, setRecoveryCollapsed] = useState(false);
-  const [recoveryBusy, setRecoveryBusy] = useState(false);
-  const [canReplayPendingBanner, setCanReplayPendingBanner] = useState(false);
-  const recoveryBusyRef = useRef(false);
-  const recoverySeqRef = useRef(0);
+  const [sessionResetEpoch, setSessionResetEpoch] = useState(0);
   const prevUserIdRef = useRef<string | null>(user?.id ?? null);
   const activeUserIdRef = useRef<string | null>(user?.id ?? null);
   const cartEpoch = useRequestEpoch(user?.id ?? "guest");
@@ -208,84 +180,11 @@ export function StorefrontApp({
   const catalogEpoch = useRequestEpoch("catalog");
   const productOpenEpoch = useRequestEpoch("product-open");
 
-  useEffect(() => {
-    const sync = () => {
-      const next = readPendingCheckoutHandle(user?.id);
-      setPendingCheckoutHandle(next);
-      if (!next) { setRecoveryCollapsed(false); setCanReplayPendingBanner(false); }
-    };
-    sync();
-    return subscribeTxHandles(user?.id, sync);
-  }, [user?.id]);
-
-  const handleVerifyBannerPending = useCallback(async () => {
-    if (!user?.id || !pendingCheckoutHandle || recoveryBusyRef.current) return;
-    const expectedUserId = user.id;
-    const seq = ++recoverySeqRef.current;
-    recoveryBusyRef.current = true;
-    setRecoveryBusy(true);
-    try {
-      const result = await reconcilePendingCheckoutHandle(expectedUserId, pendingCheckoutHandle, {
-        queryCommandReceipt: storefrontApi.queryCommandReceipt,
-        loadOrderDetail: storefrontApi.loadOrderDetail,
-      });
-      if (recoverySeqRef.current !== seq || activeUserIdRef.current !== expectedUserId) return;
-      if (result.outcome === "COMMITTED") {
-        setPendingCheckoutHandle(null); setCanReplayPendingBanner(false);
-        setCheckoutState({ initialOrder: result.order });
-        onNotify("已通过只读回执核对确认：订单已创建成功，已为您打开收银台", "success");
-      } else if (result.outcome === "EXPIRED_UNCLAIMED") {
-        setPendingCheckoutHandle(null); setCanReplayPendingBanner(false);
-        onNotify("服务端已确认原结算单过期且未生成订单，已安全解除锁定", "info");
-      } else if (result.outcome === "CLAIMED_OTHER") {
-        setPendingCheckoutHandle(null); setCanReplayPendingBanner(false);
-        onNotify("原结算单已生成订单，请前往订单中心核对", "warning");
-      } else if (result.outcome === "ACTIVE_UNCOMMITTED") {
-        setCanReplayPendingBanner(true);
-        onNotify("服务端暂未查到成交记录且原结算单仍有效，可按原结算单重试或稍后再核对", "info");
-      } else {
-        onNotify(result.error ? translateStorefrontError(result.error, "核对结果失败，请稍后重试") : "暂无法确认订单状态，请稍后再次核对", "warning");
-      }
-    } finally {
-      if (recoverySeqRef.current === seq) { recoveryBusyRef.current = false; setRecoveryBusy(false); }
-    }
-  }, [onNotify, pendingCheckoutHandle, user?.id]);
-
-  const handleReplayBannerPending = useCallback(async () => {
-    if (!user?.id || !pendingCheckoutHandle?.quoteId || recoveryBusyRef.current) return;
-    const expectedUserId = user.id;
-    const seq = ++recoverySeqRef.current;
-    recoveryBusyRef.current = true;
-    setRecoveryBusy(true);
-    try {
-      const outcome = await executeCheckoutSubmit({
-        userId: expectedUserId, quoteId: pendingCheckoutHandle.quoteId,
-        quoteExpiresAt: pendingCheckoutHandle.quoteExpiresAt, fromCart: pendingCheckoutHandle.fromCart,
-        summary: pendingCheckoutHandle.summary, existingHandle: pendingCheckoutHandle,
-        placeOrder: storefrontApi.placeOrder,
-      });
-      if (recoverySeqRef.current !== seq || activeUserIdRef.current !== expectedUserId) return;
-      if (outcome.outcome === "COMMITTED") {
-        setPendingCheckoutHandle(null); setCanReplayPendingBanner(false);
-        setCheckoutState({ initialOrder: outcome.order });
-        onNotify("订单提交成功，请完成支付", "success");
-      } else if (outcome.outcome === "REJECTED") {
-        setPendingCheckoutHandle(null); setCanReplayPendingBanner(false);
-        onNotify(translateStorefrontError(outcome.error, "原结算单已变更或失效，请重新下单"), "warning");
-      } else if (outcome.outcome === "UNKNOWN") {
-        setCanReplayPendingBanner(false);
-        onNotify("提交结果仍未确认，请稍后点击「立即核对结果」", "warning");
-      }
-    } finally {
-      if (recoverySeqRef.current === seq) { recoveryBusyRef.current = false; setRecoveryBusy(false); }
-    }
-  }, [onNotify, pendingCheckoutHandle, user?.id]);
-
-  const [authModal, setAuthModal] = useState<{
-    open: boolean;
-    mode: "login" | "register";
-    prompt: string;
-  }>({ open: false, mode: "login", prompt: "" });
+  const [authModal, setAuthModal] = useState<StorefrontAuthModalState>({
+    open: false,
+    mode: "login",
+    prompt: "",
+  });
   const pendingAfterLoginRef = useRef<((loggedUser: LiveUser) => void) | null>(
     null,
   );
@@ -337,9 +236,7 @@ export function StorefrontApp({
       activeUserIdRef.current = nextUserId;
       cartEpoch.nextEpoch();
       statsEpoch.nextEpoch();
-      recoverySeqRef.current += 1;
-      recoveryBusyRef.current = false;
-      setRecoveryBusy(false);
+      setSessionResetEpoch((n) => n + 1);
       setLocalSessionChecking(false);
       dismissTransientOverlays();
       setCart(null);
@@ -492,45 +389,16 @@ export function StorefrontApp({
 
   // 150ms debounced live keyword filtering + instant clear when empty
   useEffect(() => {
-    const trimmed = keywordInput.trim();
+    const trimmed = filters.keywordInput.trim();
     if (trimmed === "") {
-      setAppliedKeyword("");
+      dispatchFilter({ type: "APPLY_KEYWORD", value: "" });
       return;
     }
     const timer = window.setTimeout(() => {
-      setAppliedKeyword(trimmed);
+      dispatchFilter({ type: "APPLY_KEYWORD", value: trimmed });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [keywordInput]);
-
-  // Global Escape key handler to close topmost active modal/drawer
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (authModal.open) {
-        pendingAfterLoginRef.current = null;
-        setAuthModal({ open: false, mode: "login", prompt: "" });
-        if (pageView === "buyer-center" && !user) {
-          setPageView("market");
-          replaceStorefrontHash("#market");
-        }
-        return;
-      }
-      if (openShopModal) {
-        setOpenShopModal(false);
-        return;
-      }
-      if (checkoutState) {
-        setCheckoutState(null);
-        return;
-      }
-      if (cartOpen) {
-        setCartOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [authModal.open, cartOpen, checkoutState, openShopModal, pageView, user]);
+  }, [filters.keywordInput]);
 
   const refreshCatalog = useCallback(async (showSpinner = false) => {
     const { epoch } = catalogEpoch.nextEpoch();
@@ -612,51 +480,10 @@ export function StorefrontApp({
     void refreshBuyerStats();
   }, [refreshBuyerStats, buyerCenterRefreshKey]);
 
-  const filteredItems = useMemo(() => {
-    const q = appliedKeyword.trim().toLowerCase();
-    const filtered = allItems.filter((item) => {
-      if (scene !== "ALL" && item.scene !== scene) return false;
-      if (selectedCategory !== "ALL" && item.category !== selectedCategory) {
-        return false;
-      }
-      if (sellerFilter !== "ALL" && item.sellerType !== sellerFilter) {
-        return false;
-      }
-      if (pickupOnly && !supportsPickup(item)) {
-        return false;
-      }
-      if (q) {
-        const hay = `${item.title} ${item.merchantName} ${item.description ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-
-    if (sortBy === "PRICE_ASC") {
-      return [...filtered].sort(
-        (a, b) => lowestUnitPriceCents(a) - lowestUnitPriceCents(b),
-      );
-    }
-    if (sortBy === "PRICE_DESC") {
-      return [...filtered].sort(
-        (a, b) => lowestUnitPriceCents(b) - lowestUnitPriceCents(a),
-      );
-    }
-    if (sortBy === "MOQ_ASC") {
-      return [...filtered].sort(
-        (a, b) => (a.minOrderQty ?? 1) - (b.minOrderQty ?? 1),
-      );
-    }
-    return filtered;
-  }, [
-    allItems,
-    scene,
-    selectedCategory,
-    sellerFilter,
-    pickupOnly,
-    appliedKeyword,
-    sortBy,
-  ]);
+  const filteredItems = useMemo(
+    () => filterAndSortCatalogItems(allItems, filters),
+    [allItems, filters],
+  );
 
   const navigateToMarketHome = useCallback(() => {
     suppressMountResetRef.current = false;
@@ -875,38 +702,40 @@ export function StorefrontApp({
     [cart],
   );
 
+  const handleCloseAuthModal = useCallback(() => {
+    pendingAfterLoginRef.current = null;
+    setAuthModal({ open: false, mode: "login", prompt: "" });
+    if (pageView === "buyer-center" && !user) {
+      setPageView("market");
+      replaceStorefrontHash("#market");
+    }
+  }, [pageView, user]);
+
   return (
     <div className="sf-root">
       <StorefrontHeader
         user={user}
         pageView={pageView}
-        scene={scene}
-        keyword={keywordInput}
+        scene={filters.scene}
+        keyword={filters.keywordInput}
         cartCount={cartItemCount}
         onSceneChange={(next) => {
-          setScene(next);
+          dispatchFilter({ type: "SET_SCENE", scene: next });
           if (pageView !== "market") navigateToMarketHome();
         }}
         onKeywordChange={(next) => {
-          setKeywordInput(next);
-          if (next === "") {
-            setAppliedKeyword("");
-          }
+          dispatchFilter({ type: "SET_KEYWORD_INPUT", value: next });
           if (pageView !== "market") {
             navigateToMarketHome();
           }
         }}
-        onClearKeyword={() => {
-          setKeywordInput("");
-          setAppliedKeyword("");
-        }}
+        onClearKeyword={() => dispatchFilter({ type: "CLEAR_KEYWORD" })}
         onSearchSubmit={() => {
-          setAppliedKeyword(keywordInput.trim());
+          dispatchFilter({ type: "SUBMIT_KEYWORD" });
           if (pageView !== "market") navigateToMarketHome();
         }}
         onHotKeyword={(kw) => {
-          setKeywordInput(kw);
-          setAppliedKeyword(kw.trim());
+          dispatchFilter({ type: "SET_HOT_KEYWORD", value: kw });
           if (pageView !== "market") navigateToMarketHome();
         }}
         onGoHome={navigateToMarketHome}
@@ -926,65 +755,14 @@ export function StorefrontApp({
         }}
       />
 
-      {user && pendingCheckoutHandle && !checkoutState && (
-        <div className="sf-container">
-          {recoveryCollapsed ? (
-            <button
-              type="button"
-              className="sf-tx-recovery-pill"
-              data-testid="storefront-tx-recovery-pill"
-              onClick={() => setRecoveryCollapsed(false)}
-            >
-              有 1 笔未确认结果的订单提交 · 点击展开核对
-            </button>
-          ) : (
-            <div
-              className="sf-tx-recovery-banner"
-              data-testid="storefront-tx-recovery-banner"
-            >
-              <div className="sf-tx-recovery-copy">
-                <strong>检测到未确认结果的订单提交（已暂停重复下单）</strong>
-                <span>
-                  {pendingCheckoutHandle.summary
-                    ? `${pendingCheckoutHandle.summary} · `
-                    : ""}
-                  请通过服务端只读回执核对是否已下单成功，避免重复锁库存。
-                </span>
-              </div>
-              <div className="sf-tx-recovery-actions">
-                <button
-                  type="button"
-                  className="sf-btn sf-btn-buy-now"
-                  data-testid="storefront-tx-verify-btn"
-                  disabled={recoveryBusy}
-                  onClick={() => void handleVerifyBannerPending()}
-                >
-                  {recoveryBusy ? "核对中…" : "立即核对结果"}
-                </button>
-                {canReplayPendingBanner && pendingCheckoutHandle.quoteId && (
-                  <button
-                    type="button"
-                    className="sf-btn sf-btn-ghost"
-                    data-testid="storefront-tx-replay-btn"
-                    disabled={recoveryBusy}
-                    onClick={() => void handleReplayBannerPending()}
-                  >
-                    按原结算单重试
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="sf-btn sf-btn-ghost"
-                  data-testid="storefront-tx-collapse-btn"
-                  onClick={() => setRecoveryCollapsed(true)}
-                >
-                  收起提示
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+      <StorefrontRecoveryBanner
+        user={user}
+        hidden={Boolean(checkoutState)}
+        sessionResetEpoch={sessionResetEpoch}
+        activeUserIdRef={activeUserIdRef}
+        onOrderCommitted={(order) => setCheckoutState({ initialOrder: order })}
+        onNotify={onNotify}
+      />
 
       <main className="sf-main">
         {pageView === "product" ? (
@@ -998,7 +776,7 @@ export function StorefrontApp({
                 onClose={handleCloseProductDetail}
                 onGoHome={navigateToMarketHome}
                 onSelectCategory={(code) => {
-                  setSelectedCategory(code);
+                  dispatchFilter({ type: "SET_CATEGORY", category: code });
                   navigateToMarketHome();
                 }}
                 onOpenShop={openShopPage}
@@ -1092,30 +870,23 @@ export function StorefrontApp({
             filteredItems={filteredItems}
             loading={catalogLoading}
             error={catalogError}
-            scene={scene}
-            selectedCategory={selectedCategory}
-            sellerFilter={sellerFilter}
-            pickupOnly={pickupOnly}
-            sortBy={sortBy}
-            keyword={appliedKeyword}
-            onSceneChange={setScene}
-            onCategoryChange={setSelectedCategory}
-            onSellerFilterChange={setSellerFilter}
-            onPickupOnlyChange={setPickupOnly}
-            onSortChange={setSortBy}
-            onClearKeyword={() => {
-              setKeywordInput("");
-              setAppliedKeyword("");
-            }}
-            onResetFilters={() => {
-              setScene("ALL");
-              setSelectedCategory("ALL");
-              setSellerFilter("ALL");
-              setPickupOnly(false);
-              setSortBy("RECOMMENDED");
-              setKeywordInput("");
-              setAppliedKeyword("");
-            }}
+            scene={filters.scene}
+            selectedCategory={filters.selectedCategory}
+            sellerFilter={filters.sellerFilter}
+            pickupOnly={filters.pickupOnly}
+            sortBy={filters.sortBy}
+            keyword={filters.appliedKeyword}
+            onSceneChange={(next) => dispatchFilter({ type: "SET_SCENE", scene: next })}
+            onCategoryChange={(next) => dispatchFilter({ type: "SET_CATEGORY", category: next })}
+            onSellerFilterChange={(next) =>
+              dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter: next })
+            }
+            onPickupOnlyChange={(next) =>
+              dispatchFilter({ type: "SET_PICKUP_ONLY", pickupOnly: next })
+            }
+            onSortChange={(next) => dispatchFilter({ type: "SET_SORT", sortBy: next })}
+            onClearKeyword={() => dispatchFilter({ type: "CLEAR_KEYWORD" })}
+            onResetFilters={() => dispatchFilter({ type: "RESET_ALL" })}
             onSelectProduct={openProductDetailPage}
             onQuickAddToCart={handleQuickAddToCart}
             onOpenShop={(merchantId) => {
@@ -1198,122 +969,81 @@ export function StorefrontApp({
         </div>
       </footer>
 
-      {cartOpen && (
-        <Suspense fallback={null}>
-          <CartDrawer
-            open={cartOpen}
-            isLoggedIn={Boolean(user)}
-            cart={cart}
-            loading={cartLoading}
-            onClose={() => setCartOpen(false)}
-            onCartUpdated={handleScopedCartUpdate}
-            onReloadCart={refreshCart}
-            onOpenShop={(merchantId) => {
-              setCartOpen(false);
-              openShopPage(merchantId);
-            }}
-            onOpenProductById={(listingId) => {
-              void handleOpenProductById(listingId);
-            }}
-            onCheckoutGroup={(_merchantId, selections) => {
-              setCartOpen(false);
-              setCheckoutState({ selections, fromCart: true });
-            }}
-            onOpenAuth={() => {
-              setCartOpen(false);
-              setAuthModal({
-                open: true,
-                mode: "login",
-                prompt: "登录后即可同步进货单与阶梯批价",
-              });
-            }}
-            onNotify={onNotify}
-          />
-        </Suspense>
-      )}
-
-      {checkoutState && (
-        <Suspense fallback={null}>
-          <CheckoutModal
-            user={user}
-            selections={checkoutState.selections}
-            fromCart={checkoutState.fromCart}
-            initialOrder={checkoutState.initialOrder}
-            onClose={() => setCheckoutState(null)}
-            onCartSynced={handleScopedCartUpdate}
-            onListingUnavailable={() => handleListingUnavailable()}
-            onReturnToMarket={() => {
-              setCheckoutState(null);
-              navigateToMarketHome();
-            }}
-            onReturnToCart={(message) => {
-              setCheckoutState(null);
-              setCartOpen(true);
-              void refreshCart();
-              onNotify(message, "warning");
-            }}
-            onOrderCreated={() => {
-              void refreshCatalog(false);
-              void refreshCart();
-              void refreshBuyerStats();
-              setBuyerCenterRefreshKey((n) => n + 1);
-            }}
-            onOrderPaid={() => {
-              void refreshCatalog(false);
-              void refreshBuyerStats();
-              setBuyerCenterRefreshKey((n) => n + 1);
-            }}
-            onViewOrderInCenter={(orderId) => {
-              setCheckoutState(null);
-              setHighlightOrderId(orderId);
-              setBuyerTab("orders");
-              setBuyerOrderBucket("ALL");
-              setBuyerCenterRefreshKey((n) => n + 1);
-              setPageView("buyer-center");
-              pushStorefrontHash("#market/buyer/orders");
-              window.scrollTo(0, 0);
-            }}
-            onNotify={onNotify}
-          />
-        </Suspense>
-      )}
-
-      {authModal.open && (
-        <Suspense fallback={null}>
-          <StorefrontAuthModal
-            open={authModal.open}
-            initialMode={authModal.mode}
-            promptText={authModal.prompt}
-            onClose={() => {
-              pendingAfterLoginRef.current = null;
-              setAuthModal({ open: false, mode: "login", prompt: "" });
-              if (pageView === "buyer-center" && !user) {
-                setPageView("market");
-                replaceStorefrontHash("#market");
-              }
-            }}
-            onLoggedIn={handleAuthSuccess}
-          />
-        </Suspense>
-      )}
-
-      {openShopModal && (
-        <Suspense fallback={null}>
-          <StorefrontOpenShopModal
-            open={openShopModal}
-            user={user}
-            onClose={() => setOpenShopModal(false)}
-            onApplied={(updatedUser) => {
-              setOpenShopModal(false);
-              onUserChange(updatedUser);
-              if ((updatedUser.merchants?.length ?? 0) > 0) {
-                onSwitchWorkspace("merchant");
-              }
-            }}
-            onNotify={onNotify}
-          />
-        </Suspense>
-      )}
+      <StorefrontOverlays
+        user={user}
+        cartOpen={cartOpen}
+        cart={cart}
+        cartLoading={cartLoading}
+        checkoutState={checkoutState}
+        authModal={authModal}
+        openShopModal={openShopModal}
+        onCloseCart={() => setCartOpen(false)}
+        onScopedCartUpdate={handleScopedCartUpdate}
+        onReloadCart={refreshCart}
+        onOpenShopFromCart={(merchantId) => {
+          setCartOpen(false);
+          openShopPage(merchantId);
+        }}
+        onOpenProductById={(listingId) => {
+          void handleOpenProductById(listingId);
+        }}
+        onCheckoutGroup={(selections) => {
+          setCartOpen(false);
+          setCheckoutState({ selections, fromCart: true });
+        }}
+        onOpenAuthFromCart={() => {
+          setCartOpen(false);
+          setAuthModal({
+            open: true,
+            mode: "login",
+            prompt: "登录后即可同步进货单与阶梯批价",
+          });
+        }}
+        onCloseCheckout={() => setCheckoutState(null)}
+        onListingUnavailable={() => handleListingUnavailable()}
+        onReturnToMarketFromCheckout={() => {
+          setCheckoutState(null);
+          navigateToMarketHome();
+        }}
+        onReturnToCartFromCheckout={(message) => {
+          setCheckoutState(null);
+          setCartOpen(true);
+          void refreshCart();
+          onNotify(message, "warning");
+        }}
+        onOrderCreated={() => {
+          void refreshCatalog(false);
+          void refreshCart();
+          void refreshBuyerStats();
+          setBuyerCenterRefreshKey((n) => n + 1);
+        }}
+        onOrderPaid={() => {
+          void refreshCatalog(false);
+          void refreshBuyerStats();
+          setBuyerCenterRefreshKey((n) => n + 1);
+        }}
+        onViewOrderInCenter={(orderId) => {
+          setCheckoutState(null);
+          setHighlightOrderId(orderId);
+          setBuyerTab("orders");
+          setBuyerOrderBucket("ALL");
+          setBuyerCenterRefreshKey((n) => n + 1);
+          setPageView("buyer-center");
+          pushStorefrontHash("#market/buyer/orders");
+          window.scrollTo(0, 0);
+        }}
+        onCloseAuthModal={handleCloseAuthModal}
+        onAuthSuccess={handleAuthSuccess}
+        onCloseOpenShopModal={() => setOpenShopModal(false)}
+        onShopApplied={(updatedUser) => {
+          setOpenShopModal(false);
+          onUserChange(updatedUser);
+          if ((updatedUser.merchants?.length ?? 0) > 0) {
+            onSwitchWorkspace("merchant");
+          }
+        }}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

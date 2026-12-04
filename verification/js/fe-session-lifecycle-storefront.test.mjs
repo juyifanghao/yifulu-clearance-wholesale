@@ -1612,3 +1612,4 @@ test("Issue #181: expired or ineligible READY pickup shipments are excluded from
 });
 
 import "./fe-storefront-session-checkout-invariants.test.mjs";
+import "./fe-storefront-app-behavior.test.mjs";

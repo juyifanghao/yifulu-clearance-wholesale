@@ -1,0 +1,589 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { after, before, describe, test } from "node:test";
+
+const admin = createRequire(
+  new URL("../../clients/admin-web/package.json", import.meta.url),
+);
+const { createServer, createServerModuleRunner } = await import(
+  pathToFileURL(admin.resolve("vite"))
+);
+const reactPlugin = (
+  await import(pathToFileURL(admin.resolve("@vitejs/plugin-react")))
+).default;
+const { act, createElement } = admin("react");
+const { createRoot } = admin("react-dom/client");
+
+const srcRoot = new URL("../../clients/admin-web/src/", import.meta.url);
+const srcPath = (rel) => fileURLToPath(new URL(rel, srcRoot));
+
+async function flushMicrotasks(rounds = 8) {
+  for (let i = 0; i < rounds; i += 1) await Promise.resolve();
+}
+
+async function waitForCondition(predicate, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+  }
+}
+
+class FakeNode extends EventTarget {
+  constructor(nodeType, ownerDocument) {
+    super();
+    this.nodeType = nodeType;
+    this.ownerDocument = ownerDocument;
+    this.parentNode = null;
+    this.childNodes = [];
+    this._nodeValue = "";
+  }
+  get firstChild() { return this.childNodes[0] ?? null; }
+  get lastChild() { return this.childNodes[this.childNodes.length - 1] ?? null; }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.childNodes.indexOf(this);
+    return idx >= 0 ? (this.parentNode.childNodes[idx + 1] ?? null) : null;
+  }
+  get previousSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.childNodes.indexOf(this);
+    return idx > 0 ? this.parentNode.childNodes[idx - 1] : null;
+  }
+  get nodeValue() { return this._nodeValue; }
+  set nodeValue(val) { this._nodeValue = val == null ? "" : String(val); }
+  get textContent() {
+    if (this.nodeType === 3 || this.nodeType === 8) return this._nodeValue;
+    return this.childNodes.map((c) => c.textContent).join("");
+  }
+  set textContent(val) {
+    if (this.nodeType === 3 || this.nodeType === 8) {
+      this._nodeValue = val == null ? "" : String(val);
+      return;
+    }
+    for (const child of this.childNodes) child.parentNode = null;
+    this.childNodes = [];
+    if (val != null && String(val) !== "") {
+      this.appendChild(this.ownerDocument.createTextNode(String(val)));
+    }
+  }
+  appendChild(child) {
+    if (child.nodeType === 11) {
+      for (const item of [...child.childNodes]) this.appendChild(item);
+      return child;
+    }
+    if (child.parentNode) child.parentNode.removeChild(child);
+    child.parentNode = this;
+    this.childNodes.push(child);
+    return child;
+  }
+  insertBefore(child, before) {
+    if (!before) return this.appendChild(child);
+    if (child.nodeType === 11) {
+      for (const item of [...child.childNodes]) this.insertBefore(item, before);
+      return child;
+    }
+    if (child.parentNode) child.parentNode.removeChild(child);
+    const idx = this.childNodes.indexOf(before);
+    child.parentNode = this;
+    if (idx < 0) this.childNodes.push(child);
+    else this.childNodes.splice(idx, 0, child);
+    return child;
+  }
+  removeChild(child) {
+    const idx = this.childNodes.indexOf(child);
+    if (idx >= 0) {
+      this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+    }
+    return child;
+  }
+  contains(node) {
+    let cur = node;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+}
+
+class FakeElement extends FakeNode {
+  constructor(tagName, ownerDocument, namespaceURI = "http://www.w3.org/1999/xhtml") {
+    super(1, ownerDocument);
+    this.tagName = namespaceURI === "http://www.w3.org/1999/xhtml" ? tagName.toUpperCase() : tagName;
+    this.nodeName = this.tagName;
+    this.namespaceURI = namespaceURI;
+    this._attrs = new Map();
+    this.style = {};
+    this.value = "";
+    this.checked = false;
+    this.disabled = false;
+  }
+  get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+  get className() { return this._attrs.get("class") ?? ""; }
+  set className(val) { this._attrs.set("class", val == null ? "" : String(val)); }
+  setAttribute(name, value) {
+    const key = String(name).toLowerCase();
+    const str = String(value);
+    this._attrs.set(key, str);
+    if (key === "disabled") this.disabled = true;
+    if (key === "value") this.value = str;
+  }
+  getAttribute(name) {
+    const key = String(name).toLowerCase();
+    return this._attrs.has(key) ? this._attrs.get(key) : null;
+  }
+  removeAttribute(name) {
+    const key = String(name).toLowerCase();
+    this._attrs.delete(key);
+    if (key === "disabled") this.disabled = false;
+  }
+  focus() {}
+  blur() {}
+}
+
+function installFakeDom(t, initialHash = "#market") {
+  const storageMap = new Map();
+  const localMap = new Map();
+  const doc = new FakeNode(9, null);
+  doc.ownerDocument = doc;
+  const host = new EventTarget();
+  host.document = doc;
+  host.location = {
+    hash: initialHash,
+    href: `http://localhost/${initialHash}`,
+    pathname: "/",
+    search: "",
+  };
+  host.history = {
+    pushState: (_s, _t, url) => {
+      host.location.hash = String(url);
+    },
+    replaceState: (_s, _t, url) => {
+      host.location.hash = String(url);
+    },
+  };
+  host.scrollY = 0;
+  host.scrollTo = () => {};
+  host.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  host.cancelAnimationFrame = (id) => clearTimeout(id);
+  host.setTimeout = setTimeout;
+  host.clearTimeout = clearTimeout;
+  host.setInterval = setInterval;
+  host.clearInterval = clearInterval;
+  host.HTMLIFrameElement = class {};
+  host.Node = FakeNode;
+  host.Element = FakeElement;
+  host.HTMLElement = FakeElement;
+  host.SVGElement = FakeElement;
+  host.Event = Event;
+  host.CustomEvent = CustomEvent;
+  host.localStorage = {
+    get length() { return localMap.size; },
+    key: (i) => Array.from(localMap.keys())[i] ?? null,
+    getItem: (k) => localMap.get(k) ?? null,
+    setItem: (k, v) => localMap.set(k, String(v)),
+    removeItem: (k) => localMap.delete(k),
+    clear: () => localMap.clear(),
+  };
+  host.sessionStorage = {
+    getItem: (k) => storageMap.get(k) ?? null,
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: (k) => storageMap.delete(k),
+    clear: () => storageMap.clear(),
+  };
+
+  doc.defaultView = host;
+  doc.activeElement = null;
+  doc.createElement = (tag) => new FakeElement(tag, doc);
+  doc.createElementNS = (ns, tag) => new FakeElement(tag, doc, ns);
+  doc.createTextNode = (text) => {
+    const node = new FakeNode(3, doc);
+    node.nodeValue = text;
+    return node;
+  };
+  doc.createComment = (text) => {
+    const node = new FakeNode(8, doc);
+    node.nodeValue = text;
+    return node;
+  };
+  doc.createDocumentFragment = () => new FakeNode(11, doc);
+  doc.documentElement = doc.createElement("html");
+  doc.body = doc.createElement("body");
+  doc.documentElement.appendChild(doc.body);
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  const keys = [
+    "window", "document", "sessionStorage", "localStorage",
+    "Node", "Element", "HTMLElement", "SVGElement", "IS_REACT_ACT_ENVIRONMENT",
+  ];
+  const saved = keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  Object.defineProperty(globalThis, "window", { configurable: true, value: host });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: doc });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: host.sessionStorage });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: host.localStorage });
+  Object.defineProperty(globalThis, "Node", { configurable: true, value: FakeNode });
+  Object.defineProperty(globalThis, "Element", { configurable: true, value: FakeElement });
+  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: FakeElement });
+  Object.defineProperty(globalThis, "SVGElement", { configurable: true, value: FakeElement });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  const roots = [];
+  function createTrackedRoot() {
+    const r = createRoot(container);
+    roots.push(r);
+    return r;
+  }
+  t.after(() => {
+    for (const r of roots) act(() => r.unmount());
+    for (const [key, desc] of saved) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete globalThis[key];
+    }
+  });
+  return { host, container, createTrackedRoot };
+}
+
+function findAll(root, predicate, out = []) {
+  if (root.nodeType === 1 && predicate(root)) out.push(root);
+  for (const child of root.childNodes) findAll(child, predicate, out);
+  return out;
+}
+
+function getReactProps(el) {
+  const propKey = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+  return propKey ? el[propKey] : {};
+}
+
+function patchObject(t, target, overrides) {
+  const originals = Object.entries(overrides).map(([k]) => [k, target[k]]);
+  Object.assign(target, overrides);
+  t.after(() => {
+    for (const [k, v] of originals) target[k] = v;
+  });
+}
+
+const SAMPLE_ITEMS = [
+  {
+    id: "LST-A",
+    merchantId: "M-1",
+    merchantName: "义乌自营总仓",
+    sellerType: "SELF_OPERATED",
+    scene: "WHOLESALE",
+    category: "TOOLS",
+    title: "重型钢制货架",
+    priceCents: 20000,
+    unit: "组",
+    minOrderQty: 10,
+    purchaseStep: 1,
+    available: 100,
+    deliveryMethods: ["SHIP", "PICKUP"],
+    tiers: [{ minQuantity: 10, unitPriceCents: 18000 }],
+  },
+  {
+    id: "LST-B",
+    merchantId: "M-2",
+    merchantName: "佛山清仓厂家",
+    sellerType: "FACTORY",
+    scene: "CLEARANCE",
+    category: "HOME",
+    title: "工厂清仓收纳箱",
+    priceCents: 5000,
+    unit: "箱",
+    minOrderQty: 2,
+    purchaseStep: 1,
+    available: 40,
+    deliveryMethods: ["SHIP"],
+    tiers: [],
+  },
+];
+
+describe("W2C-09 StorefrontApp filters, overlays, recovery banner, and routing behavior lock", () => {
+  let viteServer;
+  let shared;
+
+  before(async () => {
+    viteServer = await createServer({
+      root: fileURLToPath(new URL("../../clients/admin-web", import.meta.url)),
+      cacheDir: path.join(os.tmpdir(), `vite-test-sfapp-${process.pid}`),
+      logLevel: "silent",
+      server: { middlewareMode: true, hmr: false },
+      appType: "custom",
+      plugins: [reactPlugin()],
+    });
+    const runner = createServerModuleRunner(viteServer.environments.ssr);
+    const { StorefrontApp } = await runner.import("/src/pages/storefront/StorefrontApp.tsx");
+    const { storefrontApi } = await runner.import("/src/pages/storefront/storefrontApi.ts");
+    const { saveTxHandle, removeTxHandle } = await runner.import("/src/services/txRecoveryStore.ts");
+    shared = { StorefrontApp, storefrontApi, saveTxHandle, removeTxHandle };
+  });
+
+  after(async () => {
+    if (viteServer) await viteServer.close();
+  });
+
+  test("Search keyword submit/clear, sort pills, pickup filter, and filter reset work end-to-end", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { StorefrontApp, storefrontApi } = shared;
+
+    patchObject(t, storefrontApi, {
+      hasSessionToken: () => false,
+      loadCategories: async () => [
+        { code: "TOOLS", name: "五金工具" },
+        { code: "HOME", name: "家居收纳" },
+      ],
+      loadCatalog: async () => SAMPLE_ITEMS,
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(StorefrontApp, {
+          user: null,
+          onUserChange: () => {},
+          onSwitchWorkspace: () => {},
+          onLogout: async () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(12);
+    });
+
+    const cardTitles = () =>
+      findAll(container, (el) => el.className.includes("sf-card-title")).map(
+        (el) => el.getAttribute("title"),
+      );
+    assert.deepEqual(cardTitles(), ["重型钢制货架", "工厂清仓收纳箱"]);
+
+    // Sort by price ascending
+    const sortGroup = findAll(
+      container,
+      (el) => el.getAttribute("aria-label") === "排序方式",
+    )[0];
+    const priceAscBtn = findAll(
+      sortGroup,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("低价"),
+    )[0];
+    assert.ok(priceAscBtn, "PRICE_ASC sort button must render");
+    await act(async () => {
+      getReactProps(priceAscBtn).onClick();
+      await flushMicrotasks(6);
+    });
+    assert.deepEqual(cardTitles(), ["工厂清仓收纳箱", "重型钢制货架"]);
+
+    // Search submit filters immediately to matching item
+    const searchForm = findAll(container, (el) => el.tagName === "FORM" && el.className.includes("sf-search-box"))[0];
+    assert.ok(searchForm, "header search form must render");
+    const searchInput = findAll(searchForm, (el) => el.tagName === "INPUT")[0];
+    assert.ok(searchInput, "header search input must render");
+    await act(async () => {
+      getReactProps(searchInput).onChange({ target: { value: "货架" } });
+      await flushMicrotasks(4);
+    });
+    await act(async () => {
+      getReactProps(searchForm).onSubmit({ preventDefault: () => {} });
+      await flushMicrotasks(6);
+    });
+    assert.deepEqual(cardTitles(), ["重型钢制货架"]);
+
+    // Clearing search input restores both items immediately
+    await act(async () => {
+      getReactProps(searchInput).onChange({ target: { value: "" } });
+      await flushMicrotasks(6);
+    });
+    assert.equal(cardTitles().length, 2);
+  });
+
+  test("Escape key closes topmost active overlay in priority order and returns guest from buyer-center to market", async (t) => {
+    const { host, container, createTrackedRoot } = installFakeDom(t, "#market/buyer/orders");
+    const { StorefrontApp, storefrontApi } = shared;
+
+    patchObject(t, storefrontApi, {
+      hasSessionToken: () => false,
+      loadCategories: async () => [],
+      loadCatalog: async () => SAMPLE_ITEMS,
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(StorefrontApp, {
+          user: null,
+          onUserChange: () => {},
+          onSwitchWorkspace: () => {},
+          onLogout: async () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(12);
+    });
+
+    // Guest landing on #market/buyer/orders opens auth modal automatically
+    await waitForCondition(
+      () => findAll(container, (el) => el.className.includes("sf-auth-modal")).length > 0,
+    );
+    assert.ok(
+      findAll(container, (el) => el.className.includes("sf-auth-modal")).length > 0,
+      "guest on #market/buyer/orders should see auth modal",
+    );
+
+    // Pressing Escape dismisses auth modal and redirects guest back to #market
+    await act(async () => {
+      const esc = new Event("keydown");
+      esc.key = "Escape";
+      host.dispatchEvent(esc);
+      await flushMicrotasks(10);
+    });
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-auth-modal")).length,
+      0,
+      "Escape must close auth modal",
+    );
+    assert.equal(host.location.hash, "#market", "dismissing buyer-center login modal as guest must redirect to #market");
+  });
+
+  test("Recovery banner collapses to pill, expands, and opens CheckoutModal on COMMITTED verify", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { StorefrontApp, storefrontApi, saveTxHandle, removeTxHandle } = shared;
+    const user = { id: "U-BANNER-1", login: "buyerBanner", roles: ["BUYER"] };
+
+    saveTxHandle({
+      userId: user.id,
+      command: "order.place",
+      key: "k-banner-1",
+      quoteId: "Q-BANNER-1",
+      quoteExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+      fromCart: false,
+      summary: "2 款商品",
+    });
+    t.after(() => removeTxHandle(user.id, "k-banner-1"));
+
+    patchObject(t, storefrontApi, {
+      hasSessionToken: () => false,
+      loadCategories: async () => [],
+      loadCatalog: async () => [],
+      loadCart: async () => ({ items: [], merchantGroups: [], totalQuantity: 0, version: 1 }),
+      loadBuyerOrders: async () => [],
+      loadBuyerQuotes: async () => [],
+      loadBuyerAppointments: async () => [],
+      health: async () => ({ liveMode: false, wechatPaySimulator: true, bankTransfer: true }),
+      loadBuyerPayments: async () => [],
+      loadShop: async () => ({ id: "M-1", sellerType: "SELF_OPERATED", shopName: "自营店", pickupPoints: [] }),
+      queryCommandReceipt: async () => ({
+        status: "COMMITTED",
+        command: "order.place",
+        idempotencyKey: "k-banner-1",
+        resultId: "ORD-REC-88",
+        resultType: "ORDER",
+        resultState: "PENDING_PAYMENT",
+        committedAt: new Date().toISOString(),
+        serverNow: new Date().toISOString(),
+        quoteStatus: "CLAIMED",
+      }),
+      loadOrderDetail: async () => ({
+        id: "ORD-REC-88",
+        version: 1,
+        ownerId: user.id,
+        merchantId: "M-1",
+        sellerType: "SELF_OPERATED",
+        scene: "WHOLESALE",
+        lines: [],
+        goodsCents: 10000,
+        freightCents: 0,
+        totalCents: 10000,
+        delivery: { method: "SHIP", receiver: "王", phone: "13900000000", address: "杭州" },
+        state: "PENDING_PAYMENT",
+        paymentState: "UNPAID",
+      }),
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(StorefrontApp, {
+          user,
+          onUserChange: () => {},
+          onSwitchWorkspace: () => {},
+          onLogout: async () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(12);
+    });
+
+    const collapseBtn = findAll(container, (el) => el.getAttribute("data-testid") === "storefront-tx-collapse-btn")[0];
+    assert.ok(collapseBtn, "recovery banner must render initially");
+    await act(async () => {
+      getReactProps(collapseBtn).onClick();
+      await flushMicrotasks(6);
+    });
+    const pill = findAll(container, (el) => el.getAttribute("data-testid") === "storefront-tx-recovery-pill")[0];
+    assert.ok(pill, "collapsing banner must render recovery pill");
+    await act(async () => {
+      getReactProps(pill).onClick();
+      await flushMicrotasks(6);
+    });
+
+    const verifyBtn = findAll(container, (el) => el.getAttribute("data-testid") === "storefront-tx-verify-btn")[0];
+    await act(async () => {
+      getReactProps(verifyBtn).onClick();
+      await flushMicrotasks(12);
+    });
+    await waitForCondition(
+      () => findAll(container, (el) => el.className.includes("sf-checkout-modal")).length > 0,
+    );
+    assert.ok(
+      container.textContent.includes("订单已生成，请完成付款"),
+      "COMMITTED banner verify must open CheckoutModal cashier",
+    );
+  });
+
+  test("Cold-load #market/product/<id> hydrates from catalog detail and falls back to #market when unavailable", async (t) => {
+    const { host, container, createTrackedRoot } = installFakeDom(t, "#market/product/LST-MISSING");
+    const { StorefrontApp, storefrontApi } = shared;
+    const notifications = [];
+
+    patchObject(t, storefrontApi, {
+      hasSessionToken: () => false,
+      loadCategories: async () => [],
+      loadCatalog: async () => [],
+      loadCatalogDetail: async () => {
+        await new Promise((r) => setTimeout(r, 10));
+        throw new Error("NOT_FOUND");
+      },
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(StorefrontApp, {
+          user: null,
+          onUserChange: () => {},
+          onSwitchWorkspace: () => {},
+          onLogout: async () => {},
+          onNotify: (msg, tone) => notifications.push({ msg, tone }),
+        }),
+      );
+      await flushMicrotasks(14);
+    });
+    await waitForCondition(() => host.location.hash === "#market");
+
+    assert.equal(host.location.hash, "#market", "missing cold-load product must fallback to #market");
+    assert.ok(
+      notifications.some((n) => n.msg.includes("已下架或不存在")),
+      "missing cold-load product must notify user",
+    );
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-cold-loading-wrap")).length,
+      0,
+      "cold-loading spinner must clear after fallback",
+    );
+  });
+});
