@@ -1,10 +1,9 @@
-import { useReducer, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { Icon } from "../../../components/ui";
 import { api } from "../../../services/api";
 import type { SupplierItem } from "../../../types";
 import { FulfillmentModeFields } from "../FulfillmentModeFields";
-import type { GalleryImageItem } from "../ProductGalleryUploader";
-import { formatMerchantError, uploadProductImage } from "../merchantApi";
+import { formatMerchantError } from "../merchantApi";
 import {
   reviseClearanceLot,
   type ClearanceLotRecord,
@@ -12,6 +11,11 @@ import {
 import { suspendMerchantListing } from "../api/merchantListingApi";
 import { SupplierDrawer } from "../shared";
 import { effectiveLotState, statusLabel } from "./clearanceHelpers";
+import {
+  createClearanceBlobRegistry,
+  uploadClearanceGalleryFiles,
+  type ClearanceBlobRegistry,
+} from "./clearanceBlobGuard";
 import {
   clearanceReviseFormReducer,
   createInitialClearanceReviseState,
@@ -53,6 +57,26 @@ export function ClearanceReviseDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const mountedRef = useRef(true);
+  const uploadingRef = useRef(false);
+  const busyRef = useRef(false);
+  const blobRegistryRef = useRef<ClearanceBlobRegistry | null>(null);
+
+  const getBlobRegistry = (): ClearanceBlobRegistry => {
+    if (!blobRegistryRef.current) {
+      blobRegistryRef.current = createClearanceBlobRegistry();
+    }
+    return blobRegistryRef.current;
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      blobRegistryRef.current?.revokeAll();
+    };
+  }, []);
+
   const showStock = canReadInventory && lot.hasInventory;
   const isPublished = lot.listingState === "PUBLISHED";
   const isSoldTakeAll =
@@ -65,66 +89,108 @@ export function ClearanceReviseDrawer({
   const dirty = isClearanceReviseDirty(form, lot, canEditFields, initialInputs);
 
   const addFiles = async (files: File[]) => {
+    if (uploadingRef.current || busyRef.current) return;
     if (form.images.length + files.length > 8) {
       setError("最多保留 8 张实拍图片");
       return;
     }
+    uploadingRef.current = true;
     setUploading(true);
     setError("");
     try {
-      const added: GalleryImageItem[] = [];
-      for (const f of files) {
-        const id = api.isLive()
-          ? await uploadProductImage(f)
-          : `mock_rev_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-        added.push({
-          id,
-          name: f.name,
-          previewUrl: URL.createObjectURL(f),
-        });
-      }
+      const added = await uploadClearanceGalleryFiles(files, {
+        mockPrefix: "mock_rev",
+        isMounted: () => mountedRef.current,
+        registry: getBlobRegistry(),
+      });
+      if (!added || !mountedRef.current) return;
       dispatch({ type: "APPEND_IMAGES", items: added });
     } catch (cause) {
-      setError(formatMerchantError(cause, "图片上传失败"));
+      if (mountedRef.current) {
+        setError(formatMerchantError(cause, "图片上传失败"));
+      }
     } finally {
-      setUploading(false);
+      uploadingRef.current = false;
+      if (mountedRef.current) {
+        setUploading(false);
+      }
     }
+  };
+
+  const removeImage = (id: string) => {
+    const target = form.images.find((item) => item.id === id);
+    getBlobRegistry().revoke(target?.previewUrl);
+    dispatch({ type: "REMOVE_IMAGE", id });
   };
 
   const runRestock = onRestock
     ? async (quantity: number, reason: string) => {
+        if (busyRef.current || uploadingRef.current) return;
+        busyRef.current = true;
         setBusy(true);
         try {
           await onRestock(quantity, reason);
         } catch (cause) {
-          setError(formatMerchantError(cause, "返仓登记失败"));
+          if (mountedRef.current) {
+            setError(formatMerchantError(cause, "返仓登记失败"));
+          }
         } finally {
-          setBusy(false);
+          busyRef.current = false;
+          if (mountedRef.current) {
+            setBusy(false);
+          }
         }
       }
     : undefined;
 
+  const handleResubmit = async () => {
+    if (busyRef.current || uploadingRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await onResubmit();
+    } catch (cause) {
+      if (mountedRef.current) {
+        setError(formatMerchantError(cause, "重新提审失败"));
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setBusy(false);
+      }
+    }
+  };
+
   const submitRevise = async () => {
-    if (!canEditFields) return;
+    if (!canEditFields || busyRef.current || uploadingRef.current) return;
     const validated = validateClearanceReviseForm({ form, lot });
     if (!validated.ok) {
       setError(validated.error);
       return;
     }
+    busyRef.current = true;
     setError("");
     setBusy(true);
     try {
       if (api.isLive()) {
         if (isPublished) {
           await suspendMerchantListing(lot.listingId, "商家下架调整清仓信息");
+          if (!mountedRef.current) return;
         }
         await reviseClearanceLot(validated.payload);
       }
+      if (!mountedRef.current) return;
+      getBlobRegistry().handoffToCache(form.images);
       await onRevised(isPublished);
     } catch (cause) {
-      setError(formatMerchantError(cause, "修订清仓批次失败"));
+      if (mountedRef.current) {
+        setError(formatMerchantError(cause, "修订清仓批次失败"));
+      }
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setBusy(false);
+      }
     }
   };
 
@@ -148,7 +214,7 @@ export function ClearanceReviseDrawer({
           canEditFields={canEditFields}
           hasReserved={hasReserved}
           isSoldTakeAll={isSoldTakeAll}
-          busy={busy}
+          busy={busy || uploading}
           onRunRestock={runRestock}
         />
 
@@ -187,7 +253,7 @@ export function ClearanceReviseDrawer({
           notExpired={notExpired}
           uploading={uploading}
           onAddFiles={addFiles}
-          onRemoveImage={(id) => dispatch({ type: "REMOVE_IMAGE", id })}
+          onRemoveImage={removeImage}
           dispatch={dispatch}
         />
 
@@ -213,8 +279,8 @@ export function ClearanceReviseDrawer({
             <button
               type="button"
               className="supplier-outline-button"
-              disabled={busy}
-              onClick={() => void onResubmit()}
+              disabled={busy || uploading}
+              onClick={() => void handleResubmit()}
             >
               直接重新提审
             </button>

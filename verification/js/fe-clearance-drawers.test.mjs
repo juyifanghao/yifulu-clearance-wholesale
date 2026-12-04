@@ -768,3 +768,424 @@ test("ClearanceReviseDrawer mounted auto-suspends PUBLISHED lot before clearance
     });
   }
 });
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test("FT-07a-fix: ClearanceCreateDrawer revokes owned blob URLs on remove/unmount and aborts mid-upload on unmount", async (t) => {
+  const dom = createMiniDomEnv(t);
+  const { createdUrls, revokedUrls } = patchApiAndUrls(t);
+
+  const root = createRoot(dom.container);
+  await act(async () => {
+    root.render(
+      React.createElement(ClearanceCreateDrawer, {
+        merchantId: "m_cl_1",
+        categoryOptions: BASE_CATEGORIES,
+        approvedCategories: ["EQUIPMENT"],
+        suppliers: BASE_SUPPLIERS,
+        canCreate: true,
+        onClose: () => {},
+        onCreated: () => {},
+      }),
+    );
+    await dom.flush();
+  });
+
+  const fileInput = dom.findAll(
+    dom.container,
+    (n) => n.getAttribute?.("aria-label") === "上传商品实拍图片",
+  )[0];
+  await act(async () => {
+    await dom.uploadFiles(fileInput, [
+      new File([new Uint8Array(16).fill(1)], "a.jpg", { type: "image/jpeg" }),
+      new File([new Uint8Array(16).fill(2)], "b.jpg", { type: "image/jpeg" }),
+    ]);
+    await dom.flush();
+  });
+  assert.equal(createdUrls.length, 2);
+
+  const removeFirst = dom.findAll(
+    dom.container,
+    (n) => n.getAttribute?.("aria-label") === "移除第1张图片",
+  )[0];
+  await act(async () => {
+    dom.click(removeFirst);
+    await dom.flush();
+  });
+  assert.deepEqual(revokedUrls, [createdUrls[0]]);
+
+  await act(async () => {
+    root.unmount();
+    await dom.flush();
+  });
+  assert.deepEqual(revokedUrls, [createdUrls[0], createdUrls[1]]);
+
+  // Multi-file upload aborted mid-flight on unmount
+  const firstUpload = deferred();
+  const uploadedNames = [];
+  const env2 = patchApiAndUrls(t, {
+    uploadEvidence: async (file) => {
+      uploadedNames.push(file.name);
+      if (file.name === "c.jpg") return firstUpload.promise;
+      return { id: `ev_${file.name}` };
+    },
+  });
+  const root2 = createRoot(dom.container);
+  await act(async () => {
+    root2.render(
+      React.createElement(ClearanceCreateDrawer, {
+        merchantId: "m_cl_1",
+        categoryOptions: BASE_CATEGORIES,
+        approvedCategories: ["EQUIPMENT"],
+        suppliers: BASE_SUPPLIERS,
+        canCreate: true,
+        onClose: () => {},
+        onCreated: () => {},
+      }),
+    );
+    await dom.flush();
+  });
+  const fileInput2 = dom.findAll(
+    dom.container,
+    (n) => n.getAttribute?.("aria-label") === "上传商品实拍图片",
+  )[0];
+  let uploadPromise;
+  await act(async () => {
+    uploadPromise = dom.uploadFiles(fileInput2, [
+      new File([new Uint8Array(16).fill(3)], "c.jpg", { type: "image/jpeg" }),
+      new File([new Uint8Array(16).fill(4)], "d.jpg", { type: "image/jpeg" }),
+    ]);
+    await dom.flush();
+  });
+  await act(async () => {
+    root2.unmount();
+    await dom.flush();
+  });
+  await act(async () => {
+    firstUpload.resolve({ id: "ev_c.jpg" });
+    await uploadPromise;
+    await dom.flush();
+  });
+  assert.deepEqual(uploadedNames, ["c.jpg"]);
+  assert.equal(env2.createdUrls.length, env2.revokedUrls.length);
+});
+
+test("FT-07a-fix: ClearanceCreateDrawer blocks same-frame double submit, hands off blobs on save, and suppresses onCreated after unmount", async (t) => {
+  const dom = createMiniDomEnv(t);
+  const firstSubmit = deferred();
+  const commands = [];
+  const { createdUrls, revokedUrls, cachedUrls } = patchApiAndUrls(t, {
+    runCommand: async (name, payload) => {
+      commands.push({ name, payload });
+      return firstSubmit.promise;
+    },
+  });
+
+  let createdCalls = 0;
+  const root = createRoot(dom.container);
+  await act(async () => {
+    root.render(
+      React.createElement(ClearanceCreateDrawer, {
+        merchantId: "m_cl_1",
+        categoryOptions: BASE_CATEGORIES,
+        approvedCategories: ["EQUIPMENT"],
+        suppliers: BASE_SUPPLIERS,
+        canCreate: true,
+        onClose: () => {},
+        onCreated: async () => {
+          createdCalls += 1;
+        },
+      }),
+    );
+    await dom.flush();
+  });
+
+  const findBtn = (text) =>
+    dom.findAll(
+      dom.container,
+      (n) => n.tagName === "BUTTON" && n.textContent.trim() === text,
+    )[0];
+  const findByAria = (label) =>
+    dom.findAll(
+      dom.container,
+      (n) => n.getAttribute?.("aria-label") === label,
+    )[0];
+
+  await act(async () => {
+    dom.changeValue(findByAria("清仓批次标题"), "双击互斥测试批次");
+    await dom.uploadFiles(findByAria("上传商品实拍图片"), [
+      new File([new Uint8Array(16).fill(5)], "save.jpg", { type: "image/jpeg" }),
+    ]);
+    await dom.flush();
+  });
+
+  // Same-frame double click -> strictly 1 clearance.create
+  const submitBtn = findBtn("确认发布清仓批次");
+  await act(async () => {
+    dom.click(submitBtn);
+    dom.click(submitBtn);
+    await dom.flush();
+  });
+  assert.equal(commands.length, 1);
+
+  await act(async () => {
+    firstSubmit.resolve({ id: "lot_ok" });
+    await dom.flush();
+  });
+  assert.equal(createdCalls, 1);
+  assert.equal(cachedUrls.get("ev_save.jpg"), createdUrls[0]);
+
+  await act(async () => {
+    root.unmount();
+    await dom.flush();
+  });
+  // Handed-off blob URL must NOT be revoked on post-success unmount
+  assert.deepEqual(revokedUrls, []);
+
+  // Second mount: unmount while clearance.create is in flight -> suppress onCreated & revoke blob
+  const inflightCreate = deferred();
+  let createdCalls2 = 0;
+  const env2 = patchApiAndUrls(t, {
+    runCommand: async () => inflightCreate.promise,
+  });
+  const root2 = createRoot(dom.container);
+  await act(async () => {
+    root2.render(
+      React.createElement(ClearanceCreateDrawer, {
+        merchantId: "m_cl_1",
+        categoryOptions: BASE_CATEGORIES,
+        approvedCategories: ["EQUIPMENT"],
+        suppliers: BASE_SUPPLIERS,
+        canCreate: true,
+        onClose: () => {},
+        onCreated: async () => {
+          createdCalls2 += 1;
+        },
+      }),
+    );
+    await dom.flush();
+  });
+  await act(async () => {
+    dom.changeValue(findByAria("清仓批次标题"), "卸载拦截测试");
+    await dom.uploadFiles(findByAria("上传商品实拍图片"), [
+      new File([new Uint8Array(16).fill(6)], "unmount.jpg", {
+        type: "image/jpeg",
+      }),
+    ]);
+    await dom.flush();
+  });
+  await act(async () => {
+    dom.click(findBtn("确认发布清仓批次"));
+    await dom.flush();
+  });
+  await act(async () => {
+    root2.unmount();
+    await dom.flush();
+  });
+  await act(async () => {
+    inflightCreate.resolve({ id: "lot_late" });
+    await dom.flush();
+  });
+  assert.equal(createdCalls2, 0);
+  assert.deepEqual(env2.revokedUrls, [env2.createdUrls[0]]);
+});
+
+test("FT-07a-fix: ClearanceReviseDrawer blocks same-frame double submit/restock/resubmit and revokes removed blobs", async (t) => {
+  const dom = createMiniDomEnv(t);
+  const reviseGate = deferred();
+  const restockGate = deferred();
+  const resubmitGate = deferred();
+  const commands = [];
+  const { createdUrls, revokedUrls } = patchApiAndUrls(t, {
+    runCommand: async (name, payload) => {
+      commands.push({ name, payload });
+      return reviseGate.promise;
+    },
+  });
+
+  let restockCount = 0;
+  let resubmitCount = 0;
+  const root = createRoot(dom.container);
+  try {
+    await act(async () => {
+      root.render(
+        React.createElement(ClearanceReviseDrawer, {
+          lot: makeLot({ listingState: "SUSPENDED" }),
+          suppliers: BASE_SUPPLIERS,
+          canEdit: true,
+          canReadInventory: true,
+          onClose: () => {},
+          onResubmit: async () => {
+            resubmitCount += 1;
+            await resubmitGate.promise;
+          },
+          onRestock: async () => {
+            restockCount += 1;
+            await restockGate.promise;
+          },
+          onRevised: async () => {},
+        }),
+      );
+      await dom.flush();
+    });
+
+    const findBtn = (text) =>
+      dom.findAll(
+        dom.container,
+        (n) => n.tagName === "BUTTON" && n.textContent.trim() === text,
+      )[0];
+    const findByAria = (label) =>
+      dom.findAll(
+        dom.container,
+        (n) => n.getAttribute?.("aria-label") === label,
+      )[0];
+
+    // Upload then remove local image -> immediate revoke
+    await act(async () => {
+      await dom.uploadFiles(findByAria("上传商品实拍图片"), [
+        new File([new Uint8Array(16).fill(7)], "rev.jpg", { type: "image/jpeg" }),
+      ]);
+      await dom.flush();
+    });
+    assert.equal(createdUrls.length, 1);
+    await act(async () => {
+      dom.click(findByAria("移除第2张图片"));
+      await dom.flush();
+    });
+    assert.deepEqual(revokedUrls, [createdUrls[0]]);
+
+    // Same-frame double click on restock -> 1 call
+    const reasonInput = dom.findAll(
+      dom.container,
+      (n) => n.tagName === "INPUT" && n.parentNode?.textContent.includes("返仓原因"),
+    )[0];
+    await act(async () => {
+      dom.changeValue(reasonInput, "核验无损");
+      await dom.flush();
+    });
+    const restockBtn = findBtn("确认实物返仓");
+    await act(async () => {
+      dom.click(restockBtn);
+      dom.click(restockBtn);
+      await dom.flush();
+    });
+    assert.equal(restockCount, 1);
+    await act(async () => {
+      restockGate.resolve();
+      await dom.flush();
+    });
+
+    // Same-frame double click on resubmit -> 1 call
+    const resubmitBtn = findBtn("直接重新提审");
+    await act(async () => {
+      dom.click(resubmitBtn);
+      dom.click(resubmitBtn);
+      await dom.flush();
+    });
+    assert.equal(resubmitCount, 1);
+    await act(async () => {
+      resubmitGate.resolve();
+      await dom.flush();
+    });
+
+    // Same-frame double click on revise -> 1 clearance.revise
+    const saveBtn = findBtn("保存修订并重新送审");
+    await act(async () => {
+      dom.click(saveBtn);
+      dom.click(saveBtn);
+      await dom.flush();
+    });
+    assert.equal(commands.length, 1);
+    await act(async () => {
+      reviseGate.resolve({});
+      await dom.flush();
+    });
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+  }
+});
+
+test("FT-07a-fix: ClearanceReviseDrawer unmounting mid-suspend aborts clearance.revise, suppresses onRevised, and revokes local blobs", async (t) => {
+  const dom = createMiniDomEnv(t);
+  const suspendGate = deferred();
+  const commands = [];
+  const { createdUrls, revokedUrls } = patchApiAndUrls(t, {
+    runCommand: async (name, payload) => {
+      commands.push({ name, payload });
+      if (name === "listing.suspend") return suspendGate.promise;
+      return {};
+    },
+  });
+
+  let revisedCount = 0;
+  const root = createRoot(dom.container);
+  await act(async () => {
+    root.render(
+      React.createElement(ClearanceReviseDrawer, {
+        lot: makeLot({ listingState: "PUBLISHED" }),
+        suppliers: BASE_SUPPLIERS,
+        canEdit: true,
+        canReadInventory: true,
+        onClose: () => {},
+        onResubmit: async () => {},
+        onRevised: async () => {
+          revisedCount += 1;
+        },
+      }),
+    );
+    await dom.flush();
+  });
+
+  const findBtn = (text) =>
+    dom.findAll(
+      dom.container,
+      (n) => n.tagName === "BUTTON" && n.textContent.trim() === text,
+    )[0];
+  const findByAria = (label) =>
+    dom.findAll(
+      dom.container,
+      (n) => n.getAttribute?.("aria-label") === label,
+    )[0];
+
+  await act(async () => {
+    await dom.uploadFiles(findByAria("上传商品实拍图片"), [
+      new File([new Uint8Array(16).fill(8)], "mid.jpg", { type: "image/jpeg" }),
+    ]);
+    await dom.flush();
+  });
+  await act(async () => {
+    dom.click(findBtn("下架并保存修改"));
+    await dom.flush();
+  });
+  assert.deepEqual(
+    commands.map((c) => c.name),
+    ["listing.suspend"],
+  );
+
+  // Unmount while listing.suspend is in flight
+  await act(async () => {
+    root.unmount();
+    await dom.flush();
+  });
+  await act(async () => {
+    suspendGate.resolve({});
+    await dom.flush();
+  });
+
+  assert.deepEqual(
+    commands.map((c) => c.name),
+    ["listing.suspend"],
+  );
+  assert.equal(revisedCount, 0);
+  assert.deepEqual(revokedUrls, [createdUrls[0]]);
+});

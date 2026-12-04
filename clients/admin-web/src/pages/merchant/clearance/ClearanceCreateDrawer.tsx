@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Icon } from "../../../components/ui";
 import { api } from "../../../services/api";
 import type { CategoryOption, SupplierItem } from "../../../types";
 import { FulfillmentModeFields } from "../FulfillmentModeFields";
-import type { GalleryImageItem } from "../ProductGalleryUploader";
-import { formatMerchantError, uploadProductImage } from "../merchantApi";
+import { formatMerchantError } from "../merchantApi";
 import { createClearanceLot } from "../api/merchantClearanceApi";
 import { SupplierDrawer } from "../shared";
+import {
+  createClearanceBlobRegistry,
+  uploadClearanceGalleryFiles,
+  type ClearanceBlobRegistry,
+} from "./clearanceBlobGuard";
 import {
   clearanceCreateFormReducer,
   createInitialClearanceCreateState,
@@ -56,6 +60,26 @@ export function ClearanceCreateDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
+  const mountedRef = useRef(true);
+  const uploadingRef = useRef(false);
+  const submittingRef = useRef(false);
+  const blobRegistryRef = useRef<ClearanceBlobRegistry | null>(null);
+
+  const getBlobRegistry = (): ClearanceBlobRegistry => {
+    if (!blobRegistryRef.current) {
+      blobRegistryRef.current = createClearanceBlobRegistry();
+    }
+    return blobRegistryRef.current;
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      blobRegistryRef.current?.revokeAll();
+    };
+  }, []);
+
   useEffect(() => {
     if (
       selectableCategories.length > 0 &&
@@ -71,33 +95,42 @@ export function ClearanceCreateDrawer({
   const dirty = isClearanceCreateDirty(form);
 
   const addFiles = async (files: File[]) => {
+    if (uploadingRef.current || submittingRef.current) return;
     if (form.images.length + files.length > 8) {
       setError("最多可上传 8 张清仓实拍图片");
       return;
     }
+    uploadingRef.current = true;
     setError("");
     setUploading(true);
     try {
-      const next: GalleryImageItem[] = [];
-      for (const file of files) {
-        const id = api.isLive()
-          ? await uploadProductImage(file)
-          : `mock_lot_img_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-        next.push({
-          id,
-          name: file.name,
-          previewUrl: URL.createObjectURL(file),
-        });
-      }
+      const next = await uploadClearanceGalleryFiles(files, {
+        mockPrefix: "mock_lot_img",
+        isMounted: () => mountedRef.current,
+        registry: getBlobRegistry(),
+      });
+      if (!next || !mountedRef.current) return;
       dispatch({ type: "APPEND_IMAGES", items: next });
     } catch (cause) {
-      setError(formatMerchantError(cause, "实拍图片上传失败"));
+      if (mountedRef.current) {
+        setError(formatMerchantError(cause, "实拍图片上传失败"));
+      }
     } finally {
-      setUploading(false);
+      uploadingRef.current = false;
+      if (mountedRef.current) {
+        setUploading(false);
+      }
     }
   };
 
+  const removeImage = (id: string) => {
+    const target = form.images.find((item) => item.id === id);
+    getBlobRegistry().revoke(target?.previewUrl);
+    dispatch({ type: "REMOVE_IMAGE", id });
+  };
+
   const submit = async () => {
+    if (submittingRef.current || uploadingRef.current) return;
     const validated = validateClearanceCreateForm({
       form,
       merchantId,
@@ -109,17 +142,25 @@ export function ClearanceCreateDrawer({
       return;
     }
 
+    submittingRef.current = true;
     setError("");
     setSubmitting(true);
     try {
       if (api.isLive()) {
         await createClearanceLot(validated.payload);
       }
+      if (!mountedRef.current) return;
+      getBlobRegistry().handoffToCache(form.images);
       await onCreated();
     } catch (cause) {
-      setError(formatMerchantError(cause, "发布清仓批次失败"));
+      if (mountedRef.current) {
+        setError(formatMerchantError(cause, "发布清仓批次失败"));
+      }
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -170,7 +211,7 @@ export function ClearanceCreateDrawer({
           uploading={uploading}
           onToggleMoreTerms={() => setShowMoreTerms((prev) => !prev)}
           onAddFiles={addFiles}
-          onRemoveImage={(id) => dispatch({ type: "REMOVE_IMAGE", id })}
+          onRemoveImage={removeImage}
           dispatch={dispatch}
         />
 
