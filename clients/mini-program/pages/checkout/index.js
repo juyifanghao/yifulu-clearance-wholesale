@@ -67,6 +67,11 @@ function persistContactDraft(receiver, phone, address) {
 Page({
   /** @type {number | null} */
   _previewTimer: null,
+  _unloaded: false,
+  _contextSeq: 0,
+  _previewSeq: 0,
+  _activePreviewSeq: 0,
+  _submitting: false,
   data: {
     selections: [],
     fromCart: false,
@@ -120,6 +125,7 @@ Page({
     return synced.pending;
   },
   onLoad() {
+    this._unloaded = false;
     const selections = wx.getStorageSync(CHECKOUT_SELECTIONS_KEY) || [];
     const fromCart = Boolean(wx.getStorageSync(CHECKOUT_FROM_CART_KEY));
     const contactKey = contactStorageKey();
@@ -160,18 +166,32 @@ Page({
       }
     }
   },
+  _invalidatePreview(patch) {
+    if (this._previewTimer && typeof clearTimeout === "function") {
+      clearTimeout(this._previewTimer);
+      this._previewTimer = null;
+    }
+    this._previewSeq = (this._previewSeq || 0) + 1;
+    if (this._activePreviewSeq > 0 && !this._submitting) {
+      this._activePreviewSeq = 0;
+      if (patch && typeof patch === "object") {
+        patch.busy = false;
+      }
+    }
+  },
   onUnload() {
+    this._unloaded = true;
+    this._contextSeq = (this._contextSeq || 0) + 1;
+    this._previewSeq = (this._previewSeq || 0) + 1;
+    this._activePreviewSeq = 0;
     if (this._previewTimer && typeof clearTimeout === "function") {
       clearTimeout(this._previewTimer);
       this._previewTimer = null;
     }
   },
   enterUnavailableState(cause) {
-    if (this._previewTimer && typeof clearTimeout === "function") {
-      clearTimeout(this._previewTimer);
-      this._previewTimer = null;
-    }
-    this.setData({
+    this._contextSeq = (this._contextSeq || 0) + 1;
+    const patch = {
       listingUnavailable: true,
       blockedReason: resolveListingUnavailableMessage(cause),
       contextLoading: false,
@@ -196,7 +216,9 @@ Page({
       negotiatedQuoteFailed: false,
       error: "",
       errorRef: "",
-    });
+    };
+    this._invalidatePreview(patch);
+    this.setData(patch);
   },
   canAutoPreview() {
     if (
@@ -244,6 +266,8 @@ Page({
     return Promise.resolve();
   },
   async loadContext(selections) {
+    const ctxSeq = (this._contextSeq || 0) + 1;
+    this._contextSeq = ctxSeq;
     this.setData({
       contextLoading: true,
       contextLoadFailed: false,
@@ -257,6 +281,9 @@ Page({
           api.request("/api/catalog/" + encodeURIComponent(s.listingId)),
         ),
       );
+      if (this._unloaded || ctxSeq !== this._contextSeq) {
+        return;
+      }
       let failedCount = 0;
       let unavailableError = null;
       const details = settled.map((entry) => {
@@ -375,11 +402,17 @@ Page({
             "/api/shops/" + encodeURIComponent(valid[0].merchantId),
           );
         } catch (shopErr) {
+          if (this._unloaded || ctxSeq !== this._contextSeq) {
+            return;
+          }
           if (isListingUnavailableError(shopErr)) {
             this.enterUnavailableState(shopErr);
             return;
           }
           shop = null;
+        }
+        if (this._unloaded || ctxSeq !== this._contextSeq) {
+          return;
         }
         if (shop) {
           shopName = shop.shopName || shopName;
@@ -440,6 +473,9 @@ Page({
         await this.preview();
       }
     } catch (err) {
+      if (this._unloaded || ctxSeq !== this._contextSeq) {
+        return;
+      }
       if (isListingUnavailableError(err)) {
         this.enterUnavailableState(err);
         return;
@@ -462,6 +498,7 @@ Page({
       priceDiffNotice: null,
       cartChangeNotice: null,
     });
+    this._invalidatePreview(patch);
     this.setData(patch);
     persistContactDraft(this.data.receiver, this.data.phone, this.data.address);
     this.schedulePreview();
@@ -470,6 +507,7 @@ Page({
     if (typeof wx.chooseAddress !== "function") return;
     wx.chooseAddress({
       success: (res) => {
+        if (this._unloaded) return;
         const receiver = res.userName || this.data.receiver || "";
         const phone = res.telNumber || this.data.phone || "";
         const fullAddr = [
@@ -482,7 +520,7 @@ Page({
           .join("");
         const address = fullAddr || this.data.address || "";
         persistContactDraft(receiver, phone, address);
-        this.setData({
+        const patch = {
           receiver,
           phone,
           address,
@@ -491,7 +529,9 @@ Page({
           quoteDirty: false,
           priceDiffNotice: null,
           cartChangeNotice: null,
-        });
+        };
+        this._invalidatePreview(patch);
+        this.setData(patch);
         if (this.canAutoPreview()) {
           this.preview();
         }
@@ -519,7 +559,7 @@ Page({
         !this.data.listingUnavailable &&
         !this.data.contextLoadFailed,
     });
-    this.setData({
+    const patch = {
       method: next,
       pickupPoints: list,
       pickupPointId: chosenId,
@@ -530,7 +570,9 @@ Page({
       quoteDirty: false,
       priceDiffNotice: null,
       cartChangeNotice: null,
-    });
+    };
+    this._invalidatePreview(patch);
+    this.setData(patch);
     if (this.canAutoPreview()) {
       return this.preview();
     }
@@ -558,7 +600,7 @@ Page({
     const hasContact =
       Boolean(String(this.data.receiver || "").trim()) &&
       Boolean(String(this.data.phone || "").trim());
-    this.setData({
+    const patch = {
       pickupPoints: list,
       pickupPointId: chosenId,
       selectedPickupPoint: selected,
@@ -567,15 +609,22 @@ Page({
       quoteDirty: false,
       priceDiffNotice: null,
       cartChangeNotice: null,
-    });
+    };
+    this._invalidatePreview(patch);
+    this.setData(patch);
     if (this.data.method === "PICKUP" && (hadQuote || hasContact)) {
       return this.preview();
     }
     return Promise.resolve();
   },
-  preview(options) {
-    if (this.data.listingUnavailable || this.data.contextLoadFailed) {
-      return Promise.resolve();
+  async preview(options) {
+    if (
+      this._unloaded ||
+      this._submitting ||
+      this.data.listingUnavailable ||
+      this.data.contextLoadFailed
+    ) {
+      return;
     }
     if (this._previewTimer && typeof clearTimeout === "function") {
       clearTimeout(this._previewTimer);
@@ -585,8 +634,12 @@ Page({
     const preserveCartNotice = Boolean(opts.preserveCartNotice);
     const syncAttempt = Number(opts.syncAttempt || 0);
     const prevShown = this.data.lastShownQuote;
+    const reqSeq = (this._previewSeq || 0) + 1;
+    this._previewSeq = reqSeq;
+    this._activePreviewSeq = reqSeq;
     let cartChanged = false;
-    return run(this, async () => {
+    this.setData({ busy: true, error: "", errorRef: "", authState: "" });
+    try {
       let payload;
       if (this.data.method === "PICKUP") {
         const points = this.data.pickupPoints || [];
@@ -637,6 +690,9 @@ Page({
       try {
         q = await api.command("checkout.preview", payload);
       } catch (e) {
+        if (this._unloaded || reqSeq !== this._previewSeq) {
+          return;
+        }
         if (isListingUnavailableError(e)) {
           this.enterUnavailableState(e);
           return;
@@ -657,6 +713,9 @@ Page({
           this.setData({ quote: null, negotiatedQuoteFailed: true });
         }
         throw e;
+      }
+      if (this._unloaded || reqSeq !== this._previewSeq) {
+        return;
       }
       if (this.data.negotiatedQuoteFailed) {
         this.setData({ negotiatedQuoteFailed: false });
@@ -772,12 +831,29 @@ Page({
         patch.cartChangeNotice = null;
       }
       this.setData(patch);
-    }).then(() => {
-      if (cartChanged) {
-        return this.syncCartAndRePreview(prevShown, syncAttempt);
+    } catch (e) {
+      if (this._unloaded || reqSeq !== this._previewSeq) {
+        return;
       }
-      return undefined;
-    });
+      this.setData({
+        error: (e && (e.message || e.errMsg)) || "操作失败",
+        errorRef: (e && e.ref) || "",
+        authState:
+          e && e.loginRequired
+            ? "LOGIN_REQUIRED"
+            : e && e.forbidden
+              ? "FORBIDDEN"
+              : "",
+      });
+    } finally {
+      if (!this._unloaded && this._activePreviewSeq === reqSeq) {
+        this._activePreviewSeq = 0;
+        this.setData({ busy: false });
+      }
+    }
+    if (cartChanged && !this._unloaded && reqSeq === this._previewSeq) {
+      return this.syncCartAndRePreview(prevShown, syncAttempt);
+    }
   },
   async syncCartAndRePreview(shownBefore, attempt) {
     const syncAttempt = Number(attempt || 0);
@@ -792,12 +868,14 @@ Page({
     try {
       latestCart = await api.request("/api/cart");
     } catch (err) {
+      if (this._unloaded) return;
       this.setData({
         quote: null,
         error: (err && err.message) || "购物车已变更，请返回进货车重新核对",
       });
       return;
     }
+    if (this._unloaded) return;
     if (latestCart && typeof ui.syncCartBadge === "function") {
       ui.syncCartBadge(latestCart);
     }
@@ -861,6 +939,7 @@ Page({
       preserveCartNotice: true,
       syncAttempt: syncAttempt + 1,
     });
+    if (this._unloaded) return;
     const changeText = reconciled.changes
       .map(formatCartCheckoutDiffEntry)
       .filter(Boolean)
@@ -949,38 +1028,43 @@ Page({
     if (!pending || !pending.quoteId || !s || !s.userId || this.data.busy) {
       return;
     }
-    await run(this, async () => {
-      try {
-        const result = await api.command(
-          "order.place",
-          { checkoutQuoteId: pending.quoteId },
-          "place." + pending.quoteId,
-          pending.key,
-        );
-        removePendingTxHandle(api, s.userId, pending.key);
-        clearCheckoutDraftStorage();
-        this.setData({
-          pendingTx: null,
-          canReplayPending: false,
-          priceDiffNotice: null,
-          cartChangeNotice: null,
-        });
-        ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
-          redirect: true,
-        });
-      } catch (e) {
-        const decision = decideRetryPendingFailure(api, e);
-        if (decision.removeHandle) {
+    this._submitting = true;
+    try {
+      await run(this, async () => {
+        try {
+          const result = await api.command(
+            "order.place",
+            { checkoutQuoteId: pending.quoteId },
+            "place." + pending.quoteId,
+            pending.key,
+          );
           removePendingTxHandle(api, s.userId, pending.key);
+          clearCheckoutDraftStorage();
+          this.setData({
+            pendingTx: null,
+            canReplayPending: false,
+            priceDiffNotice: null,
+            cartChangeNotice: null,
+          });
+          ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
+            redirect: true,
+          });
+        } catch (e) {
+          const decision = decideRetryPendingFailure(api, e);
+          if (decision.removeHandle) {
+            removePendingTxHandle(api, s.userId, pending.key);
+          }
+          this.setData(decision.patch);
+          if (decision.enterUnavailable) {
+            this.enterUnavailableState(e);
+            return;
+          }
+          throw e;
         }
-        this.setData(decision.patch);
-        if (decision.enterUnavailable) {
-          this.enterUnavailableState(e);
-          return;
-        }
-        throw e;
-      }
-    });
+      });
+    } finally {
+      this._submitting = false;
+    }
   },
   async submit() {
     if (
@@ -1043,67 +1127,72 @@ Page({
     }
     let staleQuote = false;
     let cartChanged = false;
-    await run(this, async () => {
-      try {
-        const result = await api.command(
-          "order.place",
-          { checkoutQuoteId: this.data.quote.id },
-          "place." + this.data.quote.id,
-          txKey,
-        );
-        removePendingTxHandle(api, s && s.userId, txKey);
-        const placedFromCart = Boolean(this.data.fromCart);
-        clearCheckoutDraftStorage();
-        if (placedFromCart && api && typeof api.request === "function") {
-          Promise.resolve()
-            .then(() => api.request("/api/cart"))
-            .then((c) => {
-              if (c) ui.syncCartBadge(c);
-            })
-            .catch(() => {});
-        }
-        this.setData({
-          priceDiffNotice: null,
-          cartChangeNotice: null,
-          pendingTx: null,
-          canReplayPending: false,
-        });
-        ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
-          redirect: true,
-        });
-      } catch (e) {
-        const decision = decideSubmitOrderFailure({
-          apiClient: api,
-          err: e,
-          fromCart: Boolean(this.data.fromCart),
-          hasSelections: Boolean(
-            this.data.selections && this.data.selections.length,
-          ),
-          savedHandle,
-        });
-        if (decision.removeHandle) {
+    this._submitting = true;
+    try {
+      await run(this, async () => {
+        try {
+          const result = await api.command(
+            "order.place",
+            { checkoutQuoteId: this.data.quote.id },
+            "place." + this.data.quote.id,
+            txKey,
+          );
           removePendingTxHandle(api, s && s.userId, txKey);
+          const placedFromCart = Boolean(this.data.fromCart);
+          clearCheckoutDraftStorage();
+          if (placedFromCart && api && typeof api.request === "function") {
+            Promise.resolve()
+              .then(() => api.request("/api/cart"))
+              .then((c) => {
+                if (c) ui.syncCartBadge(c);
+              })
+              .catch(() => {});
+          }
+          this.setData({
+            priceDiffNotice: null,
+            cartChangeNotice: null,
+            pendingTx: null,
+            canReplayPending: false,
+          });
+          ui.go("/pages/order/index?id=" + encodeURIComponent(result.id), {
+            redirect: true,
+          });
+        } catch (e) {
+          const decision = decideSubmitOrderFailure({
+            apiClient: api,
+            err: e,
+            fromCart: Boolean(this.data.fromCart),
+            hasSelections: Boolean(
+              this.data.selections && this.data.selections.length,
+            ),
+            savedHandle,
+          });
+          if (decision.removeHandle) {
+            removePendingTxHandle(api, s && s.userId, txKey);
+          }
+          if (decision.patch) {
+            this.setData(decision.patch);
+          }
+          if (decision.recovery === "UNAVAILABLE") {
+            this.enterUnavailableState(e);
+            return;
+          }
+          if (decision.recovery === "SYNC_CART") {
+            cartChanged = true;
+            return;
+          }
+          if (decision.recovery === "REPREVIEW") {
+            staleQuote = true;
+            return;
+          }
+          if (decision.rethrow) {
+            throw e;
+          }
         }
-        if (decision.patch) {
-          this.setData(decision.patch);
-        }
-        if (decision.recovery === "UNAVAILABLE") {
-          this.enterUnavailableState(e);
-          return;
-        }
-        if (decision.recovery === "SYNC_CART") {
-          cartChanged = true;
-          return;
-        }
-        if (decision.recovery === "REPREVIEW") {
-          staleQuote = true;
-          return;
-        }
-        if (decision.rethrow) {
-          throw e;
-        }
-      }
-    });
+      });
+    } finally {
+      this._submitting = false;
+    }
     if (cartChanged) {
       await this.syncCartAndRePreview(shownBeforePlace, 0);
       return;
@@ -1132,7 +1221,7 @@ Page({
     const nextPreviewItems = (this.data.previewItems || []).map((item) =>
       Object.assign({}, item, { negotiated: false }),
     );
-    this.setData({
+    const patch = {
       selections: plainSelections,
       previewItems: nextPreviewItems,
       hasNegotiated: false,
@@ -1142,7 +1231,9 @@ Page({
       priceDiffNotice: null,
       error: "",
       errorRef: "",
-    });
+    };
+    this._invalidatePreview(patch);
+    this.setData(patch);
     return this.preview();
   },
   backCart() {

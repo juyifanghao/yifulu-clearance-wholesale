@@ -422,3 +422,248 @@ test("checkout negotiated quote expiry fallback, WeChat address import, and onUn
   page._timers.flushTimers();
   assert.equal(previewPayloads.length, beforeCount, "unloaded page must not fire scheduled preview");
 });
+
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test("checkout race invariant: switching SHIP -> PICKUP while SHIP preview is in-flight always renders latest PICKUP quote", async () => {
+  const calls = [];
+  const dShip = createDeferred();
+  const dPickup = createDeferred();
+  const env = createTxApi({
+    command: (name, body) => {
+      if (name === "checkout.preview") {
+        calls.push(JSON.parse(JSON.stringify(body)));
+        return body.delivery.method === "SHIP" ? dShip.promise : dPickup.promise;
+      }
+      return Promise.resolve({});
+    },
+  });
+  const page = harness.mockPage("checkout", env.api);
+  page.setData({
+    selections: [{ listingId: "lst_1", quantity: 10, quotationId: "" }],
+    previewItems: [{ listingId: "lst_1", title: "商用打包带", quantity: 10 }],
+    deliveryMethods: ["SHIP", "PICKUP"],
+    allowShip: true,
+    allowPickup: true,
+    method: "SHIP",
+    receiver: "王采购",
+    phone: "13800138000",
+    address: "杭州市滨江区1号",
+  });
+
+  // 1. Start SHIP preview (in-flight, busy=true)
+  const pShip = page.preview();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].delivery.method, "SHIP");
+  assert.equal(page.data.busy, true);
+
+  // 2. While SHIP preview is still in-flight, buyer switches to PICKUP
+  const pPickup = page.pickMethod({ currentTarget: { dataset: { method: "PICKUP" } } });
+  assert.equal(page.data.method, "PICKUP");
+  assert.equal(calls.length, 2, "switching to PICKUP during in-flight SHIP preview must issue a fresh PICKUP preview");
+  assert.equal(calls[1].delivery.method, "PICKUP");
+
+  // 3. PICKUP preview resolves first, then stale SHIP preview resolves late
+  dPickup.resolve(
+    Object.assign(sampleQuote("q_pickup", 5000, 0), {
+      delivery: { method: "PICKUP", receiver: "王采购", phone: "13800138000", address: "到店自提" },
+    }),
+  );
+  await pPickup;
+  dShip.resolve(
+    Object.assign(sampleQuote("q_ship_stale", 5000, 1500), {
+      delivery: { method: "SHIP", receiver: "王采购", phone: "13800138000", address: "杭州市滨江区1号" },
+    }),
+  );
+  await pShip;
+
+  assert.equal(page.data.method, "PICKUP");
+  assert.ok(page.data.quote, "latest PICKUP quote must be present");
+  assert.equal(page.data.quote.id, "q_pickup", "stale SHIP quote must never overwrite latest PICKUP quote");
+  assert.equal(page.data.quote.delivery.method, "PICKUP");
+  assert.equal(page.data.quote.freightCents, 0);
+  assert.equal(page.data.busy, false);
+
+  // 4. Reverse resolution order: stale PICKUP resolves BEFORE new SHIP resolves -> busy stays true until SHIP resolves
+  const dPickup2 = createDeferred();
+  const dShip2 = createDeferred();
+  let round2Calls = 0;
+  const env2 = createTxApi({
+    command: (name, body) => {
+      if (name === "checkout.preview") {
+        round2Calls += 1;
+        return body.delivery.method === "PICKUP" ? dPickup2.promise : dShip2.promise;
+      }
+      return Promise.resolve({});
+    },
+  });
+  const page2 = harness.mockPage("checkout", env2.api);
+  page2.setData({
+    selections: [{ listingId: "lst_1", quantity: 10, quotationId: "" }],
+    previewItems: [{ listingId: "lst_1", title: "商用打包带", quantity: 10 }],
+    deliveryMethods: ["SHIP", "PICKUP"],
+    method: "PICKUP",
+    receiver: "王采购",
+    phone: "13800138000",
+    address: "杭州市滨江区1号",
+  });
+  const pOldPickup = page2.preview();
+  const pNewShip = page2.pickMethod({ currentTarget: { dataset: { method: "SHIP" } } });
+  assert.equal(round2Calls, 2);
+  dPickup2.resolve(
+    Object.assign(sampleQuote("q_pickup_stale", 5000, 0), {
+      delivery: { method: "PICKUP", receiver: "王采购", phone: "13800138000", address: "到店自提" },
+    }),
+  );
+  await pOldPickup;
+  assert.equal(page2.data.quote, null, "stale PICKUP must not populate quote while newer SHIP is in-flight");
+  assert.equal(page2.data.busy, true, "stale PICKUP finish must not release busy while newer SHIP is in-flight");
+  dShip2.resolve(
+    Object.assign(sampleQuote("q_ship_fresh", 5000, 1200), {
+      delivery: { method: "SHIP", receiver: "王采购", phone: "13800138000", address: "杭州市滨江区1号" },
+    }),
+  );
+  await pNewShip;
+  assert.equal(page2.data.quote.id, "q_ship_fresh");
+  assert.equal(page2.data.quote.delivery.method, "SHIP");
+  assert.equal(page2.data.busy, false);
+});
+
+test("checkout race invariant: switching pickup store or clearing address discards stale in-flight preview and stale errors", async () => {
+  const calls = [];
+  const d1 = createDeferred();
+  const d2 = createDeferred();
+  const d3 = createDeferred();
+  const env = createTxApi({
+    command: (name, body) => {
+      if (name === "checkout.preview") {
+        calls.push(JSON.parse(JSON.stringify(body)));
+        if (calls.length === 1) return d1.promise;
+        if (calls.length === 2) return d2.promise;
+        return d3.promise;
+      }
+      return Promise.resolve({});
+    },
+  });
+  const page = harness.mockPage("checkout", env.api);
+  page.setData({
+    selections: [{ listingId: "lst_1", quantity: 10, quotationId: "" }],
+    previewItems: [{ listingId: "lst_1", title: "商用打包带", quantity: 10 }],
+    deliveryMethods: ["SHIP", "PICKUP"],
+    method: "PICKUP",
+    pickupPoints: [
+      { id: "pp_1", name: "一店", selected: true },
+      { id: "pp_2", name: "二店", selected: false },
+    ],
+    pickupPointId: "pp_1",
+    receiver: "王采购",
+    phone: "13800138000",
+  });
+
+  const p1 = page.preview();
+  const p2 = page.selectPickupPoint({ currentTarget: { dataset: { id: "pp_2" } } });
+  assert.equal(calls.length, 2, "switching pickup store must not be dropped while previous preview is busy");
+  assert.equal(calls[1].pickupPointId, "pp_2");
+
+  // Earlier pp_1 preview fails late while pp_2 is still in-flight -> must NOT clear busy or set error
+  d1.reject(new Error("旧门店核价超时"));
+  await p1;
+  assert.equal(page.data.busy, true, "stale preview error must not clear busy while latest preview is still in-flight");
+  assert.equal(page.data.error, "", "stale preview error must not pollute current UI error");
+
+  d2.resolve(
+    Object.assign(sampleQuote("q_pp2", 5000, 0), {
+      delivery: { method: "PICKUP", pickupPointId: "pp_2", receiver: "王采购", phone: "13800138000", address: "" },
+    }),
+  );
+  await p2;
+  assert.equal(page.data.pickupPointId, "pp_2");
+  assert.equal(page.data.quote.id, "q_pp2");
+  assert.equal(page.data.busy, false);
+
+  // Switch to SHIP, start preview #3, then clear address -> late resolve must NOT resurrect stale quote
+  page.setData({ method: "SHIP", address: "滨江区1号", quote: null });
+  const p3 = page.preview();
+  page.input({ currentTarget: { dataset: { field: "address" } }, detail: { value: "" } });
+  assert.equal(page.data.busy, false, "invalidating in-flight preview via input must release busy");
+  d3.resolve(sampleQuote("q_cleared_stale", 5000, 800));
+  await p3;
+  assert.equal(page.data.quote, null, "stale preview must not resurrect after buyer cleared address");
+  assert.equal(page.data.busy, false);
+});
+
+test("checkout race invariant: stale loadContext retry and post-unload responses do not overwrite fresh state", async () => {
+  const req1 = createDeferred();
+  const req2 = createDeferred();
+  let callIdx = 0;
+  const env = createTxApi({
+    request: (url) => {
+      if (url.startsWith("/api/catalog/")) {
+        callIdx += 1;
+        return callIdx === 1 ? req1.promise : req2.promise;
+      }
+      return Promise.resolve({ shopName: "最新店", sellerType: "SELF_OPERATED", pickupPoints: [] });
+    },
+  });
+  const page = harness.mockPage("checkout", env.api);
+  page.setData({ selections: [{ listingId: "lst_1", quantity: 5, quotationId: "" }] });
+
+  const load1 = page.loadContext(page.data.selections);
+  const load2 = page.retryLoadContext();
+  req2.resolve({
+    id: "lst_1",
+    scene: "WHOLESALE",
+    merchantId: "m1",
+    merchantName: "最新店",
+    sellerType: "SELF_OPERATED",
+    title: "最新商品标题",
+    unit: "箱",
+    priceCents: 1000,
+    deliveryMethods: ["SHIP"],
+  });
+  await load2;
+  req1.resolve({
+    id: "lst_1",
+    scene: "WHOLESALE",
+    merchantId: "m1",
+    merchantName: "旧店",
+    sellerType: "MERCHANT",
+    title: "过期商品标题",
+    unit: "箱",
+    priceCents: 9999,
+    deliveryMethods: ["SHIP"],
+  });
+  await load1;
+
+  assert.equal(page.data.previewItems.length, 1);
+  assert.equal(page.data.previewItems[0].title, "最新商品标题");
+  assert.equal(page.data.shopName, "最新店");
+
+  // Unload while preview is in-flight -> late preview response is ignored
+  const dAfterUnload = createDeferred();
+  const envUnload = createTxApi({
+    command: () => dAfterUnload.promise,
+  });
+  const pUnload = harness.mockPage("checkout", envUnload.api);
+  pUnload.setData({
+    selections: [{ listingId: "lst_1", quantity: 5, quotationId: "" }],
+    previewItems: [{ listingId: "lst_1", title: "货品", quantity: 5 }],
+    receiver: "王",
+    phone: "13800138000",
+    address: "滨江1号",
+  });
+  const pInfl = pUnload.preview();
+  pUnload.onUnload();
+  dAfterUnload.resolve(sampleQuote("q_after_unload", 5000, 0));
+  await pInfl;
+  assert.equal(pUnload.data.quote, null, "unloaded page must ignore late preview response");
+});
+
