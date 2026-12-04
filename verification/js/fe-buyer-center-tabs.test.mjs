@@ -675,3 +675,161 @@ test("W2C-08a regression: shared actionGate preserves in-flight mutex across tab
     await flushMicrotasks();
   });
 });
+
+test("W2C-08b regression: cancelling order across async Deferred reload preserves bucket filter, search text, and invokes onDataChanged", async (t) => {
+  stubFullFixtures(t);
+  let loadCount = 0;
+  const reloadDeferred = createDeferred();
+  const baseOrders = await storefrontApi.loadBuyerOrders();
+  t.mock.method(storefrontApi, "loadBuyerOrders", () => {
+    loadCount += 1;
+    if (loadCount === 1) return Promise.resolve(baseOrders);
+    return reloadDeferred.promise;
+  });
+  let cancelCalls = 0;
+  t.mock.method(storefrontApi, "cancelOrder", async () => {
+    cancelCalls += 1;
+    return {};
+  });
+
+  let dataChangedCalls = 0;
+  const view = mountBuyerCenter(t, {
+    ...baseProps("orders"),
+    onDataChanged: () => {
+      dataChangedCalls += 1;
+    },
+  });
+  await view.render({});
+
+  // Select PENDING_PAY bucket and type search query "纸箱"
+  const pendingPayTab = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("待付款"),
+  );
+  assert.equal(Boolean(pendingPayTab), true, "PENDING_PAY bucket tab must render");
+  await act(async () => {
+    getReactProps(pendingPayTab).onClick();
+    await flushMicrotasks();
+  });
+
+  const searchInput = walkElements(view.container).find(
+    (el) =>
+      el.tagName === "INPUT" &&
+      el.getAttribute("aria-label") === "搜索采购订单",
+  );
+  assert.equal(Boolean(searchInput), true, "order search input must render");
+  await act(async () => {
+    getReactProps(searchInput).onChange({ target: { value: "纸箱" } });
+    await flushMicrotasks();
+  });
+
+  // Trigger cancelOrder on the visible unpaid order
+  const cancelBtn = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("取消订单"),
+  );
+  assert.equal(Boolean(cancelBtn), true, "cancel order button must render");
+  await act(async () => {
+    getReactProps(cancelBtn).onClick();
+    await flushMicrotasks();
+  });
+  const confirmCancel = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "确定",
+  );
+  assert.equal(Boolean(confirmCancel), true, "confirm cancel button must render");
+
+  let cancelPromise;
+  await act(async () => {
+    cancelPromise = getReactProps(confirmCancel).onClick();
+    await flushMicrotasks();
+  });
+  assert.equal(cancelCalls, 1);
+
+  await act(async () => {
+    reloadDeferred.resolve(baseOrders);
+    await cancelPromise;
+    await flushMicrotasks();
+  });
+
+  const pendingPayAfter = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("待付款"),
+  );
+  const searchAfter = walkElements(view.container).find(
+    (el) =>
+      el.tagName === "INPUT" &&
+      el.getAttribute("aria-label") === "搜索采购订单",
+  );
+  assert.equal(
+    pendingPayAfter?.getAttribute("aria-selected"),
+    "true",
+    "PENDING_PAY bucket selection must survive async reload",
+  );
+  assert.equal(
+    searchAfter?.value,
+    "纸箱",
+    "order search query must survive async reload",
+  );
+  assert.equal(
+    dataChangedCalls,
+    1,
+    "onDataChanged must fire after cancelOrder completes across async reload",
+  );
+});
+
+test("W2C-08b regression: shared actionGate blocks duplicate cancelOrder across orders -> invoices -> orders tab switch", async (t) => {
+  stubFullFixtures(t);
+  const slowCancel = createDeferred();
+  let cancelCalls = 0;
+  t.mock.method(storefrontApi, "cancelOrder", () => {
+    cancelCalls += 1;
+    return slowCancel.promise;
+  });
+
+  const view = mountBuyerCenter(t, baseProps("orders"));
+  await view.render({});
+
+  const cancelBtn1 = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("取消订单"),
+  );
+  await act(async () => {
+    getReactProps(cancelBtn1).onClick();
+    await flushMicrotasks();
+  });
+  const confirm1 = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "确定",
+  );
+  let cancelPromise;
+  await act(async () => {
+    cancelPromise = getReactProps(confirm1).onClick();
+    await flushMicrotasks();
+  });
+  assert.equal(cancelCalls, 1);
+
+  // Switch tab orders -> invoices -> orders while cancelOrder is still pending
+  await view.render({ activeTab: "invoices" });
+  await view.render({ activeTab: "orders" });
+
+  const cancelBtn2 = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("取消订单"),
+  );
+  await act(async () => {
+    getReactProps(cancelBtn2).onClick();
+    await flushMicrotasks();
+  });
+  const confirm2 = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "确定",
+  );
+  await act(async () => {
+    await getReactProps(confirm2).onClick();
+    await flushMicrotasks();
+  });
+  assert.equal(
+    cancelCalls,
+    1,
+    "in-flight cancelOrder mutex must survive orders -> invoices -> orders tab switches",
+  );
+
+  await act(async () => {
+    slowCancel.resolve({});
+    await cancelPromise;
+    await flushMicrotasks();
+  });
+});
