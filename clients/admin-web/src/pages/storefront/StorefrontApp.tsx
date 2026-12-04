@@ -56,6 +56,7 @@ import {
   type ParsedStorefrontRoute,
 } from "./storefrontRouting";
 import { useStorefrontLocationSync } from "./useStorefrontLocationSync";
+import { useRequestEpoch } from "../../utils/useRequestEpoch";
 
 const ProductDetailModal = lazy(() =>
   import("./ProductDetailModal").then((m) => ({
@@ -198,94 +199,87 @@ export function StorefrontApp({
   const [recoveryCollapsed, setRecoveryCollapsed] = useState(false);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [canReplayPendingBanner, setCanReplayPendingBanner] = useState(false);
+  const recoveryBusyRef = useRef(false);
+  const recoverySeqRef = useRef(0);
+  const prevUserIdRef = useRef<string | null>(user?.id ?? null);
+  const activeUserIdRef = useRef<string | null>(user?.id ?? null);
+  const cartEpoch = useRequestEpoch(user?.id ?? "guest");
+  const statsEpoch = useRequestEpoch(user?.id ?? "guest");
+  const catalogEpoch = useRequestEpoch("catalog");
+  const productOpenEpoch = useRequestEpoch("product-open");
 
   useEffect(() => {
     const sync = () => {
       const next = readPendingCheckoutHandle(user?.id);
       setPendingCheckoutHandle(next);
-      if (!next) {
-        setRecoveryCollapsed(false);
-        setCanReplayPendingBanner(false);
-      }
+      if (!next) { setRecoveryCollapsed(false); setCanReplayPendingBanner(false); }
     };
     sync();
     return subscribeTxHandles(user?.id, sync);
   }, [user?.id]);
 
   const handleVerifyBannerPending = useCallback(async () => {
-    if (!user?.id || !pendingCheckoutHandle || recoveryBusy) return;
+    if (!user?.id || !pendingCheckoutHandle || recoveryBusyRef.current) return;
+    const expectedUserId = user.id;
+    const seq = ++recoverySeqRef.current;
+    recoveryBusyRef.current = true;
     setRecoveryBusy(true);
     try {
-      const result = await reconcilePendingCheckoutHandle(
-        user.id,
-        pendingCheckoutHandle,
-        {
-          queryCommandReceipt: storefrontApi.queryCommandReceipt,
-          loadOrderDetail: storefrontApi.loadOrderDetail,
-        },
-      );
+      const result = await reconcilePendingCheckoutHandle(expectedUserId, pendingCheckoutHandle, {
+        queryCommandReceipt: storefrontApi.queryCommandReceipt,
+        loadOrderDetail: storefrontApi.loadOrderDetail,
+      });
+      if (recoverySeqRef.current !== seq || activeUserIdRef.current !== expectedUserId) return;
       if (result.outcome === "COMMITTED") {
-        setPendingCheckoutHandle(null);
-        setCanReplayPendingBanner(false);
+        setPendingCheckoutHandle(null); setCanReplayPendingBanner(false);
         setCheckoutState({ initialOrder: result.order });
         onNotify("已通过只读回执核对确认：订单已创建成功，已为您打开收银台", "success");
       } else if (result.outcome === "EXPIRED_UNCLAIMED") {
-        setPendingCheckoutHandle(null);
-        setCanReplayPendingBanner(false);
+        setPendingCheckoutHandle(null); setCanReplayPendingBanner(false);
         onNotify("服务端已确认原结算单过期且未生成订单，已安全解除锁定", "info");
       } else if (result.outcome === "CLAIMED_OTHER") {
-        setPendingCheckoutHandle(null);
-        setCanReplayPendingBanner(false);
+        setPendingCheckoutHandle(null); setCanReplayPendingBanner(false);
         onNotify("原结算单已生成订单，请前往订单中心核对", "warning");
       } else if (result.outcome === "ACTIVE_UNCOMMITTED") {
         setCanReplayPendingBanner(true);
         onNotify("服务端暂未查到成交记录且原结算单仍有效，可按原结算单重试或稍后再核对", "info");
       } else {
-        onNotify(
-          result.error
-            ? translateStorefrontError(result.error, "核对结果失败，请稍后重试")
-            : "暂无法确认订单状态，请稍后再次核对",
-          "warning",
-        );
+        onNotify(result.error ? translateStorefrontError(result.error, "核对结果失败，请稍后重试") : "暂无法确认订单状态，请稍后再次核对", "warning");
       }
     } finally {
-      setRecoveryBusy(false);
+      if (recoverySeqRef.current === seq) { recoveryBusyRef.current = false; setRecoveryBusy(false); }
     }
-  }, [onNotify, pendingCheckoutHandle, recoveryBusy, user?.id]);
+  }, [onNotify, pendingCheckoutHandle, user?.id]);
 
   const handleReplayBannerPending = useCallback(async () => {
-    if (!user?.id || !pendingCheckoutHandle?.quoteId || recoveryBusy) return;
+    if (!user?.id || !pendingCheckoutHandle?.quoteId || recoveryBusyRef.current) return;
+    const expectedUserId = user.id;
+    const seq = ++recoverySeqRef.current;
+    recoveryBusyRef.current = true;
     setRecoveryBusy(true);
     try {
       const outcome = await executeCheckoutSubmit({
-        userId: user.id,
-        quoteId: pendingCheckoutHandle.quoteId,
-        quoteExpiresAt: pendingCheckoutHandle.quoteExpiresAt,
-        fromCart: pendingCheckoutHandle.fromCart,
-        summary: pendingCheckoutHandle.summary,
-        existingHandle: pendingCheckoutHandle,
+        userId: expectedUserId, quoteId: pendingCheckoutHandle.quoteId,
+        quoteExpiresAt: pendingCheckoutHandle.quoteExpiresAt, fromCart: pendingCheckoutHandle.fromCart,
+        summary: pendingCheckoutHandle.summary, existingHandle: pendingCheckoutHandle,
         placeOrder: storefrontApi.placeOrder,
       });
+      if (recoverySeqRef.current !== seq || activeUserIdRef.current !== expectedUserId) return;
       if (outcome.outcome === "COMMITTED") {
-        setPendingCheckoutHandle(null);
-        setCanReplayPendingBanner(false);
+        setPendingCheckoutHandle(null); setCanReplayPendingBanner(false);
         setCheckoutState({ initialOrder: outcome.order });
         onNotify("订单提交成功，请完成支付", "success");
       } else if (outcome.outcome === "REJECTED") {
-        setPendingCheckoutHandle(null);
-        setCanReplayPendingBanner(false);
-        onNotify(
-          translateStorefrontError(outcome.error, "原结算单已变更或失效，请重新下单"),
-          "warning",
-        );
+        setPendingCheckoutHandle(null); setCanReplayPendingBanner(false);
+        onNotify(translateStorefrontError(outcome.error, "原结算单已变更或失效，请重新下单"), "warning");
       } else if (outcome.outcome === "UNKNOWN") {
         setCanReplayPendingBanner(false);
         onNotify("提交结果仍未确认，请稍后点击「立即核对结果」", "warning");
       }
     } finally {
-      setRecoveryBusy(false);
+      if (recoverySeqRef.current === seq) { recoveryBusyRef.current = false; setRecoveryBusy(false); }
     }
-  }, [onNotify, pendingCheckoutHandle, recoveryBusy, user?.id]);
+  }, [onNotify, pendingCheckoutHandle, user?.id]);
 
   const [authModal, setAuthModal] = useState<{
     open: boolean;
@@ -328,19 +322,53 @@ export function StorefrontApp({
     };
   }, [user, onUserChange]);
 
-  useEffect(() => {
-    const onSessionEnded = () => {
+  // Close open checkout / drawer / modal overlays so backdrops never linger across route or session changes.
+  const dismissTransientOverlays = useCallback(() => {
+    setCheckoutState(null);
+    setCartOpen(false);
+    setOpenShopModal(false);
+    pendingAfterLoginRef.current = null;
+    pendingBuyerRouteAuthRef.current = false;
+    setAuthModal((prev) => (prev.open ? { open: false, mode: "login", prompt: "" } : prev));
+  }, []);
+
+  const resetSessionScopedState = useCallback(
+    (nextUserId: string | null) => {
+      activeUserIdRef.current = nextUserId;
+      cartEpoch.nextEpoch();
+      statsEpoch.nextEpoch();
+      recoverySeqRef.current += 1;
+      recoveryBusyRef.current = false;
+      setRecoveryBusy(false);
       setLocalSessionChecking(false);
-      setCheckoutState(null);
-      setOpenShopModal(false);
-    };
+      dismissTransientOverlays();
+      setCart(null);
+      setCartLoading(false);
+      setBuyerStats(EMPTY_STATS);
+    },
+    [cartEpoch, dismissTransientOverlays, statsEpoch],
+  );
+
+  useEffect(() => {
+    const nextUserId = user?.id ?? null;
+    const prevUserId = prevUserIdRef.current;
+    prevUserIdRef.current = nextUserId;
+    if (prevUserId !== null && prevUserId !== nextUserId) {
+      resetSessionScopedState(nextUserId);
+    } else {
+      activeUserIdRef.current = nextUserId;
+    }
+  }, [resetSessionScopedState, user?.id]);
+
+  useEffect(() => {
+    const onSessionEnded = () => resetSessionScopedState(null);
     window.addEventListener(SESSION_EXPIRED_EVENT, onSessionEnded);
     window.addEventListener(SESSION_CLEARED_EVENT, onSessionEnded);
     return () => {
       window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionEnded);
       window.removeEventListener(SESSION_CLEARED_EVENT, onSessionEnded);
     };
-  }, []);
+  }, [resetSessionScopedState]);
 
   // Preserve deep-linked #market/... hash on initial mount if parent App resets to #market
   useEffect(() => {
@@ -360,16 +388,6 @@ export function StorefrontApp({
   }, []);
 
   // Sync Browser Back / Forward & direct hash edits (#market/...)
-  // Close open checkout / drawer / modal overlays so backdrops never linger over the target view.
-  const dismissTransientOverlays = useCallback(() => {
-    setCheckoutState(null);
-    setCartOpen(false);
-    setOpenShopModal(false);
-    pendingAfterLoginRef.current = null;
-    pendingBuyerRouteAuthRef.current = false;
-    setAuthModal({ open: false, mode: "login", prompt: "" });
-  }, []);
-
   useStorefrontLocationSync({
     suppressMountResetRef,
     initialRawHashRef,
@@ -515,6 +533,7 @@ export function StorefrontApp({
   }, [authModal.open, cartOpen, checkoutState, openShopModal, pageView, user]);
 
   const refreshCatalog = useCallback(async (showSpinner = false) => {
+    const { epoch } = catalogEpoch.nextEpoch();
     if (showSpinner) setCatalogLoading(true);
     setCatalogError("");
     try {
@@ -522,85 +541,68 @@ export function StorefrontApp({
         storefrontApi.loadCategories().catch(() => [] as CategoryOption[]),
         storefrontApi.loadCatalog(),
       ]);
+      if (!catalogEpoch.isCurrent(epoch)) return;
       if (cats.length > 0) setCategories(cats);
       setAllItems(items);
     } catch (cause) {
-      setCatalogError(translateStorefrontError(cause, "货源目录读取失败"));
+      if (catalogEpoch.isCurrent(epoch)) setCatalogError(translateStorefrontError(cause, "货源目录读取失败"));
     } finally {
-      setCatalogLoading(false);
+      if (catalogEpoch.isCurrent(epoch)) setCatalogLoading(false);
     }
-  }, []);
+  }, [catalogEpoch]);
 
   useEffect(() => {
     void refreshCatalog(true);
   }, [refreshCatalog]);
 
   const refreshCart = useCallback(async () => {
-    if (!user) {
-      setCart(null);
-      return;
-    }
+    const { epoch } = cartEpoch.nextEpoch();
+    if (!user) { setCart(null); setCartLoading(false); return; }
     setCartLoading(true);
     try {
       const loaded = await storefrontApi.loadCart();
+      if (!cartEpoch.isCurrent(epoch)) return;
       setCart(loaded);
     } catch {
       // Keep previous cart state on transient failure
     } finally {
-      setCartLoading(false);
+      if (cartEpoch.isCurrent(epoch)) setCartLoading(false);
     }
-  }, [user]);
+  }, [cartEpoch, user]);
 
   const refreshBuyerStats = useCallback(async () => {
-    if (!user) {
-      setBuyerStats(EMPTY_STATS);
-      return;
-    }
+    const { epoch } = statsEpoch.nextEpoch();
+    if (!user) { setBuyerStats(EMPTY_STATS); return; }
     try {
       const [ordRes, quoRes, aptRes] = await Promise.allSettled([
         storefrontApi.loadBuyerOrders(),
         storefrontApi.loadBuyerQuotes(),
         storefrontApi.loadBuyerAppointments(),
       ]);
+      if (!statsEpoch.isCurrent(epoch)) return;
       const ords = ordRes.status === "fulfilled" ? ordRes.value : [];
       const quos = quoRes.status === "fulfilled" ? quoRes.value : [];
       const apts = aptRes.status === "fulfilled" ? aptRes.value : [];
-
       let pendingPay = 0;
       let pendingReceive = 0;
       let pendingPickup = 0;
       for (const o of ords) {
         const info = orderStatusInfo(o);
-        if (info.bucket === "PENDING_PAY") {
-          pendingPay += 1;
-        } else if (
-          info.bucket === "PENDING_RECEIVE" ||
-          info.bucket === "PENDING_SHIP"
-        ) {
-          if (o.delivery?.method === "PICKUP") {
-            pendingPickup += 1;
-          } else if (info.bucket === "PENDING_RECEIVE") {
-            pendingReceive += 1;
-          }
+        if (info.bucket === "PENDING_PAY") pendingPay += 1;
+        else if (info.bucket === "PENDING_RECEIVE" || info.bucket === "PENDING_SHIP") {
+          if (o.delivery?.method === "PICKUP") pendingPickup += 1;
+          else if (info.bucket === "PENDING_RECEIVE") pendingReceive += 1;
         }
       }
       const nowMs = Date.now();
       const activeInquiries =
-        quos.filter((q) => resolveQuoteValidity(q, nowMs).countsAsPendingInquiry)
-          .length +
-        apts.filter((a) => a.state === "REQUESTED" || a.state === "ACCEPTED")
-          .length;
-
-      setBuyerStats({
-        pendingPay,
-        pendingReceive,
-        pendingPickup,
-        activeInquiries,
-      });
+        quos.filter((q) => resolveQuoteValidity(q, nowMs).countsAsPendingInquiry).length +
+        apts.filter((a) => a.state === "REQUESTED" || a.state === "ACCEPTED").length;
+      setBuyerStats({ pendingPay, pendingReceive, pendingPickup, activeInquiries });
     } catch {
       // Keep existing stats
     }
-  }, [user]);
+  }, [statsEpoch, user]);
 
   useEffect(() => {
     void refreshCart();
@@ -692,6 +694,7 @@ export function StorefrontApp({
   );
 
   const handleAuthSuccess = (loggedUser: LiveUser, registered?: boolean) => {
+    activeUserIdRef.current = loggedUser.id;
     onUserChange(loggedUser);
     setAuthModal({ open: false, mode: "login", prompt: "" });
     onNotify(
@@ -797,76 +800,73 @@ export function StorefrontApp({
     }, "请先登录或免费注册账号，在线提交开店申请");
   };
 
+  const handleScopedCartUpdate = useCallback(
+    (nextCart: CartView) => {
+      if (!user?.id || activeUserIdRef.current !== user.id) return;
+      cartEpoch.nextEpoch();
+      setCart(nextCart);
+    },
+    [cartEpoch, user?.id],
+  );
+
   const handleAddBatchToCart = async (
     entries: Array<{ listingId: string; quantity: number }>,
     idempotencyKey?: string,
   ) => {
+    const actorId = activeUserIdRef.current ?? user?.id ?? null;
+    if (!actorId) return;
     const updated = await storefrontApi.addItemsToCart(entries, idempotencyKey);
+    if (activeUserIdRef.current !== actorId) return;
+    cartEpoch.nextEpoch();
     setCart(updated);
     const totalAdded = entries.reduce((s, e) => s + e.quantity, 0);
-    onNotify(
-      entries.length > 1
-        ? `已将 ${entries.length} 款规格（共 ${totalAdded} 件）加入进货单`
-        : "已加入进货单",
-      "success",
-    );
+    onNotify(entries.length > 1 ? `已将 ${entries.length} 款规格（共 ${totalAdded} 件）加入进货单` : "已加入进货单", "success");
   };
 
   const handleQuickAddToCart = async (item: CatalogItem) => {
     const qty = Math.max(1, item.minOrderQty || 1);
     const unit = item.unit || "件";
-    const runAdd = async () => {
+    const runAdd = async (actorId: string) => {
       try {
-        const updated = await storefrontApi.addItemsToCart([
-          { listingId: item.id, quantity: qty },
-        ]);
+        const updated = await storefrontApi.addItemsToCart([{ listingId: item.id, quantity: qty }]);
+        if (activeUserIdRef.current !== actorId) return;
+        cartEpoch.nextEpoch();
         setCart(updated);
         onNotify(`已将 ${qty}${unit} 加入进货单`, "success");
       } catch (cause) {
-        if (isListingUnavailableError(cause)) {
-          handleListingUnavailable(item.id);
-        }
+        if (activeUserIdRef.current !== actorId) return;
+        if (isListingUnavailableError(cause)) handleListingUnavailable(item.id);
         onNotify(translateStorefrontError(cause, "加入进货单失败"), "warning");
       }
     };
-    if (!user) {
-      requireLogin(() => {
-        void runAdd();
-      }, "登录后即可将货源加入进货单");
-      return;
-    }
-    await runAdd();
+    if (!user) { requireLogin((loggedUser) => { void runAdd(loggedUser.id); }, "登录后即可将货源加入进货单"); return; }
+    await runAdd(user.id);
   };
 
   const handleBuyNow = (selections: CheckoutSelection[]) => {
-    requireLogin(() => {
-      setCheckoutState({
-        selections,
-        fromCart: false,
-      });
-    }, "请先登录会员账号后继续下单");
+    requireLogin(() => { setCheckoutState({ selections, fromCart: false }); }, "请先登录会员账号后继续下单");
   };
 
-  const handleReorder = async (
-    entries: Array<{ listingId: string; quantity: number }>,
-  ) => {
+  const handleReorder = async (entries: Array<{ listingId: string; quantity: number }>) => {
+    const actorId = activeUserIdRef.current ?? user?.id ?? null;
+    if (!actorId) return;
     const updated = await storefrontApi.addItemsToCart(entries);
+    if (activeUserIdRef.current !== actorId) return;
+    cartEpoch.nextEpoch();
     setCart(updated);
     setCartOpen(true);
     onNotify("订单商品已重新加入进货单", "success");
   };
 
   const handleOpenProductById = async (listingId: string) => {
+    const { epoch } = productOpenEpoch.nextEpoch();
     const hit = allItems.find((item) => item.id === listingId);
-    if (hit) {
-      openProductDetailPage(hit);
-      return;
-    }
+    if (hit) { openProductDetailPage(hit); return; }
     try {
       const loaded = await storefrontApi.loadCatalogDetail(listingId);
-      openProductDetailPage(loaded);
+      if (productOpenEpoch.isCurrent(epoch)) openProductDetailPage(loaded);
     } catch {
-      onNotify("该商品已下架或不存在", "warning");
+      if (productOpenEpoch.isCurrent(epoch)) onNotify("该商品已下架或不存在", "warning");
     }
   };
 
@@ -1206,7 +1206,7 @@ export function StorefrontApp({
             cart={cart}
             loading={cartLoading}
             onClose={() => setCartOpen(false)}
-            onCartUpdated={setCart}
+            onCartUpdated={handleScopedCartUpdate}
             onReloadCart={refreshCart}
             onOpenShop={(merchantId) => {
               setCartOpen(false);
@@ -1240,7 +1240,7 @@ export function StorefrontApp({
             fromCart={checkoutState.fromCart}
             initialOrder={checkoutState.initialOrder}
             onClose={() => setCheckoutState(null)}
-            onCartSynced={setCart}
+            onCartSynced={handleScopedCartUpdate}
             onListingUnavailable={() => handleListingUnavailable()}
             onReturnToMarket={() => {
               setCheckoutState(null);
