@@ -150,7 +150,16 @@ async function registerChecks(ctx) {
 
       // 5. Web storefrontApi idempotency map + session reset, CheckoutModal ref lock, and services/api.ts translations
       const sfApiSrc = fs.readFileSync(path.join(webSrcRoot, "pages/storefront/storefrontApi.ts"), "utf8");
-      const checkoutSrc = fs.readFileSync(path.join(webSrcRoot, "pages/storefront/CheckoutModal.tsx"), "utf8");
+      const checkoutSrc = [
+        fs.readFileSync(path.join(webSrcRoot, "pages/storefront/CheckoutModal.tsx"), "utf8"),
+        ...fs
+          .readdirSync(path.join(webSrcRoot, "pages/storefront/checkout"))
+          .filter((name) => /\.(ts|tsx)$/.test(name))
+          .sort()
+          .map((name) =>
+            fs.readFileSync(path.join(webSrcRoot, "pages/storefront/checkout", name), "utf8"),
+          ),
+      ].join("\n");
       const svcApiSrc = fs.readFileSync(path.join(webSrcRoot, "services/api.ts"), "utf8");
       assert(sfApiSrc.includes("pendingStorefrontCommandKeys"), "storefrontApi must deduplicate pending Idempotency-Key");
       assert(sfApiSrc.includes("registerSessionResetListener"), "storefrontApi must clear pending keys on session reset");
@@ -646,6 +655,7 @@ async function registerChecks(ctx) {
         "pages/finance/ReconciliationSection.tsx",
         "pages/PlatformFinancePage.tsx",
         "pages/storefront/CheckoutModal.tsx",
+        "pages/storefront/checkout/CheckoutConfirmStep.tsx",
         "pages/storefront/checkout/CheckoutDeliverySection.tsx",
         "pages/storefront/checkout/CheckoutNoticesAndSummary.tsx",
         "pages/storefront/checkout/CheckoutPaymentStep.tsx",

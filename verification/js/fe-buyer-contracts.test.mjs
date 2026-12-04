@@ -326,10 +326,20 @@ test("Issue #154: commercial disclosures never fabricate MERCHANT or 认证经�
   assert.match(detailSrc, /isListingUnavailableError/);
   assert.match(detailSrc, /data-testid="product-unavailable-state"/);
 
-  const checkoutSrc = fs.readFileSync(
-    new URL("../../clients/admin-web/src/pages/storefront/CheckoutModal.tsx", import.meta.url),
-    "utf8",
-  );
+  const checkoutDirUrl = new URL("../../clients/admin-web/src/pages/storefront/checkout/", import.meta.url);
+  const checkoutSrc = [
+    fs.readFileSync(
+      new URL("../../clients/admin-web/src/pages/storefront/CheckoutModal.tsx", import.meta.url),
+      "utf8",
+    ),
+    ...(fs.existsSync(checkoutDirUrl)
+      ? fs
+          .readdirSync(checkoutDirUrl)
+          .filter((name) => /\.(ts|tsx)$/.test(name))
+          .sort()
+          .map((name) => fs.readFileSync(new URL(name, checkoutDirUrl), "utf8"))
+      : []),
+  ].join("\n");
   assert.match(checkoutSrc, /data-testid="checkout-unavailable-state"/);
   assert.match(checkoutSrc, /resolveCommercialDisclosures/);
   assert.doesNotMatch(checkoutSrc, /认证经营主体/);

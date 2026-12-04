@@ -357,7 +357,10 @@ async function registerChecks(ctx) {
         "pages/storefront/ProductDetailModal.tsx",
         "pages/storefront/product-detail",
       );
-      const sfCheckout = readWeb("pages/storefront/CheckoutModal.tsx");
+      const sfCheckout = readWebBundle(
+        "pages/storefront/CheckoutModal.tsx",
+        "pages/storefront/checkout",
+      );
       const sfCenter = readWebBundle(
         "pages/storefront/BuyerCenterView.tsx",
         "pages/storefront/buyer-center",

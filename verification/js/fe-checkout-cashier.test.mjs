@@ -15,9 +15,6 @@ const reactPlugin = (await import(pathToFileURL(admin.resolve("@vitejs/plugin-re
 const { act, createElement } = admin("react");
 const { createRoot } = admin("react-dom/client");
 
-const srcRoot = new URL("../../clients/admin-web/src/", import.meta.url);
-const srcPath = (rel) => fileURLToPath(new URL(rel, srcRoot));
-
 async function flushMicrotasks(rounds = 8) {
   for (let i = 0; i < rounds; i += 1) await Promise.resolve();
 }
@@ -278,36 +275,34 @@ function makeOrder(overrides = {}) {
   };
 }
 
-let shared;
-
 describe("CheckoutModal cashier & done step behavioral lock (W2C-07a)", () => {
+  let viteServer;
+  let moduleRunner;
+  let shared;
+
   before(async () => {
-    const server = await createServer({
+    viteServer = await createServer({
+      root: fileURLToPath(new URL("../../clients/admin-web", import.meta.url)),
       configFile: false,
-      cacheDir: path.join(os.tmpdir(), "vite-checkout-cashier-test"),
+      cacheDir: path.join(os.tmpdir(), `vite-checkout-cashier-test-${process.pid}`),
       logLevel: "silent",
       plugins: [reactPlugin()],
       server: { middlewareMode: true, ws: false },
       appType: "custom",
       optimizeDeps: { noDiscovery: true },
     });
-    const runner = createServerModuleRunner(server.environments.ssr);
-    const [checkoutMod, apiMod] = await Promise.all([
-      runner.import(srcPath("pages/storefront/CheckoutModal.tsx")),
-      runner.import(srcPath("pages/storefront/storefrontApi.ts")),
-    ]);
+    moduleRunner = createServerModuleRunner(viteServer.environments.ssr);
+    const checkoutMod = await moduleRunner.import("/src/pages/storefront/CheckoutModal.tsx");
+    const apiMod = await moduleRunner.import("/src/pages/storefront/storefrontApi.ts");
     shared = {
       CheckoutModal: checkoutMod.CheckoutModal,
       storefrontApi: apiMod.storefrontApi,
-      close: async () => {
-        await runner.close();
-        await server.close();
-      },
     };
   });
 
   after(async () => {
-    if (shared) await shared.close();
+    if (moduleRunner) await moduleRunner.close();
+    if (viteServer) await viteServer.close();
   });
 
   test("simulated WeChat payment marks paid, notifies, and renders PICKUP done view with pickup store details", async (t) => {
