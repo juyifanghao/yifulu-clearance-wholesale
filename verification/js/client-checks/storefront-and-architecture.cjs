@@ -154,7 +154,15 @@ async function registerChecks(ctx) {
     () => {
       const readWeb = (rel) =>
         fs.readFileSync(path.join(root, "clients/admin-web/src", rel), "utf8");
-      const apiSrc = readWeb("services/api.ts");
+      const apiSrc = [
+        "services/api.ts",
+        "services/apiCore.ts",
+        "services/apiMappers.ts",
+        "services/apiProductMapper.ts",
+        "services/platformReads.ts",
+        "services/platformOpsReads.ts",
+        "services/platformCommands.ts",
+      ].map(readWeb).join("\n");
       const appSrc = readWeb("App.tsx");
       const uiSrc = readWeb("components/ui.tsx");
       const thumbSrc = readWeb("components/ProductThumb.tsx");
@@ -383,7 +391,15 @@ async function registerChecks(ctx) {
       );
 
       // 4. U3 平台与财务中台：增值税专票 SPECIAL 识别、未付关单「已关闭」口径、证照水单全屏灯箱与审计运行中心
-      const apiSrc = readWeb("services/api.ts");
+      const apiSrc = [
+        "services/api.ts",
+        "services/apiCore.ts",
+        "services/apiMappers.ts",
+        "services/apiProductMapper.ts",
+        "services/platformReads.ts",
+        "services/platformOpsReads.ts",
+        "services/platformCommands.ts",
+      ].map(readWeb).join("\n");
       const invSec = readWeb("pages/finance/InvoicesSection.tsx");
       const settingsSrc = readWeb("pages/management/SettingsPage.tsx");
       const orderModel = readWeb("domain/orderModel.ts");

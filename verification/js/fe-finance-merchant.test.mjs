@@ -178,7 +178,11 @@ test("static regression guard: least-privilege accessControl preserved, enrich w
     ),
     "accessControl.ts must keep platform.merchant.review least-privilege guard for merchants",
   );
-  const apiSrc = read("clients/admin-web/src/services/api.ts");
+  const apiSrc = [
+    "clients/admin-web/src/services/api.ts",
+    "clients/admin-web/src/services/platformReads.ts",
+    "clients/admin-web/src/services/platformOpsReads.ts",
+  ].map(read).join("\n");
   for (const view of ['"payments"', '"vouchers"', '"refunds"', '"reconciliation"', '"invoices"']) {
     assert.ok(apiSrc.includes(view), `api.ts must include ${view} in finance enrichment`);
   }
@@ -202,3 +206,101 @@ test("static regression guard: least-privilege accessControl preserved, enrich w
 });
 
 import "./fe-finance-write-mutex.test.mjs";
+
+test("services/api.ts modular split preserves health 503 decode, finance enrich reads, category merge, mapper & commands", async (t) => {
+  const apiUrl = new URL("../../clients/admin-web/src/services/api.ts", import.meta.url);
+  const { api, getSessionEpoch, registerSessionResetListener } = (
+    await runnerImport(fileURLToPath(apiUrl), { configFile: false })
+  ).module;
+
+  assert.equal(typeof getSessionEpoch, "function");
+  assert.equal(typeof registerSessionResetListener, "function");
+
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const href = String(url);
+    calls.push({ href, method: init?.method ?? "GET", body: init?.body });
+    if (href.endsWith("/api/health")) {
+      return new Response(
+        JSON.stringify({ data: { status: "DEGRADED", storage: "mysql" } }),
+        { status: 503, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (href.includes("view=payments")) {
+      return Response.json({ data: { items: [{ id: "pay_1" }], nextCursor: "cur_p2" } });
+    }
+    if (href.includes("view=wechatShipping")) {
+      return Response.json({ data: { items: [{ id: "ws_1" }], nextCursor: null } });
+    }
+    if (href.endsWith("/api/categories")) {
+      return Response.json({
+        data: [
+          { code: "STEEL", name: "钢材", sortOrder: 20, enabled: true, version: 1 },
+          { code: "WOOD", name: "木材", sortOrder: 10, enabled: true, version: 1 },
+        ],
+      });
+    }
+    if (href.includes("view=categories")) {
+      return Response.json({
+        data: {
+          items: [
+            { code: "STEEL", name: "特种钢材", scenes: ["WHOLESALE"], sortOrder: 5, enabled: false, version: 2 },
+          ],
+        },
+      });
+    }
+    if (href.endsWith("/api/commands/merchant.review")) {
+      return Response.json({ data: { id: "mer_1", state: "ACTIVE" } });
+    }
+    return Response.json({ data: {} });
+  });
+
+  const health = await api.health();
+  assert.equal(health.status, "DEGRADED");
+
+  const payPage = await api.loadFinanceViewPage("payments", { cursor: "cur_p1", state: "PAID" });
+  assert.equal(payPage.items.length, 1);
+  assert.equal(payPage.nextCursor, "cur_p2");
+  assert.ok(calls.some((c) => c.href.includes("view=payments") && c.href.includes("enrich=true")));
+
+  const wsPage = await api.loadFinanceViewPage("wechatShipping");
+  assert.equal(wsPage.items.length, 1);
+  assert.ok(calls.some((c) => c.href.includes("view=wechatShipping") && !c.href.includes("enrich=true")));
+
+  const cats = await api.loadAllPlatformCategories();
+  assert.deepEqual(
+    cats.map((c) => ({ code: c.code, name: c.name, enabled: c.enabled, version: c.version })),
+    [
+      { code: "STEEL", name: "特种钢材", enabled: false, version: 2 },
+      { code: "WOOD", name: "木材", enabled: true, version: 1 },
+    ],
+  );
+
+  const mappedAs = api.mapAfterSalesRecord({
+    id: "as_1",
+    orderId: "ord_1",
+    state: "DISPUTED",
+    reason: "破损",
+    merchantId: "mer_1",
+    ownerId: "usr_12345678",
+    type: "REFUND_ONLY",
+    allocation: { cents: { l1: 1250 }, freightCents: 300 },
+  });
+  assert.equal(mappedAs.status, "平台介入");
+  assert.equal(mappedAs.amount, 15.5);
+
+  const reviewed = await api.reviewMerchant({
+    merchantId: "mer_1",
+    approve: true,
+    reason: "资质齐全",
+  });
+  assert.equal(reviewed.id, "mer_1");
+  assert.equal(reviewed.status, "ACTIVE");
+  const cmdCall = calls.find((c) => c.href.endsWith("/api/commands/merchant.review"));
+  assert.ok(cmdCall);
+  assert.deepEqual(JSON.parse(String(cmdCall.body)), {
+    merchantId: "mer_1",
+    approve: true,
+    reason: "资质齐全",
+  });
+});
