@@ -389,3 +389,5 @@ test("Issue #135: Mini-Program aftersales page loads authoritative pools, narrow
   assert.ok(page.data.rows[0].capText.includes("已签收 4"), page.data.rows[0].capText);
   assert.ok(page.data.rows[0].capText.includes("最多可退 1"), page.data.rows[0].capText);
 });
+
+import "./fe-aftersales-open-modal.test.mjs";
