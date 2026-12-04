@@ -22,6 +22,7 @@ import {
   type PickupStationState,
   type ShippingDataState,
   type ShippingQuickState,
+  type ShippingWriteGate,
 } from "./shippingPageModel";
 
 export function usePickupVerificationStation({
@@ -30,6 +31,7 @@ export function usePickupVerificationStation({
   shipments,
   mergedOrders,
   manualTabEpochRef,
+  getGate,
   setData,
   setQuick,
   onClearDrawerSelection,
@@ -42,6 +44,7 @@ export function usePickupVerificationStation({
   shipments: MerchantShipment[];
   mergedOrders: Order[];
   manualTabEpochRef: MutableRefObject<number>;
+  getGate: () => ShippingWriteGate;
   setData: Dispatch<SetStateAction<ShippingDataState>>;
   setQuick: Dispatch<SetStateAction<ShippingQuickState>>;
   onClearDrawerSelection: () => void;
@@ -69,6 +72,7 @@ export function usePickupVerificationStation({
       deltaByLine: Record<string, number>,
       fallbackOrder?: Order,
       capturedTabEpoch = manualTabEpochRef.current,
+      isCurrentOp: () => boolean = () => true,
     ) => {
       const replaceShipment = (list: MerchantShipment[]) =>
         list.map((s) => (s.id === verifiedShipment.id ? verifiedShipment : s));
@@ -77,6 +81,7 @@ export function usePickupVerificationStation({
           loadMerchantOrderById(targetOrderId, fallbackOrder, fallbackOrder?.merchant),
           effectiveMerchantId ? loadMerchantShipmentsPage(effectiveMerchantId) : Promise.resolve(null),
         ]);
+        if (!isCurrentOp()) return;
         setData((prev) => ({
           ...prev,
           shipments: freshShipments ? freshShipments.items : replaceShipment(prev.shipments),
@@ -94,6 +99,8 @@ export function usePickupVerificationStation({
         );
         return;
       }
+
+      if (!isCurrentOp()) return;
 
       setData((prev) => ({ ...prev, shipments: replaceShipment(prev.shipments) }));
       if (fallbackOrder) {
@@ -115,27 +122,34 @@ export function usePickupVerificationStation({
   );
 
   const handleStationLookup = async (rawCode = station.code, shipment?: MerchantShipment) => {
-    if (station.lookupBusy || station.verifyBusy) return;
     const cleanCode = rawCode.replace(/\s+/g, "");
-    patchStation({ preview: null, verifiedCode: "", code: cleanCode });
-    onClearDrawerSelection();
-    stationRef.current?.scrollIntoView({ block: "start" });
     if (!canVerifyPickup || !effectiveMerchantId || !/^\d{8}$/.test(cleanCode)) {
+      if (station.lookupBusy || station.verifyBusy) return;
       patchStation({
+        preview: null,
+        verifiedCode: "",
+        code: cleanCode,
         error: !canVerifyPickup
           ? "当前岗位无提货码核销权限"
           : !effectiveMerchantId
             ? "未识别当前店铺身份，请刷新后重试"
             : "请输入买家出示的 8 位数字自提核销码",
       });
+      onClearDrawerSelection();
+      stationRef.current?.scrollIntoView({ block: "start" });
       return;
     }
-    patchStation({ error: "", lookupBusy: true });
+    const guard = getGate().beginStationOp(effectiveMerchantId);
+    if (!guard) return;
+    patchStation({ preview: null, verifiedCode: "", code: cleanCode, error: "", lookupBusy: true });
+    onClearDrawerSelection();
+    stationRef.current?.scrollIntoView({ block: "start" });
     try {
       const preview = await lookupPickupCode(effectiveMerchantId, cleanCode, {
         shipments: shipment ? [shipment] : shipments,
         orders: mergedOrders,
       });
+      if (!guard.isCurrent()) return;
       if (shipment && preview.shipmentId !== shipment.id) {
         patchStation({ error: "提货码与所选包裹不符，请重新核对" });
         return;
@@ -145,47 +159,55 @@ export function usePickupVerificationStation({
         setQuick((prev) => ({ ...prev, rowPickupCodes: { ...prev.rowPickupCodes, [shipment.id]: "" } }));
       }
     } catch (cause) {
+      if (!guard.isCurrent()) return;
       const msg = formatMerchantError(cause, "核查提货码失败");
       patchStation({ error: msg });
       onNotify(msg, "warning");
     } finally {
-      patchStation({ lookupBusy: false });
+      guard.finish(() => patchStation({ lookupBusy: false }));
     }
   };
 
   const handleStationConfirmHandover = async () => {
-    if (!station.preview || !station.verifiedCode) return;
+    const currentPreview = station.preview;
+    const currentCode = station.verifiedCode;
+    if (!currentPreview || !currentCode) return;
     if (!canVerifyPickup) {
       patchStation({ error: "当前岗位无提货码核销权限" });
       return;
     }
+    const guard = getGate().beginStationOp(effectiveMerchantId);
+    if (!guard) return;
     patchStation({ error: "", verifyBusy: true });
     const tabEpochAtHandover = manualTabEpochRef.current;
     try {
-      const existingShipment = shipments.find((s) => s.id === station.preview?.shipmentId);
-      const fallbackOrder = mergedOrders.find((o) => o.id === station.preview?.orderId);
-      const delta = Object.fromEntries(station.preview.lines.map((line) => [line.lineId, line.shipmentQty]));
+      const existingShipment = shipments.find((s) => s.id === currentPreview.shipmentId);
+      const fallbackOrder = mergedOrders.find((o) => o.id === currentPreview.orderId);
+      const delta = Object.fromEntries(currentPreview.lines.map((line) => [line.lineId, line.shipmentQty]));
       let verified: MerchantShipment;
       if (api.isLive()) {
-        verified = await verifyMerchantPickupCode(station.preview.shipmentId, station.verifiedCode);
+        verified = await verifyMerchantPickupCode(currentPreview.shipmentId, currentCode);
       } else {
         if (!existingShipment) throw new Error("包裹已变更，请重新查码");
         verified = applyMockStationHandover(existingShipment, delta);
       }
+      if (!guard.isCurrent()) return;
       patchStation({ preview: null, verifiedCode: "", code: "" });
       await syncVerifiedPickupAuthoritative(
-        station.preview.orderId,
+        currentPreview.orderId,
         verified,
         delta,
         fallbackOrder,
         tabEpochAtHandover,
+        guard.isCurrent,
       );
     } catch (cause) {
+      if (!guard.isCurrent()) return;
       const msg = formatMerchantError(cause, "确认当面交付核销失败");
       patchStation({ error: msg });
       onNotify(msg, "warning");
     } finally {
-      patchStation({ verifyBusy: false });
+      guard.finish(() => patchStation({ verifyBusy: false }));
     }
   };
 

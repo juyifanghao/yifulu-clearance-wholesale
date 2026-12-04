@@ -31,6 +31,7 @@ import {
   buildMockQuickPickupShipment,
   buildShipmentsByOrderMap,
   computeShippingCounts,
+  createShippingWriteGate,
   filterShippingOrders,
   mergeActiveWarehouseOrders,
   mergeOrdersPage,
@@ -40,6 +41,7 @@ import {
   type ShippingDrawerState,
   type ShippingFilterState,
   type ShippingQuickState,
+  type ShippingWriteGate,
 } from "./shipping/shippingPageModel";
 import { usePickupVerificationStation } from "./shipping/usePickupVerificationStation";
 
@@ -88,15 +90,26 @@ export function ShippingPage({
   const canShip = hasPermission(access, "merchant.order.ship");
   const canVerifyPickup = hasPermission(access, "merchant.pickup.verify");
 
+  const gateRef = useRef<ShippingWriteGate | null>(null);
+  const getGate = useCallback(() => (gateRef.current ??= createShippingWriteGate()), []);
+
+  useEffect(() => {
+    const gate = getGate();
+    gate.activate();
+    return () => gate.dispose();
+  }, [getGate]);
+
   const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } = useRequestEpoch(effectiveMerchantId);
   const setLoadingMore = useCallback((loadingMore: boolean) => setData((prev) => ({ ...prev, loadingMore })), []);
 
   useEffect(() => {
     manualTabEpochRef.current += 1;
+    getGate().resetMerchant(effectiveMerchantId);
     setData((prev) => ({ ...prev, ...INITIAL_DATA_STATE }));
     setDrawer((prev) => ({ ...prev, selectedId: null }));
+    setQuick(INITIAL_QUICK_STATE);
     setSelected(new Set());
-  }, [effectiveMerchantId]);
+  }, [effectiveMerchantId, getGate]);
 
   const mergedOrders = useMemo(
     () => mergeActiveWarehouseOrders(orders, data.pagedOrders),
@@ -232,6 +245,7 @@ export function ShippingPage({
     shipments: data.shipments,
     mergedOrders,
     manualTabEpochRef,
+    getGate,
     setData,
     setQuick,
     onClearDrawerSelection: clearDrawerSelection,
@@ -254,6 +268,8 @@ export function ShippingPage({
       onNotify("该订单商品已全部备妥", "info");
       return;
     }
+    const guard = getGate().beginQuickShip(effectiveMerchantId);
+    if (!guard) return;
     const fallbackLoc = resolveQuickPickupFallbackLocation(order);
     const expiresIso = new Date(Date.now() + 7 * 86400_000).toISOString();
     const tabEpochAtAction = manualTabEpochRef.current;
@@ -267,9 +283,11 @@ export function ShippingPage({
         pickupLocation: fallbackLoc,
         pickupExpiresAt: expiresIso,
       });
+      if (!guard.isCurrent()) return;
       syncUpdatedOrder(updated);
       if (api.isLive()) {
         await reloadFulfillment();
+        if (!guard.isCurrent()) return;
       } else {
         const mockShipment = buildMockQuickPickupShipment(order, effectiveMerchantId, active, fallbackLoc, expiresIso);
         setData((prev) => ({ ...prev, shipments: [mockShipment, ...prev.shipments] }));
@@ -279,9 +297,10 @@ export function ShippingPage({
       }
       onNotify("已备妥并通知买家到店自提（7天内有效）", "success");
     } catch (cause) {
+      if (!guard.isCurrent()) return;
       onNotify(formatMerchantError(cause, "自提备货提交失败"), "warning");
     } finally {
-      setQuick((prev) => ({ ...prev, busyOrderId: null }));
+      guard.finish(() => setQuick((prev) => ({ ...prev, busyOrderId: null })));
     }
   };
 
@@ -382,10 +401,13 @@ export function ShippingPage({
             health={health}
             onModeChange={(nextMode) => setDrawer((prev) => ({ ...prev, mode: nextMode }))}
             onShipmentCreated={async (updated, createdMockPickup) => {
+              const capturedMerchant = effectiveMerchantId;
               const tabEpochAtAction = manualTabEpochRef.current;
+              if (!getGate().isCurrentMerchant(capturedMerchant)) return;
               syncUpdatedOrder(updated);
               if (api.isLive()) {
                 await reloadFulfillment();
+                if (!getGate().isCurrentMerchant(capturedMerchant)) return;
               } else if (createdMockPickup) {
                 setData((prev) => ({ ...prev, shipments: [createdMockPickup, ...prev.shipments] }));
               }
@@ -397,6 +419,8 @@ export function ShippingPage({
               setDrawer((prev) => ({ ...prev, mode: "detail" }));
             }}
             onShipmentUpdated={async (corrected) => {
+              const capturedMerchant = effectiveMerchantId;
+              if (!getGate().isCurrentMerchant(capturedMerchant)) return;
               if (api.isLive()) {
                 await reloadFulfillment();
               } else {

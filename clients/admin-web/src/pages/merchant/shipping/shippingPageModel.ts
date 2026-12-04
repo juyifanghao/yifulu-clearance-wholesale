@@ -243,3 +243,65 @@ export function applyMockStationHandover(
     state: done ? "RECEIVED" : "READY",
   };
 }
+
+export interface ShippingOpGuard {
+  isCurrent: () => boolean;
+  finish: (onClear: () => void) => void;
+}
+
+export interface ShippingWriteGate {
+  activate: () => void;
+  dispose: () => void;
+  resetMerchant: (merchantId: string) => void;
+  isCurrentMerchant: (merchantId: string) => boolean;
+  beginQuickShip: (merchantId: string) => ShippingOpGuard | null;
+  beginStationOp: (merchantId: string) => ShippingOpGuard | null;
+}
+
+export function createShippingWriteGate(): ShippingWriteGate {
+  let mounted = true;
+  let activeMerchantId = "";
+  let quickGen = 0;
+  let quickBusy = false;
+  let stationGen = 0;
+  let stationBusy = false;
+
+  return {
+    activate: () => { mounted = true; },
+    dispose: () => { mounted = false; },
+    resetMerchant: (merchantId) => {
+      activeMerchantId = merchantId;
+      quickGen += 1;
+      quickBusy = false;
+      stationGen += 1;
+      stationBusy = false;
+    },
+    isCurrentMerchant: (merchantId) => mounted && activeMerchantId === merchantId,
+    beginQuickShip: (merchantId) => {
+      if (quickBusy) return null;
+      const gen = ++quickGen;
+      quickBusy = true;
+      return {
+        isCurrent: () => mounted && quickGen === gen && activeMerchantId === merchantId,
+        finish: (onClear) => {
+          if (quickGen !== gen) return;
+          quickBusy = false;
+          if (mounted) onClear();
+        },
+      };
+    },
+    beginStationOp: (merchantId) => {
+      if (stationBusy) return null;
+      const gen = ++stationGen;
+      stationBusy = true;
+      return {
+        isCurrent: () => mounted && stationGen === gen && activeMerchantId === merchantId,
+        finish: (onClear) => {
+          if (stationGen !== gen) return;
+          stationBusy = false;
+          if (mounted) onClear();
+        },
+      };
+    },
+  };
+}
