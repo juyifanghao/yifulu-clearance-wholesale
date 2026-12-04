@@ -90,3 +90,5 @@ test("supplier breadcrumbs cover all merchant sections and fall back for unknown
     assert.equal(getSupplierPageMeta(key), SUPPLIER_PAGE_META.dashboard);
   }
 });
+
+import "./fe-store-settings.test.mjs";
