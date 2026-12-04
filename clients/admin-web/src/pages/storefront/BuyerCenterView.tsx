@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { receiptQuantities } from "../../domain/receiptQuantities";
 import { InvoiceHistory } from "../../components/InvoiceHistory";
 import { QueryErrorBanner } from "../../components/ui";
@@ -73,6 +73,10 @@ import {
 } from "./BuyerCenterModals";
 import { AfterSalesOpenModal } from "./AfterSalesOpenModal";
 import { BuyerAddressBookPanel } from "./BuyerAddressBookPanel";
+import {
+  createKeyedActionGate,
+  createLatestRequestGate,
+} from "./buyer-center/buyerCenterGuards";
 
 function formatSpacedCode(code: string): string {
   const clean = code.trim();
@@ -183,12 +187,6 @@ export function BuyerCenterView({
   } | null>(null);
   const [afOrder, setAfOrder] = useState<BuyerOrder | null>(null);
 
-  useEffect(() => {
-    setTrackingTarget(null);
-    setInvoiceModalTarget(null);
-    setAfOrder(null);
-  }, [activeTab]);
-
   // After-sales follow-up state (return goods / dispute)
   const [returnTargetId, setReturnTargetId] = useState("");
   const [returnCarrier, setReturnCarrier] = useState("顺丰速运");
@@ -212,6 +210,50 @@ export function BuyerCenterView({
   const [invRegPhone, setInvRegPhone] = useState("");
   const [invProfileError, setInvProfileError] = useState("");
   const [invProfileBusy, setInvProfileBusy] = useState(false);
+
+  const trackingGateRef = useRef(createLatestRequestGate());
+  const actionGateRef = useRef(createKeyedActionGate());
+
+  useEffect(() => {
+    const trackingGate = trackingGateRef.current;
+    const actionGate = actionGateRef.current;
+    trackingGate.activate();
+    actionGate.activate();
+    return () => {
+      trackingGate.dispose();
+      actionGate.dispose();
+    };
+  }, []);
+
+  const closeTrackingModal = useCallback(() => {
+    trackingGateRef.current.invalidate();
+    setTrackingTarget(null);
+    setTrackingLoading(false);
+    setTrackingData(null);
+    setTrackingNotice("");
+  }, []);
+
+  const resetStandaloneProfileFields = useCallback(() => {
+    setInvType("NORMAL"); setInvBuyerKind("ENTERPRISE"); setInvTitle("");
+    setInvTaxId(""); setInvEmail(""); setInvBankName("");
+    setInvBankAccount(""); setInvRegAddress(""); setInvRegPhone("");
+    setInvProfileError("");
+  }, []);
+
+  useEffect(() => {
+    actionGateRef.current.resetSession();
+    setActionBusyId("");
+    setInvProfileBusy(false);
+  }, [userId]);
+
+  useEffect(() => {
+    closeTrackingModal();
+    setInvoiceModalTarget(null); setAfOrder(null);
+    setReturnTargetId(""); setReturnCarrier("顺丰速运"); setReturnTracking(""); setReturnFormError("");
+    setDisputeTargetId(""); setDisputeReason("");
+    setShowProfileCreator(false);
+    resetStandaloneProfileFields();
+  }, [activeTab, userId, closeTrackingModal, resetStandaloneProfileFields]);
 
   const loadAll = useCallback(async () => {
     const { epoch } = nextEpoch();
@@ -473,157 +515,154 @@ export function BuyerCenterView({
     return map;
   }, [invoices]);
 
-  const handleCancelOrder = async (orderId: string) => {
-    setActionBusyId(orderId);
-    try {
-      await storefrontApi.cancelOrder(orderId);
-      onNotify("订单已取消，预占库存已释放", "info");
-      await loadAll();
-      onDataChanged?.();
-    } catch (cause) {
-      onNotify(translateStorefrontError(cause, "取消订单失败"), "warning");
-    } finally {
-      setActionBusyId("");
-    }
-  };
+  const runLockedAction = (lockKey: string, busyId: string, task: (epoch: number) => Promise<void>) =>
+    actionGateRef.current.runExclusive(lockKey, task, (busy) => {
+      if (!busyId) return;
+      setActionBusyId((prev) => (busy ? busyId : prev === busyId ? "" : prev));
+    });
 
-  const handleConfirmReceive = async (shipment: BuyerShipment, cumulative: Record<string, number>) => {
-    setActionBusyId(shipment.id);
-    try {
-      await storefrontApi.receiveShipment(shipment.id, cumulative);
-      onNotify("已登记本次签收", "success");
-      await loadAll();
-      onDataChanged?.();
-    } catch (cause) {
-      onNotify(translateStorefrontError(cause, "确认收货失败"), "warning");
-    } finally {
-      setActionBusyId("");
-    }
-  };
+  const runBuyerMutation = (
+    lockKey: string, busyId: string, exec: () => Promise<unknown>,
+    successMsg: string, successTone: "success" | "info",
+    errorFallback?: string, notifyChanged = false,
+  ) =>
+    runLockedAction(lockKey, busyId, async (epoch) => {
+      try {
+        await exec();
+        if (!actionGateRef.current.isCurrent(epoch)) return;
+        onNotify(successMsg, successTone);
+        await loadAll();
+        if (notifyChanged && actionGateRef.current.isCurrent(epoch)) onDataChanged?.();
+      } catch (cause) {
+        if (actionGateRef.current.isCurrent(epoch)) {
+          onNotify(translateStorefrontError(cause, errorFallback), "warning");
+        }
+      }
+    });
 
-  const handleReorder = async (order: BuyerOrder) => {
-    setActionBusyId(`reorder_${order.id}`);
-    try {
-      await onReorder(
-        order.lines.map((l) => ({
-          listingId: l.listingId,
-          quantity: l.quantity,
-        })),
-      );
-    } catch (cause) {
-      onNotify(translateStorefrontError(cause, "再次加购失败"), "warning");
-    } finally {
-      setActionBusyId("");
-    }
-  };
+  const handleCancelOrder = (orderId: string) =>
+    runBuyerMutation(`cancel:${orderId}`, orderId, () => storefrontApi.cancelOrder(orderId), "订单已取消，预占库存已释放", "info", "取消订单失败", true);
+
+  const handleConfirmReceive = (shipment: BuyerShipment, cumulative: Record<string, number>) =>
+    runBuyerMutation(`receive:${shipment.id}`, shipment.id, () => storefrontApi.receiveShipment(shipment.id, cumulative), "已登记本次签收", "success", "确认收货失败", true);
+
+  const handleReorder = (order: BuyerOrder) =>
+    runLockedAction(`reorder:${order.id}`, `reorder_${order.id}`, async (epoch) => {
+      try {
+        await onReorder(order.lines.map((l) => ({ listingId: l.listingId, quantity: l.quantity })));
+      } catch (cause) {
+        if (actionGateRef.current.isCurrent(epoch)) onNotify(translateStorefrontError(cause, "再次加购失败"), "warning");
+      }
+    });
 
   const openTrackingModal = async (shipment: BuyerShipment) => {
+    const seq = trackingGateRef.current.begin();
     setTrackingTarget(shipment);
     setTrackingData(null);
     setTrackingNotice("");
     setTrackingLoading(true);
     try {
       const result = await storefrontApi.loadTracking(shipment.id);
+      if (!trackingGateRef.current.isCurrent(seq)) return;
       setTrackingData(result);
     } catch (cause) {
+      if (!trackingGateRef.current.isCurrent(seq)) return;
       setTrackingNotice(
-        translateStorefrontError(
-          cause,
-          "包裹已由承运商揽收发出，可凭上方运单号查询实时物流动态",
-        ),
+        translateStorefrontError(cause, "包裹已由承运商揽收发出，可凭上方运单号查询实时物流动态"),
       );
     } finally {
-      setTrackingLoading(false);
+      if (trackingGateRef.current.isCurrent(seq)) setTrackingLoading(false);
     }
   };
 
   const submitSaveStandaloneProfile = async (event: FormEvent) => {
     event.preventDefault();
-    setInvProfileBusy(true);
-    setInvProfileError("");
-    try {
-      await storefrontApi.saveInvoiceProfile({
-        invoiceType: invType,
-        buyerKind: invType === "SPECIAL" ? "ENTERPRISE" : invBuyerKind,
-        title: invTitle.trim(),
-        taxId: invTaxId.trim(),
-        email: invEmail.trim(),
-        bankName: invBankName.trim(),
-        bankAccount: invBankAccount.trim(),
-        registerAddress: invRegAddress.trim(),
-        registerPhone: invRegPhone.trim(),
-      });
-      onNotify("开票抬头已保存", "success");
-      setShowProfileCreator(false);
-      setInvTitle("");
-      setInvTaxId("");
-      setInvEmail("");
-      await loadAll();
-    } catch (cause) {
-      setInvProfileError(translateStorefrontError(cause, "保存开票抬头失败"));
-    } finally {
-      setInvProfileBusy(false);
-    }
-  };
-
-  const handleAcceptAndOrderQuote = async (quote: BuyerQuote) => {
-    const validity = resolveQuoteValidity(quote);
-    if (!validity.canOrder) {
-      setQuoteNowMs(Date.now());
-      onNotify(
-        validity.buyerInvalidHint || "该议价单已失效，请重新发起议价",
-        "warning",
-      );
-      return;
-    }
-    setActionBusyId(quote.id);
-    try {
-      if (validity.effectiveState === "ISSUED") {
-        await storefrontApi.acceptQuotation(quote.id);
+    await actionGateRef.current.runExclusive("saveProfile", async (epoch) => {
+      setInvProfileError("");
+      try {
+        await storefrontApi.saveInvoiceProfile({
+          invoiceType: invType, buyerKind: invType === "SPECIAL" ? "ENTERPRISE" : invBuyerKind,
+          title: invTitle.trim(), taxId: invTaxId.trim(), email: invEmail.trim(),
+          bankName: invBankName.trim(), bankAccount: invBankAccount.trim(),
+          registerAddress: invRegAddress.trim(), registerPhone: invRegPhone.trim(),
+        });
+        if (!actionGateRef.current.isCurrent(epoch)) return;
+        onNotify("开票抬头已保存", "success");
+        setShowProfileCreator(false);
+        resetStandaloneProfileFields();
         await loadAll();
-        onDataChanged?.();
+      } catch (cause) {
+        if (actionGateRef.current.isCurrent(epoch)) setInvProfileError(translateStorefrontError(cause, "保存开票抬头失败"));
       }
-      onCheckoutWithQuote([
-        {
-          listingId: quote.lotId,
-          quantity: quote.quantity,
-          quotationId: quote.id,
-        },
-      ]);
-    } catch (cause) {
-      onNotify(translateStorefrontError(cause, "确认报价失败"), "warning");
-    } finally {
-      setActionBusyId("");
-    }
+    }, setInvProfileBusy);
   };
 
-  const handleWithdrawQuote = async (quoteId: string) => {
-    setActionBusyId(quoteId);
-    try {
-      await storefrontApi.withdrawQuote(quoteId);
-      onNotify("已撤回该清仓议价单", "info");
-      await loadAll();
-      onDataChanged?.();
-    } catch (cause) {
-      onNotify(translateStorefrontError(cause, "撤回询价失败"), "warning");
-    } finally {
-      setActionBusyId("");
-    }
-  };
+  const handleAcceptAndOrderQuote = (quote: BuyerQuote) =>
+    runLockedAction(`quote:${quote.id}`, quote.id, async (epoch) => {
+      const validity = resolveQuoteValidity(quote);
+      if (!validity.canOrder) {
+        setQuoteNowMs(Date.now());
+        onNotify(validity.buyerInvalidHint || "该议价单已失效，请重新发起议价", "warning");
+        return;
+      }
+      try {
+        if (validity.effectiveState === "ISSUED") {
+          await storefrontApi.acceptQuotation(quote.id);
+          if (!actionGateRef.current.isCurrent(epoch)) return;
+          await loadAll();
+          if (!actionGateRef.current.isCurrent(epoch)) return;
+          onDataChanged?.();
+        }
+        if (!actionGateRef.current.isCurrent(epoch)) return;
+        onCheckoutWithQuote([{ listingId: quote.lotId, quantity: quote.quantity, quotationId: quote.id }]);
+      } catch (cause) {
+        if (actionGateRef.current.isCurrent(epoch)) onNotify(translateStorefrontError(cause, "确认报价失败"), "warning");
+      }
+    });
 
-  const handleCancelAppointment = async (appointmentId: string) => {
-    setActionBusyId(appointmentId);
-    try {
-      await storefrontApi.cancelAppointment(appointmentId);
-      onNotify("已取消该看货预约", "info");
-      await loadAll();
-      onDataChanged?.();
-    } catch (cause) {
-      onNotify(translateStorefrontError(cause, "取消预约失败"), "warning");
-    } finally {
-      setActionBusyId("");
-    }
-  };
+  const handleWithdrawQuote = (quoteId: string) =>
+    runBuyerMutation(`quote:${quoteId}`, quoteId, () => storefrontApi.withdrawQuote(quoteId), "已撤回该清仓议价单", "info", "撤回询价失败", true);
+
+  const handleCancelAppointment = (appointmentId: string) =>
+    runBuyerMutation(`appointment:${appointmentId}`, appointmentId, () => storefrontApi.cancelAppointment(appointmentId), "已取消该看货预约", "info", "取消预约失败", true);
+
+  const handleWithdrawAfterSales = (afId: string) =>
+    runBuyerMutation(`aftersales:${afId}`, afId, () => storefrontApi.withdrawAfterSales(afId), "已撤回售后申请", "info");
+
+  const handleReturnAfterSales = (afId: string) =>
+    runLockedAction(`aftersales:${afId}`, afId, async (epoch) => {
+      setReturnFormError("");
+      try {
+        await storefrontApi.returnAfterSales(afId, returnCarrier.trim(), returnTracking.trim());
+        if (!actionGateRef.current.isCurrent(epoch)) return;
+        onNotify("退货物流单号已提交", "success");
+        setReturnTargetId(""); setReturnTracking(""); setReturnFormError("");
+        await loadAll();
+      } catch (cause) {
+        if (!actionGateRef.current.isCurrent(epoch)) return;
+        const message = translateStorefrontError(cause);
+        setReturnFormError(message);
+        onNotify(message, "warning");
+        const code = (cause as { code?: string })?.code;
+        if (code === "RETURN_SHIPMENT_WINDOW_EXPIRED" || code === "INVALID_AFTERSALES_STATE") void loadAll();
+      }
+    });
+
+  const handleDisputeAfterSales = (afId: string) =>
+    runLockedAction(`aftersales:${afId}`, afId, async (epoch) => {
+      try {
+        await storefrontApi.disputeAfterSales(afId, disputeReason.trim());
+        if (!actionGateRef.current.isCurrent(epoch)) return;
+        onNotify("已提交平台客服仲裁", "success");
+        setDisputeTargetId(""); setDisputeReason("");
+        await loadAll();
+      } catch (cause) {
+        if (actionGateRef.current.isCurrent(epoch)) onNotify(translateStorefrontError(cause), "warning");
+      }
+    });
+
+  const handleDeleteInvoiceProfile = (profileId: string) =>
+    runBuyerMutation(`deleteProfile:${profileId}`, `del_prof_${profileId}`, () => storefrontApi.deleteInvoiceProfile(profileId), "开票抬头已删除", "info");
 
   const pendingPayCount = orders.filter(
     (o) => orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket === "PENDING_PAY",
@@ -1752,21 +1791,9 @@ export function BuyerCenterView({
                               af.state === "DISPUTED" || af.state === "RETURN_REQUIRED" || af.state === "APPROVED") && (
                               <InlinePopconfirm
                                 prompt="确认撤回售后？"
+                                disabled={actionBusyId === af.id}
                                 triggerClassName="sf-btn sf-btn-ghost sf-btn-sm"
-                                onConfirm={() =>
-                                  void storefrontApi
-                                    .withdrawAfterSales(af.id)
-                                    .then(() => {
-                                      onNotify("已撤回售后申请", "info");
-                                      return loadAll();
-                                    })
-                                    .catch((c) =>
-                                      onNotify(
-                                        translateStorefrontError(c),
-                                        "warning",
-                                      ),
-                                    )
-                                }
+                                onConfirm={() => void handleWithdrawAfterSales(af.id)}
                               >
                                 撤回申请
                               </InlinePopconfirm>
@@ -1832,32 +1859,7 @@ export function BuyerCenterView({
                             className="sf-action-drawer sf-af-inline-drawer"
                             onSubmit={(e) => {
                               e.preventDefault();
-                              setReturnFormError("");
-                              void storefrontApi
-                                .returnAfterSales(
-                                  af.id,
-                                  returnCarrier.trim(),
-                                  returnTracking.trim(),
-                                )
-                                .then(() => {
-                                  onNotify("退货物流单号已提交", "success");
-                                  setReturnTargetId("");
-                                  setReturnTracking("");
-                                  setReturnFormError("");
-                                  return loadAll();
-                                })
-                                .catch((c) => {
-                                  const message = translateStorefrontError(c);
-                                  setReturnFormError(message);
-                                  onNotify(message, "warning");
-                                  const code = (c as { code?: string })?.code;
-                                  if (
-                                    code === "RETURN_SHIPMENT_WINDOW_EXPIRED" ||
-                                    code === "INVALID_AFTERSALES_STATE"
-                                  ) {
-                                    void loadAll();
-                                  }
-                                });
+                              void handleReturnAfterSales(af.id);
                             }}
                           >
                             {returnFormError && (
@@ -1913,8 +1915,9 @@ export function BuyerCenterView({
                               <button
                                 type="submit"
                                 className="sf-btn sf-btn-primary sf-btn-sm"
+                                disabled={actionBusyId === af.id}
                               >
-                                提交退货物流
+                                {actionBusyId === af.id ? "提交中…" : "提交退货物流"}
                               </button>
                             </div>
                           </form>
@@ -1925,23 +1928,7 @@ export function BuyerCenterView({
                             className="sf-action-drawer sf-af-inline-drawer"
                             onSubmit={(e) => {
                               e.preventDefault();
-                              void storefrontApi
-                                .disputeAfterSales(
-                                  af.id,
-                                  disputeReason.trim(),
-                                )
-                                .then(() => {
-                                  onNotify("已提交平台客服仲裁", "success");
-                                  setDisputeTargetId("");
-                                  setDisputeReason("");
-                                  return loadAll();
-                                })
-                                .catch((c) =>
-                                  onNotify(
-                                    translateStorefrontError(c),
-                                    "warning",
-                                  ),
-                                );
+                              void handleDisputeAfterSales(af.id);
                             }}
                           >
                             <label>
@@ -1967,8 +1954,9 @@ export function BuyerCenterView({
                               <button
                                 type="submit"
                                 className="sf-btn sf-btn-primary sf-btn-sm"
+                                disabled={actionBusyId === af.id}
                               >
-                                确认提交介入
+                                {actionBusyId === af.id ? "提交中…" : "确认提交介入"}
                               </button>
                             </div>
                           </form>
@@ -2157,18 +2145,9 @@ export function BuyerCenterView({
                     </div>
                     <InlinePopconfirm
                       prompt="确认删除抬头？"
+                      disabled={actionBusyId === `del_prof_${prof.id}`}
                       triggerClassName="sf-cart-del-btn"
-                      onConfirm={() =>
-                        void storefrontApi
-                          .deleteInvoiceProfile(prof.id)
-                          .then(() => {
-                            onNotify("开票抬头已删除", "info");
-                            return loadAll();
-                          })
-                          .catch((c) =>
-                            onNotify(translateStorefrontError(c), "warning"),
-                          )
-                      }
+                      onConfirm={() => void handleDeleteInvoiceProfile(prof.id)}
                     >
                       <SfIcon name="trash" size={14} />
                       删除
@@ -2334,7 +2313,7 @@ export function BuyerCenterView({
         data={trackingData}
         notice={trackingNotice}
         onCopy={copyText}
-        onClose={() => setTrackingTarget(null)}
+        onClose={closeTrackingModal}
       />
 
       <InvoiceRequestModal
