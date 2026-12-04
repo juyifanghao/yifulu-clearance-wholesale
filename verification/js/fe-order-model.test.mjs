@@ -278,3 +278,5 @@ test("shipment updates synchronize the machine code and display label", () => {
     assert.deepEqual(model.shipmentStatusFields(order, shipped, 2), { statusCode, status });
   }
 });
+
+import "./fe-shipping-page.test.mjs";
