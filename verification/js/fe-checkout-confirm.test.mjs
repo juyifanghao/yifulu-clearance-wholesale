@@ -341,10 +341,8 @@ describe("W2C-07b CheckoutModal Step 1 confirm behavior lock", () => {
       plugins: [reactPlugin()],
     });
     const runner = createServerModuleRunner(viteServer.environments.ssr);
-    const [{ CheckoutModal }, { storefrontApi }] = await Promise.all([
-      runner.import(srcPath("pages/storefront/CheckoutModal.tsx")),
-      runner.import(srcPath("pages/storefront/storefrontApi.ts")),
-    ]);
+    const { CheckoutModal } = await runner.import("/src/pages/storefront/CheckoutModal.tsx");
+    const { storefrontApi } = await runner.import("/src/pages/storefront/storefrontApi.ts");
     shared = { CheckoutModal, storefrontApi };
   });
 

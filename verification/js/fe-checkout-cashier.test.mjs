@@ -292,10 +292,8 @@ describe("CheckoutModal cashier & done step behavioral lock (W2C-07a)", () => {
       optimizeDeps: { noDiscovery: true },
     });
     const runner = createServerModuleRunner(server.environments.ssr);
-    const [checkoutMod, apiMod] = await Promise.all([
-      runner.import(srcPath("pages/storefront/CheckoutModal.tsx")),
-      runner.import(srcPath("pages/storefront/storefrontApi.ts")),
-    ]);
+    const checkoutMod = await runner.import("/src/pages/storefront/CheckoutModal.tsx");
+    const apiMod = await runner.import("/src/pages/storefront/storefrontApi.ts");
     shared = {
       CheckoutModal: checkoutMod.CheckoutModal,
       storefrontApi: apiMod.storefrontApi,
