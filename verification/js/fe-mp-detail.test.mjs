@@ -474,3 +474,45 @@ test("detail handles lifecycle, sheet toggles, media/phone actions and unpublish
   assert.equal(page.data.item, null);
   assert.equal(page.data.canSubmit, false);
 });
+
+test("detail retry tap (bindtap='load') passes tap event object without corrupting listingId into 404 unavailable", async () => {
+  const requested = [];
+  let failOnce = true;
+  const page = harness.mockPage("detail", {
+    request: async (url) => {
+      requested.push(url);
+      if (url === "/api/categories") return [];
+      if (url === "/api/catalog/off_500") {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("网络超时，请重试");
+        }
+        return createWholesaleFixture();
+      }
+      const notFound = new Error("商品不存在");
+      notFound.code = "NOT_FOUND";
+      notFound.status = 404;
+      throw notFound;
+    },
+  });
+
+  page.onLoad({ id: "off_500" });
+  await page.load("off_500");
+  assert.equal(page.data.item, null);
+  assert.equal(page.data.listingUnavailable, false);
+  assert.equal(page.data.error, "网络超时，请重试");
+
+  // Simulate WXML <view bindtap="load"> passing WeChat tap event object
+  await page.load({
+    type: "tap",
+    currentTarget: { dataset: {} },
+    detail: { x: 120, y: 320 },
+  });
+
+  assert.equal(requested.at(-1), "/api/catalog/off_500");
+  assert.equal(page.data.listingUnavailable, false);
+  assert.equal(page.data.error, "");
+  assert.ok(page.data.item, "retry tap must recover listing detail instead of false 404");
+  assert.equal(page.data.item.id, "off_500");
+  assert.equal(page.data.canSubmit, true);
+});
