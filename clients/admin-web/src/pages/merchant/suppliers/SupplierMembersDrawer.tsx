@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "../../../components/ui";
 import { api } from "../../../services/api";
 import type { SupplierItem, ToastMessage } from "../../../types";
@@ -27,6 +27,15 @@ export function SupplierMembersDrawer({
   const [memberDraft, setMemberDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const addDraftMembers = (rawText: string) => {
     const tokens = parseMemberTokens(rawText);
@@ -42,8 +51,10 @@ export function SupplierMembersDrawer({
 
   const submitMembers = async (event: FormEvent) => {
     event.preventDefault();
+    if (submittingRef.current) return;
     const pendingTokens = parseMemberTokens(memberDraft);
     const finalIds = Array.from(new Set([...memberTags, ...pendingTokens]));
+    submittingRef.current = true;
     setBusy(true);
     setModalError("");
     try {
@@ -52,16 +63,21 @@ export function SupplierMembersDrawer({
           supplierId: supplier.id,
           memberUserIds: finalIds,
         });
+        if (!mountedRef.current) return;
         await onLiveSaved();
       } else {
         onMockUpdated(supplier.id, finalIds);
       }
+      if (!mountedRef.current) return;
       onNotify("代发操作员账号绑定已保存", "success");
       onClose();
     } catch (cause) {
-      setModalError(formatMerchantError(cause, "更新代发操作员失败"));
+      if (mountedRef.current) {
+        setModalError(formatMerchantError(cause, "更新代发操作员失败"));
+      }
     } finally {
-      setBusy(false);
+      submittingRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
