@@ -160,7 +160,9 @@ async function registerChecks(ctx) {
             fs.readFileSync(path.join(webSrcRoot, "pages/storefront/checkout", name), "utf8"),
           ),
       ].join("\n");
-      const svcApiSrc = fs.readFileSync(path.join(webSrcRoot, "services/api.ts"), "utf8");
+      const svcApiSrc = ["services/api.ts", "services/apiCore.ts"]
+        .map((rel) => fs.readFileSync(path.join(webSrcRoot, rel), "utf8"))
+        .join("\n");
       assert(sfApiSrc.includes("pendingStorefrontCommandKeys"), "storefrontApi must deduplicate pending Idempotency-Key");
       assert(sfApiSrc.includes("registerSessionResetListener"), "storefrontApi must clear pending keys on session reset");
       assert(checkoutSrc.includes("submittingRef"), "CheckoutModal must guard submit re-entrancy with ref");

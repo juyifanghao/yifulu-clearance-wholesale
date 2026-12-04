@@ -21,10 +21,17 @@ async function registerChecks(ctx) {
         "pages/PlatformFinancePage.tsx",
         "pages/finance",
       );
-      const apiSrc = fs.readFileSync(
-        path.join(root, "clients/admin-web/src/services/api.ts"),
-        "utf8",
-      );
+      const apiSrc = [
+        "services/api.ts",
+        "services/apiCore.ts",
+        "services/apiMappers.ts",
+        "services/apiProductMapper.ts",
+        "services/platformReads.ts",
+        "services/platformOpsReads.ts",
+        "services/platformCommands.ts",
+      ]
+        .map((rel) => fs.readFileSync(path.join(webSrcRoot, rel), "utf8"))
+        .join("\n");
 
       for (const cmd of [
         "merchant.review",
@@ -90,10 +97,17 @@ async function registerChecks(ctx) {
         path.join(root, "clients/admin-web/src/domain/accessControl.ts"),
         "utf8",
       );
-      const apiSrc = fs.readFileSync(
-        path.join(root, "clients/admin-web/src/services/api.ts"),
-        "utf8",
-      );
+      const apiSrc = [
+        "services/api.ts",
+        "services/apiCore.ts",
+        "services/apiMappers.ts",
+        "services/apiProductMapper.ts",
+        "services/platformReads.ts",
+        "services/platformOpsReads.ts",
+        "services/platformCommands.ts",
+      ]
+        .map((rel) => fs.readFileSync(path.join(webSrcRoot, rel), "utf8"))
+        .join("\n");
       assert(
         accessSrc.includes(
           'finance: ["platform.payment.verify", "platform.reconciliation.read"]',
@@ -170,10 +184,17 @@ async function registerChecks(ctx) {
         path.join(root, "clients/admin-web/src/pages/SupplierPortalPage.tsx"),
         "utf8",
       );
-      const apiSrc = fs.readFileSync(
-        path.join(root, "clients/admin-web/src/services/api.ts"),
-        "utf8",
-      );
+      const apiSrc = [
+        "services/api.ts",
+        "services/apiCore.ts",
+        "services/apiMappers.ts",
+        "services/apiProductMapper.ts",
+        "services/platformReads.ts",
+        "services/platformOpsReads.ts",
+        "services/platformCommands.ts",
+      ]
+        .map((rel) => fs.readFileSync(path.join(webSrcRoot, rel), "utf8"))
+        .join("\n");
       for (const cmd of [
         "invoice.issue",
         "invoice.reject",

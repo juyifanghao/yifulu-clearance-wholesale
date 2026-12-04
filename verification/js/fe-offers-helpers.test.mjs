@@ -191,6 +191,9 @@ test("Issue #155: resolveOfferDisplayReason hides generic self-suspend notes whi
     "../../clients/admin-web/src/pages/merchant/merchantApi.ts",
     "../../clients/admin-web/src/pages/merchant/api/merchantWholesaleApi.ts",
     "../../clients/admin-web/src/services/api.ts",
+    "../../clients/admin-web/src/services/apiMappers.ts",
+    "../../clients/admin-web/src/services/apiProductMapper.ts",
+    "../../clients/admin-web/src/services/platformCommands.ts",
     "../../clients/admin-web/src/pages/merchant/OffersPage.tsx",
   ]) {
     const src = fs.readFileSync(new URL(rel, import.meta.url), "utf8");
