@@ -105,11 +105,12 @@ Page({
     }
   },
   load(targetId) {
-    const listingId = targetId || this.data.id;
+    const explicitId = typeof targetId === "string" ? targetId.trim() : "";
+    const listingId = explicitId || this.data.id;
     const isSiblingSwitch =
-      Boolean(targetId) &&
+      Boolean(explicitId) &&
       Boolean(this.data.id) &&
-      targetId !== this.data.id &&
+      explicitId !== this.data.id &&
       Boolean(this.data.item);
     return run(this, async () => {
       let names = this.data.categoryNames;
