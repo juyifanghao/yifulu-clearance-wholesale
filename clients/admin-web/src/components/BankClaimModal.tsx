@@ -8,6 +8,26 @@ import type { PlatformPaymentItem } from "../types";
 import { ModalDialog } from "./Overlays";
 import { Icon } from "./ui";
 
+interface BankClaimFormState {
+  orderId: string;
+  payeeRef: string;
+  amountYuan: string;
+  bankRef: string;
+  receivedAt: string;
+  initialReceivedAt: string;
+  note: string;
+}
+
+const EMPTY_FORM: BankClaimFormState = {
+  orderId: "",
+  payeeRef: "",
+  amountYuan: "",
+  bankRef: "",
+  receivedAt: "",
+  initialReceivedAt: "",
+  note: "",
+};
+
 export function BankClaimModal({
   open,
   preset,
@@ -19,18 +39,15 @@ export function BankClaimModal({
   onClose: () => void;
   onSubmitClaim: (payload: CommandsBankClaim) => Promise<void>;
 }) {
-  const [orderId, setOrderId] = useState("");
-  const [payeeRef, setPayeeRef] = useState("");
-  const [amountYuan, setAmountYuan] = useState("");
-  const [bankRef, setBankRef] = useState("");
-  const [receivedAt, setReceivedAt] = useState("");
-  const [initialReceivedAt, setInitialReceivedAt] = useState("");
-  const [note, setNote] = useState("");
+  const [form, setForm] = useState<BankClaimFormState>(EMPTY_FORM);
   const [lookupBusy, setLookupBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { runExclusive, isMounted } = useFinanceWriteGuard();
   const lookupSeqRef = useRef(0);
+
+  const updateForm = (patch: Partial<BankClaimFormState>) =>
+    setForm((prev) => ({ ...prev, ...patch }));
 
   useEffect(() => {
     lookupSeqRef.current += 1;
@@ -38,24 +55,24 @@ export function BankClaimModal({
     if (!open) return;
     const nowInput = toLocalDateTimeInputValue(new Date());
     setError("");
-    setOrderId(preset?.orderId ?? "");
-    setPayeeRef(preset?.payeeRef ?? "");
-    setAmountYuan(
-      preset ? centsToYuanInput(preset.amountCents) : "",
-    );
-    setBankRef("");
-    setReceivedAt(nowInput);
-    setInitialReceivedAt(nowInput);
-    setNote("");
+    setForm({
+      orderId: preset?.orderId ?? "",
+      payeeRef: preset?.payeeRef ?? "",
+      amountYuan: preset ? centsToYuanInput(preset.amountCents) : "",
+      bankRef: "",
+      receivedAt: nowInput,
+      initialReceivedAt: nowInput,
+      note: "",
+    });
   }, [open, preset]);
 
   useEffect(() => {
     lookupSeqRef.current += 1;
     setLookupBusy(false);
-  }, [orderId]);
+  }, [form.orderId]);
 
   const lookupOrderInfo = async () => {
-    const oid = orderId.trim();
+    const oid = form.orderId.trim();
     if (!oid || !api.isLive()) return;
     lookupSeqRef.current += 1;
     const seq = lookupSeqRef.current;
@@ -67,10 +84,14 @@ export function BankClaimModal({
         payeeRef?: string;
       }>("orders", oid);
       if (!isMounted() || lookupSeqRef.current !== seq) return;
-      if (ord?.payeeRef) setPayeeRef(String(ord.payeeRef));
-      if (typeof ord?.totalCents === "number" && ord.totalCents > 0) {
-        setAmountYuan(centsToYuanInput(ord.totalCents));
-      }
+      setForm((prev) => ({
+        ...prev,
+        payeeRef: ord?.payeeRef ? String(ord.payeeRef) : prev.payeeRef,
+        amountYuan:
+          typeof ord?.totalCents === "number" && ord.totalCents > 0
+            ? centsToYuanInput(ord.totalCents)
+            : prev.amountYuan,
+      }));
     } catch {
       if (!isMounted() || lookupSeqRef.current !== seq) return;
       setError(
@@ -85,12 +106,12 @@ export function BankClaimModal({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    const trimmedOrder = orderId.trim();
-    const trimmedRef = bankRef.trim();
-    const trimmedPayee = payeeRef.trim();
-    const amountCents = parseYuanToCents(amountYuan);
-    const receivedMs = Date.parse(receivedAt.trim());
-    const trimmedNote = note.trim();
+    const trimmedOrder = form.orderId.trim();
+    const trimmedRef = form.bankRef.trim();
+    const trimmedPayee = form.payeeRef.trim();
+    const amountCents = parseYuanToCents(form.amountYuan);
+    const receivedMs = Date.parse(form.receivedAt.trim());
+    const trimmedNote = form.note.trim();
     if (!trimmedOrder) {
       setError("请填写关联交易订单编号");
       return;
@@ -134,11 +155,11 @@ export function BankClaimModal({
 
   const isDirty = Boolean(
     open &&
-      (orderId.trim() !== (preset?.orderId ?? "") ||
-        bankRef.trim() ||
-        payeeRef.trim() !== (preset?.payeeRef ?? "") ||
-        note.trim() ||
-        receivedAt !== initialReceivedAt),
+      (form.orderId.trim() !== (preset?.orderId ?? "") ||
+        form.bankRef.trim() ||
+        form.payeeRef.trim() !== (preset?.payeeRef ?? "") ||
+        form.note.trim() ||
+        form.receivedAt !== form.initialReceivedAt),
   );
 
   return (
@@ -167,15 +188,15 @@ export function BankClaimModal({
               <div className="row-actions">
                 <input
                   className="flex-1"
-                  value={orderId}
-                  onChange={(e) => setOrderId(e.target.value)}
+                  value={form.orderId}
+                  onChange={(e) => updateForm({ orderId: e.target.value })}
                   placeholder="输入买家汇款附言或关联的订单编号"
                 />
                 {api.isLive() && (
                   <button
                     type="button"
                     className="link-button link-blue"
-                    disabled={lookupBusy || !orderId.trim()}
+                    disabled={lookupBusy || !form.orderId.trim()}
                     onClick={() => void lookupOrderInfo()}
                   >
                     {lookupBusy ? "读取中…" : "读取订单"}
@@ -188,8 +209,8 @@ export function BankClaimModal({
                 企业网银回单流水号 <em>*</em>
               </span>
               <input
-                value={bankRef}
-                onChange={(e) => setBankRef(e.target.value)}
+                value={form.bankRef}
+                onChange={(e) => updateForm({ bankRef: e.target.value })}
                 placeholder="请输入银行对公入账唯一流水号"
               />
             </label>
@@ -198,8 +219,8 @@ export function BankClaimModal({
                 收款账户引用（payeeRef） <em>*</em>
               </span>
               <input
-                value={payeeRef}
-                onChange={(e) => setPayeeRef(e.target.value)}
+                value={form.payeeRef}
+                onChange={(e) => updateForm({ payeeRef: e.target.value })}
                 placeholder="须与订单核定收款账户引用一致"
               />
             </label>
@@ -208,8 +229,8 @@ export function BankClaimModal({
                 实际到账金额（元） <em>*</em>
               </span>
               <input
-                value={amountYuan}
-                onChange={(e) => setAmountYuan(e.target.value)}
+                value={form.amountYuan}
+                onChange={(e) => updateForm({ amountYuan: e.target.value })}
                 placeholder="0.00"
               />
             </label>
@@ -220,15 +241,15 @@ export function BankClaimModal({
               <input
                 type="datetime-local"
                 step={1}
-                value={receivedAt}
-                onChange={(e) => setReceivedAt(e.target.value)}
+                value={form.receivedAt}
+                onChange={(e) => updateForm({ receivedAt: e.target.value })}
               />
             </label>
             <label className="form-field">
               <span>财务认领备注（选填）</span>
               <input
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
+                value={form.note}
+                onChange={(e) => updateForm({ note: e.target.value })}
                 placeholder="记录付款方户名、银行回单摘要或说明"
               />
             </label>
