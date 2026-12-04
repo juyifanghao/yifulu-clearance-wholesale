@@ -1,0 +1,224 @@
+/* 易富路 1688 风格商业级 B2B 设计系统（#FF5000 主色 + #F5F6F8 货架底色） */
+
+page {
+  background: #f5f6f8;
+  color: #1f2329;
+  font-size: 26rpx;
+  line-height: 1.5;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+}
+
+.page {
+  padding: 20rpx 20rpx 68rpx;
+}
+
+.page-flush {
+  padding: 0 0 68rpx;
+}
+
+.container {
+  padding: 0 20rpx;
+}
+
+.with-bottom-bar {
+  padding-bottom: 184rpx;
+}
+
+.hero {
+  padding: 12rpx 4rpx 20rpx;
+}
+
+.hero .title {
+  font-size: 38rpx;
+  font-weight: 700;
+  color: #1f2329;
+}
+
+.muted {
+  color: #86909c;
+  font-size: 22rpx;
+}
+
+.subtext {
+  color: #4e5969;
+  font-size: 24rpx;
+}
+
+/* 商业卡片与布局辅助 */
+
+.card {
+  background: #ffffff;
+  border-radius: 20rpx;
+  padding: 24rpx;
+  margin: 16rpx 0;
+  box-shadow: 0 4rpx 18rpx rgba(15, 23, 42, 0.04);
+}
+
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16rpx;
+  padding-bottom: 16rpx;
+  margin-bottom: 12rpx;
+  border-bottom: 1rpx solid #f2f3f5;
+}
+
+.card-head > text,
+.card-head > view {
+  flex-shrink: 0;
+}
+
+.card-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1f2329;
+}
+
+.row {
+  display: flex;
+  gap: 16rpx;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.row > view,
+.row > button,
+.row > navigator,
+.row > input,
+.row > picker,
+.row > text {
+  flex: 1;
+}
+
+.row-between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.row-inline {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex-wrap: wrap;
+}
+
+/* 1688 价格排版 */
+
+.price {
+  font-size: 34rpx;
+  color: #ff5000;
+  font-weight: 700;
+}
+
+.price-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.price-symbol {
+  color: #ff5000;
+  font-size: 24rpx;
+  font-weight: 700;
+  margin-right: 2rpx;
+}
+
+.price-int {
+  color: #ff5000;
+  font-size: 38rpx;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.price-dec {
+  color: #ff5000;
+  font-size: 24rpx;
+  font-weight: 700;
+}
+
+.price-num {
+  color: #ff5000;
+  font-size: 36rpx;
+  font-weight: 800;
+  margin-right: 4rpx;
+}
+
+.price-unit {
+  color: #86909c;
+  font-size: 21rpx;
+  margin-left: 4rpx;
+  margin-right: 10rpx;
+}
+
+.price-hint {
+  color: #d45500;
+  font-size: 20rpx;
+  background: #fff3eb;
+  padding: 2rpx 10rpx;
+  border-radius: 6rpx;
+}
+
+/* 标签与徽章 */
+
+.tag {
+  display: inline-block;
+  background: #f2f3f5;
+  color: #4e5969;
+  padding: 3rpx 12rpx;
+  border-radius: 8rpx;
+  font-size: 20rpx;
+  font-weight: 500;
+  margin: 4rpx 8rpx 4rpx 0;
+}
+
+.tag-red {
+  background: #fff1f0;
+  color: #e02e24;
+}
+
+.tag-blue {
+  background: #e8f3ff;
+  color: #1677ff;
+}
+
+.tag-orange {
+  background: #fff3eb;
+  color: #ff5000;
+}
+
+.tag-green {
+  background: #e8ffea;
+  color: #00b42a;
+}
+
+.tag-gray {
+  background: #f2f3f5;
+  color: #4e5969;
+}
+
+.copy-pill {
+  display: inline-block;
+  padding: 2rpx 14rpx;
+  margin-left: 12rpx;
+  font-size: 20rpx;
+  color: #4e5969;
+  background: #f2f3f5;
+  border-radius: 20rpx;
+}
+
+.ref-no {
+  font-size: 23rpx;
+  color: #4e5969;
+  font-weight: 500;
+}
+
+.mono {
+  font-size: 22rpx;
+  color: #86909c;
+  word-break: break-all;
+}

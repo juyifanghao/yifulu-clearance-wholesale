@@ -1,1 +1,11 @@
 /* 页面复用 app.wxss 的表单、卡片与状态样式。 */
+
+/* 以下为 clearance 页面专属样式（按原 app.wxss 层叠顺序下沉）。 */
+
+.sub-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12rpx;
+  gap: 12rpx;
+}

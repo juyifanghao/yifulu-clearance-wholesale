@@ -1,1 +1,119 @@
 /* 页面复用 app.wxss 的表单、卡片与状态样式。 */
+
+/* 以下为 home 页面专属样式（按原 app.wxss 层叠顺序下沉）。 */
+
+/* 首页渐变头部与紧凑双频道金刚区 */
+
+.home-hero {
+  background: linear-gradient(180deg, #ff5000 0%, #ff6514 82%, #f5f6f8 100%);
+  padding: 14rpx 20rpx 18rpx;
+}
+
+.brand-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12rpx;
+  color: #ffffff;
+}
+
+.brand-sub {
+  font-size: 20rpx;
+  color: rgba(255, 255, 255, 0.9);
+  margin-left: 10rpx;
+}
+
+.brand-links {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.hero-pill-user {
+  background: rgba(255, 255, 255, 0.94);
+  color: #ff5000;
+}
+
+.home-hero .search-bar {
+  border-color: #ffffff;
+  margin-bottom: 4rpx;
+  box-shadow: 0 6rpx 20rpx rgba(135, 36, 0, 0.14);
+}
+
+.entry-wholesale {
+  background: linear-gradient(145deg, #fff6f0 0%, #ffffff 68%);
+  border: 1rpx solid #ffe2cf;
+}
+
+.entry-clearance {
+  background: linear-gradient(145deg, #fff1f0 0%, #ffffff 68%);
+  border: 1rpx solid #ffd8d4;
+}
+
+.entry-wholesale .entry-badge {
+  background: #ff5000;
+  color: #ffffff;
+}
+
+.entry-clearance .entry-badge {
+  background: #e02e24;
+  color: #ffffff;
+}
+
+.entry-clearance .entry-go {
+  color: #e02e24;
+}
+
+/* ===== U4 1688 / 快驴进货 商业高密度交互组件 ===== */
+
+/* 首页首屏紧凑双频道入口（保证双列货盘露出首屏） */
+
+.entries-compact {
+  display: flex;
+  gap: 14rpx;
+  margin: 12rpx 0 14rpx;
+}
+
+.entry-compact {
+  flex: 1;
+  border-radius: 18rpx;
+  padding: 16rpx 18rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+  box-shadow: 0 3rpx 12rpx rgba(15, 23, 42, 0.04);
+}
+
+.entry-compact-title {
+  font-size: 28rpx;
+  font-weight: 800;
+  color: #1f2329;
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.entry-compact-sub {
+  font-size: 20rpx;
+  color: #6e737d;
+  margin-top: 2rpx;
+}
+
+.entry-arrow-pill {
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 50%;
+  background: #ff5000;
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.entry-clearance .entry-arrow-pill {
+  background: #e02e24;
+}
