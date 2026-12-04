@@ -1,6 +1,8 @@
 import { formatShanghaiDate } from "../../../domain/dateTime";
 import type {
+  CatalogDetail,
   CatalogItem,
+  CheckoutSelection,
   MixedPolicyView,
   SiblingSkuItem,
 } from "../storefrontTypes";
@@ -8,6 +10,7 @@ import {
   formatYuan,
   matchWholesaleTier,
   snapQuantity,
+  validateQuantity,
 } from "../storefrontFormat";
 
 export interface ProductDetailMatrixEntry {
@@ -195,4 +198,129 @@ export function computeSnappedMatrixQty(
   const step = Math.max(1, sku.purchaseStep || 1);
   const min = waiveMin ? step : Math.max(1, sku.minOrderQty || 1);
   return snapQuantity(raw, min, step, sku.available);
+}
+
+export function resolveBuyNowSelections({
+  isMultiSku,
+  isTakeAll,
+  detail,
+  parsedQty,
+  minQty,
+  stepQty,
+  unit,
+  matrixSummary,
+}: {
+  isMultiSku: boolean;
+  isTakeAll: boolean;
+  detail: Pick<CatalogDetail, "id" | "available">;
+  parsedQty: number;
+  minQty: number;
+  stepQty: number;
+  unit: string;
+  matrixSummary: ProductDetailMatrixSummary;
+}):
+  | { ok: true; selections: CheckoutSelection[] }
+  | { ok: false; error: string } {
+  if (isMultiSku) {
+    if (matrixSummary.buyNowError) {
+      return { ok: false, error: matrixSummary.buyNowError };
+    }
+    return {
+      ok: true,
+      selections: matrixSummary.entries.map((e) => ({
+        listingId: e.sku.listingId,
+        quantity: e.qty,
+        quotationId: "",
+      })),
+    };
+  }
+
+  const finalQty = isTakeAll
+    ? 1
+    : snapQuantity(parsedQty || minQty, minQty, stepQty, detail.available);
+  const err = isTakeAll
+    ? detail.available > 0
+      ? ""
+      : "该批次已售罄"
+    : validateQuantity(finalQty, minQty, stepQty, detail.available, unit);
+  if (err) {
+    return { ok: false, error: err };
+  }
+  return {
+    ok: true,
+    selections: [{ listingId: detail.id, quantity: finalQty, quotationId: "" }],
+  };
+}
+
+export function resolveAddCartEntries({
+  isMultiSku,
+  detail,
+  parsedQty,
+  minQty,
+  stepQty,
+  unit,
+  matrixSummary,
+}: {
+  isMultiSku: boolean;
+  detail: Pick<CatalogDetail, "id" | "available">;
+  parsedQty: number;
+  minQty: number;
+  stepQty: number;
+  unit: string;
+  matrixSummary: ProductDetailMatrixSummary;
+}):
+  | {
+      ok: true;
+      entries: Array<{ listingId: string; quantity: number }>;
+      signature: string;
+    }
+  | { ok: false; error: string } {
+  let entries: Array<{ listingId: string; quantity: number }>;
+  if (isMultiSku) {
+    if (matrixSummary.addCartError) {
+      return { ok: false, error: matrixSummary.addCartError };
+    }
+    entries = matrixSummary.entries.map((e) => ({
+      listingId: e.sku.listingId,
+      quantity: e.qty,
+    }));
+  } else {
+    const finalQty = snapQuantity(
+      parsedQty || minQty,
+      minQty,
+      stepQty,
+      detail.available,
+    );
+    const err = validateQuantity(
+      finalQty,
+      minQty,
+      stepQty,
+      detail.available,
+      unit,
+    );
+    if (err) {
+      return { ok: false, error: err };
+    }
+    entries = [{ listingId: detail.id, quantity: finalQty }];
+  }
+
+  return {
+    ok: true,
+    entries,
+    signature: entries.map((e) => `${e.listingId}:${e.quantity}`).join(","),
+  };
+}
+
+export function resolveBatchIdemKey(
+  current: { signature: string; key: string } | null,
+  signature: string,
+): { signature: string; key: string } {
+  if (current?.signature === signature) {
+    return current;
+  }
+  const nextKey =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return { signature, key: nextKey };
 }
