@@ -323,17 +323,19 @@ async function createSharedStorefrontRunner() {
     optimizeDeps: { noDiscovery: true },
   });
   const runner = createServerModuleRunner(server.environments.ssr);
-  const [checkoutMod, storefrontAppMod, storefrontApiMod, sessionGuardMod, txStoreMod] = await Promise.all([
+  const [checkoutMod, storefrontAppMod, storefrontApiMod, sessionGuardMod, txStoreMod, apiMod] = await Promise.all([
     runner.import(srcPath("pages/storefront/CheckoutModal.tsx")),
     runner.import(srcPath("pages/storefront/StorefrontApp.tsx")),
     runner.import(srcPath("pages/storefront/storefrontApi.ts")),
     runner.import(srcPath("services/sessionGuard.ts")),
     runner.import(srcPath("services/txRecoveryStore.ts")),
+    runner.import(srcPath("services/api.ts")),
   ]);
   return {
     CheckoutModal: checkoutMod.CheckoutModal,
     StorefrontApp: storefrontAppMod.StorefrontApp,
     storefrontApi: storefrontApiMod.storefrontApi,
+    api: apiMod.api,
     SESSION_EXPIRED_EVENT: sessionGuardMod.SESSION_EXPIRED_EVENT,
     SESSION_CLEARED_EVENT: sessionGuardMod.SESSION_CLEARED_EVENT,
     saveTxHandle: txStoreMod.saveTxHandle,
@@ -740,15 +742,64 @@ test("W2C-10a invariant 3: StorefrontApp onSessionEnded closes cart drawer, clea
   await waitForCondition(
     () => findAll(container, (el) => el.className.includes("sf-auth-modal")).length > 0,
   );
-  // Session cleared must cancel pendingAfterLoginRef & close auth modal
+  // Session cleared must cancel pendingAfterLoginRef AND close auth modal
   await act(async () => {
     host.dispatchEvent(new Event(SESSION_CLEARED_EVENT));
     await flushMicrotasks(8);
   });
+  const authModalsAfterClear = findAll(container, (el) => el.className.includes("sf-auth-modal"));
+  assert.equal(
+    authModalsAfterClear.length,
+    0,
+    "SESSION_CLEARED_EVENT must close open authModal",
+  );
+
+  // Re-open auth modal via CartDrawer (which opens authModal WITHOUT clearing pendingAfterLoginRef)
+  // and complete real login as User B; if pendingAfterLoginRef was not cleared by SESSION_CLEARED_EVENT,
+  // User B would be hijacked into #market/buyer/orders!
+  patchObject(t, sharedRunner.api, {
+    login: async () => ({ token: "tok-b" }),
+    me: async () => makeUser("U-B", "buyerB"),
+  });
+  await act(async () => {
+    getReactProps(cartRailBtn).onClick();
+    await flushMicrotasks(12);
+  });
+  await waitForCondition(
+    () => findAll(container, (el) => el.tagName === "BUTTON" && el.textContent.includes("立即登录 / 注册")).length > 0,
+  );
+  const cartAuthBtn = findAll(
+    container,
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("立即登录 / 注册"),
+  )[0];
+  await act(async () => {
+    getReactProps(cartAuthBtn).onClick();
+    await flushMicrotasks(12);
+  });
+  await waitForCondition(
+    () => findAll(container, (el) => el.className.includes("sf-auth-modal")).length > 0,
+  );
+  const authInputs = findAll(
+    findAll(container, (el) => el.className.includes("sf-auth-modal"))[0],
+    (el) => el.tagName === "INPUT",
+  );
+  const authForm = findAll(
+    findAll(container, (el) => el.className.includes("sf-auth-modal"))[0],
+    (el) => el.tagName === "FORM",
+  )[0];
+  await act(async () => {
+    getReactProps(authInputs[0]).onChange({ target: { value: "buyerB" } });
+    getReactProps(authInputs[1]).onChange({ target: { value: "Pass1234!" } });
+    await flushMicrotasks(4);
+  });
+  await act(async () => {
+    await getReactProps(authForm).onSubmit({ preventDefault() {} });
+    await flushMicrotasks(12);
+  });
   assert.equal(
     host.location.hash,
     "#market",
-    "SESSION_CLEARED_EVENT must not navigate into buyer-center",
+    "subsequent login after SESSION_CLEARED_EVENT must NOT execute cleared pendingAfterLoginRef callback",
   );
 });
 
@@ -1029,6 +1080,606 @@ test("W2C-10a invariant 6: StorefrontApp recovery banner enforces synchronous mu
 
   await act(async () => {
     placeOrderDeferred.resolve(makeOrder({ id: "ORD-REPLAY-1" }));
+    await flushMicrotasks(8);
+  });
+});
+
+test("W2C-10a invariant 7: StorefrontApp direct account switch clears user A cart/stats immediately even if user B loadCart fails, and normal logout closes overlays", async (t) => {
+  const { container, createTrackedRoot } = installFakeDom(t);
+  const { StorefrontApp, storefrontApi } = sharedRunner;
+
+  const userBCartDeferred = createDeferred();
+  let cartCalls = 0;
+  let orderCalls = 0;
+
+  patchObject(t, storefrontApi, {
+    hasSessionToken: () => false,
+    loadCategories: async () => [],
+    loadCatalog: async () => [],
+    loadCart: async () => {
+      cartCalls += 1;
+      if (cartCalls === 1) {
+        return {
+          items: [
+            { listingId: "A-1", quantity: 2, merchantId: "M-1", unitPriceCents: 100, title: "A1" },
+            { listingId: "A-2", quantity: 1, merchantId: "M-1", unitPriceCents: 100, title: "A2" },
+          ],
+          merchantGroups: [],
+          totalQuantity: 3,
+          version: 1,
+        };
+      }
+      return userBCartDeferred.promise;
+    },
+    loadBuyerOrders: async () => {
+      orderCalls += 1;
+      if (orderCalls === 1) {
+        return [
+          makeOrder({ id: "A-O1", paymentState: "UNPAID", state: "PENDING_PAYMENT" }),
+          makeOrder({ id: "A-O2", paymentState: "UNPAID", state: "PENDING_PAYMENT" }),
+        ];
+      }
+      return [];
+    },
+    loadBuyerQuotes: async () => [],
+    loadBuyerAppointments: async () => [],
+  });
+
+  const root = createTrackedRoot();
+  await act(async () => {
+    root.render(
+      createElement(StorefrontApp, {
+        user: makeUser("U-A", "buyerA"),
+        onUserChange: () => {},
+        onSwitchWorkspace: () => {},
+        onLogout: async () => {},
+        onNotify: () => {},
+      }),
+    );
+    await flushMicrotasks(12);
+  });
+
+  assert.equal(findAll(container, (el) => el.className.includes("sf-float-badge"))[0]?.textContent, "2");
+  assert.equal(
+    findAll(container, (el) => el.tagName === "BUTTON" && el.textContent.includes("待付款"))[0]?.textContent,
+    "2待付款",
+  );
+
+  // Switch directly from userA -> userB while userB loadCart is still pending
+  await act(async () => {
+    root.render(
+      createElement(StorefrontApp, {
+        user: makeUser("U-B", "buyerB"),
+        onUserChange: () => {},
+        onSwitchWorkspace: () => {},
+        onLogout: async () => {},
+        onNotify: () => {},
+      }),
+    );
+    await flushMicrotasks(8);
+  });
+
+  assert.equal(
+    findAll(container, (el) => el.className.includes("sf-float-badge")).length,
+    0,
+    "switching userA -> userB must immediately clear userA cart badge while userB loads",
+  );
+  assert.equal(
+    findAll(container, (el) => el.tagName === "BUTTON" && el.textContent.includes("待付款"))[0]?.textContent,
+    "0待付款",
+    "switching userA -> userB must immediately reset userA buyerStats",
+  );
+
+  // Even when userB loadCart rejects transiently, userA's cart must NEVER remain
+  await act(async () => {
+    userBCartDeferred.reject(new Error("transient network failure"));
+    await flushMicrotasks(12);
+  });
+  assert.equal(
+    findAll(container, (el) => el.className.includes("sf-float-badge")).length,
+    0,
+    "failed userB loadCart must never leave userA cart badge visible",
+  );
+
+  // Open CartDrawer as userB, then perform normal logout (user -> null WITHOUT SESSION_EXPIRED_EVENT)
+  const cartRailBtn = findAll(
+    container,
+    (el) => el.className.includes("sf-float-rail-btn") && el.textContent.includes("进货单"),
+  )[0];
+  await act(async () => {
+    getReactProps(cartRailBtn).onClick();
+    await flushMicrotasks(12);
+  });
+  await waitForCondition(
+    () => findAll(container, (el) => el.className.includes("sf-cart-drawer")).length > 0,
+  );
+  assert.equal(findAll(container, (el) => el.className.includes("sf-cart-drawer")).length, 1);
+
+  await act(async () => {
+    root.render(
+      createElement(StorefrontApp, {
+        user: null,
+        onUserChange: () => {},
+        onSwitchWorkspace: () => {},
+        onLogout: async () => {},
+        onNotify: () => {},
+      }),
+    );
+    await flushMicrotasks(12);
+  });
+  assert.equal(
+    findAll(container, (el) => el.className.includes("sf-cart-drawer")).length,
+    0,
+    "normal logout (user -> null) must close CartDrawer immediately",
+  );
+});
+
+test("W2C-10a invariant 8: CartDrawer in-flight onCartUpdated resolving after SESSION_EXPIRED_EVENT must NOT write stale userA cart", async (t) => {
+  const { host, container, createTrackedRoot } = installFakeDom(t);
+  const { StorefrontApp, storefrontApi, SESSION_EXPIRED_EVENT } = sharedRunner;
+
+  const batchChangeDeferred = createDeferred();
+  const sampleLine = {
+    listingId: "ITEM-1",
+    title: "测试货架",
+    quantity: 2,
+    unit: "件",
+    unitPriceCents: 1000,
+    goodsCents: 2000,
+    minOrderQty: 1,
+    purchaseStep: 1,
+    available: 50,
+    selected: true,
+    purchasable: true,
+    statusCode: "OK",
+    merchantId: "M-1",
+  };
+  const initialCart = {
+    items: [sampleLine],
+    merchantGroups: [
+      {
+        merchantId: "M-1",
+        merchantName: "源头厂",
+        sellerType: "SELF_OPERATED",
+        canCheckout: true,
+        selectedGoodsCents: 2000,
+        selectedQuantity: 2,
+        lines: [sampleLine],
+        mixedProgress: [],
+      },
+    ],
+    totalQuantity: 2,
+    version: 1,
+  };
+
+  let changeCalls = 0;
+  patchObject(t, storefrontApi, {
+    hasSessionToken: () => false,
+    loadCategories: async () => [],
+    loadCatalog: async () => [],
+    loadCart: async () => initialCart,
+    changeCart: async () => {
+      changeCalls += 1;
+      return batchChangeDeferred.promise;
+    },
+    changeCartBatch: async () => {
+      changeCalls += 1;
+      return batchChangeDeferred.promise;
+    },
+    loadBuyerOrders: async () => [],
+    loadBuyerQuotes: async () => [],
+    loadBuyerAppointments: async () => [],
+  });
+
+  const root = createTrackedRoot();
+  await act(async () => {
+    root.render(
+      createElement(StorefrontApp, {
+        user: makeUser("U-A", "buyerA"),
+        onUserChange: () => {},
+        onSwitchWorkspace: () => {},
+        onLogout: async () => {},
+        onNotify: () => {},
+      }),
+    );
+    await flushMicrotasks(12);
+  });
+
+  // Open CartDrawer and toggle line checkbox to start an immediate in-flight changeCart/changeCartBatch
+  const cartRailBtn = findAll(
+    container,
+    (el) => el.className.includes("sf-float-rail-btn") && el.textContent.includes("进货单"),
+  )[0];
+  await act(async () => {
+    getReactProps(cartRailBtn).onClick();
+    await flushMicrotasks(12);
+  });
+  await waitForCondition(
+    () => findAll(container, (el) => el.className.includes("sf-cart-drawer")).length > 0,
+  );
+  const checkbox = findAll(
+    container,
+    (el) => el.tagName === "INPUT" && el.getAttribute("aria-label") === "勾选 测试货架",
+  )[0];
+  assert.ok(checkbox, "precondition: CartDrawer selection checkbox must render");
+
+  await act(async () => {
+    getReactProps(checkbox).onChange({ target: { checked: false } });
+    await flushMicrotasks(4);
+  });
+  assert.equal(changeCalls, 1, "precondition: toggling checkbox must launch in-flight cart update");
+
+  // Session expires while changeCartBatch is still in flight
+  await act(async () => {
+    host.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    await flushMicrotasks(8);
+  });
+  assert.equal(findAll(container, (el) => el.className.includes("sf-float-badge")).length, 0);
+
+  // Late resolve of userA changeCartBatch must NOT poison guest / next session cart
+  await act(async () => {
+    batchChangeDeferred.resolve({
+      ...initialCart,
+      items: [{ ...sampleLine, quantity: 3 }],
+      version: 2,
+    });
+    await flushMicrotasks(12);
+  });
+  assert.equal(
+    findAll(container, (el) => el.className.includes("sf-float-badge")).length,
+    0,
+    "late CartDrawer onCartUpdated after SESSION_EXPIRED_EVENT must NEVER write stale cart",
+  );
+});
+
+test("W2C-10a invariant 9: CheckoutModal cross-mutexes pending verify/replay and ignores post-unmount navigation", async (t) => {
+  const { container, createTrackedRoot } = installFakeDom(t);
+  const { CheckoutModal, storefrontApi, saveTxHandle, removeTxHandle } = sharedRunner;
+
+  const userA = makeUser("U-CM-1", "buyerCm");
+  saveTxHandle({
+    userId: userA.id,
+    command: "order.place",
+    key: "k-cm-mutex-1",
+    quoteId: "Q-CM-1",
+    quoteExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+    fromCart: false,
+    summary: "1 款商品",
+  });
+  t.after(() => removeTxHandle(userA.id, "k-cm-mutex-1"));
+
+  let receiptCalls = 0;
+  let placeOrderCalls = 0;
+  let navigatedAfterUnmount = 0;
+  const secondReceiptDeferred = createDeferred();
+  const replayDeferred = createDeferred();
+
+  patchObject(t, storefrontApi, {
+    health: async () => ({ liveMode: false, wechatPaySimulator: true, bankTransfer: true }),
+    loadCatalogDetail: async () => ({
+      id: "ITEM-1",
+      merchantId: "M-1",
+      merchantName: "源头店",
+      sellerType: "SELF_OPERATED",
+      scene: "WHOLESALE",
+      title: "测试商品",
+      priceCents: 1000,
+      unit: "件",
+      minOrderQty: 1,
+      purchaseStep: 1,
+      available: 100,
+      deliveryMethods: ["SHIP"],
+      fulfillmentMode: "WAREHOUSE",
+      tiers: [],
+    }),
+    loadBuyerOrders: async () => [],
+    loadShop: async () => ({
+      id: "M-1",
+      sellerType: "SELF_OPERATED",
+      shopName: "源头店",
+      legalName: "源头公司",
+      pickupPoints: [],
+    }),
+    queryCommandReceipt: async () => {
+      receiptCalls += 1;
+      if (receiptCalls === 1) {
+        return {
+          status: "NOT_FOUND",
+          command: "order.place",
+          idempotencyKey: "k-cm-mutex-1",
+          resultId: null,
+          resultType: null,
+          resultState: null,
+          committedAt: null,
+          serverNow: new Date().toISOString(),
+          quoteStatus: "ACTIVE",
+        };
+      }
+      return secondReceiptDeferred.promise;
+    },
+    placeOrder: async () => {
+      placeOrderCalls += 1;
+      return replayDeferred.promise;
+    },
+  });
+
+  const root = createTrackedRoot();
+  await act(async () => {
+    root.render(
+      createElement(CheckoutModal, {
+        user: userA,
+        selections: [{ listingId: "ITEM-1", quantity: 1, quotationId: "" }],
+        onClose: () => {},
+        onViewOrderInCenter: () => {
+          navigatedAfterUnmount += 1;
+        },
+        onNotify: () => {},
+      }),
+    );
+    await flushMicrotasks(12);
+  });
+
+  // First click unlocks replay button (ACTIVE_UNCOMMITTED)
+  const verifyBtn1 = findAll(container, (el) => el.getAttribute("data-testid") === "checkout-verify-btn")[0];
+  assert.ok(verifyBtn1, "precondition: checkout-verify-btn must render");
+  await act(async () => {
+    getReactProps(verifyBtn1).onClick();
+    await flushMicrotasks(12);
+  });
+
+  const verifyBtn2 = findAll(container, (el) => el.getAttribute("data-testid") === "checkout-verify-btn")[0];
+  const replayBtn = findAll(container, (el) => el.getAttribute("data-testid") === "checkout-replay-btn")[0];
+  assert.ok(replayBtn, "precondition: checkout-replay-btn must render after ACTIVE_UNCOMMITTED");
+
+  // Same-frame click on BOTH verify and replay must execute only 1 action (cross-mutex)
+  await act(async () => {
+    getReactProps(verifyBtn2).onClick();
+    getReactProps(replayBtn).onClick();
+    await flushMicrotasks(8);
+  });
+  assert.equal(
+    placeOrderCalls,
+    0,
+    "concurrent replay click while verify is in flight must be blocked by cross-mutex",
+  );
+  assert.equal(receiptCalls, 2);
+
+  // Unmount CheckoutModal BEFORE secondReceiptDeferred resolves as CLAIMED_OTHER
+  act(() => root.unmount());
+  await act(async () => {
+    secondReceiptDeferred.resolve({
+      status: "NOT_FOUND",
+      command: "order.place",
+      idempotencyKey: "k-cm-mutex-1",
+      resultId: null,
+      resultType: null,
+      resultState: null,
+      committedAt: null,
+      serverNow: new Date().toISOString(),
+      quoteStatus: "CLAIMED",
+    });
+    await flushMicrotasks(12);
+  });
+  assert.equal(
+    navigatedAfterUnmount,
+    0,
+    "CheckoutModal verify resolving CLAIMED_OTHER after unmount must NOT call onViewOrderInCenter",
+  );
+});
+
+test("W2C-10a invariant 10: CheckoutModal resets bank voucher note & file when switching initialOrder", async (t) => {
+  const { container, createTrackedRoot } = installFakeDom(t);
+  const { CheckoutModal, storefrontApi } = sharedRunner;
+
+  const orderA = makeOrder({ id: "ORD-SELF-A1", merchantId: "M-SELF", sellerType: "SELF_OPERATED" });
+  const orderB = makeOrder({ id: "ORD-SELF-B2", merchantId: "M-SELF", sellerType: "SELF_OPERATED" });
+
+  patchObject(t, storefrontApi, {
+    health: async () => ({
+      liveMode: true,
+      wechatPayments: true,
+      wechatPaySimulator: false,
+      wechatPayMode: "LIVE",
+      bankTransfer: true,
+    }),
+    loadBuyerPayments: async () => [
+      { id: "PAY-A", orderId: orderA.id, channel: "BANK", status: "PENDING" },
+      { id: "PAY-B", orderId: orderB.id, channel: "BANK", status: "PENDING" },
+    ],
+    loadShop: async () => ({
+      id: "M-SELF",
+      sellerType: "SELF_OPERATED",
+      shopName: "自营总店",
+      legalName: "自营公司",
+      pickupPoints: [],
+    }),
+  });
+
+  const root = createTrackedRoot();
+  await act(async () => {
+    root.render(
+      createElement(CheckoutModal, {
+        user: makeUser("U-1", "buyer1"),
+        initialOrder: orderA,
+        onClose: () => {},
+        onViewOrderInCenter: () => {},
+        onNotify: () => {},
+      }),
+    );
+    await flushMicrotasks(12);
+  });
+
+  const noteInputA = findAll(
+    container,
+    (el) => el.tagName === "INPUT" && (el.getAttribute("placeholder") || "").includes("对公汇款"),
+  )[0];
+  assert.ok(noteInputA, "precondition: bank voucher note input must render for orderA");
+  await act(async () => {
+    getReactProps(noteInputA).onChange({ target: { value: "ORDER_A_RECEIPT_NOTE" } });
+    await flushMicrotasks(4);
+  });
+  assert.equal(noteInputA.value, "ORDER_A_RECEIPT_NOTE");
+
+  // Switch initialOrder to orderB
+  await act(async () => {
+    root.render(
+      createElement(CheckoutModal, {
+        user: makeUser("U-1", "buyer1"),
+        initialOrder: orderB,
+        onClose: () => {},
+        onViewOrderInCenter: () => {},
+        onNotify: () => {},
+      }),
+    );
+    await flushMicrotasks(12);
+  });
+
+  const noteInputB = findAll(
+    container,
+    (el) => el.tagName === "INPUT" && (el.getAttribute("placeholder") || "").includes("对公汇款"),
+  )[0];
+  assert.ok(noteInputB, "precondition: bank voucher note input must render for orderB");
+  assert.equal(
+    noteInputB.value,
+    "",
+    "switching initialOrder from orderA to orderB must reset voucherNote so orderA receipt note never leaks onto orderB",
+  );
+});
+
+test("W2C-10a invariant 11: StorefrontApp recovery banner hanging verify for userA does NOT deadlock userB after account switch", async (t) => {
+  const { container, createTrackedRoot } = installFakeDom(t);
+  const { StorefrontApp, storefrontApi, saveTxHandle, removeTxHandle } = sharedRunner;
+
+  const userA = makeUser("U-REC-A", "buyerRecA");
+  const userB = makeUser("U-REC-B", "buyerRecB");
+  saveTxHandle({
+    userId: userA.id,
+    command: "order.place",
+    key: "k-rec-a",
+    quoteId: "Q-REC-A",
+    quoteExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+    fromCart: true,
+    summary: "A 商品",
+  });
+  saveTxHandle({
+    userId: userB.id,
+    command: "order.place",
+    key: "k-rec-b",
+    quoteId: "Q-REC-B",
+    quoteExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+    fromCart: true,
+    summary: "B 商品",
+  });
+  t.after(() => {
+    removeTxHandle(userA.id, "k-rec-a");
+    removeTxHandle(userB.id, "k-rec-b");
+  });
+
+  const receiptADeferred = createDeferred();
+  const receiptBDeferred = createDeferred();
+  let receiptCalls = 0;
+
+  patchObject(t, storefrontApi, {
+    hasSessionToken: () => false,
+    loadCategories: async () => [],
+    loadCatalog: async () => [],
+    loadCart: async () => ({ items: [], merchantGroups: [], totalQuantity: 0, version: 1 }),
+    loadBuyerOrders: async () => [],
+    loadBuyerQuotes: async () => [],
+    loadBuyerAppointments: async () => [],
+    queryCommandReceipt: async (_cmd, key) => {
+      receiptCalls += 1;
+      return key === "k-rec-a" ? receiptADeferred.promise : receiptBDeferred.promise;
+    },
+  });
+
+  const root = createTrackedRoot();
+  await act(async () => {
+    root.render(
+      createElement(StorefrontApp, {
+        user: userA,
+        onUserChange: () => {},
+        onSwitchWorkspace: () => {},
+        onLogout: async () => {},
+        onNotify: () => {},
+      }),
+    );
+    await flushMicrotasks(8);
+  });
+
+  // Start hanging verify for userA
+  const verifyBtnA = findAll(container, (el) => el.getAttribute("data-testid") === "storefront-tx-verify-btn")[0];
+  await act(async () => {
+    getReactProps(verifyBtnA).onClick();
+    await flushMicrotasks(4);
+  });
+  assert.equal(receiptCalls, 1);
+
+  // Switch to userB while userA's verify is still hanging
+  await act(async () => {
+    root.render(
+      createElement(StorefrontApp, {
+        user: userB,
+        onUserChange: () => {},
+        onSwitchWorkspace: () => {},
+        onLogout: async () => {},
+        onNotify: () => {},
+      }),
+    );
+    await flushMicrotasks(8);
+  });
+
+  const verifyBtnB = findAll(container, (el) => el.getAttribute("data-testid") === "storefront-tx-verify-btn")[0];
+  assert.ok(verifyBtnB, "precondition: userB recovery banner verify button must render");
+  assert.equal(verifyBtnB.disabled, false, "userB recovery verify button must NOT stay disabled from userA's hanging request");
+
+  await act(async () => {
+    getReactProps(verifyBtnB).onClick();
+    await flushMicrotasks(8);
+  });
+  assert.equal(
+    receiptCalls,
+    2,
+    "userB clicking recovery verify must not be blocked by userA's hanging recoveryBusyRef",
+  );
+
+  // Late settlement of userA must not clear userB's active busy lock
+  await act(async () => {
+    receiptADeferred.resolve({
+      status: "NOT_FOUND",
+      command: "order.place",
+      idempotencyKey: "k-rec-a",
+      resultId: null,
+      resultType: null,
+      resultState: null,
+      committedAt: null,
+      serverNow: new Date().toISOString(),
+      quoteStatus: "ACTIVE",
+    });
+    await flushMicrotasks(8);
+  });
+  const verifyBtnBAfterASettles = findAll(
+    container,
+    (el) => el.getAttribute("data-testid") === "storefront-tx-verify-btn",
+  )[0];
+  assert.equal(
+    verifyBtnBAfterASettles.disabled,
+    true,
+    "userA's late finally must NOT unlock userB's active verify lock",
+  );
+
+  await act(async () => {
+    receiptBDeferred.resolve({
+      status: "NOT_FOUND",
+      command: "order.place",
+      idempotencyKey: "k-rec-b",
+      resultId: null,
+      resultType: null,
+      resultState: null,
+      committedAt: null,
+      serverNow: new Date().toISOString(),
+      quoteStatus: "ACTIVE",
+    });
     await flushMicrotasks(8);
   });
 });

@@ -233,6 +233,8 @@ export function CheckoutModal({
     setExistingPayment(null);
     setShop(null);
     setShowVoucherForm(false);
+    setVoucherFile(null);
+    setVoucherNote("");
     setError("");
     storefrontApi.loadBuyerPayments().then((list) => {
       if (cancelled) return;
@@ -241,9 +243,7 @@ export function CheckoutModal({
       if (found?.channel === "BANK") setShowVoucherForm(true);
     }).catch(() => undefined);
     if (initialOrder.merchantId) {
-      storefrontApi.loadShop(initialOrder.merchantId).then((s) => {
-        if (!cancelled) setShop(s);
-      }).catch(() => undefined);
+      storefrontApi.loadShop(initialOrder.merchantId).then((s) => { if (!cancelled) setShop(s); }).catch(() => undefined);
     }
     return () => { cancelled = true; };
   }, [initialOrder]);
@@ -436,7 +436,7 @@ export function CheckoutModal({
   };
 
   const handleVerifyPendingOrder = async () => {
-    if (!user?.id || !pendingHandle || verifyingPendingRef.current) return;
+    if (!user?.id || !pendingHandle || verifyingPendingRef.current || submittingRef.current) return;
     verifyingPendingRef.current = true;
     setVerifyingPending(true);
     setError("");
@@ -445,13 +445,12 @@ export function CheckoutModal({
         queryCommandReceipt: storefrontApi.queryCommandReceipt,
         loadOrderDetail: storefrontApi.loadOrderDetail,
       });
+      if (!mountedRef.current) return;
       if (result.outcome === "COMMITTED") {
         setPendingHandle(null);
         setCanReplayActiveHandle(false);
         setPlacedOrder(result.order);
-        const removedIds = pendingHandle.fromCart
-          ? activeSelectionsRef.current.map((s) => s.listingId)
-          : [];
+        const removedIds = pendingHandle.fromCart ? activeSelectionsRef.current.map((s) => s.listingId) : [];
         onOrderCreated?.(result.order, removedIds);
         onNotify("已核对确认：订单已创建成功", "success");
         setStep("pay");
@@ -468,20 +467,14 @@ export function CheckoutModal({
       } else if (result.outcome === "ACTIVE_UNCOMMITTED") {
         setPendingHandle(result.handle);
         setCanReplayActiveHandle(true);
-        setError(
-          "服务端暂未查到该次提交的成交记录，且原结算单仍在有效期内；可点击「按原结算单重试提交」或稍后再核对。",
-        );
+        setError("服务端暂未查到该次提交的成交记录，且原结算单仍在有效期内；可点击「按原结算单重试提交」或稍后再核对。");
       } else {
         setPendingHandle(result.handle);
-        setError(
-          result.error
-            ? translateStorefrontError(result.error, "核对提交结果失败，请稍后重试")
-            : "暂无法确认提交结果，请稍后再次核对（请勿重复下单）",
-        );
+        setError(result.error ? translateStorefrontError(result.error, "核对提交结果失败，请稍后重试") : "暂无法确认提交结果，请稍后再次核对（请勿重复下单）");
       }
     } finally {
       verifyingPendingRef.current = false;
-      setVerifyingPending(false);
+      if (mountedRef.current) setVerifyingPending(false);
     }
   };
 
@@ -512,7 +505,7 @@ export function CheckoutModal({
   };
 
   const handleReplayActiveHandle = async () => {
-    if (!user?.id || !pendingHandle?.quoteId || submittingRef.current) return;
+    if (!user?.id || !pendingHandle?.quoteId || submittingRef.current || verifyingPendingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
     setError("");
@@ -526,33 +519,26 @@ export function CheckoutModal({
         existingHandle: pendingHandle,
         placeOrder: storefrontApi.placeOrder,
       });
+      if (!mountedRef.current) return;
       if (outcome.outcome === "COMMITTED") {
         setPendingHandle(null);
         setCanReplayActiveHandle(false);
         setPlacedOrder(outcome.order);
-        const removedIds = pendingHandle.fromCart
-          ? activeSelectionsRef.current.map((s) => s.listingId)
-          : [];
+        const removedIds = pendingHandle.fromCart ? activeSelectionsRef.current.map((s) => s.listingId) : [];
         onOrderCreated?.(outcome.order, removedIds);
         setStep("pay");
       } else if (outcome.outcome === "REJECTED") {
         setPendingHandle(null);
         setCanReplayActiveHandle(false);
-        await handleOrderRejected(outcome.error, {
-          receiver: receiver.trim(),
-          phone: phone.trim(),
-          address: address.trim(),
-        });
+        await handleOrderRejected(outcome.error, { receiver: receiver.trim(), phone: phone.trim(), address: address.trim() });
       } else if (outcome.outcome === "UNKNOWN") {
         setPendingHandle(outcome.handle);
         setCanReplayActiveHandle(false);
-        setError(
-          "网络或服务响应异常，订单提交结果尚待确认，请点击「只读核对提交结果」确认状态。",
-        );
+        setError("网络或服务响应异常，订单提交结果尚待确认，请点击「只读核对提交结果」确认状态。");
       }
     } finally {
       submittingRef.current = false;
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 
@@ -584,7 +570,7 @@ export function CheckoutModal({
       return;
     }
 
-    if (submittingRef.current) return;
+    if (submittingRef.current || verifyingPendingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
     setError("");
@@ -617,6 +603,7 @@ export function CheckoutModal({
         placeOrder: storefrontApi.placeOrder,
       });
 
+      if (!mountedRef.current) return;
       if (outcome.outcome === "BLOCKED_BY_PENDING") {
         setPendingHandle(outcome.pendingHandle);
         setCanReplayActiveHandle(false);
@@ -655,7 +642,7 @@ export function CheckoutModal({
       );
     } finally {
       submittingRef.current = false;
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 
@@ -692,19 +679,23 @@ export function CheckoutModal({
 
   const handleSimulatedWechatPay = async () => {
     if (!placedOrder || submittingRef.current) return;
+    const targetOrderId = placedOrder.id;
     submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
-      await storefrontApi.payBySimulatedWechat(placedOrder.id, existingPayment);
-      onOrderPaid?.(placedOrder.id);
+      await storefrontApi.payBySimulatedWechat(targetOrderId, existingPayment);
+      if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
+      onOrderPaid?.(targetOrderId);
       onNotify("微信支付已完成，订单进入备货流程", "success");
       setStep("done");
     } catch (cause) {
-      setError(translateStorefrontError(cause, "微信支付未能完成"));
+      if (mountedRef.current && activeOrderIdRef.current === targetOrderId) {
+        setError(translateStorefrontError(cause, "微信支付未能完成"));
+      }
     } finally {
       submittingRef.current = false;
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 
@@ -805,62 +796,49 @@ export function CheckoutModal({
 
   const handleSandboxBankVoucher = async () => {
     if (!placedOrder || submittingRef.current) return;
+    const targetOrderId = placedOrder.id;
     submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
-      const sampleFile = await createSandboxBankReceiptFile(
-        placedOrder.id,
-        placedOrder.totalCents,
-      );
-      const note =
-        voucherNote.trim() ||
-        `[模拟沙箱] ${user?.login || "采购企业"}对公转账回单样本`;
-      await storefrontApi.submitBankVoucher(
-        placedOrder.id,
-        sampleFile,
-        note,
-        existingPayment,
-      );
-      onOrderPaid?.(placedOrder.id);
-      onNotify(
-        "模拟对公电子回单已上传，库存已顺延保留 72 小时，待平台财务核验入账",
-        "success",
-      );
-      onViewOrderInCenter(placedOrder.id);
+      const sampleFile = await createSandboxBankReceiptFile(targetOrderId, placedOrder.totalCents);
+      const note = voucherNote.trim() || `[模拟沙箱] ${user?.login || "采购企业"}对公转账回单样本`;
+      await storefrontApi.submitBankVoucher(targetOrderId, sampleFile, note, existingPayment);
+      if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
+      onOrderPaid?.(targetOrderId);
+      onNotify("模拟对公电子回单已上传，库存已顺延保留 72 小时，待平台财务核验入账", "success");
+      onViewOrderInCenter(targetOrderId);
     } catch (cause) {
-      setError(translateStorefrontError(cause, "提交模拟银行水单失败"));
+      if (mountedRef.current && activeOrderIdRef.current === targetOrderId) {
+        setError(translateStorefrontError(cause, "提交模拟银行水单失败"));
+      }
     } finally {
       submittingRef.current = false;
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 
   const handleVoucherSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!placedOrder || submittingRef.current) return;
-    if (!voucherFile) {
-      setError("请上传银行电子回单图片");
-      return;
-    }
+    if (!voucherFile) { setError("请上传银行电子回单图片"); return; }
+    const targetOrderId = placedOrder.id;
     submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
-      await storefrontApi.submitBankVoucher(
-        placedOrder.id,
-        voucherFile,
-        voucherNote,
-        existingPayment,
-      );
-      onOrderPaid?.(placedOrder.id);
+      await storefrontApi.submitBankVoucher(targetOrderId, voucherFile, voucherNote, existingPayment);
+      if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
+      onOrderPaid?.(targetOrderId);
       onNotify("转账水单已提交，待平台财务核验入账", "success");
-      onViewOrderInCenter(placedOrder.id);
+      onViewOrderInCenter(targetOrderId);
     } catch (cause) {
-      setError(translateStorefrontError(cause, "提交银行水单失败"));
+      if (mountedRef.current && activeOrderIdRef.current === targetOrderId) {
+        setError(translateStorefrontError(cause, "提交银行水单失败"));
+      }
     } finally {
       submittingRef.current = false;
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 
