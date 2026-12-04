@@ -251,7 +251,17 @@ test("Issue #138 & #139 wiring invariants: UI pages delegate to canonical validi
   const buyerCenterSrc = read("clients/admin-web/src/pages/storefront/BuyerCenterView.tsx");
   assert.match(buyerCenterSrc, /resolveQuoteValidity/);
 
-  const storefrontAppSrc = read("clients/admin-web/src/pages/storefront/StorefrontApp.tsx");
+  const storefrontAppDirUrl = new URL("../../clients/admin-web/src/pages/storefront/app/", import.meta.url);
+  const storefrontAppSrc = [
+    read("clients/admin-web/src/pages/storefront/StorefrontApp.tsx"),
+    ...(fs.existsSync(storefrontAppDirUrl)
+      ? fs
+          .readdirSync(storefrontAppDirUrl)
+          .filter((name) => /\.(ts|tsx)$/.test(name))
+          .sort()
+          .map((name) => fs.readFileSync(new URL(name, storefrontAppDirUrl), "utf8"))
+      : []),
+  ].join("\n");
   assert.match(storefrontAppSrc, /resolveQuoteValidity/);
 
   const inquiriesSrc = read("clients/admin-web/src/pages/merchant/InquiriesPage.tsx");
