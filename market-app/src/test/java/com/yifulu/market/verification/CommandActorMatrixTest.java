@@ -893,7 +893,7 @@ class CommandActorMatrixTest {
             var issuedKey = f.suppliers.rotateApiKey(SELLER, id);
             var updated = s.write(SELLER, "supplier.update",
                     new SupplierUpdate(id, "Factory B", "Dock", "67890", "updated"),
-                    Map.of("name", "Factory B", "apiKeyPrefix", issuedKey.get("apiKeyPrefix")), "FORBIDDEN");
+                    Map.of("name", "Factory B", "apiKeyPrefix", issuedKey.apiKeyPrefix()), "FORBIDDEN");
             assertEquals(Set.of("id", "version", "merchantId", "name", "contactName", "contactPhone", "state",
                     "memberUserIds", "apiKeyPrefix", "note"), updated.keySet());
             s.fields(SELLER, "supplier.update", "exact-supplier-fields-with-issued-prefix");

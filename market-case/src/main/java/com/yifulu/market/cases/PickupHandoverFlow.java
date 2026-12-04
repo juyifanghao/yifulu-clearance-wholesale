@@ -114,41 +114,24 @@ final class PickupHandoverFlow {
         });
     }
 
+    private record MatchedPickup(Shipment shipment, TradeOrder order, Map<String, Integer> delta) {}
+
     Map<String, Object> lookupPickupByCode(Actor pickupOperator, String rawMerchantId, String rawCode) {
         String merchantId = verifyPickupAccessForLookup(pickupOperator, rawMerchantId);
         Runnable releaseSlot = reservePickupAttempt(pickupOperator.userId() + "|" + merchantId);
         boolean invalidCode = false;
         try {
             return commandKernel.readOnly(tx -> {
-                authorization.user(tx, pickupOperator);
-                authorization.merchant(tx, pickupOperator, merchantId, PermissionCatalog.MERCHANT_PICKUP_VERIFY);
-                String code = rawCode == null ? "" : rawCode.strip();
-                if (!code.matches("\\d{8}")) {
-                    throw new BusinessException(FulfillmentErrorCode.INVALID_PICKUP_CODE);
-                }
-                String targetHash = runtime.security().hash(code);
-                Shipment matched = null;
-                String cursor = null;
-                do {
-                    var page = tx.query(Shipment.class,
-                            new Repository.Query(null, merchantId, ShipmentState.READY.name(), cursor, 100));
-                    matched = findPickupByHash(tx, page, targetHash);
-                    cursor = matched == null && page.size() == 100 ? page.get(page.size() - 1).id() : null;
-                } while (cursor != null);
-                if (matched == null) {
-                    throw new BusinessException(FulfillmentErrorCode.INVALID_PICKUP_CODE);
-                }
-                require(matched.isReady(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
-                require(runtime.now().isBefore(matched.pickupExpiresAt()), FulfillmentErrorCode.PICKUP_CODE_EXPIRED);
-                var order = tx.get(TradeOrder.class, matched.orderId());
-                var delta = pickupQuantities(order, matched);
-                requirePickupAvailable(tx, order, delta);
-                require(matchesPickupCode(matched, delta, targetHash), FulfillmentErrorCode.INVALID_PICKUP_CODE);
+                MatchedPickup matched = resolveReadyPickup(tx, pickupOperator, merchantId, rawCode);
+                Shipment shipment = matched.shipment();
+                TradeOrder order = matched.order();
+                Map<String, Integer> delta = matched.delta();
                 var lines = new ArrayList<Map<String, Object>>();
                 for (var line : order.lines()) {
                     Integer shipmentQty = delta.get(line.lineId());
-                    if (shipmentQty == null)
+                    if (shipmentQty == null) {
                         continue;
+                    }
                     var row = new LinkedHashMap<String, Object>();
                     row.put("lineId", line.lineId());
                     row.put("title", line.title());
@@ -157,16 +140,19 @@ final class PickupHandoverFlow {
                     row.put("receivedQty", order.received().getOrDefault(line.lineId(), 0));
                     lines.add(row);
                 }
-                boolean willCompleteOrder = order.receiveDelta(delta, matched.id(), matched.quantities(),
-                        matched.received(), matched.inTransitRefunded()).stateEnum().isCompleted();
+                boolean willCompleteOrder = order.receiveDelta(
+                        delta, shipment.id(), shipment.quantities(), shipment.received(),
+                        shipment.inTransitRefunded())
+                        .stateEnum()
+                        .isCompleted();
                 var out = new LinkedHashMap<String, Object>();
-                out.put("shipmentId", matched.id());
+                out.put("shipmentId", shipment.id());
                 out.put("orderId", order.id());
-                out.put("merchantId", matched.merchantId());
+                out.put("merchantId", shipment.merchantId());
                 out.put("receiver", order.delivery().receiver());
                 out.put("phone", order.delivery().phone());
-                out.put("pickupLocation", matched.pickupLocation());
-                out.put("pickupExpiresAt", matched.pickupExpiresAt());
+                out.put("pickupLocation", shipment.pickupLocation());
+                out.put("pickupExpiresAt", shipment.pickupExpiresAt());
                 out.put("lines", lines);
                 out.put("willCompleteOrder", willCompleteOrder);
                 return out;
@@ -181,6 +167,41 @@ final class PickupHandoverFlow {
                 releaseSlot.run();
             }
         }
+    }
+
+    private MatchedPickup resolveReadyPickup(
+            ReadRepository tx, Actor pickupOperator, String merchantId, String rawCode) {
+        authorization.user(tx, pickupOperator);
+        authorization.merchant(tx, pickupOperator, merchantId, PermissionCatalog.MERCHANT_PICKUP_VERIFY);
+        String code = rawCode == null ? "" : rawCode.strip();
+        if (!code.matches("\\d{8}")) {
+            throw new BusinessException(FulfillmentErrorCode.INVALID_PICKUP_CODE);
+        }
+        String targetHash = runtime.security().hash(code);
+        Shipment matched = findReadyPickupByHash(tx, merchantId, targetHash);
+        if (matched == null) {
+            throw new BusinessException(FulfillmentErrorCode.INVALID_PICKUP_CODE);
+        }
+        require(matched.isReady(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
+        require(runtime.now().isBefore(matched.pickupExpiresAt()), FulfillmentErrorCode.PICKUP_CODE_EXPIRED);
+        var order = tx.get(TradeOrder.class, matched.orderId());
+        var delta = pickupQuantities(order, matched);
+        requirePickupAvailable(tx, order, delta);
+        require(matchesPickupCode(matched, delta, targetHash), FulfillmentErrorCode.INVALID_PICKUP_CODE);
+        return new MatchedPickup(matched, order, delta);
+    }
+
+    private Shipment findReadyPickupByHash(ReadRepository tx, String merchantId, String targetHash) {
+        Shipment matched = null;
+        String cursor = null;
+        do {
+            var page = tx.query(
+                    Shipment.class,
+                    new Repository.Query(null, merchantId, ShipmentState.READY.name(), cursor, 100));
+            matched = findPickupByHash(tx, page, targetHash);
+            cursor = matched == null && page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return matched;
     }
 
     Shipment pickup(Actor pickupOperator, String key, ScalarRequests.Pickup command) {

@@ -105,8 +105,8 @@ final class PublicRouteHandler {
                     request.query().get("q"),
                     request.query().get("merchantId"),
                     request.query().get("cursor"));
-            return DispatchResult.withAccessLog(HttpStatusMapper.ok(runtime.codec(), SpecialContract.CATALOG,
-                    ReadContracts.page(catalogPage), requestId));
+            return DispatchResult.withAccessLog(
+                    HttpStatusMapper.ok(runtime.codec(), SpecialContract.CATALOG, catalogPage, requestId));
         }
         if ("GET".equals(method) && path.startsWith("/api/catalog/")) {
             return DispatchResult.withAccessLog(HttpStatusMapper.ok(runtime.codec(), SpecialContract.DETAIL,

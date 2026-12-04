@@ -4,9 +4,6 @@ import com.yifulu.market.api.dto.CommandResponses;
 import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
 import com.yifulu.market.api.dto.ReadResponses;
 import com.yifulu.market.api.dto.TradeOrderResponseDTO;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import com.yifulu.market.cases.ReadPage;
 import com.yifulu.market.cases.ReadView;
 import com.yifulu.market.types.Codec;
 import static com.yifulu.market.trigger.ResponseShape.ENUM;
@@ -286,13 +283,6 @@ public final class ReadContracts {
             case ROLE_BINDINGS -> buyer ? ROLE_BINDING : ENRICHED_ROLE_BINDING;
             default -> resource(view, buyer);
         };
-    }
-
-    static Map<String, Object> page(ReadPage page) {
-        var fields = new LinkedHashMap<String, Object>();
-        fields.put("items", page.items());
-        fields.put("nextCursor", page.nextCursor());
-        return fields;
     }
 
     public static ResponseShape pageWith(ResponseShape rows) {

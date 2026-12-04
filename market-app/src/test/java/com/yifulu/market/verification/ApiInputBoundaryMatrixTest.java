@@ -666,7 +666,7 @@ public class ApiInputBoundaryMatrixTest {
             this.supplierId = supplier.id();
             f.suppliers.setMembers(CoreVerification.SELLER, f.key(),
                     new ScalarRequests.SupplierMembersSet(supplierId, Set.of(supplierOperator.userId())));
-            this.supplierApiKey = (String) f.suppliers.rotateApiKey(CoreVerification.SELLER, supplierId).get("apiKey");
+            this.supplierApiKey = f.suppliers.rotateApiKey(CoreVerification.SELLER, supplierId).apiKey();
 
             WholesaleOffer dropshipOffer = f.listings.wholesale(CoreVerification.SELLER, f.key(),
                     new Commands.WholesaleCreate(

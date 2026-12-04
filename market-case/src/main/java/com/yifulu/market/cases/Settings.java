@@ -5,11 +5,8 @@ import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.types.BusinessException;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.EnumSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /** 工程默认值不等于经营方批准；liveMode 时禁止 TEST 资金及不完整批准配置。 */
@@ -141,27 +138,20 @@ public record Settings(boolean liveMode, Set<String> categories, boolean bankTra
     public List<String> allowedSellerTypeNames() {
         return Arrays.stream(SellerType.values()).filter(allowedSellerTypes::contains).map(Enum::name).toList();
     }
-    public Map<String, Object> bankPayeeDisclosure() {
-        if (!bankTransferEnabled)
+    public record BankPayeeDisclosure(String accountName, String bankBranch, String accountNo, boolean simulated) {}
+
+    public BankPayeeDisclosure bankPayeeDisclosure() {
+        if (!bankTransferEnabled) {
             return null;
-        boolean hasConfigured = !bankAccountName.isEmpty() && !bankOpenBranch.isEmpty() && !bankAccountNo.isEmpty();
-        var out = new LinkedHashMap<String, Object>(4);
-        if (liveMode) {
-            out.put("accountName", bankAccountName);
-            out.put("bankBranch", bankOpenBranch);
-            out.put("accountNo", bankAccountNo);
-            out.put("simulated", false);
-        } else if (hasConfigured) {
-            out.put("accountName", bankAccountName);
-            out.put("bankBranch", bankOpenBranch);
-            out.put("accountNo", bankAccountNo);
-            out.put("simulated", false);
-        } else {
-            out.put("accountName", "浙江易富路自营供应链有限公司（演示沙箱户）");
-            out.put("bankBranch", "招商银行杭州萧山支行（模拟）");
-            out.put("accountNo", "5719 0000 8888 0001");
-            out.put("simulated", true);
         }
-        return Collections.unmodifiableMap(out);
+        boolean hasConfigured = !bankAccountName.isEmpty() && !bankOpenBranch.isEmpty() && !bankAccountNo.isEmpty();
+        if (liveMode || hasConfigured) {
+            return new BankPayeeDisclosure(bankAccountName, bankOpenBranch, bankAccountNo, false);
+        }
+        return new BankPayeeDisclosure(
+                "浙江易富路自营供应链有限公司（演示沙箱户）",
+                "招商银行杭州萧山支行（模拟）",
+                "5719 0000 8888 0001",
+                true);
     }
 }

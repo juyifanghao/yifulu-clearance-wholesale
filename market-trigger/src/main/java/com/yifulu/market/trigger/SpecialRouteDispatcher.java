@@ -176,7 +176,7 @@ final class SpecialRouteDispatcher {
                     request.query().get("orderId"), enrich);
             return HttpStatusMapper.ok(runtime.codec(),
                     ReadContracts.pageWith(reads.row(view, !NON_BUYER_SCOPES.contains(scope), enrich)),
-                    ReadContracts.page(page), requestId);
+                    page, requestId);
         }
         if ("/api/reports/supplier-reconciliation".equals(path)) {
             Instant from = parseOptionalInstant(request.query().get("from"));
@@ -295,39 +295,26 @@ final class SpecialRouteDispatcher {
         String path = request.path();
         if ("POST".equals(method) && "/api/admin/run-jobs".equals(path)) {
             maintenance.requireAdministrator(actor);
-            var jobResult = Map.of(
-                    "expiredOrders", jobs.expire(),
-                    "deliveredEvents", jobs.dispatch(),
-                    "wechatSweep", wechat != null
+            var jobResult = new PlatformMaintenanceCases.AdminJobRunResult(
+                    jobs.expire(),
+                    jobs.dispatch(),
+                    wechat != null
                             ? wechat.sweep()
                             : Map.of("checked", 0, "failures", 0, "abnormalRefunds", 0),
-                    "wechatShippingSweep", wechatShipping != null
+                    wechatShipping != null
                             ? wechatShipping.sweep()
                             : Map.of("synced", 0, "failed", 0, "skipped", 0));
             return HttpStatusMapper.ok(runtime.codec(), SpecialContract.JOBS, jobResult, requestId);
         }
         if ("GET".equals(method) && "/api/admin/pii-encryption-status".equals(path)) {
-            var status = maintenance.encryptionStatus(actor);
-            var out = new LinkedHashMap<String, Object>(8);
-            out.put("sensitiveTypeCount", status.sensitiveTypeCount());
-            out.put("unencryptedCount", status.unencryptedCount());
-            out.put("staleKeyCount", status.staleKeyCount());
-            out.put("activeKeyId", status.activeKeyId());
-            out.put("allowPlaintextRead", status.allowPlaintextRead());
-            out.put("fullyEncrypted", status.fullyEncrypted());
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.PII, out, requestId);
+            var status = PlatformMaintenanceCases.PiiEncryptionStatusView.from(maintenance.encryptionStatus(actor));
+            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.PII, status, requestId);
         }
         if ("POST".equals(method) && "/api/admin/reencrypt-pii".equals(path)) {
             maintenance.requireAdministrator(actor);
             int batchLimit = parseReencryptBatchLimit(request);
-            var rotation = maintenance.reencrypt(actor, batchLimit);
-            var out = new LinkedHashMap<String, Object>(8);
-            out.put("reencrypted", rotation.reencrypted());
-            out.put("activeKeyId", rotation.activeKeyId());
-            out.put("batchLimit", rotation.batchLimit());
-            out.put("remainingUnencrypted", rotation.remainingUnencrypted());
-            out.put("remainingStaleKey", rotation.remainingStaleKey());
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.REENCRYPT, out, requestId);
+            return HttpStatusMapper.ok(
+                    runtime.codec(), SpecialContract.REENCRYPT, maintenance.reencrypt(actor, batchLimit), requestId);
         }
         return null;
     }

@@ -2221,7 +2221,7 @@ public final class CoreVerification {
             var sup = f.suppliers.create(SELLER, f.key(),
                     new ScalarRequests.SupplierCreate(f.merchant.id(), "ERP直连厂", "赵", "13933330001", ""));
             var keyResp = f.suppliers.rotateApiKey(SELLER, sup.id());
-            String apiKey = (String) keyResp.get("apiKey");
+            String apiKey = keyResp.apiKey();
             yes(apiKey.startsWith("supk_"));
             var img = f.proof(SELLER, "PRODUCT");
             var drop = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
@@ -2366,7 +2366,7 @@ public final class CoreVerification {
             var sup = f.suppliers.create(SELLER, f.key(),
                     new ScalarRequests.SupplierCreate(f.merchant.id(), "路由安全厂", "周", "13966660001", ""));
             var keyResp = f.suppliers.rotateApiKey(SELLER, sup.id());
-            String apiKey = (String) keyResp.get("apiKey");
+            String apiKey = keyResp.apiKey();
             var sess = f.identity.register("sup_ops_user", "Passw0rd123456!");
             f.merchantCases.member(SELLER, f.key(),
                     new ScalarRequests.MemberChange(f.merchant.id(), sess.userId(), Set.of("FULFILLMENT")));
@@ -4582,7 +4582,7 @@ public final class CoreVerification {
             // 真实供应商在另一 IP（甚至与刚发生买家登录洪峰相同的 sharedOfficeIp）持正确密钥依然 200 成功回传
             var supResp = router.handle(new com.yifulu.market.api.Transport.Request("POST",
                     "/api/supplier-api/shipments", Map.of(),
-                    Map.of("x-supplier-id", sup.id(), "x-supplier-key", (String) rotatedKey.get("apiKey")),
+                    Map.of("x-supplier-id", sup.id(), "x-supplier-key", rotatedKey.apiKey()),
                     supShipBody, sharedOfficeIp));
             eq(supResp.status(), 200);
 
@@ -6789,8 +6789,8 @@ public final class CoreVerification {
                     Duration.ofHours(72), Duration.ofHours(24),
                     Set.of(MarketScene.WHOLESALE), Set.of(SellerType.SELF_OPERATED), false,
                     "浙江易富路自营有限公司", "招行萧山支行", "571988880001");
-            eq(validLiveBank.bankPayeeDisclosure().get("accountName"), "浙江易富路自营有限公司");
-            eq(validLiveBank.bankPayeeDisclosure().get("simulated"), false);
+            eq(validLiveBank.bankPayeeDisclosure().accountName(), "浙江易富路自营有限公司");
+            eq(validLiveBank.bankPayeeDisclosure().simulated(), false);
 
             // 2) /api/health exposes bankPayee (simulated in demo, authoritative in live) & wechatLogin flag
             var unconfWxId = new IdentityCases(f.s,

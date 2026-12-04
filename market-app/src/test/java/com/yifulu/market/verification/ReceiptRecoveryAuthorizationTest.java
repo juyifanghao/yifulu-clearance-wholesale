@@ -359,7 +359,7 @@ class ReceiptRecoveryAuthorizationTest {
         try (var f = new Fixture(db, Settings.local())) {
             var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(f.merchant.id(),
                     "fixture supplier", "", "", ""));
-            String key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
+            String key = f.suppliers.rotateApiKey(SELLER, supplier.id()).apiKey();
             beforeRecovery.set(() -> f.suppliers.setState(SELLER, f.key(),
                     new ScalarRequests.SupplierStateChange(supplier.id(), "DISABLED", "fixture")));
             var request = new ScalarRequests.SupplierApiShip("absent-dispatch", "package", Map.of(), "fixture", "JD",
@@ -391,7 +391,7 @@ class ReceiptRecoveryAuthorizationTest {
         try (var f = new Fixture(db, Settings.local())) {
             var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(f.merchant.id(),
                     "fixture supplier", "", "", ""));
-            String key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
+            String key = f.suppliers.rotateApiKey(SELLER, supplier.id()).apiKey();
             var dispatch = paidSupplierDispatch(f, supplier.id());
             f.db.transact(tx -> {
                 tx.releaseClaim("orderSupplierDispatch", dispatch.orderId() + ":" + supplier.id(), dispatch.id());
@@ -438,7 +438,7 @@ class ReceiptRecoveryAuthorizationTest {
         try (var f = new Fixture(db, Settings.local())) {
             var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(f.merchant.id(),
                     "fixture supplier", "", "", ""));
-            var key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
+            var key = f.suppliers.rotateApiKey(SELLER, supplier.id()).apiKey();
             var dispatch = paidSupplierDispatch(f, supplier.id());
             var quantities = Map.of(dispatch.lines().get(0).lineId(), 1);
             var request = new ScalarRequests.SupplierApiShip(dispatch.id(), "package-01", quantities, "fixture", "JD",
@@ -480,8 +480,8 @@ class ReceiptRecoveryAuthorizationTest {
                     new ScalarRequests.SupplierCreate(f.merchant.id(), "http supplier", "", "", ""));
             var otherSupplier = f.suppliers.create(SELLER, f.key(),
                     new ScalarRequests.SupplierCreate(f.merchant.id(), "other supplier", "", "", ""));
-            var key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
-            var otherKey = (String) f.suppliers.rotateApiKey(SELLER, otherSupplier.id()).get("apiKey");
+            var key = f.suppliers.rotateApiKey(SELLER, supplier.id()).apiKey();
+            var otherKey = f.suppliers.rotateApiKey(SELLER, otherSupplier.id()).apiKey();
             var dispatch = paidSupplierDispatch(f, supplier.id());
             var quantities = Map.of(dispatch.lines().get(0).lineId(), 1);
             var payload = new ScalarRequests.SupplierApiShip(dispatch.id(), "http-pkg-01", quantities, "JD", "JD",

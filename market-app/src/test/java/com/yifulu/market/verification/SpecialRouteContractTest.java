@@ -598,8 +598,8 @@ class SpecialRouteContractTest {
                 new ScalarRequests.SupplierCreate(shop, "Factory", "", "", ""));
         var other = f.suppliers.create(otherOwner.actor(), f.key(),
                 new ScalarRequests.SupplierCreate(otherShop, "Second", "", "", ""));
-        var key = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
-        var otherKey = (String) f.suppliers.rotateApiKey(otherOwner.actor(), other.id()).get("apiKey");
+        var key = f.suppliers.rotateApiKey(SELLER, supplier.id()).apiKey();
+        var otherKey = f.suppliers.rotateApiKey(otherOwner.actor(), other.id()).apiKey();
         var item = dropshipOffer(supplier.id());
         var own = f.offer(1, 1, 5);
         var quote = f.checkout.preview(buyer.actor(), f.key(), new Commands.Preview(

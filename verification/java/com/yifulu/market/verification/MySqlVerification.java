@@ -193,7 +193,7 @@ public final class MySqlVerification {
                 var supplier = f.suppliers.create(SELLER, f.key(),
                         new ScalarRequests.SupplierCreate(f.merchant.id(), "ERP supplier", "Contact", "13933330001",
                                 ""));
-                String apiKey = (String) f.suppliers.rotateApiKey(SELLER, supplier.id()).get("apiKey");
+                String apiKey = f.suppliers.rotateApiKey(SELLER, supplier.id()).apiKey();
                 var image = f.proof(SELLER, "PRODUCT");
                 var offer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
                         f.merchant.id(), f.key(), f.key(), "Dropship item", "GENERAL", "box", 1, 1,
