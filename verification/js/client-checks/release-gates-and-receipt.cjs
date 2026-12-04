@@ -555,7 +555,10 @@ async function registerChecks(ctx) {
           .map((name) => readWeb(`pages/storefront/checkout/${name}`)),
       ].join("\n");
       const listingAvailabilitySrc = readWeb("domain/listingAvailability.ts");
-      const buyerCenterSrc = readWeb("pages/storefront/BuyerCenterView.tsx");
+      const buyerCenterSrc = readWebBundle(
+        "pages/storefront/BuyerCenterView.tsx",
+        "pages/storefront/buyer-center",
+      );
       const widgetsSrc = readWeb("pages/storefront/StorefrontWidgets.tsx");
       const settingsSrc = readWeb("pages/management/SettingsPage.tsx");
       const merchantsSrc = readWeb("pages/management/MerchantsPage.tsx");
