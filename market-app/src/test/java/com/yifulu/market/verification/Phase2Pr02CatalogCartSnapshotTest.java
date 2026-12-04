@@ -61,20 +61,20 @@ class Phase2Pr02CatalogCartSnapshotTest {
             var c2 = f.cart.cart(BUYER, f.key(), new CartChange(skuOdd.id(), 7, c1.version(), true));
 
             // Only 1 SKU selected with qty=7 >= mix.minimum(6): satisfied=true, waiveSkuMinimum=true, skuMinimumWaived=false
-            var g1 = ((List<Map<String, Object>>) f.query.cartView(BUYER).get("merchantGroups")).get(0);
-            var prog1 = ((List<Map<String, Object>>) g1.get("mixedProgress")).get(0);
-            assertEquals(Boolean.TRUE, prog1.get("satisfied"));
-            assertEquals(Boolean.TRUE, prog1.get("waiveSkuMinimum"));
-            assertEquals(Boolean.FALSE, prog1.get("skuMinimumWaived"));
-            assertEquals(Boolean.TRUE, g1.get("canCheckout"));
+            var g1 = f.query.cartView(BUYER).merchantGroups().get(0);
+            var prog1 = g1.mixedProgress().get(0);
+            assertTrue(prog1.satisfied());
+            assertTrue(prog1.waiveSkuMinimum());
+            assertFalse(prog1.skuMinimumWaived());
+            assertTrue(g1.canCheckout());
 
             // Selecting 2nd SKU (skuOdd=6, skuEven=2) sets skuMinimumWaived=true
             var c3 = f.cart.batchCart(BUYER, f.key(), new CartBatchChange(List.of(
                     new CartItemMutation(skuOdd.id(), 6, null, true),
                     new CartItemMutation(skuEven.id(), 2, null, true)), c2.version()));
-            var g2 = ((List<Map<String, Object>>) f.query.cartView(BUYER).get("merchantGroups")).get(0);
-            var prog2 = ((List<Map<String, Object>>) g2.get("mixedProgress")).get(0);
-            assertEquals(Boolean.TRUE, prog2.get("skuMinimumWaived"));
+            var g2 = f.query.cartView(BUYER).merchantGroups().get(0);
+            var prog2 = g2.mixedProgress().get(0);
+            assertTrue(prog2.skuMinimumWaived());
 
             // Decoupled asymmetric Listing.id != Listing.targetId in cartView
             String imgId = f.proof(SELLER, "PRODUCT").id();
@@ -91,12 +91,12 @@ class Phase2Pr02CatalogCartSnapshotTest {
                 return null;
             });
             var c4 = f.cart.cart(BUYER, f.key(), new CartChange(asymListing.id(), 2, c3.version(), true));
-            var gAsym = ((List<Map<String, Object>>) f.query.cartView(BUYER).get("merchantGroups")).get(0);
-            var asymLine = ((List<Map<String, Object>>) gAsym.get("lines")).stream()
-                    .filter(row -> asymListing.id().equals(row.get("listingId")))
+            var gAsym = f.query.cartView(BUYER).merchantGroups().get(0);
+            var asymLine = gAsym.lines().stream()
+                    .filter(row -> asymListing.id().equals(row.listingId()))
                     .findFirst().orElseThrow();
-            assertEquals("非对称ID批发品", asymLine.get("title"));
-            assertEquals("OK", asymLine.get("statusCode"));
+            assertEquals("非对称ID批发品", asymLine.title());
+            assertEquals("OK", asymLine.statusCode());
 
             // Selecting 51 SKUs in cartView must set canCheckout=false
             var mutations = new ArrayList<CartItemMutation>();
@@ -105,9 +105,9 @@ class Phase2Pr02CatalogCartSnapshotTest {
                 mutations.add(new CartItemMutation(extra.id(), 1, null, true));
             }
             f.cart.batchCart(BUYER, f.key(), new CartBatchChange(mutations, c4.version()));
-            var g52 = ((List<Map<String, Object>>) f.query.cartView(BUYER).get("merchantGroups")).get(0);
-            assertEquals(52, ((Number) g52.get("selectedCount")).intValue());
-            assertEquals(Boolean.FALSE, g52.get("canCheckout"));
+            var g52 = f.query.cartView(BUYER).merchantGroups().get(0);
+            assertEquals(52, g52.selectedCount());
+            assertFalse(g52.canCheckout());
         }
     }
 
@@ -250,10 +250,10 @@ class Phase2Pr02CatalogCartSnapshotTest {
             assertBizError("NOT_FOUND", () -> f.evidenceCases.publicProductEvidence(dropOffer.id(), imgId));
             assertBizError("SUPPLIER_DISABLED",
                     () -> f.cart.cart(BUYER, f.key(), new CartChange(dropOffer.id(), 3, cInit.version(), true)));
-            var gSupDisabled = ((List<Map<String, Object>>) f.query.cartView(BUYER).get("merchantGroups")).get(0);
-            var lineSupDisabled = ((List<Map<String, Object>>) gSupDisabled.get("lines")).get(0);
-            assertEquals("SUPPLIER_DISABLED", lineSupDisabled.get("statusCode"));
-            assertEquals(Boolean.FALSE, gSupDisabled.get("canCheckout"));
+            var gSupDisabled = f.query.cartView(BUYER).merchantGroups().get(0);
+            var lineSupDisabled = gSupDisabled.lines().get(0);
+            assertEquals("SUPPLIER_DISABLED", lineSupDisabled.statusCode());
+            assertFalse(gSupDisabled.canCheckout());
             f.suppliers.setState(SELLER, f.key(), new SupplierStateChange(sup.id(), "ACTIVE", "恢复合作"));
 
             // Disable Category EQUIPMENT (used by Fixture.lot) & GENERAL (used by dropOffer)

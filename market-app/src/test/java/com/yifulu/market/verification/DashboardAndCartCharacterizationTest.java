@@ -303,22 +303,25 @@ class DashboardAndCartCharacterizationTest {
                 return null;
             });
 
-            Map<String, Object> view = f.query.cartView(buyer);
-            assertEquals(CART_ROOT_KEYS, view.keySet());
-            var groups = (List<Map<String, Object>>) view.get("merchantGroups");
+            CatalogQueryService.CartView view = f.query.cartView(buyer);
+            var serializedView = (Map<String, Object>) f.json.parse(f.json.encode(view));
+            assertEquals(CART_ROOT_KEYS, serializedView.keySet());
+            var groups = view.merchantGroups();
             assertEquals(2, groups.size());
-            Map<String, Object> activeGroup = groups.get(0);
-            assertEquals(CART_GROUP_KEYS, activeGroup.keySet());
-            assertEquals(false, activeGroup.get("canCheckout"));
-            var progressList = (List<Map<String, Object>>) activeGroup.get("mixedProgress");
+            var activeGroup = groups.get(0);
+            var serializedGroups = (List<Map<String, Object>>) serializedView.get("merchantGroups");
+            assertEquals(CART_GROUP_KEYS, serializedGroups.get(0).keySet());
+            assertFalse(activeGroup.canCheckout());
+            var progressList = activeGroup.mixedProgress();
             assertEquals(1, progressList.size());
-            assertEquals(MIXED_PROGRESS_KEYS, progressList.get(0).keySet());
-            assertEquals("AMOUNT", progressList.get(0).get("thresholdType"));
-            assertEquals(false, progressList.get(0).get("satisfied"));
-            assertEquals(5000L - 2L * offerMixedUnmet.tierPrice(2), progressList.get(0).get("shortfall"));
+            assertEquals(MIXED_PROGRESS_KEYS,
+                    ((List<Map<String, Object>>) serializedGroups.get(0).get("mixedProgress")).get(0).keySet());
+            assertEquals("AMOUNT", progressList.get(0).thresholdType());
+            assertFalse(progressList.get(0).satisfied());
+            assertEquals(5000L - 2L * offerMixedUnmet.tierPrice(2), progressList.get(0).shortfall());
 
             var statusByListing = new LinkedHashMap<String, Map<String, Object>>();
-            for (var row : (List<Map<String, Object>>) activeGroup.get("lines")) {
+            for (var row : (List<Map<String, Object>>) serializedGroups.get(0).get("lines")) {
                 statusByListing.put((String) row.get("listingId"), row);
             }
             assertEquals("OK", statusByListing.get(offerOk.id()).get("statusCode"));
@@ -341,33 +344,42 @@ class DashboardAndCartCharacterizationTest {
                     assertFalse(missingRow.containsKey(pricedOnly), "UnavailableCartLine must omit " + pricedOnly);
                 }
             }
-            var inactiveLines = (List<Map<String, Object>>) groups.get(1).get("lines");
-            assertEquals("MERCHANT_INACTIVE", inactiveLines.get(0).get("statusCode"));
+            var inactiveLines = groups.get(1).lines();
+            assertEquals("MERCHANT_INACTIVE", inactiveLines.get(0).statusCode());
 
             var httpResp = router.handle(new Request(
                     "GET", "/api/cart", Map.of(), Map.of("authorization", "Bearer " + buyerLogin.token()), "",
                     "local"));
             assertEquals(200, httpResp.status());
             var httpEnvelope = (Map<String, Object>) f.json.parse(new String(httpResp.body(), StandardCharsets.UTF_8));
-            assertEquals(f.json.parse(f.json.encode(view)), httpEnvelope.get("data"));
+            assertEquals(serializedView, httpEnvelope.get("data"));
+            var httpData = (Map<String, Object>) httpEnvelope.get("data");
+            var httpGroups = (List<Map<String, Object>>) httpData.get("merchantGroups");
+            var httpMissingLine = ((List<Map<String, Object>>) httpGroups.get(0).get("lines")).stream()
+                    .filter(row -> "missing_listing_id".equals(row.get("listingId")))
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals(UNAVAILABLE_LINE_KEYS, httpMissingLine.keySet());
+            for (String pricedOnly : PRICED_LINE_KEYS) {
+                if (!UNAVAILABLE_LINE_KEYS.contains(pricedOnly)) {
+                    assertFalse(httpMissingLine.containsKey(pricedOnly),
+                            "HTTP /api/cart UnavailableCartLine must omit " + pricedOnly);
+                }
+            }
 
             var clearanceOnlyCatalog = new CatalogQueryService(
                     new CaseSupport(f.db, f.json, f.s.security, f.time,
                             customSettings(EnumSet.of(MarketScene.CLEARANCE), EnumSet.allOf(SellerType.class))),
                     f.db);
-            var sceneLines = (List<Map<String, Object>>) ((List<Map<String, Object>>) clearanceOnlyCatalog
-                    .cartView(buyer).get("merchantGroups"))
-                    .get(0).get("lines");
-            assertEquals("SCENE_NOT_ENABLED", sceneLines.get(0).get("statusCode"));
+            var sceneLines = clearanceOnlyCatalog.cartView(buyer).merchantGroups().get(0).lines();
+            assertEquals("SCENE_NOT_ENABLED", sceneLines.get(0).statusCode());
 
             var selfOnlyCatalog = new CatalogQueryService(
                     new CaseSupport(f.db, f.json, f.s.security, f.time,
                             customSettings(EnumSet.allOf(MarketScene.class), EnumSet.of(SellerType.SELF_OPERATED))),
                     f.db);
-            var sellerLines = (List<Map<String, Object>>) ((List<Map<String, Object>>) selfOnlyCatalog.cartView(buyer)
-                    .get("merchantGroups"))
-                    .get(0).get("lines");
-            assertEquals("SELLER_TYPE_NOT_ENABLED", sellerLines.get(0).get("statusCode"));
+            var sellerLines = selfOnlyCatalog.cartView(buyer).merchantGroups().get(0).lines();
+            assertEquals("SELLER_TYPE_NOT_ENABLED", sellerLines.get(0).statusCode());
         }
     }
 
@@ -383,24 +395,84 @@ class DashboardAndCartCharacterizationTest {
             var skuEven = f.offer(6, 2, 100, mix.id(), "件");
 
             var c1 = f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(skuOdd.id(), 7, -1, true));
-            var g1 = ((List<Map<String, Object>>) f.query.cartView(BUYER).get("merchantGroups")).get(0);
-            var line1 = ((List<Map<String, Object>>) g1.get("lines")).get(0);
-            assertEquals("OK", line1.get("statusCode"), "已知缺陷 F-LC-01 基线：单品选 7 件满足 (qty-moq)%step==0");
-            assertEquals(true, g1.get("canCheckout"));
+            var g1 = f.query.cartView(BUYER).merchantGroups().get(0);
+            var line1 = g1.lines().get(0);
+            assertEquals("OK", line1.statusCode(), "已知缺陷 F-LC-01 基线：单品选 7 件满足 (qty-moq)%step==0");
+            assertTrue(g1.canCheckout());
 
             f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(skuEven.id(), 2, c1.version(), true));
-            var g2 = ((List<Map<String, Object>>) f.query.cartView(BUYER).get("merchantGroups")).get(0);
-            var progress = ((List<Map<String, Object>>) g2.get("mixedProgress")).get(0);
-            assertEquals(true, progress.get("skuMinimumWaived"));
-            var oddLineAfterWaive = ((List<Map<String, Object>>) g2.get("lines")).stream()
-                    .filter(row -> skuOdd.id().equals(row.get("listingId")))
+            var g2 = f.query.cartView(BUYER).merchantGroups().get(0);
+            var progress = g2.mixedProgress().get(0);
+            assertTrue(progress.skuMinimumWaived());
+            var oddLineAfterWaive = g2.lines().stream()
+                    .filter(row -> skuOdd.id().equals(row.listingId()))
                     .findFirst()
                     .orElseThrow();
             assertEquals(
                     "INVALID_PURCHASE_STEP",
-                    oddLineAfterWaive.get("statusCode"),
+                    oddLineAfterWaive.statusCode(),
                     "已知缺陷 F-LC-01，行为锁定待单独修复：混批豁免起批后仍按 qty%step==0 校验");
-            assertEquals(false, g2.get("canCheckout"));
+            assertFalse(g2.canCheckout());
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shopViewCharacterizationLocksExactKeysPickupPointsAndHttpParity() {
+        var shopKeys = Set.of(
+                "merchantId", "sellerType", "legalName", "shopName", "logoRef",
+                "intro", "servicePhone", "pickupAddress", "categories", "pickupPoints");
+        var pointKeys = Set.of("id", "merchantId", "name", "address", "contactPhone", "businessHours");
+        try (var f = new CoreVerification.Fixture()) {
+            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
+                    f.commands);
+
+            // Default fallback before Storefront is saved: shopName falls back to legalName, optional strings empty
+            var defaultResp = router.handle(new Request(
+                    "GET", "/api/shops/" + f.merchant.id(), Map.of(), Map.of(), "", "local"));
+            assertEquals(200, defaultResp.status());
+            var defaultEnvelope = (Map<String, Object>) f.json.parse(
+                    new String(defaultResp.body(), StandardCharsets.UTF_8));
+            var defaultData = (Map<String, Object>) defaultEnvelope.get("data");
+            assertEquals(shopKeys, defaultData.keySet());
+            assertEquals(f.merchant.legalName(), defaultData.get("shopName"));
+            assertEquals("", defaultData.get("logoRef"));
+            assertEquals("", defaultData.get("intro"));
+            assertEquals("", defaultData.get("servicePhone"));
+            assertEquals("", defaultData.get("pickupAddress"));
+            assertEquals(List.of(), defaultData.get("pickupPoints"));
+            assertFalse(defaultData.containsKey("qualificationRef"));
+            assertFalse(defaultData.containsKey("payeeRef"));
+            assertEquals(f.json.parse(f.json.encode(f.query.shop(f.merchant.id()))), defaultData);
+
+            // Customized storefront + 1 enabled pickup point + 1 disabled pickup point (excluded)
+            var logo = f.proof(SELLER, "PRODUCT");
+            f.merchantCases.saveStorefront(SELLER, f.key(), new ScalarRequests.StorefrontSave(
+                    f.merchant.id(), "华东品牌展厅", logo.id(), "专注清仓批发", "400-888-9999", "杭州萧山仓"));
+            var enabledPoint = f.merchantCases.createPickupPoint(SELLER, f.key(),
+                    new ScalarRequests.PickupPointCreate(
+                            f.merchant.id(), "1号仓", "萧山大道1号", "13800001111", "09:00-18:00"));
+            var disabledPoint = f.merchantCases.createPickupPoint(SELLER, f.key(),
+                    new ScalarRequests.PickupPointCreate(
+                            f.merchant.id(), "2号仓", "萧山大道2号", "13800002222", "09:00-18:00"));
+            f.merchantCases.updatePickupPoint(SELLER, f.key(), new ScalarRequests.PickupPointUpdate(
+                    disabledPoint.id(), disabledPoint.name(), disabledPoint.address(),
+                    disabledPoint.contactPhone(), disabledPoint.businessHours(), false));
+
+            var customResp = router.handle(new Request(
+                    "GET", "/api/shops/" + f.merchant.id(), Map.of(), Map.of(), "", "local"));
+            assertEquals(200, customResp.status());
+            var customEnvelope = (Map<String, Object>) f.json.parse(
+                    new String(customResp.body(), StandardCharsets.UTF_8));
+            var customData = (Map<String, Object>) customEnvelope.get("data");
+            assertEquals(shopKeys, customData.keySet());
+            assertEquals("华东品牌展厅", customData.get("shopName"));
+            assertEquals(logo.id(), customData.get("logoRef"));
+            var points = (List<Map<String, Object>>) customData.get("pickupPoints");
+            assertEquals(1, points.size());
+            assertEquals(pointKeys, points.get(0).keySet());
+            assertEquals(enabledPoint.id(), points.get(0).get("id"));
+            assertEquals(f.json.parse(f.json.encode(f.query.shop(f.merchant.id()))), customData);
         }
     }
 

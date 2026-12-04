@@ -45,7 +45,7 @@ public final class QueryFacade {
         return catalog.categories(scene);
     }
 
-    public Map<String, Object> shop(String merchantId) {
+    public CatalogQueryService.ShopView shop(String merchantId) {
         return catalog.shop(merchantId);
     }
 
@@ -72,7 +72,7 @@ public final class QueryFacade {
         return catalog.cart(actor);
     }
 
-    public Map<String, Object> cartView(Actor actor) {
+    public CatalogQueryService.CartView cartView(Actor actor) {
         return catalog.cartView(actor);
     }
 

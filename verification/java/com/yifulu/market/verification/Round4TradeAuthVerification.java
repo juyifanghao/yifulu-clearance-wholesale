@@ -667,15 +667,13 @@ public final class Round4TradeAuthVerification {
                 reject("BELOW_MINIMUM", () -> f.checkout.preview(BUYER, f.key(),
                         new Commands.Preview(List.of(new Commands.Selection(skuA.id(), 6, "")), delivery("SHIP"))));
                 var cSingle = f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(skuA.id(), 6, -1, true));
-                @SuppressWarnings("unchecked")
-                var gSingle = ((List<Map<String, Object>>) f.query.cartView(BUYER).get("merchantGroups")).get(0);
-                eq(gSingle.get("canCheckout"), false);
+                var gSingle = f.query.cartView(BUYER).merchantGroups().get(0);
+                eq(gSingle.canCheckout(), false);
 
                 // Adding 2nd SKU (skuA=4 + skuB=2 = 6 >= 4, 2 SKUs) unlocks mixed waiver!
                 f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(skuB.id(), 2, cSingle.version(), true));
-                @SuppressWarnings("unchecked")
-                var gDual = ((List<Map<String, Object>>) f.query.cartView(BUYER).get("merchantGroups")).get(0);
-                eq(gDual.get("canCheckout"), true);
+                var gDual = f.query.cartView(BUYER).merchantGroups().get(0);
+                eq(gDual.canCheckout(), true);
                 var dualQuote = f.checkout.preview(BUYER, f.key(), new Commands.Preview(List.of(
                         new Commands.Selection(skuA.id(), 4, ""),
                         new Commands.Selection(skuB.id(), 2, "")), delivery("SHIP"), null, true));
