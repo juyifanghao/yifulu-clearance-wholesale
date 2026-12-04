@@ -139,6 +139,8 @@ public final class BackupArchiveCipher {
         out.flush();
     }
 
+    private record ArchiveHeader(byte[] baseIv, int chunkSize) {}
+
     public static void decryptStream(
             InputStream encryptedIn, OutputStream plainOut, byte[] key32, String aadFilename) throws IOException {
         validateKeyAndChunk(key32, DEFAULT_CHUNK_SIZE);
@@ -147,22 +149,7 @@ public final class BackupArchiveCipher {
         }
         SecretKeySpec secretKey = new SecretKeySpec(key32.clone(), "AES");
         DataInputStream in = new DataInputStream(encryptedIn);
-        byte[] headerMagic = new byte[MAGIC.length];
-        byte[] baseIv = new byte[IV_BYTES];
-        int chunkSize;
-        try {
-            in.readFully(headerMagic);
-            if (!Arrays.equals(MAGIC, headerMagic)) {
-                throw new IllegalStateException(FAILURE_CODE);
-            }
-            in.readFully(baseIv);
-            chunkSize = in.readInt();
-            if (chunkSize < MIN_CHUNK_SIZE || chunkSize > MAX_CHUNK_SIZE) {
-                throw new IllegalStateException(FAILURE_CODE);
-            }
-        } catch (EOFException e) {
-            throw new IllegalStateException(FAILURE_CODE, e);
-        }
+        ArchiveHeader header = readAndValidateHeader(in);
 
         long chunkIndex = 0L;
         int prefetchedFirstByte = -1;
@@ -170,28 +157,7 @@ public final class BackupArchiveCipher {
             if (chunkIndex > 0xFFFF_FFFFL) {
                 throw new IllegalStateException(FAILURE_CODE);
             }
-            int ctLen;
-            if (prefetchedFirstByte < 0) {
-                try {
-                    ctLen = in.readInt();
-                } catch (EOFException e) {
-                    throw new IllegalStateException(FAILURE_CODE, e);
-                }
-            } else {
-                int b2 = in.read();
-                int b3 = in.read();
-                int b4 = in.read();
-                if ((b2 | b3 | b4) < 0) {
-                    throw new IllegalStateException(FAILURE_CODE);
-                }
-                ctLen = ((prefetchedFirstByte & 0xFF) << 24)
-                        | ((b2 & 0xFF) << 16)
-                        | ((b3 & 0xFF) << 8)
-                        | (b4 & 0xFF);
-            }
-            if (ctLen < GCM_TAG_BYTES || ctLen > chunkSize + GCM_TAG_BYTES) {
-                throw new IllegalStateException(FAILURE_CODE);
-            }
+            int ctLen = readNextCiphertextLength(in, prefetchedFirstByte, header.chunkSize());
             byte[] ct = new byte[ctLen];
             try {
                 in.readFully(ct);
@@ -201,7 +167,10 @@ public final class BackupArchiveCipher {
             prefetchedFirstByte = in.read();
             boolean atEof = (prefetchedFirstByte == -1);
             byte[] plain = decryptChunk(
-                    secretKey, deriveChunkIv(baseIv, (int) chunkIndex), chunkAad(aadFilename, chunkIndex, atEof), ct);
+                    secretKey,
+                    deriveChunkIv(header.baseIv(), (int) chunkIndex),
+                    chunkAad(aadFilename, chunkIndex, atEof),
+                    ct);
             plainOut.write(plain);
             if (atEof) {
                 break;
@@ -209,6 +178,52 @@ public final class BackupArchiveCipher {
             chunkIndex++;
         }
         plainOut.flush();
+    }
+
+    private static ArchiveHeader readAndValidateHeader(DataInputStream in) throws IOException {
+        byte[] headerMagic = new byte[MAGIC.length];
+        byte[] baseIv = new byte[IV_BYTES];
+        try {
+            in.readFully(headerMagic);
+            if (!Arrays.equals(MAGIC, headerMagic)) {
+                throw new IllegalStateException(FAILURE_CODE);
+            }
+            in.readFully(baseIv);
+            int chunkSize = in.readInt();
+            if (chunkSize < MIN_CHUNK_SIZE || chunkSize > MAX_CHUNK_SIZE) {
+                throw new IllegalStateException(FAILURE_CODE);
+            }
+            return new ArchiveHeader(baseIv, chunkSize);
+        } catch (EOFException e) {
+            throw new IllegalStateException(FAILURE_CODE, e);
+        }
+    }
+
+    private static int readNextCiphertextLength(DataInputStream in, int prefetchedFirstByte, int chunkSize)
+            throws IOException {
+        int ctLen;
+        if (prefetchedFirstByte < 0) {
+            try {
+                ctLen = in.readInt();
+            } catch (EOFException e) {
+                throw new IllegalStateException(FAILURE_CODE, e);
+            }
+        } else {
+            int b2 = in.read();
+            int b3 = in.read();
+            int b4 = in.read();
+            if ((b2 | b3 | b4) < 0) {
+                throw new IllegalStateException(FAILURE_CODE);
+            }
+            ctLen = ((prefetchedFirstByte & 0xFF) << 24)
+                    | ((b2 & 0xFF) << 16)
+                    | ((b3 & 0xFF) << 8)
+                    | (b4 & 0xFF);
+        }
+        if (ctLen < GCM_TAG_BYTES || ctLen > chunkSize + GCM_TAG_BYTES) {
+            throw new IllegalStateException(FAILURE_CODE);
+        }
+        return ctLen;
     }
 
     private static int readUpToChunk(InputStream in, byte[] buf) throws IOException {

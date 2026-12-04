@@ -139,30 +139,46 @@ public final class AggregateEnvelopeCipher {
         String rawKeys = env.get("PII_KEYS");
         String rawActiveKid = env.get("PII_ACTIVE_KEY_ID");
         if (rawKeys == null || rawKeys.isBlank()) {
-            if (liveMode) {
-                throw new IllegalArgumentException(
-                        "LIVE_MODE=true requires explicit PII_KEYS and PII_ACTIVE_KEY_ID (AES-256-GCM keyring)");
-            }
-            if (rawActiveKid != null && !rawActiveKid.isBlank() && !DEV_KEY_ID.equals(rawActiveKid.strip())) {
-                throw new IllegalArgumentException(
-                        "PII_ACTIVE_KEY_ID cannot be set without PII_KEYS: " + rawActiveKid.strip());
-            }
-            if (pickupSecret == null || pickupSecret.length() < 32) {
-                throw new IllegalArgumentException("PICKUP_SECRET must be at least 32 characters");
-            }
-            byte[] derived = hmacSha256(pickupSecret, DEV_HMAC_CONTEXT);
-            if (backupKeyBytes != null && MessageDigest.isEqual(derived, backupKeyBytes)) {
-                throw new IllegalArgumentException(
-                        "BACKUP_ENCRYPTION_KEY must be cryptographically separate from PII encryption keys");
-            }
-            return fromKeyring(Map.of(DEV_KEY_ID, derived), DEV_KEY_ID, codec, allowPlaintext);
+            return buildDevFallbackCipher(liveMode, rawActiveKid, pickupSecret, backupKeyBytes, codec, allowPlaintext);
         }
 
         Map<String, byte[]> parsed = parseKeyringSpec(rawKeys);
+        validateKeyringMaterial(parsed, liveMode, pickupSecret, backupKeyBytes);
+        String resolvedActive = resolveActiveKeyId(parsed, rawActiveKid, liveMode);
+        return fromKeyring(parsed, resolvedActive, codec, allowPlaintext);
+    }
+
+    private static AggregateEnvelopeCipher buildDevFallbackCipher(
+            boolean liveMode,
+            String rawActiveKid,
+            String pickupSecret,
+            byte[] backupKeyBytes,
+            Codec codec,
+            boolean allowPlaintext) {
+        if (liveMode) {
+            throw new IllegalArgumentException(
+                    "LIVE_MODE=true requires explicit PII_KEYS and PII_ACTIVE_KEY_ID (AES-256-GCM keyring)");
+        }
+        if (rawActiveKid != null && !rawActiveKid.isBlank() && !DEV_KEY_ID.equals(rawActiveKid.strip())) {
+            throw new IllegalArgumentException(
+                    "PII_ACTIVE_KEY_ID cannot be set without PII_KEYS: " + rawActiveKid.strip());
+        }
+        if (pickupSecret == null || pickupSecret.length() < 32) {
+            throw new IllegalArgumentException("PICKUP_SECRET must be at least 32 characters");
+        }
+        byte[] derived = hmacSha256(pickupSecret, DEV_HMAC_CONTEXT);
+        if (backupKeyBytes != null && MessageDigest.isEqual(derived, backupKeyBytes)) {
+            throw new IllegalArgumentException(
+                    "BACKUP_ENCRYPTION_KEY must be cryptographically separate from PII encryption keys");
+        }
+        return fromKeyring(Map.of(DEV_KEY_ID, derived), DEV_KEY_ID, codec, allowPlaintext);
+    }
+
+    private static void validateKeyringMaterial(
+            Map<String, byte[]> parsed, boolean liveMode, String pickupSecret, byte[] backupKeyBytes) {
         if (liveMode && parsed.containsKey(DEV_KEY_ID)) {
             throw new IllegalArgumentException("LIVE_MODE=true forbids reserved key ID in PII_KEYS: " + DEV_KEY_ID);
         }
-
         byte[] derivedFromPickup = (pickupSecret != null && !pickupSecret.isEmpty())
                 ? hmacSha256(pickupSecret, DEV_HMAC_CONTEXT)
                 : null;
@@ -175,33 +191,34 @@ public final class AggregateEnvelopeCipher {
                 throw new IllegalArgumentException(
                         "PII_KEYS[" + kid + "] must not reuse BACKUP_ENCRYPTION_KEY (key separation required)");
             }
-            if (liveMode) {
-                if (isConstantByteKey(keyBytes)) {
-                    throw new IllegalArgumentException(
-                            "LIVE_MODE=true rejects trivial constant-byte key in PII_KEYS[" + kid + "]");
-                }
-                if ((derivedFromPickup != null && MessageDigest.isEqual(keyBytes, derivedFromPickup))
-                        || MessageDigest.isEqual(keyBytes, derivedFromDefaultTest)) {
-                    throw new IllegalArgumentException(
-                            "LIVE_MODE=true rejects dev-derived key material in PII_KEYS[" + kid + "]");
-                }
+            if (!liveMode) {
+                continue;
+            }
+            if (isConstantByteKey(keyBytes)) {
+                throw new IllegalArgumentException(
+                        "LIVE_MODE=true rejects trivial constant-byte key in PII_KEYS[" + kid + "]");
+            }
+            if ((derivedFromPickup != null && MessageDigest.isEqual(keyBytes, derivedFromPickup))
+                    || MessageDigest.isEqual(keyBytes, derivedFromDefaultTest)) {
+                throw new IllegalArgumentException(
+                        "LIVE_MODE=true rejects dev-derived key material in PII_KEYS[" + kid + "]");
             }
         }
+    }
 
-        String resolvedActive;
+    private static String resolveActiveKeyId(Map<String, byte[]> parsed, String rawActiveKid, boolean liveMode) {
         if (rawActiveKid == null || rawActiveKid.isBlank()) {
             if (liveMode || parsed.size() > 1) {
                 throw new IllegalArgumentException(
                         "Missing PII_ACTIVE_KEY_ID when PII_KEYS is configured in LIVE_MODE or with multiple keys");
             }
-            resolvedActive = parsed.keySet().iterator().next();
-        } else {
-            resolvedActive = rawActiveKid.strip();
-            if (!parsed.containsKey(resolvedActive)) {
-                throw new IllegalArgumentException("PII_ACTIVE_KEY_ID not found in PII_KEYS: " + resolvedActive);
-            }
+            return parsed.keySet().iterator().next();
         }
-        return fromKeyring(parsed, resolvedActive, codec, allowPlaintext);
+        String resolvedActive = rawActiveKid.strip();
+        if (!parsed.containsKey(resolvedActive)) {
+            throw new IllegalArgumentException("PII_ACTIVE_KEY_ID not found in PII_KEYS: " + resolvedActive);
+        }
+        return resolvedActive;
     }
 
     /**
