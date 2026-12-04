@@ -1,0 +1,286 @@
+/** @module detailModel
+ * 商品详情视图模型、规格选择与阶梯价计算纯函数模块。
+ */
+const { money, images, timeText, shanghaiDateText } = require("./format");
+const {
+  decorateListing,
+  specModel,
+  specText,
+  matchedTier,
+  quantityHint,
+} = require("./catalog");
+const {
+  isListingStatusUnavailable,
+  resolveListingUnavailableMessage,
+} = require("./listingAvailability");
+
+const INQUIRE_PILLS_TAKE_ALL = [
+  "整批全收，请报底价",
+  "想确认成色与发货方式",
+  "可安排自提，请给优惠价",
+];
+
+const INQUIRE_PILLS_PIECE = [
+  "批量采购，请报优惠价",
+  "想确认成色与发货方式",
+  "可安排自提，请给优惠价",
+];
+
+const APPOINT_NOTE_PILLS = [
+  "预约到仓当面验货",
+  "现场核对清单与成色",
+  "2人到场看货",
+];
+
+function tomorrowDate() {
+  return shanghaiDateText(Date.now() + 24 * 3600 * 1000);
+}
+
+/**
+ * @param {any} policy
+ * @param {string} [unitText]
+ * @returns {string}
+ */
+function formatMixedPolicy(policy, unitText) {
+  if (!policy || !policy.enabled) return "";
+  if (policy.thresholdType === "QUANTITY") {
+    const unit = policy.quantityUnit || unitText || "件";
+    return (
+      "同店混批：满 " +
+      policy.minimum +
+      unit +
+      (policy.waiveSkuMinimum ? " 不限单款起批" : " 起订")
+    );
+  }
+  return (
+    "同店混批：满 ¥" +
+    money(policy.minimum) +
+    (policy.waiveSkuMinimum ? " 不限单款起批" : " 起订")
+  );
+}
+
+/**
+ * @param {string} mode
+ * @param {any} item
+ * @returns {string[]}
+ */
+function pillsForMode(mode, item) {
+  if (mode === "INQUIRE") {
+    return item && item.saleMode === "TAKE_ALL"
+      ? INQUIRE_PILLS_TAKE_ALL
+      : INQUIRE_PILLS_PIECE;
+  }
+  return APPOINT_NOTE_PILLS;
+}
+
+/**
+ * 根据商品详情与用户输入数量计算阶梯价、下一档凑单提示与步进边界状态。
+ * @param {string | number} rawQty
+ * @param {any} x
+ */
+function computeQuantityState(rawQty, x) {
+  const isTakeAll = x.scene === "CLEARANCE" && x.saleMode === "TAKE_ALL";
+  const minQty = isTakeAll ? 1 : x.minOrderQty || 1;
+  const stepQty = isTakeAll ? 1 : x.purchaseStep || 1;
+  const unitText = x.unitText || x.unit || "件";
+  const qtyText = isTakeAll ? "1" : String(rawQty);
+  const qtyNum = Number(qtyText);
+  const hint = isTakeAll
+    ? x.available > 0
+      ? ""
+      : "该批次已售罄或已锁定"
+    : quantityHint(qtyText, minQty, stepQty, x.available, unitText);
+  const hitTier =
+    x.scene === "WHOLESALE" ? matchedTier(x.rawTiers, qtyNum) : null;
+  const unitCents = hitTier ? hitTier.unitPriceCents : x.priceCents;
+  const rawTiers = x.rawTiers || [];
+  const tiers = rawTiers.map((t) => ({
+    threshold: t.threshold,
+    unitPriceCents: t.unitPriceCents,
+    priceText: money(t.unitPriceCents),
+    active: !!hitTier && t.threshold === hitTier.threshold,
+  }));
+  const validQty = Number.isInteger(qtyNum) && qtyNum > 0 ? qtyNum : minQty;
+
+  let nextTier = null;
+  let tierDiff = 0;
+  let nextTierPrice = "";
+  let nextTierThreshold = 0;
+  let atBestTier = false;
+  if (
+    x.scene === "WHOLESALE" &&
+    rawTiers.length > 1 &&
+    (x.available || 0) >= minQty
+  ) {
+    for (const t of rawTiers) {
+      if (t.threshold > validQty && t.unitPriceCents < unitCents) {
+        const aligned =
+          t.threshold <= minQty
+            ? minQty
+            : minQty + Math.ceil((t.threshold - minQty) / stepQty) * stepQty;
+        if (aligned <= (x.available || 0) && aligned > validQty) {
+          nextTier = t;
+          nextTierThreshold = aligned;
+          tierDiff = aligned - validQty;
+          nextTierPrice = money(t.unitPriceCents);
+        }
+        break;
+      }
+    }
+    const lowestTier = rawTiers[rawTiers.length - 1];
+    if (!nextTier && lowestTier && unitCents <= lowestTier.unitPriceCents) {
+      atBestTier = true;
+    }
+  }
+
+  const nextItem = Object.assign({}, x, { tiers });
+  return {
+    item: nextItem,
+    qty: qtyText,
+    qtyHint: hint,
+    unitText,
+    nextTier,
+    tierDiff,
+    nextTierPrice,
+    nextTierThreshold,
+    atBestTier,
+    canMinus: !isTakeAll && qtyNum > minQty,
+    canPlus:
+      !isTakeAll &&
+      Number.isInteger(qtyNum) &&
+      qtyNum + stepQty <= (x.available || 0),
+    canSubmit:
+      !hint && (x.available || 0) > 0 && !isListingStatusUnavailable(x),
+    activeUnitPriceText: money(unitCents),
+    estSubtotalText: money(unitCents * (isTakeAll ? 1 : validQty)),
+  };
+}
+
+/**
+ * 组装商品详情页加载视图（装饰商品、规格面板、同款 SKU 列表、自提门店与混批说明）。
+ * @param {any} raw
+ * @param {Record<string, string>} categoryNames
+ * @param {number} cartCount
+ */
+function buildDetailViewState(raw, categoryNames, cartCount) {
+  const decorated = Object.assign({}, decorateListing(raw, categoryNames), {
+    freightText:
+      raw.deliveryFeeCents > 0
+        ? "运费 ¥" + money(raw.deliveryFeeCents)
+        : "包邮",
+    rawTiers: raw.tiers || [],
+    assetCount: (raw.assets || []).length,
+  });
+  const siblings = raw.siblingSkus || [];
+  const specGroups = specModel(siblings, raw);
+  const siblingList = siblings.map((s) => ({
+    listingId: s.listingId,
+    label: specText(s.specs) || s.title || s.skuCode,
+    priceText: money(s.priceCents),
+    available: s.available,
+    selected: s.listingId === raw.id,
+    soldOut: !(s.available > 0),
+  }));
+  const isTakeAll = raw.scene === "CLEARANCE" && raw.saleMode === "TAKE_ALL";
+  const defaultQty = isTakeAll ? 1 : raw.minOrderQty || 1;
+  const supportsPickup =
+    !Array.isArray(raw.deliveryMethods) ||
+    !raw.deliveryMethods.length ||
+    raw.deliveryMethods.includes("PICKUP");
+  const pickupPoints =
+    supportsPickup && Array.isArray(raw.pickupPoints)
+      ? raw.pickupPoints.filter((p) => p && p.enabled !== false)
+      : [];
+  return {
+    decorated,
+    defaultQty,
+    patch: {
+      id: raw.id,
+      listingUnavailable: false,
+      unavailableReason: "",
+      pickupPoints,
+      images: images(raw),
+      swiperIndex: 0,
+      specSummary: specText(raw.specs) || raw.skuCode || "",
+      specGroups,
+      siblingList,
+      hasMultiSku: siblings.length > 1,
+      mixedText: formatMixedPolicy(raw.mixedPolicy, decorated.unitText),
+      expiresText: timeText(raw.expiresAt),
+      cartCount,
+    },
+  };
+}
+
+/**
+ * @param {any[]} siblingList
+ * @param {string} listingId
+ */
+function markSiblingSoldOut(siblingList, listingId) {
+  return (siblingList || []).map((s) =>
+    s.listingId === listingId
+      ? Object.assign({}, s, { available: 0, soldOut: true })
+      : s,
+  );
+}
+
+/**
+ * @param {unknown} cause
+ */
+function buildUnavailableState(cause) {
+  return {
+    listingUnavailable: true,
+    unavailableReason: resolveListingUnavailableMessage(cause),
+    item: null,
+    pickupPoints: [],
+    canSubmit: false,
+    sheetOpen: false,
+    clearanceSheetOpen: false,
+    error: "",
+    errorRef: "",
+    authState: "",
+  };
+}
+
+/**
+ * @param {any} latest
+ * @returns {boolean}
+ */
+function isPrecheckSoldOut(latest) {
+  const availabilitySoldOut =
+    latest.availability !== undefined && latest.availability !== "AVAILABLE";
+  const stockDepleted =
+    latest.available !== undefined &&
+    latest.available !== null &&
+    Number(latest.available) <= 0;
+  return availabilitySoldOut || stockDepleted;
+}
+
+/**
+ * @param {string} visitAt
+ * @param {string} visitDate
+ * @param {string} visitTime
+ * @returns {string}
+ */
+function resolveAppointmentIso(visitAt, visitDate, visitTime) {
+  const rawTime =
+    visitAt ||
+    (visitDate ? visitDate + "T" + (visitTime || "10:00") + ":00+08:00" : "");
+  const dt = new Date(rawTime);
+  return Number.isFinite(dt.getTime()) ? dt.toISOString() : "";
+}
+
+module.exports = {
+  INQUIRE_PILLS_TAKE_ALL,
+  INQUIRE_PILLS_PIECE,
+  APPOINT_NOTE_PILLS,
+  tomorrowDate,
+  formatMixedPolicy,
+  pillsForMode,
+  computeQuantityState,
+  buildDetailViewState,
+  markSiblingSoldOut,
+  buildUnavailableState,
+  isPrecheckSoldOut,
+  resolveAppointmentIso,
+};
