@@ -264,11 +264,11 @@ public final class MarketFlywayMigrator {
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     String col = rs.getString(1);
-                    if (col != null) {
-                        if (rs.getObject(2) != null || !"A".equals(rs.getString(3)))
-                            throw new FlywayException("Legacy schema drift: incompatible primary key " + table);
-                        pk.add(col.toLowerCase(Locale.ROOT));
-                    }
+                    if (col == null)
+                        continue;
+                    if (rs.getObject(2) != null || !"A".equals(rs.getString(3)))
+                        throw new FlywayException("Legacy schema drift: incompatible primary key " + table);
+                    pk.add(col.toLowerCase(Locale.ROOT));
                 }
             }
         }

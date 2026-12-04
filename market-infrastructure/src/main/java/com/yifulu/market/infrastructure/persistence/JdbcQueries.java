@@ -171,18 +171,7 @@ class JdbcQueries implements CatalogReadRepository {
                 "SELECT aggregate_id, payload, payload_schema_version FROM aggregate_snapshot WHERE aggregate_type=?");
         var args = new ArrayList<String>();
         args.add(typeName);
-        if (aggregateQuery.ownerId() != null) {
-            sql.append(" AND owner_id=?");
-            args.add(aggregateQuery.ownerId());
-        }
-        if (aggregateQuery.merchantId() != null) {
-            sql.append(" AND merchant_id=?");
-            args.add(aggregateQuery.merchantId());
-        }
-        if (aggregateQuery.state() != null) {
-            sql.append(" AND aggregate_state=?");
-            args.add(aggregateQuery.state());
-        }
+        appendScopeFilters(sql, args, aggregateQuery);
         if (aggregateQuery.afterId() != null) {
             sql.append(" AND aggregate_id>?");
             args.add(aggregateQuery.afterId());
@@ -211,66 +200,22 @@ class JdbcQueries implements CatalogReadRepository {
     @Override
     public <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Query pageQuery) {
         String typeName = AggregateTypes.name(type);
-        Long cursorUpdatedAtMs = null;
-        String cursorId = null;
+        CompositeCursor cursor = null;
         if (pageQuery.afterId() != null) {
-            var composite = CompositeCursor.tryParse(pageQuery.afterId());
-            if (composite.isPresent()) {
-                cursorUpdatedAtMs = composite.get().updatedAtMs();
-                cursorId = composite.get().aggregateId();
-            } else {
-                StringBuilder cSql = new StringBuilder(
-                        "SELECT updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?");
-                var cArgs = new ArrayList<Object>();
-                cArgs.add(typeName);
-                cArgs.add(pageQuery.afterId());
-                if (pageQuery.ownerId() != null) {
-                    cSql.append(" AND owner_id=?");
-                    cArgs.add(pageQuery.ownerId());
-                }
-                if (pageQuery.merchantId() != null) {
-                    cSql.append(" AND merchant_id=?");
-                    cArgs.add(pageQuery.merchantId());
-                }
-                if (pageQuery.state() != null) {
-                    cSql.append(" AND aggregate_state=?");
-                    cArgs.add(pageQuery.state());
-                }
-                try (var cp = connection.prepareStatement(cSql.toString())) {
-                    for (int i = 0; i < cArgs.size(); i++)
-                        cp.setObject(i + 1, cArgs.get(i));
-                    try (var cr = cp.executeQuery()) {
-                        if (!cr.next())
-                            return new NewestPage<>(List.of(), null);
-                        cursorUpdatedAtMs = cr.getLong(1);
-                        cursorId = pageQuery.afterId();
-                    }
-                } catch (SQLException e) {
-                    throw sqlError(e);
-                }
-            }
+            cursor = resolveNewestCursor(typeName, pageQuery.afterId(), pageQuery).orElse(null);
+            if (cursor == null)
+                return new NewestPage<>(List.of(), null);
         }
         StringBuilder sql = new StringBuilder(
                 "SELECT aggregate_id, payload, updated_at_ms, payload_schema_version FROM aggregate_snapshot WHERE aggregate_type=?");
         var args = new ArrayList<Object>();
         args.add(typeName);
-        if (pageQuery.ownerId() != null) {
-            sql.append(" AND owner_id=?");
-            args.add(pageQuery.ownerId());
-        }
-        if (pageQuery.merchantId() != null) {
-            sql.append(" AND merchant_id=?");
-            args.add(pageQuery.merchantId());
-        }
-        if (pageQuery.state() != null) {
-            sql.append(" AND aggregate_state=?");
-            args.add(pageQuery.state());
-        }
-        if (cursorUpdatedAtMs != null) {
+        appendScopeFilters(sql, args, pageQuery);
+        if (cursor != null) {
             sql.append(" AND updated_at_ms<=? AND (updated_at_ms<? OR aggregate_id>?)");
-            args.add(cursorUpdatedAtMs);
-            args.add(cursorUpdatedAtMs);
-            args.add(cursorId);
+            args.add(cursor.updatedAtMs());
+            args.add(cursor.updatedAtMs());
+            args.add(cursor.aggregateId());
         }
         sql.append(" ORDER BY updated_at_ms DESC, aggregate_id ASC LIMIT ?");
         args.add(pageQuery.limit());
@@ -291,6 +236,42 @@ class JdbcQueries implements CatalogReadRepository {
             }
         } catch (SQLException e) {
             throw sqlError(e);
+        }
+    }
+    private Optional<CompositeCursor> resolveNewestCursor(String typeName, String afterId, Query pageQuery) {
+        var composite = CompositeCursor.tryParse(afterId);
+        if (composite.isPresent())
+            return composite;
+        StringBuilder cSql = new StringBuilder(
+                "SELECT updated_at_ms FROM aggregate_snapshot WHERE aggregate_type=? AND aggregate_id=?");
+        var cArgs = new ArrayList<Object>();
+        cArgs.add(typeName);
+        cArgs.add(afterId);
+        appendScopeFilters(cSql, cArgs, pageQuery);
+        try (var cp = connection.prepareStatement(cSql.toString())) {
+            for (int i = 0; i < cArgs.size(); i++)
+                cp.setObject(i + 1, cArgs.get(i));
+            try (var cr = cp.executeQuery()) {
+                if (!cr.next())
+                    return Optional.empty();
+                return Optional.of(new CompositeCursor(cr.getLong(1), afterId));
+            }
+        } catch (SQLException e) {
+            throw sqlError(e);
+        }
+    }
+    private static void appendScopeFilters(StringBuilder sql, List<? super String> args, Query query) {
+        if (query.ownerId() != null) {
+            sql.append(" AND owner_id=?");
+            args.add(query.ownerId());
+        }
+        if (query.merchantId() != null) {
+            sql.append(" AND merchant_id=?");
+            args.add(query.merchantId());
+        }
+        if (query.state() != null) {
+            sql.append(" AND aggregate_state=?");
+            args.add(query.state());
         }
     }
     @Override
