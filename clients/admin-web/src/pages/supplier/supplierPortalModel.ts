@@ -88,6 +88,7 @@ export interface SupplierWriteGate {
   dispose: () => void;
   syncContext: (supplierId: string, shipDispatchId: string | null) => void;
   resetTenant: () => void;
+  resetWaybill: () => void;
   beginSubmit: (supplierId: string, blockOnWaybill?: boolean) => { isCurrent: () => boolean; finish: (onClear: () => void) => void } | null;
   beginWaybill: (supplierId: string, dispatchId: string) => { isCurrent: () => boolean; finish: (onClear: () => void) => void } | null;
   isMounted: () => boolean;
@@ -106,6 +107,10 @@ export function createSupplierWriteGate(): SupplierWriteGate {
     activate: () => { mounted = true; },
     dispose: () => { mounted = false; },
     syncContext: (supplierId, shipDispatchId) => {
+      if (activeShipDispatchId !== shipDispatchId) {
+        waybillGen += 1;
+        waybillBusy = false;
+      }
       activeSupplierId = supplierId;
       activeShipDispatchId = shipDispatchId;
     },
@@ -113,6 +118,10 @@ export function createSupplierWriteGate(): SupplierWriteGate {
       submitGen += 1;
       waybillGen += 1;
       submitting = false;
+      waybillBusy = false;
+    },
+    resetWaybill: () => {
+      waybillGen += 1;
       waybillBusy = false;
     },
     beginSubmit: (supplierId, blockOnWaybill = false) => {

@@ -853,3 +853,162 @@ test("SupplierPortalPage cross-tenant write guards: blocks stale supplier refetc
     "negative ship quantity must be rejected instead of silently dropped",
   );
 });
+
+test("SupplierPortalPage waybill close/reopen lifecycle: closing modal mid-waybill does not deadlock sibling dispatch and abandoned waybill cannot overwrite reopened dispatch", async (t) => {
+  const { act, root, container, reactPropsOf, findButton } = createMinimalReactDom(t);
+  const liveMock = t.mock.method(api, "isLive", () => true);
+  const healthMock = t.mock.method(api, "health", async () => ({
+    waybillConfigured: true,
+    waybillProvider: "SIMULATOR",
+  }));
+
+  const dispatches = [
+    makeDispatch({ id: "dsp_1", orderId: "ord_1", receiver: "客户一" }),
+    makeDispatch({ id: "dsp_2", orderId: "ord_2", receiver: "客户二" }),
+  ];
+  const fetchMock = t.mock.method(globalThis, "fetch", (url) => {
+    const u = String(url);
+    if (u.includes("view=dispatches")) return Promise.resolve(jsonResponse({ items: dispatches, nextCursor: null }));
+    return Promise.resolve(jsonResponse({ items: [], nextCursor: null }));
+  });
+
+  const waybillDeferreds = [];
+  const wbMock = t.mock.method(api, "issueWaybill", () => {
+    const d = makeDeferred();
+    waybillDeferreds.push(d);
+    return d.promise;
+  });
+  const shipCmds = [];
+  const cmdMock = t.mock.method(api, "runCommand", async (name, payload) => {
+    shipCmds.push({ name, payload });
+    return {};
+  });
+  const notices = [];
+
+  t.after(() => {
+    liveMock.mock.restore();
+    healthMock.mock.restore();
+    fetchMock.mock.restore();
+    wbMock.mock.restore();
+    cmdMock.mock.restore();
+  });
+
+  await act(async () => {
+    root.render(
+      React.createElement(
+        React.StrictMode,
+        null,
+        React.createElement(SupplierPortalPage, {
+          liveUser: makeLiveUser(),
+          availableWorkspaces: ["supplier"],
+          onWorkspaceChange: () => {},
+          onNotify: (text, tone) => notices.push({ text, tone }),
+        }),
+      ),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  const shipBtns = container.querySelectorAll("button").filter((b) => b.textContent.trim() === "录单发货");
+  assert.equal(shipBtns.length, 2);
+
+  // 1. Open dsp_1, start slow issueWaybill, close modal via "取消", reopen dsp_1 and manually type trackingNo
+  await act(async () => {
+    reactPropsOf(shipBtns[0]).onClick();
+  });
+  let wb1Promise;
+  await act(async () => {
+    wb1Promise = reactPropsOf(container.querySelectorAll("button").find((b) => b.textContent.includes("电子面单"))).onClick();
+    await Promise.resolve();
+  });
+  assert.equal(waybillDeferreds.length, 1);
+
+  await act(async () => {
+    reactPropsOf(findButton("取消")).onClick();
+  });
+  // Reopen dsp_1 and enter manual tracking number BEFORE abandoned wb1 settles
+  await act(async () => {
+    reactPropsOf(container.querySelectorAll("button").filter((b) => b.textContent.trim() === "录单发货")[0]).onClick();
+  });
+  const trackReopened = container
+    .querySelectorAll("input")
+    .find((i) => (reactPropsOf(i)?.placeholder ?? "").includes("粘贴或扫码录入运单号"));
+  await act(async () => {
+    reactPropsOf(trackReopened).onChange({ target: { value: "YT-MANUAL-888" } });
+  });
+  await act(async () => {
+    waybillDeferreds[0].resolve({ trackingNo: "WB-STALE-ABANDONED", provider: "SIMULATOR" });
+    await wb1Promise;
+  });
+  const trackAfterStale = container
+    .querySelectorAll("input")
+    .find((i) => (reactPropsOf(i)?.placeholder ?? "").includes("粘贴或扫码录入运单号"));
+  assert.equal(
+    reactPropsOf(trackAfterStale).value,
+    "YT-MANUAL-888",
+    "abandoned waybill from closed dsp_1 modal must NOT overwrite reopened dsp_1 manual trackingNo",
+  );
+  assert.equal(
+    notices.filter((n) => n.text.includes("WB-STALE-ABANDONED")).length,
+    0,
+    "abandoned waybill must NOT emit stale toast",
+  );
+
+  // Close dirty dsp_1 modal via discard
+  await act(async () => {
+    reactPropsOf(findButton("取消")).onClick();
+  });
+  await act(async () => {
+    reactPropsOf(findButton("放弃关闭")).onClick();
+  });
+
+  // 2. Open dsp_1, start slow issueWaybill #2, close modal, open sibling dsp_2 -> both issueWaybill and submitShip MUST work (no deadlock!)
+  await act(async () => {
+    reactPropsOf(container.querySelectorAll("button").filter((b) => b.textContent.trim() === "录单发货")[0]).onClick();
+  });
+  let wb2Promise;
+  await act(async () => {
+    wb2Promise = reactPropsOf(container.querySelectorAll("button").find((b) => b.textContent.includes("电子面单"))).onClick();
+    await Promise.resolve();
+  });
+  assert.equal(waybillDeferreds.length, 2);
+  await act(async () => {
+    reactPropsOf(findButton("取消")).onClick();
+  });
+
+  // Open sibling dsp_2 -> verify waybill button works (no deadlock) then close & reopen dsp_2 and submit manual ship
+  await act(async () => {
+    reactPropsOf(container.querySelectorAll("button").filter((b) => b.textContent.trim() === "录单发货")[1]).onClick();
+  });
+  let wb3Promise;
+  await act(async () => {
+    wb3Promise = reactPropsOf(container.querySelectorAll("button").find((b) => b.textContent.includes("电子面单"))).onClick();
+    await Promise.resolve();
+  });
+  assert.equal(waybillDeferreds.length, 3, "sibling dsp_2 issueWaybill must NOT be deadlocked by closed dsp_1 abandoned waybill");
+  await act(async () => {
+    waybillDeferreds[2].resolve({ trackingNo: "WB-DSP2-OK", provider: "SIMULATOR" });
+    await wb3Promise;
+  });
+  const trackDsp2 = container
+    .querySelectorAll("input")
+    .find((i) => (reactPropsOf(i)?.placeholder ?? "").includes("粘贴或扫码录入运单号"));
+  await act(async () => {
+    reactPropsOf(trackDsp2).onChange({ target: { value: "SF-MANUAL-DSP2" } });
+  });
+  await act(async () => {
+    await reactPropsOf(container.querySelectorAll("form")[0]).onSubmit({ preventDefault: () => {} });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.equal(
+    shipCmds.filter((c) => c.payload.dispatchId === "dsp_2").length,
+    1,
+    "sibling dsp_2 submitShip must NOT be deadlocked by closed dsp_1 abandoned waybill",
+  );
+  await act(async () => {
+    waybillDeferreds[1].resolve({ trackingNo: "WB-STALE-2", provider: "SIMULATOR" });
+    await wb2Promise;
+  });
+});

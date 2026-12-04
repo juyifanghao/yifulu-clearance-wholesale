@@ -118,8 +118,13 @@ export function SupplierPortalPage({
 
   const requestCloseShipModal = useCallback(() => {
     if (submitState.busy) return;
-    setShipState((prev) => (shipDirty ? { ...prev, dirtyConfirm: true } : { ...prev, item: null, dirtyConfirm: false }));
-  }, [submitState.busy, shipDirty]);
+    if (shipDirty) {
+      setShipState((prev) => ({ ...prev, dirtyConfirm: true }));
+      return;
+    }
+    getGate().resetWaybill();
+    setShipState((prev) => ({ ...prev, item: null, dirtyConfirm: false, waybillBusy: false }));
+  }, [getGate, submitState.busy, shipDirty]);
 
   const requestCloseCorrectModal = useCallback(() => {
     if (submitState.busy) return;
@@ -229,6 +234,7 @@ export function SupplierPortalPage({
   };
 
   const openShipModal = (item: FulfillmentDispatchItem) => {
+    getGate().resetWaybill();
     setSubmitState((prev) => ({ ...prev, modalError: "" }));
     setShipState(createOpenShipModalState(item));
   };
@@ -418,7 +424,11 @@ export function SupplierPortalPage({
         onCopyAddress={(d) => void handleCopyAddress(d)}
         onIssueWaybill={() => void handleIssueDispatchWaybill()}
         onRequestClose={requestCloseShipModal}
-        onDiscardClose={() => patchShip({ item: null, dirtyConfirm: false })}
+        onDiscardClose={() => {
+          if (submitState.busy) return;
+          getGate().resetWaybill();
+          patchShip({ item: null, dirtyConfirm: false, waybillBusy: false });
+        }}
         onSubmit={submitShip}
       />
 
