@@ -135,3 +135,5 @@ test("handles concurrent increase without dropping selection when another line t
     ["lst_a:REDUCED", "lst_b:INCREASED"],
   );
 });
+
+import "./fe-checkout-cashier.test.mjs";

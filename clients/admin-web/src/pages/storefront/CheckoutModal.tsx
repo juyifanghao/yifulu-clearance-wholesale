@@ -4,12 +4,10 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
 } from "react";
 import type { HealthStatus, LiveUser } from "../../types";
 import type {
   BuyerOrder,
-  BuyerPayment,
   CartView,
   CatalogDetail,
   CheckoutSelection,
@@ -17,7 +15,6 @@ import type {
   SavedBuyerAddress,
   ShopDetail,
 } from "./storefrontTypes";
-import { formatShanghaiDateTime } from "../../domain/dateTime";
 import {
   resolveCheckoutLineLabel,
   resolveCheckoutPrimaryAction,
@@ -36,9 +33,7 @@ import {
 } from "./buyerAddressBook";
 import {
   catalogImageIds,
-  formatCountdownText,
   formatYuan,
-  shortDocNo,
   sortPickupPoints,
   supportsPickup,
   supportsShipping,
@@ -52,6 +47,8 @@ import {
   type CheckoutContactInput,
 } from "./checkout/checkoutQuotePricing";
 import { useCheckoutQuotePreview } from "./checkout/useCheckoutQuotePreview";
+import { CheckoutDoneStep } from "./checkout/CheckoutDoneStep";
+import { CheckoutPaymentStep } from "./checkout/CheckoutPaymentStep";
 import {
   readPendingCheckoutHandle,
   reconcilePendingCheckoutHandle,
@@ -59,13 +56,11 @@ import {
   type TxRecoveryHandle,
 } from "../../services/txRecoveryStore";
 import {
-  OrderPhoto,
   PriceDisplay,
   ProductPhoto,
   SellerBadge,
   SfIcon,
 } from "./StorefrontIcons";
-import { SingleImageUploadCard } from "./StorefrontWidgets";
 
 export function CheckoutModal({
   user,
@@ -135,24 +130,21 @@ export function CheckoutModal({
   const [placedOrder, setPlacedOrder] = useState<BuyerOrder | null>(
     initialOrder,
   );
-  const [existingPayment, setExistingPayment] = useState<BuyerPayment | null>(
-    null,
-  );
-  const [showVoucherForm, setShowVoucherForm] = useState(false);
-  const [voucherFile, setVoucherFile] = useState<File | null>(null);
-  const [voucherNote, setVoucherNote] = useState("");
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const submittingRef = useRef(false);
   const verifyingPendingRef = useRef(false);
   const mountedRef = useRef(true);
-  const activeOrderIdRef = useRef<string | null>(initialOrder?.id ?? null);
-  useEffect(() => { activeOrderIdRef.current = placedOrder?.id ?? null; }, [placedOrder?.id]);
-  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const activeSelectionsRef = useRef<CheckoutSelection[]>(selections ?? []);
   const detailsRef = useRef<CatalogDetail[]>([]);
   const contactRef = useRef<CheckoutContactInput>({ receiver: "", phone: "", address: "" });
   const contact = useMemo(() => ({ receiver, phone, address }), [address, phone, receiver]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleListingUnavailableBlocked = useCallback((msg: string) => {
     setBlockedUnavailableMessage(msg);
@@ -210,42 +202,17 @@ export function CheckoutModal({
   useEffect(() => {
     let cancelled = false;
     storefrontApi.health().then((h) => {
-      if (cancelled) return;
-      setHealth(h);
-      const sim = h.liveMode !== true && Boolean(h.wechatPaySimulator || h.wechatPayMode === "SIMULATOR");
-      if (!sim && h.bankTransfer) setShowVoucherForm(true);
+      if (!cancelled) setHealth(h);
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
-    if (step !== "pay" || !placedOrder?.expiresAt) return;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [step, placedOrder?.expiresAt]);
-
-  useEffect(() => {
     if (!initialOrder) return;
-    let cancelled = false;
     setPlacedOrder(initialOrder);
     setStep("pay");
-    setExistingPayment(null);
     setShop(null);
-    setShowVoucherForm(false);
-    setVoucherFile(null);
-    setVoucherNote("");
     setError("");
-    storefrontApi.loadBuyerPayments().then((list) => {
-      if (cancelled) return;
-      const found = list.find((p) => p.orderId === initialOrder.id) ?? null;
-      setExistingPayment(found);
-      if (found?.channel === "BANK") setShowVoucherForm(true);
-    }).catch(() => undefined);
-    if (initialOrder.merchantId) {
-      storefrontApi.loadShop(initialOrder.merchantId).then((s) => { if (!cancelled) setShop(s); }).catch(() => undefined);
-    }
-    return () => { cancelled = true; };
   }, [initialOrder]);
 
   useEffect(() => {
@@ -592,6 +559,7 @@ export function CheckoutModal({
         }
         activeQuote = previewOut.quote;
       }
+      if (!mountedRef.current) return;
 
       clearDiffNotices();
       const outcome = await executeCheckoutSubmit({
@@ -646,205 +614,7 @@ export function CheckoutModal({
     }
   };
 
-  const simulatorAllowed = Boolean(
-    health &&
-      health.liveMode !== true &&
-      (health.wechatPaySimulator || health.wechatPayMode === "SIMULATOR"),
-  );
-  const liveWechatEnabled = Boolean(
-    health?.wechatPayments && !simulatorAllowed,
-  );
-  const effectiveSellerType =
-    placedOrder?.sellerType ||
-    shop?.sellerType ||
-    details[0]?.sellerType;
-  const bankEnabled =
-    Boolean(health?.bankTransfer) &&
-    (existingPayment?.channel === "BANK" ||
-      effectiveSellerType === "SELF_OPERATED");
   const isDemoEnv = health?.liveMode === false;
-  const resolvedBankPayee =
-    health?.bankPayee ??
-    (isDemoEnv
-      ? {
-          accountName: "浙江易富路自营供应链有限公司（演示沙箱户）",
-          bankBranch: "招商银行杭州萧山支行（模拟）",
-          accountNo: "5719 0000 8888 0001",
-          simulated: true,
-        }
-      : null);
-  const canSimulateBankVoucher = Boolean(
-    isDemoEnv && resolvedBankPayee && resolvedBankPayee.simulated !== false,
-  );
-
-  const handleSimulatedWechatPay = async () => {
-    if (!placedOrder || submittingRef.current) return;
-    const targetOrderId = placedOrder.id;
-    submittingRef.current = true;
-    setSubmitting(true);
-    setError("");
-    try {
-      await storefrontApi.payBySimulatedWechat(targetOrderId, existingPayment);
-      if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
-      onOrderPaid?.(targetOrderId);
-      onNotify("微信支付已完成，订单进入备货流程", "success");
-      setStep("done");
-    } catch (cause) {
-      if (mountedRef.current && activeOrderIdRef.current === targetOrderId) {
-        setError(translateStorefrontError(cause, "微信支付未能完成"));
-      }
-    } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) setSubmitting(false);
-    }
-  };
-
-  const handleSyncLivePayment = async () => {
-    if (!placedOrder || submittingRef.current) return;
-    const targetOrderId = placedOrder.id;
-    submittingRef.current = true;
-    setSubmitting(true);
-    setError("");
-    try {
-      if (existingPayment && existingPayment.channel === "WECHAT") {
-        await storefrontApi.queryWechatPayment(existingPayment.id).catch(() => undefined);
-      }
-      const latestOrder = await storefrontApi.loadOrderDetail(targetOrderId);
-      if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
-      setPlacedOrder(latestOrder);
-      if (latestOrder.paymentState === "PAID") {
-        onOrderPaid?.(latestOrder.id);
-        onNotify("已确认支付到账，订单进入备货流程", "success");
-        setStep("done");
-      } else {
-        onNotify("暂未查询到支付完成回执，完成支付后可再次点击同步", "info");
-      }
-    } catch (cause) {
-      if (mountedRef.current && activeOrderIdRef.current === targetOrderId) {
-        setError(translateStorefrontError(cause, "同步支付状态失败"));
-      }
-    } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) setSubmitting(false);
-    }
-  };
-
-  const createSandboxBankReceiptFile = async (
-    orderId: string,
-    totalCents: number,
-  ): Promise<File> => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 720;
-    canvas.height = 420;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.fillStyle = "#fffdf8";
-      ctx.fillRect(0, 0, 720, 420);
-      ctx.strokeStyle = "#d97706";
-      ctx.lineWidth = 4;
-      ctx.strokeRect(18, 18, 684, 384);
-      ctx.fillStyle = "#b45309";
-      ctx.font = "bold 24px sans-serif";
-      ctx.fillText("模拟沙箱银行电子回单（非真实资金凭证）", 44, 68);
-      ctx.fillStyle = "#334155";
-      ctx.font = "18px sans-serif";
-      ctx.fillText(
-        `收款户名：${resolvedBankPayee?.accountName ?? "浙江易富路自营供应链有限公司（演示沙箱户）"}`,
-        44,
-        128,
-      );
-      ctx.fillText(
-        `收款开户行：${resolvedBankPayee?.bankBranch ?? "招商银行杭州萧山支行（模拟）"}`,
-        44,
-        168,
-      );
-      ctx.fillText(
-        `收款账号：${resolvedBankPayee?.accountNo ?? "5719 0000 8888 0001"}`,
-        44,
-        208,
-      );
-      ctx.fillText(`关联订单号：${orderId}`, 44, 256);
-      ctx.fillStyle = "#c2410c";
-      ctx.font = "bold 24px sans-serif";
-      ctx.fillText(`模拟汇款金额：¥${formatYuan(totalCents)}`, 44, 310);
-      ctx.fillStyle = "#64748b";
-      ctx.font = "15px sans-serif";
-      ctx.fillText(
-        `生成时间：${formatShanghaiDateTime(new Date().toISOString(), true)} (北京时间) · 仅供本地沙箱核验演练`,
-        44,
-        366,
-      );
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/png"),
-      );
-      if (blob) {
-        return new File([blob], `sandbox-voucher-${orderId.slice(-6)}.png`, {
-          type: "image/png",
-        });
-      }
-    }
-    const fallbackBytes = Uint8Array.from(
-      atob(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII=",
-      ),
-      (c) => c.charCodeAt(0),
-    );
-    return new File([fallbackBytes], `sandbox-voucher-${orderId.slice(-6)}.png`, {
-      type: "image/png",
-    });
-  };
-
-  const handleSandboxBankVoucher = async () => {
-    if (!placedOrder || submittingRef.current) return;
-    const targetOrderId = placedOrder.id;
-    submittingRef.current = true;
-    setSubmitting(true);
-    setError("");
-    try {
-      const sampleFile = await createSandboxBankReceiptFile(targetOrderId, placedOrder.totalCents);
-      const note = voucherNote.trim() || `[模拟沙箱] ${user?.login || "采购企业"}对公转账回单样本`;
-      await storefrontApi.submitBankVoucher(targetOrderId, sampleFile, note, existingPayment);
-      if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
-      onOrderPaid?.(targetOrderId);
-      onNotify("模拟对公电子回单已上传，库存已顺延保留 72 小时，待平台财务核验入账", "success");
-      onViewOrderInCenter(targetOrderId);
-    } catch (cause) {
-      if (mountedRef.current && activeOrderIdRef.current === targetOrderId) {
-        setError(translateStorefrontError(cause, "提交模拟银行水单失败"));
-      }
-    } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) setSubmitting(false);
-    }
-  };
-
-  const handleVoucherSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!placedOrder || submittingRef.current) return;
-    if (!voucherFile) { setError("请上传银行电子回单图片"); return; }
-    const targetOrderId = placedOrder.id;
-    submittingRef.current = true;
-    setSubmitting(true);
-    setError("");
-    try {
-      await storefrontApi.submitBankVoucher(targetOrderId, voucherFile, voucherNote, existingPayment);
-      if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
-      onOrderPaid?.(targetOrderId);
-      onNotify("转账水单已提交，待平台财务核验入账", "success");
-      onViewOrderInCenter(targetOrderId);
-    } catch (cause) {
-      if (mountedRef.current && activeOrderIdRef.current === targetOrderId) {
-        setError(translateStorefrontError(cause, "提交银行水单失败"));
-      }
-    } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) setSubmitting(false);
-    }
-  };
-
-  const countdownText = placedOrder?.expiresAt
-    ? formatCountdownText(placedOrder.expiresAt, nowMs)
-    : "";
 
   // 4 Mandatory Commercial Disclosures
   const commercialDisclosures = useMemo(() => {
@@ -1531,236 +1301,28 @@ export function CheckoutModal({
         )}
 
         {step === "pay" && placedOrder && (
-          <div className="sf-checkout-body sf-cashier-body">
-            <div className="sf-cashier-order-box">
-              <div className="sf-cashier-status">
-                <SfIcon name="check" size={22} />
-                <div>
-                  <h2>订单已生成，请完成付款</h2>
-                  <p>
-                    订单号 <b>{shortDocNo(placedOrder.id)}</b> ·{" "}
-                    {placedOrder.delivery?.method === "PICKUP"
-                      ? `门店自提：${placedOrder.delivery.pickupPointName || placedOrder.delivery.address || "指定自提门店"}`
-                      : `快递收货：${placedOrder.delivery?.receiver ?? ""} ${placedOrder.delivery?.address ?? ""}`}
-                  </p>
-                  {countdownText && (
-                    <small className="sf-cashier-countdown">
-                      <SfIcon name="clock" size={13} />
-                      库存锁定剩余时间：<b>{countdownText}</b>
-                    </small>
-                  )}
-                </div>
-              </div>
-              <div className="sf-cashier-amount">
-                <span>应付金额</span>
-                <PriceDisplay cents={placedOrder.totalCents} size="xl" />
-              </div>
-            </div>
-
-            <div className="sf-cashier-lines-preview">
-              {placedOrder.lines.map((line) => (
-                <div key={line.lineId} className="sf-cashier-mini-line">
-                  <OrderPhoto
-                    orderId={placedOrder.id}
-                    listingId={line.listingId}
-                    disclosureSnapshot={line.disclosureSnapshot}
-                    title={line.title}
-                  />
-                  <span>
-                    {line.title} × {line.quantity}
-                  </span>
-                  <b>¥{formatYuan(line.goodsCents)}</b>
-                </div>
-              ))}
-            </div>
-
-            {error && <div className="sf-inline-alert">{error}</div>}
-
-            <div className="sf-cashier-channels">
-              {simulatorAllowed ? (
-                <div className="sf-wechat-pay-card">
-                  <div className="sf-wechat-pay-head-row">
-                    <h3>微信支付收银</h3>
-                    <span className="sf-demo-pay-tag">
-                      模拟通道 · 不产生真实扣款
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="sf-btn sf-btn-wechat-pay"
-                    disabled={submitting}
-                    onClick={() => void handleSimulatedWechatPay()}
-                  >
-                    <SfIcon name="wechat" size={20} />
-                    {submitting
-                      ? "正在确认支付结果…"
-                      : `微信支付 ¥${formatYuan(placedOrder.totalCents)}（演示免扣款）`}
-                  </button>
-                </div>
-              ) : liveWechatEnabled ? (
-                <div className="sf-wechat-pay-card">
-                  <div className="sf-wechat-pay-info">
-                    <h3>微信支付收银</h3>
-                    <p>
-                      请使用微信扫码或打开「易富路」微信小程序进入“我的订单”完成支付，付款完成后点击下方按钮同步到账状态。
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="sf-btn sf-btn-wechat-pay"
-                    disabled={submitting}
-                    onClick={() => void handleSyncLivePayment()}
-                  >
-                    <SfIcon name="wechat" size={20} />
-                    {submitting ? "正在同步支付结果…" : "我已完成微信支付 · 同步状态"}
-                  </button>
-                </div>
-              ) : !bankEnabled ? (
-                <div className="sf-inline-notice">
-                  当前环境暂未开启在线收款通道，请在“我的订单”查看最新付款指引。
-                </div>
-              ) : null}
-
-              {bankEnabled && (
-                <div className="sf-bank-voucher-card">
-                  <div className="sf-bank-guide-head">
-                    <div>
-                      <b>对公银行转账</b>
-                      <p>上传回单后锁库 72 小时</p>
-                    </div>
-                    <button
-                      type="button"
-                      className="sf-link-btn"
-                      onClick={() => setShowVoucherForm((prev) => !prev)}
-                    >
-                      {showVoucherForm ? "收起回单上传" : "上传电子回单 >"}
-                    </button>
-                  </div>
-                  {showVoucherForm && (
-                    <form
-                      className="sf-voucher-form"
-                      onSubmit={handleVoucherSubmit}
-                    >
-                      {resolvedBankPayee && (
-                        <div className="sf-sandbox-bank-box">
-                          <div className="sf-sandbox-bank-head">
-                            <b>
-                              {canSimulateBankVoucher
-                                ? "模拟对公收款专户（沙箱演示，请勿真实汇款）"
-                                : "官方对公收款专户（汇款请备注订单号）"}
-                            </b>
-                            <span>库存顺延锁库 72 小时</span>
-                          </div>
-                          <div className="sf-sandbox-bank-grid">
-                            <span>收款户名：{resolvedBankPayee.accountName}</span>
-                            <span>开户银行：{resolvedBankPayee.bankBranch}</span>
-                            <span>收款账号：{resolvedBankPayee.accountNo}</span>
-                          </div>
-                          {canSimulateBankVoucher && (
-                            <button
-                              type="button"
-                              className="sf-btn sf-btn-outline sf-btn-sm"
-                              disabled={submitting}
-                              onClick={() => void handleSandboxBankVoucher()}
-                            >
-                              {submitting
-                                ? "正在生成并上传模拟回单…"
-                                : "一键生成模拟回单并提交核验"}
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      <div className="sf-block-field">
-                        <span>银行电子回单截图 *</span>
-                        <SingleImageUploadCard
-                          file={voucherFile}
-                          cardClassName="sf-upload-card"
-                          title="点击或拖拽上传银行转账回单截图"
-                          hint="支持 JPG / PNG，不超过 2MB"
-                          onFileChange={(f) => {
-                            setVoucherFile(f);
-                            setError("");
-                          }}
-                        />
-                      </div>
-                      <label className="sf-block-field">
-                        <span>付款户名与转账备注</span>
-                        <input
-                          type="text"
-                          value={voucherNote}
-                          onChange={(e) => setVoucherNote(e.target.value)}
-                          placeholder="如：杭州某某商贸有限公司对公汇款"
-                        />
-                      </label>
-                      <button
-                        type="submit"
-                        className="sf-btn sf-btn-primary"
-                        disabled={submitting}
-                      >
-                        {submitting ? "提交中…" : "提交回单"}
-                      </button>
-                    </form>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="sf-cashier-foot">
-              <button
-                type="button"
-                className="sf-btn sf-btn-ghost"
-                onClick={() => onViewOrderInCenter(placedOrder.id)}
-              >
-                稍后付款，前往我的订单
-              </button>
-            </div>
-          </div>
+          <CheckoutPaymentStep
+            user={user}
+            initialOrder={initialOrder}
+            placedOrder={placedOrder}
+            health={health}
+            shop={shop}
+            fallbackSellerType={details[0]?.sellerType}
+            onShopLoaded={setShop}
+            onOrderUpdated={setPlacedOrder}
+            onOrderPaid={onOrderPaid}
+            onPaymentCompleted={() => setStep("done")}
+            onViewOrderInCenter={onViewOrderInCenter}
+            onNotify={onNotify}
+          />
         )}
 
         {step === "done" && placedOrder && (
-          <div className="sf-checkout-body sf-pay-success-body">
-            <div className="sf-pay-success-icon">
-              <SfIcon name="check" size={32} />
-            </div>
-            <h2>支付成功，订单已进入备货流程</h2>
-            <p>
-              订单号 <b>{shortDocNo(placedOrder.id)}</b> · 实付{" "}
-              <b>¥{formatYuan(placedOrder.totalCents)}</b>
-            </p>
-            {placedOrder.delivery?.method === "PICKUP" && (
-              <div className="sf-pickup-success-card">
-                <SfIcon name="location" size={18} />
-                <div>
-                  <strong>
-                    自提门店：
-                    {placedOrder.delivery.pickupPointName || "指定自提点"}
-                  </strong>
-                  <p>{placedOrder.delivery.address}</p>
-                  <small>
-                    门店备货完成后将在“我的订单”显示 8 位自提码，凭码到店取货。
-                  </small>
-                </div>
-              </div>
-            )}
-            <div className="sf-pay-success-actions">
-              <button
-                type="button"
-                className="sf-btn sf-btn-primary"
-                onClick={() => onViewOrderInCenter(placedOrder.id)}
-              >
-                {placedOrder.delivery?.method === "PICKUP"
-                  ? "查看订单与自提码"
-                  : "查看订单"}
-              </button>
-              <button
-                type="button"
-                className="sf-btn sf-btn-outline"
-                onClick={onClose}
-              >
-                继续采购
-              </button>
-            </div>
-          </div>
+          <CheckoutDoneStep
+            placedOrder={placedOrder}
+            onViewOrderInCenter={onViewOrderInCenter}
+            onClose={onClose}
+          />
         )}
       </div>
     </div>

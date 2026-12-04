@@ -547,7 +547,13 @@ async function registerChecks(ctx) {
       const refundsSrc = readWeb("pages/finance/RefundsSection.tsx");
       const reconSrc = readWeb("pages/finance/ReconciliationSection.tsx");
       const finPageSrc = readWeb("pages/PlatformFinancePage.tsx");
-      const checkoutWebSrc = readWeb("pages/storefront/CheckoutModal.tsx");
+      const checkoutWebSrc = [
+        readWeb("pages/storefront/CheckoutModal.tsx"),
+        ...fs
+          .readdirSync(path.join(webSrcRoot, "pages/storefront/checkout"))
+          .filter((name) => name.endsWith(".ts") || name.endsWith(".tsx"))
+          .map((name) => readWeb(`pages/storefront/checkout/${name}`)),
+      ].join("\n");
       const listingAvailabilitySrc = readWeb("domain/listingAvailability.ts");
       const buyerCenterSrc = readWeb("pages/storefront/BuyerCenterView.tsx");
       const widgetsSrc = readWeb("pages/storefront/StorefrontWidgets.tsx");
@@ -637,6 +643,8 @@ async function registerChecks(ctx) {
         "pages/finance/ReconciliationSection.tsx",
         "pages/PlatformFinancePage.tsx",
         "pages/storefront/CheckoutModal.tsx",
+        "pages/storefront/checkout/CheckoutPaymentStep.tsx",
+        "pages/storefront/checkout/CheckoutDoneStep.tsx",
         "pages/storefront/BuyerCenterView.tsx",
         "pages/storefront/StorefrontWidgets.tsx",
         "pages/management/SettingsPage.tsx",

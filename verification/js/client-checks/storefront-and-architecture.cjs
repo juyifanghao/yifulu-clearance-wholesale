@@ -53,10 +53,13 @@ async function registerChecks(ctx) {
         "pages/storefront/ProductDetailModal.tsx",
         "pages/storefront/product-detail",
       );
-      const checkoutSrc = fs.readFileSync(
-        path.join(sfDir, "CheckoutModal.tsx"),
-        "utf8",
-      );
+      const checkoutSrc = [
+        fs.readFileSync(path.join(sfDir, "CheckoutModal.tsx"), "utf8"),
+        ...fs
+          .readdirSync(path.join(sfDir, "checkout"))
+          .filter((name) => name.endsWith(".ts") || name.endsWith(".tsx"))
+          .map((name) => fs.readFileSync(path.join(sfDir, "checkout", name), "utf8")),
+      ].join("\n");
       const centerSrc = fs.readFileSync(
         path.join(sfDir, "BuyerCenterView.tsx"),
         "utf8",
