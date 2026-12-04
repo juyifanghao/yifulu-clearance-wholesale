@@ -447,4 +447,5 @@ test("shop metadata, scene filter, phone calls and missing merchant", async () =
 
 import "./fe-mp-checkout.test.mjs";
 import "./fe-mp-detail.test.mjs";
+import "./fe-mp-aftersales.test.mjs";
 
