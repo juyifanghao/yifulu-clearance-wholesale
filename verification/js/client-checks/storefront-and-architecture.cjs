@@ -353,7 +353,7 @@ async function registerChecks(ctx) {
       assert(sfCenter.includes("appointments"), "BuyerCenterView must wire buyer viewing appointments");
 
       // 3. U2 商家与代发工作台：PARTIALLY_SHIPPED 解锁、wholesale.revise 与代发履约选择器、多图上传预览
-      const mApi = readWeb("pages/merchant/merchantApi.ts");
+      const mApi = readWebBundle("pages/merchant/merchantApi.ts", "pages/merchant/api");
       const portal = readWeb("pages/SupplierPortalPage.tsx");
       const suppliers = readWeb("pages/merchant/SuppliersPage.tsx");
       assert(mApi.includes('"wholesale.revise"'), "merchantApi.ts must wire wholesale.revise");

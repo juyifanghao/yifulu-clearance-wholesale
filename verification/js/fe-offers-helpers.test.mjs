@@ -189,6 +189,7 @@ test("Issue #155: resolveOfferDisplayReason hides generic self-suspend notes whi
   // Source wiring guard: merchantApi.ts, api.ts, and OffersPage.tsx must not map SUSPENDED -> ABNORMAL
   for (const rel of [
     "../../clients/admin-web/src/pages/merchant/merchantApi.ts",
+    "../../clients/admin-web/src/pages/merchant/api/merchantWholesaleApi.ts",
     "../../clients/admin-web/src/services/api.ts",
     "../../clients/admin-web/src/pages/merchant/OffersPage.tsx",
   ]) {

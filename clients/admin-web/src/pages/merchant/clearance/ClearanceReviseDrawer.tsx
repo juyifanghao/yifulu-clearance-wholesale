@@ -17,13 +17,9 @@ import {
   ProductGalleryUploader,
   type GalleryImageItem,
 } from "../ProductGalleryUploader";
-import {
-  formatMerchantError,
-  reviseClearanceLot,
-  suspendMerchantListing,
-  uploadProductImage,
-  type ClearanceLotRecord,
-} from "../merchantApi";
+import { formatMerchantError, uploadProductImage } from "../merchantApi";
+import { reviseClearanceLot, type ClearanceLotRecord } from "../api/merchantClearanceApi";
+import { suspendMerchantListing } from "../api/merchantListingApi";
 import { SupplierDrawer, formatDateTimeInput } from "../shared";
 import {
   CONDITION_OPTIONS,

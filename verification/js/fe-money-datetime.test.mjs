@@ -181,7 +181,7 @@ test("Issue #134: merchant wholesale catalog and merchant joinedAt map UTC times
   });
 
   const apiSource = new URL("../../clients/admin-web/src/services/api.ts", import.meta.url);
-  const merchantApiSource = new URL("../../clients/admin-web/src/pages/merchant/merchantApi.ts", import.meta.url);
+  const merchantApiSource = new URL("../../clients/admin-web/src/pages/merchant/api/merchantWholesaleApi.ts", import.meta.url);
   const { api } = (await runnerImport(fileURLToPath(apiSource), { configFile: false })).module;
   const { loadMerchantWholesaleCatalog } = (await runnerImport(fileURLToPath(merchantApiSource), { configFile: false })).module;
 

@@ -28,9 +28,8 @@ import {
   useRequestEpoch,
   type QueryErrorInfo,
 } from "../../utils/useRequestEpoch";
+import { formatMerchantError, isAbortError } from "./merchantApi";
 import {
-  formatMerchantError,
-  isAbortError,
   loadMerchantOrderById,
   loadMerchantOrdersPage,
   loadMerchantShipmentsPage,
@@ -39,7 +38,7 @@ import {
   verifyMerchantPickupCode,
   type MerchantShipment,
   type PickupCodeLookupPreview,
-} from "./merchantApi";
+} from "./api/merchantShippingApi";
 import {
   SupplierKpiStrip,
   SupplierPageHeading,

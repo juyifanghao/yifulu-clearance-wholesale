@@ -2,12 +2,12 @@ import { parseYuanToCents } from "../../../domain/money";
 import { useMemo, useState } from "react";
 import { CopyId, EmptyState, Icon } from "../../../components/ui";
 import { api } from "../../../services/api";
+import { formatMerchantError } from "../merchantApi";
 import {
   createMerchantMixedPolicy,
-  formatMerchantError,
   type MerchantMixedPolicy,
   type MerchantWholesaleDetail,
-} from "../merchantApi";
+} from "../api/merchantWholesaleApi";
 import { SupplierDrawer } from "../shared";
 import { WHOLESALE_UNIT_PILLS, formatMixedPolicySummary } from "./offerHelpers";
 

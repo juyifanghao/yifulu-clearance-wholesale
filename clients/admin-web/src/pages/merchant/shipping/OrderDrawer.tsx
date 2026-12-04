@@ -5,14 +5,8 @@ import { MerchantProductVisual } from "../../../components/MerchantProductVisual
 import { CopyId, Icon, shortCode } from "../../../components/ui";
 import { api } from "../../../services/api";
 import type { HealthStatus, Order, Product, ToastMessage, WaybillIssueResult } from "../../../types";
-import {
-  EXPRESS_CARRIER_OPTIONS,
-  correctMerchantShipmentTracking,
-  formatMerchantError,
-  resolveCarrierCode,
-  shipMerchantOrder,
-  type MerchantShipment,
-} from "../merchantApi";
+import { EXPRESS_CARRIER_OPTIONS, formatMerchantError, resolveCarrierCode } from "../merchantApi";
+import { correctMerchantShipmentTracking, shipMerchantOrder, type MerchantShipment } from "../api/merchantShippingApi";
 import { SupplierDrawer, WaybillPreviewCard, copyTextToClipboard, formatDateTimeInput, price } from "../shared";
 import {
   availableToShip,

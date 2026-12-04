@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { Icon } from "../../../components/ui";
 import { api } from "../../../services/api";
 import type { Product } from "../../../types";
+import { formatMerchantError } from "../merchantApi";
 import {
   adjustMerchantStock,
-  formatMerchantError,
   loadInventoryItem,
   type InventorySnapshot,
-} from "../merchantApi";
+} from "../api/merchantListingApi";
 import { SupplierDrawer } from "../shared";
 import { STOCK_DELTA_PILLS, STOCK_REASON_PILLS } from "./offerHelpers";
 

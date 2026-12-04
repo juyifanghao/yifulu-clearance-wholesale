@@ -12,7 +12,7 @@ import type { GalleryImageItem } from "../ProductGalleryUploader";
 import type {
   MerchantMixedPolicy,
   MerchantWholesaleDetail,
-} from "../merchantApi";
+} from "../api/merchantWholesaleApi";
 import {
   makeBatchRow,
   makeIdempotencyKey,

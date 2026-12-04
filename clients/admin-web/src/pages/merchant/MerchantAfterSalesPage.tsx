@@ -18,18 +18,9 @@ import {
   useRequestEpoch,
   type QueryErrorInfo,
 } from "../../utils/useRequestEpoch";
-import {
-  fetchAuthorizedEvidenceUrl,
-  formatMerchantError,
-  inspectMerchantReturn,
-  isAbortError,
-  loadMerchantAfterSales,
-  loadMerchantStorefront,
-  requestMerchantRefund,
-  reviewMerchantAfterSales,
-  type MerchantAfterSalesDetail,
-  type MerchantStorefrontView,
-} from "./merchantApi";
+import { fetchAuthorizedEvidenceUrl, formatMerchantError, isAbortError } from "./merchantApi";
+import { inspectMerchantReturn, loadMerchantAfterSales, requestMerchantRefund, reviewMerchantAfterSales, type MerchantAfterSalesDetail } from "./api/merchantAfterSalesApi";
+import { loadMerchantStorefront, type MerchantStorefrontView } from "./api/merchantStoreApi";
 import {
   SupplierDrawer,
   SupplierKpiStrip,
