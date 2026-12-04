@@ -9,9 +9,21 @@ const {
 const {
   buildDisclosureView,
   isListingUnavailableError,
-  isListingStatusUnavailable,
-  resolveListingUnavailableMessage,
 } = require("../../utils/listingAvailability");
+const {
+  createInitialCheckoutData,
+  normalizePickupPoints,
+  readContactDraft,
+  persistContactDraft,
+  buildQuoteInvalidationPatch,
+  buildUnavailableStatePatch,
+  canAutoPreviewCheckout,
+  buildWechatAddressDraft,
+  buildFallbackToListingPatch,
+  resolveCatalogSettlementContext,
+  mergeShopDetails,
+  buildCheckoutPreviewPayload,
+} = require("../../utils/checkoutContext");
 const {
   CHECKOUT_SELECTIONS_KEY,
   CHECKOUT_FROM_CART_KEY,
@@ -28,42 +40,6 @@ const {
 } = require("../../utils/checkoutTx");
 const { api, run, money, form } = ui;
 
-function normalizePickupPoints(rawList, activeId) {
-  const clean = (Array.isArray(rawList) ? rawList : []).filter(
-    (p) => p && p.id && p.enabled !== false,
-  );
-  const chosenId = clean.some((p) => p.id === activeId)
-    ? activeId
-    : clean.length
-      ? clean[0].id
-      : "";
-  const list = clean.map((p) =>
-    Object.assign({}, p, {
-      selected: p.id === chosenId,
-    }),
-  );
-  const selected = list.find((p) => p.id === chosenId) || null;
-  return { list, chosenId, selected };
-}
-
-function contactStorageKey() {
-  const s = api && typeof api.session === "function" ? api.session() : null;
-  return s && s.userId ? "market.checkout.contact." + s.userId : "";
-}
-
-function persistContactDraft(receiver, phone, address) {
-  if (!receiver && !phone && !address) return;
-  const key = contactStorageKey();
-  if (!key) return;
-  try {
-    wx.setStorageSync(key, {
-      receiver: receiver || "",
-      phone: phone || "",
-      address: address || "",
-    });
-  } catch (ignored) {}
-}
-
 Page({
   /** @type {number | null} */
   _previewTimer: null,
@@ -72,50 +48,7 @@ Page({
   _previewSeq: 0,
   _activePreviewSeq: 0,
   _submitting: false,
-  data: {
-    selections: [],
-    fromCart: false,
-    previewItems: [],
-    estGoodsText: "",
-    hasNegotiated: false,
-    negotiatedQuoteFailed: false,
-    canChooseAddress: typeof wx.chooseAddress === "function",
-    shopName: "",
-    shopLegalName: "",
-    sellerType: "",
-    fulfillmentModes: [],
-    disclosureView: null,
-    listingUnavailable: false,
-    blockedReason: "",
-    contextLoading: false,
-    contextLoadFailed: false,
-    detailLoadError: "",
-    shopMeta: null,
-    shopPickupAddress: "",
-    shopPhone: "",
-    pickupPoints: [],
-    pickupPointId: "",
-    selectedPickupPoint: null,
-    deliveryMethods: ["SHIP", "PICKUP"],
-    allowShip: true,
-    allowPickup: true,
-    method: "SHIP",
-    receiver: "",
-    phone: "",
-    address: "",
-    quote: null,
-    lastShownQuote: null,
-    quoteDirty: false,
-    priceDiffNotice: null,
-    cartChangeNotice: null,
-    busy: false,
-    verifyingPending: false,
-    pendingTx: null,
-    canReplayPending: false,
-    error: "",
-    errorRef: "",
-    authState: "",
-  },
+  data: createInitialCheckoutData(typeof wx.chooseAddress === "function"),
   syncPendingTx() {
     const synced = resolvePendingTxSyncState(api, this.data.canReplayPending);
     if (!synced.supported) {
@@ -128,18 +61,14 @@ Page({
     this._unloaded = false;
     const selections = wx.getStorageSync(CHECKOUT_SELECTIONS_KEY) || [];
     const fromCart = Boolean(wx.getStorageSync(CHECKOUT_FROM_CART_KEY));
-    const contactKey = contactStorageKey();
-    const savedContact = contactKey ? wx.getStorageSync(contactKey) : null;
-    const init = {
-      selections,
-      fromCart,
-      canChooseAddress: typeof wx.chooseAddress === "function",
-    };
-    if (savedContact && typeof savedContact === "object") {
-      if (savedContact.receiver) init.receiver = savedContact.receiver;
-      if (savedContact.phone) init.phone = savedContact.phone;
-      if (savedContact.address) init.address = savedContact.address;
-    }
+    const init = Object.assign(
+      {
+        selections,
+        fromCart,
+        canChooseAddress: typeof wx.chooseAddress === "function",
+      },
+      readContactDraft(api) || {},
+    );
     this.setData(init);
     this.syncPendingTx();
     if (selections.length && api && typeof api.request === "function") {
@@ -152,17 +81,10 @@ Page({
     }
     this.syncPendingTx();
     if (!this.data.receiver && !this.data.phone && !this.data.address) {
-      const contactKey = contactStorageKey();
-      const savedContact = contactKey ? wx.getStorageSync(contactKey) : null;
-      if (savedContact && typeof savedContact === "object") {
-        const patch = {};
-        if (savedContact.receiver) patch.receiver = savedContact.receiver;
-        if (savedContact.phone) patch.phone = savedContact.phone;
-        if (savedContact.address) patch.address = savedContact.address;
-        if (Object.keys(patch).length > 0) {
-          this.setData(patch);
-          this.autoPreview();
-        }
+      const contactPatch = readContactDraft(api);
+      if (contactPatch) {
+        this.setData(contactPatch);
+        this.autoPreview();
       }
     }
   },
@@ -191,55 +113,12 @@ Page({
   },
   enterUnavailableState(cause) {
     this._contextSeq = (this._contextSeq || 0) + 1;
-    const patch = {
-      listingUnavailable: true,
-      blockedReason: resolveListingUnavailableMessage(cause),
-      contextLoading: false,
-      contextLoadFailed: false,
-      detailLoadError: "",
-      previewItems: [],
-      estGoodsText: "",
-      shopName: "",
-      shopLegalName: "",
-      sellerType: "",
-      fulfillmentModes: [],
-      disclosureView: null,
-      shopMeta: null,
-      pickupPoints: [],
-      pickupPointId: "",
-      selectedPickupPoint: null,
-      quote: null,
-      lastShownQuote: null,
-      quoteDirty: false,
-      priceDiffNotice: null,
-      cartChangeNotice: null,
-      negotiatedQuoteFailed: false,
-      error: "",
-      errorRef: "",
-    };
+    const patch = buildUnavailableStatePatch(cause);
     this._invalidatePreview(patch);
     this.setData(patch);
   },
   canAutoPreview() {
-    if (
-      this.data.listingUnavailable ||
-      this.data.contextLoading ||
-      this.data.contextLoadFailed ||
-      this.data.detailLoadError
-    ) {
-      return false;
-    }
-    const hasSelections =
-      Array.isArray(this.data.selections) && this.data.selections.length > 0;
-    const hasReceiver = Boolean(String(this.data.receiver || "").trim());
-    const hasPhone = String(this.data.phone || "").trim().length >= 7;
-    if (!hasSelections || !hasReceiver || !hasPhone) return false;
-    if (this.data.method === "PICKUP") {
-      return this.data.pickupPoints.length > 0
-        ? Boolean(this.data.pickupPointId)
-        : true;
-    }
-    return Boolean(String(this.data.address || "").trim());
+    return canAutoPreviewCheckout(this.data);
   },
   autoPreview() {
     if (!this.data.quote && !this.data.busy && this.canAutoPreview()) {
@@ -285,120 +164,27 @@ Page({
       if (this._unloaded || ctxSeq !== this._contextSeq) {
         return;
       }
-      let failedCount = 0;
-      let unavailableError = null;
-      const details = settled.map((entry) => {
-        if (entry.status === "fulfilled" && entry.value) {
-          if (isListingStatusUnavailable(entry.value)) {
-            if (!unavailableError) {
-              unavailableError = { code: "LISTING_NOT_PUBLISHED" };
-            }
-            return null;
-          }
-          return entry.value;
-        }
-        if (entry.status === "rejected" && isListingUnavailableError(entry.reason)) {
-          if (!unavailableError) unavailableError = entry.reason;
-          return null;
-        }
-        if (entry.status === "fulfilled" && !entry.value) {
-          if (!unavailableError) {
-            unavailableError = { code: "NOT_FOUND", status: 404 };
-          }
-          return null;
-        }
-        failedCount++;
-        return null;
-      });
-      if (unavailableError) {
-        this.enterUnavailableState(unavailableError);
+      const resolved = resolveCatalogSettlementContext(settled, selections, ui);
+      if (resolved.unavailableError) {
+        this.enterUnavailableState(resolved.unavailableError);
         return;
       }
-      const valid = details.filter(Boolean);
-      const contextLoadFailed = failedCount > 0 || valid.length === 0;
-      const detailLoadError =
-        failedCount > 0
-          ? valid.length === 0
-            ? "商品详情加载异常，请点击重新加载"
-            : "部分商品详情加载异常，请点击重新加载"
-          : "";
-      let estGoodsCents = 0;
-      let hasPriceEstimate = false;
-      let hasNegotiated = false;
-      const fulfillmentModes = [];
-      const previewItems = [];
-      for (let idx = 0; idx < selections.length; idx++) {
-        const s = selections[idx];
-        const d = details[idx];
-        if (s.quotationId) {
-          hasNegotiated = true;
-        }
-        if (!d) continue;
-        if (d.fulfillmentMode && !fulfillmentModes.includes(d.fulfillmentMode)) {
-          fulfillmentModes.push(d.fulfillmentMode);
-        }
-        const unit =
-          d.scene === "CLEARANCE"
-            ? d.saleMode === "TAKE_ALL"
-              ? "整批"
-              : "件"
-            : d.unit || "件";
-        const imgs = ui.images(d);
-        let lineEstText = "";
-        if (!s.quotationId && d.priceCents !== undefined && d.priceCents !== null) {
-          const hitTier =
-            d.scene === "WHOLESALE" ? ui.matchedTier(d.tiers, s.quantity) : null;
-          const unitCents = hitTier ? hitTier.unitPriceCents : Number(d.priceCents || 0);
-          const mult =
-            d.scene === "CLEARANCE" && d.saleMode === "TAKE_ALL"
-              ? 1
-              : Number(s.quantity || 1);
-          const sub = unitCents * mult;
-          estGoodsCents += sub;
-          hasPriceEstimate = true;
-          lineEstText = money(sub);
-        }
-        previewItems.push({
-          listingId: s.listingId,
-          title: d.title || "",
-          thumb: imgs[0] || "",
-          specSummary: ui.specText(d.specs),
-          quantity: s.quantity,
-          unit,
-          lineEstText,
-          negotiated: !!s.quotationId,
-        });
-      }
-      let allowShip = true;
-      let allowPickup = true;
-      if (valid.length > 0 && failedCount === 0) {
-        for (const d of valid) {
-          const methods = d.deliveryMethods || [];
-          if (methods.length) {
-            if (!methods.includes("SHIP")) allowShip = false;
-            if (!methods.includes("PICKUP")) allowPickup = false;
-          }
-        }
-      }
-      const deliveryMethods = [];
-      if (allowShip) deliveryMethods.push("SHIP");
-      if (allowPickup) deliveryMethods.push("PICKUP");
-      if (!deliveryMethods.length) deliveryMethods.push("SHIP", "PICKUP");
-
-      let shopName = (valid[0] && valid[0].merchantName) || "";
-      let shopLegalName = "";
-      let sellerType = (valid[0] && valid[0].sellerType) || "";
-      let shopPickupAddress = "";
-      let shopPhone = "";
-      let rawPoints =
-        valid[0] && Array.isArray(valid[0].pickupPoints)
-          ? valid[0].pickupPoints
-          : [];
-      if (valid[0] && valid[0].merchantId && failedCount === 0) {
-        let shop = null;
+      const {
+        valid,
+        failedCount,
+        contextLoadFailed,
+        detailLoadError,
+        previewItems,
+        estGoodsText,
+        hasNegotiated,
+        fulfillmentModes,
+        deliveryMethods,
+      } = resolved;
+      let shop = null;
+      if (resolved.merchantId && failedCount === 0) {
         try {
           shop = await api.request(
-            "/api/shops/" + encodeURIComponent(valid[0].merchantId),
+            "/api/shops/" + encodeURIComponent(resolved.merchantId),
           );
         } catch (shopErr) {
           if (this._unloaded || ctxSeq !== this._contextSeq) {
@@ -413,17 +199,15 @@ Page({
         if (this._unloaded || ctxSeq !== this._contextSeq) {
           return;
         }
-        if (shop) {
-          shopName = shop.shopName || shopName;
-          shopLegalName = shop.legalName || "";
-          sellerType = shop.sellerType || sellerType;
-          shopPickupAddress = shop.pickupAddress || "";
-          shopPhone = shop.servicePhone || "";
-          if (Array.isArray(shop.pickupPoints)) {
-            rawPoints = shop.pickupPoints;
-          }
-        }
       }
+      const {
+        shopName,
+        shopLegalName,
+        sellerType,
+        shopPickupAddress,
+        shopPhone,
+        rawPoints,
+      } = mergeShopDetails(resolved, shop);
       let method = this.data.method;
       if (!deliveryMethods.includes(method)) method = deliveryMethods[0];
       const { list, chosenId, selected } = normalizePickupPoints(
@@ -446,7 +230,7 @@ Page({
         listingUnavailable: false,
         blockedReason: "",
         detailLoadError,
-        estGoodsText: hasPriceEstimate ? money(estGoodsCents) : "",
+        estGoodsText,
         hasNegotiated,
         shopName,
         shopLegalName,
@@ -493,16 +277,10 @@ Page({
   },
   input(e) {
     if (this._submitting) return;
-    const patch = Object.assign(form(e), {
-      quote: null,
-      lastShownQuote: null,
-      quoteDirty: false,
-      priceDiffNotice: null,
-      cartChangeNotice: null,
-    });
+    const patch = buildQuoteInvalidationPatch(form(e));
     this._invalidatePreview(patch);
     this.setData(patch);
-    persistContactDraft(this.data.receiver, this.data.phone, this.data.address);
+    persistContactDraft(api, this.data.receiver, this.data.phone, this.data.address);
     this.schedulePreview();
   },
   importWechatAddress() {
@@ -510,28 +288,9 @@ Page({
     wx.chooseAddress({
       success: (res) => {
         if (this._unloaded || this._submitting) return;
-        const receiver = res.userName || this.data.receiver || "";
-        const phone = res.telNumber || this.data.phone || "";
-        const fullAddr = [
-          res.provinceName,
-          res.cityName,
-          res.countyName,
-          res.detailInfo,
-        ]
-          .filter(Boolean)
-          .join("");
-        const address = fullAddr || this.data.address || "";
-        persistContactDraft(receiver, phone, address);
-        const patch = {
-          receiver,
-          phone,
-          address,
-          quote: null,
-          lastShownQuote: null,
-          quoteDirty: false,
-          priceDiffNotice: null,
-          cartChangeNotice: null,
-        };
+        const draft = buildWechatAddressDraft(res, this.data);
+        persistContactDraft(api, draft.receiver, draft.phone, draft.address);
+        const patch = buildQuoteInvalidationPatch(draft);
         this._invalidatePreview(patch);
         this.setData(patch);
         if (this.canAutoPreview()) {
@@ -561,18 +320,13 @@ Page({
         !this.data.listingUnavailable &&
         !this.data.contextLoadFailed,
     });
-    const patch = {
+    const patch = buildQuoteInvalidationPatch({
       method: next,
       pickupPoints: list,
       pickupPointId: chosenId,
       selectedPickupPoint: selected,
       disclosureView,
-      quote: null,
-      lastShownQuote: null,
-      quoteDirty: false,
-      priceDiffNotice: null,
-      cartChangeNotice: null,
-    };
+    });
     this._invalidatePreview(patch);
     this.setData(patch);
     if (this.canAutoPreview()) {
@@ -602,16 +356,11 @@ Page({
     const hasContact =
       Boolean(String(this.data.receiver || "").trim()) &&
       Boolean(String(this.data.phone || "").trim());
-    const patch = {
+    const patch = buildQuoteInvalidationPatch({
       pickupPoints: list,
       pickupPointId: chosenId,
       selectedPickupPoint: selected,
-      quote: null,
-      lastShownQuote: null,
-      quoteDirty: false,
-      priceDiffNotice: null,
-      cartChangeNotice: null,
-    };
+    });
     this._invalidatePreview(patch);
     this.setData(patch);
     if (this.data.method === "PICKUP" && (hadQuote || hasContact)) {
@@ -642,52 +391,8 @@ Page({
     let cartChanged = false;
     this.setData({ busy: true, error: "", errorRef: "", authState: "" });
     const executeAttempt = async () => {
-      let payload;
-      if (this.data.method === "PICKUP") {
-        const points = this.data.pickupPoints || [];
-        if (points.length > 0) {
-          const pointId = this.data.pickupPointId || points[0].id;
-          payload = {
-            selections: this.data.selections,
-            fromCart: Boolean(this.data.fromCart),
-            pickupPointId: pointId,
-            delivery: {
-              method: "PICKUP",
-              receiver: this.data.receiver,
-              phone: this.data.phone,
-              address: "",
-              pickupPointId: pointId,
-            },
-          };
-        } else {
-          const fallbackAddress =
-            this.data.shopPickupAddress ||
-            String(this.data.address || "").trim() ||
-            "到店自提";
-          payload = {
-            selections: this.data.selections,
-            fromCart: Boolean(this.data.fromCart),
-            delivery: {
-              method: "PICKUP",
-              receiver: this.data.receiver,
-              phone: this.data.phone,
-              address: fallbackAddress,
-            },
-          };
-        }
-      } else {
-        payload = {
-          selections: this.data.selections,
-          fromCart: Boolean(this.data.fromCart),
-          delivery: {
-            method: "SHIP",
-            receiver: this.data.receiver,
-            phone: this.data.phone,
-            address: this.data.address,
-          },
-        };
-      }
-      persistContactDraft(this.data.receiver, this.data.phone, this.data.address);
+      const payload = buildCheckoutPreviewPayload(this.data);
+      persistContactDraft(api, this.data.receiver, this.data.phone, this.data.address);
       let q;
       try {
         q = await api.command("checkout.preview", payload);
@@ -1320,23 +1025,7 @@ Page({
   },
   fallbackToListingPrice() {
     if (this._submitting) return Promise.resolve();
-    const plainSelections = (this.data.selections || []).map((s) =>
-      Object.assign({}, s, { quotationId: "" }),
-    );
-    const nextPreviewItems = (this.data.previewItems || []).map((item) =>
-      Object.assign({}, item, { negotiated: false }),
-    );
-    const patch = {
-      selections: plainSelections,
-      previewItems: nextPreviewItems,
-      hasNegotiated: false,
-      negotiatedQuoteFailed: false,
-      quote: null,
-      lastShownQuote: null,
-      priceDiffNotice: null,
-      error: "",
-      errorRef: "",
-    };
+    const patch = buildFallbackToListingPatch(this.data);
     this._invalidatePreview(patch);
     this.setData(patch);
     return this.preview();
