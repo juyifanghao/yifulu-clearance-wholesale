@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type MutableRefObject,
 } from "react";
@@ -68,6 +69,7 @@ export function useStorefrontCatalogAndBuyerData({
     useState<BuyerLiveStats>(EMPTY_BUYER_STATS);
   const [buyerCenterRefreshKey, setBuyerCenterRefreshKey] = useState(0);
 
+  const prevDataUserIdRef = useRef<string | null>(user?.id ?? null);
   const cartEpoch = useRequestEpoch(user?.id ?? "guest");
   const statsEpoch = useRequestEpoch(user?.id ?? "guest");
   const catalogEpoch = useRequestEpoch("catalog");
@@ -78,6 +80,18 @@ export function useStorefrontCatalogAndBuyerData({
     setCartState({ cart: null, loading: false });
     setBuyerStats(EMPTY_BUYER_STATS);
   }, [cartEpoch, statsEpoch]);
+
+  // Must run BEFORE refreshCart/refreshBuyerStats effects so direct userA -> userB switch
+  // clears userA's cart/stats without aborting userB's freshly launched requests.
+  useEffect(() => {
+    const nextUserId = user?.id ?? null;
+    const prevUserId = prevDataUserIdRef.current;
+    prevDataUserIdRef.current = nextUserId;
+    activeUserIdRef.current = nextUserId;
+    if (prevUserId !== null && prevUserId !== nextUserId) {
+      resetBuyerData();
+    }
+  }, [activeUserIdRef, resetBuyerData, user?.id]);
 
   const bumpBuyerCenterRefresh = useCallback(() => {
     setBuyerCenterRefreshKey((n) => n + 1);

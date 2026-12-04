@@ -152,15 +152,14 @@ export function StorefrontApp({
   }, []);
 
   const { resetBuyerData } = data;
-  const resetSessionScopedState = useCallback(
+  const resetSessionUiState = useCallback(
     (nextUserId: string | null) => {
       activeUserIdRef.current = nextUserId;
-      resetBuyerData();
       setSessionResetEpoch((n) => n + 1);
       setLocalSessionChecking(false);
       dismissTransientOverlays();
     },
-    [dismissTransientOverlays, resetBuyerData],
+    [dismissTransientOverlays],
   );
 
   useEffect(() => {
@@ -168,21 +167,24 @@ export function StorefrontApp({
     const prevUserId = prevUserIdRef.current;
     prevUserIdRef.current = nextUserId;
     if (prevUserId !== null && prevUserId !== nextUserId) {
-      resetSessionScopedState(nextUserId);
+      resetSessionUiState(nextUserId);
     } else {
       activeUserIdRef.current = nextUserId;
     }
-  }, [resetSessionScopedState, user?.id]);
+  }, [resetSessionUiState, user?.id]);
 
   useEffect(() => {
-    const onSessionEnded = () => resetSessionScopedState(null);
+    const onSessionEnded = () => {
+      resetBuyerData();
+      resetSessionUiState(null);
+    };
     window.addEventListener(SESSION_EXPIRED_EVENT, onSessionEnded);
     window.addEventListener(SESSION_CLEARED_EVENT, onSessionEnded);
     return () => {
       window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionEnded);
       window.removeEventListener(SESSION_CLEARED_EVENT, onSessionEnded);
     };
-  }, [resetSessionScopedState]);
+  }, [resetBuyerData, resetSessionUiState]);
 
   // Preserve deep-linked #market/... hash on initial mount if parent App resets to #market
   useEffect(() => {

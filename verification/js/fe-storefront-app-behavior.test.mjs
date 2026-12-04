@@ -17,9 +17,6 @@ const reactPlugin = (
 const { act, createElement } = admin("react");
 const { createRoot } = admin("react-dom/client");
 
-const srcRoot = new URL("../../clients/admin-web/src/", import.meta.url);
-const srcPath = (rel) => fileURLToPath(new URL(rel, srcRoot));
-
 async function flushMicrotasks(rounds = 8) {
   for (let i = 0; i < rounds; i += 1) await Promise.resolve();
 }
@@ -584,6 +581,102 @@ describe("W2C-09 StorefrontApp filters, overlays, recovery banner, and routing b
       findAll(container, (el) => el.className.includes("sf-cold-loading-wrap")).length,
       0,
       "cold-loading spinner must clear after fallback",
+    );
+  });
+
+  test("Direct userA -> userB switch loads userB cart badge and buyer stats without aborting userB requests", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { StorefrontApp, storefrontApi } = shared;
+    let activeMockUser = "U-SW-A";
+
+    patchObject(t, storefrontApi, {
+      hasSessionToken: () => false,
+      loadCategories: async () => [],
+      loadCatalog: async () => [],
+      loadCart: async () => {
+        if (activeMockUser === "U-SW-A") {
+          return {
+            items: [{ listingId: "A-1", quantity: 1, merchantId: "M-1", unitPriceCents: 100, title: "A1" }],
+            merchantGroups: [],
+            totalQuantity: 1,
+            version: 1,
+          };
+        }
+        return {
+          items: [
+            { listingId: "B-1", quantity: 1, merchantId: "M-1", unitPriceCents: 100, title: "B1" },
+            { listingId: "B-2", quantity: 2, merchantId: "M-1", unitPriceCents: 100, title: "B2" },
+            { listingId: "B-3", quantity: 3, merchantId: "M-1", unitPriceCents: 100, title: "B3" },
+          ],
+          merchantGroups: [],
+          totalQuantity: 6,
+          version: 1,
+        };
+      },
+      loadBuyerOrders: async () => {
+        if (activeMockUser === "U-SW-A") return [];
+        return [
+          {
+            id: "B-ORD-1", version: 1, ownerId: "U-SW-B", merchantId: "M-1", scene: "WHOLESALE",
+            lines: [], goodsCents: 100, freightCents: 0, totalCents: 100,
+            delivery: { method: "SHIP", receiver: "B", phone: "13900000001", address: "杭州" },
+            state: "PENDING_PAYMENT", paymentState: "UNPAID",
+          },
+          {
+            id: "B-ORD-2", version: 1, ownerId: "U-SW-B", merchantId: "M-1", scene: "WHOLESALE",
+            lines: [], goodsCents: 200, freightCents: 0, totalCents: 200,
+            delivery: { method: "SHIP", receiver: "B", phone: "13900000001", address: "杭州" },
+            state: "PENDING_PAYMENT", paymentState: "UNPAID",
+          },
+        ];
+      },
+      loadBuyerQuotes: async () => [],
+      loadBuyerAppointments: async () => [],
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(StorefrontApp, {
+          user: { id: "U-SW-A", login: "buyerA", roles: ["BUYER"] },
+          onUserChange: () => {},
+          onSwitchWorkspace: () => {},
+          onLogout: async () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(12);
+    });
+    assert.equal(findAll(container, (el) => el.className.includes("sf-float-badge"))[0]?.textContent, "1");
+
+    // Switch directly from userA -> userB
+    activeMockUser = "U-SW-B";
+    await act(async () => {
+      root.render(
+        createElement(StorefrontApp, {
+          user: { id: "U-SW-B", login: "buyerB", roles: ["BUYER"] },
+          onUserChange: () => {},
+          onSwitchWorkspace: () => {},
+          onLogout: async () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(14);
+    });
+
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-float-badge"))[0]?.textContent,
+      "3",
+      "userB cart badge must render 3 items after direct userA -> userB switch",
+    );
+    const pendingPayBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("待付款"),
+    )[0];
+    assert.equal(
+      pendingPayBtn?.textContent,
+      "2待付款",
+      "userB pendingPay stats must render 2待付款 after direct userA -> userB switch",
     );
   });
 });
