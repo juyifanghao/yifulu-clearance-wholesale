@@ -1,34 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { receiptQuantities } from "../../domain/receiptQuantities";
-import { InvoiceHistory } from "../../components/InvoiceHistory";
 import { QueryErrorBanner } from "../../components/ui";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import {
   classifyQueryError,
   useRequestEpoch,
-  type QueryErrorInfo,
 } from "../../utils/useRequestEpoch";
 import type {
-  BuyerAfterSales,
-  BuyerAppointment,
   BuyerCenterTab,
   BuyerInquirySubTab,
   BuyerOrder,
   BuyerOrderBucket,
-  BuyerPayment,
-  BuyerQuote,
   BuyerShipment,
-  BuyerVoucher,
   CheckoutSelection,
-  InvoiceProfileItem,
   InvoiceRequestItem,
   ShopDetail,
   TrackingResultView,
 } from "./storefrontTypes";
-import {
-  describeInvoiceSummary,
-  formatBuyerInvoiceReason,
-} from "../../domain/invoicePresentation";
 import {
   nextExpiryDelayMs,
   resolveQuoteValidity,
@@ -39,11 +27,6 @@ import {
   selectPrefetchablePickupShipments,
 } from "../../domain/pickupCodeValidity";
 import {
-  afterSalesStateInfo,
-  afterSalesTimelineLabel,
-  afterSalesTypeLabelOf,
-  appointmentStateInfo,
-  deriveReturnShipmentDeadlineIso,
   formatDateTime,
   formatYuan,
   invoiceStateLabelOf,
@@ -53,16 +36,10 @@ import {
   shipmentStatusLabelOf,
   shortDocNo,
 } from "./storefrontFormat";
-import {
-  getCachedListingImage,
-  getCachedListingMeta,
-  storefrontApi,
-  translateStorefrontError,
-} from "./storefrontApi";
+import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import {
   OrderPhoto,
   PriceDisplay,
-  ProductPhoto,
   SellerBadge,
   SfIcon,
 } from "./StorefrontIcons";
@@ -77,23 +54,20 @@ import {
   createKeyedActionGate,
   createLatestRequestGate,
 } from "./buyer-center/buyerCenterGuards";
-
-function formatSpacedCode(code: string): string {
-  const clean = code.trim();
-  if (clean.length === 8) {
-    return `${clean.slice(0, 4)} ${clean.slice(4)}`;
-  }
-  return clean;
-}
-
-function allocationYuan(af: BuyerAfterSales): string {
-  const lineSum = Object.values(af.allocation?.cents ?? {}).reduce(
-    (s, n) => s + Number(n ?? 0),
-    0,
-  );
-  const total = lineSum + Number(af.allocation?.freightCents ?? 0);
-  return formatYuan(total);
-}
+import {
+  buildLatestVoucherByOrderMap,
+  buildPaymentByOrderMap,
+  computeOrderBucketCounts,
+  formatSpacedCode,
+  INITIAL_DATASETS,
+  INITIAL_QUERY_ERRORS,
+  type BuyerCenterDatasets,
+  type BuyerCenterQueryErrors,
+  type InvoiceModalTarget,
+} from "./buyer-center/buyerCenterModels";
+import { BuyerInquiriesTab } from "./buyer-center/BuyerInquiriesTab";
+import { BuyerAfterSalesTab } from "./buyer-center/BuyerAfterSalesTab";
+import { BuyerInvoicesTab } from "./buyer-center/BuyerInvoicesTab";
 
 export function BuyerCenterView({
   userId,
@@ -129,87 +103,67 @@ export function BuyerCenterView({
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
   const { nextEpoch, isCurrent } = useRequestEpoch(userId ?? "buyer-center");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [ordersError, setOrdersError] = useState<QueryErrorInfo | null>(null);
-  const [quotesError, setQuotesError] = useState<QueryErrorInfo | null>(null);
-  const [appointmentsError, setAppointmentsError] =
-    useState<QueryErrorInfo | null>(null);
-  const [afterSalesError, setAfterSalesError] =
-    useState<QueryErrorInfo | null>(null);
-  const [invoicesError, setInvoicesError] = useState<QueryErrorInfo | null>(
-    null,
-  );
-  const [profilesError, setProfilesError] = useState<QueryErrorInfo | null>(
-    null,
-  );
-  const [orders, setOrders] = useState<BuyerOrder[]>([]);
-  const [shipments, setShipments] = useState<BuyerShipment[]>([]);
-  const [payments, setPayments] = useState<BuyerPayment[]>([]);
-  const [vouchers, setVouchers] = useState<BuyerVoucher[]>([]);
-  const [quotes, setQuotes] = useState<BuyerQuote[]>([]);
-  const [quoteNowMs, setQuoteNowMs] = useState(() => Date.now());
-  const [appointments, setAppointments] = useState<BuyerAppointment[]>([]);
-  const [afterSales, setAfterSales] = useState<BuyerAfterSales[]>([]);
-  const [profiles, setProfiles] = useState<InvoiceProfileItem[]>([]);
-  const [invoices, setInvoices] = useState<InvoiceRequestItem[]>([]);
-  const [shopsById, setShopsById] = useState<Record<string, ShopDetail>>({});
+  const [loadStatus, setLoadStatus] = useState({ loading: true, error: "" });
+  const [datasets, setDatasets] =
+    useState<BuyerCenterDatasets>(INITIAL_DATASETS);
+  const [queryErrors, setQueryErrors] =
+    useState<BuyerCenterQueryErrors>(INITIAL_QUERY_ERRORS);
   const [pickupCodes, setPickupCodes] = useState<Record<string, string>>({});
+  const [quoteNowMs, setQuoteNowMs] = useState(() => Date.now());
+  const [orderUi, setOrderUi] = useState<{
+    bucket: BuyerOrderBucket;
+    search: string;
+    actionBusyId: string;
+  }>({ bucket: initialOrderBucket, search: "", actionBusyId: "" });
+  const [trackingModal, setTrackingModal] = useState<{
+    target: BuyerShipment | null;
+    loading: boolean;
+    data: TrackingResultView | null;
+    notice: string;
+  }>({ target: null, loading: false, data: null, notice: "" });
+  const [modalTargets, setModalTargets] = useState<{
+    invoice: InvoiceModalTarget | null;
+    afOrder: BuyerOrder | null;
+  }>({ invoice: null, afOrder: null });
 
-  const [orderBucket, setOrderBucket] =
-    useState<BuyerOrderBucket>(initialOrderBucket);
-  const [orderSearch, setOrderSearch] = useState("");
-  const [inquirySubTab, setInquirySubTab] =
-    useState<BuyerInquirySubTab>(initialInquirySubTab);
-  const [actionBusyId, setActionBusyId] = useState("");
+  const { loading, error } = loadStatus;
+  const {
+    orders,
+    shipments,
+    payments,
+    vouchers,
+    quotes,
+    appointments,
+    afterSales,
+    profiles,
+    invoices,
+    shopsById,
+  } = datasets;
+  const ordersError = queryErrors.orders;
+  const { bucket: orderBucket, search: orderSearch, actionBusyId } = orderUi;
+
+  const setError = useCallback((nextError: string) => {
+    setLoadStatus((prev) => ({ ...prev, error: nextError }));
+  }, []);
+  const setOrderBucket = useCallback((bucket: BuyerOrderBucket) => {
+    setOrderUi((prev) => ({ ...prev, bucket }));
+  }, []);
+  const setOrderSearch = useCallback((search: string) => {
+    setOrderUi((prev) => ({ ...prev, search }));
+  }, []);
+  const setInvoiceModalTarget = useCallback(
+    (invoice: InvoiceModalTarget | null) => {
+      setModalTargets((prev) => ({ ...prev, invoice }));
+    },
+    [],
+  );
+  const setAfOrder = useCallback((afOrder: BuyerOrder | null) => {
+    setModalTargets((prev) => ({ ...prev, afOrder }));
+  }, []);
 
   useEffect(() => {
-    setOrderBucket(initialOrderBucket);
+    setOrderUi((prev) => ({ ...prev, bucket: initialOrderBucket }));
   }, [initialOrderBucket]);
-
-  useEffect(() => {
-    setInquirySubTab(initialInquirySubTab);
-  }, [initialInquirySubTab]);
-
-  // Sub-modals
-  const [trackingTarget, setTrackingTarget] = useState<BuyerShipment | null>(
-    null,
-  );
-  const [trackingLoading, setTrackingLoading] = useState(false);
-  const [trackingData, setTrackingData] = useState<TrackingResultView | null>(
-    null,
-  );
-  const [trackingNotice, setTrackingNotice] = useState("");
-
-  const [invoiceModalTarget, setInvoiceModalTarget] = useState<{
-    order: BuyerOrder;
-    existingInvoice?: InvoiceRequestItem | null;
-  } | null>(null);
-  const [afOrder, setAfOrder] = useState<BuyerOrder | null>(null);
-
-  // After-sales follow-up state (return goods / dispute)
-  const [returnTargetId, setReturnTargetId] = useState("");
-  const [returnCarrier, setReturnCarrier] = useState("顺丰速运");
-  const [returnTracking, setReturnTracking] = useState("");
-  const [returnFormError, setReturnFormError] = useState("");
-  const [disputeTargetId, setDisputeTargetId] = useState("");
-  const [disputeReason, setDisputeReason] = useState("");
-
-  // Standalone profile form in invoices tab
-  const [showProfileCreator, setShowProfileCreator] = useState(false);
-  const [invType, setInvType] = useState<"NORMAL" | "SPECIAL">("NORMAL");
-  const [invBuyerKind, setInvBuyerKind] = useState<"ENTERPRISE" | "PERSONAL">(
-    "ENTERPRISE",
-  );
-  const [invTitle, setInvTitle] = useState("");
-  const [invTaxId, setInvTaxId] = useState("");
-  const [invEmail, setInvEmail] = useState("");
-  const [invBankName, setInvBankName] = useState("");
-  const [invBankAccount, setInvBankAccount] = useState("");
-  const [invRegAddress, setInvRegAddress] = useState("");
-  const [invRegPhone, setInvRegPhone] = useState("");
-  const [invProfileError, setInvProfileError] = useState("");
-  const [invProfileBusy, setInvProfileBusy] = useState(false);
 
   const trackingGateRef = useRef(createLatestRequestGate());
   const actionGateRef = useRef(createKeyedActionGate());
@@ -227,39 +181,23 @@ export function BuyerCenterView({
 
   const closeTrackingModal = useCallback(() => {
     trackingGateRef.current.invalidate();
-    setTrackingTarget(null);
-    setTrackingLoading(false);
-    setTrackingData(null);
-    setTrackingNotice("");
-  }, []);
-
-  const resetStandaloneProfileFields = useCallback(() => {
-    setInvType("NORMAL"); setInvBuyerKind("ENTERPRISE"); setInvTitle("");
-    setInvTaxId(""); setInvEmail(""); setInvBankName("");
-    setInvBankAccount(""); setInvRegAddress(""); setInvRegPhone("");
-    setInvProfileError("");
+    setTrackingModal({ target: null, loading: false, data: null, notice: "" });
   }, []);
 
   useEffect(() => {
     actionGateRef.current.resetSession();
-    setActionBusyId("");
-    setInvProfileBusy(false);
+    setOrderUi((prev) => ({ ...prev, actionBusyId: "" }));
   }, [userId]);
 
   useEffect(() => {
     closeTrackingModal();
-    setInvoiceModalTarget(null); setAfOrder(null);
-    setReturnTargetId(""); setReturnCarrier("顺丰速运"); setReturnTracking(""); setReturnFormError("");
-    setDisputeTargetId(""); setDisputeReason("");
-    setShowProfileCreator(false);
-    resetStandaloneProfileFields();
-  }, [activeTab, userId, closeTrackingModal, resetStandaloneProfileFields]);
+    setModalTargets({ invoice: null, afOrder: null });
+  }, [activeTab, userId, closeTrackingModal]);
 
   const loadAll = useCallback(async () => {
     const { epoch } = nextEpoch();
-    setLoading(true);
+    setLoadStatus({ loading: true, error: "" });
     setPickupCodes({});
-    setError("");
     try {
       const [
         ordRes,
@@ -285,69 +223,46 @@ export function BuyerCenterView({
 
       if (!isCurrent(epoch)) return;
 
-      if (ordRes.status === "fulfilled") {
-        setOrders(ordRes.value);
-        setOrdersError(null);
-      } else {
-        setOrdersError(
-          classifyQueryError(ordRes.reason, "采购订单加载失败，请稍后重试"),
-        );
-      }
+      setDatasets((prev) => ({
+        ...prev,
+        orders: ordRes.status === "fulfilled" ? ordRes.value : prev.orders,
+        shipments: shipRes.status === "fulfilled" ? shipRes.value : prev.shipments,
+        payments: payRes.status === "fulfilled" ? payRes.value : prev.payments,
+        vouchers: vouRes.status === "fulfilled" ? vouRes.value : prev.vouchers,
+        quotes: quoRes.status === "fulfilled" ? quoRes.value : prev.quotes,
+        appointments:
+          aptRes.status === "fulfilled" ? aptRes.value : prev.appointments,
+        afterSales: afRes.status === "fulfilled" ? afRes.value : prev.afterSales,
+        profiles: profRes.status === "fulfilled" ? profRes.value : prev.profiles,
+        invoices: invRes.status === "fulfilled" ? invRes.value : prev.invoices,
+      }));
 
-      if (shipRes.status === "fulfilled") {
-        setShipments(shipRes.value);
-      }
-      if (payRes.status === "fulfilled") {
-        setPayments(payRes.value);
-      }
-      if (vouRes.status === "fulfilled") {
-        setVouchers(vouRes.value);
-      }
-
-      if (quoRes.status === "fulfilled") {
-        setQuotes(quoRes.value);
-        setQuotesError(null);
-      } else {
-        setQuotesError(
-          classifyQueryError(quoRes.reason, "清仓议价单加载失败，请稍后重试"),
-        );
-      }
-
-      if (aptRes.status === "fulfilled") {
-        setAppointments(aptRes.value);
-        setAppointmentsError(null);
-      } else {
-        setAppointmentsError(
-          classifyQueryError(aptRes.reason, "预约看货记录加载失败，请稍后重试"),
-        );
-      }
-
-      if (afRes.status === "fulfilled") {
-        setAfterSales(afRes.value);
-        setAfterSalesError(null);
-      } else {
-        setAfterSalesError(
-          classifyQueryError(afRes.reason, "售后与退款单加载失败，请稍后重试"),
-        );
-      }
-
-      if (profRes.status === "fulfilled") {
-        setProfiles(profRes.value);
-        setProfilesError(null);
-      } else {
-        setProfilesError(
-          classifyQueryError(profRes.reason, "开票抬头加载失败，请稍后重试"),
-        );
-      }
-
-      if (invRes.status === "fulfilled") {
-        setInvoices(invRes.value);
-        setInvoicesError(null);
-      } else {
-        setInvoicesError(
-          classifyQueryError(invRes.reason, "开票记录加载失败，请稍后重试"),
-        );
-      }
+      setQueryErrors({
+        orders:
+          ordRes.status === "fulfilled"
+            ? null
+            : classifyQueryError(ordRes.reason, "采购订单加载失败，请稍后重试"),
+        quotes:
+          quoRes.status === "fulfilled"
+            ? null
+            : classifyQueryError(quoRes.reason, "清仓议价单加载失败，请稍后重试"),
+        appointments:
+          aptRes.status === "fulfilled"
+            ? null
+            : classifyQueryError(aptRes.reason, "预约看货记录加载失败，请稍后重试"),
+        afterSales:
+          afRes.status === "fulfilled"
+            ? null
+            : classifyQueryError(afRes.reason, "售后与退款单加载失败，请稍后重试"),
+        profiles:
+          profRes.status === "fulfilled"
+            ? null
+            : classifyQueryError(profRes.reason, "开票抬头加载失败，请稍后重试"),
+        invoices:
+          invRes.status === "fulfilled"
+            ? null
+            : classifyQueryError(invRes.reason, "开票记录加载失败，请稍后重试"),
+      });
 
       const loadedOrders = ordRes.status === "fulfilled" ? ordRes.value : [];
       const loadedShipments =
@@ -378,7 +293,10 @@ export function BuyerCenterView({
             map[entry.value[0]] = entry.value[1];
           }
         }
-        setShopsById((prev) => ({ ...prev, ...map }));
+        setDatasets((prev) => ({
+          ...prev,
+          shopsById: { ...prev.shopsById, ...map },
+        }));
       }
 
       const lotIds = Array.from(
@@ -418,10 +336,13 @@ export function BuyerCenterView({
       }
     } catch (cause) {
       if (!isCurrent(epoch)) return;
-      setError(translateStorefrontError(cause, "采购单据加载失败"));
+      setLoadStatus((prev) => ({
+        ...prev,
+        error: translateStorefrontError(cause, "采购单据加载失败"),
+      }));
     } finally {
       if (isCurrent(epoch)) {
-        setLoading(false);
+        setLoadStatus((prev) => ({ ...prev, loading: false }));
       }
     }
   }, [isCurrent, nextEpoch]);
@@ -441,40 +362,18 @@ export function BuyerCenterView({
     });
   };
 
-  const paymentByOrderId = useMemo(() => {
-    const map = new Map<string, BuyerPayment>();
-    for (const p of payments) {
-      const prev = map.get(p.orderId);
-      if (!prev || (p.state === "SUCCEEDED" && prev.state !== "SUCCEEDED")) {
-        map.set(p.orderId, p);
-      }
-    }
-    return map;
-  }, [payments]);
-
-  const latestVoucherByOrderId = useMemo(() => {
-    const latestByPayment = new Map<string, BuyerVoucher>();
-    for (const v of vouchers) {
-      const prev = latestByPayment.get(v.paymentId);
-      if (
-        !prev ||
-        (v.state === "SUBMITTED" && prev.state !== "SUBMITTED") ||
-        (prev.state !== "SUBMITTED" &&
-          (String(v.submittedAt ?? "") > String(prev.submittedAt ?? "") ||
-            v.version >= prev.version))
-      ) {
-        latestByPayment.set(v.paymentId, v);
-      }
-    }
-    const orderMap = new Map<string, BuyerVoucher>();
-    for (const p of payments) {
-      const matched = latestByPayment.get(p.id);
-      if (matched) {
-        orderMap.set(p.orderId, matched);
-      }
-    }
-    return orderMap;
-  }, [payments, vouchers]);
+  const paymentByOrderId = useMemo(
+    () => buildPaymentByOrderMap(payments),
+    [payments],
+  );
+  const latestVoucherByOrderId = useMemo(
+    () => buildLatestVoucherByOrderMap(payments, vouchers),
+    [payments, vouchers],
+  );
+  const bucketCounts = useMemo(
+    () => computeOrderBucketCounts(orders, paymentByOrderId),
+    [orders, paymentByOrderId],
+  );
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
@@ -515,164 +414,105 @@ export function BuyerCenterView({
     return map;
   }, [invoices]);
 
-  const runLockedAction = (lockKey: string, busyId: string, task: (epoch: number) => Promise<void>) =>
-    actionGateRef.current.runExclusive(lockKey, task, (busy) => {
-      if (!busyId) return;
-      setActionBusyId((prev) => (busy ? busyId : prev === busyId ? "" : prev));
-    });
-
-  const runBuyerMutation = (
-    lockKey: string, busyId: string, exec: () => Promise<unknown>,
-    successMsg: string, successTone: "success" | "info",
-    errorFallback?: string, notifyChanged = false,
+  const runOrderAction = (
+    lockKey: string,
+    busyId: string,
+    task: (epoch: number) => Promise<void>,
   ) =>
-    runLockedAction(lockKey, busyId, async (epoch) => {
-      try {
-        await exec();
-        if (!actionGateRef.current.isCurrent(epoch)) return;
-        onNotify(successMsg, successTone);
-        await loadAll();
-        if (notifyChanged && actionGateRef.current.isCurrent(epoch)) onDataChanged?.();
-      } catch (cause) {
-        if (actionGateRef.current.isCurrent(epoch)) {
-          onNotify(translateStorefrontError(cause, errorFallback), "warning");
-        }
-      }
+    actionGateRef.current.runExclusive(lockKey, task, (busy) => {
+      setOrderUi((prev) => ({
+        ...prev,
+        actionBusyId: busy
+          ? busyId
+          : prev.actionBusyId === busyId
+            ? ""
+            : prev.actionBusyId,
+      }));
     });
 
   const handleCancelOrder = (orderId: string) =>
-    runBuyerMutation(`cancel:${orderId}`, orderId, () => storefrontApi.cancelOrder(orderId), "订单已取消，预占库存已释放", "info", "取消订单失败", true);
-
-  const handleConfirmReceive = (shipment: BuyerShipment, cumulative: Record<string, number>) =>
-    runBuyerMutation(`receive:${shipment.id}`, shipment.id, () => storefrontApi.receiveShipment(shipment.id, cumulative), "已登记本次签收", "success", "确认收货失败", true);
-
-  const handleReorder = (order: BuyerOrder) =>
-    runLockedAction(`reorder:${order.id}`, `reorder_${order.id}`, async (epoch) => {
+    runOrderAction(`cancel:${orderId}`, orderId, async (epoch) => {
       try {
-        await onReorder(order.lines.map((l) => ({ listingId: l.listingId, quantity: l.quantity })));
+        await storefrontApi.cancelOrder(orderId);
+        if (!actionGateRef.current.isCurrent(epoch)) return;
+        onNotify("订单已取消，预占库存已释放", "info");
+        await loadAll();
+        if (actionGateRef.current.isCurrent(epoch)) onDataChanged?.();
       } catch (cause) {
-        if (actionGateRef.current.isCurrent(epoch)) onNotify(translateStorefrontError(cause, "再次加购失败"), "warning");
+        if (actionGateRef.current.isCurrent(epoch)) {
+          onNotify(translateStorefrontError(cause, "取消订单失败"), "warning");
+        }
       }
     });
+
+  const handleConfirmReceive = (
+    shipment: BuyerShipment,
+    cumulative: Record<string, number>,
+  ) =>
+    runOrderAction(`receive:${shipment.id}`, shipment.id, async (epoch) => {
+      try {
+        await storefrontApi.receiveShipment(shipment.id, cumulative);
+        if (!actionGateRef.current.isCurrent(epoch)) return;
+        onNotify("已登记本次签收", "success");
+        await loadAll();
+        if (actionGateRef.current.isCurrent(epoch)) onDataChanged?.();
+      } catch (cause) {
+        if (actionGateRef.current.isCurrent(epoch)) {
+          onNotify(translateStorefrontError(cause, "确认收货失败"), "warning");
+        }
+      }
+    });
+
+  const handleReorder = (order: BuyerOrder) =>
+    runOrderAction(
+      `reorder:${order.id}`,
+      `reorder_${order.id}`,
+      async (epoch) => {
+        try {
+          await onReorder(
+            order.lines.map((l) => ({
+              listingId: l.listingId,
+              quantity: l.quantity,
+            })),
+          );
+        } catch (cause) {
+          if (actionGateRef.current.isCurrent(epoch)) {
+            onNotify(translateStorefrontError(cause, "再次加购失败"), "warning");
+          }
+        }
+      },
+    );
 
   const openTrackingModal = async (shipment: BuyerShipment) => {
     const seq = trackingGateRef.current.begin();
-    setTrackingTarget(shipment);
-    setTrackingData(null);
-    setTrackingNotice("");
-    setTrackingLoading(true);
+    setTrackingModal({
+      target: shipment,
+      loading: true,
+      data: null,
+      notice: "",
+    });
     try {
       const result = await storefrontApi.loadTracking(shipment.id);
       if (!trackingGateRef.current.isCurrent(seq)) return;
-      setTrackingData(result);
+      setTrackingModal((prev) => ({ ...prev, data: result }));
     } catch (cause) {
       if (!trackingGateRef.current.isCurrent(seq)) return;
-      setTrackingNotice(
-        translateStorefrontError(cause, "包裹已由承运商揽收发出，可凭上方运单号查询实时物流动态"),
+      const notice = translateStorefrontError(
+        cause,
+        "包裹已由承运商揽收发出，可凭上方运单号查询实时物流动态",
       );
+      setTrackingModal((prev) => ({ ...prev, notice }));
     } finally {
-      if (trackingGateRef.current.isCurrent(seq)) setTrackingLoading(false);
+      if (trackingGateRef.current.isCurrent(seq)) {
+        setTrackingModal((prev) => ({ ...prev, loading: false }));
+      }
     }
   };
 
-  const submitSaveStandaloneProfile = async (event: FormEvent) => {
-    event.preventDefault();
-    await actionGateRef.current.runExclusive("saveProfile", async (epoch) => {
-      setInvProfileError("");
-      try {
-        await storefrontApi.saveInvoiceProfile({
-          invoiceType: invType, buyerKind: invType === "SPECIAL" ? "ENTERPRISE" : invBuyerKind,
-          title: invTitle.trim(), taxId: invTaxId.trim(), email: invEmail.trim(),
-          bankName: invBankName.trim(), bankAccount: invBankAccount.trim(),
-          registerAddress: invRegAddress.trim(), registerPhone: invRegPhone.trim(),
-        });
-        if (!actionGateRef.current.isCurrent(epoch)) return;
-        onNotify("开票抬头已保存", "success");
-        setShowProfileCreator(false);
-        resetStandaloneProfileFields();
-        await loadAll();
-      } catch (cause) {
-        if (actionGateRef.current.isCurrent(epoch)) setInvProfileError(translateStorefrontError(cause, "保存开票抬头失败"));
-      }
-    }, setInvProfileBusy);
-  };
+  const pendingPayCount = bucketCounts.PENDING_PAY;
+  const pendingReceiveCount = bucketCounts.PENDING_RECEIVE;
+  const exceptionCount = bucketCounts.EXCEPTION;
 
-  const handleAcceptAndOrderQuote = (quote: BuyerQuote) =>
-    runLockedAction(`quote:${quote.id}`, quote.id, async (epoch) => {
-      const validity = resolveQuoteValidity(quote);
-      if (!validity.canOrder) {
-        setQuoteNowMs(Date.now());
-        onNotify(validity.buyerInvalidHint || "该议价单已失效，请重新发起议价", "warning");
-        return;
-      }
-      try {
-        if (validity.effectiveState === "ISSUED") {
-          await storefrontApi.acceptQuotation(quote.id);
-          if (!actionGateRef.current.isCurrent(epoch)) return;
-          await loadAll();
-          if (!actionGateRef.current.isCurrent(epoch)) return;
-          onDataChanged?.();
-        }
-        if (!actionGateRef.current.isCurrent(epoch)) return;
-        onCheckoutWithQuote([{ listingId: quote.lotId, quantity: quote.quantity, quotationId: quote.id }]);
-      } catch (cause) {
-        if (actionGateRef.current.isCurrent(epoch)) onNotify(translateStorefrontError(cause, "确认报价失败"), "warning");
-      }
-    });
-
-  const handleWithdrawQuote = (quoteId: string) =>
-    runBuyerMutation(`quote:${quoteId}`, quoteId, () => storefrontApi.withdrawQuote(quoteId), "已撤回该清仓议价单", "info", "撤回询价失败", true);
-
-  const handleCancelAppointment = (appointmentId: string) =>
-    runBuyerMutation(`appointment:${appointmentId}`, appointmentId, () => storefrontApi.cancelAppointment(appointmentId), "已取消该看货预约", "info", "取消预约失败", true);
-
-  const handleWithdrawAfterSales = (afId: string) =>
-    runBuyerMutation(`aftersales:${afId}`, afId, () => storefrontApi.withdrawAfterSales(afId), "已撤回售后申请", "info");
-
-  const handleReturnAfterSales = (afId: string) =>
-    runLockedAction(`aftersales:${afId}`, afId, async (epoch) => {
-      setReturnFormError("");
-      try {
-        await storefrontApi.returnAfterSales(afId, returnCarrier.trim(), returnTracking.trim());
-        if (!actionGateRef.current.isCurrent(epoch)) return;
-        onNotify("退货物流单号已提交", "success");
-        setReturnTargetId(""); setReturnTracking(""); setReturnFormError("");
-        await loadAll();
-      } catch (cause) {
-        if (!actionGateRef.current.isCurrent(epoch)) return;
-        const message = translateStorefrontError(cause);
-        setReturnFormError(message);
-        onNotify(message, "warning");
-        const code = (cause as { code?: string })?.code;
-        if (code === "RETURN_SHIPMENT_WINDOW_EXPIRED" || code === "INVALID_AFTERSALES_STATE") void loadAll();
-      }
-    });
-
-  const handleDisputeAfterSales = (afId: string) =>
-    runLockedAction(`aftersales:${afId}`, afId, async (epoch) => {
-      try {
-        await storefrontApi.disputeAfterSales(afId, disputeReason.trim());
-        if (!actionGateRef.current.isCurrent(epoch)) return;
-        onNotify("已提交平台客服仲裁", "success");
-        setDisputeTargetId(""); setDisputeReason("");
-        await loadAll();
-      } catch (cause) {
-        if (actionGateRef.current.isCurrent(epoch)) onNotify(translateStorefrontError(cause), "warning");
-      }
-    });
-
-  const handleDeleteInvoiceProfile = (profileId: string) =>
-    runBuyerMutation(`deleteProfile:${profileId}`, `del_prof_${profileId}`, () => storefrontApi.deleteInvoiceProfile(profileId), "开票抬头已删除", "info");
-
-  const pendingPayCount = orders.filter(
-    (o) => orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket === "PENDING_PAY",
-  ).length;
-  const pendingReceiveCount = orders.filter(
-    (o) => orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket === "PENDING_RECEIVE",
-  ).length;
-  const exceptionCount = orders.filter(
-    (o) => orderStatusInfo(o, paymentByOrderId.get(o.id)).bucket === "EXCEPTION",
-  ).length;
   useEffect(() => {
     setQuoteNowMs(Date.now());
   }, [quotes, shipments]);
@@ -702,6 +542,7 @@ export function BuyerCenterView({
   const acceptedAptCount = appointments.filter(
     (a) => a.state === "ACCEPTED",
   ).length;
+  const tabInstanceKey = userId ?? "buyer-center";
 
   return (
     <div className="sf-buyer-center sf-container">
@@ -778,12 +619,14 @@ export function BuyerCenterView({
         <div className="sf-center-main">
           {error && <div className="sf-inline-alert">{error}</div>}
 
-          {loading ? (
+          {loading && (
             <div className="sf-state-box">
               <div className="sf-spinner" />
               <p>正在同步订单与单据…</p>
             </div>
-          ) : activeTab === "orders" ? (
+          )}
+          <div hidden={loading}>
+          {activeTab === "orders" ? (
             <section className="sf-center-panel">
               <div className="sf-order-toolbar">
                 <div className="sf-order-filter-tabs" role="tablist">
@@ -1409,564 +1252,34 @@ export function BuyerCenterView({
               )}
             </section>
           ) : activeTab === "quotes" ? (
-            <section className="sf-center-panel">
-              <div className="sf-inquiry-subtabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={inquirySubTab === "quotes"}
-                  className={inquirySubTab === "quotes" ? "is-active" : ""}
-                  onClick={() => setInquirySubTab("quotes")}
-                >
-                  <SfIcon name="gavel" size={16} />
-                  <span>我的议价单</span>
-                  <em>{quotes.length}</em>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={inquirySubTab === "appointments"}
-                  className={inquirySubTab === "appointments" ? "is-active" : ""}
-                  onClick={() => setInquirySubTab("appointments")}
-                >
-                  <SfIcon name="calendar" size={16} />
-                  <span>预约看货记录</span>
-                  <em>{appointments.length}</em>
-                </button>
-              </div>
-
-              {inquirySubTab === "quotes" ? (
-                <>
-                  {quotesError && (
-                    <QueryErrorBanner
-                      error={quotesError}
-                      title="清仓议价单加载失败"
-                      onRetry={() => void loadAll()}
-                    />
-                  )}
-                  {quotesError && quotes.length === 0 ? null : quotes.length ===
-                    0 ? (
-                    <div className="sf-state-box">
-                      <h3>暂无清仓议价单</h3>
-                      <p>
-                        在“企业清仓”频道带“可议价”标识的商品详情页可发起出价
-                      </p>
-                      <button
-                        type="button"
-                        className="sf-btn sf-btn-primary"
-                        onClick={onBackToMarket}
-                      >
-                        去逛清仓好货
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="sf-quote-list">
-                      {quotes.map((q) => {
-                        const meta = getCachedListingMeta(q.lotId);
-                        const shop = shopsById[q.merchantId];
-                        const validity = resolveQuoteValidity(q, quoteNowMs);
-                        const hasPrice = Number(q.goodsTotalCents) > 0;
-                        const canWithdrawQuote = validity.canWithdraw;
-                        const canOrderQuote = validity.canOrder;
-                        const lotTitle =
-                          q._lotTitle?.trim() ||
-                          meta?.title ||
-                          "企业清仓商品批次";
-                        return (
-                          <article key={q.id} className="sf-quote-card">
-                            <div className="sf-quote-card-head">
-                              <div className="sf-order-head-left">
-                                <SellerBadge
-                                  sellerType={
-                                    shop?.sellerType ?? meta?.sellerType
-                                  }
-                                  short
-                                />
-                                <b>
-                                  {shop?.shopName ??
-                                    meta?.merchantName ??
-                                    "清仓卖家"}
-                                </b>
-                                <span className="sf-order-no">
-                                  议价单 {shortDocNo(q.id)}
-                                </span>
-                              </div>
-                              <span
-                                className={`sf-order-status sf-tone-${validity.buyerTone}`}
-                              >
-                                {validity.buyerBadgeLabel}
-                              </span>
-                            </div>
-
-                            <div className="sf-quote-card-body">
-                              <ProductPhoto
-                                listingId={q.lotId}
-                                imageId={getCachedListingImage(q.lotId)}
-                                title={lotTitle}
-                                className="sf-order-thumb"
-                              />
-                              <div className="sf-quote-info">
-                                <button
-                                  type="button"
-                                  className="sf-quote-title-btn"
-                                  onClick={() => onOpenProductById(q.lotId)}
-                                >
-                                  {lotTitle}
-                                </button>
-                                <small>
-                                  意向数量：{q.quantity}{" "}
-                                  {q.saleMode === "TAKE_ALL"
-                                    ? "整批"
-                                    : q._lotUnit || "件"}
-                                  {q.message ? ` · 留言：${q.message}` : ""}
-                                </small>
-                                {q.expiresAt && (
-                                  <small>
-                                    报价有效期至：{formatDateTime(q.expiresAt)}
-                                  </small>
-                                )}
-                                {validity.buyerInvalidHint && (
-                                  <small className="sf-muted-note">
-                                    {validity.buyerInvalidHint}
-                                  </small>
-                                )}
-                              </div>
-
-                              <div className="sf-quote-price-col">
-                                {hasPrice ? (
-                                  <>
-                                    <span>商家正式报价</span>
-                                    <PriceDisplay
-                                      cents={q.goodsTotalCents}
-                                      size="lg"
-                                    />
-                                  </>
-                                ) : (
-                                  <span className="sf-muted-note">
-                                    {validity.actionable
-                                      ? "等待商家回复报价"
-                                      : validity.buyerBadgeLabel}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            {(canWithdrawQuote || canOrderQuote) && (
-                              <div className="sf-quote-card-foot">
-                                {canWithdrawQuote && (
-                                  <InlinePopconfirm
-                                    prompt="确认撤回该询价单？"
-                                    disabled={actionBusyId === q.id}
-                                    triggerClassName="sf-btn sf-btn-ghost sf-btn-sm"
-                                    onConfirm={() =>
-                                      void handleWithdrawQuote(q.id)
-                                    }
-                                  >
-                                    撤回询价
-                                  </InlinePopconfirm>
-                                )}
-                                {canOrderQuote && (
-                                  <button
-                                    type="button"
-                                    className="sf-btn sf-btn-primary"
-                                    disabled={actionBusyId === q.id}
-                                    onClick={() =>
-                                      void handleAcceptAndOrderQuote(q)
-                                    }
-                                  >
-                                    {actionBusyId === q.id
-                                      ? "正在锁定报价…"
-                                      : validity.effectiveState === "ISSUED"
-                                        ? "接受报价并下单"
-                                        : "按议价立即下单"}
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </article>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  {appointmentsError && (
-                    <QueryErrorBanner
-                      error={appointmentsError}
-                      title="预约看货记录加载失败"
-                      onRetry={() => void loadAll()}
-                    />
-                  )}
-                  {appointmentsError && appointments.length === 0 ? null : appointments.length ===
-                    0 ? (
-                    <div className="sf-state-box">
-                      <h3>暂无预约看货记录</h3>
-                      <p>
-                        在清仓商品详情页点击“预约看货”即可免费预约到仓实地查验
-                      </p>
-                      <button
-                        type="button"
-                        className="sf-btn sf-btn-primary"
-                        onClick={onBackToMarket}
-                      >
-                        去逛清仓设备
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="sf-quote-list">
-                      {appointments.map((apt) => {
-                        const meta = getCachedListingMeta(apt.lotId);
-                        const shop = shopsById[apt.merchantId];
-                        const st = appointmentStateInfo(apt.state);
-                        return (
-                          <article key={apt.id} className="sf-quote-card">
-                            <div className="sf-quote-card-head">
-                              <div className="sf-order-head-left">
-                                <SellerBadge
-                                  sellerType={
-                                    shop?.sellerType ?? meta?.sellerType
-                                  }
-                                  short
-                                />
-                                <b>
-                                  {shop?.shopName ??
-                                    meta?.merchantName ??
-                                    "清仓卖家"}
-                                </b>
-                                <span className="sf-order-no">
-                                  预约号 {shortDocNo(apt.id)}
-                                </span>
-                              </div>
-                              <span
-                                className={`sf-order-status sf-tone-${st.tone}`}
-                              >
-                                {st.label}
-                              </span>
-                            </div>
-
-                            <div className="sf-quote-card-body">
-                              <ProductPhoto
-                                listingId={apt.lotId}
-                                imageId={getCachedListingImage(apt.lotId)}
-                                title={meta?.title ?? "清仓看货商品"}
-                                className="sf-order-thumb"
-                              />
-                              <div className="sf-quote-info">
-                                <button
-                                  type="button"
-                                  className="sf-quote-title-btn"
-                                  onClick={() => onOpenProductById(apt.lotId)}
-                                >
-                                  {meta?.title ?? "企业清仓商品批次"}
-                                </button>
-                                <small>
-                                  预约到场时间：
-                                  <b>{formatDateTime(apt.requestedAt)}</b>
-                                </small>
-                                {apt.message && (
-                                  <small>预约备注：{apt.message}</small>
-                                )}
-                                {apt.reply && (
-                                  <div className="sf-apt-reply-box">
-                                    <b>商家回复：</b>
-                                    <span>{apt.reply}</span>
-                                  </div>
-                                )}
-                              </div>
-                              <div className="sf-quote-price-col">
-                                {(apt.state === "REQUESTED" ||
-                                  apt.state === "ACCEPTED") && (
-                                  <button
-                                    type="button"
-                                    className="sf-btn sf-btn-ghost sf-btn-sm"
-                                    disabled={actionBusyId === apt.id}
-                                    onClick={() =>
-                                      void handleCancelAppointment(apt.id)
-                                    }
-                                  >
-                                    取消预约
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  className="sf-btn sf-btn-outline sf-btn-sm"
-                                  onClick={() => onOpenProductById(apt.lotId)}
-                                >
-                                  查看商品
-                                </button>
-                              </div>
-                            </div>
-                          </article>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
+            <BuyerInquiriesTab
+              key={tabInstanceKey}
+              actionGateRef={actionGateRef}
+              initialInquirySubTab={initialInquirySubTab}
+              quotes={quotes}
+              appointments={appointments}
+              shopsById={shopsById}
+              quoteNowMs={quoteNowMs}
+              quotesError={queryErrors.quotes}
+              appointmentsError={queryErrors.appointments}
+              onSyncQuoteNow={() => setQuoteNowMs(Date.now())}
+              onReload={loadAll}
+              onBackToMarket={onBackToMarket}
+              onOpenProductById={onOpenProductById}
+              onCheckoutWithQuote={onCheckoutWithQuote}
+              onDataChanged={onDataChanged}
+              onNotify={onNotify}
+            />
           ) : activeTab === "aftersales" ? (
-            <section className="sf-center-panel">
-              <div className="sf-panel-heading">
-                <h2>售后与退款</h2>
-              </div>
-
-              {afterSalesError && (
-                <QueryErrorBanner
-                  error={afterSalesError}
-                  title="售后退款记录加载失败"
-                  onRetry={() => void loadAll()}
-                />
-              )}
-
-              {afterSalesError && afterSales.length === 0 ? null : afterSales.length ===
-                0 ? (
-                <div className="sf-state-box">
-                  <h3>暂无售后退款单</h3>
-                  <p>已付款订单如需退换或退款，可在“我的订单”点击“申请售后”</p>
-                </div>
-              ) : (
-                <div className="sf-quote-list">
-                  {afterSales.map((af) => {
-                    const shop = shopsById[af.merchantId];
-                    const st = afterSalesStateInfo(af.state);
-                    const timeline = af.timeline ?? [];
-
-                    return (
-                      <article key={af.id} className="sf-quote-card">
-                        <div className="sf-quote-card-head">
-                          <div className="sf-order-head-left">
-                            <b>{shop?.shopName ?? "交易店铺"}</b>
-                            <span className="sf-order-no">
-                              售后单 {shortDocNo(af.id)} · 关联订单{" "}
-                              {shortDocNo(af.orderId)}
-                            </span>
-                          </div>
-                          <span className={`sf-order-status sf-tone-${st.tone}`}>
-                            {st.label}
-                          </span>
-                        </div>
-
-                        <div className="sf-af-card-body">
-                          <div>
-                            <p>
-                              <b>服务类型：</b>
-                              {afterSalesTypeLabelOf(af.type)} ·{" "}
-                              <b>申请退款金额：</b>¥{allocationYuan(af)}
-                            </p>
-                            <p>
-                              <b>申请原因：</b>
-                              {af.reason}
-                            </p>
-                            {af.returnTracking && (
-                              <p>
-                                <b>退货物流：</b>
-                                {af.returnCarrier} {af.returnTracking}
-                              </p>
-                            )}
-                            {(() => {
-                              const returnDeadlineIso =
-                                deriveReturnShipmentDeadlineIso(
-                                  af.state,
-                                  af.timeline,
-                                );
-                              return returnDeadlineIso ? (
-                                <p>
-                                  <b>最晚寄回截止：</b>
-                                  {formatDateTime(returnDeadlineIso)}
-                                </p>
-                              ) : null;
-                            })()}
-                            {af.decisionReason && (
-                              <p className="sf-af-reply">
-                                <b>审核说明：</b>
-                                {af.decisionReason}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="sf-af-actions">
-                            {(af.state === "APPLIED" ||
-                              af.state === "REJECTED" ||
-                              af.state === "DISPUTED" || af.state === "RETURN_REQUIRED" || af.state === "APPROVED") && (
-                              <InlinePopconfirm
-                                prompt="确认撤回售后？"
-                                disabled={actionBusyId === af.id}
-                                triggerClassName="sf-btn sf-btn-ghost sf-btn-sm"
-                                onConfirm={() => void handleWithdrawAfterSales(af.id)}
-                              >
-                                撤回申请
-                              </InlinePopconfirm>
-                            )}
-                            {af.state === "RETURN_REQUIRED" && (
-                              <button
-                                type="button"
-                                className="sf-btn sf-btn-primary sf-btn-sm"
-                                onClick={() => {
-                                  setReturnTargetId(af.id);
-                                  setReturnFormError("");
-                                }}
-                              >
-                                填写退货运单号
-                              </button>
-                            )}
-                            {af.state === "REJECTED" && (
-                              <button
-                                type="button"
-                                className="sf-btn sf-btn-outline sf-btn-sm"
-                                onClick={() => setDisputeTargetId(af.id)}
-                              >
-                                申请平台客服介入
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {timeline.length > 0 && (
-                          <div className="sf-af-timeline-box">
-                            <span className="sf-af-timeline-title">
-                              协商处理记录
-                            </span>
-                            <ul className="sf-af-timeline-list">
-                              {timeline.map((item, idx) => {
-                                const { actorLabel, actionLabel } =
-                                  afterSalesTimelineLabel(
-                                    item.actorRole,
-                                    item.action,
-                                  );
-                                return (
-                                  <li key={`${item.occurredAt}-${idx}`}>
-                                    <span className="sf-af-tl-role">
-                                      {actorLabel}
-                                    </span>
-                                    <b>{actionLabel}</b>
-                                    {item.note && (
-                                      <span className="sf-af-tl-note">
-                                        {item.note}
-                                      </span>
-                                    )}
-                                    <time>{formatDateTime(item.occurredAt)}</time>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </div>
-                        )}
-
-                        {returnTargetId === af.id &&
-                          af.state === "RETURN_REQUIRED" && (
-                          <form
-                            className="sf-action-drawer sf-af-inline-drawer"
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              void handleReturnAfterSales(af.id);
-                            }}
-                          >
-                            {returnFormError && (
-                              <div className="sf-inline-alert" role="alert">
-                                <span>{returnFormError}</span>{" "}
-                                <button
-                                  type="button"
-                                  className="sf-btn sf-btn-ghost sf-btn-sm"
-                                  onClick={() => void loadAll()}
-                                >
-                                  刷新售后状态
-                                </button>
-                              </div>
-                            )}
-                            <div className="sf-form-row-2">
-                              <label>
-                                <span>快递公司 *</span>
-                                <input
-                                  type="text"
-                                  value={returnCarrier}
-                                  onChange={(e) => {
-                                    setReturnCarrier(e.target.value);
-                                    if (returnFormError) setReturnFormError("");
-                                  }}
-                                  required
-                                />
-                              </label>
-                              <label>
-                                <span>退货运单号 *</span>
-                                <input
-                                  type="text"
-                                  value={returnTracking}
-                                  onChange={(e) => {
-                                    setReturnTracking(e.target.value);
-                                    if (returnFormError) setReturnFormError("");
-                                  }}
-                                  placeholder="请输入快递单号"
-                                  required
-                                />
-                              </label>
-                            </div>
-                            <div className="sf-action-drawer-foot">
-                              <button
-                                type="button"
-                                className="sf-btn sf-btn-ghost sf-btn-sm"
-                                onClick={() => {
-                                  setReturnTargetId("");
-                                  setReturnFormError("");
-                                }}
-                              >
-                                取消
-                              </button>
-                              <button
-                                type="submit"
-                                className="sf-btn sf-btn-primary sf-btn-sm"
-                                disabled={actionBusyId === af.id}
-                              >
-                                {actionBusyId === af.id ? "提交中…" : "提交退货物流"}
-                              </button>
-                            </div>
-                          </form>
-                        )}
-
-                        {disputeTargetId === af.id && (
-                          <form
-                            className="sf-action-drawer sf-af-inline-drawer"
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              void handleDisputeAfterSales(af.id);
-                            }}
-                          >
-                            <label>
-                              <span>补充申诉说明 *</span>
-                              <input
-                                type="text"
-                                value={disputeReason}
-                                onChange={(e) =>
-                                  setDisputeReason(e.target.value)
-                                }
-                                placeholder="请说明需要平台客服核实的情况"
-                                required
-                              />
-                            </label>
-                            <div className="sf-action-drawer-foot">
-                              <button
-                                type="button"
-                                className="sf-btn sf-btn-ghost sf-btn-sm"
-                                onClick={() => setDisputeTargetId("")}
-                              >
-                                取消
-                              </button>
-                              <button
-                                type="submit"
-                                className="sf-btn sf-btn-primary sf-btn-sm"
-                                disabled={actionBusyId === af.id}
-                              >
-                                {actionBusyId === af.id ? "提交中…" : "确认提交介入"}
-                              </button>
-                            </div>
-                          </form>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+            <BuyerAfterSalesTab
+              key={tabInstanceKey}
+              actionGateRef={actionGateRef}
+              afterSales={afterSales}
+              shopsById={shopsById}
+              afterSalesError={queryErrors.afterSales}
+              onReload={loadAll}
+              onNotify={onNotify}
+            />
           ) : activeTab === "addresses" ? (
             <BuyerAddressBookPanel
               userId={userId}
@@ -1974,351 +1287,35 @@ export function BuyerCenterView({
               onNotify={onNotify}
             />
           ) : (
-            <section className="sf-center-panel">
-              <div className="sf-panel-heading sf-panel-heading-flex">
-                <div>
-                  <h2>我的发票</h2>
-                </div>
-                <button
-                  type="button"
-                  className="sf-btn sf-btn-primary sf-btn-sm"
-                  onClick={() => {
-                    setInvProfileError("");
-                    setShowProfileCreator((prev) => !prev);
-                  }}
-                >
-                  {showProfileCreator ? "收起新增表单" : "+ 新增开票抬头"}
-                </button>
-              </div>
-
-              {(invoicesError || profilesError) && (
-                <QueryErrorBanner
-                  error={invoicesError ?? profilesError}
-                  title="发票与开票抬头加载失败"
-                  onRetry={() => void loadAll()}
-                />
-              )}
-
-              {showProfileCreator && (
-                <form
-                  className="sf-action-drawer sf-invoice-profile-form"
-                  onSubmit={submitSaveStandaloneProfile}
-                >
-                  <div className="sf-form-row-2">
-                    <label>
-                      <span>发票类型</span>
-                      <select
-                        value={invType}
-                        onChange={(e) =>
-                          setInvType(e.target.value as "NORMAL" | "SPECIAL")
-                        }
-                      >
-                        <option value="NORMAL">增值税普通发票（电子）</option>
-                        <option value="SPECIAL">增值税专用发票</option>
-                      </select>
-                    </label>
-                    {invType === "NORMAL" && (
-                      <label>
-                        <span>抬头类型</span>
-                        <select
-                          value={invBuyerKind}
-                          onChange={(e) =>
-                            setInvBuyerKind(
-                              e.target.value as "ENTERPRISE" | "PERSONAL",
-                            )
-                          }
-                        >
-                          <option value="ENTERPRISE">企业 / 机构单位</option>
-                          <option value="PERSONAL">个人</option>
-                        </select>
-                      </label>
-                    )}
-                  </div>
-
-                  <div className="sf-form-row-2">
-                    <label>
-                      <span>发票抬头名称 *</span>
-                      <input
-                        type="text"
-                        value={invTitle}
-                        onChange={(e) => setInvTitle(e.target.value)}
-                        placeholder="如：杭州某某商业管理有限公司"
-                        required
-                      />
-                    </label>
-                    {(invType === "SPECIAL" ||
-                      invBuyerKind === "ENTERPRISE") && (
-                      <label>
-                        <span>纳税人识别号（15~20位）*</span>
-                        <input
-                          type="text"
-                          value={invTaxId}
-                          onChange={(e) => setInvTaxId(e.target.value)}
-                          placeholder="91330102MA27XXXXXX"
-                          required
-                        />
-                      </label>
-                    )}
-                  </div>
-
-                  <label>
-                    <span>收票电子邮箱（选填）</span>
-                    <input
-                      type="email"
-                      value={invEmail}
-                      onChange={(e) => setInvEmail(e.target.value)}
-                      placeholder="finance@company.com"
-                    />
-                  </label>
-
-                  {invType === "SPECIAL" && (
-                    <div className="sf-form-row-2">
-                      <label>
-                        <span>开户银行 *</span>
-                        <input
-                          type="text"
-                          value={invBankName}
-                          onChange={(e) => setInvBankName(e.target.value)}
-                          required
-                        />
-                      </label>
-                      <label>
-                        <span>银行账号 *</span>
-                        <input
-                          type="text"
-                          value={invBankAccount}
-                          onChange={(e) => setInvBankAccount(e.target.value)}
-                          required
-                        />
-                      </label>
-                      <label>
-                        <span>注册地址 *</span>
-                        <input
-                          type="text"
-                          value={invRegAddress}
-                          onChange={(e) => setInvRegAddress(e.target.value)}
-                          required
-                        />
-                      </label>
-                      <label>
-                        <span>注册电话 *</span>
-                        <input
-                          type="text"
-                          value={invRegPhone}
-                          onChange={(e) => setInvRegPhone(e.target.value)}
-                          required
-                        />
-                      </label>
-                    </div>
-                  )}
-
-                  {invProfileError && (
-                    <div className="sf-inline-alert">{invProfileError}</div>
-                  )}
-
-                  <div className="sf-action-drawer-foot">
-                    <button
-                      type="submit"
-                      className="sf-btn sf-btn-primary sf-btn-sm"
-                      disabled={invProfileBusy}
-                    >
-                      {invProfileBusy ? "正在保存…" : "保存开票抬头"}
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              <div className="sf-profile-grid">
-                {profiles.map((prof) => (
-                  <div key={prof.id} className="sf-profile-card">
-                    <div>
-                      <div className="sf-profile-card-head">
-                        <b>{prof.title}</b>
-                        <span className="sf-tag sf-tag-neutral">
-                          {prof.invoiceType === "SPECIAL"
-                            ? "增值税专票"
-                            : "电子普票"}
-                        </span>
-                      </div>
-                      {prof.taxId && <p>税号：{prof.taxId}</p>}
-                      {prof.email && <small>收票邮箱：{prof.email}</small>}
-                    </div>
-                    <InlinePopconfirm
-                      prompt="确认删除抬头？"
-                      disabled={actionBusyId === `del_prof_${prof.id}`}
-                      triggerClassName="sf-cart-del-btn"
-                      onConfirm={() => void handleDeleteInvoiceProfile(prof.id)}
-                    >
-                      <SfIcon name="trash" size={14} />
-                      删除
-                    </InlinePopconfirm>
-                  </div>
-                ))}
-                {profiles.length === 0 &&
-                  !profilesError &&
-                  !showProfileCreator && (
-                    <div className="sf-inline-notice">
-                      暂无开票抬头
-                    </div>
-                  )}
-              </div>
-
-              {invoices.length > 0 ? (
-                <div className="sf-invoice-records">
-                  <h3>开票申请记录</h3>
-                  <div className="sf-quote-list">
-                    {invoices.map((inv) => {
-                      const st = invoiceStateLabelOf(inv.state);
-                      const linkedOrder = ordersById.get(inv.orderId) ?? null;
-                      const linkedRefunded = linkedOrder
-                        ? orderRefundedCents(linkedOrder)
-                        : 0;
-                      const linkedHeld = linkedOrder
-                        ? orderHeldRefundCents(linkedOrder)
-                        : 0;
-                      const linkedNetPaid = linkedOrder
-                        ? Math.max(0, linkedOrder.totalCents - linkedRefunded)
-                        : 0;
-                      const canResubmitRedFlushed =
-                        inv.state === "RED_FLUSHED" && !inv.redAmountVerificationRequired &&
-                        Boolean(linkedOrder) &&
-                        linkedNetPaid > 0 &&
-                        linkedHeld === 0;
-                      const stateText = inv.redAmountVerificationRequired ? "红冲金额待核" :
-                        inv.state === "RED_FLUSHED"
-                          ? canResubmitRedFlushed
-                            ? `已红冲 · 可开 ¥${formatYuan(linkedNetPaid)}`
-                            : linkedOrder && linkedNetPaid > 0 && linkedHeld > 0
-                              ? "已红冲 · 售后完结后可重开"
-                              : "已红冲"
-                          : st.label;
-
-                      const docSummary = describeInvoiceSummary(inv);
-                      const buyerRejectReason = formatBuyerInvoiceReason(
-                        inv.rejectReason,
-                      );
-                      const issuedEvidenceId =
-                        inv.state === "ISSUED" ? inv.evidenceId : undefined;
-
-                      return (
-                        <div key={inv.id} className="sf-profile-card">
-                          <div className="sf-inv-record-main">
-                            <b>
-                              {inv.title} · ¥{formatYuan(inv.amountCents)}
-                            </b>
-                            <p>
-                              关联订单 {shortDocNo(inv.orderId)} · {stateText}
-                              {docSummary.currentBlueInvoiceNo
-                                ? ` · ${docSummary.currentBlueLabel} ${docSummary.currentBlueInvoiceNo}`
-                                : ""}
-                              {!docSummary.isHistoricalRedFlush &&
-                              docSummary.buyerRedFlushSummary
-                                ? ` · ${docSummary.buyerRedFlushSummary}`
-                                : ""}
-                            </p>
-                            {docSummary.isHistoricalRedFlush &&
-                              docSummary.buyerRedFlushSummary && (
-                                <small className="sf-inv-history-note">
-                                  {docSummary.buyerRedFlushSummary}
-                                </small>
-                              )}
-                            {buyerRejectReason && (
-                              <small className="sf-cart-line-warn">
-                                驳回说明：{buyerRejectReason}
-                              </small>
-                            )}
-                            {docSummary.buyerRedFlushReason && (
-                              <small
-                                className={
-                                  docSummary.isHistoricalRedFlush
-                                    ? "sf-inv-history-note"
-                                    : "sf-inv-redflush-note"
-                                }
-                              >
-                                {docSummary.redFlushReasonLabel}：
-                                {docSummary.buyerRedFlushReason}
-                              </small>
-                            )}
-                          </div>
-                          {(inv.invoiceNo || inv.redFlushInvoiceNo || Boolean(inv.history?.length)) && <InvoiceHistory key={inv.id + ":" + inv.version}
-                            load={() => storefrontApi.loadInvoiceDetail(inv.id)}
-                            download={(id, number) => storefrontApi.downloadEvidenceFile(id, number + ".pdf")}
-                            currentState={inv.state}
-                            currentInvoiceNo={inv.invoiceNo} />}
-                          <div className="sf-inv-record-actions">
-                            {issuedEvidenceId && (
-                              <button
-                                type="button"
-                                className="sf-btn sf-btn-outline sf-btn-sm"
-                                onClick={() =>
-                                  void storefrontApi.downloadEvidenceFile(
-                                    issuedEvidenceId,
-                                    `电子发票-${inv.invoiceNo || shortDocNo(inv.orderId)}.pdf`,
-                                  )
-                                }
-                              >
-                                下载发票 PDF
-                              </button>
-                            )}
-                            {canResubmitRedFlushed && linkedOrder && (
-                              <button
-                                type="button"
-                                className="sf-btn sf-btn-primary sf-btn-sm"
-                                onClick={() =>
-                                  setInvoiceModalTarget({
-                                    order: linkedOrder,
-                                    existingInvoice: inv,
-                                  })
-                                }
-                              >
-                                重新开票
-                              </button>
-                            )}
-                            {inv.state === "REJECTED" && linkedOrder && (
-                              <button
-                                type="button"
-                                className="sf-btn sf-btn-outline sf-btn-sm"
-                                onClick={() =>
-                                  setInvoiceModalTarget({
-                                    order: linkedOrder,
-                                    existingInvoice: inv,
-                                  })
-                                }
-                              >
-                                重新申请开票
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : !invoicesError ? (
-                <div className="sf-invoice-records">
-                  <h3>开票申请记录</h3>
-                  <div className="sf-inline-notice">
-                    暂无开票记录
-                  </div>
-                </div>
-              ) : null}
-            </section>
+            <BuyerInvoicesTab
+              key={tabInstanceKey}
+              actionGateRef={actionGateRef}
+              profiles={profiles}
+              invoices={invoices}
+              ordersById={ordersById}
+              invoicesError={queryErrors.invoices}
+              profilesError={queryErrors.profiles}
+              onOpenInvoiceModal={setInvoiceModalTarget}
+              onReload={loadAll}
+              onNotify={onNotify}
+            />
           )}
+          </div>
         </div>
       </div>
 
       <TrackingDetailModal
-        shipment={trackingTarget}
-        loading={trackingLoading}
-        data={trackingData}
-        notice={trackingNotice}
+        shipment={trackingModal.target}
+        loading={trackingModal.loading}
+        data={trackingModal.data}
+        notice={trackingModal.notice}
         onCopy={copyText}
         onClose={closeTrackingModal}
       />
 
       <InvoiceRequestModal
-        order={invoiceModalTarget?.order ?? null}
-        existingInvoice={invoiceModalTarget?.existingInvoice ?? null}
+        order={modalTargets.invoice?.order ?? null}
+        existingInvoice={modalTargets.invoice?.existingInvoice ?? null}
         profiles={profiles}
         onClose={() => setInvoiceModalTarget(null)}
         onSubmitted={loadAll}
@@ -2326,7 +1323,7 @@ export function BuyerCenterView({
       />
 
       <AfterSalesOpenModal
-        order={afOrder}
+        order={modalTargets.afOrder}
         shipments={shipments}
         onClose={() => setAfOrder(null)}
         onSubmitted={async () => {

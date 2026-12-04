@@ -305,4 +305,5 @@ test("B010 regression: in-flight checkout submission renders 提交中… and hi
 });
 
 import "./fe-buyer-center-invariants.test.mjs";
+import "./fe-buyer-center-tabs.test.mjs";
 
