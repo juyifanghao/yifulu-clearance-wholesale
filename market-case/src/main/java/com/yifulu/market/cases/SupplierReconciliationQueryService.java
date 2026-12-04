@@ -18,7 +18,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -40,6 +39,7 @@ public final class SupplierReconciliationQueryService {
     }
 
     private static final int QUERY_PAGE_SIZE = 100;
+    private static final String UNKNOWN_STATE = "UNKNOWN";
     private static final Set<String> MERCHANT_REPORT_PERMISSIONS = Set.of(
             PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP);
 
@@ -51,7 +51,7 @@ public final class SupplierReconciliationQueryService {
             "dispatchState", "orderState", "paymentState",
             "trackingSummary", "createdAt", "pendingAttributionQty", "pendingUnshippedQty", "shippableQty");
 
-    private record ReconciliationRow(
+    public record ReconciliationRow(
             String dispatchId,
             String merchantId,
             String supplierId,
@@ -78,37 +78,6 @@ public final class SupplierReconciliationQueryService {
             String paymentState,
             String trackingSummary,
             Instant createdAt) {
-        Map<String, Object> toMap() {
-            var row = new LinkedHashMap<String, Object>(32);
-            row.put("dispatchId", dispatchId);
-            row.put("merchantId", merchantId);
-            row.put("supplierId", supplierId);
-            row.put("supplierName", supplierName);
-            row.put("orderId", orderId);
-            row.put("scene", scene);
-            row.put("lineId", lineId);
-            row.put("title", title);
-            row.put("supplierSkuCode", supplierSkuCode);
-            row.put("orderedQty", orderedQty);
-            row.put("shippedQty", shippedQty);
-            row.put("receivedQty", receivedQty);
-            row.put("refundedQty", refundedQty);
-            row.put("pendingAttributionQty", pendingAttributionQty);
-            row.put("pendingUnshippedQty", pendingUnshippedQty);
-            row.put("shippableQty", shippableQty);
-            row.put("netShippedQty", netShippedQty);
-            row.put("netReceivedQty", netReceivedQty);
-            row.put("unitCostCents", unitCostCents);
-            row.put("shippedCostCents", shippedCostCents);
-            row.put("receivedCostCents", receivedCostCents);
-            row.put("dispatchState", dispatchState);
-            row.put("orderState", orderState);
-            row.put("paymentState", paymentState);
-            row.put("trackingSummary", trackingSummary);
-            row.put("createdAt", createdAt);
-            return row;
-        }
-
         List<Object> csvCells() {
             return Arrays.asList(
                     dispatchId, merchantId, supplierId, supplierName, orderId, scene,
@@ -120,7 +89,7 @@ public final class SupplierReconciliationQueryService {
         }
     }
 
-    private record ReconciliationSummary(
+    public record ReconciliationSummary(
             int rowCount,
             long orderedQty,
             long shippedQty,
@@ -133,49 +102,17 @@ public final class SupplierReconciliationQueryService {
             long netReceivedQty,
             Long estimatedShippedCostCents,
             Long estimatedReceivedCostCents,
-            int refundedOrderCount) {
-        Map<String, Object> toMap() {
-            var summary = new LinkedHashMap<String, Object>(16);
-            summary.put("rowCount", rowCount);
-            summary.put("orderedQty", orderedQty);
-            summary.put("shippedQty", shippedQty);
-            summary.put("receivedQty", receivedQty);
-            summary.put("refundedQty", refundedQty);
-            summary.put("pendingAttributionQty", pendingAttributionQty);
-            summary.put("pendingUnshippedQty", pendingUnshippedQty);
-            summary.put("shippableQty", shippableQty);
-            summary.put("netShippedQty", netShippedQty);
-            summary.put("netReceivedQty", netReceivedQty);
-            summary.put("estimatedShippedCostCents", estimatedShippedCostCents);
-            summary.put("estimatedReceivedCostCents", estimatedReceivedCostCents);
-            summary.put("refundedOrderCount", refundedOrderCount);
-            return summary;
-        }
-    }
+            int refundedOrderCount) {}
 
-    private record ReconciliationReport(
+    public record ReconciliationReport(
             String merchantId,
             String supplierId,
             Instant generatedAt,
             ReconciliationSummary summary,
-            List<ReconciliationRow> rows) {
-        Map<String, Object> toMap() {
-            var mappedRows = new ArrayList<Map<String, Object>>(rows.size());
-            for (var row : rows) {
-                mappedRows.add(row.toMap());
-            }
-            var out = new LinkedHashMap<String, Object>(8);
-            out.put("merchantId", merchantId);
-            out.put("supplierId", supplierId);
-            out.put("generatedAt", generatedAt);
-            out.put("summary", summary.toMap());
-            out.put("rows", mappedRows);
-            return out;
-        }
-    }
+            List<ReconciliationRow> rows) {}
 
-    public Map<String, Object> report(Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
-        return buildReport(actor, merchantId, supplierId, from, to).toMap();
+    public ReconciliationReport report(Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
+        return buildReport(actor, merchantId, supplierId, from, to);
     }
 
     public String reportCsv(Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
@@ -322,8 +259,8 @@ public final class SupplierReconciliationQueryService {
             Map<String, String> supplierNames,
             Map<String, List<Shipment>> dropshipShipmentsByOrder) {
         TradeOrder order = tx.find(TradeOrder.class, dispatch.orderId()).orElse(null);
-        String orderState = order == null ? "UNKNOWN" : order.state();
-        String paymentState = order == null ? "UNKNOWN" : order.paymentState();
+        String orderState = order == null ? UNKNOWN_STATE : order.state();
+        String paymentState = order == null ? UNKNOWN_STATE : order.paymentState();
         Map<String, Integer> orderReceivedQty = order == null ? Map.of() : order.received();
         Map<String, Integer> paidRefundQty = order == null ? Map.of() : order.refundBudget().paidQty();
         Map<String, Integer> inTransitRefundQty = order == null
@@ -491,23 +428,8 @@ public final class SupplierReconciliationQueryService {
         return sb.toString();
     }
 
-    public String toCsv(Map<String, Object> report) {
-        var sb = new StringBuilder("\uFEFF");
-        sb.append(String.join(",", CSV_HEADERS)).append("\r\n");
-        if (report != null && report.get("rows") instanceof List<?> rawRows) {
-            for (Object item : rawRows) {
-                if (!(item instanceof Map<?, ?> rowMap)) {
-                    continue;
-                }
-                for (int i = 0; i < CSV_HEADERS.size(); i++) {
-                    if (i > 0)
-                        sb.append(',');
-                    sb.append(csvCell(rowMap.get(CSV_HEADERS.get(i))));
-                }
-                sb.append("\r\n");
-            }
-        }
-        return sb.toString();
+    public String toCsv(ReconciliationReport report) {
+        return formatTypedRows(report == null || report.rows() == null ? List.of() : report.rows());
     }
 
     public static String csvCell(Object val) {
