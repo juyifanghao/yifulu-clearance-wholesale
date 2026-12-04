@@ -22,12 +22,18 @@ import com.yifulu.market.domain.wholesale.model.aggregate.MixedBatchPolicy;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.types.CommonErrorCode;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /** 公共目录单品/详情读模型组装、同款兄弟 SKU 聚合及批内快照只读缓存。 */
 final class CatalogDetailHydrator {
@@ -57,18 +63,78 @@ final class CatalogDetailHydrator {
             this.source = Objects.requireNonNull(source);
         }
 
+        private static boolean isSharedType(Class<?> type) {
+            return type == Merchant.class
+                    || type == Storefront.class
+                    || type == Category.class
+                    || type == MixedBatchPolicy.class
+                    || type == Supplier.class;
+        }
+
+        <T extends Aggregate> void putAllLoaded(
+                Class<T> type, Collection<String> requestedIds, Map<String, T> loaded) {
+            if (requestedIds == null || requestedIds.isEmpty()) {
+                return;
+            }
+            var cache = byType.computeIfAbsent(type, ignored -> new HashMap<>());
+            for (String id : requestedIds) {
+                if (id != null && !id.isBlank()) {
+                    cache.put(id, Optional.ofNullable(loaded.get(id)));
+                }
+            }
+        }
+
         @Override
         public <T extends Aggregate> Optional<T> find(Class<T> type, String id) {
-            if (type != Merchant.class
-                    && type != Storefront.class
-                    && type != Category.class
-                    && type != MixedBatchPolicy.class
-                    && type != Supplier.class) {
+            var cache = byType.get(type);
+            if (cache != null && cache.containsKey(id)) {
+                return cache.get(id).map(type::cast);
+            }
+            if (!isSharedType(type)) {
                 return source.find(type, id);
             }
             return byType.computeIfAbsent(type, ignored -> new HashMap<>())
                     .computeIfAbsent(id, key -> source.find(type, key))
                     .map(type::cast);
+        }
+
+        @Override
+        public <T extends Aggregate> Map<String, T> findAll(Class<T> type, Collection<String> ids) {
+            if (ids == null || ids.isEmpty()) {
+                return Map.of();
+            }
+            var missing = collectUncachedIds(type, ids);
+            if (!missing.isEmpty()) {
+                putAllLoaded(type, missing, source.findAll(type, missing));
+            }
+            return collectCachedMatches(type, ids);
+        }
+
+        private <T extends Aggregate> Set<String> collectUncachedIds(Class<T> type, Collection<String> ids) {
+            var cache = byType.get(type);
+            var missing = new LinkedHashSet<String>();
+            for (String id : ids) {
+                if (id != null && !id.isBlank() && (cache == null || !cache.containsKey(id))) {
+                    missing.add(id);
+                }
+            }
+            return missing;
+        }
+
+        private <T extends Aggregate> Map<String, T> collectCachedMatches(
+                Class<T> type, Collection<String> ids) {
+            var cache = byType.getOrDefault(type, Map.of());
+            var out = new LinkedHashMap<String, T>();
+            for (String id : ids) {
+                if (id == null || id.isBlank() || out.containsKey(id)) {
+                    continue;
+                }
+                var cached = cache.get(id);
+                if (cached != null && cached.isPresent()) {
+                    out.put(id, type.cast(cached.get()));
+                }
+            }
+            return Collections.unmodifiableMap(out);
         }
 
         @Override
@@ -89,6 +155,112 @@ final class CatalogDetailHydrator {
 
     ReadRepository newPageFacts(ReadRepository source) {
         return new PageFacts(source);
+    }
+
+    PageFacts prefetchCatalogPage(ReadRepository source, Collection<String> listingIds) {
+        PageFacts pageFacts = source instanceof PageFacts existing ? existing : new PageFacts(source);
+        if (listingIds == null || listingIds.isEmpty()) {
+            return pageFacts;
+        }
+        var listings = pageFacts.findAll(Listing.class, listingIds);
+        var activeListings = filterPublishedSceneEnabled(listings.values());
+        if (activeListings.isEmpty()) {
+            return pageFacts;
+        }
+        var stockIds = new LinkedHashSet<String>();
+        var merchantIds = new LinkedHashSet<String>();
+        for (var listing : activeListings) {
+            stockIds.add(listing.stockId());
+            merchantIds.add(listing.merchantId());
+        }
+        pageFacts.findAll(InventoryItem.class, stockIds);
+        var merchants = pageFacts.findAll(Merchant.class, merchantIds);
+        prefetchActiveMerchantTargets(pageFacts, activeListings, merchants);
+        return pageFacts;
+    }
+
+    private List<Listing> filterPublishedSceneEnabled(Collection<Listing> listings) {
+        var active = new ArrayList<Listing>(listings.size());
+        for (var listing : listings) {
+            if (listing.stateEnum() == ListingState.PUBLISHED
+                    && runtime.settings().isSceneEnabled(listing.scene())) {
+                active.add(listing);
+            }
+        }
+        return active;
+    }
+
+    private void prefetchActiveMerchantTargets(
+            PageFacts pageFacts, List<Listing> activeListings, Map<String, Merchant> merchants) {
+        var activeMerchantIds = new LinkedHashSet<String>();
+        var wholesaleIds = new LinkedHashSet<String>();
+        var clearanceIds = new LinkedHashSet<String>();
+        for (var listing : activeListings) {
+            var merchant = merchants.get(listing.merchantId());
+            if (merchant == null
+                    || merchant.stateEnum() != MerchantState.ACTIVE
+                    || !runtime.settings().isSellerTypeAllowed(merchant.sellerType())) {
+                continue;
+            }
+            activeMerchantIds.add(merchant.id());
+            if (listing.sceneEnum() == MarketScene.CLEARANCE) {
+                clearanceIds.add(listing.targetId());
+            } else {
+                wholesaleIds.add(listing.targetId());
+            }
+        }
+        pageFacts.findAll(Storefront.class, activeMerchantIds);
+        var offers = pageFacts.findAll(WholesaleOffer.class, wholesaleIds);
+        var lots = pageFacts.findAll(ClearanceLot.class, clearanceIds);
+        prefetchTargetDependencies(pageFacts, offers.values(), lots.values());
+    }
+
+    private void prefetchTargetDependencies(
+            PageFacts pageFacts, Collection<WholesaleOffer> offers, Collection<ClearanceLot> lots) {
+        var categories = new LinkedHashSet<String>();
+        var mixedGroupIds = new LinkedHashSet<String>();
+        var supplierIds = new LinkedHashSet<String>();
+        for (var offer : offers) {
+            addStrippedIfPresent(categories, offer.category());
+            if (!offer.mixedGroupId().isBlank()) {
+                mixedGroupIds.add(offer.mixedGroupId());
+            }
+            if (offer.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP && !offer.supplierId().isBlank()) {
+                supplierIds.add(offer.supplierId());
+            }
+        }
+        for (var lot : lots) {
+            addStrippedIfPresent(categories, lot.category());
+            if (lot.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP && !lot.supplierId().isBlank()) {
+                supplierIds.add(lot.supplierId());
+            }
+        }
+        prefetchCategoryHierarchy(pageFacts, categories);
+        pageFacts.findAll(MixedBatchPolicy.class, mixedGroupIds);
+        pageFacts.findAll(Supplier.class, supplierIds);
+    }
+
+    private void prefetchCategoryHierarchy(PageFacts pageFacts, Set<String> initialCategories) {
+        var visited = new HashSet<String>();
+        Set<String> pending = initialCategories;
+        while (!pending.isEmpty()) {
+            visited.addAll(pending);
+            var loaded = pageFacts.findAll(Category.class, pending);
+            var nextPending = new LinkedHashSet<String>();
+            for (var category : loaded.values()) {
+                String parent = category.parentCode();
+                if (parent != null && !parent.isBlank() && !visited.contains(parent.strip())) {
+                    nextPending.add(parent.strip());
+                }
+            }
+            pending = nextPending;
+        }
+    }
+
+    private static void addStrippedIfPresent(Set<String> target, String value) {
+        if (value != null && !value.isBlank()) {
+            target.add(value.strip());
+        }
     }
 
     CatalogItemView hydrateDetail(CatalogReadRepository tx, String id) {

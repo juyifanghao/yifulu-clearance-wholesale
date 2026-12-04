@@ -234,6 +234,7 @@ public final class CatalogQueryService {
             String initialCursor) {
         var views = new ArrayList<CatalogItemView>(CATALOG_PAGE_LIMIT);
         var legacyAvailability = new ArrayList<CatalogDetailHydrator.LegacyAvailability>();
+        var pageFacts = detailHydrator.newPageFacts(tx);
         String scanCursor = initialCursor;
         String nextCursor = null;
         while (views.size() < CATALOG_PAGE_LIMIT) {
@@ -244,19 +245,18 @@ public final class CatalogQueryService {
                 nextCursor = null;
                 break;
             }
-            var pageFacts = detailHydrator.newPageFacts(tx);
+            detailHydrator.prefetchCatalogPage(pageFacts, batchIds);
             for (int index = 0; index < batchIds.size(); index++) {
                 String id = batchIds.get(index);
                 var view = detailHydrator.publicView(
-                        pageFacts, tx.get(Listing.class, id), views.size(), legacyAvailability);
-                if (view != null) {
-                    views.add(view);
-                    if (views.size() == CATALOG_PAGE_LIMIT) {
-                        nextCursor = ((index + 1) < batchIds.size() || batchIds.size() == CATALOG_PAGE_LIMIT)
-                                ? id
-                                : null;
-                        break;
-                    }
+                        pageFacts, pageFacts.get(Listing.class, id), views.size(), legacyAvailability);
+                if (view == null) {
+                    continue;
+                }
+                views.add(view);
+                if (views.size() == CATALOG_PAGE_LIMIT) {
+                    nextCursor = hasMoreAfter(index, batchIds.size()) ? id : null;
+                    break;
                 }
             }
             if (views.size() == CATALOG_PAGE_LIMIT) {
@@ -270,6 +270,10 @@ public final class CatalogQueryService {
         }
         detailHydrator.applyLegacyAvailability(tx, views, legacyAvailability);
         return new ReadPage(views, nextCursor);
+    }
+
+    private static boolean hasMoreAfter(int currentIndex, int batchSize) {
+        return (currentIndex + 1) < batchSize || batchSize == CATALOG_PAGE_LIMIT;
     }
 
     public CatalogItemView detail(String id) {
