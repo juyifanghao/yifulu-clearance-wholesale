@@ -253,65 +253,46 @@ public final class TrustedProxyResolver {
         }
         String leftStr = doubleColon >= 0 ? ipv6Literal.substring(0, doubleColon) : ipv6Literal;
         String rightStr = doubleColon >= 0 ? ipv6Literal.substring(doubleColon + 2) : null;
-
         String[] leftTokens = leftStr.isEmpty() ? new String[0] : leftStr.split(":", -1);
         String[] rightTokens = (rightStr == null || rightStr.isEmpty()) ? new String[0] : rightStr.split(":", -1);
 
         int[] hextets = new int[8];
-        int leftCount = 0;
-        for (int i = 0; i < leftTokens.length; i++) {
-            String tok = leftTokens[i];
-            if (doubleColon < 0 && i == leftTokens.length - 1 && tok.indexOf('.') >= 0) {
-                byte[] v4 = parseIpv4(tok);
-                if (v4 == null || leftCount + 2 != 8) {
-                    return null;
-                }
-                hextets[leftCount++] = ((v4[0] & 0xFF) << 8) | (v4[1] & 0xFF);
-                hextets[leftCount++] = ((v4[2] & 0xFF) << 8) | (v4[3] & 0xFF);
-            } else {
-                int h = parseHextet(tok);
-                if (h < 0 || leftCount >= 8) {
-                    return null;
-                }
-                hextets[leftCount++] = h;
-            }
-        }
-
-        if (doubleColon < 0) {
-            if (leftCount != 8) {
-                return null;
-            }
-            return hextetsToBytes(hextets);
-        }
-
-        int[] rightHextets = new int[8];
-        int rightCount = 0;
-        for (int i = 0; i < rightTokens.length; i++) {
-            String tok = rightTokens[i];
-            if (i == rightTokens.length - 1 && tok.indexOf('.') >= 0) {
-                byte[] v4 = parseIpv4(tok);
-                if (v4 == null || rightCount + 2 > 7) {
-                    return null;
-                }
-                rightHextets[rightCount++] = ((v4[0] & 0xFF) << 8) | (v4[1] & 0xFF);
-                rightHextets[rightCount++] = ((v4[2] & 0xFF) << 8) | (v4[3] & 0xFF);
-            } else {
-                int h = parseHextet(tok);
-                if (h < 0 || rightCount >= 7) {
-                    return null;
-                }
-                rightHextets[rightCount++] = h;
-            }
-        }
-
-        if (leftCount + rightCount > 7) {
+        int leftCount = parseIpv6Segment(leftTokens, doubleColon < 0, 8, hextets);
+        if (leftCount < 0) {
             return null;
         }
-        int rightStart = 8 - rightCount;
-        for (int i = 0; i < rightCount; i++) {
-            hextets[rightStart + i] = rightHextets[i];
+        if (doubleColon < 0) {
+            return leftCount == 8 ? hextetsToBytes(hextets) : null;
         }
+        int[] rightHextets = new int[8];
+        int rightCount = parseIpv6Segment(rightTokens, true, 7, rightHextets);
+        if (rightCount < 0 || leftCount + rightCount > 7) {
+            return null;
+        }
+        System.arraycopy(rightHextets, 0, hextets, 8 - rightCount, rightCount);
         return hextetsToBytes(hextets);
+    }
+
+    private static int parseIpv6Segment(String[] tokens, boolean allowEmbeddedIpv4, int maxHextets, int[] target) {
+        int count = 0;
+        for (int i = 0; i < tokens.length; i++) {
+            String tok = tokens[i];
+            if (allowEmbeddedIpv4 && i == tokens.length - 1 && tok.indexOf('.') >= 0) {
+                byte[] v4 = parseIpv4(tok);
+                if (v4 == null || count + 2 > maxHextets) {
+                    return -1;
+                }
+                target[count++] = ((v4[0] & 0xFF) << 8) | (v4[1] & 0xFF);
+                target[count++] = ((v4[2] & 0xFF) << 8) | (v4[3] & 0xFF);
+            } else {
+                int h = parseHextet(tok);
+                if (h < 0 || count >= maxHextets) {
+                    return -1;
+                }
+                target[count++] = h;
+            }
+        }
+        return count;
     }
 
     private static int parseHextet(String tok) {
