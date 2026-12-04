@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { QueryErrorBanner } from "../../../components/ui";
 import { resolveQuoteValidity } from "../../../domain/clearanceValidity";
 import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
@@ -27,10 +27,10 @@ import type {
   CheckoutSelection,
   ShopDetail,
 } from "../storefrontTypes";
-import { createKeyedActionGate } from "./buyerCenterGuards";
+import type { KeyedActionGate } from "./buyerCenterGuards";
 
 export function BuyerInquiriesTab({
-  userId,
+  actionGateRef,
   initialInquirySubTab,
   quotes,
   appointments,
@@ -46,7 +46,7 @@ export function BuyerInquiriesTab({
   onDataChanged,
   onNotify,
 }: {
-  userId?: string;
+  actionGateRef: MutableRefObject<KeyedActionGate>;
   initialInquirySubTab: BuyerInquirySubTab;
   quotes: BuyerQuote[];
   appointments: BuyerAppointment[];
@@ -65,22 +65,18 @@ export function BuyerInquiriesTab({
   const [inquirySubTab, setInquirySubTab] =
     useState<BuyerInquirySubTab>(initialInquirySubTab);
   const [actionBusyId, setActionBusyId] = useState("");
-  const actionGateRef = useRef(createKeyedActionGate());
+  const tabMountedRef = useRef(true);
 
   useEffect(() => {
     setInquirySubTab(initialInquirySubTab);
   }, [initialInquirySubTab]);
 
   useEffect(() => {
-    const gate = actionGateRef.current;
-    gate.activate();
-    return () => gate.dispose();
+    tabMountedRef.current = true;
+    return () => {
+      tabMountedRef.current = false;
+    };
   }, []);
-
-  useEffect(() => {
-    actionGateRef.current.resetSession();
-    setActionBusyId("");
-  }, [userId]);
 
   const runLocked = (
     lockKey: string,
@@ -88,6 +84,7 @@ export function BuyerInquiriesTab({
     task: (epoch: number) => Promise<void>,
   ) =>
     actionGateRef.current.runExclusive(lockKey, task, (busy) => {
+      if (!tabMountedRef.current) return;
       setActionBusyId((prev) => (busy ? busyId : prev === busyId ? "" : prev));
     });
 

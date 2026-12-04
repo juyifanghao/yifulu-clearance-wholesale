@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { QueryErrorBanner } from "../../../components/ui";
 import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
@@ -12,16 +12,18 @@ import {
 } from "../storefrontFormat";
 import { InlinePopconfirm } from "../StorefrontWidgets";
 import type { BuyerAfterSales, ShopDetail } from "../storefrontTypes";
-import { createKeyedActionGate } from "./buyerCenterGuards";
+import type { KeyedActionGate } from "./buyerCenterGuards";
 import { allocationYuan } from "./buyerCenterModels";
 
 export function BuyerAfterSalesTab({
+  actionGateRef,
   afterSales,
   shopsById,
   afterSalesError,
   onReload,
   onNotify,
 }: {
+  actionGateRef: MutableRefObject<KeyedActionGate>;
   afterSales: BuyerAfterSales[];
   shopsById: Record<string, ShopDetail>;
   afterSalesError: QueryErrorInfo | null;
@@ -35,12 +37,13 @@ export function BuyerAfterSalesTab({
   const [disputeTargetId, setDisputeTargetId] = useState("");
   const [disputeReason, setDisputeReason] = useState("");
   const [actionBusyId, setActionBusyId] = useState("");
-  const actionGateRef = useRef(createKeyedActionGate());
+  const tabMountedRef = useRef(true);
 
   useEffect(() => {
-    const gate = actionGateRef.current;
-    gate.activate();
-    return () => gate.dispose();
+    tabMountedRef.current = true;
+    return () => {
+      tabMountedRef.current = false;
+    };
   }, []);
 
   const runLocked = (
@@ -49,6 +52,7 @@ export function BuyerAfterSalesTab({
     task: (epoch: number) => Promise<void>,
   ) =>
     actionGateRef.current.runExclusive(lockKey, task, (busy) => {
+      if (!tabMountedRef.current) return;
       setActionBusyId((prev) => (busy ? busyId : prev === busyId ? "" : prev));
     });
 
@@ -77,14 +81,16 @@ export function BuyerAfterSalesTab({
         );
         if (!actionGateRef.current.isCurrent(epoch)) return;
         onNotify("退货物流单号已提交", "success");
-        setReturnTargetId("");
-        setReturnTracking("");
-        setReturnFormError("");
+        if (tabMountedRef.current) {
+          setReturnTargetId("");
+          setReturnTracking("");
+          setReturnFormError("");
+        }
         await onReload();
       } catch (cause) {
         if (!actionGateRef.current.isCurrent(epoch)) return;
         const message = translateStorefrontError(cause);
-        setReturnFormError(message);
+        if (tabMountedRef.current) setReturnFormError(message);
         onNotify(message, "warning");
         const code = (cause as { code?: string })?.code;
         if (
@@ -102,8 +108,10 @@ export function BuyerAfterSalesTab({
         await storefrontApi.disputeAfterSales(afId, disputeReason.trim());
         if (!actionGateRef.current.isCurrent(epoch)) return;
         onNotify("已提交平台客服仲裁", "success");
-        setDisputeTargetId("");
-        setDisputeReason("");
+        if (tabMountedRef.current) {
+          setDisputeTargetId("");
+          setDisputeReason("");
+        }
         await onReload();
       } catch (cause) {
         if (actionGateRef.current.isCurrent(epoch)) {

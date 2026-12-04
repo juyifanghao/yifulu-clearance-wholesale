@@ -1,15 +1,23 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type MutableRefObject,
+} from "react";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
-import { createKeyedActionGate } from "./buyerCenterGuards";
+import type { KeyedActionGate } from "./buyerCenterGuards";
 import {
   INITIAL_STANDALONE_INVOICE_DRAFT,
   type StandaloneInvoiceDraft,
 } from "./buyerCenterModels";
 
 export function BuyerInvoiceProfileForm({
+  actionGateRef,
   onSaved,
   onNotify,
 }: {
+  actionGateRef: MutableRefObject<KeyedActionGate>;
   onSaved: () => Promise<void>;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
@@ -18,12 +26,13 @@ export function BuyerInvoiceProfileForm({
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const actionGateRef = useRef(createKeyedActionGate());
+  const formMountedRef = useRef(true);
 
   useEffect(() => {
-    const gate = actionGateRef.current;
-    gate.activate();
-    return () => gate.dispose();
+    formMountedRef.current = true;
+    return () => {
+      formMountedRef.current = false;
+    };
   }, []);
 
   const patchDraft = <K extends keyof StandaloneInvoiceDraft>(
@@ -38,7 +47,7 @@ export function BuyerInvoiceProfileForm({
     await actionGateRef.current.runExclusive(
       "saveProfile",
       async (epoch) => {
-        setError("");
+        if (formMountedRef.current) setError("");
         try {
           await storefrontApi.saveInvoiceProfile({
             invoiceType: draft.invoiceType,
@@ -54,15 +63,20 @@ export function BuyerInvoiceProfileForm({
           });
           if (!actionGateRef.current.isCurrent(epoch)) return;
           onNotify("开票抬头已保存", "success");
-          setDraft(INITIAL_STANDALONE_INVOICE_DRAFT);
+          if (formMountedRef.current) {
+            setDraft(INITIAL_STANDALONE_INVOICE_DRAFT);
+          }
           await onSaved();
         } catch (cause) {
           if (actionGateRef.current.isCurrent(epoch)) {
-            setError(translateStorefrontError(cause, "保存开票抬头失败"));
+            const msg = translateStorefrontError(cause, "保存开票抬头失败");
+            if (formMountedRef.current) setError(msg);
           }
         }
       },
-      setBusy,
+      (nextBusy) => {
+        if (formMountedRef.current) setBusy(nextBusy);
+      },
     );
   };
 

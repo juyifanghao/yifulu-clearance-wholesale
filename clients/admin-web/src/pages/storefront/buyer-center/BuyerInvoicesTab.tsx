@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { InvoiceHistory } from "../../../components/InvoiceHistory";
 import { QueryErrorBanner } from "../../../components/ui";
 import {
@@ -21,11 +21,12 @@ import type {
   InvoiceProfileItem,
   InvoiceRequestItem,
 } from "../storefrontTypes";
-import { createKeyedActionGate } from "./buyerCenterGuards";
+import type { KeyedActionGate } from "./buyerCenterGuards";
 import { BuyerInvoiceProfileForm } from "./BuyerInvoiceProfileForm";
 import type { InvoiceModalTarget } from "./buyerCenterModels";
 
 export function BuyerInvoicesTab({
+  actionGateRef,
   profiles,
   invoices,
   ordersById,
@@ -35,6 +36,7 @@ export function BuyerInvoicesTab({
   onReload,
   onNotify,
 }: {
+  actionGateRef: MutableRefObject<KeyedActionGate>;
   profiles: InvoiceProfileItem[];
   invoices: InvoiceRequestItem[];
   ordersById: Map<string, BuyerOrder>;
@@ -46,12 +48,13 @@ export function BuyerInvoicesTab({
 }) {
   const [showProfileCreator, setShowProfileCreator] = useState(false);
   const [actionBusyId, setActionBusyId] = useState("");
-  const actionGateRef = useRef(createKeyedActionGate());
+  const tabMountedRef = useRef(true);
 
   useEffect(() => {
-    const gate = actionGateRef.current;
-    gate.activate();
-    return () => gate.dispose();
+    tabMountedRef.current = true;
+    return () => {
+      tabMountedRef.current = false;
+    };
   }, []);
 
   const handleDeleteInvoiceProfile = (profileId: string) =>
@@ -70,6 +73,7 @@ export function BuyerInvoicesTab({
         }
       },
       (busy) => {
+        if (!tabMountedRef.current) return;
         const busyId = `del_prof_${profileId}`;
         setActionBusyId((prev) =>
           busy ? busyId : prev === busyId ? "" : prev,
@@ -102,8 +106,9 @@ export function BuyerInvoicesTab({
 
       {showProfileCreator && (
         <BuyerInvoiceProfileForm
+          actionGateRef={actionGateRef}
           onSaved={async () => {
-            setShowProfileCreator(false);
+            if (tabMountedRef.current) setShowProfileCreator(false);
             await onReload();
           }}
           onNotify={onNotify}

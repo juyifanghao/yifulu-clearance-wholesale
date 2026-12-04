@@ -434,3 +434,244 @@ test("BuyerCenterView characterization: renders orders, inquiries, after-sales, 
     "buyer invoices tab must sanitize internal refund_as_* IDs",
   );
 });
+
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test("W2C-08a regression: accepting ISSUED quote across async Deferred reload still invokes onDataChanged and onCheckoutWithQuote", async (t) => {
+  stubFullFixtures(t);
+  let loadCount = 0;
+  const reloadDeferred = createDeferred();
+  const baseOrders = await storefrontApi.loadBuyerOrders();
+  t.mock.method(storefrontApi, "loadBuyerOrders", () => {
+    loadCount += 1;
+    if (loadCount === 1) return Promise.resolve(baseOrders);
+    return reloadDeferred.promise;
+  });
+  let acceptCalls = 0;
+  t.mock.method(storefrontApi, "acceptQuotation", async () => {
+    acceptCalls += 1;
+    return {};
+  });
+
+  let dataChangedCalls = 0;
+  const checkoutCalls = [];
+  const view = mountBuyerCenter(t, {
+    ...baseProps("quotes"),
+    onDataChanged: () => {
+      dataChangedCalls += 1;
+    },
+    onCheckoutWithQuote: (selections) => {
+      checkoutCalls.push(selections);
+    },
+  });
+  await view.render({});
+
+  const acceptBtn = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("接受报价并下单"),
+  );
+  assert.equal(Boolean(acceptBtn), true, "accept quote button must render");
+
+  let acceptPromise;
+  await act(async () => {
+    acceptPromise = getReactProps(acceptBtn).onClick();
+    await flushMicrotasks();
+  });
+  assert.equal(acceptCalls, 1);
+
+  await act(async () => {
+    reloadDeferred.resolve(baseOrders);
+    await acceptPromise;
+    await flushMicrotasks();
+  });
+
+  assert.equal(
+    dataChangedCalls,
+    1,
+    "onDataChanged must fire after async reload completes",
+  );
+  assert.equal(
+    checkoutCalls.length,
+    1,
+    "onCheckoutWithQuote must fire after async reload completes",
+  );
+});
+
+test("W2C-08a regression: cancelling appointment across async Deferred reload preserves appointments sub-tab and invokes onDataChanged", async (t) => {
+  stubFullFixtures(t);
+  let loadCount = 0;
+  const reloadDeferred = createDeferred();
+  const baseOrders = await storefrontApi.loadBuyerOrders();
+  t.mock.method(storefrontApi, "loadBuyerOrders", () => {
+    loadCount += 1;
+    if (loadCount === 1) return Promise.resolve(baseOrders);
+    return reloadDeferred.promise;
+  });
+  t.mock.method(storefrontApi, "cancelAppointment", async () => ({}));
+
+  let dataChangedCalls = 0;
+  const view = mountBuyerCenter(t, {
+    ...baseProps("quotes"),
+    onDataChanged: () => {
+      dataChangedCalls += 1;
+    },
+  });
+  await view.render({});
+
+  const aptTabBtn = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("预约看货记录"),
+  );
+  await act(async () => {
+    getReactProps(aptTabBtn).onClick();
+    await flushMicrotasks();
+  });
+
+  const cancelBtn = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("取消预约"),
+  );
+  assert.equal(Boolean(cancelBtn), true, "cancel appointment button must render");
+
+  let cancelPromise;
+  await act(async () => {
+    cancelPromise = getReactProps(cancelBtn).onClick();
+    await flushMicrotasks();
+  });
+
+  await act(async () => {
+    reloadDeferred.resolve(baseOrders);
+    await cancelPromise;
+    await flushMicrotasks();
+  });
+
+  const aptTabAfter = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("预约看货记录"),
+  );
+  assert.equal(
+    aptTabAfter?.getAttribute("aria-selected"),
+    "true",
+    "appointments sub-tab must stay selected after async reload",
+  );
+  assert.equal(
+    dataChangedCalls,
+    1,
+    "onDataChanged must fire after cancelling appointment across async reload",
+  );
+});
+
+test("W2C-08a regression: shared actionGate preserves in-flight mutex across tab switches and invoice form collapse/reopen", async (t) => {
+  stubFullFixtures(t);
+  const slowWithdraw = createDeferred();
+  const slowSaveProfile = createDeferred();
+  let withdrawCalls = 0;
+  let saveProfileCalls = 0;
+  t.mock.method(storefrontApi, "withdrawQuote", () => {
+    withdrawCalls += 1;
+    return slowWithdraw.promise;
+  });
+  t.mock.method(storefrontApi, "saveInvoiceProfile", () => {
+    saveProfileCalls += 1;
+    return slowSaveProfile.promise;
+  });
+
+  const view = mountBuyerCenter(t, baseProps("quotes"));
+  await view.render({});
+
+  // Start slow withdrawQuote on quotes tab
+  const withdrawBtn1 = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("撤回询价"),
+  );
+  await act(async () => {
+    getReactProps(withdrawBtn1).onClick();
+    await flushMicrotasks();
+  });
+  const confirmWithdraw1 = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "确定",
+  );
+  let withdrawPromise;
+  await act(async () => {
+    withdrawPromise = getReactProps(confirmWithdraw1).onClick();
+    await flushMicrotasks();
+  });
+  assert.equal(withdrawCalls, 1);
+
+  // Switch tab quotes -> invoices -> quotes while withdrawQuote is still in flight
+  await view.render({ activeTab: "invoices" });
+  await view.render({ activeTab: "quotes" });
+
+  const withdrawBtn2 = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("撤回询价"),
+  );
+  await act(async () => {
+    getReactProps(withdrawBtn2).onClick();
+    await flushMicrotasks();
+  });
+  const confirmWithdraw2 = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "确定",
+  );
+  await act(async () => {
+    await getReactProps(confirmWithdraw2).onClick();
+    await flushMicrotasks();
+  });
+  assert.equal(
+    withdrawCalls,
+    1,
+    "in-flight withdrawQuote mutex must survive tab switches",
+  );
+
+  // Also test invoice profile form collapse + reopen during in-flight saveInvoiceProfile
+  await view.render({ activeTab: "invoices" });
+  const toggleBtn1 = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("新增开票抬头"),
+  );
+  await act(async () => {
+    getReactProps(toggleBtn1).onClick();
+    await flushMicrotasks();
+  });
+  const form1 = walkElements(view.container).find((el) => el.tagName === "FORM");
+  let savePromise;
+  await act(async () => {
+    savePromise = getReactProps(form1).onSubmit({ preventDefault() {} });
+    await flushMicrotasks();
+  });
+  assert.equal(saveProfileCalls, 1);
+
+  // Collapse and reopen profile creator while save is still in flight
+  const collapseBtn = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("收起新增表单"),
+  );
+  await act(async () => {
+    getReactProps(collapseBtn).onClick();
+    await flushMicrotasks();
+  });
+  const reopenBtn = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("新增开票抬头"),
+  );
+  await act(async () => {
+    getReactProps(reopenBtn).onClick();
+    await flushMicrotasks();
+  });
+  const form2 = walkElements(view.container).find((el) => el.tagName === "FORM");
+  await act(async () => {
+    await getReactProps(form2).onSubmit({ preventDefault() {} });
+    await flushMicrotasks();
+  });
+  assert.equal(
+    saveProfileCalls,
+    1,
+    "in-flight saveInvoiceProfile mutex must survive form collapse/reopen",
+  );
+
+  await act(async () => {
+    slowWithdraw.resolve({});
+    slowSaveProfile.resolve({});
+    await Promise.all([withdrawPromise, savePromise]);
+    await flushMicrotasks();
+  });
+});

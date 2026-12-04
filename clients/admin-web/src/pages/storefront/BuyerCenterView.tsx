@@ -619,12 +619,14 @@ export function BuyerCenterView({
         <div className="sf-center-main">
           {error && <div className="sf-inline-alert">{error}</div>}
 
-          {loading ? (
+          {loading && (
             <div className="sf-state-box">
               <div className="sf-spinner" />
               <p>正在同步订单与单据…</p>
             </div>
-          ) : activeTab === "orders" ? (
+          )}
+          <div hidden={loading}>
+          {activeTab === "orders" ? (
             <section className="sf-center-panel">
               <div className="sf-order-toolbar">
                 <div className="sf-order-filter-tabs" role="tablist">
@@ -1252,7 +1254,7 @@ export function BuyerCenterView({
           ) : activeTab === "quotes" ? (
             <BuyerInquiriesTab
               key={tabInstanceKey}
-              userId={userId}
+              actionGateRef={actionGateRef}
               initialInquirySubTab={initialInquirySubTab}
               quotes={quotes}
               appointments={appointments}
@@ -1271,6 +1273,7 @@ export function BuyerCenterView({
           ) : activeTab === "aftersales" ? (
             <BuyerAfterSalesTab
               key={tabInstanceKey}
+              actionGateRef={actionGateRef}
               afterSales={afterSales}
               shopsById={shopsById}
               afterSalesError={queryErrors.afterSales}
@@ -1286,6 +1289,7 @@ export function BuyerCenterView({
           ) : (
             <BuyerInvoicesTab
               key={tabInstanceKey}
+              actionGateRef={actionGateRef}
               profiles={profiles}
               invoices={invoices}
               ordersById={ordersById}
@@ -1296,6 +1300,7 @@ export function BuyerCenterView({
               onNotify={onNotify}
             />
           )}
+          </div>
         </div>
       </div>
 
