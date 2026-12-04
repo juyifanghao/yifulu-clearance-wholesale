@@ -64,7 +64,7 @@ public final class QueryFacade {
         return catalog.catalog(scene, category, saleMode, spuId, search, merchant, cursor);
     }
 
-    public Map<String, Object> detail(String id) {
+    public CatalogItemView detail(String id) {
         return catalog.detail(id);
     }
 

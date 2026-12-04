@@ -1526,8 +1526,8 @@ public final class CoreVerification {
                             f.time.instant().plusSeconds(86400)));
             f.listings.reviewListing(REVIEWER, f.key(),
                     new ScalarRequests.ListingReview(lot.id(), lot.version(), true, "核验权属声明与现场图"));
-            var detail = f.query.detail(lot.id());
-            var pubDisc = (Disclosure) detail.get("disclosure");
+            var detail = (CatalogItemView.ClearanceView) f.query.detail(lot.id());
+            var pubDisc = detail.disclosure();
             eq(pubDisc.manufactureYear(), null);
             eq(pubDisc.ownershipDeclaration(), "本公司自有尾货库存，无抵押查封");
             var qReq = f.quotations.requestQuote(BUYER, f.key(),
@@ -1564,21 +1564,20 @@ public final class CoreVerification {
                     new ScalarRequests.ListingReview(sku1.id(), sku1.version(), true, "规格1通过"));
             f.listings.reviewListing(REVIEWER, f.key(),
                     new ScalarRequests.ListingReview(sku2.id(), sku2.version(), true, "规格2通过"));
-            var detail = f.query.detail(sku1.id());
-            eq(((Map<?, ?>) detail.get("specs")).get("颜色"), "透明");
-            @SuppressWarnings("unchecked")
-            var siblings = (List<Map<String, Object>>) detail.get("siblingSkus");
+            var detail = (CatalogItemView.WholesaleView) f.query.detail(sku1.id());
+            eq(detail.specs().get("颜色"), "透明");
+            var siblings = detail.siblingSkus();
             eq(siblings.size(), 2);
-            eq(siblings.get(0).get("skuCode"), "CRATE-60-BLU");
-            eq(siblings.get(1).get("skuCode"), "CRATE-60-CLR");
-            yes(siblings.stream().noneMatch(s -> s.get("offerId").equals(sku3Pending.id())));
+            eq(siblings.get(0).skuCode(), "CRATE-60-BLU");
+            eq(siblings.get(1).skuCode(), "CRATE-60-CLR");
+            yes(siblings.stream().noneMatch(s -> s.offerId().equals(sku3Pending.id())));
             f.listings.suspendListing(SELLER, f.key(), new ScalarRequests.ListingSuspend(sku2.id(), "修订规格文案"));
             var rev = f.listings.reviseWholesale(SELLER, f.key(),
                     new Commands.WholesaleRevise(sku2.id(), sku2.version(), "加厚物流箱60L工业蓝", "工业级加厚", List.of(img.id()),
                             Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP), 1200,
                             Map.of("颜色", "工业蓝", "容量", "60L")));
             eq(rev.specs().get("颜色"), "工业蓝");
-            eq(f.query.detail(sku1.id()).get("siblingSkus") instanceof List<?> l ? l.size() : -1, 1);
+            eq(((CatalogItemView.WholesaleView) f.query.detail(sku1.id())).siblingSkus().size(), 1);
             var tooMany = new LinkedHashMap<String, String>();
             for (int i = 0; i < 11; i++)
                 tooMany.put("k" + i, "v" + i);
@@ -1854,10 +1853,9 @@ public final class CoreVerification {
                             Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP), 0, "自营现货", List.of(img.id()), 50));
             f.listings.reviewListing(REVIEWER, f.key(),
                     new ScalarRequests.ListingReview(selfOffer.id(), selfOffer.version(), true, "通过"));
-            @SuppressWarnings("unchecked")
-            var catRow = (Map<String, Object>) f.query.catalog("WHOLESALE", null, mSelf.id(), null).items().get(0);
-            eq(catRow.get("sellerType"), "SELF_OPERATED");
-            eq(f.query.detail(selfOffer.id()).get("sellerType"), "SELF_OPERATED");
+            var catRow = (CatalogItemView) f.query.catalog("WHOLESALE", null, mSelf.id(), null).items().get(0);
+            eq(catRow.sellerType(), "SELF_OPERATED");
+            eq(f.query.detail(selfOffer.id()).sellerType(), "SELF_OPERATED");
             eq(f.query.shop(mSelf.id()).sellerType(), "SELF_OPERATED");
             eq(((Merchant) f.query.resource(OTHER, "merchants", mSelf.id())).sellerType(), SellerType.SELF_OPERATED);
             var meMerchants = f.query.me(OTHER).merchants();
@@ -1931,8 +1929,7 @@ public final class CoreVerification {
             eq(pp3Disabled.enabled(), false);
             var offer = f.offer(1, 1, 20);
             var shopPoints = f.query.shop(f.merchant.id()).pickupPoints();
-            @SuppressWarnings("unchecked")
-            var detailPoints = (List<Map<String, Object>>) f.query.detail(offer.id()).get("pickupPoints");
+            var detailPoints = f.query.detail(offer.id()).pickupPoints();
             eq(shopPoints.size(), 2);
             eq(detailPoints.size(), 2);
             yes(shopPoints.stream().noneMatch(p -> p.id().equals(pp3.id())));
@@ -2087,9 +2084,10 @@ public final class CoreVerification {
                     new ScalarRequests.ListingReview(off.id(), off.version(), true, "通过"));
             // 公开详情不暴露 supplierId / supplierSkuCode / supplierCostCents
             var detail = f.query.detail(off.id());
-            eq(detail.get("fulfillmentMode"), "SUPPLIER_DROPSHIP");
-            yes(!detail.containsKey("supplierId") && !detail.containsKey("supplierCostCents")
-                    && !detail.containsKey("supplierSkuCode"));
+            eq(detail.fulfillmentMode(), "SUPPLIER_DROPSHIP");
+            var detailJson = (Map<?, ?>) f.json.parse(f.json.encode(detail));
+            yes(!detailJson.containsKey("supplierId") && !detailJson.containsKey("supplierCostCents")
+                    && !detailJson.containsKey("supplierSkuCode"));
             // 买家下单快照也不包含内部采购成本
             var order = f.order(off.id(), 3);
             eq(order.lines().get(0).fulfillmentMode(), FulfillmentMode.SUPPLIER_DROPSHIP);
@@ -3209,10 +3207,9 @@ public final class CoreVerification {
                             new Delivery(DeliveryMethod.PICKUP, "自提人", "13800000000", ""), null, false));
             eq(fallbackQuote.delivery().address(), "杭州余杭总仓自提台");
             eq(f.query.shop(f.merchant.id()).legalName(), "测试清仓商家");
-            @SuppressWarnings("unchecked")
-            var sibs = (List<Map<String, Object>>) f.query.detail(sku1.id()).get("siblingSkus");
-            eq(sibs.get(0).get("fulfillmentMode"), "COMPANY_WAREHOUSE");
-            eq(sibs.get(0).get("deliveryFeeCents"), 300L);
+            var sibs = ((CatalogItemView.WholesaleView) f.query.detail(sku1.id())).siblingSkus();
+            eq(sibs.get(0).fulfillmentMode(), "COMPANY_WAREHOUSE");
+            eq(sibs.get(0).deliveryFeeCents(), 300L);
         });
         test("T149_pickup_code_lookup_partial_pickup_cross_merchant_and_rate_limit", f -> {
             var offer = f.offer(1, 1, 20);
@@ -5971,10 +5968,9 @@ public final class CoreVerification {
 
             // Unfiltered catalog only exposes SELF_OPERATED WHOLESALE items
             for (Object row : modeAFixture.query.catalog(null, null, null, null).items()) {
-                @SuppressWarnings("unchecked")
-                var map = (Map<String, Object>) row;
-                eq(map.get("scene"), "WHOLESALE");
-                eq(map.get("sellerType"), "SELF_OPERATED");
+                var item = (CatalogItemView) row;
+                eq(item.scene(), "WHOLESALE");
+                eq(item.sellerType(), "SELF_OPERATED");
             }
             // SELF_OPERATED WHOLESALE checkout continues to work seamlessly
             var selfOkQuote = modeAFixture.checkout.preview(BUYER, modeAFixture.key(),
@@ -6856,9 +6852,8 @@ public final class CoreVerification {
             var modeA62 = new Fixture(f.db, modeA62Settings);
             var modeAPage1 = modeA62.query.catalog(null, null, null, null);
             eq(modeAPage1.items().size(), 1);
-            @SuppressWarnings("unchecked")
-            var firstCatalogRow = (Map<String, Object>) modeAPage1.items().get(0);
-            eq(firstCatalogRow.get("id"), selfTid);
+            var firstCatalogRow = (CatalogItemView) modeAPage1.items().get(0);
+            eq(firstCatalogRow.id(), selfTid);
 
             // 4) verifyBank preserves finance note in ReviewRecord while keeping providerTradeNo clean,
             //    and FINANCE can read platform orders (masked) via ReadAccessPolicy

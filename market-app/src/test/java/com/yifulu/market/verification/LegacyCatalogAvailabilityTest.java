@@ -29,10 +29,10 @@ class LegacyCatalogAvailabilityTest {
             var suspect = LegacyConsumedRestockTest.prepare(f, "SHELF");
             var healthyOld = LegacyClearanceRestockTest.prepare(f);
             var rows = catalog.catalog(null, null, null, null).items();
-            var byListing = new HashMap<Object, Map<?, ?>>();
+            var byListing = new HashMap<String, com.yifulu.market.cases.CatalogItemView>();
             for (var row : rows) {
-                var fields = (Map<?, ?>) row;
-                byListing.put(fields.get("id"), fields);
+                var item = (com.yifulu.market.cases.CatalogItemView) row;
+                byListing.put(item.id(), item);
             }
             assertStock(byListing.get(suspect.stockId()), "PAUSED", 0);
             assertStock(byListing.get(healthyOld.stock()), "AVAILABLE", 1);
@@ -47,8 +47,10 @@ class LegacyCatalogAvailabilityTest {
             var anonymous = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
                     stock.version(), 1, photo, "仅见一件，身份待查"));
             assertStock(catalog.detail(stock.id()), "SOLD_OUT", 0);
-            assertStock((Map<?, ?>) catalog.catalog(null, null, null, null).items().stream()
-                    .filter(row -> stock.id().equals(((Map<?, ?>) row).get("id"))).findFirst().orElseThrow(),
+            assertStock((com.yifulu.market.cases.CatalogItemView) catalog.catalog(null, null, null, null).items()
+                    .stream()
+                    .filter(row -> stock.id().equals(((com.yifulu.market.cases.CatalogItemView) row).id()))
+                    .findFirst().orElseThrow(),
                     "SOLD_OUT", 0);
             reject("OUT_OF_STOCK", () -> f.checkout.place(BUYER, f.key(),
                     new com.yifulu.market.api.dto.ScalarRequests.PlaceOrder(suspect.quoteId())));
@@ -73,7 +75,8 @@ class LegacyCatalogAvailabilityTest {
             var shortage = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(
                     stock.id(), stock.version(), 0, photo, "预占一件，货架为空"));
             assertEquals(1, shortage.reserved());
-            assertStock((Map<?, ?>) catalog.catalog("CLEARANCE", null, null, null).items().get(0), "PAUSED", 0);
+            assertStock((com.yifulu.market.cases.CatalogItemView) catalog.catalog("CLEARANCE", null, null, null)
+                    .items().get(0), "PAUSED", 0);
             assertStock(catalog.detail(stock.id()), "PAUSED", 0);
             f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(
                     stock.id(), shortage.version(), 1, LegacyClearanceRestockTest.photo(f, 44), "实盘找到预占件"));
@@ -82,10 +85,10 @@ class LegacyCatalogAvailabilityTest {
         }
     }
 
-    private static void assertStock(Map<?, ?> row, String status, int units) {
+    private static void assertStock(com.yifulu.market.cases.CatalogItemView row, String status, int units) {
         assertNotNull(row);
-        assertEquals(status, row.get("availability"));
-        assertEquals(units, row.get("available"));
+        assertEquals(status, row.availability());
+        assertEquals(units, row.available());
     }
 
     private record CountingCatalog(CatalogUnitOfWork delegate, Map<Class<?>, Integer> historyPages)

@@ -468,17 +468,17 @@ class QueryServiceDecompositionTest {
         });
 
         var hydrator = new CatalogDetailHydrator(newSupport(uow));
-        var detail = uow.readCatalog(tx -> hydrator.hydrateDetail(tx, "off_b"));
-        assertEquals("五金源头工厂店", detail.get("merchantName"));
-        assertEquals("FACTORY", detail.get("sellerType"));
-        var pickupPoints = (List<Map<String, Object>>) detail.get("pickupPoints");
+        var detail = (CatalogItemView.WholesaleView) uow.readCatalog(tx -> hydrator.hydrateDetail(tx, "off_b"));
+        assertEquals("五金源头工厂店", detail.merchantName());
+        assertEquals("FACTORY", detail.sellerType());
+        var pickupPoints = detail.pickupPoints();
         assertEquals(1, pickupPoints.size());
-        assertEquals("pp_on", pickupPoints.get(0).get("id"));
+        assertEquals("pp_on", pickupPoints.get(0).id());
 
-        var siblings = (List<Map<String, Object>>) detail.get("siblingSkus");
+        var siblings = detail.siblingSkus();
         assertEquals(2, siblings.size(), "disabled-supplier and suspended siblings must be excluded");
-        assertEquals("SKU-A", siblings.get(0).get("skuCode"));
-        assertEquals("SKU-B", siblings.get(1).get("skuCode"));
+        assertEquals("SKU-A", siblings.get(0).skuCode());
+        assertEquals("SKU-B", siblings.get(1).skuCode());
 
         // Counterexamples
         var disabledSupEx = assertThrows(
@@ -958,9 +958,9 @@ class QueryServiceDecompositionTest {
         assertEquals("端到端展示店铺", shop.shopName());
         var catalogPage = catalogQuery.catalog("WHOLESALE", "端到端", merchantId, null);
         assertEquals(1, catalogPage.items().size());
-        var detail = catalogQuery.detail("off_e2e");
-        assertEquals("端到端展示店铺", detail.get("merchantName"));
-        assertEquals(1, ((List<?>) detail.get("siblingSkus")).size());
+        var detail = (CatalogItemView.WholesaleView) catalogQuery.detail("off_e2e");
+        assertEquals("端到端展示店铺", detail.merchantName());
+        assertEquals(1, detail.siblingSkus().size());
         var cartView = catalogQuery.cartView(BUYER);
         var merchantGroups = cartView.merchantGroups();
         assertEquals(1, merchantGroups.size());

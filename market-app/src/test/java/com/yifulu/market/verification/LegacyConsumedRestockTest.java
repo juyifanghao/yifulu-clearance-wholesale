@@ -295,7 +295,7 @@ class LegacyConsumedRestockTest {
         assertEquals(1, counted.refundRestockQuota());
         reject("LEGACY_STOCKTAKE_LIMIT", () -> f.inventory.stock(SELLER, f.key(),
                 new StockAdjust(stock.id(), counted.version(), 1, "已退款但没有第二件")));
-        assertEquals("RESERVED", f.query.detail(stock.id()).get("availability"));
+        assertEquals("RESERVED", f.query.detail(stock.id()).availability());
         reject("OUT_OF_STOCK", () -> f.order(stock.id(), 1));
         var enough = f.inventory.recordLegacyStocktake(SUPPORT, f.key(), new RecordLegacyStocktake(stock.id(),
                 counted.version(), 2, proof, "预占件和退款件均在仓", List.of(credit(after))));
