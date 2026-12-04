@@ -17,9 +17,6 @@ const reactPlugin = (
 const { act, createElement } = admin("react");
 const { createRoot } = admin("react-dom/client");
 
-const srcRoot = new URL("../../clients/admin-web/src/", import.meta.url);
-const srcPath = (rel) => fileURLToPath(new URL(rel, srcRoot));
-
 async function flushMicrotasks(rounds = 8) {
   for (let i = 0; i < rounds; i += 1) await Promise.resolve();
 }
