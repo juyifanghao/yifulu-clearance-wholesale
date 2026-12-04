@@ -144,18 +144,15 @@ export function CheckoutModal({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const submittingRef = useRef(false);
+  const verifyingPendingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeOrderIdRef = useRef<string | null>(initialOrder?.id ?? null);
+  useEffect(() => { activeOrderIdRef.current = placedOrder?.id ?? null; }, [placedOrder?.id]);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const activeSelectionsRef = useRef<CheckoutSelection[]>(selections ?? []);
   const detailsRef = useRef<CatalogDetail[]>([]);
-  const contactRef = useRef<CheckoutContactInput>({
-    receiver: "",
-    phone: "",
-    address: "",
-  });
-
-  const contact = useMemo(
-    () => ({ receiver, phone, address }),
-    [address, phone, receiver],
-  );
+  const contactRef = useRef<CheckoutContactInput>({ receiver: "", phone: "", address: "" });
+  const contact = useMemo(() => ({ receiver, phone, address }), [address, phone, receiver]);
 
   const handleListingUnavailableBlocked = useCallback((msg: string) => {
     setBlockedUnavailableMessage(msg);
@@ -207,27 +204,18 @@ export function CheckoutModal({
     return subscribeTxHandles(user?.id, syncPending);
   }, [initialOrder, user?.id]);
 
-  useEffect(() => {
-    contactRef.current = contact;
-  }, [contact]);
+  useEffect(() => { contactRef.current = contact; }, [contact]);
+  useEffect(() => { detailsRef.current = details; }, [details]);
 
   useEffect(() => {
-    detailsRef.current = details;
-  }, [details]);
-
-  useEffect(() => {
-    storefrontApi
-      .health()
-      .then((h) => {
-        setHealth(h);
-        const sim =
-          h.liveMode !== true &&
-          Boolean(h.wechatPaySimulator || h.wechatPayMode === "SIMULATOR");
-        if (!sim && h.bankTransfer) {
-          setShowVoucherForm(true);
-        }
-      })
-      .catch(() => undefined);
+    let cancelled = false;
+    storefrontApi.health().then((h) => {
+      if (cancelled) return;
+      setHealth(h);
+      const sim = h.liveMode !== true && Boolean(h.wechatPaySimulator || h.wechatPayMode === "SIMULATOR");
+      if (!sim && h.bankTransfer) setShowVoucherForm(true);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -239,22 +227,25 @@ export function CheckoutModal({
 
   useEffect(() => {
     if (!initialOrder) return;
-    storefrontApi
-      .loadBuyerPayments()
-      .then((list) => {
-        const found = list.find((p) => p.orderId === initialOrder.id) ?? null;
-        setExistingPayment(found);
-        if (found?.channel === "BANK") {
-          setShowVoucherForm(true);
-        }
-      })
-      .catch(() => undefined);
+    let cancelled = false;
+    setPlacedOrder(initialOrder);
+    setStep("pay");
+    setExistingPayment(null);
+    setShop(null);
+    setShowVoucherForm(false);
+    setError("");
+    storefrontApi.loadBuyerPayments().then((list) => {
+      if (cancelled) return;
+      const found = list.find((p) => p.orderId === initialOrder.id) ?? null;
+      setExistingPayment(found);
+      if (found?.channel === "BANK") setShowVoucherForm(true);
+    }).catch(() => undefined);
     if (initialOrder.merchantId) {
-      storefrontApi
-        .loadShop(initialOrder.merchantId)
-        .then(setShop)
-        .catch(() => undefined);
+      storefrontApi.loadShop(initialOrder.merchantId).then((s) => {
+        if (!cancelled) setShop(s);
+      }).catch(() => undefined);
     }
+    return () => { cancelled = true; };
   }, [initialOrder]);
 
   useEffect(() => {
@@ -445,18 +436,15 @@ export function CheckoutModal({
   };
 
   const handleVerifyPendingOrder = async () => {
-    if (!user?.id || !pendingHandle || verifyingPending) return;
+    if (!user?.id || !pendingHandle || verifyingPendingRef.current) return;
+    verifyingPendingRef.current = true;
     setVerifyingPending(true);
     setError("");
     try {
-      const result = await reconcilePendingCheckoutHandle(
-        user.id,
-        pendingHandle,
-        {
-          queryCommandReceipt: storefrontApi.queryCommandReceipt,
-          loadOrderDetail: storefrontApi.loadOrderDetail,
-        },
-      );
+      const result = await reconcilePendingCheckoutHandle(user.id, pendingHandle, {
+        queryCommandReceipt: storefrontApi.queryCommandReceipt,
+        loadOrderDetail: storefrontApi.loadOrderDetail,
+      });
       if (result.outcome === "COMMITTED") {
         setPendingHandle(null);
         setCanReplayActiveHandle(false);
@@ -492,6 +480,7 @@ export function CheckoutModal({
         );
       }
     } finally {
+      verifyingPendingRef.current = false;
       setVerifyingPending(false);
     }
   };
@@ -720,16 +709,17 @@ export function CheckoutModal({
   };
 
   const handleSyncLivePayment = async () => {
-    if (!placedOrder) return;
+    if (!placedOrder || submittingRef.current) return;
+    const targetOrderId = placedOrder.id;
+    submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
       if (existingPayment && existingPayment.channel === "WECHAT") {
-        await storefrontApi
-          .queryWechatPayment(existingPayment.id)
-          .catch(() => undefined);
+        await storefrontApi.queryWechatPayment(existingPayment.id).catch(() => undefined);
       }
-      const latestOrder = await storefrontApi.loadOrderDetail(placedOrder.id);
+      const latestOrder = await storefrontApi.loadOrderDetail(targetOrderId);
+      if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
       setPlacedOrder(latestOrder);
       if (latestOrder.paymentState === "PAID") {
         onOrderPaid?.(latestOrder.id);
@@ -739,9 +729,12 @@ export function CheckoutModal({
         onNotify("暂未查询到支付完成回执，完成支付后可再次点击同步", "info");
       }
     } catch (cause) {
-      setError(translateStorefrontError(cause, "同步支付状态失败"));
+      if (mountedRef.current && activeOrderIdRef.current === targetOrderId) {
+        setError(translateStorefrontError(cause, "同步支付状态失败"));
+      }
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 

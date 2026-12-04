@@ -1610,3 +1610,5 @@ test("Issue #181: expired or ineligible READY pickup shipments are excluded from
     ["s_ok", "s_orphan"],
   );
 });
+
+import "./fe-storefront-session-checkout-invariants.test.mjs";
