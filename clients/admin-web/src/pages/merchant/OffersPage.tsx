@@ -131,7 +131,8 @@ export function OffersPage({
     canSeeSection("merchant", "inventory", access);
   const isMerchantActive = !merchantState || merchantState === "ACTIVE";
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } =
+    useRequestEpoch(effectiveMerchantId);
 
   useEffect(() => {
     setSelected(new Set());
@@ -167,6 +168,7 @@ export function OffersPage({
         signal,
       });
       if (!isCurrent(epoch)) return;
+      resetLoadMore();
       setLiveItems(catalog.items);
       setOfferDetails(catalog.details);
       setInventoryKnownIds(catalog.inventoryKnownIds);
@@ -192,6 +194,7 @@ export function OffersPage({
     merchantName,
     nextEpoch,
     isCurrent,
+    resetLoadMore,
   ]);
 
   useEffect(() => {
@@ -230,41 +233,35 @@ export function OffersPage({
     };
   }, [effectiveMerchantId, merchantName, merchantState]);
 
-  const handleLoadMore = async () => {
-    if (!nextCursor || loadingMore || !effectiveMerchantId) return;
+  const handleLoadMore = () => {
+    if (!nextCursor || catalogLoading || !effectiveMerchantId) return;
     const activeMerchant = effectiveMerchantId;
-    setLoadingMore(true);
-    try {
-      const more = await loadMerchantWholesaleCatalog(activeMerchant, {
-        canReadInventory,
-        cursor: nextCursor,
-        fallbackMerchantName: merchantName,
-      });
-      if (activeMerchant !== effectiveMerchantId) return;
-      setLiveItems((prev) => {
-        const seen = new Set(prev.map((item) => item.id));
-        return [...prev, ...more.items.filter((item) => !seen.has(item.id))];
-      });
-      setOfferDetails((prev) => {
-        const merged = new Map(prev);
-        for (const [k, v] of more.details.entries()) {
-          merged.set(k, v);
-        }
-        return merged;
-      });
-      setInventoryKnownIds((prev) => {
-        const merged = new Set(prev);
-        for (const id of more.inventoryKnownIds) {
-          merged.add(id);
-        }
-        return merged;
-      });
-      setNextCursor(more.nextCursor);
-    } catch (cause) {
-      onNotify(formatMerchantError(cause, "加载更多批发商品失败"), "warning");
-    } finally {
-      setLoadingMore(false);
-    }
+    const cursor = nextCursor;
+    return runLoadMore(
+      setLoadingMore,
+      async ({ signal, isCurrent: isLoadMoreCurrent }) => {
+        const more = await loadMerchantWholesaleCatalog(activeMerchant, {
+          canReadInventory, cursor, fallbackMerchantName: merchantName, signal,
+        });
+        if (!isLoadMoreCurrent()) return;
+        setLiveItems((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...more.items.filter((item) => !seen.has(item.id))];
+        });
+        setOfferDetails((prev) => {
+          const merged = new Map(prev);
+          for (const [k, v] of more.details.entries()) merged.set(k, v);
+          return merged;
+        });
+        setInventoryKnownIds((prev) => {
+          const merged = new Set(prev);
+          for (const id of more.inventoryKnownIds) merged.add(id);
+          return merged;
+        });
+        setNextCursor(more.nextCursor);
+      },
+      (cause) => onNotify(formatMerchantError(cause, "加载更多批发商品失败"), "warning"),
+    );
   };
 
   const categoryLabelMap = useMemo(

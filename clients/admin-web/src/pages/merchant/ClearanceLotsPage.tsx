@@ -90,7 +90,8 @@ export function ClearanceLotsPage({
   const [approvedCategories, setApprovedCategories] = useState<string[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } =
+    useRequestEpoch(effectiveMerchantId);
 
   useEffect(() => {
     setCreating(false);
@@ -122,6 +123,7 @@ export function ClearanceLotsPage({
         signal,
       });
       if (!isCurrent(epoch)) return;
+      resetLoadMore();
       setLots(page.items);
       setNextCursor(page.nextCursor);
       setLoadError(null);
@@ -137,7 +139,7 @@ export function ClearanceLotsPage({
         setLoading(false);
       }
     }
-  }, [effectiveMerchantId, canReadInventory, nextEpoch, isCurrent]);
+  }, [effectiveMerchantId, canReadInventory, nextEpoch, isCurrent, resetLoadMore]);
 
   useEffect(() => {
     void reload();
@@ -171,26 +173,25 @@ export function ClearanceLotsPage({
     };
   }, [effectiveMerchantId, merchantState]);
 
-  const handleLoadMore = async () => {
-    if (!nextCursor || loadingMore || !effectiveMerchantId) return;
+  const handleLoadMore = () => {
+    if (!nextCursor || loading || !effectiveMerchantId) return;
     const activeMerchant = effectiveMerchantId;
-    setLoadingMore(true);
-    try {
-      const more = await loadMerchantClearanceLotsPage(activeMerchant, {
-        canReadInventory,
-        cursor: nextCursor,
-      });
-      if (activeMerchant !== effectiveMerchantId) return;
-      setLots((prev) => {
-        const seen = new Set(prev.map((item) => item.lotId));
-        return [...prev, ...more.items.filter((item) => !seen.has(item.lotId))];
-      });
-      setNextCursor(more.nextCursor);
-    } catch (error) {
-      onNotify(formatMerchantError(error, "加载更多清仓批次失败"), "warning");
-    } finally {
-      setLoadingMore(false);
-    }
+    const cursor = nextCursor;
+    return runLoadMore(
+      setLoadingMore,
+      async ({ signal, isCurrent: isLoadMoreCurrent }) => {
+        const more = await loadMerchantClearanceLotsPage(activeMerchant, {
+          canReadInventory, cursor, signal,
+        });
+        if (!isLoadMoreCurrent()) return;
+        setLots((prev) => {
+          const seen = new Set(prev.map((item) => item.lotId));
+          return [...prev, ...more.items.filter((item) => !seen.has(item.lotId))];
+        });
+        setNextCursor(more.nextCursor);
+      },
+      (error) => onNotify(formatMerchantError(error, "加载更多清仓批次失败"), "warning"),
+    );
   };
 
   const categoryNameMap = useMemo(

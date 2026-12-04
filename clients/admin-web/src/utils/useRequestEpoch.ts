@@ -131,24 +131,51 @@ export function classifyQueryError(
   };
 }
 
+export interface LoadMoreGuard {
+  signal: AbortSignal;
+  isCurrent: () => boolean;
+}
+
+export function isAbortLikeError(cause: unknown): boolean {
+  if (!cause || typeof cause !== "object") return false;
+  const candidate = cause as { name?: unknown; code?: unknown };
+  return (
+    candidate.name === "AbortError" ||
+    candidate.code === "ERR_CANCELED" ||
+    candidate.code === 20
+  );
+}
+
 export function useRequestEpoch(scopeKey: string): {
   nextEpoch: () => { epoch: number; signal: AbortSignal };
   isCurrent: (epoch: number) => boolean;
+  resetLoadMore: () => void;
+  runLoadMore: (
+    setLoadingMore: (loading: boolean) => void,
+    task: (guard: LoadMoreGuard) => Promise<void>,
+    onError?: (cause: unknown) => void,
+  ) => Promise<void>;
 } {
   const epochRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
+  const loadMoreControllerRef = useRef<AbortController | null>(null);
+  const loadMoreTokenRef = useRef(0);
+  const loadMoreInFlightRef = useRef(0);
+  const resetLoadingMoreRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(true);
   const scopeRef = useRef(scopeKey);
 
-  useEffect(() => {
-    scopeRef.current = scopeKey;
-    mountedRef.current = true;
-    return () => {
-      epochRef.current += 1;
-      controllerRef.current?.abort();
-      controllerRef.current = null;
-    };
-  }, [scopeKey]);
+  const cancelLoadMore = useCallback((notifyReset: boolean) => {
+    loadMoreControllerRef.current?.abort();
+    loadMoreControllerRef.current = null;
+    loadMoreTokenRef.current += 1;
+    loadMoreInFlightRef.current = 0;
+    const reset = resetLoadingMoreRef.current;
+    resetLoadingMoreRef.current = null;
+    if (notifyReset && mountedRef.current && reset) {
+      reset();
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -157,24 +184,80 @@ export function useRequestEpoch(scopeKey: string): {
       epochRef.current += 1;
       controllerRef.current?.abort();
       controllerRef.current = null;
+      cancelLoadMore(false);
     };
-  }, []);
+  }, [cancelLoadMore]);
+
+  useEffect(() => {
+    scopeRef.current = scopeKey;
+    mountedRef.current = true;
+    return () => {
+      epochRef.current += 1;
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+      cancelLoadMore(true);
+    };
+  }, [scopeKey, cancelLoadMore]);
 
   const nextEpoch = useCallback(() => {
     controllerRef.current?.abort();
     epochRef.current += 1;
+    cancelLoadMore(true);
     const epoch = epochRef.current;
     const controller = new AbortController();
     controllerRef.current = controller;
     return { epoch, signal: controller.signal };
-  }, []);
+  }, [cancelLoadMore]);
 
   const isCurrent = useCallback((epoch: number) => {
     return mountedRef.current && epoch > 0 && epochRef.current === epoch;
   }, []);
 
+  const resetLoadMore = useCallback(() => {
+    cancelLoadMore(true);
+  }, [cancelLoadMore]);
+
+  const runLoadMore = useCallback(
+    async (
+      setLoadingMore: (loading: boolean) => void,
+      task: (guard: LoadMoreGuard) => Promise<void>,
+      onError?: (cause: unknown) => void,
+    ) => {
+      if (!mountedRef.current || loadMoreInFlightRef.current !== 0) return;
+      const parentEpoch = epochRef.current;
+      loadMoreTokenRef.current += 1;
+      const token = loadMoreTokenRef.current;
+      loadMoreInFlightRef.current = token;
+      const controller = new AbortController();
+      loadMoreControllerRef.current = controller;
+      resetLoadingMoreRef.current = () => setLoadingMore(false);
+      const isTaskCurrent = () =>
+        mountedRef.current &&
+        epochRef.current === parentEpoch &&
+        loadMoreTokenRef.current === token;
+      setLoadingMore(true);
+      try {
+        await task({ signal: controller.signal, isCurrent: isTaskCurrent });
+      } catch (cause) {
+        if (isTaskCurrent() && !isAbortLikeError(cause)) {
+          onError?.(cause);
+        }
+      } finally {
+        if (loadMoreInFlightRef.current === token) {
+          loadMoreInFlightRef.current = 0;
+          loadMoreControllerRef.current = null;
+          resetLoadingMoreRef.current = null;
+          if (mountedRef.current) {
+            setLoadingMore(false);
+          }
+        }
+      }
+    },
+    [],
+  );
+
   return useMemo(
-    () => ({ nextEpoch, isCurrent }),
-    [nextEpoch, isCurrent],
+    () => ({ nextEpoch, isCurrent, resetLoadMore, runLoadMore }),
+    [nextEpoch, isCurrent, resetLoadMore, runLoadMore],
   );
 }

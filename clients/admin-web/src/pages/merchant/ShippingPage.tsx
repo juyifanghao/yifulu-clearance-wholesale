@@ -125,7 +125,8 @@ export function ShippingPage({
   const canVerifyPickup =
     hasPermission(access, "merchant.pickup.verify");
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } =
+    useRequestEpoch(effectiveMerchantId);
 
   useEffect(() => {
     manualTabEpochRef.current += 1;
@@ -172,6 +173,7 @@ export function ShippingPage({
         }),
       ]);
       if (!isCurrent(epoch)) return;
+      resetLoadMore();
       setShipments(shipPage.items);
       setShipmentsNextCursor(shipPage.nextCursor);
       setPagedOrders(
@@ -185,7 +187,7 @@ export function ShippingPage({
         classifyQueryError(cause, "读取订单包裹与自提核销状态失败，请重试"),
       );
     }
-  }, [effectiveMerchantId, orders, nextEpoch, isCurrent]);
+  }, [effectiveMerchantId, orders, nextEpoch, isCurrent, resetLoadMore]);
 
   useEffect(() => {
     void reloadFulfillment();
@@ -207,52 +209,49 @@ export function ShippingPage({
     };
   }, []);
 
-  const handleLoadMore = async () => {
-    if (loadingMore || !effectiveMerchantId) return;
-    if (!ordersNextCursor && !shipmentsNextCursor) return;
+  const handleLoadMore = () => {
+    if (!effectiveMerchantId || (!ordersNextCursor && !shipmentsNextCursor)) return;
     const activeMerchant = effectiveMerchantId;
-    setLoadingMore(true);
-    try {
-      const existingById = new Map(mergedOrders.map((o) => [o.id, o]));
-      const [moreOrders, moreShips] = await Promise.all([
-        ordersNextCursor
-          ? loadMerchantOrdersPage(activeMerchant, {
-              cursor: ordersNextCursor,
-              existingById,
-              fallbackMerchantName: mergedOrders[0]?.merchant,
-            })
-          : Promise.resolve(null),
-        shipmentsNextCursor
-          ? loadMerchantShipmentsPage(activeMerchant, {
-              cursor: shipmentsNextCursor,
-            })
-          : Promise.resolve(null),
-      ]);
-      if (activeMerchant !== effectiveMerchantId) return;
-      if (moreOrders) {
-        setPagedOrders((prev) => {
-          const map = new Map(prev.map((o) => [o.id, o]));
-          for (const item of moreOrders.items) {
-            if (isOrderPaidActive(item)) {
-              map.set(item.id, item);
+    const ordCursor = ordersNextCursor;
+    const shipCursor = shipmentsNextCursor;
+    return runLoadMore(
+      setLoadingMore,
+      async ({ signal, isCurrent: isLoadMoreCurrent }) => {
+        const existingById = new Map(mergedOrders.map((o) => [o.id, o]));
+        const [moreOrders, moreShips] = await Promise.all([
+          ordCursor
+            ? loadMerchantOrdersPage(activeMerchant, {
+                cursor: ordCursor,
+                existingById,
+                fallbackMerchantName: mergedOrders[0]?.merchant,
+                signal,
+              })
+            : Promise.resolve(null),
+          shipCursor
+            ? loadMerchantShipmentsPage(activeMerchant, { cursor: shipCursor, signal })
+            : Promise.resolve(null),
+        ]);
+        if (!isLoadMoreCurrent()) return;
+        if (moreOrders) {
+          setPagedOrders((prev) => {
+            const map = new Map(prev.map((o) => [o.id, o]));
+            for (const item of moreOrders.items) {
+              if (isOrderPaidActive(item)) map.set(item.id, item);
             }
-          }
-          return Array.from(map.values());
-        });
-        setOrdersNextCursor(moreOrders.nextCursor);
-      }
-      if (moreShips) {
-        setShipments((prev) => {
-          const seen = new Set(prev.map((s) => s.id));
-          return [...prev, ...moreShips.items.filter((s) => !seen.has(s.id))];
-        });
-        setShipmentsNextCursor(moreShips.nextCursor);
-      }
-    } catch (cause) {
-      onNotify(formatMerchantError(cause, "加载更多订单记录失败"), "warning");
-    } finally {
-      setLoadingMore(false);
-    }
+            return Array.from(map.values());
+          });
+          setOrdersNextCursor(moreOrders.nextCursor);
+        }
+        if (moreShips) {
+          setShipments((prev) => {
+            const seen = new Set(prev.map((s) => s.id));
+            return [...prev, ...moreShips.items.filter((s) => !seen.has(s.id))];
+          });
+          setShipmentsNextCursor(moreShips.nextCursor);
+        }
+      },
+      (cause) => onNotify(formatMerchantError(cause, "加载更多订单记录失败"), "warning"),
+    );
   };
 
   const shipmentsByOrder = useMemo(() => {
