@@ -3,19 +3,28 @@ package com.yifulu.market.cases;
 import static com.yifulu.market.types.BusinessException.require;
 
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
+import com.yifulu.market.domain.operations.model.valobj.AppointmentState;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
+import com.yifulu.market.domain.payment.model.valobj.PaymentVoucherState;
+import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
+import com.yifulu.market.domain.quotation.model.valobj.QuotationState;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
@@ -170,7 +179,7 @@ public final class DashboardQueryService {
         var result = context.result();
         if (access.needsOrderMetrics()) {
             result.put("ordersCreated", summary.ordersCreated());
-            result.put("pendingPaymentOrders", summary.ordersByState().getOrDefault("PENDING_PAYMENT", 0L));
+            result.put("pendingPaymentOrders", stateCount(summary.ordersByState(), TradeOrderState.PENDING_PAYMENT));
             if (!context.platform()) {
                 result.put("ordersByState", new TreeMap<>(summary.ordersByState()));
             }
@@ -178,8 +187,8 @@ public final class DashboardQueryService {
         }
         long exceptionalOrders = 0L;
         if (access.needsPlatformExceptionMetrics(context.platform())) {
-            long closingOrders = summary.ordersByState().getOrDefault("CLOSING", 0L);
-            exceptionalOrders = summary.ordersByState().getOrDefault("PAYMENT_EXCEPTION", 0L);
+            long closingOrders = stateCount(summary.ordersByState(), TradeOrderState.CLOSING);
+            exceptionalOrders = stateCount(summary.ordersByState(), TradeOrderState.PAYMENT_EXCEPTION);
             result.put("closingOrders", closingOrders);
             result.put("paymentExceptions", exceptionalOrders);
         }
@@ -217,10 +226,10 @@ public final class DashboardQueryService {
         if (access.needsPlatformExceptionMetrics(context.platform())) {
             long closingOrders = needAllOrders
                     ? orders.stream().filter(order -> order.stateEnum() == TradeOrderState.CLOSING).count()
-                    : orderStateCounts.getOrDefault("CLOSING", 0L);
+                    : stateCount(orderStateCounts, TradeOrderState.CLOSING);
             exceptionalOrders = needAllOrders
                     ? orders.stream().filter(order -> order.stateEnum().isPaymentException()).count()
-                    : orderStateCounts.getOrDefault("PAYMENT_EXCEPTION", 0L);
+                    : stateCount(orderStateCounts, TradeOrderState.PAYMENT_EXCEPTION);
             result.put("closingOrders", closingOrders);
             result.put("paymentExceptions", exceptionalOrders);
         }
@@ -228,7 +237,8 @@ public final class DashboardQueryService {
             result.put("pendingShipments", countPendingShipments(orders));
         }
         if (access.finance()) {
-            var succeededRefunds = scanAll(context.tx(), RefundOrder.class, context.merchantId(), "SUCCEEDED");
+            var succeededRefunds = scanAll(
+                    context.tx(), RefundOrder.class, context.merchantId(), RefundOrderState.SUCCEEDED.name());
             applyFallbackFinancialMetrics(context, orders, succeededRefunds);
         }
         return exceptionalOrders;
@@ -242,7 +252,7 @@ public final class DashboardQueryService {
             return scanAll(context.tx(), TradeOrder.class, context.merchantId(), null);
         }
         if (needMerchantPendingShipments) {
-            return scanAll(context.tx(), TradeOrder.class, context.merchantId(), "ACTIVE");
+            return scanAll(context.tx(), TradeOrder.class, context.merchantId(), TradeOrderState.ACTIVE.name());
         }
         return List.of();
     }
@@ -264,29 +274,33 @@ public final class DashboardQueryService {
         }
         var tx = context.tx();
         var result = context.result();
-        long pendingPayments = tx.countByState(PaymentOrder.class, null).getOrDefault("PENDING", 0L);
+        long pendingPayments = stateCount(tx.countByState(PaymentOrder.class, null), PaymentOrderState.PENDING);
         result.put("pendingPayments", Math.addExact(pendingPayments, exceptionalOrders));
         populatePlatformInvoiceQueues(context);
-        result.put("pendingBankVouchers", tx.countByState(PaymentVoucher.class, null).getOrDefault("SUBMITTED", 0L));
+        result.put(
+                "pendingBankVouchers",
+                stateCount(tx.countByState(PaymentVoucher.class, null), PaymentVoucherState.SUBMITTED));
         var refundCounts = tx.countByState(RefundOrder.class, null);
         result.put("pendingRefunds",
-                refundCounts.getOrDefault("REQUESTED", 0L)
-                        + refundCounts.getOrDefault("EXECUTING", 0L)
-                        + refundCounts.getOrDefault("UNKNOWN", 0L)
-                        + refundCounts.getOrDefault("ABNORMAL", 0L));
+                stateCount(refundCounts, RefundOrderState.REQUESTED)
+                        + stateCount(refundCounts, RefundOrderState.EXECUTING)
+                        + stateCount(refundCounts, RefundOrderState.UNKNOWN)
+                        + stateCount(refundCounts, RefundOrderState.ABNORMAL));
     }
 
     private static void populatePlatformInvoiceQueues(DashboardContext context) {
         var tx = context.tx();
         var invoiceCounts = tx.countByState(InvoiceRequest.class, null);
-        long pendingVerification = invoiceCounts.getOrDefault("RED_FLUSH_PENDING_VERIFICATION", 0L);
+        long pendingVerification = stateCount(invoiceCounts, InvoiceRequestState.RED_FLUSH_PENDING_VERIFICATION);
         long pendingInvoices = Math.addExact(
                 Math.addExact(
-                        invoiceCounts.getOrDefault("REQUESTED", 0L),
-                        invoiceCounts.getOrDefault("RED_FLUSH_REQUIRED", 0L)),
+                        stateCount(invoiceCounts, InvoiceRequestState.REQUESTED),
+                        stateCount(invoiceCounts, InvoiceRequestState.RED_FLUSH_REQUIRED)),
                 pendingVerification);
-        if (invoiceCounts.getOrDefault("RED_FLUSHED", 0L) > 0L) {
-            long unverifiedLegacyRedFlushes = scanAll(tx, InvoiceRequest.class, null, "RED_FLUSHED").stream()
+        if (stateCount(invoiceCounts, InvoiceRequestState.RED_FLUSHED) > 0L) {
+            long unverifiedLegacyRedFlushes = scanAll(
+                    tx, InvoiceRequest.class, null, InvoiceRequestState.RED_FLUSHED.name())
+                    .stream()
                     .filter(InvoiceRequest::requiresRedAmountVerification)
                     .count();
             pendingVerification = Math.addExact(pendingVerification, unverifiedLegacyRedFlushes);
@@ -313,9 +327,9 @@ public final class DashboardQueryService {
         }
         var merchantCounts = context.tx().countByState(Merchant.class, null);
         var result = context.result();
-        result.put("pendingMerchantReviews", merchantCounts.getOrDefault("APPLIED", 0L));
-        result.put("activeMerchants", merchantCounts.getOrDefault("ACTIVE", 0L));
-        result.put("suspendedMerchants", merchantCounts.getOrDefault("SUSPENDED", 0L));
+        result.put("pendingMerchantReviews", stateCount(merchantCounts, MerchantState.APPLIED));
+        result.put("activeMerchants", stateCount(merchantCounts, MerchantState.ACTIVE));
+        result.put("suspendedMerchants", stateCount(merchantCounts, MerchantState.SUSPENDED));
     }
 
     private static void populatePlatformCatalogMetrics(DashboardContext context) {
@@ -331,14 +345,14 @@ public final class DashboardQueryService {
                 .toList();
         var clearanceLots = clearance ? clearanceLotsById(context.tx(), listings) : Map.<String, ClearanceLot>of();
         var result = context.result();
-        result.put("pendingListingReviews", listingCount(listings, "PENDING_REVIEW"));
-        result.put("suspendedListings", listingCount(listings, "SUSPENDED"));
+        result.put("pendingListingReviews", listingCount(listings, ListingState.PENDING_REVIEW));
+        result.put("suspendedListings", listingCount(listings, ListingState.SUSPENDED));
         if (clearance) {
-            listingMetrics(result, listings, clearanceLots, context.now(), "CLEARANCE",
+            listingMetrics(context, listings, clearanceLots, MarketScene.CLEARANCE,
                     "pendingClearanceReviews", "publishedClearanceListings");
         }
         if (wholesale) {
-            listingMetrics(result, listings, Map.of(), context.now(), "WHOLESALE",
+            listingMetrics(context, listings, Map.of(), MarketScene.WHOLESALE,
                     "pendingWholesaleReviews", "publishedWholesaleListings");
         }
     }
@@ -347,8 +361,9 @@ public final class DashboardQueryService {
         if (!context.hasPermission(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE)) {
             return;
         }
-        context.result().put("disputedAfterSales",
-                context.tx().countByState(AfterSalesCase.class, null).getOrDefault("DISPUTED", 0L));
+        context.result().put(
+                "disputedAfterSales",
+                stateCount(context.tx().countByState(AfterSalesCase.class, null), AfterSalesState.DISPUTED));
     }
 
     private static void populateMerchantCatalogMetrics(DashboardContext context) {
@@ -359,7 +374,7 @@ public final class DashboardQueryService {
         var clearanceLots = clearanceLotsById(context.tx(), listings);
         var result = context.result();
         result.put("publishedListings", activePublishedCount(listings, clearanceLots, context.now()));
-        result.put("pendingListings", listingCount(listings, "PENDING_REVIEW"));
+        result.put("pendingListings", listingCount(listings, ListingState.PENDING_REVIEW));
     }
 
     private static void populateMerchantInventoryMetrics(DashboardContext context) {
@@ -377,11 +392,12 @@ public final class DashboardQueryService {
             return;
         }
         var tx = context.tx();
-        var requestedQuotes = scanAll(tx, Quotation.class, context.merchantId(), "REQUESTED");
+        var requestedQuotes = scanAll(tx, Quotation.class, context.merchantId(), QuotationState.REQUESTED.name());
         var result = context.result();
         result.put("pendingQuotes", actionablePendingQuoteCount(tx, requestedQuotes, context.now()));
-        result.put("pendingAppointments", tx.countByState(Appointment.class, context.merchantId())
-                .getOrDefault("REQUESTED", 0L));
+        result.put(
+                "pendingAppointments",
+                stateCount(tx.countByState(Appointment.class, context.merchantId()), AppointmentState.REQUESTED));
     }
 
     private static void populateMerchantAfterSalesMetrics(DashboardContext context) {
@@ -390,9 +406,9 @@ public final class DashboardQueryService {
         }
         var afterSalesCounts = context.tx().countByState(AfterSalesCase.class, context.merchantId());
         context.result().put("pendingAfterSales",
-                afterSalesCounts.getOrDefault("APPLIED", 0L)
-                        + afterSalesCounts.getOrDefault("APPROVED", 0L)
-                        + afterSalesCounts.getOrDefault("RETURN_IN_TRANSIT", 0L));
+                stateCount(afterSalesCounts, AfterSalesState.APPLIED)
+                        + stateCount(afterSalesCounts, AfterSalesState.APPROVED)
+                        + stateCount(afterSalesCounts, AfterSalesState.RETURN_IN_TRANSIT));
     }
 
     private record DashboardContext(
@@ -479,8 +495,12 @@ public final class DashboardQueryService {
         return fact != null && !fact.isBefore(start) && !fact.isAfter(now);
     }
 
-    private static long listingCount(List<Listing> listings, String state) {
-        return listings.stream().filter(row -> row.state().equals(state)).count();
+    private static long stateCount(Map<String, Long> counts, Enum<?> state) {
+        return counts.getOrDefault(state.name(), 0L);
+    }
+
+    private static long listingCount(List<Listing> listings, ListingState state) {
+        return listings.stream().filter(row -> row.stateEnum() == state).count();
     }
 
     private static Map<String, ClearanceLot> clearanceLotsById(ReadRepository tx, List<Listing> listings) {
@@ -525,12 +545,17 @@ public final class DashboardQueryService {
         }).count();
     }
 
-    private static void listingMetrics(Map<String, Object> result, List<Listing> listings,
-            Map<String, ClearanceLot> clearanceLots, Instant now, String scene,
-            String pendingKey, String publishedKey) {
-        var scoped = listings.stream().filter(row -> row.scene().equals(scene)).toList();
-        result.put(pendingKey, listingCount(scoped, "PENDING_REVIEW"));
-        result.put(publishedKey, activePublishedCount(scoped, clearanceLots, now));
+    private static void listingMetrics(
+            DashboardContext context,
+            List<Listing> listings,
+            Map<String, ClearanceLot> clearanceLots,
+            MarketScene scene,
+            String pendingKey,
+            String publishedKey) {
+        var scoped = listings.stream().filter(row -> row.sceneEnum() == scene).toList();
+        var result = context.result();
+        result.put(pendingKey, listingCount(scoped, ListingState.PENDING_REVIEW));
+        result.put(publishedKey, activePublishedCount(scoped, clearanceLots, context.now()));
     }
 
     private static void applyProjectedFinancialMetrics(
@@ -568,7 +593,8 @@ public final class DashboardQueryService {
         long paidAmount = 0;
         long confirmedAmount = 0;
         var daily = new TreeMap<String, Map<String, Long>>();
-        for (var payment : scanAll(context.tx(), PaymentOrder.class, context.merchantId(), "SUCCEEDED")) {
+        for (var payment : scanAll(
+                context.tx(), PaymentOrder.class, context.merchantId(), PaymentOrderState.SUCCEEDED.name())) {
             if (!inWindow(payment.paidAt(), context.windowStart(), context.now())) {
                 continue;
             }
