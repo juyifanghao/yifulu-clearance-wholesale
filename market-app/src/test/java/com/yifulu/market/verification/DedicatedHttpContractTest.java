@@ -41,6 +41,42 @@ class DedicatedHttpContractTest {
         }
     }
 
+    @Test
+    void multiWorkspaceIdentityMePreservesNestedMerchantAndSupplierJsonContract() {
+        try (var f = new CoreVerification.Fixture()) {
+            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
+                    f.commands);
+            var user = f.identity.register("dedicated_multi_ws", "ContractPass#1234");
+            var actor = new Actor(user.userId());
+            f.identity.grant(CoreVerification.ADMIN, f.key(),
+                    new ScalarRequests.RoleChange(user.userId(), Set.of("SUPPORT")));
+            f.merchantCases.member(CoreVerification.SELLER, f.key(),
+                    new ScalarRequests.MemberChange(f.merchant.id(), user.userId(), Set.of("CATALOG")));
+            var supplier = f.suppliers.create(CoreVerification.SELLER, f.key(),
+                    new ScalarRequests.SupplierCreate(f.merchant.id(), "契约代发厂", "赵", "13900001234", ""));
+            f.suppliers.setMembers(CoreVerification.SELLER, f.key(),
+                    new ScalarRequests.SupplierMembersSet(supplier.id(), Set.of(user.userId())));
+
+            var view = f.query.me(actor);
+            assertEquals(List.of("BUYER", "MERCHANT", "PLATFORM", "SUPPLIER"), view.workspaces());
+            assertSameJson(f, router, "/api/me", user.token(), view);
+
+            var response = router.handle(new Request("GET", "/api/me", Map.of(),
+                    Map.of("authorization", "Bearer " + user.token()), "", "local"));
+            var envelope = (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+            var data = (Map<?, ?>) envelope.get("data");
+            assertEquals(Set.of("id", "login", "workspaces", "platformRoles", "permissions",
+                    "platformRevision", "merchants", "suppliers"), data.keySet());
+            var merchants = (List<?>) data.get("merchants");
+            assertEquals(1, merchants.size());
+            assertEquals(Set.of("id", "name", "state", "sellerType", "owner", "roles", "permissions", "revision"),
+                    ((Map<?, ?>) merchants.get(0)).keySet());
+            var suppliers = (List<?>) data.get("suppliers");
+            assertEquals(1, suppliers.size());
+            assertEquals(Set.of("id", "merchantId", "name", "state"), ((Map<?, ?>) suppliers.get(0)).keySet());
+        }
+    }
+
     private static void assertSameJson(CoreVerification.Fixture f, ApiRouter router, String path, String token,
             Object published) {
         var response = router.handle(new Request("GET", path, Map.of(), Map.of("authorization", "Bearer " + token),

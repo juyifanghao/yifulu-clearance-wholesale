@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.CommandId;
+import com.yifulu.market.cases.CommandReceiptQueryService;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
@@ -67,17 +68,18 @@ class CommandReceiptQueryCharacterizationTest {
                 httpCommandCount++;
                 String httpName = cmd.requireHttpName();
                 try {
-                    Map<String, Object> notFound = f.query.commandReceipt(ADMIN, httpName, "k-missing-" + httpName,
-                            null);
-                    assertEquals(RECEIPT_KEYS, notFound.keySet(), httpName);
-                    assertEquals("NOT_FOUND", notFound.get("status"), httpName);
-                    assertEquals(httpName, notFound.get("command"), httpName);
-                    assertNull(notFound.get("resultId"), httpName);
-                    assertNull(notFound.get("resultType"), httpName);
-                    assertNull(notFound.get("resultState"), httpName);
-                    assertNull(notFound.get("committedAt"), httpName);
-                    assertNotNull(notFound.get("serverNow"), httpName);
-                    assertNull(notFound.get("quoteStatus"), httpName);
+                    CommandReceiptQueryService.CommandReceiptView notFound = f.query.commandReceipt(
+                            ADMIN, httpName, "k-missing-" + httpName, null);
+                    var serialized = (Map<?, ?>) f.json.parse(f.json.encode(notFound));
+                    assertEquals(RECEIPT_KEYS, serialized.keySet(), httpName);
+                    assertEquals("NOT_FOUND", notFound.status(), httpName);
+                    assertEquals(httpName, notFound.command(), httpName);
+                    assertNull(notFound.resultId(), httpName);
+                    assertNull(notFound.resultType(), httpName);
+                    assertNull(notFound.resultState(), httpName);
+                    assertNull(notFound.committedAt(), httpName);
+                    assertNotNull(notFound.serverNow(), httpName);
+                    assertNull(notFound.quoteStatus(), httpName);
                 } catch (BusinessException ex) {
                     assertEquals("FORBIDDEN", ex.code(), "Command must be registered: " + httpName);
                 }
@@ -89,27 +91,44 @@ class CommandReceiptQueryCharacterizationTest {
                     () -> f.query.commandReceipt(ADMIN, "not.a.command", "k-unknown", null));
             assertEquals("UNKNOWN_COMMAND", unknown.code());
 
-            // Non-order.place command ignores quoteId and keeps quoteStatus=null (key present)
-            Map<String, Object> nonOrderWithQuote = f.query.commandReceipt(
-                    BUYER, "cart.change", "k-cart-missing", "quote-ignored");
-            assertEquals(RECEIPT_KEYS, nonOrderWithQuote.keySet());
-            assertEquals("NOT_FOUND", nonOrderWithQuote.get("status"));
-            assertTrue(nonOrderWithQuote.containsKey("quoteStatus"));
-            assertNull(nonOrderWithQuote.get("quoteStatus"));
-
-            // Aggregate with blank state (Cart) yields resultState=null and matches HTTP JSON parity
+            // Non-order.place command ignores quoteId and keeps quoteStatus=null (key present in serialized JSON & HTTP)
             var buyerLogin = f.identity.register("char_cart_buyer", PASSWORD);
             var buyerActor = new Actor(buyerLogin.userId());
+            CommandReceiptQueryService.CommandReceiptView nonOrderWithQuote = f.query.commandReceipt(
+                    buyerActor, "cart.change", "k-cart-missing", "quote-ignored");
+            var nonOrderSerialized = (Map<?, ?>) f.json.parse(f.json.encode(nonOrderWithQuote));
+            assertEquals(RECEIPT_KEYS, nonOrderSerialized.keySet());
+            assertEquals("NOT_FOUND", nonOrderWithQuote.status());
+            assertTrue(nonOrderSerialized.containsKey("quoteStatus"));
+            assertNull(nonOrderWithQuote.quoteStatus());
+
+            var notFoundHttpResp = router.handle(new Request(
+                    "GET",
+                    "/api/command-receipts",
+                    Map.of("command", "cart.change", "key", "k-cart-missing", "quoteId", "quote-ignored"),
+                    Map.of("authorization", "Bearer " + buyerLogin.token()),
+                    "",
+                    "local"));
+            assertEquals(200, notFoundHttpResp.status());
+            var notFoundEnvelope = (Map<?, ?>) f.json
+                    .parse(new String(notFoundHttpResp.body(), StandardCharsets.UTF_8));
+            var notFoundData = (Map<?, ?>) notFoundEnvelope.get("data");
+            assertEquals(RECEIPT_KEYS, notFoundData.keySet());
+            assertEquals(nonOrderSerialized, notFoundData);
+
+            // Aggregate with blank state (Cart) yields resultState=null and matches HTTP JSON parity
             var offer = f.offer(1, 1, 10);
             String cartKey = "k-char-cart-01";
             f.cart.cart(buyerActor, cartKey, new ScalarRequests.CartChange(offer.id(), 2, -1));
-            Map<String, Object> serviceReceipt = f.query.commandReceipt(buyerActor, "cart.change", cartKey, null);
-            assertEquals(RECEIPT_KEYS, serviceReceipt.keySet());
-            assertEquals("COMMITTED", serviceReceipt.get("status"));
-            assertEquals("Cart", serviceReceipt.get("resultType"));
-            assertNull(serviceReceipt.get("resultState"));
-            assertNull(serviceReceipt.get("quoteStatus"));
-            assertNotNull(serviceReceipt.get("committedAt"));
+            CommandReceiptQueryService.CommandReceiptView serviceReceipt = f.query.commandReceipt(
+                    buyerActor, "cart.change", cartKey, null);
+            var serviceSerialized = (Map<?, ?>) f.json.parse(f.json.encode(serviceReceipt));
+            assertEquals(RECEIPT_KEYS, serviceSerialized.keySet());
+            assertEquals("COMMITTED", serviceReceipt.status());
+            assertEquals("Cart", serviceReceipt.resultType());
+            assertNull(serviceReceipt.resultState());
+            assertNull(serviceReceipt.quoteStatus());
+            assertNotNull(serviceReceipt.committedAt());
 
             var httpResp = router.handle(new Request(
                     "GET",
@@ -120,7 +139,7 @@ class CommandReceiptQueryCharacterizationTest {
                     "local"));
             assertEquals(200, httpResp.status());
             var envelope = (Map<?, ?>) f.json.parse(new String(httpResp.body(), StandardCharsets.UTF_8));
-            assertEquals(f.json.parse(f.json.encode(serviceReceipt)), envelope.get("data"));
+            assertEquals(serviceSerialized, envelope.get("data"));
         }
     }
 
@@ -142,14 +161,14 @@ class CommandReceiptQueryCharacterizationTest {
             String grantKey = "k-char-platform-roles";
             f.identity.grant(admin2, grantKey, new ScalarRequests.RoleChange(target.userId(), Set.of("SUPPORT")));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(admin2, "platform.roles", grantKey, null).get("status"));
+                    f.query.commandReceipt(admin2, "platform.roles", grantKey, null).status());
 
             String platformRoleKey = "k-char-platform-role-create";
             f.authorization.create(admin2, platformRoleKey, new ScalarRequests.RoleCreate(
                     "PLATFORM", "", "CHAR_PLAT_AUDIT", "Platform Audit",
                     Set.of(PermissionCatalog.PLATFORM_AUDIT_READ)));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(admin2, "role.create", platformRoleKey, null).get("status"));
+                    f.query.commandReceipt(admin2, "role.create", platformRoleKey, null).status());
 
             // Non-admin fails preCheck on PLATFORM_ADMIN and ROLE_SCOPE
             BusinessException deniedPreAdmin = assertThrows(
@@ -183,7 +202,7 @@ class CommandReceiptQueryCharacterizationTest {
                     "MERCHANT", f.merchant.id(), "CHAR_M_READ", "Order Read",
                     Set.of(PermissionCatalog.MERCHANT_ORDER_READ)));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(staffMgr, "role.create", mRoleKey, null).get("status"));
+                    f.query.commandReceipt(staffMgr, "role.create", mRoleKey, null).status());
             f.authorization.bind(SELLER, f.key(), new ScalarRequests.RoleBindingChange(
                     staffMgr.userId(), mgrRole.id(), "MERCHANT", f.merchant.id(), false));
             assertEquals("FORBIDDEN", assertThrows(
@@ -229,7 +248,7 @@ class CommandReceiptQueryCharacterizationTest {
             f.listings.reviewListing(clearanceRev, reviewKey,
                     new ScalarRequests.ListingReview(listing.id(), listing.contentVersion(), true, "approved"));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(clearanceRev, "listing.review", reviewKey, null).get("status"));
+                    f.query.commandReceipt(clearanceRev, "listing.review", reviewKey, null).status());
 
             // Swap clearance reviewer to wholesale-only reviewer -> passes preCheck, fails committed scene check!
             f.authorization.bind(ADMIN, f.key(), new ScalarRequests.RoleBindingChange(
@@ -248,12 +267,12 @@ class CommandReceiptQueryCharacterizationTest {
             f.listings.suspendListing(catalogStaff, suspendKey,
                     new ScalarRequests.ListingSuspend(listing.id(), "pause"));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(catalogStaff, "listing.suspend", suspendKey, null).get("status"));
+                    f.query.commandReceipt(catalogStaff, "listing.suspend", suspendKey, null).status());
 
             String resubmitKey = "k-char-listing-resubmit";
             f.listings.resubmitListing(catalogStaff, resubmitKey, new ScalarRequests.ListingResubmit(listing.id()));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(catalogStaff, "listing.resubmit", resubmitKey, null).get("status"));
+                    f.query.commandReceipt(catalogStaff, "listing.resubmit", resubmitKey, null).status());
 
             f.merchantCases.member(SELLER, f.key(),
                     new ScalarRequests.MemberChange(f.merchant.id(), catalogStaff.userId(), Set.of()));
@@ -271,7 +290,7 @@ class CommandReceiptQueryCharacterizationTest {
             f.evidenceCases.upload(supportOp, whEvKey,
                     new ScalarRequests.EvidenceUpload("image/png", PNG, "WAREHOUSE_RECEIPT"));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(supportOp, "evidence.upload", whEvKey, null).get("status"));
+                    f.query.commandReceipt(supportOp, "evidence.upload", whEvKey, null).status());
             f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(supportOp.userId(), Set.of()));
             assertEquals("FORBIDDEN", assertThrows(
                     BusinessException.class,
@@ -330,13 +349,13 @@ class CommandReceiptQueryCharacterizationTest {
             var shipment = f.fulfill.dispatchShip(supOp, dsShipKey, new ScalarRequests.DispatchShip(
                     dispatch.id(), Map.of(order.lines().get(0).lineId(), 1), "SF", "SF", "SF-CHAR-001"));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(supOp, "dispatch.ship", dsShipKey, null).get("status"));
+                    f.query.commandReceipt(supOp, "dispatch.ship", dsShipKey, null).status());
 
             String correctKey = "k-char-correct-tracking";
             f.fulfill.correctTracking(supOp, correctKey, new ScalarRequests.CorrectTracking(
                     shipment.id(), "YTO", "YTO", "YTO-CHAR-002", "fix"));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(supOp, "shipment.correctTracking", correctKey, null).get("status"));
+                    f.query.commandReceipt(supOp, "shipment.correctTracking", correctKey, null).status());
 
             // Remove supplier member -> both SUPPLIER_MEMBER and MERCHANT_OR_SUPPLIER denied
             f.suppliers.setMembers(SELLER, f.key(),
@@ -354,7 +373,7 @@ class CommandReceiptQueryCharacterizationTest {
             String withdrawKey = "k-char-quote-withdraw";
             f.quotations.withdrawQuote(BUYER, withdrawKey, new ScalarRequests.QuoteId(quote.id()));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(BUYER, "quotation.withdraw", withdrawKey, null).get("status"));
+                    f.query.commandReceipt(BUYER, "quotation.withdraw", withdrawKey, null).status());
 
             var afterSales = f.refund(order, 1);
             var afterStaff = new Actor(f.identity.register("char_after_staff", PASSWORD).userId());
@@ -364,7 +383,7 @@ class CommandReceiptQueryCharacterizationTest {
             f.after.review(afterStaff, reviewAsKey,
                     new ScalarRequests.AfterSalesReview(afterSales.id(), false, "need info"));
             assertEquals("COMMITTED",
-                    f.query.commandReceipt(afterStaff, "aftersales.review", reviewAsKey, null).get("status"));
+                    f.query.commandReceipt(afterStaff, "aftersales.review", reviewAsKey, null).status());
             f.merchantCases.member(SELLER, f.key(),
                     new ScalarRequests.MemberChange(f.merchant.id(), afterStaff.userId(), Set.of()));
             assertEquals("FORBIDDEN", assertThrows(

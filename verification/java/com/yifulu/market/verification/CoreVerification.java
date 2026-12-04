@@ -1117,7 +1117,8 @@ public final class CoreVerification {
         });
         test("T083 plaintext_credentials_not_in_user_query", f -> {
             var result = f.query.me(BUYER);
-            yes(!result.containsKey("passwordHash") && !result.containsKey("openId"));
+            var serialized = (Map<?, ?>) f.json.parse(f.json.encode(result));
+            yes(!serialized.containsKey("passwordHash") && !serialized.containsKey("openId"));
         });
         test("T084 clearance_cannot_replenish_sold_physical_lot", f -> {
             var x = f.lot("TAKE_ALL", 12);
@@ -1301,13 +1302,12 @@ public final class CoreVerification {
             f.authorization.bind(ADMIN, f.key(),
                     new ScalarRequests.RoleBindingChange(OTHER.userId(), pRole.id(), "PLATFORM", "", true));
             var me = f.query.me(OTHER);
-            eq(me.get("platformRoles"), Set.of("PLATFORM_ORDER_AUDITOR"));
-            eq(me.get("permissions"), Set.of("platform.order.read"));
-            @SuppressWarnings("unchecked")
-            var merchants = (List<Map<String, Object>>) me.get("merchants");
+            eq(me.platformRoles(), Set.of("PLATFORM_ORDER_AUDITOR"));
+            eq(me.permissions(), Set.of("platform.order.read"));
+            var merchants = me.merchants();
             eq(merchants.size(), 1);
-            eq(merchants.get(0).get("id"), f.merchant.id());
-            eq(merchants.get(0).get("permissions"), Set.of("merchant.order.ship"));
+            eq(merchants.get(0).id(), f.merchant.id());
+            eq(merchants.get(0).permissions(), Set.of("merchant.order.ship"));
             f.fulfill.ship(OTHER, f.key(),
                     new ScalarRequests.Ship(o.id(), Map.of(o.lines().get(0).lineId(), 1), "顺丰", "SF001", null, null));
             eq(f.query.list(OTHER, "orders", "platform", null, null, null).items().size(), 1);
@@ -1317,9 +1317,9 @@ public final class CoreVerification {
             f.authorization.bind(ADMIN, f.key(),
                     new ScalarRequests.RoleBindingChange(OTHER.userId(), pRole.id(), "PLATFORM", "", false));
             var revoked = f.query.me(OTHER);
-            eq(revoked.get("platformRoles"), Set.of());
-            eq(revoked.get("permissions"), Set.of());
-            eq(((List<?>) revoked.get("merchants")).size(), 0);
+            eq(revoked.platformRoles(), Set.of());
+            eq(revoked.permissions(), Set.of());
+            eq(revoked.merchants().size(), 0);
         });
         test("T098_role_catalog_validation_and_scope_query_isolation", f -> {
             reject("UNKNOWN_PERMISSION_CODE",
@@ -1862,9 +1862,8 @@ public final class CoreVerification {
             eq(f.query.detail(selfOffer.id()).get("sellerType"), "SELF_OPERATED");
             eq(f.query.shop(mSelf.id()).get("sellerType"), "SELF_OPERATED");
             eq(((Merchant) f.query.resource(OTHER, "merchants", mSelf.id())).sellerType(), SellerType.SELF_OPERATED);
-            @SuppressWarnings("unchecked")
-            var meMerchants = (List<Map<String, Object>>) f.query.me(OTHER).get("merchants");
-            eq(meMerchants.get(0).get("sellerType"), "SELF_OPERATED");
+            var meMerchants = f.query.me(OTHER).merchants();
+            eq(meMerchants.get(0).sellerType(), "SELF_OPERATED");
         });
         check("T117_legacy_merchant_and_delivery_snapshots_decode_compatibly", () -> {
             var codec = new RecordJsonCodec();
@@ -2169,8 +2168,8 @@ public final class CoreVerification {
                     new ScalarRequests.SupplierMembersSet(supA.id(), Set.of(OTHER.userId())));
             // /api/me 返回 SUPPLIER 工作空间与供应商作用域
             var me = f.query.me(OTHER);
-            yes(((List<?>) me.get("workspaces")).contains("SUPPLIER"));
-            eq(((List<?>) me.get("suppliers")).size(), 1);
+            yes(me.workspaces().contains("SUPPLIER"));
+            eq(me.suppliers().size(), 1);
             var img = f.proof(SELLER, "PRODUCT");
             var dropA = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
                     f.merchant.id(), "spu-iso-a", "sku-iso-a", "A商品", "GENERAL", "箱", 1, 1,
