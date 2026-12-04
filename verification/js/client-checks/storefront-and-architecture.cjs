@@ -60,9 +60,9 @@ async function registerChecks(ctx) {
           .filter((name) => name.endsWith(".ts") || name.endsWith(".tsx"))
           .map((name) => fs.readFileSync(path.join(sfDir, "checkout", name), "utf8")),
       ].join("\n");
-      const centerSrc = fs.readFileSync(
-        path.join(sfDir, "BuyerCenterView.tsx"),
-        "utf8",
+      const centerSrc = readWebBundle(
+        "pages/storefront/BuyerCenterView.tsx",
+        "pages/storefront/buyer-center",
       );
 
       // 1. 默认 /console/ 免登录进入 StorefrontApp，保留 #merchant/#supplier/#platform 工作台路由与 Buyer.tsx 兼容导出
@@ -355,7 +355,10 @@ async function registerChecks(ctx) {
         "pages/storefront/product-detail",
       );
       const sfCheckout = readWeb("pages/storefront/CheckoutModal.tsx");
-      const sfCenter = readWeb("pages/storefront/BuyerCenterView.tsx");
+      const sfCenter = readWebBundle(
+        "pages/storefront/BuyerCenterView.tsx",
+        "pages/storefront/buyer-center",
+      );
       assert(sfApp.includes('"product"'), "StorefrontApp must support full-page product view");
       assert(sfDetail.includes("siblingSkus"), "ProductDetailModal must wire multi-SKU sibling matrix");
       assert(!sfCheckout.includes("13857108800") || sfCheckout.includes("liveMode"), "CheckoutModal must not hardcode global phone into real user sessions");

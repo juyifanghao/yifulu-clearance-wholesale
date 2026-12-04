@@ -481,10 +481,24 @@ test("Issue #194 web parity: formatBuyerInvoiceReason strips internal refund_as_
 
   // Source wiring guards: buyer storefront sanitizes both rejectReason & redFlushReason,
   // while finance InvoicesSection preserves raw traceability fields untouched.
-  const buyerCenterSrc = fs.readFileSync(
-    new URL("../../clients/admin-web/src/pages/storefront/BuyerCenterView.tsx", import.meta.url),
-    "utf8",
+  const buyerCenterDir = new URL(
+    "../../clients/admin-web/src/pages/storefront/buyer-center/",
+    import.meta.url,
   );
+  const buyerCenterSubFiles = fs.existsSync(buyerCenterDir)
+    ? fs
+        .readdirSync(buyerCenterDir)
+        .filter((name) => /\.[jt]sx?$/.test(name))
+        .sort()
+        .map((name) => fs.readFileSync(new URL(name, buyerCenterDir), "utf8"))
+    : [];
+  const buyerCenterSrc = [
+    fs.readFileSync(
+      new URL("../../clients/admin-web/src/pages/storefront/BuyerCenterView.tsx", import.meta.url),
+      "utf8",
+    ),
+    ...buyerCenterSubFiles,
+  ].join("\n");
   assert.match(buyerCenterSrc, /formatBuyerInvoiceReason\s*\(\s*inv\.rejectReason/);
   assert.match(buyerCenterSrc, /docSummary\.buyerRedFlushReason/);
   assert.doesNotMatch(buyerCenterSrc, /驳回说明：\{inv\.rejectReason\}/);
