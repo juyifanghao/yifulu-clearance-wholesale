@@ -508,6 +508,11 @@ describe("CheckoutModal cashier & done step behavioral lock (W2C-07a)", () => {
 
     const forms = findAll(container, (el) => el.className.includes("sf-voucher-form"));
     assert.equal(forms.length, 1, "existing BANK payment must auto-expand voucher form");
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-wechat-pay-card")).length,
+      0,
+      "existing BANK payment must never render WeChat Pay card",
+    );
 
     const laterBtn = findAll(
       container,
@@ -518,5 +523,336 @@ describe("CheckoutModal cashier & done step behavioral lock (W2C-07a)", () => {
       getReactProps(laterBtn).onClick();
     });
     assert.deepEqual(viewedOrderIds, [order.id]);
+  });
+
+  test("T18-UX-02: rejected-voucher re-upload on BANK-locked order suppresses WeChat Pay (during async lookup and after) and submits re-uploaded receipt cleanly", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+    const order = makeOrder({ id: "ORD-BANK-REUPLOAD-230" });
+    const existingBankPayment = {
+      id: "pay_ORD-BANK-REUPLOAD-230",
+      orderId: order.id,
+      merchantId: "M-SELF",
+      channel: "BANK",
+      amountCents: order.totalCents,
+      state: "PENDING",
+    };
+    let resolvePayments;
+    const paymentsPromise = new Promise((resolve) => {
+      resolvePayments = resolve;
+    });
+    const paidOrderIds = [];
+    const viewedOrderIds = [];
+    const notifications = [];
+    let voucherSubmitPayload = null;
+    let createPaymentCalls = 0;
+
+    patchObject(t, storefrontApi, {
+      health: async () => ({
+        liveMode: false,
+        wechatPayments: true,
+        wechatPaySimulator: true,
+        wechatPayMode: "SIMULATOR",
+        bankTransfer: true,
+      }),
+      loadBuyerPayments: () => paymentsPromise,
+      loadShop: async () => ({
+        id: "M-SELF",
+        sellerType: "SELF_OPERATED",
+        shopName: "易富路自营店",
+        legalName: "浙江易富路供应链有限公司",
+        pickupPoints: [],
+      }),
+      createPayment: async () => {
+        createPaymentCalls += 1;
+        throw new Error("PAYMENT_CHANNEL_ALREADY_SELECTED");
+      },
+      submitBankVoucher: async (orderId, file, note, existing) => {
+        voucherSubmitPayload = {
+          orderId,
+          fileName: file.name,
+          fileType: file.type,
+          note,
+          existing,
+        };
+      },
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-1", login: "buyer1", displayName: "buyer1", roles: ["BUYER"], merchants: [] },
+          initialOrder: order,
+          onClose: () => {},
+          onOrderPaid: (id) => paidOrderIds.push(id),
+          onViewOrderInCenter: (id) => viewedOrderIds.push(id),
+          onNotify: (msg, tone) => notifications.push({ msg, tone }),
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    // 1. Async initialization race guard: before loadBuyerPayments settles, neither illegal WeChat button nor bank card flashes
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-wechat-pay-card")).length,
+      0,
+      "WeChat Pay card must not flash while existing payment channel lookup is pending",
+    );
+    assert.equal(
+      findAll(container, (el) => el.tagName === "BUTTON" && el.textContent.includes("微信支付")).length,
+      0,
+      "WeChat Pay button must not flash while existing payment channel lookup is pending",
+    );
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-bank-voucher-card")).length,
+      0,
+      "Bank voucher card must wait until existing payment channel lookup settles",
+    );
+
+    // 2. Resolve existing BANK payment (rejected-voucher re-upload keeps PaymentOrder in BANK + PENDING)
+    await act(async () => {
+      resolvePayments([existingBankPayment]);
+      await flushMicrotasks();
+    });
+
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-wechat-pay-card")).length,
+      0,
+      "WeChat Pay card must NOT render once order is locked to BANK",
+    );
+    assert.equal(
+      findAll(container, (el) => el.tagName === "BUTTON" && el.textContent.includes("微信支付")).length,
+      0,
+      "clickable WeChat Pay button must NOT render on BANK-locked order",
+    );
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-voucher-form")).length,
+      1,
+      "bank voucher upload form must auto-expand for rejected-voucher re-upload",
+    );
+
+    // 3. Re-upload new bank receipt file and submit cleanly using existingBankPayment
+    const fileInput = findAll(
+      container,
+      (el) => el.tagName === "INPUT" && (el.type || el.getAttribute("type")) === "file",
+    )[0];
+    assert.ok(fileInput, "bank receipt file input must render");
+    const newReceipt = new File([new Uint8Array([137, 80, 78, 71])], "reupload-slip.png", {
+      type: "image/png",
+    });
+    await act(async () => {
+      getReactProps(fileInput).onChange({ target: { files: [newReceipt] } });
+      await flushMicrotasks();
+    });
+
+    const noteInput = findAll(
+      container,
+      (el) =>
+        el.tagName === "INPUT" &&
+        (el.placeholder || el.getAttribute("placeholder") || "").includes("对公汇款"),
+    )[0];
+    await act(async () => {
+      getReactProps(noteInput).onChange({ target: { value: "驳回后重新上传清晰水单" } });
+      await flushMicrotasks();
+    });
+
+    const form = findAll(container, (el) => el.className.includes("sf-voucher-form"))[0];
+    await act(async () => {
+      getReactProps(form).onSubmit({ preventDefault() {} });
+      await flushMicrotasks();
+    });
+
+    assert.equal(createPaymentCalls, 0, "re-uploading bank voucher must reuse existing BANK payment");
+    assert.deepEqual(voucherSubmitPayload, {
+      orderId: order.id,
+      fileName: "reupload-slip.png",
+      fileType: "image/png",
+      note: "驳回后重新上传清晰水单",
+      existing: existingBankPayment,
+    });
+    assert.deepEqual(paidOrderIds, [order.id]);
+    assert.deepEqual(viewedOrderIds, [order.id]);
+    assert.equal(notifications[0]?.tone, "success");
+  });
+
+  test("T18-UX-02: BANK-locked order under live WeChat health config hides live WeChat sync card and auto-expands bank voucher form", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+    const order = makeOrder({ id: "ORD-BANK-LIVE-230" });
+
+    patchObject(t, storefrontApi, {
+      health: async () => ({
+        liveMode: true,
+        wechatPayments: true,
+        wechatPaySimulator: false,
+        wechatPayMode: "LIVE",
+        bankTransfer: true,
+      }),
+      loadBuyerPayments: async () => [
+        {
+          id: "pay_ORD-BANK-LIVE-230",
+          orderId: order.id,
+          merchantId: "M-SELF",
+          channel: "BANK",
+          amountCents: order.totalCents,
+          state: "PENDING",
+        },
+      ],
+      loadShop: async () => ({
+        id: "M-SELF",
+        sellerType: "SELF_OPERATED",
+        shopName: "易富路自营店",
+        legalName: "浙江易富路供应链有限公司",
+        pickupPoints: [],
+      }),
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-1", login: "buyer1", displayName: "buyer1", roles: ["BUYER"], merchants: [] },
+          initialOrder: order,
+          onClose: () => {},
+          onViewOrderInCenter: () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-wechat-pay-card")).length,
+      0,
+      "live WeChat card must NOT render when order is already locked to BANK",
+    );
+    assert.equal(
+      findAll(container, (el) => el.tagName === "BUTTON" && el.textContent.includes("我已完成微信支付")).length,
+      0,
+      "live WeChat sync button must NOT render when order is already locked to BANK",
+    );
+    assert.ok(
+      !container.textContent.includes("暂未开启在线收款通道"),
+      "channel disabled notice must not appear while bank transfer is active",
+    );
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-voucher-form")).length,
+      1,
+      "bank voucher form must auto-expand in live mode for BANK-locked order",
+    );
+  });
+
+  test("T18-UX-02 symmetric invariant: SELF_OPERATED order locked to WECHAT hides bank voucher card while keeping WeChat action available", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+    const simOrder = makeOrder({ id: "ORD-WX-SIM-230", sellerType: "SELF_OPERATED" });
+    const liveOrder = makeOrder({ id: "ORD-WX-LIVE-230", sellerType: "SELF_OPERATED" });
+    const existingSimWechat = {
+      id: "pay_ORD-WX-SIM-230",
+      orderId: simOrder.id,
+      merchantId: "M-SELF",
+      channel: "WECHAT",
+      amountCents: simOrder.totalCents,
+      state: "PENDING",
+    };
+    const existingLiveWechat = {
+      id: "pay_ORD-WX-LIVE-230",
+      orderId: liveOrder.id,
+      merchantId: "M-SELF",
+      channel: "WECHAT",
+      amountCents: liveOrder.totalCents,
+      state: "PENDING",
+    };
+    let currentHealth = {
+      liveMode: false,
+      wechatPayments: false,
+      wechatPaySimulator: true,
+      wechatPayMode: "SIMULATOR",
+      bankTransfer: true,
+    };
+    let simPayArgs = null;
+
+    patchObject(t, storefrontApi, {
+      health: async () => currentHealth,
+      loadBuyerPayments: async () => [existingSimWechat, existingLiveWechat],
+      loadShop: async () => ({
+        id: "M-SELF",
+        sellerType: "SELF_OPERATED",
+        shopName: "易富路自营店",
+        legalName: "浙江易富路供应链有限公司",
+        pickupPoints: [],
+      }),
+      payBySimulatedWechat: async (orderId, existing) => {
+        simPayArgs = { orderId, existing };
+      },
+    });
+
+    // Subcase A: Simulator WeChat mode on SELF_OPERATED order locked to WECHAT
+    const simRoot = createTrackedRoot();
+    await act(async () => {
+      simRoot.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-1", login: "buyer1", displayName: "buyer1", roles: ["BUYER"], merchants: [] },
+          initialOrder: simOrder,
+          onClose: () => {},
+          onViewOrderInCenter: () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-bank-voucher-card")).length,
+      0,
+      "SELF_OPERATED order already locked to WECHAT must NOT render bank voucher card in simulator mode",
+    );
+    const simPayBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("演示免扣款"),
+    )[0];
+    assert.ok(simPayBtn, "simulated WeChat button must remain available for WECHAT-locked order");
+    await act(async () => {
+      getReactProps(simPayBtn).onClick();
+      await flushMicrotasks();
+    });
+    assert.deepEqual(simPayArgs, { orderId: simOrder.id, existing: existingSimWechat });
+    await act(async () => {
+      simRoot.unmount();
+    });
+
+    // Subcase B: Live WeChat mode on SELF_OPERATED order locked to WECHAT
+    currentHealth = {
+      liveMode: true,
+      wechatPayments: true,
+      wechatPaySimulator: false,
+      wechatPayMode: "LIVE",
+      bankTransfer: true,
+    };
+    const liveRoot = createTrackedRoot();
+    await act(async () => {
+      liveRoot.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-1", login: "buyer1", displayName: "buyer1", roles: ["BUYER"], merchants: [] },
+          initialOrder: liveOrder,
+          onClose: () => {},
+          onViewOrderInCenter: () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-bank-voucher-card")).length,
+      0,
+      "SELF_OPERATED order already locked to WECHAT must NOT render bank voucher card in live mode",
+    );
+    const liveSyncBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("我已完成微信支付 · 同步状态"),
+    )[0];
+    assert.ok(liveSyncBtn, "live WeChat sync button must remain available for WECHAT-locked order");
   });
 });

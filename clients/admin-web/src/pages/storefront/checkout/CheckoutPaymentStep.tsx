@@ -5,10 +5,7 @@ import { formatCountdownText, formatYuan, shortDocNo } from "../storefrontFormat
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import { OrderPhoto, PriceDisplay, SfIcon } from "../StorefrontIcons";
 import { SingleImageUploadCard } from "../StorefrontWidgets";
-import {
-  DEFAULT_SANDBOX_BANK_PAYEE,
-  createSandboxBankReceiptFile,
-} from "./sandboxBankReceipt";
+import { DEFAULT_SANDBOX_BANK_PAYEE, createSandboxBankReceiptFile } from "./sandboxBankReceipt";
 
 export interface CheckoutPaymentStepProps {
   user: LiveUser | null;
@@ -25,6 +22,14 @@ export interface CheckoutPaymentStepProps {
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }
 
+function isSimulatorWechatHealth(health: HealthStatus | null): boolean {
+  return Boolean(
+    health &&
+      health.liveMode !== true &&
+      (health.wechatPaySimulator || health.wechatPayMode === "SIMULATOR"),
+  );
+}
+
 export function CheckoutPaymentStep({
   user,
   initialOrder,
@@ -39,9 +44,10 @@ export function CheckoutPaymentStep({
   onViewOrderInCenter,
   onNotify,
 }: CheckoutPaymentStepProps) {
-  const [existingPayment, setExistingPayment] = useState<BuyerPayment | null>(
-    null,
-  );
+  const [paymentLookup, setPaymentLookup] = useState<{ resolvedOrderId: string | null; payment: BuyerPayment | null }>({
+    resolvedOrderId: null,
+    payment: null,
+  });
   const [showVoucherForm, setShowVoucherForm] = useState(false);
   const [voucherFile, setVoucherFile] = useState<File | null>(null);
   const [voucherNote, setVoucherNote] = useState("");
@@ -53,27 +59,28 @@ export function CheckoutPaymentStep({
   const mountedRef = useRef(true);
   const activeOrderIdRef = useRef<string>(placedOrder.id);
   const onShopLoadedRef = useRef(onShopLoaded);
+  const healthRef = useRef(health);
 
   useEffect(() => {
     activeOrderIdRef.current = placedOrder.id;
-  }, [placedOrder.id]);
-
-  useEffect(() => {
     onShopLoadedRef.current = onShopLoaded;
-  }, [onShopLoaded]);
+    healthRef.current = health;
+  }, [placedOrder.id, onShopLoaded, health]);
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
+    return () => { mountedRef.current = false; };
   }, []);
 
   useEffect(() => {
-    if (!initialOrder) return;
+    if (!initialOrder) {
+      setPaymentLookup({ resolvedOrderId: null, payment: null });
+      return;
+    }
     let cancelled = false;
-    setExistingPayment(null);
-    setShowVoucherForm(false);
+    const curHealth = healthRef.current;
+    setPaymentLookup({ resolvedOrderId: null, payment: null });
+    setShowVoucherForm(Boolean(curHealth?.bankTransfer && !isSimulatorWechatHealth(curHealth)));
     setVoucherFile(null);
     setVoucherNote("");
     setError("");
@@ -81,9 +88,11 @@ export function CheckoutPaymentStep({
     storefrontApi.loadBuyerPayments().then((list) => {
       if (cancelled) return;
       const found = list.find((p) => p.orderId === initialOrder.id) ?? null;
-      setExistingPayment(found);
+      setPaymentLookup({ resolvedOrderId: initialOrder.id, payment: found });
       if (found?.channel === "BANK") setShowVoucherForm(true);
-    }).catch(() => undefined);
+    }).catch(() => {
+      if (!cancelled) setPaymentLookup({ resolvedOrderId: initialOrder.id, payment: null });
+    });
     if (initialOrder.merchantId) {
       storefrontApi.loadShop(initialOrder.merchantId).then((s) => {
         if (!cancelled) onShopLoadedRef.current(s);
@@ -93,11 +102,7 @@ export function CheckoutPaymentStep({
   }, [initialOrder]);
 
   useEffect(() => {
-    if (!health) return;
-    const sim =
-      health.liveMode !== true &&
-      Boolean(health.wechatPaySimulator || health.wechatPayMode === "SIMULATOR");
-    if (!sim && health.bankTransfer) setShowVoucherForm(true);
+    if (health?.bankTransfer && !isSimulatorWechatHealth(health)) setShowVoucherForm(true);
   }, [health]);
 
   useEffect(() => {
@@ -107,20 +112,25 @@ export function CheckoutPaymentStep({
     return () => window.clearInterval(id);
   }, [placedOrder.expiresAt]);
 
-  const simulatorAllowed = Boolean(
-    health &&
-      health.liveMode !== true &&
-      (health.wechatPaySimulator || health.wechatPayMode === "SIMULATOR"),
-  );
+  const loadingExistingPayment =
+    initialOrder !== null && paymentLookup.resolvedOrderId !== initialOrder.id;
+  const existingPayment =
+    initialOrder !== null && paymentLookup.resolvedOrderId === initialOrder.id
+      ? paymentLookup.payment
+      : null;
+  const simulatorMode = isSimulatorWechatHealth(health);
+  const wechatChannelAllowed = !existingPayment || existingPayment.channel === "WECHAT";
+  const bankChannelAllowed = !existingPayment || existingPayment.channel === "BANK";
+  const simulatorAllowed = !loadingExistingPayment && simulatorMode && wechatChannelAllowed;
   const liveWechatEnabled = Boolean(
-    health?.wechatPayments && !simulatorAllowed,
+    !loadingExistingPayment && health?.wechatPayments && !simulatorMode && wechatChannelAllowed,
   );
-  const effectiveSellerType =
-    placedOrder.sellerType || shop?.sellerType || fallbackSellerType;
+  const effectiveSellerType = placedOrder.sellerType || shop?.sellerType || fallbackSellerType;
   const bankEnabled =
+    !loadingExistingPayment &&
     Boolean(health?.bankTransfer) &&
-    (existingPayment?.channel === "BANK" ||
-      effectiveSellerType === "SELF_OPERATED");
+    bankChannelAllowed &&
+    (existingPayment?.channel === "BANK" || effectiveSellerType === "SELF_OPERATED");
   const isDemoEnv = health?.liveMode === false;
   const resolvedBankPayee =
     health?.bankPayee ?? (isDemoEnv ? DEFAULT_SANDBOX_BANK_PAYEE : null);
@@ -279,7 +289,9 @@ export function CheckoutPaymentStep({
       {error && <div className="sf-inline-alert">{error}</div>}
 
       <div className="sf-cashier-channels">
-        {simulatorAllowed ? (
+        {loadingExistingPayment ? (
+          <div className="sf-inline-notice">正在同步订单已选支付方式…</div>
+        ) : simulatorAllowed ? (
           <div className="sf-wechat-pay-card">
             <div className="sf-wechat-pay-head-row">
               <h3>微信支付收银</h3>
