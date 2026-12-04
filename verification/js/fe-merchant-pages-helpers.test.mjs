@@ -1167,3 +1167,5 @@ test("issue #182 managementHelpers & InventoryPage: partial pagination discloses
   assert.ok(!completeHtml.includes("立即加载更多商品"));
   assert.ok(completeHtml.includes("在管商品数"));
 });
+
+import "./fe-wholesale-create-drawer.test.mjs";
