@@ -1,0 +1,330 @@
+import type { CommandPayloads } from "../../../generated/contracts";
+import type { FulfillmentMode, Product } from "../../../types";
+import type { GalleryImageItem } from "../ProductGalleryUploader";
+import type { WholesaleCreateFormState } from "./wholesaleCreateFormReducer";
+import {
+  buildCreatedWholesaleOfferPair,
+  validateAndBuildBatchRowPlans,
+  validateSingleWholesaleFields,
+  type ParsedWholesaleTier,
+  type ValidatedSharedWholesaleFields,
+} from "./wholesaleCreateModel";
+
+type CreatedWholesaleDetail = ReturnType<
+  typeof buildCreatedWholesaleOfferPair
+>["detail"];
+
+export interface WholesaleCommandPayloadInput {
+  merchantId: string;
+  spuId: string;
+  skuCode: string;
+  title: string;
+  category: string;
+  unit: string;
+  mixedGroupId: string;
+  specs: Record<string, string>;
+  stock: number;
+  description: string;
+  images: ReadonlyArray<GalleryImageItem>;
+  fulfillmentMode: FulfillmentMode;
+  supplierId: string;
+  supplierSkuCode: string;
+  tiers: ReadonlyArray<ParsedWholesaleTier>;
+  shared: ValidatedSharedWholesaleFields;
+}
+
+export function buildWholesaleCreateCommandPayload(
+  input: WholesaleCommandPayloadInput,
+): CommandPayloads["wholesale.create"] {
+  const isDropship = input.fulfillmentMode === "SUPPLIER_DROPSHIP";
+  return {
+    merchantId: input.merchantId,
+    spuId: input.spuId,
+    skuCode: input.skuCode,
+    title: input.title,
+    category: input.category,
+    unit: input.unit.trim(),
+    minOrderQty: input.shared.moq,
+    purchaseStep: input.shared.step,
+    tiers: input.tiers.map((tier) => ({
+      threshold: tier.threshold,
+      unitPriceCents: tier.unitPriceCents,
+    })),
+    mixedGroupId: input.mixedGroupId.trim(),
+    specs: input.specs,
+    deliveryMethods: input.shared.activeMethods,
+    deliveryFeeCents: input.shared.feeCents,
+    stock: input.stock,
+    description: input.description,
+    images: input.images.map((img) => img.id),
+    fulfillmentMode: input.fulfillmentMode,
+    supplierId: isDropship ? input.supplierId.trim() : "",
+    supplierSkuCode: isDropship ? input.supplierSkuCode.trim() : "",
+    supplierCostCents: input.shared.resolvedCostCents,
+  };
+}
+
+export async function hydrateWholesaleDraftImages(
+  images: ReadonlyArray<{ id: string; name: string }>,
+  isLive: boolean,
+  fetchEvidenceUrl: (evidenceId: string) => Promise<string | null>,
+): Promise<GalleryImageItem[]> {
+  return Promise.all(
+    images.map(async (item) => {
+      const url = isLive ? await fetchEvidenceUrl(item.id) : null;
+      return { id: item.id, name: item.name, previewUrl: url ?? undefined };
+    }),
+  );
+}
+
+function extractCreatedOfferId(res: unknown, fallbackId: string): string {
+  if (
+    typeof res === "object" &&
+    res !== null &&
+    "id" in res &&
+    typeof res.id === "string"
+  ) {
+    return res.id;
+  }
+  return fallbackId;
+}
+
+export interface SingleWholesaleSubmitParams {
+  form: WholesaleCreateFormState;
+  merchantId: string;
+  merchantName: string;
+  shared: ValidatedSharedWholesaleFields;
+  isLive: boolean;
+  createOffer: (payload: CommandPayloads["wholesale.create"]) => Promise<unknown>;
+  formatError: (cause: unknown, fallback: string) => string;
+  clearDraft: (merchantId: string) => void;
+  setSubmitting: (busy: boolean) => void;
+  setError: (message: string) => void;
+  onItemCreated: (product: Product, detail: CreatedWholesaleDetail) => void;
+  onCompleted: (publishedCount: number, usedBatchMode: boolean) => Promise<void> | void;
+}
+
+export async function submitSingleWholesaleOffer(
+  params: SingleWholesaleSubmitParams,
+): Promise<void> {
+  const { form, merchantId, merchantName, shared } = params;
+  const singleResult = validateSingleWholesaleFields({
+    spuId: form.spuId,
+    skuCode: form.skuCode,
+    title: form.title,
+    unit: form.unit,
+    description: form.description,
+    initialStock: form.initialStock,
+    specs: form.specs,
+    moq: shared.moq,
+  });
+  if (!singleResult.ok) {
+    params.setError(singleResult.error);
+    return;
+  }
+  const {
+    effectiveSpuId,
+    effectiveSkuCode,
+    effectiveTitle,
+    effectiveDesc,
+    specsRecord,
+    stock,
+  } = singleResult.value;
+
+  params.setError("");
+  params.setSubmitting(true);
+  try {
+    let createdId = `off_${Date.now()}`;
+    if (params.isLive) {
+      const res = await params.createOffer(
+        buildWholesaleCreateCommandPayload({
+          merchantId,
+          spuId: effectiveSpuId,
+          skuCode: effectiveSkuCode,
+          title: effectiveTitle,
+          category: form.category,
+          unit: form.unit,
+          mixedGroupId: form.mixedGroupId,
+          specs: specsRecord,
+          stock,
+          description: effectiveDesc,
+          images: form.images,
+          fulfillmentMode: form.fulfillmentMode,
+          supplierId: form.supplierId,
+          supplierSkuCode: form.supplierSkuCode,
+          tiers: shared.parsedTiers,
+          shared,
+        }),
+      );
+      createdId = extractCreatedOfferId(res, createdId);
+    }
+
+    const pair = buildCreatedWholesaleOfferPair({
+      merchantId,
+      merchantName,
+      category: form.category,
+      unit: form.unit,
+      mixedGroupId: form.mixedGroupId,
+      fulfillmentMode: form.fulfillmentMode,
+      supplierId: form.supplierId,
+      images: form.images,
+      createdId,
+      effectiveSpuId,
+      effectiveSkuCode,
+      effectiveTitle,
+      effectiveDesc,
+      specsRecord,
+      rowTiers: shared.parsedTiers,
+      moq: shared.moq,
+      step: shared.step,
+      stock,
+      feeCents: shared.feeCents,
+      activeMethods: shared.activeMethods,
+      effectiveSupplierSku: form.supplierSkuCode.trim(),
+      resolvedCostCents: shared.resolvedCostCents,
+    });
+    params.onItemCreated(pair.product, pair.detail);
+    params.clearDraft(merchantId);
+    await params.onCompleted(1, false);
+  } catch (cause) {
+    params.setError(params.formatError(cause, "发布批发商品失败"));
+  } finally {
+    params.setSubmitting(false);
+  }
+}
+
+export interface BatchWholesaleSubmitParams {
+  form: WholesaleCreateFormState;
+  merchantId: string;
+  merchantName: string;
+  shared: ValidatedSharedWholesaleFields;
+  isLive: boolean;
+  createOfferWithKey: (
+    payload: CommandPayloads["wholesale.create"],
+    idempotencyKey: string,
+  ) => Promise<unknown>;
+  formatError: (cause: unknown, fallback: string) => string;
+  clearDraft: (merchantId: string) => void;
+  setSubmitting: (busy: boolean) => void;
+  setError: (message: string) => void;
+  onRowSubmitting: (rowId: string) => void;
+  onRowSucceeded: (rowId: string, createdOfferId: string) => void;
+  onRowFailed: (rowId: string, errorMsg: string) => void;
+  onItemCreated: (product: Product, detail: CreatedWholesaleDetail) => void;
+  onCompleted: (publishedCount: number, usedBatchMode: boolean) => Promise<void> | void;
+}
+
+export async function submitBatchWholesaleOffers(
+  params: BatchWholesaleSubmitParams,
+): Promise<void> {
+  const { form, merchantId, merchantName, shared } = params;
+  const pendingRows = form.batchRows.filter((row) => row.status !== "SUCCESS");
+  if (pendingRows.length === 0) {
+    params.clearDraft(merchantId);
+    await params.onCompleted(form.batchRows.length, true);
+    return;
+  }
+
+  const plansResult = validateAndBuildBatchRowPlans({
+    batchRows: form.batchRows,
+    batchSpecKeys: form.batchSpecKeys,
+    title: form.title,
+    appendSpecToTitle: form.appendSpecToTitle,
+    description: form.description,
+    unit: form.unit,
+    supplierSkuCode: form.supplierSkuCode,
+    shared,
+  });
+  if (!plansResult.ok) {
+    params.setError(plansResult.error);
+    return;
+  }
+
+  params.setError("");
+  params.setSubmitting(true);
+  const effectiveSpuId = form.spuId.trim();
+  const alreadySucceededCount = form.batchRows.filter(
+    (r) => r.status === "SUCCESS",
+  ).length;
+  let newlySucceeded = 0;
+  let failedCount = 0;
+
+  try {
+    for (const plan of plansResult.value) {
+      params.onRowSubmitting(plan.rowId);
+      try {
+        let createdId = `off_${Date.now()}_${Math.random()
+          .toString(36)
+          .slice(2, 6)}`;
+        if (params.isLive) {
+          const res = await params.createOfferWithKey(
+            buildWholesaleCreateCommandPayload({
+              merchantId,
+              spuId: effectiveSpuId,
+              skuCode: plan.effectiveSkuCode,
+              title: plan.effectiveTitle,
+              category: form.category,
+              unit: form.unit,
+              mixedGroupId: form.mixedGroupId,
+              specs: plan.specsRecord,
+              stock: plan.stock,
+              description: plan.effectiveDesc,
+              images: form.images,
+              fulfillmentMode: form.fulfillmentMode,
+              supplierId: form.supplierId,
+              supplierSkuCode: plan.effectiveSupplierSku,
+              tiers: plan.rowTiers,
+              shared,
+            }),
+            plan.idempotencyKey,
+          );
+          createdId = extractCreatedOfferId(res, createdId);
+        }
+
+        const pair = buildCreatedWholesaleOfferPair({
+          merchantId,
+          merchantName,
+          category: form.category,
+          unit: form.unit,
+          mixedGroupId: form.mixedGroupId,
+          fulfillmentMode: form.fulfillmentMode,
+          supplierId: form.supplierId,
+          images: form.images,
+          createdId,
+          effectiveSpuId,
+          effectiveSkuCode: plan.effectiveSkuCode,
+          effectiveTitle: plan.effectiveTitle,
+          effectiveDesc: plan.effectiveDesc,
+          specsRecord: plan.specsRecord,
+          rowTiers: plan.rowTiers,
+          moq: shared.moq,
+          step: shared.step,
+          stock: plan.stock,
+          feeCents: shared.feeCents,
+          activeMethods: shared.activeMethods,
+          effectiveSupplierSku: plan.effectiveSupplierSku,
+          resolvedCostCents: shared.resolvedCostCents,
+        });
+        params.onItemCreated(pair.product, pair.detail);
+        newlySucceeded += 1;
+        params.onRowSucceeded(plan.rowId, createdId);
+      } catch (rowCause) {
+        failedCount += 1;
+        const msg = params.formatError(rowCause, "该规格提交未成功");
+        params.onRowFailed(plan.rowId, msg);
+      }
+    }
+
+    const totalPublished = alreadySucceededCount + newlySucceeded;
+    if (failedCount === 0) {
+      params.clearDraft(merchantId);
+      await params.onCompleted(totalPublished, true);
+    } else {
+      params.setError(
+        `已发布 ${totalPublished} 个规格，仍有 ${failedCount} 个未通过。修正红框项后可点击底部按钮重试。`,
+      );
+    }
+  } finally {
+    params.setSubmitting(false);
+  }
+}
