@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nextExpiryDelayMs, resolveQuoteValidity } from "../../domain/clearanceValidity";
 import {
   type AccessContext,
@@ -131,8 +131,10 @@ export function InquiriesPage({
   }, [products, quotes]);
 
   const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
+  const loadingMoreRef = useRef(false);
 
   useEffect(() => {
+    loadingMoreRef.current = false;
     setSelectedDrawer(null);
     setAppointmentsFeed({
       items: [],
@@ -151,7 +153,13 @@ export function InquiriesPage({
       return;
     }
     const { epoch, signal } = nextEpoch();
-    setAppointmentsFeed((prev) => ({ ...prev, loading: true, error: null }));
+    loadingMoreRef.current = false;
+    setAppointmentsFeed((prev) => ({
+      ...prev,
+      loading: true,
+      loadingMore: false,
+      error: null,
+    }));
     try {
       const page = await loadMerchantAppointments(effectiveMerchantId, {
         lotTitleMap,
@@ -188,6 +196,8 @@ export function InquiriesPage({
 
   const handleLoadMoreAppointments = async () => {
     if (
+      loadingMoreRef.current ||
+      appointmentsFeed.loading ||
       !appointmentsFeed.nextCursor ||
       appointmentsFeed.loadingMore ||
       !effectiveMerchantId
@@ -196,13 +206,16 @@ export function InquiriesPage({
     }
     const activeMerchant = effectiveMerchantId;
     const cursor = appointmentsFeed.nextCursor;
+    const { epoch, signal } = nextEpoch();
+    loadingMoreRef.current = true;
     setAppointmentsFeed((prev) => ({ ...prev, loadingMore: true }));
     try {
       const more = await loadMerchantAppointments(activeMerchant, {
         cursor,
         lotTitleMap,
+        signal,
       });
-      if (activeMerchant !== effectiveMerchantId) return;
+      if (!isCurrent(epoch)) return;
       setAppointmentsFeed((prev) => {
         const seen = new Set(prev.items.map((item) => item.id));
         return {
@@ -215,9 +228,13 @@ export function InquiriesPage({
         };
       });
     } catch (cause) {
+      if (isAbortError(cause) || !isCurrent(epoch)) return;
       onNotify(formatMerchantError(cause, "加载更多看货预约失败"), "warning");
     } finally {
-      setAppointmentsFeed((prev) => ({ ...prev, loadingMore: false }));
+      if (isCurrent(epoch)) {
+        loadingMoreRef.current = false;
+        setAppointmentsFeed((prev) => ({ ...prev, loadingMore: false }));
+      }
     }
   };
 

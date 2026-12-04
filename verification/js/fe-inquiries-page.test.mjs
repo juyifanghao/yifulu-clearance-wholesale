@@ -615,3 +615,298 @@ test("inquiryHelpers: filters quotes and appointments, counts expiring soon, and
   });
   assert.equal(inquiryHelpers.filterAppointments(apts, "DECLINED", "改约").length, 1);
 });
+
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test("W2C-03-fix RED/GREEN: handleLoadMoreAppointments discards stale page after merchant switch and prevents duplicate same-frame pagination", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  const page2MerchantA = createDeferred();
+  let merchantACursorCalls = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const href = String(url);
+    if (href.includes("merchantId=m_A") && href.includes("cursor=cur_A1")) {
+      merchantACursorCalls += 1;
+      await page2MerchantA.promise;
+      return Response.json({
+        data: {
+          items: [
+            {
+              id: "apt_A_page2",
+              version: 1,
+              lotId: "lot_A2",
+              merchantId: "m_A",
+              buyerName: "泄露客户A2",
+              buyerPhone: "13800000002",
+              requestedAt: "2026-12-06T02:00:00Z",
+              message: "来自商家A第2页",
+              state: "REQUESTED",
+              reply: "",
+            },
+          ],
+          nextCursor: "cur_A2",
+        },
+      });
+    }
+    if (href.includes("merchantId=m_A")) {
+      return Response.json({
+        data: {
+          items: [
+            {
+              id: "apt_A_1",
+              version: 1,
+              lotId: "lot_A1",
+              merchantId: "m_A",
+              buyerName: "客户A1",
+              buyerPhone: "13800000001",
+              requestedAt: "2026-12-06T01:00:00Z",
+              message: "商家A第一页",
+              state: "REQUESTED",
+              reply: "",
+            },
+          ],
+          nextCursor: "cur_A1",
+        },
+      });
+    }
+    if (href.includes("merchantId=m_B")) {
+      return Response.json({
+        data: {
+          items: [
+            {
+              id: "apt_B_1",
+              version: 1,
+              lotId: "lot_B1",
+              merchantId: "m_B",
+              buyerName: "客户B1",
+              buyerPhone: "13800000009",
+              requestedAt: "2026-12-07T01:00:00Z",
+              message: "商家B唯一记录",
+              state: "REQUESTED",
+              reply: "",
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    }
+    return Response.json({ data: { items: [], nextCursor: null } });
+  });
+
+  await act(async () => {
+    dom.root.render(
+      React.createElement(InquiriesPage, {
+        quotes: [],
+        products: [],
+        merchantId: "m_A",
+        access: makeAccess(["merchant.quote.reply"]),
+        onQuoteChange: () => {},
+        onNotify: () => {},
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+  });
+
+  const aptTab = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("实地看货预约"),
+  )[0];
+  act(() => {
+    dom.reactProps(aptTab).onClick();
+  });
+
+  const loadMoreBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "加载更多",
+  )[0];
+  assert.ok(loadMoreBtn, "expected 加载更多 button for merchant A");
+
+  // Rapid same-frame double click must fire ONLY 1 cursor request
+  act(() => {
+    dom.reactProps(loadMoreBtn).onClick();
+    dom.reactProps(loadMoreBtn).onClick();
+  });
+  assert.equal(merchantACursorCalls, 1, "rapid double-click on 加载更多 must send only 1 request");
+
+  // Switch to merchant B while merchant A page 2 is still in-flight
+  await act(async () => {
+    dom.root.render(
+      React.createElement(InquiriesPage, {
+        quotes: [],
+        products: [],
+        merchantId: "m_B",
+        access: makeAccess(["merchant.quote.reply"]),
+        onQuoteChange: () => {},
+        onNotify: () => {},
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.match(dom.container.textContent, /商家B唯一记录/);
+
+  // Now merchant A's stale page 2 resolves late -> MUST NOT pollute merchant B
+  await act(async () => {
+    page2MerchantA.resolve();
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.doesNotMatch(
+    dom.container.textContent,
+    /来自商家A第2页/,
+    "stale merchant A page 2 must NOT bleed into merchant B appointments",
+  );
+  const strayLoadMore = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "加载更多",
+  );
+  assert.equal(
+    strayLoadMore.length,
+    0,
+    "stale merchant A nextCursor must NOT overwrite merchant B null cursor",
+  );
+});
+
+test("W2C-03-fix RED/GREEN: AppointmentReplyDrawer synchronous re-entry guard blocks rapid double-click and accept+decline race", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => true);
+
+  const replyDeferred = createDeferred();
+  let replyCount = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const href = String(url);
+    if (href.includes("view=appointments")) {
+      return Response.json({
+        data: {
+          items: [
+            {
+              id: "apt_race_1",
+              version: 1,
+              lotId: "lot_1",
+              merchantId: "m_inq_1",
+              buyerName: "赵总",
+              buyerPhone: "13911112222",
+              requestedAt: "2026-12-06T02:00:00Z",
+              message: "申请看货",
+              state: "REQUESTED",
+              reply: "",
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    }
+    if (href.includes("/api/commands/appointment.reply")) {
+      replyCount += 1;
+      await replyDeferred.promise;
+      return Response.json({
+        data: {
+          id: "apt_race_1",
+          version: 2,
+          lotId: "lot_1",
+          merchantId: "m_inq_1",
+          buyerName: "赵总",
+          buyerPhone: "13911112222",
+          requestedAt: "2026-12-06T02:00:00Z",
+          message: "申请看货",
+          state: "ACCEPTED",
+          reply: "已安排接待",
+        },
+      });
+    }
+    return Response.json({ data: { items: [], nextCursor: null } });
+  });
+
+  await act(async () => {
+    dom.root.render(
+      React.createElement(InquiriesPage, {
+        quotes: [],
+        products: SAMPLE_PRODUCTS,
+        merchantId: "m_inq_1",
+        access: makeAccess(["merchant.quote.reply"]),
+        onQuoteChange: () => {},
+        onNotify: () => {},
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+  });
+
+  const aptTab = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("实地看货预约"),
+  )[0];
+  act(() => dom.reactProps(aptTab).onClick());
+
+  const openBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "回复接待",
+  )[0];
+  act(() => dom.reactProps(openBtn).onClick({ stopPropagation: () => {} }));
+
+  const textarea = dom.findAll((el) => el.tagName === "TEXTAREA")[0];
+  act(() => dom.reactProps(textarea).onChange({ target: { value: "已安排接待" } }));
+
+  const acceptBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "确认接待",
+  )[0];
+  const declineBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "婉拒改期",
+  )[0];
+
+  // Fire accept + decline in the same frame before React re-renders disabled
+  act(() => {
+    dom.reactProps(acceptBtn).onClick();
+    dom.reactProps(declineBtn).onClick();
+  });
+  await act(async () => {
+    replyDeferred.resolve();
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.equal(replyCount, 1, "same-frame accept+decline clicks must fire exactly 1 appointment.reply");
+});
+
+test("W2C-03-fix RED/GREEN: InquiryReplyDrawer synchronous re-entry guard blocks rapid double-click on 提交报价", async (t) => {
+  const dom = createMiniDomEnv(t);
+  t.mock.method(api, "isLive", () => false);
+
+  const issueDeferred = createDeferred();
+  let issueCalls = 0;
+  t.mock.method(api, "issueQuote", async (quote) => {
+    issueCalls += 1;
+    await issueDeferred.promise;
+    return { ...quote, status: "已报价", rawState: "ISSUED" };
+  });
+
+  act(() => {
+    dom.root.render(
+      React.createElement(InquiriesPage, {
+        quotes: makeSampleQuotes(),
+        products: SAMPLE_PRODUCTS,
+        merchantId: "m_inq_1",
+        access: makeAccess(["merchant.quote.reply"]),
+        onQuoteChange: () => {},
+        onNotify: () => {},
+      }),
+    );
+  });
+
+  const replyBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "去报价",
+  )[0];
+  act(() => dom.reactProps(replyBtn).onClick({ stopPropagation: () => {} }));
+
+  const submitBtn = dom.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "提交报价",
+  )[0];
+  act(() => {
+    dom.reactProps(submitBtn).onClick();
+    dom.reactProps(submitBtn).onClick();
+  });
+  await act(async () => {
+    issueDeferred.resolve();
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.equal(issueCalls, 1, "rapid double-click on 提交报价 must call api.issueQuote exactly once");
+});
