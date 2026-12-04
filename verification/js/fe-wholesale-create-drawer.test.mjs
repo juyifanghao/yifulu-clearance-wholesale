@@ -37,6 +37,7 @@ async function loadWholesaleModules() {
                   `export { WholesaleCreateDrawer } from "/@fs/${srcRoot}pages/merchant/offers/WholesaleCreateDrawer.tsx";`,
                   `export * as createModel from "/@fs/${srcRoot}pages/merchant/offers/wholesaleCreateModel.ts";`,
                   `export * as formReducer from "/@fs/${srcRoot}pages/merchant/offers/wholesaleCreateFormReducer.ts";`,
+                  `export * as payloadBuilder from "/@fs/${srcRoot}pages/merchant/offers/wholesaleCreateSubmit.ts";`,
                   `export * as offerHelpers from "/@fs/${srcRoot}pages/merchant/offers/offerHelpers.ts";`,
                 ].join("\n");
               }
@@ -51,8 +52,13 @@ async function loadWholesaleModules() {
   }
 }
 
-const { WholesaleCreateDrawer, createModel, formReducer, offerHelpers } =
-  await loadWholesaleModules();
+const {
+  WholesaleCreateDrawer,
+  createModel,
+  formReducer,
+  payloadBuilder,
+  offerHelpers,
+} = await loadWholesaleModules();
 
 const BASE_CATEGORIES = [
   { code: "PACKAGING", name: "包装耗材", enabled: true },
@@ -436,4 +442,249 @@ test("wholesaleCreateFormReducer: enforces DROPSHIP SHIP-only delivery, preserve
   });
   assert.equal(hydrated.images.length, 1);
   assert.equal(hydrated.userEdited, true);
+});
+
+test("wholesaleCreatePayload: builds wholesale.create command payload stripping supplier fields for warehouse mode and preserving dropship fields", () => {
+  const shared = {
+    moq: 10,
+    step: 5,
+    feeCents: 1500,
+    resolvedCostCents: 1200,
+    activeMethods: ["SHIP"],
+    parsedTiers: [
+      { threshold: 1, unitPriceCents: 3200, unitPrice: 32 },
+      { threshold: 50, unitPriceCents: 2850, unitPrice: 28.5 },
+    ],
+  };
+  const dropshipPayload = payloadBuilder.buildWholesaleCreateCommandPayload({
+    merchantId: "m_ws_1",
+    spuId: "SPU-1",
+    skuCode: "SKU-1",
+    title: "纸箱",
+    category: "PACKAGING",
+    unit: " 箱 ",
+    mixedGroupId: " mp_qty ",
+    specs: { 规格: "大号" },
+    stock: 200,
+    description: "直供",
+    images: [{ id: "ev_1", name: "a.png" }],
+    fulfillmentMode: "SUPPLIER_DROPSHIP",
+    supplierId: " sup_active ",
+    supplierSkuCode: " FAC-01 ",
+    tiers: shared.parsedTiers,
+    shared,
+  });
+  assert.equal(dropshipPayload.unit, "箱");
+  assert.equal(dropshipPayload.mixedGroupId, "mp_qty");
+  assert.equal(dropshipPayload.supplierId, "sup_active");
+  assert.equal(dropshipPayload.supplierSkuCode, "FAC-01");
+  assert.equal(dropshipPayload.supplierCostCents, 1200);
+  assert.deepEqual(dropshipPayload.tiers, [
+    { threshold: 1, unitPriceCents: 3200 },
+    { threshold: 50, unitPriceCents: 2850 },
+  ]);
+
+  const warehousePayload = payloadBuilder.buildWholesaleCreateCommandPayload({
+    merchantId: "m_ws_1",
+    spuId: "SPU-1",
+    skuCode: "SKU-1",
+    title: "纸箱",
+    category: "PACKAGING",
+    unit: "箱",
+    mixedGroupId: "",
+    specs: {},
+    stock: 100,
+    description: "仓发",
+    images: [{ id: "ev_1", name: "a.png" }],
+    fulfillmentMode: "COMPANY_WAREHOUSE",
+    supplierId: "sup_stale",
+    supplierSkuCode: "FAC-STALE",
+    tiers: shared.parsedTiers,
+    shared: { ...shared, resolvedCostCents: null, activeMethods: ["SHIP", "PICKUP"] },
+  });
+  assert.equal(warehousePayload.supplierId, "");
+  assert.equal(warehousePayload.supplierSkuCode, "");
+  assert.equal(warehousePayload.supplierCostCents, null);
+  assert.deepEqual(warehousePayload.deliveryMethods, ["SHIP", "PICKUP"]);
+});
+
+test("wholesaleCreateSubmit: batch submit preserves partial successes, marks failed row, and retries only non-succeeded rows", async () => {
+  const init = formReducer.createInitialWholesaleFormState({
+    initialMode: "BATCH",
+    baseCodeSeed: "BAT01",
+    defaultMixedGroupId: "",
+    selectableCategories: BASE_CATEGORIES,
+    suppliers: BASE_SUPPLIERS,
+    mixedPolicies: BASE_POLICIES,
+  });
+  let form = formReducer.wholesaleCreateFormReducer(init, {
+    type: "PATCH_FIELDS",
+    patch: { title: "五层瓦楞纸箱" },
+  });
+  form = formReducer.wholesaleCreateFormReducer(form, {
+    type: "APPEND_IMAGES",
+    items: [{ id: "ev_b1", name: "box.png" }],
+  });
+  form = formReducer.wholesaleCreateFormReducer(form, {
+    type: "UPDATE_BATCH_ROW",
+    rowId: form.batchRows[0].rowId,
+    updater: () => ({ specValues: { 规格: "大号" } }),
+  });
+  form = formReducer.wholesaleCreateFormReducer(form, {
+    type: "UPDATE_BATCH_ROW",
+    rowId: form.batchRows[1].rowId,
+    updater: () => ({ specValues: { 规格: "中号" } }),
+  });
+
+  const sharedRes = createModel.validateSharedWholesaleFields({
+    canCreate: true,
+    selectedMixedPolicy: null,
+    imageCount: form.images.length,
+    ...form,
+  });
+  assert.equal(sharedRes.ok, true);
+
+  const created = [];
+  const calls = [];
+  let lastError = "";
+  let clearedDraft = false;
+  let completedArgs = null;
+  let failSecond = true;
+
+  await payloadBuilder.submitBatchWholesaleOffers({
+    form,
+    merchantId: "m_ws_1",
+    merchantName: "测试商行",
+    shared: sharedRes.value,
+    isLive: true,
+    createOfferWithKey: async (payload, key) => {
+      calls.push({ skuCode: payload.skuCode, key });
+      if (calls.length === 2 && failSecond) {
+        throw new Error("SKU_DUPLICATE");
+      }
+      return { id: `off_live_${calls.length}` };
+    },
+    formatError: (_cause, fallback) => fallback,
+    clearDraft: () => {
+      clearedDraft = true;
+    },
+    setSubmitting: () => {},
+    setError: (msg) => {
+      lastError = msg;
+    },
+    onRowSubmitting: (rowId) => {
+      form = formReducer.wholesaleCreateFormReducer(form, {
+        type: "MARK_BATCH_ROW_SUBMITTING",
+        rowId,
+      });
+    },
+    onRowSucceeded: (rowId, createdOfferId) => {
+      form = formReducer.wholesaleCreateFormReducer(form, {
+        type: "MARK_BATCH_ROW_SUCCEEDED",
+        rowId,
+        createdOfferId,
+      });
+    },
+    onRowFailed: (rowId, errorMsg) => {
+      form = formReducer.wholesaleCreateFormReducer(form, {
+        type: "MARK_BATCH_ROW_FAILED",
+        rowId,
+        errorMsg,
+      });
+    },
+    onItemCreated: (product) => created.push(product),
+    onCompleted: (count, usedBatch) => {
+      completedArgs = [count, usedBatch];
+    },
+  });
+
+  assert.equal(calls.length, 2);
+  assert.equal(created.length, 1);
+  assert.equal(form.batchRows[0].status, "SUCCESS");
+  assert.equal(form.batchRows[1].status, "FAILED");
+  assert.equal(clearedDraft, false);
+  assert.equal(completedArgs, null);
+  assert.match(lastError, /已发布 1 个规格，仍有 1 个未通过/);
+
+  // Retry sends ONLY row 2 with its exact preserved idempotencyKey
+  failSecond = false;
+  await payloadBuilder.submitBatchWholesaleOffers({
+    form,
+    merchantId: "m_ws_1",
+    merchantName: "测试商行",
+    shared: sharedRes.value,
+    isLive: true,
+    createOfferWithKey: async (payload, key) => {
+      calls.push({ skuCode: payload.skuCode, key });
+      return { id: "off_live_retry_2" };
+    },
+    formatError: (_cause, fallback) => fallback,
+    clearDraft: () => {
+      clearedDraft = true;
+    },
+    setSubmitting: () => {},
+    setError: (msg) => {
+      lastError = msg;
+    },
+    onRowSubmitting: (rowId) => {
+      form = formReducer.wholesaleCreateFormReducer(form, {
+        type: "MARK_BATCH_ROW_SUBMITTING",
+        rowId,
+      });
+    },
+    onRowSucceeded: (rowId, createdOfferId) => {
+      form = formReducer.wholesaleCreateFormReducer(form, {
+        type: "MARK_BATCH_ROW_SUCCEEDED",
+        rowId,
+        createdOfferId,
+      });
+    },
+    onRowFailed: (rowId, errorMsg) => {
+      form = formReducer.wholesaleCreateFormReducer(form, {
+        type: "MARK_BATCH_ROW_FAILED",
+        rowId,
+        errorMsg,
+      });
+    },
+    onItemCreated: (product) => created.push(product),
+    onCompleted: (count, usedBatch) => {
+      completedArgs = [count, usedBatch];
+    },
+  });
+
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].key, calls[1].key);
+  assert.equal(clearedDraft, true);
+  assert.deepEqual(completedArgs, [2, true]);
+});
+
+test("hydrateWholesaleDraftImages: fetches evidence URLs only in live mode and maps nulls to undefined", async () => {
+  const fetched = [];
+  const liveImages = await payloadBuilder.hydrateWholesaleDraftImages(
+    [
+      { id: "ev_1", name: "a.png" },
+      { id: "ev_2", name: "b.png" },
+    ],
+    true,
+    async (id) => {
+      fetched.push(id);
+      return id === "ev_1" ? "blob:ev_1" : null;
+    },
+  );
+  assert.deepEqual(fetched, ["ev_1", "ev_2"]);
+  assert.deepEqual(liveImages, [
+    { id: "ev_1", name: "a.png", previewUrl: "blob:ev_1" },
+    { id: "ev_2", name: "b.png", previewUrl: undefined },
+  ]);
+
+  const mockImages = await payloadBuilder.hydrateWholesaleDraftImages(
+    [{ id: "ev_3", name: "c.png" }],
+    false,
+    async () => {
+      throw new Error("should not fetch in mock mode");
+    },
+  );
+  assert.deepEqual(mockImages, [
+    { id: "ev_3", name: "c.png", previewUrl: undefined },
+  ]);
 });

@@ -1,54 +1,80 @@
+import { useState, type Dispatch } from "react";
 import { Icon, shortCode } from "../../../components/ui";
-import type { FulfillmentMode } from "../../../types";
-import type { BatchSkuRow } from "./offerHelpers";
+import type {
+  WholesaleCreateFormAction,
+  WholesaleCreateFormState,
+} from "./wholesaleCreateFormReducer";
 import {
+  addBatchDimension,
   MAX_BATCH_SKU_ROWS,
   MAX_BATCH_SPEC_DIMENSIONS,
+  removeBatchDimension,
 } from "./wholesaleCreateModel";
 
 export interface WholesaleVariantEditorProps {
-  batchSpecKeys: string[];
-  batchRows: BatchSkuRow[];
-  newSpecDimInput: string;
-  defaultBasePriceYuan: string;
-  unit: string;
-  fulfillmentMode: FulfillmentMode;
-  defaultSupplierSkuCode: string;
+  form: Pick<
+    WholesaleCreateFormState,
+    | "batchSpecKeys"
+    | "batchRows"
+    | "tiers"
+    | "unit"
+    | "fulfillmentMode"
+    | "supplierSkuCode"
+  >;
+  baseSkuPrefix: string;
   submitting: boolean;
   succeededBatchCount: number;
   failedBatchCount: number;
-  onNewSpecDimInputChange: (value: string) => void;
-  onAddDimension: () => void;
-  onRemoveDimension: (dimKey: string) => void;
-  onUpdateRow: (
-    rowId: string,
-    updater: (row: BatchSkuRow) => Partial<BatchSkuRow>,
-  ) => void;
-  onAddEmptyRow: () => void;
-  onCopyRow: (sourceIndex?: number) => void;
-  onRemoveRow: (rowId: string) => void;
+  dispatch: Dispatch<WholesaleCreateFormAction>;
+  onError: (message: string) => void;
 }
 
 export function WholesaleVariantEditor({
-  batchSpecKeys,
-  batchRows,
-  newSpecDimInput,
-  defaultBasePriceYuan,
-  unit,
-  fulfillmentMode,
-  defaultSupplierSkuCode,
+  form,
+  baseSkuPrefix,
   submitting,
   succeededBatchCount,
   failedBatchCount,
-  onNewSpecDimInputChange,
-  onAddDimension,
-  onRemoveDimension,
-  onUpdateRow,
-  onAddEmptyRow,
-  onCopyRow,
-  onRemoveRow,
+  dispatch,
+  onError,
 }: WholesaleVariantEditorProps) {
+  const {
+    batchSpecKeys,
+    batchRows,
+    tiers,
+    unit,
+    fulfillmentMode,
+    supplierSkuCode: defaultSupplierSkuCode,
+  } = form;
+  const defaultBasePriceYuan = tiers[0]?.unitPrice ?? "";
+  const [newSpecDimInput, setNewSpecDimInput] = useState("");
   const rowLimitReached = batchRows.length >= MAX_BATCH_SKU_ROWS;
+
+  const handleAddDimension = () => {
+    const result = addBatchDimension(batchSpecKeys, batchRows, newSpecDimInput);
+    if (result.status === "EMPTY") return;
+    if (result.status === "ERROR") {
+      onError(result.error);
+      return;
+    }
+    onError("");
+    dispatch({
+      type: "SET_BATCH_MATRIX",
+      batchSpecKeys: result.nextKeys,
+      batchRows: result.nextRows,
+    });
+    setNewSpecDimInput("");
+  };
+
+  const handleRemoveDimension = (dimKey: string) => {
+    const result = removeBatchDimension(batchSpecKeys, batchRows, dimKey);
+    if (!result.changed) return;
+    dispatch({
+      type: "SET_BATCH_MATRIX",
+      batchSpecKeys: result.nextKeys,
+      batchRows: result.nextRows,
+    });
+  };
 
   return (
     <div className="quote-editor-section">
@@ -65,7 +91,7 @@ export function WholesaleVariantEditor({
               {batchSpecKeys.length > 1 && succeededBatchCount === 0 && (
                 <button
                   type="button"
-                  onClick={() => onRemoveDimension(dim)}
+                  onClick={() => handleRemoveDimension(dim)}
                   aria-label={`移除维度${dim}`}
                 >
                   <Icon name="close" size={12} />
@@ -79,11 +105,11 @@ export function WholesaleVariantEditor({
             <div className="batch-dim-add">
               <input
                 value={newSpecDimInput}
-                onChange={(e) => onNewSpecDimInputChange(e.target.value)}
+                onChange={(e) => setNewSpecDimInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    onAddDimension();
+                    handleAddDimension();
                   }
                 }}
                 placeholder="新增规格维度（如：层数 / 颜色）"
@@ -92,7 +118,7 @@ export function WholesaleVariantEditor({
               <button
                 type="button"
                 className="supplier-outline-button supplier-btn-xs"
-                onClick={onAddDimension}
+                onClick={handleAddDimension}
               >
                 + 添加维度
               </button>
@@ -138,7 +164,13 @@ export function WholesaleVariantEditor({
                     type="button"
                     className="link-action-btn"
                     disabled={submitting || rowLimitReached}
-                    onClick={() => onCopyRow(rowIdx)}
+                    onClick={() =>
+                      dispatch({
+                        type: "COPY_BATCH_ROW",
+                        baseSkuPrefix,
+                        sourceIndex: rowIdx,
+                      })
+                    }
                   >
                     复制本行
                   </button>
@@ -146,7 +178,9 @@ export function WholesaleVariantEditor({
                     type="button"
                     className="quote-tier-delete"
                     disabled={locked || batchRows.length <= 1 || submitting}
-                    onClick={() => onRemoveRow(row.rowId)}
+                    onClick={() =>
+                      dispatch({ type: "REMOVE_BATCH_ROW", rowId: row.rowId })
+                    }
                     aria-label={`删除第${rowIdx + 1}行规格`}
                   >
                     <Icon name="close" size={14} />
@@ -164,12 +198,16 @@ export function WholesaleVariantEditor({
                       value={row.specValues[dimKey] ?? ""}
                       readOnly={locked}
                       onChange={(e) =>
-                        onUpdateRow(row.rowId, (curr) => ({
-                          specValues: {
-                            ...curr.specValues,
-                            [dimKey]: e.target.value,
-                          },
-                        }))
+                        dispatch({
+                          type: "UPDATE_BATCH_ROW",
+                          rowId: row.rowId,
+                          updater: (curr) => ({
+                            specValues: {
+                              ...curr.specValues,
+                              [dimKey]: e.target.value,
+                            },
+                          }),
+                        })
                       }
                       placeholder={`填写${dimKey}`}
                     />
@@ -183,9 +221,11 @@ export function WholesaleVariantEditor({
                     value={row.skuCode}
                     readOnly={locked}
                     onChange={(e) =>
-                      onUpdateRow(row.rowId, () => ({
-                        skuCode: e.target.value,
-                      }))
+                      dispatch({
+                        type: "UPDATE_BATCH_ROW",
+                        rowId: row.rowId,
+                        updater: () => ({ skuCode: e.target.value }),
+                      })
                     }
                     placeholder="店内唯一货号"
                   />
@@ -199,9 +239,13 @@ export function WholesaleVariantEditor({
                       readOnly={locked}
                       inputMode="decimal"
                       onChange={(e) =>
-                        onUpdateRow(row.rowId, () => ({
-                          overrideBasePriceYuan: e.target.value,
-                        }))
+                        dispatch({
+                          type: "UPDATE_BATCH_ROW",
+                          rowId: row.rowId,
+                          updater: () => ({
+                            overrideBasePriceYuan: e.target.value,
+                          }),
+                        })
                       }
                       placeholder={`默认 ${defaultBasePriceYuan || "—"}`}
                     />
@@ -216,9 +260,11 @@ export function WholesaleVariantEditor({
                     readOnly={locked}
                     inputMode="numeric"
                     onChange={(e) =>
-                      onUpdateRow(row.rowId, () => ({
-                        stock: e.target.value,
-                      }))
+                      dispatch({
+                        type: "UPDATE_BATCH_ROW",
+                        rowId: row.rowId,
+                        updater: () => ({ stock: e.target.value }),
+                      })
                     }
                   />
                 </label>
@@ -229,9 +275,13 @@ export function WholesaleVariantEditor({
                       value={row.supplierSkuCode}
                       readOnly={locked}
                       onChange={(e) =>
-                        onUpdateRow(row.rowId, () => ({
-                          supplierSkuCode: e.target.value,
-                        }))
+                        dispatch({
+                          type: "UPDATE_BATCH_ROW",
+                          rowId: row.rowId,
+                          updater: () => ({
+                            supplierSkuCode: e.target.value,
+                          }),
+                        })
                       }
                       placeholder={defaultSupplierSkuCode || "对应厂家SKU"}
                     />
@@ -248,7 +298,9 @@ export function WholesaleVariantEditor({
           type="button"
           className="quote-add-tier"
           disabled={submitting || rowLimitReached}
-          onClick={onAddEmptyRow}
+          onClick={() =>
+            dispatch({ type: "ADD_EMPTY_BATCH_ROW", baseSkuPrefix })
+          }
         >
           <Icon name="plus" size={15} />
           新增空白规格行
@@ -257,7 +309,7 @@ export function WholesaleVariantEditor({
           type="button"
           className="supplier-outline-button"
           disabled={submitting || rowLimitReached}
-          onClick={() => onCopyRow()}
+          onClick={() => dispatch({ type: "COPY_BATCH_ROW", baseSkuPrefix })}
         >
           复制上一行
         </button>
