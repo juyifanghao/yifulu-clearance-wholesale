@@ -13,6 +13,7 @@ import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
@@ -129,6 +130,17 @@ public final class FulfillmentCases {
                 });
     }
 
+    private record FulfillmentOwner(FulfillmentMode mode, String supplierId) {}
+
+    private record ShipmentDeliveryDetails(
+            String carrier,
+            String carrierCode,
+            String trackingNo,
+            String pickupLocation,
+            String pickupCodeHash) {}
+
+    private record ClaimedSupportingEvidence(String refundReceiptEvidenceId, String carrierEvidenceId) {}
+
     Shipment createOrderShipment(
             Repository tx,
             Actor actor,
@@ -147,10 +159,38 @@ public final class FulfillmentCases {
         TradeOrder shippedOrder = order.ship(quantities);
         LegacyStockReview.requireFulfillmentAllowed(tx, order, stockIds(order, quantities));
 
+        FulfillmentOwner owner = resolveUniformFulfillmentOwner(order, quantities.keySet());
+        String dispatchId = owner.mode() == FulfillmentMode.SUPPLIER_DROPSHIP
+                ? recording.recordSupplierShipment(order.id(), owner.supplierId(), quantities,
+                        order.refundBudget().unshippedRefundedQty())
+                : "";
+
+        String shipmentId = runtime.id("ship");
+        DeliveryMethod method = order.delivery().method();
+        ShipmentDeliveryDetails details = resolveShipmentDeliveryDetails(
+                order, owner.mode(), shipmentId, rawCarrier, rawCarrierCode, rawTrackingNo, rawPickupLocation,
+                pickupExpiresAt);
+        // 3. 落库包裹/自提单快照并推进订单已发统计
+        ShipmentState initialState = method == DeliveryMethod.SHIP ? ShipmentState.SHIPPED : ShipmentState.READY;
+        Shipment shipment = new Shipment(shipmentId, 0, order.ownerId(), order.merchantId(), order.id(), method,
+                quantities, Map.of(), details.carrier(), details.trackingNo(), details.pickupLocation(),
+                pickupExpiresAt, details.pickupCodeHash(), initialState.name(),
+                owner.mode(), owner.supplierId(), dispatchId, trackingSource, details.carrierCode(),
+                externalShipmentNo, 0, "", "", Map.of(),
+                OrderShipments.settledBeforeDispatch(tx, order, quantities.keySet()));
+        recording.insertShipment(shipment);
+        tx.save(shippedOrder, order.version());
+        eventJournal.emit(tx, actor,
+                method == DeliveryMethod.SHIP ? OutboxEventType.GOODS_SHIPPED : OutboxEventType.PICKUP_PREPARED,
+                shipment);
+        return shipment;
+    }
+
+    private static FulfillmentOwner resolveUniformFulfillmentOwner(TradeOrder order, Set<String> lineIds) {
         // 校验同一包裹不可混装不同履约主体（公司仓与供应商，或供应商A与供应商B）
         FulfillmentMode fulfillmentMode = null;
         String supplierId = null;
-        for (String lineId : quantities.keySet()) {
+        for (String lineId : lineIds) {
             OrderLine line = order.line(lineId);
             if (fulfillmentMode == null) {
                 fulfillmentMode = line.fulfillmentMode();
@@ -160,54 +200,44 @@ public final class FulfillmentCases {
                         FulfillmentErrorCode.MIXED_FULFILLMENT_OWNER_IN_SHIPMENT);
             }
         }
-        String dispatchId = fulfillmentMode == FulfillmentMode.SUPPLIER_DROPSHIP
-                ? recording.recordSupplierShipment(order.id(), supplierId, quantities,
-                        order.refundBudget().unshippedRefundedQty())
-                : "";
+        return new FulfillmentOwner(fulfillmentMode, supplierId);
+    }
 
-        String shipmentId = runtime.id("ship");
-        DeliveryMethod method = order.delivery().method();
-        String pickupCodeHash = "";
-        String carrier = rawCarrier;
-        String trackingNo = rawTrackingNo;
-        String pickupLocation = rawPickupLocation;
+    private ShipmentDeliveryDetails resolveShipmentDeliveryDetails(
+            TradeOrder order,
+            FulfillmentMode fulfillmentMode,
+            String shipmentId,
+            String rawCarrier,
+            String rawCarrierCode,
+            String rawTrackingNo,
+            String rawPickupLocation,
+            Instant pickupExpiresAt) {
         String carrierCode = rawCarrierCode == null ? "" : rawCarrierCode.strip();
-        if (method == DeliveryMethod.SHIP) {
-            carrier = Checks.text(carrier, "CARRIER", 80);
-            trackingNo = Checks.text(trackingNo, "TRACKING", 100);
+        if (order.delivery().method() == DeliveryMethod.SHIP) {
+            String carrier = Checks.text(rawCarrier, "CARRIER", 80);
+            String trackingNo = Checks.text(rawTrackingNo, "TRACKING", 100);
             if (carrierCode.isEmpty())
                 carrierCode = Shipment.inferCarrierCode(carrier);
-        } else {
-            require(fulfillmentMode != FulfillmentMode.SUPPLIER_DROPSHIP,
-                    SharedDomainErrorCode.DROPSHIP_PICKUP_NOT_SUPPORTED);
-            String requestedLocation = pickupLocation == null ? "" : pickupLocation.strip();
-            boolean useSnapped = requestedLocation.isEmpty()
-                    || (requestedLocation.equals("默认仓 · 自提区") && !order.delivery().pickupPointId().isBlank());
-            if (useSnapped) {
-                String snapped = !order.delivery().pickupPointName().isBlank()
-                        ? order.delivery().pickupPointName() + " · " + order.delivery().address()
-                        : order.delivery().address();
-                pickupLocation = Checks.text(snapped, "PICKUP_LOCATION", 500);
-            } else {
-                pickupLocation = Checks.text(requestedLocation, "PICKUP_LOCATION", 500);
-            }
-            require(pickupExpiresAt != null && pickupExpiresAt.isAfter(runtime.now()),
-                    FulfillmentErrorCode.INVALID_PICKUP_EXPIRY);
-            pickupCodeHash = runtime.security().hash(runtime.security().pickupCode(shipmentId));
+            return new ShipmentDeliveryDetails(carrier, carrierCode, trackingNo, rawPickupLocation, "");
         }
-        // 3. 落库包裹/自提单快照并推进订单已发统计
-        ShipmentState initialState = method == DeliveryMethod.SHIP ? ShipmentState.SHIPPED : ShipmentState.READY;
-        Shipment shipment = new Shipment(shipmentId, 0, order.ownerId(), order.merchantId(), order.id(), method,
-                quantities, Map.of(), carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupCodeHash,
-                initialState.name(),
-                fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
-                0, "", "", Map.of(), OrderShipments.settledBeforeDispatch(tx, order, quantities.keySet()));
-        recording.insertShipment(shipment);
-        tx.save(shippedOrder, order.version());
-        eventJournal.emit(tx, actor,
-                method == DeliveryMethod.SHIP ? OutboxEventType.GOODS_SHIPPED : OutboxEventType.PICKUP_PREPARED,
-                shipment);
-        return shipment;
+        require(fulfillmentMode != FulfillmentMode.SUPPLIER_DROPSHIP,
+                SharedDomainErrorCode.DROPSHIP_PICKUP_NOT_SUPPORTED);
+        String requestedLocation = rawPickupLocation == null ? "" : rawPickupLocation.strip();
+        boolean useSnapped = requestedLocation.isEmpty()
+                || (requestedLocation.equals("默认仓 · 自提区") && !order.delivery().pickupPointId().isBlank());
+        String pickupLocation;
+        if (useSnapped) {
+            String snapped = !order.delivery().pickupPointName().isBlank()
+                    ? order.delivery().pickupPointName() + " · " + order.delivery().address()
+                    : order.delivery().address();
+            pickupLocation = Checks.text(snapped, "PICKUP_LOCATION", 500);
+        } else {
+            pickupLocation = Checks.text(requestedLocation, "PICKUP_LOCATION", 500);
+        }
+        require(pickupExpiresAt != null && pickupExpiresAt.isAfter(runtime.now()),
+                FulfillmentErrorCode.INVALID_PICKUP_EXPIRY);
+        String pickupCodeHash = runtime.security().hash(runtime.security().pickupCode(shipmentId));
+        return new ShipmentDeliveryDetails(rawCarrier, carrierCode, rawTrackingNo, pickupLocation, pickupCodeHash);
     }
 
     public Shipment receive(Actor buyer, String key, ScalarRequests.Receive command) {
@@ -283,25 +313,15 @@ public final class FulfillmentCases {
                     String reason = Checks.text(command.reason(), "ATTRIBUTION_REASON", 500);
                     var history = OrderShipments.refundBalance(tx, runtime.codec(), order,
                             OrderShipments.list(tx, order), line.lineId());
-                    String caseId = command.afterSalesId();
-                    if (caseId == null) {
-                        var eligible = history.proven().entrySet().stream()
-                                .filter(entry -> entry.getValue().getOrDefault(shipment.id(), 0) >= quantity).toList();
-                        require(!eligible.isEmpty(), TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
-                        require(eligible.size() == 1, AfterSalesErrorCode.HISTORICAL_REFUND_CASE_REQUIRED);
-                        caseId = eligible.get(0).getKey();
-                    }
-                    require(quantity <= history.possible().getOrDefault(caseId, Map.of()).getOrDefault(shipment.id(),
-                            0),
-                            TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
+                    String caseId = resolveHistoricalRefundCaseId(command, history, shipment.id(), quantity);
                     AfterSalesCase afterSalesCase = tx.getForUpdate(AfterSalesCase.class, caseId);
-                    RefundOrder refund = tx.get(RefundOrder.class, "refund_" + caseId);
-                    require(afterSalesCase.id().equals(refund.afterSalesId()) && refund.isSucceeded()
-                            && order.id().equals(refund.orderId()) && order.ownerId().equals(refund.ownerId())
-                            && order.merchantId().equals(refund.merchantId()), PaymentErrorCode.REFUND_FACT_MISMATCH);
+                    RefundOrder refund = requireMatchingSucceededRefund(tx, order, afterSalesCase);
                     boolean requiresSupportingDocuments = quantity > history.proven().getOrDefault(caseId, Map.of())
                             .getOrDefault(shipment.id(), 0)
                             || command.refundReceiptEvidenceId() != null || command.carrierEvidenceId() != null;
+                    ClaimedSupportingEvidence claimed = requiresSupportingDocuments
+                            ? claimHistoricalAttributionEvidence(tx, operator, command, caseId, shipment.id())
+                            : null;
                     var audit = new TreeMap<String, Object>();
                     audit.put("afterSalesId", caseId);
                     audit.put("refundId", refund.id());
@@ -312,19 +332,9 @@ public final class FulfillmentCases {
                     audit.put("lineId", line.lineId());
                     audit.put("quantity", quantity);
                     audit.put("remainingUnassigned", history.unassigned() - quantity);
-                    if (requiresSupportingDocuments) {
-                        require(command.afterSalesId() != null && command.refundReceiptEvidenceId() != null
-                                && command.carrierEvidenceId() != null,
-                                AfterSalesErrorCode.HISTORICAL_REFUND_EVIDENCE_REQUIRED);
-                        Evidence receiptEvidence = historicalEvidence(tx, operator, command.refundReceiptEvidenceId());
-                        Evidence carrierEvidence = historicalEvidence(tx, operator, command.carrierEvidenceId());
-                        require(!receiptEvidence.sha256().equals(carrierEvidence.sha256()),
-                                OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE);
-                        // A channel receipt can cover several parcels; a waybill can support several cases on its parcel.
-                        tx.claim("historicalRefundReceipt", receiptEvidence.sha256(), caseId);
-                        tx.claim("historicalRefundWaybill", carrierEvidence.sha256(), shipment.id());
-                        audit.put("refundReceiptEvidenceId", receiptEvidence.id());
-                        audit.put("carrierEvidenceId", carrierEvidence.id());
+                    if (claimed != null) {
+                        audit.put("refundReceiptEvidenceId", claimed.refundReceiptEvidenceId());
+                        audit.put("carrierEvidenceId", claimed.carrierEvidenceId());
                         audit.put("carrier", shipment.carrier());
                         audit.put("trackingNo", shipment.trackingNo());
                     }
@@ -339,6 +349,52 @@ public final class FulfillmentCases {
                             updatedShipment);
                     return updatedShipment;
                 });
+    }
+
+    private static String resolveHistoricalRefundCaseId(
+            ScalarRequests.AttributeHistoricalRefund command,
+            TransitRefundBalance history,
+            String shipmentId,
+            int quantity) {
+        String caseId = command.afterSalesId();
+        if (caseId == null) {
+            var eligible = history.proven().entrySet().stream()
+                    .filter(entry -> entry.getValue().getOrDefault(shipmentId, 0) >= quantity).toList();
+            require(!eligible.isEmpty(), TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
+            require(eligible.size() == 1, AfterSalesErrorCode.HISTORICAL_REFUND_CASE_REQUIRED);
+            caseId = eligible.get(0).getKey();
+        }
+        require(quantity <= history.possible().getOrDefault(caseId, Map.of()).getOrDefault(shipmentId, 0),
+                TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
+        return caseId;
+    }
+
+    private static RefundOrder requireMatchingSucceededRefund(
+            ReadRepository tx, TradeOrder order, AfterSalesCase afterSalesCase) {
+        RefundOrder refund = tx.get(RefundOrder.class, "refund_" + afterSalesCase.id());
+        require(afterSalesCase.id().equals(refund.afterSalesId()) && refund.isSucceeded()
+                && order.id().equals(refund.orderId()) && order.ownerId().equals(refund.ownerId())
+                && order.merchantId().equals(refund.merchantId()), PaymentErrorCode.REFUND_FACT_MISMATCH);
+        return refund;
+    }
+
+    private static ClaimedSupportingEvidence claimHistoricalAttributionEvidence(
+            Repository tx,
+            Actor operator,
+            ScalarRequests.AttributeHistoricalRefund command,
+            String caseId,
+            String shipmentId) {
+        require(command.afterSalesId() != null && command.refundReceiptEvidenceId() != null
+                && command.carrierEvidenceId() != null,
+                AfterSalesErrorCode.HISTORICAL_REFUND_EVIDENCE_REQUIRED);
+        Evidence receiptEvidence = historicalEvidence(tx, operator, command.refundReceiptEvidenceId());
+        Evidence carrierEvidence = historicalEvidence(tx, operator, command.carrierEvidenceId());
+        require(!receiptEvidence.sha256().equals(carrierEvidence.sha256()),
+                OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE);
+        // A channel receipt can cover several parcels; a waybill can support several cases on its parcel.
+        tx.claim("historicalRefundReceipt", receiptEvidence.sha256(), caseId);
+        tx.claim("historicalRefundWaybill", carrierEvidence.sha256(), shipmentId);
+        return new ClaimedSupportingEvidence(receiptEvidence.id(), carrierEvidence.id());
     }
 
     public String pickupCode(Actor buyer, String shipmentId) {
