@@ -42,20 +42,29 @@ function buildOrderShipments(order, rawShipments) {
   return orderShipments;
 }
 
+/**
+ * 比较两条水单的展示优先级：SUBMITTED 优先于非 SUBMITTED；同级按 submittedAt 降序，同时间戳按 version 降序。
+ * @param {any} candidate
+ * @param {any} current
+ * @returns {boolean}
+ */
+function shouldPreferVoucher(candidate, current) {
+  if (!current) return true;
+  const candSub = candidate.state === "SUBMITTED";
+  const curSub = current.state === "SUBMITTED";
+  if (candSub !== curSub) return candSub;
+  const candTime = String(candidate.submittedAt || "");
+  const curTime = String(current.submittedAt || "");
+  if (candTime !== curTime) return candTime > curTime;
+  return Number(candidate.version || 0) > Number(current.version || 0);
+}
+
 /** 从当前支付单关联的银行水单中挑选展示用的最新水单并清洗驳回原因。 @param {any[]} allVouchers @param {string} paymentId */
 function pickLatestVoucher(allVouchers, paymentId) {
   const matchedVouchers = (allVouchers || []).filter((v) => v && v.paymentId === paymentId);
   let picked = null;
   for (const v of matchedVouchers) {
-    if (
-      !picked ||
-      (v.state === "SUBMITTED" && picked.state !== "SUBMITTED") ||
-      (picked.state !== "SUBMITTED" &&
-        (String(v.submittedAt || "") > String(picked.submittedAt || "") ||
-          Number(v.version || 0) >= Number(picked.version || 0)))
-    ) {
-      picked = v;
-    }
+    if (shouldPreferVoucher(v, picked)) picked = v;
   }
   if (!picked) return null;
   const cleanReason =
@@ -340,6 +349,22 @@ function findOrderLine(order, lineId) {
   return order && Array.isArray(order.lines) ? order.lines.find((x) => x && x.lineId === lineId) || null : null;
 }
 
+/**
+ * 根据微信客户端调起结果与服务端 `/api/wechat/query` 权威查单结果决定最终收口动作。
+ * 绝不自行改写订单为已支付；仅依据服务端返回的 `state === "SUCCEEDED"` 判定支付已确认。
+ * @param {{ cancelled: boolean, error: any }} clientOutcome
+ * @param {any} queriedPayment
+ * @param {any} queryError
+ * @returns {{ action: "SUCCEEDED" | "CANCELLED" | "OK" | "ERROR", error?: any }}
+ */
+function resolveWechatPayOutcome(clientOutcome, queriedPayment, queryError) {
+  if (queriedPayment && queriedPayment.state === "SUCCEEDED") return { action: "SUCCEEDED" };
+  if (clientOutcome.error && !clientOutcome.cancelled) return { action: "ERROR", error: clientOutcome.error };
+  if (queryError) return { action: "ERROR", error: queryError };
+  if (clientOutcome.cancelled) return { action: "CANCELLED" };
+  return { action: "OK" };
+}
+
 /** @param {any} err @returns {boolean} */
 function isWechatPayCancelError(err) {
   return String((err && err.errMsg) || "").toLowerCase().includes("cancel");
@@ -347,6 +372,7 @@ function isWechatPayCancelError(err) {
 
 module.exports = {
   buildOrderShipments,
+  shouldPreferVoucher,
   pickLatestVoucher,
   resolveBankPayee,
   resolveShopMeta,
@@ -363,5 +389,6 @@ module.exports = {
   buildWechatPayParams,
   findOrderShipment,
   findOrderLine,
+  resolveWechatPayOutcome,
   isWechatPayCancelError,
 };

@@ -266,33 +266,29 @@ Page({
   },
   pay() {
     return this.runAndReload(async () => {
-      const p = await this.ensurePaymentChannel(
-        "WECHAT",
-        "当前订单已使用其他付款方式，无法切换",
-      );
-      const pre = await api.request("/api/wechat/prepay", "POST", {
-        paymentId: p.id,
-      });
-      let cancelled = false;
+      const p = await this.ensurePaymentChannel("WECHAT", "当前订单已使用其他付款方式，无法切换");
+      if (p.state === "SUCCEEDED") return;
+      const clientOutcome = { cancelled: false, error: null };
+      const pre = await api.request("/api/wechat/prepay", "POST", { paymentId: p.id });
       try {
         await new Promise((resolve, reject) =>
-          wx.requestPayment(
-            Object.assign(orderModel.buildWechatPayParams(pre), {
-              success: resolve,
-              fail: reject,
-            }),
-          ),
+          wx.requestPayment(Object.assign(orderModel.buildWechatPayParams(pre), { success: resolve, fail: reject })),
         );
       } catch (err) {
-        if (orderModel.isWechatPayCancelError(err)) {
-          cancelled = true;
-        } else {
-          throw err;
-        }
-      } finally {
-        await api.request("/api/wechat/query", "POST", { paymentId: p.id });
+        if (orderModel.isWechatPayCancelError(err)) clientOutcome.cancelled = true;
+        else clientOutcome.error = err;
       }
-      if (cancelled) this.toastNone("已取消支付");
+      let queried = null;
+      let queryError = null;
+      try {
+        queried = await api.request("/api/wechat/query", "POST", { paymentId: p.id });
+      } catch (err) {
+        queryError = err;
+      }
+      if (queried && queried.id) this.setData({ payment: decoratePayment(queried) });
+      const outcome = orderModel.resolveWechatPayOutcome(clientOutcome, queried, queryError);
+      if (outcome.action === "ERROR") throw outcome.error;
+      if (outcome.action === "CANCELLED") this.toastNone("已取消支付");
     });
   },
   queryPay() {
