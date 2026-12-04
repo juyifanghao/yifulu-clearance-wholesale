@@ -16,6 +16,7 @@ export interface QuoteEditorProfileTabProps {
   uploading: boolean;
   onCloneVariant: () => void;
   onAddFiles: (files: File[]) => void;
+  onRemoveImage: (id: string) => void;
   dispatch: Dispatch<QuoteEditorAction>;
 }
 
@@ -30,6 +31,7 @@ export function QuoteEditorProfileTab({
   uploading,
   onCloneVariant,
   onAddFiles,
+  onRemoveImage,
   dispatch,
 }: QuoteEditorProfileTabProps) {
   const firstActiveSupplierId = suppliers.find((s) => s.state === "ACTIVE")?.id;
@@ -212,7 +214,7 @@ export function QuoteEditorProfileTab({
           uploading={uploading}
           onAddFiles={onAddFiles}
           onSetPrimary={(id) => dispatch({ type: "SET_PRIMARY_IMAGE", id })}
-          onRemove={(id) => dispatch({ type: "REMOVE_IMAGE", id })}
+          onRemove={onRemoveImage}
         />
 
         <label className="supplier-form-field">

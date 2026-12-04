@@ -212,6 +212,9 @@ export function quoteEditorReducer(
       };
     case "SYNC_FRESH_DETAIL": {
       const { fresh, productImageUrl, firstActiveSupplierId } = action;
+      if (state.profileEdited) {
+        return { ...state, offerVersion: fresh.version, spuId: fresh.spuId };
+      }
       return {
         ...state,
         offerVersion: fresh.version,

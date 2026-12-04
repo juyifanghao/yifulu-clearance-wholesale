@@ -545,4 +545,275 @@ describe("FT-06a QuoteEditor behavior lock", () => {
     assert.equal(saved[0].p.status, "PENDING_REVIEW");
     assert.equal(saved[0].d.version, 8);
   });
+
+  test("FT-06a-fix RED/GREEN #1: revokes local blob URLs on remove/unmount and aborts remaining multi-file uploads after unmount", async (t) => {
+    const dom = createMiniDomEnv(t, api);
+    t.mock.method(api, "isLive", () => false);
+    const makePng = (name) => new File([new Uint8Array(32).fill(1)], name, { type: "image/png" });
+
+    act(() => {
+      dom.root.render(React.createElement(QuoteEditor, makeProps({ initialTab: "profile" })));
+    });
+    const fileInput = dom.findAll(
+      (el) => el.tagName === "INPUT" && (el.type === "file" || el.getAttribute("type") === "file"),
+    )[0];
+    assert.ok(fileInput);
+
+    await act(async () => {
+      await dom.reactProps(fileInput).onChange({
+        target: { files: [makePng("q1.png"), makePng("q2.png")], value: "" },
+      });
+    });
+    assert.deepEqual(dom.createdUrls, ["blob:qe-test-1", "blob:qe-test-2"]);
+    assert.deepEqual(dom.revokedUrls, []);
+
+    const removeBtn = dom.findAll(
+      (el) => el.tagName === "BUTTON" && el.getAttribute("aria-label") === "移除第2张图片",
+    )[0];
+    assert.ok(removeBtn);
+    act(() => dom.reactProps(removeBtn).onClick());
+    assert.deepEqual(dom.revokedUrls, ["blob:qe-test-1"], "removing uploaded image must immediately revoke its blob URL");
+
+    dom.unmount();
+    assert.deepEqual(
+      dom.revokedUrls,
+      ["blob:qe-test-1", "blob:qe-test-2"],
+      "unmounting drawer without saving must revoke remaining owned blob URLs",
+    );
+  });
+
+  test("FT-06a-fix RED/GREEN #2: sync re-entry mutex blocks double savePricing and unmount during suspend aborts wholesale.revise", async (t) => {
+    const dom = createMiniDomEnv(t, api);
+    t.mock.method(api, "isLive", () => true);
+
+    let repriceResolve;
+    const repriceGate = new Promise((r) => { repriceResolve = r; });
+    let repriceCalls = 0;
+    t.mock.method(api, "repriceWholesale", async (prod) => {
+      repriceCalls += 1;
+      await repriceGate;
+      return { ...prod, status: "PENDING_REVIEW" };
+    });
+
+    let suspendResolve;
+    const suspendGate = new Promise((r) => { suspendResolve = r; });
+    let suspendCalls = 0;
+    let reviseCalls = 0;
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const href = String(url);
+      if (href.includes("/api/commands/listing.suspend")) {
+        suspendCalls += 1;
+        await suspendGate;
+        return Response.json({ data: { id: "lst_qe_1", state: "SUSPENDED" } });
+      }
+      if (href.includes("/api/commands/wholesale.revise")) {
+        reviseCalls += 1;
+        return Response.json({ data: { id: "off_qe_1", version: 5 } });
+      }
+      return Response.json({ data: {} });
+    });
+
+    const saved = [];
+    const notices = [];
+    act(() => {
+      dom.root.render(
+        React.createElement(
+          QuoteEditor,
+          makeProps({
+            initialDetail: {
+              id: "off_qe_1", version: 4, merchantId: "m_qe_1", spuId: "SPU-1", skuCode: "SKU-1",
+              title: "测试品", category: "PACKAGING", unit: "箱", minOrderQty: 10, purchaseStep: 5,
+              tiers: [{ threshold: 1, unitPriceCents: 1250 }], mixedGroupId: "",
+              deliveryMethods: ["SHIP"], deliveryFeeCents: 0, description: "说明",
+              images: ["ev_qe_1"], specs: { 颜色: "本色" },
+              fulfillmentMode: "COMPANY_WAREHOUSE", supplierId: "", supplierSkuCode: "", supplierCostCents: null,
+            },
+            onSaved: (p) => saved.push(p),
+            onNotify: (m) => notices.push(m),
+          }),
+        ),
+      );
+    });
+
+    const savePricingBtn = dom.findAll(
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("保存并重新审核"),
+    )[0];
+    act(() => {
+      dom.reactProps(savePricingBtn).onClick();
+      dom.reactProps(savePricingBtn).onClick();
+    });
+    await act(async () => {
+      repriceResolve();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.equal(repriceCalls, 1, "rapid double-click on savePricing must send exactly 1 repriceWholesale");
+
+    // Switch to profile tab and trigger PUBLISHED save, then unmount while suspend is in flight
+    const profileTab = dom.findAll(
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("商品资料与代发"),
+    )[0];
+    act(() => dom.reactProps(profileTab).onClick());
+
+    const saveProfileBtn = dom.findAll(
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("下架并保存修改"),
+    )[0];
+    act(() => dom.reactProps(saveProfileBtn).onClick());
+    assert.equal(suspendCalls, 1);
+
+    const savedBeforeUnmount = saved.length;
+    const noticesBeforeUnmount = notices.length;
+    dom.unmount();
+    await act(async () => {
+      suspendResolve();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    assert.equal(reviseCalls, 0, "unmounting during listing.suspend must abort before wholesale.revise");
+    assert.equal(saved.length, savedBeforeUnmount, "must not call onSaved after unmount");
+    assert.equal(notices.length, noticesBeforeUnmount, "must not call onNotify after unmount");
+  });
+
+  test("FT-06a-fix RED/GREEN #3: late loadMerchantOfferDetail hydration must not clobber user profile edits", async (t) => {
+    const dom = createMiniDomEnv(t, api);
+    t.mock.method(api, "isLive", () => true);
+
+    let detailResolve;
+    const detailGate = new Promise((r) => { detailResolve = r; });
+    t.mock.method(globalThis, "fetch", async (url) => {
+      if (String(url).includes("/api/resources/offers/off_qe_1")) {
+        await detailGate;
+        return Response.json({
+          data: {
+            id: "off_qe_1", version: 9, merchantId: "m_qe_1", spuId: "SPU-9", skuCode: "SKU-QE-01",
+            title: "服务端旧标题", category: "PACKAGING", unit: "箱", minOrderQty: 10, purchaseStep: 5,
+            tiers: [{ threshold: 1, unitPriceCents: 1250 }], mixedGroupId: "",
+            deliveryMethods: ["SHIP"], deliveryFeeCents: 0, description: "旧说明",
+            images: ["ev_qe_1"], specs: { 颜色: "旧色" },
+            fulfillmentMode: "COMPANY_WAREHOUSE", supplierId: "", supplierSkuCode: "", supplierCostCents: null,
+          },
+        });
+      }
+      return Response.json({ data: {} });
+    });
+
+    act(() => {
+      dom.root.render(React.createElement(QuoteEditor, makeProps({ initialTab: "profile" })));
+    });
+
+    const titleInput = dom.findAll(
+      (el) => el.tagName === "INPUT" && el.value === "加厚五层瓦楞纸箱",
+    )[0];
+    assert.ok(titleInput, "expected profile title input");
+    act(() => dom.reactProps(titleInput).onChange({ target: { value: "商家手改新标题" } }));
+    assert.equal(titleInput.value, "商家手改新标题");
+
+    await act(async () => {
+      detailResolve();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    assert.equal(titleInput.value, "商家手改新标题", "late detail hydration must not clobber user-edited title");
+  });
+
+  test("FT-06a-fix RED/GREEN #4: unmounting mid-multi-file upload aborts remaining evidence.upload calls", async (t) => {
+    const dom = createMiniDomEnv(t, api);
+    t.mock.method(api, "isLive", () => true);
+    const makePng = (name) => new File([new Uint8Array(32).fill(1)], name, { type: "image/png" });
+
+    let uploadCalls = 0;
+    let firstResolve;
+    const firstGate = new Promise((r) => { firstResolve = r; });
+    t.mock.method(api, "uploadEvidence", async () => {
+      uploadCalls += 1;
+      if (uploadCalls === 1) await firstGate;
+      return { id: `ev_qe_up_${uploadCalls}` };
+    });
+
+    act(() => {
+      dom.root.render(React.createElement(QuoteEditor, makeProps({ initialTab: "profile" })));
+    });
+    const fileInput = dom.findAll(
+      (el) => el.tagName === "INPUT" && (el.type === "file" || el.getAttribute("type") === "file"),
+    )[0];
+
+    let upPromise;
+    act(() => {
+      upPromise = dom.reactProps(fileInput).onChange({
+        target: { files: [makePng("a.png"), makePng("b.png")], value: "" },
+      });
+    });
+    assert.equal(uploadCalls, 1);
+    dom.unmount();
+
+    await act(async () => {
+      firstResolve();
+      await upPromise;
+    });
+    assert.equal(uploadCalls, 1, "must NOT upload file 2 after QuoteEditor unmount");
+    assert.deepEqual(dom.createdUrls, [], "must NOT allocate blob URL after unmount");
+  });
+
+  test("FT-06a-fix RED/GREEN #5: handleResubmit blocks same-frame double click, locks cancel/savePricing, and guards unmount", async (t) => {
+    const dom = createMiniDomEnv(t, api);
+    t.mock.method(api, "isLive", () => true);
+
+    let resubmitCalls = 0;
+    let repriceCalls = 0;
+    let resubmitResolve;
+    const resubmitGate = new Promise((r) => { resubmitResolve = r; });
+
+    t.mock.method(api, "repriceWholesale", async () => {
+      repriceCalls += 1;
+      return {};
+    });
+
+    act(() => {
+      dom.root.render(
+        React.createElement(
+          QuoteEditor,
+          makeProps({
+            product: makeProduct({ status: "SUSPENDED" }),
+            initialDetail: {
+              id: "off_qe_1", version: 4, merchantId: "m_qe_1", spuId: "SPU-1", skuCode: "SKU-1",
+              title: "测试品", category: "PACKAGING", unit: "箱", minOrderQty: 10, purchaseStep: 5,
+              tiers: [{ threshold: 1, unitPriceCents: 1250 }], mixedGroupId: "",
+              deliveryMethods: ["SHIP"], deliveryFeeCents: 0, description: "说明",
+              images: ["ev_qe_1"], specs: { 颜色: "本色" },
+              fulfillmentMode: "COMPANY_WAREHOUSE", supplierId: "", supplierSkuCode: "", supplierCostCents: null,
+            },
+            onResubmit: async () => {
+              resubmitCalls += 1;
+              await resubmitGate;
+            },
+          }),
+        ),
+      );
+    });
+
+    const resubmitBtn = dom.findAll(
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("直接重新提审"),
+    )[0];
+    const savePricingBtn = dom.findAll(
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("保存并重新审核"),
+    )[0];
+    const cancelBtn = dom.findAll(
+      (el) => el.tagName === "BUTTON" && el.textContent.trim() === "取消",
+    )[0];
+
+    act(() => {
+      dom.reactProps(resubmitBtn).onClick();
+      dom.reactProps(resubmitBtn).onClick();
+      dom.reactProps(savePricingBtn).onClick();
+    });
+
+    assert.equal(resubmitCalls, 1, "same-frame double-click on 直接重新提审 must fire exactly 1 onResubmit");
+    assert.equal(repriceCalls, 0, "in-flight onResubmit must cross-mutex block savePricing");
+    assert.equal(resubmitBtn.disabled, true, "直接重新提审 must be disabled while in flight");
+    assert.equal(savePricingBtn.disabled, true, "保存并重新审核 must be disabled while in flight");
+    assert.equal(cancelBtn.disabled, true, "取消 must be disabled while onResubmit is in flight");
+
+    await act(async () => {
+      resubmitResolve();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.equal(resubmitBtn.disabled, false, "直接重新提审 must unlock after completion");
+  });
 });
