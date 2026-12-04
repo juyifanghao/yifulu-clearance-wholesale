@@ -8,6 +8,7 @@ import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
 import com.yifulu.market.domain.identity.model.valobj.MerchantScope;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.model.valobj.SupplierScope;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -162,7 +163,8 @@ public final class AccessPolicy {
         var old = tx.findForUpdate(PermissionRevision.class, key);
         var next = old.isPresent()
                 ? old.get().next(clock.instant())
-                : new PermissionRevision(key, 0, scopeType, scopeType.equals("MERCHANT") ? scopeId : "", 1,
+                : new PermissionRevision(key, 0, scopeType,
+                        RoleScopeType.MERCHANT.name().equals(scopeType) ? scopeId : "", 1,
                         clock.instant());
         tx.save(next, old.map(PermissionRevision::version).orElse(-1L));
         return next;
@@ -254,7 +256,7 @@ public final class AccessPolicy {
     }
 
     private List<RoleBinding> activeBindings(ReadRepository tx, String userId, String scopeType, String scopeId) {
-        String target = scopeType.equals("MERCHANT") ? scopeId : "";
+        String target = RoleScopeType.MERCHANT.name().equals(scopeType) ? scopeId : "";
         var result = new ArrayList<RoleBinding>();
         String cursor = null;
         do {
@@ -276,7 +278,9 @@ public final class AccessPolicy {
     private Set<String> dynamicPermissions(ReadRepository tx, String userId, String scopeType, String scopeId,
             Function<String, Optional<RoleDefinition>> loadRole) {
         var result = new TreeSet<String>();
-        String prefix = scopeType.equals("PLATFORM") ? "platform." : "merchant.";
+        String prefix = RoleScopeType.PLATFORM.name().equals(scopeType)
+                ? RoleScopeType.PLATFORM.permissionPrefix()
+                : RoleScopeType.MERCHANT.permissionPrefix();
         var roleIds = new TreeSet<String>();
         for (var binding : activeBindings(tx, userId, scopeType, scopeId))
             roleIds.add(binding.roleId());

@@ -213,23 +213,6 @@
       "market-trigger/src/main/java/com/yifulu/market/trigger/ReadContracts.java": 2,
       "market-trigger/src/main/java/com/yifulu/market/trigger/SpecialRouteDispatcher.java": 2
     },
-    "java_magic_string": {
-      "market-case/src/main/java/com/yifulu/market/cases/AccessPolicy.java": 3,
-      "market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java": 1,
-      "market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java": 2,
-      "market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java": 1,
-      "market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java": 2,
-      "market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java": 2,
-      "market-case/src/main/java/com/yifulu/market/cases/EvidenceCases.java": 1,
-      "market-case/src/main/java/com/yifulu/market/cases/HistoricalRefundAllocation.java": 2,
-      "market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java": 1,
-      "market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java": 8,
-      "market-case/src/main/java/com/yifulu/market/cases/JobLeaseCoordinator.java": 2,
-      "market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java": 1,
-      "market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java": 2,
-      "market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java": 3,
-      "market-domain/src/main/java/com/yifulu/market/domain/aftersales/service/HistoricalParcelRefunds.java": 1,
-      "market-domain/src/main/java/com/yifulu/market/domain/aftersales/service/RefundTargetPolicy.java": 4
-    }
+    "java_magic_string": {}
   }
 }

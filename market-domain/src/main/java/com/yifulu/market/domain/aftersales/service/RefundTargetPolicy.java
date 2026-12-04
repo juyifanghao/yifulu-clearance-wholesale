@@ -1,6 +1,8 @@
 package com.yifulu.market.domain.aftersales.service;
 
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
+import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
+import com.yifulu.market.domain.aftersales.model.valobj.RefundSourcePool;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
@@ -144,12 +146,12 @@ public final class RefundTargetPolicy {
     public static RefundTarget reserve(TradeOrder order, List<AfterSalesCase> active,
             Map<String, TransitRefundBalance> balances,
             Map<String, Integer> quantities, String type, String pool, String shipmentId) {
-        boolean returned = type.equals("RETURN_REFUND");
-        require(pool == null || Set.of("PRE_RECEIPT", "POST_RECEIPT").contains(pool),
+        boolean returned = AfterSalesType.RETURN_REFUND.name().equals(type);
+        RefundSourcePool selectedPool = RefundSourcePool.parseNullable(pool);
+        require(!returned || shipmentId == null && selectedPool != RefundSourcePool.PRE_RECEIPT,
                 AfterSalesErrorCode.INVALID_REFUND_POOL);
-        require(!returned || shipmentId == null && !"PRE_RECEIPT".equals(pool),
-                AfterSalesErrorCode.INVALID_REFUND_POOL);
-        require(shipmentId == null || !"POST_RECEIPT".equals(pool), SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
+        require(shipmentId == null || selectedPool != RefundSourcePool.POST_RECEIPT,
+                SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
         var unshipped = new TreeMap<String, Integer>();
         var postReceipt = new TreeMap<String, Integer>();
         var inTransit = new TreeMap<String, Integer>();
@@ -166,10 +168,10 @@ public final class RefundTargetPolicy {
             int availableUnshipped = computed.availableUnshipped();
             var remainingByShipment = computed.remainingByShipment();
             boolean hasPre = availableUnshipped > 0 || !remainingByShipment.isEmpty();
-            require(returned || pool != null || shipmentId != null || !hasPre || availablePost <= 0,
+            require(returned || selectedPool != null || shipmentId != null || !hasPre || availablePost <= 0,
                     AfterSalesErrorCode.AFTERSALES_POOL_REQUIRED);
-            if (returned || "POST_RECEIPT".equals(pool)
-                    || pool == null && shipmentId == null && !hasPre && availablePost > 0) {
+            if (returned || selectedPool == RefundSourcePool.POST_RECEIPT
+                    || selectedPool == null && shipmentId == null && !hasPre && availablePost > 0) {
                 require(requested <= availablePost,
                         returned
                                 ? (ErrorCode) AfterSalesErrorCode.RETURN_QUANTITY_EXCEEDS_RECEIPT

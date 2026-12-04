@@ -26,6 +26,8 @@ import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
+import com.yifulu.market.domain.inventory.model.valobj.LegacyOriginalUnitDisposition;
+import com.yifulu.market.domain.inventory.model.valobj.LegacyUnitDisposition;
 import com.yifulu.market.domain.inventory.model.valobj.StocktakeIdentities;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -35,6 +37,7 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
+import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.util.List;
@@ -211,8 +214,9 @@ public final class InventoryCases {
             Repository tx, InventoryItem stock, RecordLegacyStocktake.Unit unit, ManifestInspection state) {
         // 1. 核验单件售后退款来源、所属清仓订单行与已成功退款单
         AfterSalesCase source = tx.get(AfterSalesCase.class, unit.afterSalesId());
-        boolean freshCredit = "REFUND_CREDIT".equals(unit.disposition());
-        require((source.legacyRestockSource() || freshCredit || "PREVIOUSLY_BOOKED".equals(unit.disposition()))
+        LegacyUnitDisposition disposition = LegacyUnitDisposition.tryParse(unit.disposition()).orElse(null);
+        boolean freshCredit = disposition == LegacyUnitDisposition.REFUND_CREDIT;
+        require((source.legacyRestockSource() || freshCredit || disposition == LegacyUnitDisposition.PREVIOUSLY_BOOKED)
                 && source.stateEnum() == AfterSalesState.REFUNDED, InventoryErrorCode.NOT_LEGACY_RESTOCK_SOURCE);
         TradeOrder order = tx.get(TradeOrder.class, source.orderId());
         OrderLine line = order.line(unit.lineId());
@@ -290,7 +294,8 @@ public final class InventoryCases {
                 tx.claim("legacyRestockPhysicalUnit", identity.physical(), "fresh:" + identity.pair());
             }
             state.fresh.add(identity.pair());
-        } else if ("NEW_RETURN".equals(unit.disposition())) {
+        } else if (LegacyUnitDisposition.tryParse(unit.disposition())
+                .orElse(null) == LegacyUnitDisposition.NEW_RETURN) {
             require(source.legacyRestockSource(), InventoryErrorCode.NOT_LEGACY_RESTOCK_SOURCE);
             require(sourceOwner.isEmpty() || outstanding && !sourceOwner.orElse("").startsWith("fresh:"),
                     CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
@@ -303,7 +308,8 @@ public final class InventoryCases {
                 }
             }
         } else {
-            require("PREVIOUSLY_BOOKED".equals(unit.disposition()) && !outstanding,
+            require(LegacyUnitDisposition.tryParse(unit.disposition())
+                    .orElse(null) == LegacyUnitDisposition.PREVIOUSLY_BOOKED && !outstanding,
                     InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
             if (!intakeRecorded) {
                 require(source.legacyRestockSource() && !deliveredReturn,
@@ -340,8 +346,9 @@ public final class InventoryCases {
                     continue;
                 if (runtime.codec().parse(review.snapshotJson()) instanceof Map<?, ?> fact
                         && line.equals(fact.get("lineId")) && fact.get("source") instanceof String origin
-                        && ("UNSHIPPED".equals(origin) || order.delivery().method() == DeliveryMethod.PICKUP
-                                && !"RECEIVED".equals(origin))
+                        && (RefundBudget.UNSHIPPED.equals(origin)
+                                || order.delivery().method() == DeliveryMethod.PICKUP
+                                        && !RefundBudget.RECEIVED.equals(origin))
                         && fact.get("quantity") instanceof Number amount)
                     quantity = Math.addExact(quantity, amount.intValue());
             }
@@ -363,8 +370,11 @@ public final class InventoryCases {
         var tags = new HashSet<String>();
         boolean unresolved = false;
         for (var unit : command.originalUnits()) {
-            boolean unknown = "SOURCE_UNRESOLVED".equals(unit.disposition());
-            require(unknown || "ORIGINAL_UNSOLD".equals(unit.disposition()),
+            LegacyOriginalUnitDisposition originalDisposition = LegacyOriginalUnitDisposition
+                    .tryParse(unit.disposition())
+                    .orElse(null);
+            boolean unknown = originalDisposition == LegacyOriginalUnitDisposition.SOURCE_UNRESOLVED;
+            require(unknown || originalDisposition == LegacyOriginalUnitDisposition.ORIGINAL_UNSOLD,
                     InventoryErrorCode.INVALID_RESTOCK_EVIDENCE);
             String ref = Checks.text(unit.assetRef(), "ASSET_REF", 100).strip().toUpperCase(Locale.ROOT);
             String tag = Checks.text(unit.physicalUnitRef(), "PHYSICAL_UNIT_REF", 100).strip().toUpperCase(Locale.ROOT);
