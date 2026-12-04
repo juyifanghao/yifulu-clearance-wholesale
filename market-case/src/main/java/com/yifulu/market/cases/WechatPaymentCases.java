@@ -413,6 +413,8 @@ public final class WechatPaymentCases {
         }
         return sendRefund(refund);
     }
+
+    /** 字段名、顺序与 null 语义参与历史命令幂等指纹，严禁擅自增删或重排；见 W310aPaymentInvoiceSyncCharacterizationTest。 */
     public record AbnormalRefundResolvePayload(
             String refundId,
             String offlineReference,
