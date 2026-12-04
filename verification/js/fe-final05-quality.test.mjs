@@ -413,3 +413,4 @@ test("FINAL-05 (3.1 & 3.2): Mini-Program quoteBadge enrichment/validity, null gu
 });
 
 import "./fe-order-drawer.test.mjs";
+import "./fe-quote-editor.test.mjs";
