@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   isListingUnavailableError,
   resolveListingUnavailableMessage,
@@ -31,7 +31,7 @@ export function ProductInquiryDrawer({
   onNotify,
 }: {
   mode: ProductInquiryDrawerMode;
-  openToken: number;
+  openToken?: number;
   hidden: boolean;
   detail: CatalogDetail;
   isTakeAll: boolean;
@@ -55,34 +55,41 @@ export function ProductInquiryDrawer({
   const [visitNote, setVisitNote] = useState("");
   const [submittingAction, setSubmittingAction] = useState(false);
   const [drawerError, setDrawerError] = useState("");
+  const submitInFlightRef = useRef(false);
+  const activeRef = useRef(true);
 
   useEffect(() => {
-    if (openToken > 0) {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+
+  const closeDrawer = useCallback(() => {
+    setDrawerError("");
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (openToken && openToken > 0) {
       setDrawerError("");
     }
   }, [openToken]);
 
   useEffect(() => {
-    if (hidden) {
-      setDrawerError("");
-    }
-  }, [hidden]);
-
-  useEffect(() => {
     if (hidden || mode === "none") return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onClose();
-        setDrawerError("");
+        closeDrawer();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [hidden, mode, onClose]);
+  }, [hidden, mode, closeDrawer]);
 
   const submitBid = async (event: FormEvent) => {
     event.preventDefault();
-    if (hidden) return;
+    if (hidden || submitInFlightRef.current) return;
     const qty = isTakeAll
       ? 1
       : snapQuantity(parsedQty || minQty, minQty, stepQty, detail.available);
@@ -92,15 +99,19 @@ export function ProductInquiryDrawer({
     const message = `${priceHint}${bidNote.trim() || "诚意采购，申请优惠报价"}`;
 
     const runBid = async () => {
+      if (submitInFlightRef.current || !activeRef.current) return;
+      submitInFlightRef.current = true;
       setSubmittingAction(true);
       setDrawerError("");
       try {
         await storefrontApi.requestQuotation(detail.id, qty, message);
+        if (!activeRef.current) return;
         onNotify("议价单已提交，可在“议价与看货”跟踪商家报价", "success");
         onClose();
         setBidPriceYuan("");
         setBidNote("");
       } catch (cause) {
+        if (!activeRef.current) return;
         if (isListingUnavailableError(cause)) {
           const unavailableMsg = resolveListingUnavailableMessage(cause);
           setDrawerError("");
@@ -110,7 +121,10 @@ export function ProductInquiryDrawer({
         }
         setDrawerError(translateStorefrontError(cause, "提交议价失败"));
       } finally {
-        setSubmittingAction(false);
+        submitInFlightRef.current = false;
+        if (activeRef.current) {
+          setSubmittingAction(false);
+        }
       }
     };
 
@@ -125,13 +139,15 @@ export function ProductInquiryDrawer({
 
   const submitVisit = async (event: FormEvent) => {
     event.preventDefault();
-    if (hidden) return;
+    if (hidden || submitInFlightRef.current) return;
     const dt = new Date(`${visitDate}T${visitTime || "10:00"}:00+08:00`);
     if (!Number.isFinite(dt.getTime())) {
       setDrawerError("请选择有效的预约看货日期与时间");
       return;
     }
     const runVisit = async () => {
+      if (submitInFlightRef.current || !activeRef.current) return;
+      submitInFlightRef.current = true;
       setSubmittingAction(true);
       setDrawerError("");
       try {
@@ -140,10 +156,12 @@ export function ProductInquiryDrawer({
           dt.toISOString(),
           visitNote.trim() || "预约到仓现场验货",
         );
+        if (!activeRef.current) return;
         onNotify("看货预约已提交，可在“议价与看货”查看接待回复", "success");
         onClose();
         setVisitNote("");
       } catch (cause) {
+        if (!activeRef.current) return;
         if (isListingUnavailableError(cause)) {
           const unavailableMsg = resolveListingUnavailableMessage(cause);
           setDrawerError("");
@@ -153,7 +171,10 @@ export function ProductInquiryDrawer({
         }
         setDrawerError(translateStorefrontError(cause, "预约看货提交失败"));
       } finally {
-        setSubmittingAction(false);
+        submitInFlightRef.current = false;
+        if (activeRef.current) {
+          setSubmittingAction(false);
+        }
       }
     };
 
@@ -172,13 +193,7 @@ export function ProductInquiryDrawer({
 
   if (mode === "bid" && detail.negotiable) {
     return (
-      <div
-        className="sf-modal-backdrop"
-        onClick={() => {
-          onClose();
-          setDrawerError("");
-        }}
-      >
+      <div className="sf-modal-backdrop" onClick={closeDrawer}>
         <div
           className="sf-compact-modal"
           role="dialog"
@@ -191,10 +206,7 @@ export function ProductInquiryDrawer({
             <button
               type="button"
               className="sf-modal-close"
-              onClick={() => {
-                onClose();
-                setDrawerError("");
-              }}
+              onClick={closeDrawer}
               aria-label="关闭议价窗口"
             >
               <SfIcon name="close" size={18} />
@@ -250,7 +262,7 @@ export function ProductInquiryDrawer({
                 <button
                   type="button"
                   className="sf-btn sf-btn-ghost"
-                  onClick={onClose}
+                  onClick={closeDrawer}
                 >
                   取消
                 </button>
@@ -271,13 +283,7 @@ export function ProductInquiryDrawer({
 
   if (mode === "visit") {
     return (
-      <div
-        className="sf-modal-backdrop"
-        onClick={() => {
-          onClose();
-          setDrawerError("");
-        }}
-      >
+      <div className="sf-modal-backdrop" onClick={closeDrawer}>
         <div
           className="sf-compact-modal"
           role="dialog"
@@ -290,10 +296,7 @@ export function ProductInquiryDrawer({
             <button
               type="button"
               className="sf-modal-close"
-              onClick={() => {
-                onClose();
-                setDrawerError("");
-              }}
+              onClick={closeDrawer}
               aria-label="关闭预约看货窗口"
             >
               <SfIcon name="close" size={18} />
@@ -359,7 +362,7 @@ export function ProductInquiryDrawer({
                 <button
                   type="button"
                   className="sf-btn sf-btn-ghost"
-                  onClick={onClose}
+                  onClick={closeDrawer}
                 >
                   取消
                 </button>

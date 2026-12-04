@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   conditionLabelOf,
   formatClearanceDeadline,
@@ -14,7 +14,6 @@ export function ProductDetailLowerTabs({
   stepQty,
   mixedBanner,
   deadlineInfo,
-  resetSeq,
 }: {
   detail: CatalogDetail;
   isClearance: boolean;
@@ -23,7 +22,6 @@ export function ProductDetailLowerTabs({
   stepQty: number;
   mixedBanner: string;
   deadlineInfo: ReturnType<typeof formatClearanceDeadline>;
-  resetSeq: number;
 }) {
   const [clearanceTab, setClearanceTab] = useState<
     "manifest" | "condition" | "guarantee"
@@ -31,11 +29,6 @@ export function ProductDetailLowerTabs({
   const [wholesaleTab, setWholesaleTab] = useState<"detail" | "guide">(
     "detail",
   );
-
-  useEffect(() => {
-    setClearanceTab("manifest");
-    setWholesaleTab("detail");
-  }, [resetSeq]);
 
   return (
     <div className="sf-detail-bottom">
