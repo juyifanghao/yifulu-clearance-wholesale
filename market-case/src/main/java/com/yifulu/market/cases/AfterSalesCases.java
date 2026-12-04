@@ -222,9 +222,9 @@ public final class AfterSalesCases {
                     // the reviewing side; membership, independence and permissions come from this snapshot.
                     var decisionEntry = history.get(history.size() - 1);
                     require(decisionEntry.actorId().equals(reviewer.userId())
-                            && Set.of("MERCHANT", "PLATFORM").contains(decisionEntry.actorRole()),
-                            CommonErrorCode.FORBIDDEN);
-                    returnFlow.authorizeReviewer(tx, reviewer, current, decisionEntry.actorRole().equals("PLATFORM"));
+                            && AfterSalesActorRole.isReviewer(decisionEntry.actorRole()), CommonErrorCode.FORBIDDEN);
+                    returnFlow.authorizeReviewer(tx, reviewer, current,
+                            AfterSalesActorRole.isPlatform(decisionEntry.actorRole()));
                 });
     }
 

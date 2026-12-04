@@ -39,6 +39,10 @@ public record SchedulerLease(
         return leasedUntil.isAfter(updatedAt) ? "LEASED" : "IDLE";
     }
 
+    public boolean isIdle() {
+        return !leasedUntil.isAfter(updatedAt);
+    }
+
     public boolean isHeldAt(Instant now) {
         Objects.requireNonNull(now, "now");
         return leasedUntil.isAfter(now);

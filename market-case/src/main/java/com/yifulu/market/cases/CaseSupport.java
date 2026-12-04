@@ -94,12 +94,26 @@ public final class CaseSupport implements CommandKernel, ActorAuthorization, Eve
         if (registered.isPresent()) {
             return registered.get().definiteRejection();
         }
-        if ("REQUEST_TIMEOUT".equals(code) || "INTERNAL_ERROR".equals(code)) {
+        if (UnregisteredTransientCode.matches(code)) {
             return false;
         }
         return !code.startsWith("WECHAT_HTTP_")
                 && !code.startsWith("WECHAT_SHIPPING_HTTP_")
                 && !code.startsWith("WECHAT_TOKEN_HTTP_");
+    }
+
+    /** 传输层未完成类加载前的兜底非确定性错误码，防止将未知超时或内部异常误判为业务确定拒绝。 */
+    private enum UnregisteredTransientCode {
+        REQUEST_TIMEOUT, INTERNAL_ERROR;
+
+        private static boolean matches(String code) {
+            for (UnregisteredTransientCode candidate : values()) {
+                if (candidate.name().equals(code)) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     public final UnitOfWork uow;

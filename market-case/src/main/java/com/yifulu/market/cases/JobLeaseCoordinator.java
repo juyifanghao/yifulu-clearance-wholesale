@@ -5,6 +5,7 @@ import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.DatabaseRetryableConflict;
+import com.yifulu.market.types.ErrorCode;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -133,7 +134,7 @@ public final class JobLeaseCoordinator {
                     return false;
                 }
                 SchedulerLease current = currentOpt.get();
-                if ("IDLE".equals(current.state())) {
+                if (current.isIdle()) {
                     return false;
                 }
                 Instant now = runtime.now();
@@ -158,7 +159,7 @@ public final class JobLeaseCoordinator {
                 || CommonErrorCode.VERSION_CONFLICT.code().equals(code)
                 || CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code().equals(code)
                 || CommonErrorCode.DATABASE_RETRYABLE_CONFLICT.code().equals(code)
-                || "DUPLICATE_OR_BAD_INSERT".equals(code);
+                || conflict.errorCode().map(ErrorCode::isPersistenceContention).orElse(false);
     }
 
     private void renewIfDue(

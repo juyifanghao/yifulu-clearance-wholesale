@@ -172,7 +172,7 @@ final class PickupHandoverFlow {
                 return out;
             });
         } catch (BusinessException ex) {
-            if ("INVALID_PICKUP_CODE".equals(ex.code())) {
+            if (FulfillmentErrorCode.INVALID_PICKUP_CODE.code().equals(ex.code())) {
                 invalidCode = true;
             }
             throw ex;
@@ -222,7 +222,7 @@ final class PickupHandoverFlow {
                         return next;
                     });
         } catch (BusinessException ex) {
-            if ("INVALID_PICKUP_CODE".equals(ex.code())) {
+            if (FulfillmentErrorCode.INVALID_PICKUP_CODE.code().equals(ex.code())) {
                 invalidCode = true;
             }
             throw ex;

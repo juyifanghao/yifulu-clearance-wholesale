@@ -293,9 +293,10 @@ public final class EvidenceCases {
         Object parsed = runtime.codec().parse(snapshot);
         if (!(parsed instanceof Map<?, ?> map))
             return List.of();
-        Object rawImages = scene.equals("CLEARANCE") && map.get("disclosure") instanceof Map<?, ?> disc
-                ? disc.get("images")
-                : map.get("images");
+        Object rawImages = MarketScene.CLEARANCE.name().equals(scene)
+                && map.get("disclosure") instanceof Map<?, ?> disc
+                        ? disc.get("images")
+                        : map.get("images");
         if (!(rawImages instanceof List<?> list))
             return List.of();
         var ids = new ArrayList<String>(list.size());

@@ -151,8 +151,7 @@ public final class WechatPaymentCases {
     /** 仅演示：订单买家本人触发模拟渠道结果（SUCCESS|CLOSED|FAIL|PAYERROR），并经真实查单/事实校验链路同步本地状态，绝不直接改写 TradeOrder。 */
     public PaymentOrder simulate(Actor buyer, String paymentId, String outcome) {
         require(port instanceof WechatPaySimulatorPort, CommonErrorCode.NOT_FOUND);
-        require(outcome != null && Set.of("SUCCESS", "CLOSED", "FAIL", "FAILURE", "PAYERROR").contains(outcome),
-                CommonErrorCode.INVALID_SIMULATED_OUTCOME);
+        SimulatedPaymentOutcome parsedOutcome = SimulatedPaymentOutcome.parse(outcome);
         record Target(PaymentOrder payment, TradeOrder order) {}
         var target = runtime.uow().readOnly(tx -> {
             authorization.user(tx, buyer);
@@ -162,10 +161,10 @@ public final class WechatPaymentCases {
             var order = tx.get(TradeOrder.class, payment.orderId());
             authorization.owner(buyer, order);
             if (payment.isPaid()) {
-                require(outcome.equals("SUCCESS"), PaymentErrorCode.WECHAT_ORDER_PAID);
+                require(parsedOutcome == SimulatedPaymentOutcome.SUCCESS, PaymentErrorCode.WECHAT_ORDER_PAID);
                 return new Target(payment, order);
             }
-            if (outcome.equals("CLOSED")) {
+            if (parsedOutcome == SimulatedPaymentOutcome.CLOSED) {
                 if (payment.isClosed() && order.stateEnum() == TradeOrderState.CANCELLED)
                     return new Target(payment, order);
                 require((order.stateEnum() == TradeOrderState.PENDING_PAYMENT
@@ -182,12 +181,27 @@ public final class WechatPaymentCases {
             return paymentOrder;
         String channelOutNo = channelOutNo(paymentOrder.id());
         ((WechatPaySimulatorPort) port).simulatePayment(paymentOrder.merchantId(), paymentOrder.payeeRef(),
-                channelOutNo, outcome);
-        if (outcome.equals("CLOSED") && target.order().stateEnum() == TradeOrderState.CLOSING) {
+                channelOutNo, parsedOutcome.name());
+        if (parsedOutcome == SimulatedPaymentOutcome.CLOSED && target.order().stateEnum() == TradeOrderState.CLOSING) {
             closeVerified(paymentOrder);
             return runtime.uow().readOnly(tx -> tx.get(PaymentOrder.class, paymentOrder.id()));
         }
         return query(buyer, paymentOrder.id());
+    }
+
+    private enum SimulatedPaymentOutcome {
+        SUCCESS, CLOSED, FAIL, FAILURE, PAYERROR;
+
+        private static SimulatedPaymentOutcome parse(String raw) {
+            if (raw != null) {
+                for (SimulatedPaymentOutcome candidate : values()) {
+                    if (candidate.name().equals(raw)) {
+                        return candidate;
+                    }
+                }
+            }
+            throw new BusinessException(CommonErrorCode.INVALID_SIMULATED_OUTCOME);
+        }
     }
     public PaymentOrder query(Actor requestingActor, String id) {
         PaymentOrder paymentOrder = authorized(requestingActor, id);

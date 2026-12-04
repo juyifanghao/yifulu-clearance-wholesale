@@ -39,7 +39,8 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
             try {
                 split = capacity.split(item.getValue(), candidates);
             } catch (BusinessException ex) {
-                if (candidates.equals(capacity.physical()) || !ex.code().equals("INCONSISTENT_HISTORICAL_REFUND"))
+                if (candidates.equals(capacity.physical())
+                        || !TradeErrorCode.INCONSISTENT_HISTORICAL_REFUND.code().equals(ex.code()))
                     throw ex;
                 // Distinguish a chronological contradiction from an inconsistent order ledger.
                 capacity.split(item.getValue());
@@ -99,7 +100,8 @@ record HistoricalRefundAllocation(RefundFulfillmentAllocation fulfillment, Map<S
                     options.put(id, max);
             }
         } catch (BusinessException ex) {
-            if (sources.equals(pending.sources()) || !ex.code().equals("INCONSISTENT_HISTORICAL_REFUND"))
+            if (sources.equals(pending.sources())
+                    || !TradeErrorCode.INCONSISTENT_HISTORICAL_REFUND.code().equals(ex.code()))
                 throw ex;
         }
         return options;

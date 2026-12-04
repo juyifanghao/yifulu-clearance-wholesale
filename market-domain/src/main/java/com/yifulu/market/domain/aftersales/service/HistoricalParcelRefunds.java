@@ -4,6 +4,7 @@ import com.yifulu.market.domain.trade.service.RefundSourceCapacity;
 
 import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget.PendingLine;
+import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.BusinessException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -94,7 +95,7 @@ public final class HistoricalParcelRefunds {
             try {
                 range = new RefundSourceCapacity(slots, others).range(subject.quantity(), subject.sources());
             } catch (BusinessException ex) {
-                if (!ex.code().equals("INCONSISTENT_HISTORICAL_REFUND"))
+                if (!TradeErrorCode.INCONSISTENT_HISTORICAL_REFUND.code().equals(ex.code()))
                     throw ex;
                 return TransitRefundBalance.unresolved(missing, remaining);
             }
