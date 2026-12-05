@@ -28,6 +28,10 @@ final class TwoPhaseExecutionCoordinator {
         REPLAYED, FRESH_EXTERNAL_CALL, RECONCILE_PENDING
     }
 
+    private enum TwoPhaseStage {
+        RESERVE_INTENT, COMPENSATE_FAILURE
+    }
+
     private record Phase1Decision<I, R>(
             Phase1Mode mode,
             CommandResult<R> replayedResult,
@@ -62,11 +66,12 @@ final class TwoPhaseExecutionCoordinator {
             TwoPhaseExternalCommandHandler<C, I, F, R> handler,
             CommandInterceptorChain<C, R> chain) {
         String compositeKey = context.commandName() + "\n" + context.idempotencyKey();
-        Phase1Decision<I, R> decision = runPhase1ShortTx(context, handler, compositeKey);
-        if (decision.mode() == Phase1Mode.REPLAYED) {
-            return decision.replayedResult();
-        }
+        boolean[] holdingActiveKey = {false};
         try {
+            Phase1Decision<I, R> decision = runPhase1ShortTx(context, handler, compositeKey, holdingActiveKey);
+            if (decision.mode() == Phase1Mode.REPLAYED) {
+                return decision.replayedResult();
+            }
             if (decision.mode() == Phase1Mode.FRESH_EXTERNAL_CALL) {
                 F externalFact = invokeFreshExternalCall(context, handler, decision.receipt(), decision.intent());
                 return commitConfirmedFact(context, handler, decision.receipt(), decision.intent(), externalFact,
@@ -74,31 +79,45 @@ final class TwoPhaseExecutionCoordinator {
             }
             return executeReconcileFlow(context, handler, decision.receipt(), decision.intent(), chain);
         } finally {
-            activeExternalKeys.remove(compositeKey);
+            if (holdingActiveKey[0]) {
+                activeExternalKeys.remove(compositeKey);
+            }
         }
     }
 
     private <C, I, F, R> Phase1Decision<I, R> runPhase1ShortTx(
             CommandContext<C> context,
             TwoPhaseExternalCommandHandler<C, I, F, R> handler,
-            String compositeKey) {
-        return txRunner.inNewTransaction(() -> {
-            context.resetAttemptState();
-            handler.authenticate(context, authenticator);
-            Optional<KernelCommandReceipt> existing = receiptStore.findForUpdate(
-                    context.commandName(), context.idempotencyKey());
-            if (existing.isPresent()) {
-                return handleExistingInPhase1(context, handler, existing.get(), compositeKey);
+            String compositeKey,
+            boolean[] holdingActiveKey) {
+        boolean[] pendingClaimed = {false};
+        try {
+            return txRunner.inNewTransaction(() -> {
+                releaseIfHeld(compositeKey, holdingActiveKey);
+                pendingClaimed[0] = false;
+                context.resetAttemptState();
+                handler.authenticate(context, authenticator);
+                Optional<KernelCommandReceipt> existing = receiptStore.findForUpdate(
+                        context.commandName(), context.idempotencyKey());
+                if (existing.isPresent()) {
+                    return handleExistingInPhase1(context, handler, existing.get(), compositeKey, holdingActiveKey);
+                }
+                return claimFreshIntentInPhase1(context, handler, compositeKey, holdingActiveKey, pendingClaimed);
+            });
+        } catch (RuntimeException phase1Failure) {
+            if (pendingClaimed[0]) {
+                context.setExecutionOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
             }
-            return claimFreshIntentInPhase1(context, handler, compositeKey);
-        });
+            throw phase1Failure;
+        }
     }
 
     private <C, I, F, R> Phase1Decision<I, R> handleExistingInPhase1(
             CommandContext<C> context,
             TwoPhaseExternalCommandHandler<C, I, F, R> handler,
             KernelCommandReceipt existing,
-            String compositeKey) {
+            String compositeKey,
+            boolean[] holdingActiveKey) {
         requireMatchingActor(context, existing);
         if (existing.status() == ReceiptStatus.SUCCEEDED) {
             R replayedValue = authorizedReplay(context, handler, existing);
@@ -107,12 +126,15 @@ final class TwoPhaseExecutionCoordinator {
         }
         handler.authorize(context);
         requireMatchingFingerprint(context, existing);
+        if (!handler.resultType().equals(context.resultType())) {
+            throw new BusinessException(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
+        }
         if (existing.status() == ReceiptStatus.FAILED) {
-            throw resolveFailedReceiptException(existing, handler.unknownOutcomeErrorCode());
+            BusinessException failure = resolveFailedReceiptException(existing, handler.unknownOutcomeErrorCode());
+            context.setExecutionOutcome(classifyFailedReceiptOutcome(failure));
+            throw failure;
         }
-        if (!activeExternalKeys.add(compositeKey)) {
-            throw new BusinessException(CommonErrorCode.DATABASE_RETRYABLE_CONFLICT);
-        }
+        acquireActiveExternalKey(compositeKey, holdingActiveKey);
         I restoredIntent = serializer.deserialize(existing.intentPayload(), handler.intentType());
         context.setReceiptId(existing.receiptId());
         return new Phase1Decision<>(Phase1Mode.RECONCILE_PENDING, null, existing, restoredIntent);
@@ -121,36 +143,47 @@ final class TwoPhaseExecutionCoordinator {
     private <C, I, F, R> Phase1Decision<I, R> claimFreshIntentInPhase1(
             CommandContext<C> context,
             TwoPhaseExternalCommandHandler<C, I, F, R> handler,
-            String compositeKey) {
+            String compositeKey,
+            boolean[] holdingActiveKey,
+            boolean[] pendingClaimed) {
         handler.authorize(context);
+        if (!handler.resultType().equals(context.resultType())) {
+            throw new BusinessException(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
+        }
+        context.markEnteredAction();
         handler.guard(context);
+        acquireActiveExternalKey(compositeKey, holdingActiveKey);
+        String receiptId = "rcpt_" + fingerprintPort.hashKey(compositeKey);
+        context.setReceiptId(receiptId);
+        I intent = handler.reserveIntent(context, receiptId);
+        ensureNoStagedSideEffects(context, TwoPhaseStage.RESERVE_INTENT);
+        String intentJson = serializer.serialize(intent);
+        KernelCommandReceipt pendingReceipt = KernelCommandReceipt.pending(
+                receiptId,
+                context.commandName(),
+                context.idempotencyKey(),
+                context.actor().userId(),
+                context.requestHash(),
+                intentJson,
+                clock.instant());
+        pendingClaimed[0] = true;
+        if (!receiptStore.tryAcquirePending(pendingReceipt)) {
+            throw new BusinessException(CommonErrorCode.DATABASE_RETRYABLE_CONFLICT);
+        }
+        return new Phase1Decision<>(Phase1Mode.FRESH_EXTERNAL_CALL, null, pendingReceipt, intent);
+    }
+
+    private void acquireActiveExternalKey(String compositeKey, boolean[] holdingActiveKey) {
         if (!activeExternalKeys.add(compositeKey)) {
             throw new BusinessException(CommonErrorCode.DATABASE_RETRYABLE_CONFLICT);
         }
-        boolean acquired = false;
-        try {
-            context.markEnteredAction();
-            String receiptId = "rcpt_" + fingerprintPort.hashKey(compositeKey);
-            context.setReceiptId(receiptId);
-            I intent = handler.reserveIntent(context, receiptId);
-            String intentJson = serializer.serialize(intent);
-            KernelCommandReceipt pendingReceipt = KernelCommandReceipt.pending(
-                    receiptId,
-                    context.commandName(),
-                    context.idempotencyKey(),
-                    context.actor().userId(),
-                    context.requestHash(),
-                    intentJson,
-                    clock.instant());
-            acquired = receiptStore.tryAcquirePending(pendingReceipt);
-            if (!acquired) {
-                throw new BusinessException(CommonErrorCode.DATABASE_RETRYABLE_CONFLICT);
-            }
-            return new Phase1Decision<>(Phase1Mode.FRESH_EXTERNAL_CALL, null, pendingReceipt, intent);
-        } finally {
-            if (!acquired) {
-                activeExternalKeys.remove(compositeKey);
-            }
+        holdingActiveKey[0] = true;
+    }
+
+    private void releaseIfHeld(String compositeKey, boolean[] holdingActiveKey) {
+        if (holdingActiveKey[0]) {
+            activeExternalKeys.remove(compositeKey);
+            holdingActiveKey[0] = false;
         }
     }
 
@@ -222,30 +255,37 @@ final class TwoPhaseExecutionCoordinator {
             I intent,
             F externalFact,
             CommandInterceptorChain<C, R> chain) {
-        return txRunner.inNewTransaction(() -> {
-            context.resetAttemptState();
-            context.setReceiptId(receiptSnapshot.receiptId());
-            KernelCommandReceipt locked = receiptStore.findForUpdate(
-                    context.commandName(), context.idempotencyKey())
-                    .orElseThrow(() -> new BusinessException(CommonErrorCode.VERSION_CONFLICT));
-            if (locked.status() == ReceiptStatus.SUCCEEDED) {
-                handler.authenticate(context, authenticator);
-                R replayed = authorizedReplay(context, handler, locked);
-                return CommandResult.committed(replayed, true, locked.receiptId());
-            }
-            context.markEnteredAction();
-            context.attachTwoPhaseFact(intent, externalFact);
-            CommandResult<R> execution = chain.proceed(context);
-            String resultJson = serializer.serialize(execution.value());
-            receiptStore.markSucceeded(
-                    context.commandName(),
-                    context.idempotencyKey(),
-                    locked.version(),
-                    handler.resultType().getName(),
-                    resultJson,
-                    clock.instant());
-            return CommandResult.committed(execution.value(), false, locked.receiptId());
-        });
+        try {
+            return txRunner.inNewTransaction(() -> {
+                context.resetAttemptState();
+                context.setReceiptId(receiptSnapshot.receiptId());
+                KernelCommandReceipt locked = receiptStore.findForUpdate(
+                        context.commandName(), context.idempotencyKey())
+                        .orElseThrow(() -> new BusinessException(CommonErrorCode.VERSION_CONFLICT));
+                if (locked.status() == ReceiptStatus.SUCCEEDED) {
+                    handler.authenticate(context, authenticator);
+                    R replayed = authorizedReplay(context, handler, locked);
+                    return CommandResult.committed(replayed, true, locked.receiptId());
+                }
+                if (locked.status() == ReceiptStatus.FAILED) {
+                    throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
+                }
+                context.attachTwoPhaseFact(intent, externalFact);
+                CommandResult<R> execution = chain.proceed(context);
+                String resultJson = serializer.serialize(execution.value());
+                receiptStore.markSucceeded(
+                        context.commandName(),
+                        context.idempotencyKey(),
+                        locked.version(),
+                        handler.resultType().getName(),
+                        resultJson,
+                        clock.instant());
+                return CommandResult.committed(execution.value(), false, locked.receiptId());
+            });
+        } catch (RuntimeException tx2Failure) {
+            context.setExecutionOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
+            throw tx2Failure;
+        }
     }
 
     private <C, I, F, R> CommandResult<R> commitCompensatedFailure(
@@ -253,6 +293,7 @@ final class TwoPhaseExecutionCoordinator {
             TwoPhaseExternalCommandHandler<C, I, F, R> handler,
             I intent,
             ReconcileOutcome<F> reconcileOutcome) {
+        KernelCommandReceipt[] racedFailed = new KernelCommandReceipt[1];
         CommandResult<R> racedReplay = txRunner.inNewTransaction(() -> {
             context.resetAttemptState();
             KernelCommandReceipt locked = receiptStore.findForUpdate(
@@ -263,7 +304,12 @@ final class TwoPhaseExecutionCoordinator {
                 R replayed = authorizedReplay(context, handler, locked);
                 return CommandResult.committed(replayed, true, locked.receiptId());
             }
+            if (locked.status() == ReceiptStatus.FAILED) {
+                racedFailed[0] = locked;
+                return null;
+            }
             handler.compensateFailure(context, intent, reconcileOutcome.errorCode(), reconcileOutcome.reason());
+            ensureNoStagedSideEffects(context, TwoPhaseStage.COMPENSATE_FAILURE);
             receiptStore.markFailed(
                     context.commandName(),
                     context.idempotencyKey(),
@@ -275,11 +321,10 @@ final class TwoPhaseExecutionCoordinator {
         if (racedReplay != null) {
             return racedReplay;
         }
-        BusinessException failure = new BusinessException(reconcileOutcome.errorCode());
-        CommandExecutionOutcome outcome = OutcomeClassificationInterceptor.isDefiniteActionRejection(failure)
-                ? CommandExecutionOutcome.REJECTED_OUTCOME
-                : CommandExecutionOutcome.UNKNOWN_OUTCOME;
-        context.setExecutionOutcome(outcome);
+        BusinessException failure = racedFailed[0] != null
+                ? resolveFailedReceiptException(racedFailed[0], reconcileOutcome.errorCode())
+                : new BusinessException(reconcileOutcome.errorCode());
+        context.setExecutionOutcome(classifyFailedReceiptOutcome(failure));
         throw failure;
     }
 
@@ -307,9 +352,10 @@ final class TwoPhaseExecutionCoordinator {
             CommandContext<C> context,
             TwoPhaseExternalCommandHandler<C, I, F, R> handler,
             KernelCommandReceipt existing) {
-        String expectedType = handler.resultType().getName();
+        String handlerType = handler.resultType().getName();
+        String expectedType = context.resultTypeName();
         Optional<ReceiptReplayGuard<C, R>> replayGuard = handler.receiptGuard();
-        if (replayGuard.isEmpty() || !existing.resultType().equals(expectedType)) {
+        if (replayGuard.isEmpty() || !existing.resultType().equals(handlerType)) {
             handler.authorize(context);
             requireMatchingFingerprint(context, existing);
             requireMatchingResultType(existing, expectedType);
@@ -318,7 +364,20 @@ final class TwoPhaseExecutionCoordinator {
         R committed = serializer.deserialize(existing.resultPayload(), handler.resultType());
         replayGuard.get().verify(context, committed);
         requireMatchingFingerprint(context, existing);
+        requireMatchingResultType(existing, expectedType);
         return committed;
+    }
+
+    private static void ensureNoStagedSideEffects(CommandContext<?> context, TwoPhaseStage stage) {
+        if (!context.pendingOutboxEmissions().isEmpty() || context.auditTarget().isPresent()) {
+            throw new IllegalStateException("两阶段阶段 " + stage.name() + " 禁止暂存 Outbox 或 AuditTarget");
+        }
+    }
+
+    private static CommandExecutionOutcome classifyFailedReceiptOutcome(BusinessException failure) {
+        return OutcomeClassificationInterceptor.isDefiniteActionRejection(failure)
+                ? CommandExecutionOutcome.REJECTED_OUTCOME
+                : CommandExecutionOutcome.UNKNOWN_OUTCOME;
     }
 
     private static void requireMatchingActor(CommandContext<?> context, KernelCommandReceipt existing) {

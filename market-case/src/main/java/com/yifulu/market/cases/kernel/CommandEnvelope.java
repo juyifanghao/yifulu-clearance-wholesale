@@ -20,8 +20,8 @@ public record CommandEnvelope<C>(
     public CommandEnvelope {
         Objects.requireNonNull(commandId, "commandId");
         Objects.requireNonNull(actor, "actor");
-        Checks.text(idempotencyKey, "IDEMPOTENCY_KEY", 100);
-        Checks.text(requestHash, "REQUEST_HASH", 128);
+        idempotencyKey = Checks.text(idempotencyKey, "IDEMPOTENCY_KEY", 100);
+        requestHash = Checks.text(requestHash, "REQUEST_HASH", 128);
     }
 
     /** 使用指纹端口根据命令载荷构造确定性命令信封。 */

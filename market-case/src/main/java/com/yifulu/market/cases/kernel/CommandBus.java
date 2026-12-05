@@ -1,5 +1,6 @@
 package com.yifulu.market.cases.kernel;
 
+import com.yifulu.market.cases.CommandExecutionOutcome;
 import com.yifulu.market.cases.CommandId;
 import com.yifulu.market.cases.kernel.port.ActorAuthenticator;
 import com.yifulu.market.cases.kernel.port.CommandReceiptStore;
@@ -71,23 +72,20 @@ public final class CommandBus {
         Objects.requireNonNull(expectedResultType, "expectedResultType");
         CommandHandler<?, ?> singleHandler = singlePhaseHandlers.get(envelope.commandId());
         if (singleHandler != null) {
-            return dispatchResolved(envelope, singleHandler, singleHandler.resultType(), expectedResultType);
+            return dispatchResolved(envelope, singleHandler, expectedResultType);
         }
         TwoPhaseExternalCommandHandler<?, ?, ?, ?> twoPhaseHandler = twoPhaseHandlers.get(envelope.commandId());
         if (twoPhaseHandler != null) {
-            return dispatchResolved(envelope, twoPhaseHandler, twoPhaseHandler.resultType(), expectedResultType);
+            return dispatchResolved(envelope, twoPhaseHandler, expectedResultType);
         }
+        KernelOutcomeScope.recordCurrent(CommandExecutionOutcome.UNKNOWN_OUTCOME);
         throw new BusinessException(CommonErrorCode.UNKNOWN_COMMAND);
     }
 
     private <C, R> CommandResult<R> dispatchResolved(
             CommandEnvelope<C> envelope,
             Object handler,
-            Class<?> handlerResultType,
             Class<R> expectedResultType) {
-        if (!handlerResultType.equals(expectedResultType)) {
-            throw new BusinessException(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
-        }
         CommandContext<C> context = new CommandContext<>(envelope, expectedResultType, handler, clock.instant());
         CommandInterceptorChain<C, R> terminal = this::invokeHandlerTerminal;
         CommandInterceptorChain<C, R> chain = buildChain(0, terminal);

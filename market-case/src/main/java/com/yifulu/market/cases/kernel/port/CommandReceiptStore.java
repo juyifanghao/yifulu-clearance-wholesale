@@ -23,8 +23,9 @@ public interface CommandReceiptStore {
     boolean tryAcquirePending(KernelCommandReceipt pendingReceipt);
 
     /**
-     * 在当前事务内基于乐观锁 {@code expectedVersion} 将回执推进为 SUCCEEDED。
-     * 版本不匹配或回执不存在时须抛出 {@code CommonErrorCode.VERSION_CONFLICT}。
+     * 在当前事务内基于乐观锁 {@code expectedVersion} 将 {@code PENDING} 或 {@code UNKNOWN_OUTCOME} 回执推进为
+     * {@code SUCCEEDED}。回执不存在、版本不匹配或当前已处于终态（{@code SUCCEEDED}/{@code FAILED}）时须抛出
+     * {@code CommonErrorCode.VERSION_CONFLICT}。
      */
     KernelCommandReceipt markSucceeded(
             String commandName,
@@ -35,7 +36,8 @@ public interface CommandReceiptStore {
             Instant updatedAt);
 
     /**
-     * 基于乐观锁 {@code expectedVersion} 将 PENDING 回执标记为 UNKNOWN_OUTCOME，保留意图载荷待后续查单收敛。
+     * 基于乐观锁 {@code expectedVersion} 将 {@code PENDING} 回执标记为 {@code UNKNOWN_OUTCOME}，保留意图载荷待后续查单收敛。
+     * 回执不存在、版本不匹配或当前状态非 {@code PENDING} 时须抛出 {@code CommonErrorCode.VERSION_CONFLICT}。
      */
     KernelCommandReceipt markUnknownOutcome(
             String commandName,
@@ -45,7 +47,9 @@ public interface CommandReceiptStore {
             Instant updatedAt);
 
     /**
-     * 基于乐观锁 {@code expectedVersion} 将 PENDING/UNKNOWN_OUTCOME 回执收敛为 FAILED 终态。
+     * 基于乐观锁 {@code expectedVersion} 将 {@code PENDING} 或 {@code UNKNOWN_OUTCOME} 回执收敛为 {@code FAILED} 终态。
+     * 回执不存在、版本不匹配或当前已处于终态（{@code SUCCEEDED}/{@code FAILED}）时须抛出
+     * {@code CommonErrorCode.VERSION_CONFLICT}。
      */
     KernelCommandReceipt markFailed(
             String commandName,

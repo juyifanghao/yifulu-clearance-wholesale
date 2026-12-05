@@ -101,6 +101,9 @@ public final class IdempotencyAndReplayAuthInterceptor implements CommandInterce
         if (existing.isPresent()) {
             return handleExistingReceipt(context, handler, existing.get());
         }
+        if (!handler.resultType().equals(context.resultType())) {
+            throw new BusinessException(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
+        }
         // 并发竞争可能在本事务执行守卫前改变业务前置状态，仅带独立 receiptGuard 的命令允许从已提交回执恢复。
         mayRecover[0] = handler.receiptGuard().isPresent();
         handler.guard(context);
@@ -161,6 +164,7 @@ public final class IdempotencyAndReplayAuthInterceptor implements CommandInterce
             R replayedValue = authorizedReplay(context, handler, existing);
             return CommandResult.committed(replayedValue, true, existing.receiptId());
         }
+        handler.guard(context);
         if (!existing.requestHash().equals(context.requestHash())) {
             throw new BusinessException(CommonErrorCode.IDEMPOTENCY_CONFLICT);
         }
@@ -174,18 +178,17 @@ public final class IdempotencyAndReplayAuthInterceptor implements CommandInterce
             CommandContext<C> context,
             CommandHandler<C, R> handler,
             KernelCommandReceipt existing) {
-        String expectedType = handler.resultType().getName();
+        String handlerType = handler.resultType().getName();
+        String expectedType = context.resultTypeName();
         Optional<ReceiptReplayGuard<C, R>> replayGuard = handler.receiptGuard();
-        if (replayGuard.isEmpty() || !existing.resultType().equals(expectedType)) {
+        if (replayGuard.isEmpty() || !existing.resultType().equals(handlerType)) {
             handler.guard(context);
             verifyFingerprintAndType(context, existing, expectedType);
             return serializer.deserialize(existing.resultPayload(), handler.resultType());
         }
         R committed = serializer.deserialize(existing.resultPayload(), handler.resultType());
         replayGuard.get().verify(context, committed);
-        if (!existing.requestHash().equals(context.requestHash())) {
-            throw new BusinessException(CommonErrorCode.IDEMPOTENCY_CONFLICT);
-        }
+        verifyFingerprintAndType(context, existing, expectedType);
         return committed;
     }
 
@@ -236,16 +239,22 @@ public final class IdempotencyAndReplayAuthInterceptor implements CommandInterce
             RuntimeException recoveryFailure) {
         context.setExecutionOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
         if (recoveryFailure instanceof BusinessException
-                && !(recoveryFailure instanceof DatabaseRetryableConflict)) {
+                && !isRetryableConflict(recoveryFailure)) {
             if (originalFailure != recoveryFailure) {
                 recoveryFailure.addSuppressed(originalFailure);
             }
             throw recoveryFailure;
         }
         if (originalFailure instanceof BusinessException
-                && !(originalFailure instanceof DatabaseRetryableConflict)) {
+                && !isRetryableConflict(originalFailure)) {
             throw recoveryFailure;
         }
         originalFailure.addSuppressed(recoveryFailure);
+    }
+
+    private static boolean isRetryableConflict(RuntimeException failure) {
+        return failure instanceof DatabaseRetryableConflict
+                || (failure instanceof BusinessException businessFailure
+                        && CommonErrorCode.DATABASE_RETRYABLE_CONFLICT.code().equals(businessFailure.code()));
     }
 }

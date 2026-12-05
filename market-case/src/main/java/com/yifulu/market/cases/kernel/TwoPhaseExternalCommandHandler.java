@@ -43,7 +43,12 @@ public interface TwoPhaseExternalCommandHandler<C, I, F, R> {
         return Optional.empty();
     }
 
-    /** 短事务 1：持久化本地预占/意图记录，返回可序列化的外部调用意图 {@code I}。 */
+    /**
+     * 短事务 1：持久化本地预占/意图记录，返回可序列化的外部调用意图 {@code I}。
+     *
+     * <p>本阶段禁止调用 {@link CommandContext#emitOutbox} 或 {@link CommandContext#recordAuditTarget}
+     * （审计与出箱仅在 {@link #commitFact} 阶段同事务落盘）。
+     */
     I reserveIntent(CommandContext<C> context, String receiptId);
 
     /** 事务外执行外部渠道调用并返回外部事实 {@code F}。 */
@@ -58,7 +63,11 @@ public interface TwoPhaseExternalCommandHandler<C, I, F, R> {
     /** 短事务 2（渠道确认成功）：落盘最终业务状态并构造强类型返回结果 {@code R}。 */
     R commitFact(CommandContext<C> context, I intent, F externalFact);
 
-    /** 短事务 2（渠道明确失败）：仅当外部渠道明确确认失败时执行补偿释放；UNKNOWN 态严禁调用。 */
+    /**
+     * 短事务 2（渠道明确失败）：仅当外部渠道明确确认失败时执行补偿释放；UNKNOWN 态严禁调用。
+     *
+     * <p>本阶段禁止暂存 {@link CommandContext#emitOutbox} 或 {@link CommandContext#recordAuditTarget}。
+     */
     default void compensateFailure(CommandContext<C> context, I intent, ErrorCode errorCode, String reason) {
         // 默认无额外补偿动作；涉及库存或资金预占的业务命令应覆写释放预占。
     }

@@ -266,7 +266,18 @@ public final class SimpleJdkReceiptSerializer implements ReceiptSerializerPort {
         if (keyType == String.class) {
             return rawKey;
         }
-        return bindRawClass(new JsonString(rawKey), (Class<?>) keyType);
+        if (!(keyType instanceof Class<?> rawClass)) {
+            throw new IllegalArgumentException("不支持的 Map 键反序列化类型: " + keyType.getTypeName());
+        }
+        if (rawClass == Integer.class || rawClass == Long.class
+                || rawClass == Short.class || rawClass == Byte.class
+                || rawClass == BigDecimal.class) {
+            return bindRawClass(new JsonNumber(rawKey), rawClass);
+        }
+        if (rawClass == Boolean.class) {
+            return Boolean.valueOf(rawKey);
+        }
+        return bindRawClass(new JsonString(rawKey), rawClass);
     }
 
     private Object bindRawClass(JsonNode node, Class<?> rawClass) {
@@ -281,6 +292,12 @@ public final class SimpleJdkReceiptSerializer implements ReceiptSerializerPort {
         }
         if (rawClass == long.class || rawClass == Long.class) {
             return Long.parseLong(expectNumber(node));
+        }
+        if (rawClass == short.class || rawClass == Short.class) {
+            return Short.parseShort(expectNumber(node));
+        }
+        if (rawClass == byte.class || rawClass == Byte.class) {
+            return Byte.parseByte(expectNumber(node));
         }
         if (rawClass == BigDecimal.class) {
             return new BigDecimal(expectNumber(node));
