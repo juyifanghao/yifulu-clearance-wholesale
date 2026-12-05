@@ -55,7 +55,7 @@ class CatalogProjectionRebuildIT {
                 }
 
                 var migrated = MarketFlywayMigrator.migrate(pool, DiagnosticLogPort.NOOP, "classpath:db/migration");
-                assertEquals("8", migrated.targetSchemaVersion);
+                assertEquals("9", migrated.targetSchemaVersion);
                 assertEquals(0, MarketFlywayMigrator.migrate(pool, DiagnosticLogPort.NOOP,
                         "classpath:db/migration").migrationsExecuted);
                 assertEquals(new CatalogProjectionRebuild.Report(103, 0, 0, 0),

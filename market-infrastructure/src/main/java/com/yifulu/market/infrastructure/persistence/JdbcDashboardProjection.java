@@ -13,9 +13,14 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * 经营看板无 PII 财务与订单轻量事实投影（V7/V8 版本与快照水位线一致性守护）。
@@ -31,30 +36,47 @@ import java.util.TreeMap;
  */
 final class JdbcDashboardProjection {
     static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final int ER_NO_SUCH_TABLE = 1146;
+    private static final int ER_BAD_FIELD_ERROR = 1054;
+    private static final int ER_KEY_DOES_NOT_EXIST = 1176;
     private static final Runnable NOOP = () -> {
     };
 
-    static final String CONSISTENCY_WATERMARK_SQL = "SELECT"
-            + " (SELECT ready FROM dashboard_rebuild_state WHERE generation=1),"
-            + " s_ord.cnt, s_ord.max_ts, f_ord.cnt, f_ord.max_ts, f_ord.min_ver,"
-            + " s_pay.cnt, s_pay.max_ts, f_pay.cnt, f_pay.max_ts, f_pay.min_ver,"
-            + " s_ref.cnt, s_ref.max_ts, f_ref.cnt, f_ref.max_ts, f_ref.min_ver"
-            + " FROM"
-            + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at_ms),-1) AS max_ts"
-            + "  FROM aggregate_snapshot WHERE aggregate_type='TradeOrder') s_ord,"
-            + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(snapshot_updated_at_ms),-1) AS max_ts,"
-            + "         COALESCE(MIN(aggregate_version),0) AS min_ver"
-            + "  FROM dashboard_order_fact) f_ord,"
-            + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at_ms),-1) AS max_ts"
-            + "  FROM aggregate_snapshot WHERE aggregate_type='PaymentOrder') s_pay,"
-            + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(snapshot_updated_at_ms),-1) AS max_ts,"
-            + "         COALESCE(MIN(aggregate_version),0) AS min_ver"
-            + "  FROM dashboard_payment_fact) f_pay,"
-            + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at_ms),-1) AS max_ts"
-            + "  FROM aggregate_snapshot WHERE aggregate_type='RefundOrder') s_ref,"
-            + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(snapshot_updated_at_ms),-1) AS max_ts,"
-            + "         COALESCE(MIN(aggregate_version),0) AS min_ver"
-            + "  FROM dashboard_refund_fact) f_ref";
+    static final String CONSISTENCY_WATERMARK_SQL = buildConsistencyWatermarkSql(true);
+    private static final String CONSISTENCY_WATERMARK_LEGACY_SQL = buildConsistencyWatermarkSql(false);
+
+    @FunctionalInterface
+    private interface SqlSupplier<T> {
+        T get() throws SQLException;
+    }
+
+    private static String buildConsistencyWatermarkSql(boolean forceIndexes) {
+        String snapIdx = forceIndexes ? " FORCE INDEX (ix_type_updated)" : "";
+        String ordFactIdx = forceIndexes ? " FORCE INDEX (ix_dash_order_watermark)" : "";
+        String payFactIdx = forceIndexes ? " FORCE INDEX (ix_dash_pay_watermark)" : "";
+        String refFactIdx = forceIndexes ? " FORCE INDEX (ix_dash_ref_watermark)" : "";
+        return "SELECT"
+                + " (SELECT ready FROM dashboard_rebuild_state WHERE generation=1),"
+                + " s_ord.cnt, s_ord.max_ts, f_ord.cnt, f_ord.max_ts, f_ord.min_ver,"
+                + " s_pay.cnt, s_pay.max_ts, f_pay.cnt, f_pay.max_ts, f_pay.min_ver,"
+                + " s_ref.cnt, s_ref.max_ts, f_ref.cnt, f_ref.max_ts, f_ref.min_ver"
+                + " FROM"
+                + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at_ms),-1) AS max_ts"
+                + "  FROM aggregate_snapshot" + snapIdx + " WHERE aggregate_type='TradeOrder') s_ord,"
+                + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(snapshot_updated_at_ms),-1) AS max_ts,"
+                + "         COALESCE(MIN(aggregate_version),0) AS min_ver"
+                + "  FROM dashboard_order_fact" + ordFactIdx + ") f_ord,"
+                + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at_ms),-1) AS max_ts"
+                + "  FROM aggregate_snapshot" + snapIdx + " WHERE aggregate_type='PaymentOrder') s_pay,"
+                + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(snapshot_updated_at_ms),-1) AS max_ts,"
+                + "         COALESCE(MIN(aggregate_version),0) AS min_ver"
+                + "  FROM dashboard_payment_fact" + payFactIdx + ") f_pay,"
+                + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at_ms),-1) AS max_ts"
+                + "  FROM aggregate_snapshot" + snapIdx + " WHERE aggregate_type='RefundOrder') s_ref,"
+                + " (SELECT COUNT(*) AS cnt, COALESCE(MAX(snapshot_updated_at_ms),-1) AS max_ts,"
+                + "         COALESCE(MIN(aggregate_version),0) AS min_ver"
+                + "  FROM dashboard_refund_fact" + refFactIdx + ") f_ref";
+    }
 
     private JdbcDashboardProjection() {
     }
@@ -380,8 +402,26 @@ final class JdbcDashboardProjection {
     }
 
     static boolean isConsistentAndReady(Connection connection, Runnable onDriftWhenMarkedReady) throws SQLException {
+        try {
+            return withIndexFallback(
+                    () -> evaluateWatermark(connection, CONSISTENCY_WATERMARK_SQL, onDriftWhenMarkedReady),
+                    () -> evaluateWatermark(connection, CONSISTENCY_WATERMARK_LEGACY_SQL, onDriftWhenMarkedReady));
+        } catch (SQLException sqlException) {
+            if (sqlException.getErrorCode() == ER_NO_SUCH_TABLE
+                    || sqlException.getErrorCode() == ER_BAD_FIELD_ERROR) {
+                return false;
+            }
+            throw sqlException;
+        }
+    }
+
+    private static boolean evaluateWatermark(
+            Connection connection,
+            String watermarkSql,
+            Runnable onDriftWhenMarkedReady)
+            throws SQLException {
         try (var statement = connection.createStatement();
-                var rows = statement.executeQuery(CONSISTENCY_WATERMARK_SQL)) {
+                var rows = statement.executeQuery(watermarkSql)) {
             if (rows == null || !rows.next()) {
                 return false;
             }
@@ -397,11 +437,6 @@ final class JdbcDashboardProjection {
                 return false;
             }
             return true;
-        } catch (SQLException sqlException) {
-            if (sqlException.getErrorCode() == 1146 || sqlException.getErrorCode() == 1054) {
-                return false;
-            }
-            throw sqlException;
         }
     }
 
@@ -436,8 +471,27 @@ final class JdbcDashboardProjection {
 
     private static void queryOrderStates(Connection connection, String merchantId, Map<String, Long> target)
             throws SQLException {
+        withIndexFallback(
+                () -> {
+                    executeOrderStates(connection, merchantId, target, true);
+                    return null;
+                },
+                () -> {
+                    target.clear();
+                    executeOrderStates(connection, merchantId, target, false);
+                    return null;
+                });
+    }
+
+    private static void executeOrderStates(
+            Connection connection,
+            String merchantId,
+            Map<String, Long> target,
+            boolean forceIndex)
+            throws SQLException {
+        String platformHint = forceIndex ? " FORCE INDEX (ix_dash_order_state_ship)" : "";
         String sql = merchantId == null
-                ? "SELECT order_state,COUNT(*) FROM dashboard_order_fact GROUP BY order_state"
+                ? "SELECT order_state,COUNT(*) FROM dashboard_order_fact" + platformHint + " GROUP BY order_state"
                 : "SELECT order_state,COUNT(*) FROM dashboard_order_fact WHERE merchant_id=? GROUP BY order_state";
         try (var statement = connection.prepareStatement(sql)) {
             if (merchantId != null) {
@@ -467,10 +521,27 @@ final class JdbcDashboardProjection {
 
     private static long queryConfirmedPayments(Connection connection, String merchantId, long startMs, long endMs)
             throws SQLException {
+        return withIndexFallback(
+                () -> executeConfirmedPayments(connection, merchantId, startMs, endMs, true),
+                () -> executeConfirmedPayments(connection, merchantId, startMs, endMs, false));
+    }
+
+    private static long executeConfirmedPayments(
+            Connection connection,
+            String merchantId,
+            long startMs,
+            long endMs,
+            boolean forceIndex)
+            throws SQLException {
+        String indexHint = forceIndex
+                ? (merchantId == null
+                        ? " FORCE INDEX (ix_dash_pay_state_paid_cov)"
+                        : " FORCE INDEX (ix_dash_pay_merch_state_paid_cov)")
+                : "";
         String sql = merchantId == null
-                ? "SELECT COALESCE(SUM(amount_cents),0) FROM dashboard_payment_fact"
+                ? "SELECT COALESCE(SUM(amount_cents),0) FROM dashboard_payment_fact" + indexHint
                         + " WHERE payment_state='SUCCEEDED' AND paid_at_ms BETWEEN ? AND ?"
-                : "SELECT COALESCE(SUM(amount_cents),0) FROM dashboard_payment_fact"
+                : "SELECT COALESCE(SUM(amount_cents),0) FROM dashboard_payment_fact" + indexHint
                         + " WHERE merchant_id=? AND payment_state='SUCCEEDED' AND paid_at_ms BETWEEN ? AND ?";
         try (var statement = connection.prepareStatement(sql)) {
             int parameterIndex = 1;
@@ -492,16 +563,38 @@ final class JdbcDashboardProjection {
             long endMs,
             Map<String, DailyPaidTotal> paidByDay)
             throws SQLException {
+        return withIndexFallback(
+                () -> executeAcceptedPaymentsByDay(connection, merchantId, startMs, endMs, paidByDay, true),
+                () -> {
+                    paidByDay.clear();
+                    return executeAcceptedPaymentsByDay(connection, merchantId, startMs, endMs, paidByDay, false);
+                });
+    }
+
+    private static long[] executeAcceptedPaymentsByDay(
+            Connection connection,
+            String merchantId,
+            long startMs,
+            long endMs,
+            Map<String, DailyPaidTotal> paidByDay,
+            boolean forceIndex)
+            throws SQLException {
+        String payHint = forceIndex
+                ? (merchantId == null
+                        ? " FORCE INDEX (ix_dash_pay_state_paid_cov)"
+                        : " FORCE INDEX (ix_dash_pay_merch_state_paid_cov)")
+                : "";
+        String orderJoinHint = forceIndex ? " FORCE INDEX (ix_dash_order_paid_join)" : "";
         String sql = merchantId == null
                 ? "SELECT p.paid_day,COUNT(*),COALESCE(SUM(p.amount_cents),0)"
-                        + " FROM dashboard_payment_fact p"
-                        + " INNER JOIN dashboard_order_fact o"
+                        + " FROM dashboard_payment_fact p" + payHint
+                        + " INNER JOIN dashboard_order_fact o" + orderJoinHint
                         + " ON o.order_id=p.order_id AND o.merchant_id=p.merchant_id AND o.payment_state='PAID'"
                         + " WHERE p.payment_state='SUCCEEDED' AND p.paid_at_ms BETWEEN ? AND ?"
                         + " GROUP BY p.paid_day ORDER BY p.paid_day"
                 : "SELECT p.paid_day,COUNT(*),COALESCE(SUM(p.amount_cents),0)"
-                        + " FROM dashboard_payment_fact p"
-                        + " INNER JOIN dashboard_order_fact o"
+                        + " FROM dashboard_payment_fact p" + payHint
+                        + " INNER JOIN dashboard_order_fact o" + orderJoinHint
                         + " ON o.order_id=p.order_id AND o.merchant_id=p.merchant_id AND o.payment_state='PAID'"
                         + " WHERE p.merchant_id=? AND p.payment_state='SUCCEEDED' AND p.paid_at_ms BETWEEN ? AND ?"
                         + " GROUP BY p.paid_day ORDER BY p.paid_day";
@@ -530,17 +623,35 @@ final class JdbcDashboardProjection {
 
     private static long[] querySucceededRefunds(Connection connection, String merchantId, long startMs, long endMs)
             throws SQLException {
+        return withIndexFallback(
+                () -> executeSucceededRefunds(connection, merchantId, startMs, endMs, true),
+                () -> executeSucceededRefunds(connection, merchantId, startMs, endMs, false));
+    }
+
+    private static long[] executeSucceededRefunds(
+            Connection connection,
+            String merchantId,
+            long startMs,
+            long endMs,
+            boolean forceIndex)
+            throws SQLException {
+        String refundHint = forceIndex
+                ? (merchantId == null
+                        ? " FORCE INDEX (ix_dash_ref_state_time_cov)"
+                        : " FORCE INDEX (ix_dash_ref_merch_state_time_cov)")
+                : "";
+        String orderJoinHint = forceIndex ? " FORCE INDEX (ix_dash_order_paid_join)" : "";
         String sql = merchantId == null
                 ? "SELECT COALESCE(SUM(r.amount_cents),0),"
                         + " COALESCE(SUM(CASE WHEN o.order_id IS NOT NULL THEN r.amount_cents ELSE 0 END),0)"
-                        + " FROM dashboard_refund_fact r"
-                        + " LEFT JOIN dashboard_order_fact o"
+                        + " FROM dashboard_refund_fact r" + refundHint
+                        + " LEFT JOIN dashboard_order_fact o" + orderJoinHint
                         + " ON o.order_id=r.order_id AND o.merchant_id=r.merchant_id AND o.payment_state='PAID'"
                         + " WHERE r.refund_state='SUCCEEDED' AND r.effective_at_ms BETWEEN ? AND ?"
                 : "SELECT COALESCE(SUM(r.amount_cents),0),"
                         + " COALESCE(SUM(CASE WHEN o.order_id IS NOT NULL THEN r.amount_cents ELSE 0 END),0)"
-                        + " FROM dashboard_refund_fact r"
-                        + " LEFT JOIN dashboard_order_fact o"
+                        + " FROM dashboard_refund_fact r" + refundHint
+                        + " LEFT JOIN dashboard_order_fact o" + orderJoinHint
                         + " ON o.order_id=r.order_id AND o.merchant_id=r.merchant_id AND o.payment_state='PAID'"
                         + " WHERE r.merchant_id=? AND r.refund_state='SUCCEEDED' AND r.effective_at_ms BETWEEN ? AND ?";
         try (var statement = connection.prepareStatement(sql)) {
@@ -556,6 +667,197 @@ final class JdbcDashboardProjection {
                 }
                 return new long[]{exactLong(rows.getBigDecimal(1)), exactLong(rows.getBigDecimal(2))};
             }
+        }
+    }
+
+    private static final String PAYMENT_RECONCILE_DRIFT_SQL = "SELECT"
+            + " EXISTS(SELECT 1 FROM aggregate_snapshot s"
+            + "        LEFT JOIN dashboard_payment_fact f ON f.payment_id=s.aggregate_id"
+            + "        WHERE s.aggregate_type='PaymentOrder' AND s.merchant_id=?"
+            + "          AND (f.payment_id IS NULL OR f.aggregate_version<>s.version"
+            + "               OR f.snapshot_updated_at_ms<>s.updated_at_ms))"
+            + " OR EXISTS(SELECT 1 FROM dashboard_payment_fact f"
+            + "           LEFT JOIN aggregate_snapshot s"
+            + "             ON s.aggregate_type='PaymentOrder' AND s.aggregate_id=f.payment_id"
+            + "           WHERE f.merchant_id=? AND s.aggregate_id IS NULL)";
+
+    private static final String REFUND_RECONCILE_DRIFT_SQL = "SELECT"
+            + " EXISTS(SELECT 1 FROM aggregate_snapshot s"
+            + "        LEFT JOIN dashboard_refund_fact f ON f.refund_id=s.aggregate_id"
+            + "        WHERE s.aggregate_type='RefundOrder' AND s.merchant_id=?"
+            + "          AND (f.refund_id IS NULL OR f.aggregate_version<>s.version"
+            + "               OR f.snapshot_updated_at_ms<>s.updated_at_ms))"
+            + " OR EXISTS(SELECT 1 FROM dashboard_refund_fact f"
+            + "           LEFT JOIN aggregate_snapshot s"
+            + "             ON s.aggregate_type='RefundOrder' AND s.aggregate_id=f.refund_id"
+            + "           WHERE f.merchant_id=? AND s.aggregate_id IS NULL)";
+
+    private static boolean isReconciliationProjectionComplete(
+            Connection connection,
+            String driftSql,
+            String merchantId,
+            Runnable onDriftWhenMarkedReady)
+            throws SQLException {
+        if (!isConsistentAndReady(connection, onDriftWhenMarkedReady)) {
+            return false;
+        }
+        try (var statement = connection.prepareStatement(driftSql)) {
+            statement.setString(1, merchantId);
+            statement.setString(2, merchantId);
+            try (var rows = statement.executeQuery()) {
+                if (rows == null || !rows.next()) {
+                    return false;
+                }
+                if (rows.getBoolean(1)) {
+                    onDriftWhenMarkedReady.run();
+                    return false;
+                }
+                return true;
+            }
+        } catch (SQLException sqlException) {
+            if (sqlException.getErrorCode() == ER_NO_SUCH_TABLE
+                    || sqlException.getErrorCode() == ER_BAD_FIELD_ERROR) {
+                return false;
+            }
+            throw sqlException;
+        }
+    }
+
+    static Optional<List<String>> findSucceededPaymentIdsInWindow(
+            Connection connection,
+            String merchantId,
+            Instant periodStart,
+            Instant periodEnd,
+            Runnable onDriftWhenMarkedReady)
+            throws SQLException {
+        if (!isReconciliationProjectionComplete(
+                connection, PAYMENT_RECONCILE_DRIFT_SQL, merchantId, onDriftWhenMarkedReady)) {
+            return Optional.empty();
+        }
+        long startMs = periodStart.toEpochMilli();
+        long endMs = periodEnd.toEpochMilli();
+        List<String> paymentIds = withIndexFallback(
+                () -> executeWindowPaymentIds(connection, merchantId, startMs, endMs, true),
+                () -> executeWindowPaymentIds(connection, merchantId, startMs, endMs, false));
+        return Optional.of(paymentIds);
+    }
+
+    private static List<String> executeWindowPaymentIds(
+            Connection connection,
+            String merchantId,
+            long startMs,
+            long endMs,
+            boolean forceIndex)
+            throws SQLException {
+        String indexHint = forceIndex ? " FORCE INDEX (ix_dash_pay_merch_state_paid_cov)" : "";
+        String sql = "SELECT payment_id FROM dashboard_payment_fact" + indexHint
+                + " WHERE merchant_id=? AND payment_state='SUCCEEDED' AND paid_at_ms BETWEEN ? AND ?"
+                + " ORDER BY payment_id";
+        var ids = new ArrayList<String>();
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, merchantId);
+            statement.setLong(2, startMs);
+            statement.setLong(3, endMs);
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    ids.add(rows.getString(1));
+                }
+            }
+        }
+        return List.copyOf(ids);
+    }
+
+    static Optional<List<String>> findSucceededRefundIdsForReconciliation(
+            Connection connection,
+            String merchantId,
+            Instant periodStart,
+            Instant periodEnd,
+            Set<String> exceptionOrderIds,
+            Runnable onDriftWhenMarkedReady)
+            throws SQLException {
+        if (!isReconciliationProjectionComplete(
+                connection, REFUND_RECONCILE_DRIFT_SQL, merchantId, onDriftWhenMarkedReady)) {
+            return Optional.empty();
+        }
+        long startMs = periodStart.toEpochMilli();
+        long endMs = periodEnd.toEpochMilli();
+        var refundIds = new TreeSet<String>();
+        refundIds.addAll(withIndexFallback(
+                () -> executeWindowRefundIds(connection, merchantId, startMs, endMs, true),
+                () -> executeWindowRefundIds(connection, merchantId, startMs, endMs, false)));
+        if (exceptionOrderIds != null && !exceptionOrderIds.isEmpty()) {
+            var orderList = List.copyOf(exceptionOrderIds);
+            for (int start = 0; start < orderList.size(); start += 200) {
+                List<String> chunk = orderList.subList(start, Math.min(start + 200, orderList.size()));
+                refundIds.addAll(withIndexFallback(
+                        () -> executeExceptionOrderRefundIds(connection, merchantId, endMs, chunk, true),
+                        () -> executeExceptionOrderRefundIds(connection, merchantId, endMs, chunk, false)));
+            }
+        }
+        return Optional.of(List.copyOf(refundIds));
+    }
+
+    private static List<String> executeWindowRefundIds(
+            Connection connection,
+            String merchantId,
+            long startMs,
+            long endMs,
+            boolean forceIndex)
+            throws SQLException {
+        String indexHint = forceIndex ? " FORCE INDEX (ix_dash_ref_merch_state_time_cov)" : "";
+        String sql = "SELECT refund_id FROM dashboard_refund_fact" + indexHint
+                + " WHERE merchant_id=? AND refund_state='SUCCEEDED' AND effective_at_ms BETWEEN ? AND ?"
+                + " ORDER BY refund_id";
+        var ids = new ArrayList<String>();
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, merchantId);
+            statement.setLong(2, startMs);
+            statement.setLong(3, endMs);
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    ids.add(rows.getString(1));
+                }
+            }
+        }
+        return ids;
+    }
+
+    private static List<String> executeExceptionOrderRefundIds(
+            Connection connection,
+            String merchantId,
+            long endMs,
+            List<String> orderIds,
+            boolean forceIndex)
+            throws SQLException {
+        String indexHint = forceIndex ? " FORCE INDEX (ix_dash_ref_merch_state_time_cov)" : "";
+        String placeholders = String.join(",", Collections.nCopies(orderIds.size(), "?"));
+        String sql = "SELECT refund_id FROM dashboard_refund_fact" + indexHint
+                + " WHERE merchant_id=? AND refund_state='SUCCEEDED' AND effective_at_ms<=?"
+                + " AND order_id IN (" + placeholders + ") ORDER BY refund_id";
+        var ids = new ArrayList<String>();
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, merchantId);
+            statement.setLong(2, endMs);
+            for (int index = 0; index < orderIds.size(); index++) {
+                statement.setString(index + 3, orderIds.get(index));
+            }
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    ids.add(rows.getString(1));
+                }
+            }
+        }
+        return ids;
+    }
+
+    private static <T> T withIndexFallback(SqlSupplier<T> hinted, SqlSupplier<T> unhinted) throws SQLException {
+        try {
+            return hinted.get();
+        } catch (SQLException sqlException) {
+            if (sqlException.getErrorCode() == ER_KEY_DOES_NOT_EXIST) {
+                return unhinted.get();
+            }
+            throw sqlException;
         }
     }
 

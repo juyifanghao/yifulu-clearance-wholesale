@@ -10,6 +10,7 @@ import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.types.Checks;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -274,6 +275,43 @@ public final class ReconciliationCases {
             boolean windowed,
             String filterChannel,
             String filterPayee) {
+        if (windowed) {
+            var candidateIds = tx.findSucceededPaymentIdsInWindow(merchantId, periodStart, periodEnd);
+            if (candidateIds.isPresent()) {
+                var loadedPayments = candidateIds.get().isEmpty()
+                        ? List.<PaymentOrder>of()
+                        : tx.findAll(PaymentOrder.class, candidateIds.get()).values();
+                return collectPeriodPayments(
+                        loadedPayments, periodStart, periodEnd, true, filterChannel, filterPayee);
+            }
+        }
+        return scanPeriodPayments(tx, merchantId, periodStart, periodEnd, windowed, filterChannel, filterPayee);
+    }
+
+    private static PeriodPayments collectPeriodPayments(
+            Collection<PaymentOrder> candidates,
+            Instant periodStart,
+            Instant periodEnd,
+            boolean windowed,
+            String filterChannel,
+            String filterPayee) {
+        var allPayments = new LinkedHashMap<String, PaymentOrder>();
+        var periodPayments = new ArrayList<PaymentOrder>();
+        var orderIds = new ArrayList<String>();
+        appendMatchingPayments(
+                candidates, periodStart, periodEnd, windowed, filterChannel, filterPayee,
+                allPayments, periodPayments, orderIds);
+        return new PeriodPayments(allPayments, periodPayments, orderIds);
+    }
+
+    private static PeriodPayments scanPeriodPayments(
+            ReadRepository tx,
+            String merchantId,
+            Instant periodStart,
+            Instant periodEnd,
+            boolean windowed,
+            String filterChannel,
+            String filterPayee) {
         var allPayments = new LinkedHashMap<String, PaymentOrder>();
         var periodPayments = new ArrayList<PaymentOrder>();
         var orderIds = new ArrayList<String>();
@@ -281,17 +319,32 @@ public final class ReconciliationCases {
         do {
             var page = tx.query(PaymentOrder.class,
                     new Repository.Query(null, merchantId, PaymentOrderState.SUCCEEDED.name(), paymentCursor, 100));
-            for (var payment : page) {
-                if (matchesScope(payment.channel(), payment.payeeRef(), filterChannel, filterPayee)
-                        && (!windowed || inWindow(payment.paidAt(), periodStart, periodEnd))) {
-                    allPayments.put(payment.id(), payment);
-                    periodPayments.add(payment);
-                    orderIds.add(payment.orderId());
-                }
-            }
+            appendMatchingPayments(
+                    page, periodStart, periodEnd, windowed, filterChannel, filterPayee,
+                    allPayments, periodPayments, orderIds);
             paymentCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (paymentCursor != null);
         return new PeriodPayments(allPayments, periodPayments, orderIds);
+    }
+
+    private static void appendMatchingPayments(
+            Collection<PaymentOrder> candidates,
+            Instant periodStart,
+            Instant periodEnd,
+            boolean windowed,
+            String filterChannel,
+            String filterPayee,
+            Map<String, PaymentOrder> allPayments,
+            List<PaymentOrder> periodPayments,
+            List<String> orderIds) {
+        for (var payment : candidates) {
+            if (matchesScope(payment.channel(), payment.payeeRef(), filterChannel, filterPayee)
+                    && (!windowed || inWindow(payment.paidAt(), periodStart, periodEnd))) {
+                allPayments.put(payment.id(), payment);
+                periodPayments.add(payment);
+                orderIds.add(payment.orderId());
+            }
+        }
     }
 
     private static RefundReconciliationContext loadPeriodRefundsAndResolveExceptions(
@@ -306,41 +359,105 @@ public final class ReconciliationCases {
         var candidateRefunds = new ArrayList<RefundOrder>();
         var missingPaymentIds = new LinkedHashSet<String>();
         var unresolvedExceptions = exceptionalOrderIds(tx, payments.orderIds(), windowed);
+        if (windowed) {
+            var refundIds = tx.findSucceededRefundIdsForReconciliation(
+                    merchantId, periodStart, periodEnd, unresolvedExceptions);
+            if (refundIds.isPresent()) {
+                var loadedRefunds = refundIds.get().isEmpty()
+                        ? List.<RefundOrder>of()
+                        : tx.findAll(RefundOrder.class, refundIds.get()).values();
+                accumulateRefundCandidates(
+                        loadedRefunds, periodStart, periodEnd, true, payments, unresolvedExceptions,
+                        candidateRefunds, missingPaymentIds);
+                return buildRefundContext(
+                        tx, filterChannel, filterPayee, payments, candidateRefunds,
+                        missingPaymentIds, unresolvedExceptions);
+            }
+        }
+        scanRefundCandidates(
+                tx, merchantId, periodStart, periodEnd, windowed, payments, unresolvedExceptions,
+                candidateRefunds, missingPaymentIds);
+        return buildRefundContext(
+                tx, filterChannel, filterPayee, payments, candidateRefunds,
+                missingPaymentIds, unresolvedExceptions);
+    }
+
+    private static void scanRefundCandidates(
+            ReadRepository tx,
+            String merchantId,
+            Instant periodStart,
+            Instant periodEnd,
+            boolean windowed,
+            PeriodPayments payments,
+            Set<String> unresolvedExceptions,
+            List<RefundOrder> candidateRefunds,
+            Set<String> missingPaymentIds) {
         String refundCursor = null;
         do {
             var page = tx.query(RefundOrder.class,
                     new Repository.Query(null, merchantId, RefundOrderState.SUCCEEDED.name(), refundCursor, 100));
-            for (var refund : page) {
-                Instant occurredAt = refund.providerRefundedAt() != null
-                        ? refund.providerRefundedAt()
-                        : refund.confirmedAt();
-                // A late-payment reversal can settle through a different channel from the receipt.
-                // Its effective time, including the exclusive period end, decides the historical exception.
-                if (windowed && refund.afterSalesId() == null && occurredAt != null && occurredAt.isBefore(periodEnd)) {
-                    var payment = payments.byId().get(refund.paymentId());
-                    if (payment != null && payment.orderId().equals(refund.orderId())
-                            && payment.amountCents() == refund.amountCents()) {
-                        unresolvedExceptions.remove(refund.orderId());
-                    }
-                }
-                if (!windowed || inWindow(occurredAt, periodStart, periodEnd)) {
-                    candidateRefunds.add(refund);
-                    if (!payments.byId().containsKey(refund.paymentId())) {
-                        missingPaymentIds.add(refund.paymentId());
-                    }
-                }
-            }
+            accumulateRefundCandidates(
+                    page, periodStart, periodEnd, windowed, payments, unresolvedExceptions,
+                    candidateRefunds, missingPaymentIds);
             refundCursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (refundCursor != null);
+    }
+
+    private static void accumulateRefundCandidates(
+            Collection<RefundOrder> refunds,
+            Instant periodStart,
+            Instant periodEnd,
+            boolean windowed,
+            PeriodPayments payments,
+            Set<String> unresolvedExceptions,
+            List<RefundOrder> candidateRefunds,
+            Set<String> missingPaymentIds) {
+        for (var refund : refunds) {
+            Instant occurredAt = refund.providerRefundedAt() != null
+                    ? refund.providerRefundedAt()
+                    : refund.confirmedAt();
+            // A late-payment reversal can settle through a different channel from the receipt.
+            // Its effective time, including the exclusive period end, decides the historical exception.
+            if (windowed && refund.afterSalesId() == null && occurredAt != null && occurredAt.isBefore(periodEnd)) {
+                resolveLatePaymentException(refund, payments, unresolvedExceptions);
+            }
+            if (!windowed || inWindow(occurredAt, periodStart, periodEnd)) {
+                candidateRefunds.add(refund);
+                if (!payments.byId().containsKey(refund.paymentId())) {
+                    missingPaymentIds.add(refund.paymentId());
+                }
+            }
+        }
+    }
+
+    private static void resolveLatePaymentException(
+            RefundOrder refund,
+            PeriodPayments payments,
+            Set<String> unresolvedExceptions) {
+        var payment = payments.byId().get(refund.paymentId());
+        if (payment != null
+                && payment.orderId().equals(refund.orderId())
+                && payment.amountCents() == refund.amountCents()) {
+            unresolvedExceptions.remove(refund.orderId());
+        }
+    }
+
+    private static RefundReconciliationContext buildRefundContext(
+            ReadRepository tx,
+            String filterChannel,
+            String filterPayee,
+            PeriodPayments payments,
+            List<RefundOrder> candidateRefunds,
+            Set<String> missingPaymentIds,
+            Set<String> unresolvedExceptions) {
         if (!missingPaymentIds.isEmpty()) {
             payments.byId().putAll(tx.findAll(PaymentOrder.class, missingPaymentIds));
         }
-
         var periodRefunds = new ArrayList<RefundOrder>();
         for (var refund : candidateRefunds) {
             PaymentOrder parent = payments.byId().get(refund.paymentId());
-            if (parent != null && matchesScope(refund.effectiveChannel(parent.channel()), parent.payeeRef(),
-                    filterChannel, filterPayee)) {
+            if (parent != null && matchesScope(
+                    refund.effectiveChannel(parent.channel()), parent.payeeRef(), filterChannel, filterPayee)) {
                 periodRefunds.add(refund);
             }
         }

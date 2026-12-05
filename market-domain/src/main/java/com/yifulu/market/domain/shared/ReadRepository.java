@@ -27,6 +27,15 @@ public interface ReadRepository {
             Map<String, DailyPaidTotal> paidByDay,
             long refundedCents,
             long netPaidCents) {}
+
+    record CatalogDashboardSummary(
+            long pendingClearance,
+            long publishedClearance,
+            long suspendedClearance,
+            long pendingWholesale,
+            long publishedWholesale,
+            long suspendedWholesale,
+            Long lowStockItems) {}
     <T extends Aggregate> Optional<T> find(Class<T> type, String id);
 
     default <T extends Aggregate> T get(Class<T> type, String id) {
@@ -139,6 +148,34 @@ public interface ReadRepository {
             boolean includeOrders,
             boolean includePendingShipments,
             boolean includeFinance) {
+        return Optional.empty();
+    }
+
+    /**
+     * 经营看板商品目录与商家低库存无 PII 投影汇总（无投影或状态计数失配时返回 empty 回退快照扫描）。
+     */
+    default Optional<CatalogDashboardSummary> summarizeCatalogDashboard(String merchantId, Instant activeAt) {
+        return Optional.empty();
+    }
+
+    /**
+     * 窗口对账成功收款单候选 ID 集合（由看板支付事实覆盖索引提供区间预筛；无投影或漂移时返回 empty 回退全量扫描）。
+     */
+    default Optional<List<String>> findSucceededPaymentIdsInWindow(
+            String merchantId,
+            Instant periodStart,
+            Instant periodEnd) {
+        return Optional.empty();
+    }
+
+    /**
+     * 窗口对账成功退款单候选 ID 集合（含窗口内生效退款及未结异常订单在期末前的迟到款冲正退款；漂移时返回 empty 回退）。
+     */
+    default Optional<List<String>> findSucceededRefundIdsForReconciliation(
+            String merchantId,
+            Instant periodStart,
+            Instant periodEnd,
+            Set<String> exceptionOrderIds) {
         return Optional.empty();
     }
 }

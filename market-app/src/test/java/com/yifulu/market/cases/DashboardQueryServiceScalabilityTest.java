@@ -9,6 +9,7 @@ import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
+import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -121,6 +122,50 @@ class DashboardQueryServiceScalabilityTest {
                     "Merchant pendingAppointments must use countByState without payload scan");
             assertTrue(countLog.contains("AfterSalesCase:m-1"));
             assertTrue(countLog.contains("Appointment:m-1"));
+        }
+    }
+
+    @Test
+    void platformReconciliationReaderSkipsSnapshotScansWhenAllMatchedOrOutOfWindow() throws Exception {
+        try (var uow = new MemoryUnitOfWork()) {
+            seedDashboardFixtures(uow);
+            uow.transact(tx -> {
+                for (int i = 0; i < 25; i++) {
+                    Instant pEnd = FIXED_NOW.minusSeconds((long) i * 3600L);
+                    tx.save(new Reconciliation("rec-ok-" + i, 0, "fin-1", "m-1", pEnd,
+                            "stmt-" + i, List.of(), 4, pEnd.minusSeconds(3600L), pEnd,
+                            "BANK", "payee-1", 4, 0, "MATCHED"), -1);
+                }
+                return null;
+            });
+            var queryLog = new ArrayList<String>();
+            var countLog = new ArrayList<String>();
+            var auth = new StubAuth(Set.of("platform.reconciliation.read"), Set.of());
+            var service = new DashboardQueryService(auth, recordingReadOnlyRuntime(uow, queryLog, countLog));
+
+            Map<String, Object> matchedOnly = service.dashboard(new Actor("recon-1"), "platform", null, "7d");
+            assertEquals(0L, matchedOnly.get("reconciliationMismatches"));
+            assertTrue(countLog.contains("Reconciliation:null"));
+            assertFalse(queryLog.contains("Reconciliation:null"),
+                    "All-matched reconciliation history must not scan Reconciliation payloads");
+            assertFalse(queryLog.contains("Reconciliation:MISMATCH_DETECTED"),
+                    "Zero MISMATCH_DETECTED state count must skip Reconciliation queries completely");
+
+            // Add an out-of-window MISMATCH_DETECTED (20d ago): 7d window must still skip scanning MATCHED rows!
+            uow.transact(tx -> {
+                Instant oldEnd = FIXED_NOW.minusSeconds(20L * 86400L);
+                tx.save(new Reconciliation("rec-old-mis", 0, "fin-1", "m-1", oldEnd,
+                        "stmt-old-mis", List.of("DIFF:1"), 4, oldEnd.minusSeconds(3600L), oldEnd,
+                        "BANK", "payee-1", 4, 0, "MISMATCH_DETECTED"), -1);
+                return null;
+            });
+            queryLog.clear();
+            countLog.clear();
+            Map<String, Object> oldMismatch = service.dashboard(new Actor("recon-1"), "platform", null, "7d");
+            assertEquals(0L, oldMismatch.get("reconciliationMismatches"));
+            assertTrue(queryLog.contains("Reconciliation:MISMATCH_DETECTED"));
+            assertFalse(queryLog.contains("Reconciliation:MATCHED"),
+                    "Out-of-window mismatch must not trigger scanning historical MATCHED reconciliations");
         }
     }
 

@@ -17,6 +17,7 @@ import com.yifulu.market.domain.operations.model.aggregate.Appointment;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.operations.model.valobj.AppointmentState;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
+import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -41,6 +42,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -93,8 +95,7 @@ public final class DashboardQueryService {
                 populatePlatformCatalogMetrics(context);
                 populatePlatformAfterSalesMetrics(context);
             } else {
-                populateMerchantCatalogMetrics(context);
-                populateMerchantInventoryMetrics(context);
+                populateMerchantCatalogAndInventoryMetrics(context);
                 populateMerchantQuoteAndAppointmentMetrics(context);
                 populateMerchantAfterSalesMetrics(context);
             }
@@ -314,11 +315,23 @@ public final class DashboardQueryService {
         if (!context.hasPermission(PermissionCatalog.PLATFORM_RECONCILIATION_READ)) {
             return;
         }
-        context.result().put("reconciliationMismatches",
-                openMismatchCount(
-                        scanAll(context.tx(), Reconciliation.class, null, null),
-                        context.windowStart(),
-                        context.now()));
+        var tx = context.tx();
+        var reconCounts = tx.countByState(Reconciliation.class, null);
+        if (reconCounts.getOrDefault("", 0L) > 0L) {
+            context.result().put(
+                    "reconciliationMismatches",
+                    countLegacyAwareReconciliationMismatches(tx, context.windowStart(), context.now()));
+            return;
+        }
+        if (stateCount(reconCounts, ReconciliationStatus.MISMATCH_DETECTED) == 0L) {
+            context.result().put("reconciliationMismatches", 0L);
+            return;
+        }
+        var openByScope = latestInWindowMismatches(tx, context.windowStart(), context.now());
+        if (!openByScope.isEmpty() && stateCount(reconCounts, ReconciliationStatus.MATCHED) > 0L) {
+            removeResolvedMismatches(tx, openByScope, context.windowStart(), context.now());
+        }
+        context.result().put("reconciliationMismatches", (long) openByScope.size());
     }
 
     private static void populatePlatformMerchantMetrics(DashboardContext context) {
@@ -340,6 +353,11 @@ public final class DashboardQueryService {
         if (!clearance && !wholesale) {
             return;
         }
+        var projected = context.tx().summarizeCatalogDashboard(null, context.now());
+        if (projected.isPresent()) {
+            applyProjectedPlatformCatalogMetrics(context, projected.get(), clearance, wholesale);
+            return;
+        }
         var listings = scanAll(context.tx(), Listing.class, null, null).stream()
                 .filter(row -> row.sceneEnum() == MarketScene.CLEARANCE ? clearance : wholesale)
                 .toList();
@@ -357,6 +375,30 @@ public final class DashboardQueryService {
         }
     }
 
+    private static void applyProjectedPlatformCatalogMetrics(
+            DashboardContext context,
+            ReadRepository.CatalogDashboardSummary summary,
+            boolean clearance,
+            boolean wholesale) {
+        long pendingReviews = Math.addExact(
+                clearance ? summary.pendingClearance() : 0L,
+                wholesale ? summary.pendingWholesale() : 0L);
+        long suspendedListings = Math.addExact(
+                clearance ? summary.suspendedClearance() : 0L,
+                wholesale ? summary.suspendedWholesale() : 0L);
+        var result = context.result();
+        result.put("pendingListingReviews", pendingReviews);
+        result.put("suspendedListings", suspendedListings);
+        if (clearance) {
+            result.put("pendingClearanceReviews", summary.pendingClearance());
+            result.put("publishedClearanceListings", summary.publishedClearance());
+        }
+        if (wholesale) {
+            result.put("pendingWholesaleReviews", summary.pendingWholesale());
+            result.put("publishedWholesaleListings", summary.publishedWholesale());
+        }
+    }
+
     private static void populatePlatformAfterSalesMetrics(DashboardContext context) {
         if (!context.hasPermission(PermissionCatalog.PLATFORM_AFTERSALES_DECIDE)) {
             return;
@@ -366,19 +408,45 @@ public final class DashboardQueryService {
                 stateCount(context.tx().countByState(AfterSalesCase.class, null), AfterSalesState.DISPUTED));
     }
 
-    private static void populateMerchantCatalogMetrics(DashboardContext context) {
-        if (!context.hasAnyPermission(MERCHANT_CATALOG_PERMISSIONS)) {
+    private static void populateMerchantCatalogAndInventoryMetrics(DashboardContext context) {
+        boolean catalogAccess = context.hasAnyPermission(MERCHANT_CATALOG_PERMISSIONS);
+        boolean inventoryAccess = context.hasAnyPermission(MERCHANT_INVENTORY_PERMISSIONS);
+        if (!catalogAccess && !inventoryAccess) {
+            return;
+        }
+        var summary = context.tx().summarizeCatalogDashboard(context.merchantId(), context.now()).orElse(null);
+        if (catalogAccess) {
+            populateMerchantCatalogMetrics(context, summary);
+        }
+        if (inventoryAccess) {
+            populateMerchantInventoryMetrics(context, summary);
+        }
+    }
+
+    private static void populateMerchantCatalogMetrics(
+            DashboardContext context,
+            ReadRepository.CatalogDashboardSummary summary) {
+        var result = context.result();
+        if (summary != null) {
+            result.put(
+                    "publishedListings",
+                    Math.addExact(summary.publishedClearance(), summary.publishedWholesale()));
+            result.put(
+                    "pendingListings",
+                    Math.addExact(summary.pendingClearance(), summary.pendingWholesale()));
             return;
         }
         var listings = scanAll(context.tx(), Listing.class, context.merchantId(), null);
         var clearanceLots = clearanceLotsById(context.tx(), listings);
-        var result = context.result();
         result.put("publishedListings", activePublishedCount(listings, clearanceLots, context.now()));
         result.put("pendingListings", listingCount(listings, ListingState.PENDING_REVIEW));
     }
 
-    private static void populateMerchantInventoryMetrics(DashboardContext context) {
-        if (!context.hasAnyPermission(MERCHANT_INVENTORY_PERMISSIONS)) {
+    private static void populateMerchantInventoryMetrics(
+            DashboardContext context,
+            ReadRepository.CatalogDashboardSummary summary) {
+        if (summary != null && summary.lowStockItems() != null) {
+            context.result().put("lowStockItems", summary.lowStockItems());
             return;
         }
         long lowStockItems = scanAll(context.tx(), InventoryItem.class, context.merchantId(), null).stream()
@@ -470,25 +538,103 @@ public final class DashboardQueryService {
     private record StatementScope(String merchant, Instant start, Instant end, String channel, String payee,
             String legacySource) {}
 
-    private static long openMismatchCount(List<Reconciliation> reports, Instant start, Instant now) {
-        var latest = new HashMap<StatementScope, Reconciliation>();
-        for (var report : reports) {
+    private static long countLegacyAwareReconciliationMismatches(
+            ReadRepository tx,
+            Instant start,
+            Instant now) {
+        var allReports = scanAll(tx, Reconciliation.class, null, null);
+        var openByScope = new HashMap<StatementScope, Instant>();
+        for (var report : allReports) {
+            if (report.statusEnum() == ReconciliationStatus.MISMATCH_DETECTED
+                    && inWindow(report.createdAt(), start, now)) {
+                openByScope.merge(
+                        statementScopeOf(report),
+                        report.createdAt(),
+                        (first, second) -> second.isAfter(first) ? second : first);
+            }
+        }
+        for (var report : allReports) {
+            if (report.statusEnum() == ReconciliationStatus.MATCHED
+                    && inWindow(report.createdAt(), start, now)) {
+                var scope = statementScopeOf(report);
+                Instant mismatchAt = openByScope.get(scope);
+                if (mismatchAt != null && report.createdAt().isAfter(mismatchAt)) {
+                    openByScope.remove(scope);
+                }
+            }
+        }
+        return openByScope.size();
+    }
+
+    private static Map<StatementScope, Instant> latestInWindowMismatches(
+            ReadRepository tx,
+            Instant start,
+            Instant now) {
+        var openByScope = new HashMap<StatementScope, Instant>();
+        var mismatches = scanAll(tx, Reconciliation.class, null, ReconciliationStatus.MISMATCH_DETECTED.name());
+        for (var report : mismatches) {
             if (!inWindow(report.createdAt(), start, now)) {
                 continue;
             }
-            String legacySource = report.periodStart() == null ? report.sourceReference() : null;
-            if (report.periodStart() == null && (legacySource == null || legacySource.isBlank())) {
-                legacySource = report.id();
-            }
-            var scope = new StatementScope(report.merchantId(), report.periodStart(), report.periodEnd(),
-                    report.channel(), report.payeeRef(), legacySource);
             // Random report IDs carry no chronology. At identical times keep an unresolved mismatch.
-            latest.merge(scope, report, (first, second) -> second.createdAt().isAfter(first.createdAt())
-                    || (second.createdAt().equals(first.createdAt()) && second.statusEnum().isMismatchDetected())
-                            ? second
-                            : first);
+            openByScope.merge(
+                    statementScopeOf(report),
+                    report.createdAt(),
+                    (first, second) -> second.isAfter(first) ? second : first);
         }
-        return latest.values().stream().filter(report -> report.statusEnum().isMismatchDetected()).count();
+        return openByScope;
+    }
+
+    private static void removeResolvedMismatches(
+            ReadRepository tx,
+            Map<StatementScope, Instant> openByScope,
+            Instant start,
+            Instant now) {
+        List<Reconciliation> matchedReports = loadCandidateMatchedReports(tx, openByScope);
+        for (var matched : matchedReports) {
+            if (!inWindow(matched.createdAt(), start, now)) {
+                continue;
+            }
+            var scope = statementScopeOf(matched);
+            Instant mismatchAt = openByScope.get(scope);
+            if (mismatchAt != null && matched.createdAt().isAfter(mismatchAt)) {
+                openByScope.remove(scope);
+            }
+        }
+    }
+
+    private static List<Reconciliation> loadCandidateMatchedReports(
+            ReadRepository tx,
+            Map<StatementScope, Instant> openByScope) {
+        var merchantIds = new LinkedHashSet<String>();
+        for (var scope : openByScope.keySet()) {
+            if (scope.merchant() == null || scope.merchant().isBlank()) {
+                return scanAll(tx, Reconciliation.class, null, ReconciliationStatus.MATCHED.name());
+            }
+            merchantIds.add(scope.merchant());
+        }
+        if (merchantIds.size() > 5) {
+            return scanAll(tx, Reconciliation.class, null, ReconciliationStatus.MATCHED.name());
+        }
+        var matched = new ArrayList<Reconciliation>();
+        for (String merchantId : merchantIds) {
+            matched.addAll(scanAll(tx, Reconciliation.class, merchantId, ReconciliationStatus.MATCHED.name()));
+        }
+        return matched;
+    }
+
+    private static StatementScope statementScopeOf(Reconciliation report) {
+        String legacySource = report.periodStart() == null ? report.sourceReference() : null;
+        if (report.periodStart() == null && (legacySource == null || legacySource.isBlank())) {
+            legacySource = report.id();
+        }
+        return new StatementScope(
+                report.merchantId(),
+                report.periodStart(),
+                report.periodEnd(),
+                report.channel(),
+                report.payeeRef(),
+                legacySource);
     }
 
     private static boolean inWindow(Instant fact, Instant start, Instant now) {
