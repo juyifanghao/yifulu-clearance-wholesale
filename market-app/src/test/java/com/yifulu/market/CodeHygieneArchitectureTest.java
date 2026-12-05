@@ -304,6 +304,27 @@ class CodeHygieneArchitectureTest {
             .that(concreteRepository())
             .should(explicitlyDeclareFindForUpdate());
 
+    /** Forbidden caller-identity field names on HTTP request DTOs (acting identity comes solely from Bearer Session). */
+    private static final Set<String> FORBIDDEN_REQUEST_IDENTITY_FIELDS = Set.of(
+            "actorId",
+            "tenantId",
+            "actingAccountId",
+            "callerRole",
+            "callerRoles",
+            "isAdmin",
+            "superAdmin");
+
+    /** Rule 8 (GUARD-27): HTTP request DTOs must never accept caller identity or spoofable authority fields. */
+    @ArchTest
+    static final ArchRule request_dtos_do_not_accept_caller_identity_fields = requestDtoIdentityRule(
+            FORBIDDEN_REQUEST_IDENTITY_FIELDS);
+
+    static ArchRule requestDtoIdentityRule(Set<String> forbiddenFieldNames) {
+        return classes()
+                .that(httpRequestDto())
+                .should(notDeclareCallerIdentityFields(forbiddenFieldNames));
+    }
+
     static ArchRule commandReceiptCreationRule(
             String kernelClassName, Map<String, String> twoPhaseMethodAllowlist) {
         return classes().should(notConstructCommandReceiptOutsideKernel(kernelClassName, twoPhaseMethodAllowlist));
@@ -534,6 +555,50 @@ class CodeHygieneArchitectureTest {
 
     // ---- Negative falsification tests (test-only fixtures, excluded from production bytecode) ----
 
+    private static DescribedPredicate<JavaClass> httpRequestDto() {
+        return new DescribedPredicate<>("be an HTTP request DTO under com.yifulu.market.api.dto") {
+            @Override
+            public boolean test(JavaClass javaClass) {
+                if (javaClass.getModifiers().contains(JavaModifier.SYNTHETIC) || javaClass.isInterface()) {
+                    return false;
+                }
+                if (!javaClass.getPackageName().startsWith("com.yifulu.market.api.dto")) {
+                    return false;
+                }
+                String name = javaClass.getName();
+                if (name.equals("com.yifulu.market.api.dto.HttpData")
+                        || name.startsWith("com.yifulu.market.api.dto.CommandResponses")
+                        || name.startsWith("com.yifulu.market.api.dto.ReadResponses")
+                        || javaClass.getSimpleName().endsWith("ResponseDTO")) {
+                    return false;
+                }
+                return true;
+            }
+        };
+    }
+
+    private static ArchCondition<JavaClass> notDeclareCallerIdentityFields(Set<String> forbiddenFieldNames) {
+        return new ArchCondition<>("not declare spoofable caller identity fields " + forbiddenFieldNames) {
+            @Override
+            public void check(JavaClass item, ConditionEvents events) {
+                for (JavaField field : item.getFields()) {
+                    if (field.getModifiers().contains(JavaModifier.STATIC)
+                            || field.getModifiers().contains(JavaModifier.SYNTHETIC)) {
+                        continue;
+                    }
+                    if (forbiddenFieldNames.contains(field.getName())) {
+                        events.add(SimpleConditionEvent.violated(
+                                field,
+                                item.getName()
+                                        + " declares forbidden request identity field '"
+                                        + field.getName()
+                                        + "' (acting identity must come from Bearer Session, never request body)"));
+                    }
+                }
+            }
+        };
+    }
+
     @Test
     void legacyContainerRuleRejectsNewNestedTypesAndAllowsShrinking() {
         JavaClasses expandedFixture = new ClassFileImporter().importClasses(
@@ -683,6 +748,22 @@ class CodeHygieneArchitectureTest {
                 ConcreteRepoWithExplicitFindForUpdate.class);
         concrete_repositories_explicitly_declare_find_for_update.check(compliantFixture);
     }
+
+    @Test
+    void requestDtoIdentityRuleRejectsCallerIdentityFieldsAndAllowsCleanRequestDto() {
+        ArchRule scopedIdentityRule = classes()
+                .should(notDeclareCallerIdentityFields(FORBIDDEN_REQUEST_IDENTITY_FIELDS));
+
+        JavaClasses spoofedFixture = new ClassFileImporter().importClasses(SpoofedIdentityRequestDTO.class);
+        AssertionError violation = assertThrows(AssertionError.class, () -> scopedIdentityRule.check(spoofedFixture));
+        assertTrue(violation.getMessage().contains("actorId"));
+        assertTrue(violation.getMessage().contains("tenantId"));
+
+        JavaClasses cleanFixture = new ClassFileImporter().importClasses(SampleRequestDTO.class);
+        scopedIdentityRule.check(cleanFixture);
+    }
+
+    private record SpoofedIdentityRequestDTO(String orderId, String actorId, String tenantId) {}
 
     private static final class FakeLegacyContainer {
         private FakeLegacyContainer() {

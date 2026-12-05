@@ -8,6 +8,7 @@
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
     "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
     "no-unused-vars": "error",
     "react/set-state-in-effect": "off",
     "react/purity": "off",

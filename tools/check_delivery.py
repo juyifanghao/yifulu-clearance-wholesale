@@ -333,6 +333,132 @@ def check_production_java_wildcard_imports(root: Path = R) -> None:
     )
 
 
+JS_COMMENT_RE = re.compile(r'/\*[\s\S]*?\*/|//[^\r\n]*')
+MP_RAW_UTC_SLICE_RE = re.compile(
+    r'(?:\.replace\s*\(\s*(?:[\'"]T[\'"]|/T/g?)\s*,\s*[\'"] [\'"]\s*\)\s*\.(?:slice|substring|substr)\s*\(\s*0\s*,\s*(?:10|16|19)\s*\))'
+    r'|(?:\.toISOString\s*\(\s*\)\s*\.(?:slice|substring|substr)\s*\(\s*0\s*,\s*(?:10|16|19)\s*\))'
+    r'|(?:\.toISOString\s*\(\s*\)\s*\.split\s*\(\s*[\'"]T[\'"]\s*\))'
+    r'|(?:\b(?:createdAt|updatedAt|paidAt|expiresAt|occurredAt|submittedAt|shippedAt|receivedAt|reviewedAt|refundedAt|verifiedAt|confirmedAt|deadlineAt|timestamp)\s*\.(?:slice|substring|substr)\s*\(\s*0\s*,\s*(?:10|16|19)\s*\))'
+)
+
+
+def check_mini_program_utc_slice_hygiene(root: Path = R) -> None:
+    mp_root = root / 'clients/mini-program'
+    assert mp_root.is_dir(), f'Missing mini-program directory: {mp_root}'
+    js_files = sorted(mp_root.rglob('*.js'))
+    assert js_files, f'No JS files found under {mp_root}'
+    violations: list[str] = []
+    for path in js_files:
+        rel = path.relative_to(root).as_posix()
+        if rel == 'clients/mini-program/utils/format.js' or '/generated/' in rel or '/node_modules/' in rel:
+            continue
+        raw = path.read_text(encoding='utf-8')
+        clean = JS_COMMENT_RE.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), raw)
+        for match in MP_RAW_UTC_SLICE_RE.finditer(clean):
+            line_no = clean.count('\n', 0, match.start()) + 1
+            snippet = ' '.join(raw[match.start():match.end()].split())
+            violations.append(f'{rel}:{line_no}: {snippet}')
+    assert not violations, (
+        'Raw UTC timestamp slicing is forbidden in mini-program JS (use utils/format.js Shanghai helpers): '
+        + '; '.join(violations)
+    )
+
+
+def check_unique_verification_test_ids(root: Path = R) -> None:
+    suites = [
+        (
+            'Java verification',
+            sorted((root / 'verification/java').rglob('*Verification.java')),
+            re.compile(r'\b(?:check|test)\s*\(\s*"([TWRM]\d{3})(?![0-9])'),
+        ),
+        (
+            'Client contract checks',
+            sorted((root / 'verification/js/client-checks').glob('*.cjs')),
+            re.compile(r'\btest\s*\(\s*[\'"](C\d{3})[\'"]'),
+        ),
+        (
+            'Browser E2E',
+            [root / 'verification/js/live-behavioral-e2e.cjs'],
+            re.compile(r'\brunCase\s*\(\s*[\'"](B\d{3})[\'"]'),
+        ),
+    ]
+    duplicates: list[str] = []
+    for suite_name, paths, pattern in suites:
+        seen: dict[str, str] = {}
+        for path in paths:
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root).as_posix()
+            text = path.read_text(encoding='utf-8')
+            for match in pattern.finditer(text):
+                test_id = match.group(1)
+                line_no = text.count('\n', 0, match.start()) + 1
+                loc = f'{rel}:{line_no}'
+                if test_id in seen:
+                    duplicates.append(f'{suite_name} duplicate {test_id}: {seen[test_id]} vs {loc}')
+                else:
+                    seen[test_id] = loc
+    assert not duplicates, 'Duplicate verification test IDs detected: ' + '; '.join(duplicates)
+
+
+AGENTS_MD_MAX_BYTES = 1000
+AGENTS_MD_FORBIDDEN_SYMBOLS = (
+    ('BuyerRef', re.compile(r'\bBuyerRef\b')),
+    ('WMS', re.compile(r'\bWMS\b')),
+    ('openapi-p0-vnext', re.compile(r'openapi-p0-vnext')),
+)
+ACTIVE_NAV_MARKDOWN_DOCS = (
+    'AGENTS.md',
+    'README.md',
+    'docs/README.md',
+    'clients/mini-program/README.md',
+    'docs/arch-governance/00-index.md',
+)
+MD_LINK_RE = re.compile(r'(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
+
+
+def check_agent_doc_hygiene(root: Path = R) -> None:
+    agents_md = root / 'AGENTS.md'
+    assert agents_md.is_file(), f'Missing root AGENTS.md: {agents_md}'
+    raw_bytes = agents_md.read_bytes()
+    assert len(raw_bytes) <= AGENTS_MD_MAX_BYTES, (
+        f'AGENTS.md size {len(raw_bytes)}B exceeds post-ablation ratchet ceiling {AGENTS_MD_MAX_BYTES}B; '
+        'convert enforceable rules into tests/linters instead of growing root prose'
+    )
+    agents_text = raw_bytes.decode('utf-8')
+    phantom_hits = [
+        label for label, pat in AGENTS_MD_FORBIDDEN_SYMBOLS if pat.search(agents_text)
+    ]
+    assert not phantom_hits, (
+        'AGENTS.md references archived/non-existent symbols: ' + ', '.join(phantom_hits)
+    )
+
+    broken_links: list[str] = []
+    for rel_doc in ACTIVE_NAV_MARKDOWN_DOCS:
+        doc_path = root / rel_doc
+        if not doc_path.is_file():
+            continue
+        text = doc_path.read_text(encoding='utf-8')
+        for match in MD_LINK_RE.finditer(text):
+            raw_target = match.group(1).strip()
+            if (
+                not raw_target
+                or raw_target.startswith(('#', 'http://', 'https://', 'mailto:', 'file://'))
+                or '*' in raw_target
+            ):
+                continue
+            target_no_anchor = raw_target.split('#', 1)[0].split('?', 1)[0]
+            if not target_no_anchor or target_no_anchor.startswith('verification/results'):
+                continue
+            resolved = (doc_path.parent / target_no_anchor).resolve()
+            if not resolved.exists():
+                line_no = text.count('\n', 0, match.start()) + 1
+                broken_links.append(f'{rel_doc}:{line_no} -> {raw_target}')
+    assert not broken_links, (
+        'Broken local Markdown links in active navigation docs: ' + '; '.join(broken_links)
+    )
+
+
 def current_commit():
     return subprocess.run(
         ['git', 'rev-parse', 'HEAD'],
@@ -527,6 +653,9 @@ def main() -> int:
         ),
     )
     check('Production Java sources contain zero wildcard imports', check_production_java_wildcard_imports)
+    check('Mini-program JS contains zero raw UTC timestamp slices', check_mini_program_utc_slice_hygiene)
+    check('Verification suites contain unique test IDs', check_unique_verification_test_ids)
+    check('Agent instruction size ratchet, phantom symbols, and active doc links', check_agent_doc_hygiene)
     check('HTTP route, actor and response coverage', lambda: check_http_contract_coverage(args.require_results))
     check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
     check(

@@ -20,7 +20,7 @@ GitHub 仓库：[juyifanghao/yifulu-clearance-wholesale](https://github.com/juyi
 | `docs/product/00-产品现状与规划.md` | 当前产品判断、试点路线和候选文档状态 |
 | `docs/product/01-老板需求确认清单.md` | 需要业务方确认的问题与记录表 |
 | `docs/product/02-第一阶段试点方案草案.md` | 基于最新已知信息的公司自营试点草案（D1–D9） |
-| `docs/HANDOFF.md` | 新工程师最短接手路径、五条主链路、权限和 ID 规则 |
+| `tools/pre_pr_check.py` | 本地推前全量门禁与 Git 协作校验入口（策略源见 `tools/git_policy.py`） |
 | `docs/演示手册-混合B2B双板块.md` | 一键本地演示（`python tools/run_demo.py`）与四端分幕操作手册 |
 | `docs/api/openapi.json` | 从 **80 个实际命令**和 record 自动生成的 **116 条路径 / 170 个 Schema** 契约 |
 | `docs/sdd/SDD-000～014*` | 当前 v2.1 实现核心 SDD；`SDD-015/016` 是未签收的 vNext 候选设计 |

@@ -12,7 +12,7 @@
 |---|---|
 | **看当前项目真实阶段、边界与下一步计划** | [产品现状与规划](product/00-产品现状与规划.md) → [第一阶段试点方案草案](product/02-第一阶段试点方案草案.md) |
 | **给老板演示并推进拍板会** | [混合 B2B 双板块演示手册](演示手册-混合B2B双板块.md) + [老板需求确认清单](product/01-老板需求确认清单.md) |
-| **新工程师上手、跑通本地构建与验证** | [工程接手手册](HANDOFF.md) → [Git 工作流](engineering/git-workflow.md) |
+| **新工程师上手、跑通本地构建与验证** | [仓库总览与验证命令](../README.md) + `python tools/pre_pr_check.py`（Git/PR 硬约束以 `tools/git_policy.py` 为准） |
 | **查真实已上线的 HTTP 接口与写命令** | [API 契约说明](api/README.md) + [openapi.json](api/openapi.json) + [command-registry.json](api/command-registry.json) |
 | **准备真实微信登录、支付与资金上线门禁** | [微信接入与资金边界](微信接入与资金边界.md) + [SDD-013 部署验证回滚及上线门槛](sdd/SDD-013-部署验证回滚及上线门槛.md) |
 
@@ -28,14 +28,9 @@
 | [product/01-老板需求确认清单.md](product/01-老板需求确认清单.md) | 老板拍板会待确认问题（Q1–Q5、P1–P9） | 所有结论必须记录确认人与日期 |
 | [product/02-第一阶段试点方案草案.md](product/02-第一阶段试点方案草案.md) | 公司自营试点（A 模式）拆解与决策台账（D1–D9） | 待老板书面签收后进入生产接入 |
 | [product/03-落地执行计划与情景预案.md](product/03-落地执行计划与情景预案.md) | 2026-11-26 → 2027-04-30 执行时间表、强制决策节点、S1–S5 主线与 O1–O11 叠加情景 | **唯一执行时间表**（取代 00 第 4 节路线图；未签收） |
-| [HANDOFF.md](HANDOFF.md) | 工程师最短接手路径、五条主链路、ID 语义、权限与验证命令 | 权威工程操作入口 |
 | [演示手册-混合B2B双板块.md](演示手册-混合B2B双板块.md) | `python tools/run_demo.py` 一键演示与四端分幕脚本 | `tools/run_demo.py` 直接引用该路径 |
 | [微信接入与资金边界.md](微信接入与资金边界.md) | 微信登录、APIv3 直连/服务商配置、密钥边界与禁用红线 | 真实资金接入前必读 |
-| [engineering/git-workflow.md](engineering/git-workflow.md) | 分支、提交规范、生成物规则、PR 门禁与 Squash 合并 | 工程交付硬约束 |
-| [engineering/coding-and-api-conventions.md](engineering/coding-and-api-conventions.md) | 分层对象边界（DTO/VO/PO）、接口命令命名、金额/时间/错误码规范与本地推前门禁 | 人类与 AI 编码速查卡，配合 `python tools/pre_pr_check.py` |
-| [engineering/agent-workflow.md](engineering/agent-workflow.md) | AI 协作规则与 `$evidence-driven-change` 技能用法 | 配合根目录 [AGENTS.md](../AGENTS.md) 使用 |
-| [engineering/parallel-work.md](engineering/parallel-work.md) | 多 Agent/多分支基线、单写者文件、测试 ID、测试库隔离与合并清单 | 配合 `.github/CODEOWNERS` 使用 |
-| [engineering/retrospectives/2026-11-30-rework-retrospective.md](engineering/retrospectives/2026-11-30-rework-retrospective.md) | 本轮 Bug、返工与重复修改的根因复盘及预防机制 | 高风险变更前先读；反证透镜见 `.agents/skills/evidence-driven-change/references/recurring-defect-lenses.md` |
+| [engineering/retrospectives/2026-11-30-rework-retrospective.md](engineering/retrospectives/2026-11-30-rework-retrospective.md) | 本轮 Bug、返工与重复修改的根因复盘及预防机制 | 历史复盘记录；可执行门禁见 `tools/pre_pr_check.py` 与 `tools/check_delivery.py` |
 
 ### 第 2 层：契约导出、领域设计（v2.1 基线）与图示
 
@@ -63,7 +58,7 @@
 | 文档 / 目录 | 历史时期与用途 | 查阅注意事项 |
 |---|---|---|
 | [00-交付与验证报告.md](00-交付与验证报告.md)、[实施验收报告-v2.1.md](实施验收报告-v2.1.md) | 由 `python tools/sync_reports.py --write-docs` 生成的周期性里程碑快照 | 两份内容高度重叠；实时测试结果以本地运行生成的 `verification/results/*summary.json` 和 CI `Quality Gate` 为准 |
-| [验收手册.md](验收手册.md) | 原 v2.0 验收手册框架 | 现行完整命令见 [HANDOFF.md](HANDOFF.md) §7；其 G 节人工签收仍为上线前待填门禁 |
+| [验收手册.md](验收手册.md) | 原 v2.0 验收手册框架 | 现行完整命令见 [仓库总览](../README.md) §3–5；其 G 节人工签收仍为上线前待填门禁 |
 | [基线审计报告-当前版.md](基线审计报告-当前版.md) | 2026-11-18（`6f36995`）冻结基线审计快照 | 文件名含“当前版”系历史命名，所列旧缺陷已在后续 PR 中修复，切勿当现状 |
 | [供应商工作台-S01-S05交付与验收报告.md](供应商工作台-S01-S05交付与验收报告.md) 与 [evidence/supplier-console/](evidence/supplier-console/) | 2026-11-21 PR #4 商家工作台改造交付与 Mock 截图 | **术语注意**：此处“供应商工作台”指**商家工作台（`#merchant`）**，不是 PR #15 新增的**合作代发供应商门户（`#supplier`）** |
 | [实施变更记录-v2.1.md](实施变更记录-v2.1.md)、[旧版资产处置与技术取舍.md](旧版资产处置与技术取舍.md)、[traceability.json](traceability.json) | 早期 v2.0/v2.1 演进与取舍留档 | 保留架构取舍依据，细节已被后续 PR 演进覆盖 |

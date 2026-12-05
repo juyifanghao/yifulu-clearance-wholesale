@@ -5,7 +5,12 @@ import "./styles.css";
 import "./merchant.css";
 import "./storefront.css";
 
-createRoot(document.getElementById("root")!).render(
+const rootEl = document.getElementById("root");
+if (!rootEl) {
+  throw new Error("Missing #root mount element");
+}
+
+createRoot(rootEl).render(
   <StrictMode>
     <App />
   </StrictMode>,
