@@ -1,4 +1,5 @@
 import { resolveFinanceMerchantSearchName } from "../../domain/financeMerchant";
+import { shouldPreferVoucher } from "../../domain/voucherSelection";
 import type {
   DashboardSummary,
   HealthStatus,
@@ -124,12 +125,7 @@ export function buildLatestVoucherByPayment(
 ): Map<string, PlatformVoucherItem> {
   const map = new Map<string, PlatformVoucherItem>();
   for (const v of vouchers) {
-    const prev = map.get(v.paymentId);
-    if (
-      !prev ||
-      (v.state === "SUBMITTED" && prev.state !== "SUBMITTED") ||
-      v.version >= prev.version
-    ) {
+    if (shouldPreferVoucher(v, map.get(v.paymentId))) {
       map.set(v.paymentId, v);
     }
   }
