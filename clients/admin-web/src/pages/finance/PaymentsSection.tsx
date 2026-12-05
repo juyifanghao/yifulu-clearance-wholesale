@@ -1,6 +1,7 @@
 import { toLocalDateTimeInputValue } from "../../domain/dateTime";
 import { resolveFinanceMerchantName } from "../../domain/financeMerchant";
 import { centsToYuanInput, formatMoneyFromCents } from "../../domain/money";
+import { voucherStatusLabel } from "../../domain/voucherSelection";
 import { useCallback, useMemo, useState } from "react";
 import type { CommandsBankVerify } from "../../generated/contracts";
 import { api } from "../../services/api";
@@ -300,7 +301,7 @@ export function PaymentsSection({
                   <>
                     <CopyId id={voucher.id} />
                     <small>
-                      {voucher.state === "SUBMITTED" ? "待核验水单" : "已审核"}
+                      {voucherStatusLabel(voucher.state)}
                       {voucher.submittedAt
                         ? ` · ${formatShanghaiDateTime(voucher.submittedAt)}`
                         : ""}

@@ -1,3 +1,4 @@
+import { shouldPreferVoucher } from "../../../domain/voucherSelection";
 import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
 import { formatYuan, orderStatusInfo } from "../storefrontFormat";
 import type {
@@ -123,21 +124,14 @@ export function buildLatestVoucherByOrderMap(
 ): Map<string, BuyerVoucher> {
   const latestByPayment = new Map<string, BuyerVoucher>();
   for (const v of vouchers) {
-    const prev = latestByPayment.get(v.paymentId);
-    if (
-      !prev ||
-      (v.state === "SUBMITTED" && prev.state !== "SUBMITTED") ||
-      (prev.state !== "SUBMITTED" &&
-        (String(v.submittedAt ?? "") > String(prev.submittedAt ?? "") ||
-          v.version >= prev.version))
-    ) {
+    if (shouldPreferVoucher(v, latestByPayment.get(v.paymentId))) {
       latestByPayment.set(v.paymentId, v);
     }
   }
   const orderMap = new Map<string, BuyerVoucher>();
   for (const p of payments) {
     const matched = latestByPayment.get(p.id);
-    if (matched) {
+    if (matched && shouldPreferVoucher(matched, orderMap.get(p.orderId))) {
       orderMap.set(p.orderId, matched);
     }
   }

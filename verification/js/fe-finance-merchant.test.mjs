@@ -206,6 +206,7 @@ test("static regression guard: least-privilege accessControl preserved, enrich w
 });
 
 import "./fe-finance-write-mutex.test.mjs";
+import "./fe-voucher-selection-310.test.mjs";
 
 test("services/api.ts modular split preserves health 503 decode, finance enrich reads, category merge, mapper & commands", async (t) => {
   const apiUrl = new URL("../../clients/admin-web/src/services/api.ts", import.meta.url);
