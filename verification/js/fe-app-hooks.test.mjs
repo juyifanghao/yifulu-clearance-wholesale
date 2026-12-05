@@ -333,5 +333,270 @@ for (const error of [{ status: 403 }, { code: "FORBIDDEN" }, new Error("offline"
   });
 }
 
+test("issue #300: merchant updateProduct reconciles lowStockItems synchronously, refreshes dashboard with epoch/sequence guards, and preserves summary on transient error", async t => {
+  const merchantA = {
+    id: "a",
+    name: "义乌五金旗舰店",
+    state: "ACTIVE",
+    owner: true,
+    roles: ["OWNER"],
+    permissions: ["merchant.inventory.read", "merchant.inventory.adjust", "merchant.wholesale.edit"],
+  };
+  const merchantB = {
+    id: "b",
+    name: "杭州百货分店",
+    state: "ACTIVE",
+    owner: true,
+    roles: ["OWNER"],
+    permissions: ["merchant.inventory.read", "merchant.inventory.adjust"],
+  };
+  const merchantUser = {
+    id: "u_mer",
+    login: "merchant_boss",
+    platformRoles: [],
+    permissions: [],
+    merchants: [merchantA, merchantB],
+    suppliers: [],
+  };
+  const accessA = {
+    kind: "authenticated",
+    scope: "merchant",
+    userId: merchantUser.id,
+    merchantId: "a",
+    merchantState: "ACTIVE",
+    isMerchantOwner: true,
+    merchantRoles: ["OWNER"],
+    permissions: merchantA.permissions,
+  };
+  const accessB = {
+    ...accessA,
+    merchantId: "b",
+    permissions: merchantB.permissions,
+  };
+
+  const pLow = {
+    id: "prd_low_1",
+    title: "清仓扳手套装",
+    mode: "wholesale",
+    status: "PUBLISHED",
+    merchantId: "a",
+    merchantName: "义乌五金旗舰店",
+    category: "HARDWARE",
+    price: 39,
+    stock: 2,
+    stockRestricted: false,
+    sold: 10,
+    updatedAt: "刚刚",
+    cover: "扳",
+    accent: "blue",
+  };
+  const pHealthy = {
+    ...pLow,
+    id: "prd_ok_2",
+    title: "充足螺丝刀",
+    stock: 20,
+  };
+
+  const emptyPage = { items: [], nextCursor: null };
+  let nextDashboardImpl = async () => ({
+    scope: "merchant",
+    merchantId: "a",
+    window: "7d",
+    generatedAt: "2026-12-04T08:00:00Z",
+    windowStart: "2026-11-28",
+    lowStockItems: 1,
+    pendingQuotes: 2,
+  });
+
+  t.mock.method(api, "isLive", () => true);
+  const loadProductsCall = t.mock.method(api, "loadProductsPage", async (_scope, mId) => ({
+    items: mId === "a" ? [pLow, pHealthy] : [],
+    nextCursor: null,
+  }));
+  t.mock.method(api, "loadOrdersPage", async () => emptyPage);
+  t.mock.method(api, "loadQuotesPage", async () => emptyPage);
+  t.mock.method(api, "loadAfterSalesPage", async () => emptyPage);
+  t.mock.method(api, "loadShop", async () => null);
+  const loadDashboardCall = t.mock.method(api, "loadDashboard", (...args) => nextDashboardImpl(...args));
+  t.mock.method(api, "updateProductStatus", async (prod, status) => ({ ...prod, status }));
+
+  const baseProps = {
+    workspace: "merchant",
+    liveUser: merchantUser,
+    sessionChecking: false,
+    currentMerchant: merchantA,
+    access: accessA,
+    dashboardWindow: "7d",
+    notify: t.mock.fn(),
+    onRedirect: t.mock.fn(),
+  };
+  const probe = mountHook(t, useWorkspaceDatasets, baseProps);
+  await act(async () => {});
+
+  assert.equal(probe.value.dashboardSummary?.lowStockItems, 1);
+  assert.equal(loadDashboardCall.mock.callCount(), 1);
+
+  // 1) Restock (2 -> 12): synchronous lowStockItems (1 -> 0) BEFORE async loadDashboard resolves
+  const refresh1 = deferred();
+  nextDashboardImpl = () => refresh1.promise;
+  act(() => {
+    probe.value.updateProduct({ ...pLow, stock: 12 });
+  });
+  assert.equal(probe.value.products[0].stock, 12);
+  assert.equal(
+    probe.value.dashboardSummary?.lowStockItems,
+    0,
+    "updateProduct(2 -> 12) must synchronously reconcile lowStockItems to 0 without waiting for network",
+  );
+  assert.equal(loadDashboardCall.mock.callCount(), 2);
+  assert.deepEqual(loadDashboardCall.mock.calls.at(-1).arguments, ["merchant", "a", "7d"]);
+
+  // 2) Rapid stock deduction (12 -> 3) while refresh1 is still in flight:
+  //    synchronous lowStockItems (0 -> 1), and late refresh1 response is discarded!
+  const refresh2 = deferred();
+  nextDashboardImpl = () => refresh2.promise;
+  act(() => {
+    probe.value.updateProduct({ ...pLow, stock: 3 });
+  });
+  assert.equal(
+    probe.value.dashboardSummary?.lowStockItems,
+    1,
+    "updateProduct(12 -> 3) must synchronously reconcile lowStockItems to 1",
+  );
+  assert.equal(loadDashboardCall.mock.callCount(), 3);
+
+  // Late refresh1 resolves with outdated lowStockItems: 0 -> must be ignored
+  await act(async () => {
+    refresh1.resolve({
+      scope: "merchant",
+      merchantId: "a",
+      window: "7d",
+      generatedAt: "2026-12-04T08:01:00Z",
+      windowStart: "2026-11-28",
+      lowStockItems: 0,
+    });
+  });
+  assert.equal(probe.value.dashboardSummary?.lowStockItems, 1);
+
+  // Authoritative refresh2 resolves -> commits server summary
+  await act(async () => {
+    refresh2.resolve({
+      scope: "merchant",
+      merchantId: "a",
+      window: "7d",
+      generatedAt: "2026-12-04T08:02:00Z",
+      windowStart: "2026-11-28",
+      lowStockItems: 1,
+      pendingQuotes: 5,
+    });
+  });
+  assert.equal(probe.value.dashboardSummary?.lowStockItems, 1);
+  assert.equal(probe.value.dashboardSummary?.pendingQuotes, 5);
+
+  // 3) Transient network error on background loadDashboard preserves optimistic summary (never wipes to null)
+  const refreshErr = deferred();
+  nextDashboardImpl = () => refreshErr.promise;
+  act(() => {
+    probe.value.updateProduct({ ...pLow, stock: 15 });
+  });
+  assert.equal(probe.value.dashboardSummary?.lowStockItems, 0);
+  await act(async () => {
+    refreshErr.reject(new Error("transient gateway timeout"));
+  });
+  assert.notEqual(probe.value.dashboardSummary, null);
+  assert.equal(probe.value.dashboardSummary?.lowStockItems, 0);
+
+  // 4) saveProduct, updateStatus, and refreshMerchantProducts also trigger dashboard refresh
+  nextDashboardImpl = async () => ({
+    scope: "merchant",
+    merchantId: "a",
+    window: "7d",
+    generatedAt: "2026-12-04T08:03:00Z",
+    windowStart: "2026-11-28",
+    lowStockItems: 1,
+  });
+  const countBeforeMutations = loadDashboardCall.mock.callCount();
+  act(() => {
+    probe.value.saveProduct({ ...pLow, id: "prd_new_low", stock: 4 });
+  });
+  assert.equal(probe.value.dashboardSummary?.lowStockItems, 1);
+  await act(async () => {});
+  assert.equal(loadDashboardCall.mock.callCount(), countBeforeMutations + 1);
+
+  await act(async () => {
+    await probe.value.updateStatus(pHealthy, "SUSPENDED");
+  });
+  assert.equal(loadDashboardCall.mock.callCount(), countBeforeMutations + 2);
+
+  await act(async () => {
+    await probe.value.refreshMerchantProducts();
+  });
+  assert.ok(loadProductsCall.mock.callCount() >= 2);
+  assert.equal(loadDashboardCall.mock.callCount(), countBeforeMutations + 3);
+
+  // 5) Merchant/workspace epoch switch mid-flight discards stale merchant A dashboard response
+  const staleMerchantAUpdateProduct = probe.value.updateProduct;
+  const staleMerchantASaveProduct = probe.value.saveProduct;
+  const staleMerchantAReplaceProducts = probe.value.replaceMerchantProducts;
+  const staleMerchantARefresh = deferred();
+  nextDashboardImpl = () => staleMerchantARefresh.promise;
+  act(() => {
+    probe.value.updateProduct({ ...pLow, stock: 2 });
+  });
+
+  const merchantBDashboard = {
+    scope: "merchant",
+    merchantId: "b",
+    window: "7d",
+    generatedAt: "2026-12-04T08:05:00Z",
+    windowStart: "2026-11-28",
+    lowStockItems: 0,
+  };
+  nextDashboardImpl = async () => merchantBDashboard;
+  probe.render({
+    ...baseProps,
+    currentMerchant: merchantB,
+    access: accessB,
+  });
+  await act(async () => {});
+  assert.equal(probe.value.dashboardSummary?.merchantId, "b");
+  assert.equal(probe.value.dashboardSummary?.lowStockItems, 0);
+
+  // Resolve stale merchant A refresh after merchant B is active -> must be discarded!
+  await act(async () => {
+    staleMerchantARefresh.resolve({
+      scope: "merchant",
+      merchantId: "a",
+      window: "7d",
+      generatedAt: "2026-12-04T08:04:00Z",
+      windowStart: "2026-11-28",
+      lowStockItems: 99,
+    });
+  });
+  assert.equal(probe.value.dashboardSummary?.merchantId, "b");
+  assert.equal(probe.value.dashboardSummary?.lowStockItems, 0);
+
+  // 6) Obsolete merchant A callbacks invoked AFTER switching to merchant B must be rejected
+  //    (never adopt merchant B's epoch with merchant A's refresh target or overwrite merchant B state)
+  const callsBeforeObsoleteCallbacks = loadDashboardCall.mock.callCount();
+  nextDashboardImpl = async (_scope, merchantId) => ({
+    scope: "merchant",
+    merchantId,
+    window: "7d",
+    generatedAt: "2026-12-04T08:06:00Z",
+    windowStart: "2026-11-28",
+    lowStockItems: 77,
+  });
+  act(() => {
+    staleMerchantAUpdateProduct({ ...pLow, stock: 1 });
+    staleMerchantASaveProduct({ ...pLow, id: "prd_stale_a", stock: 1 });
+    staleMerchantAReplaceProducts("a", [{ ...pLow, stock: 1 }]);
+  });
+  await act(async () => {});
+  assert.equal(loadDashboardCall.mock.callCount(), callsBeforeObsoleteCallbacks);
+  assert.equal(probe.value.dashboardSummary?.merchantId, "b");
+  assert.equal(probe.value.dashboardSummary?.lowStockItems, 0);
+});
+
 import "./fe-loadmore-epoch-invariants.test.mjs";
 
