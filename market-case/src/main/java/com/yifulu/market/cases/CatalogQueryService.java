@@ -245,19 +245,23 @@ public final class CatalogQueryService {
                 nextCursor = null;
                 break;
             }
-            detailHydrator.prefetchCatalogPage(pageFacts, batchIds);
-            for (int index = 0; index < batchIds.size(); index++) {
-                String id = batchIds.get(index);
-                var view = detailHydrator.publicView(
-                        pageFacts, pageFacts.get(Listing.class, id), views.size(), legacyAvailability);
-                if (view == null) {
-                    continue;
+            try {
+                detailHydrator.prefetchCatalogPage(pageFacts, batchIds);
+                for (int index = 0; index < batchIds.size(); index++) {
+                    String id = batchIds.get(index);
+                    var view = detailHydrator.publicView(
+                            pageFacts, pageFacts.get(Listing.class, id), views.size(), legacyAvailability);
+                    if (view == null) {
+                        continue;
+                    }
+                    views.add(view);
+                    if (views.size() == CATALOG_PAGE_LIMIT) {
+                        nextCursor = hasMoreAfter(index, batchIds.size()) ? id : null;
+                        break;
+                    }
                 }
-                views.add(view);
-                if (views.size() == CATALOG_PAGE_LIMIT) {
-                    nextCursor = hasMoreAfter(index, batchIds.size()) ? id : null;
-                    break;
-                }
+            } finally {
+                pageFacts.clearBatchSnapshots();
             }
             if (views.size() == CATALOG_PAGE_LIMIT) {
                 break;

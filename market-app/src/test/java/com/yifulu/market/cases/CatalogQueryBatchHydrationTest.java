@@ -222,6 +222,39 @@ class CatalogQueryBatchHydrationTest {
         }
     }
 
+    @Test
+    void multiBatchScanEvictsRejectedItemSnapshotsBetweenBatchesWhileReusingSharedFacts() {
+        try (var uow = new MemoryUnitOfWork()) {
+            seedFilteredMultiBatchCatalog(uow);
+            uow.transact(tx -> {
+                var hydrator = new CatalogDetailHydrator(newSupport(uow));
+                CatalogDetailHydrator.PageFacts facts = hydrator.newPageFacts(tx);
+                hydrator.prefetchCatalogPage(facts, List.of("lst_000", "lst_010", "lst_040", "lst_070"));
+                assertTrue(facts.cachedCount(Listing.class) > 0, "Batch prefetch should populate item snapshots");
+                assertTrue(facts.cachedCount(InventoryItem.class) > 0);
+                assertTrue(facts.cachedCount(Merchant.class) > 0, "Batch prefetch should populate shared facts");
+                assertTrue(facts.cachedCount(Category.class) > 0);
+
+                facts.clearBatchSnapshots();
+
+                assertEquals(0, facts.cachedCount(Listing.class), "Item-local Listing cache must be evicted per batch");
+                assertEquals(0, facts.cachedCount(InventoryItem.class),
+                        "Item-local InventoryItem cache must be evicted per batch");
+                assertEquals(0, facts.cachedCount(WholesaleOffer.class),
+                        "Item-local WholesaleOffer cache must be evicted per batch");
+                assertEquals(0, facts.cachedCount(ClearanceLot.class),
+                        "Item-local ClearanceLot cache must be evicted per batch");
+                assertTrue(facts.cachedCount(Merchant.class) > 0,
+                        "Shared Merchant facts must remain cached across batches");
+                assertTrue(facts.cachedCount(Category.class) > 0,
+                        "Shared Category facts must remain cached across batches");
+                assertTrue(facts.cachedCount(Supplier.class) > 0,
+                        "Shared Supplier facts must remain cached across batches");
+                return null;
+            });
+        }
+    }
+
     private static void seedHundredItemMixedCatalog(MemoryUnitOfWork uow) {
         uow.transact(tx -> {
             seedSharedCategoriesMerchantsPoliciesAndSuppliers(tx);

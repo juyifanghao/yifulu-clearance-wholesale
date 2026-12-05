@@ -137,6 +137,15 @@ final class CatalogDetailHydrator {
             return Collections.unmodifiableMap(out);
         }
 
+        void clearBatchSnapshots() {
+            byType.keySet().removeIf(type -> !isSharedType(type));
+        }
+
+        int cachedCount(Class<?> type) {
+            var cache = byType.get(type);
+            return cache == null ? 0 : cache.size();
+        }
+
         @Override
         public <T extends Aggregate> List<T> query(Class<T> type, Repository.Query query) {
             return source.query(type, query);
@@ -153,7 +162,7 @@ final class CatalogDetailHydrator {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
-    ReadRepository newPageFacts(ReadRepository source) {
+    PageFacts newPageFacts(ReadRepository source) {
         return new PageFacts(source);
     }
 
