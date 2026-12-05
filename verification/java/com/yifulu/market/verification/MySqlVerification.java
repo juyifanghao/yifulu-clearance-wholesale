@@ -896,7 +896,7 @@ public final class MySqlVerification {
                 yes(recon5k.mismatches().isEmpty());
             }
         });
-        check("M014_mysql_query_newest_keyset_pagination_and_update_promotion", () -> {
+        check("M021_mysql_query_newest_keyset_pagination_and_update_promotion", () -> {
             String ownerScope = "owner_newest_" + prefix;
             String id1 = prefix + "_nw_01";
             String id2 = prefix + "_nw_02";
@@ -982,7 +982,7 @@ public final class MySqlVerification {
                 eq(empty.nextCursor(), null);
             }
         });
-        check("M015_tx00_dual_quote_from_cart_and_readonly_receipt_replay_conservation", () -> {
+        check("M022_tx00_dual_quote_from_cart_and_readonly_receipt_replay_conservation", () -> {
             try (var f = new Fixture(db)) {
                 var buyerReg = f.identity.register("tx00_buyer_" + prefix, "Tx00Mysql#1234");
                 var buyer = new Actor(buyerReg.userId());

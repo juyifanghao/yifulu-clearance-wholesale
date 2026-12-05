@@ -369,7 +369,7 @@ def check_unique_verification_test_ids(root: Path = R) -> None:
         (
             'Java verification',
             sorted((root / 'verification/java').rglob('*Verification.java')),
-            re.compile(r'\b(?:check|test)\s*\(\s*"([TWRM]\d{3})\b'),
+            re.compile(r'\b(?:check|test)\s*\(\s*"([TWRM]\d{3})(?![0-9])'),
         ),
         (
             'Client contract checks',

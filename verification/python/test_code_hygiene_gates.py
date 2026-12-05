@@ -191,6 +191,18 @@ class MiniProgramUtcSliceAndTestIdGateTests(unittest.TestCase):
                 delivery.check_unique_verification_test_ids(root)
             self.assertIn("duplicate C001", str(ctx.exception))
 
+            jv = root / "verification/java/com/yifulu/market/verification/SampleVerification.java"
+            jv.parent.mkdir(parents=True)
+            jc.write_text('test("C001", "a", () => {});\n', encoding="utf-8")
+            jv.write_text(
+                'check("M014_catalog_projection", () -> {});\n'
+                'check("M014_mysql_query_newest", () -> {});\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(AssertionError) as ctx2:
+                delivery.check_unique_verification_test_ids(root)
+            self.assertIn("duplicate M014", str(ctx2.exception))
+
     def test_real_repository_passes_mini_program_utc_and_unique_test_ids(self) -> None:
         delivery.check_mini_program_utc_slice_hygiene(ROOT)
         delivery.check_unique_verification_test_ids(ROOT)
