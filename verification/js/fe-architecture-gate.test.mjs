@@ -537,3 +537,25 @@ test("rejects TypeScript non-null assertion (!) across admin-web source", t => {
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /non-null assertion: pages\/Unsafe\.tsx at offset/);
 });
+
+test("rejects new raw money .toFixed(2) calls outside domain/money.ts while allowing file-size .toFixed(2)", t => {
+  const clean = runGate(t, {
+    "domain/money.ts": "export function fmt(cents: number) { return (cents / 100).toFixed(2); }",
+    "pages/Widgets.ts": "export function mb(bytes: number) { return (bytes / (1024 * 1024)).toFixed(2); }",
+  });
+  assert.equal(clean.status, 0, clean.output);
+
+  const badNewFile = runGate(t, {
+    "pages/QuoteExport.ts": "export function cell(quote: { target: number }) { return quote.target.toFixed(2); }",
+  });
+  assert.equal(badNewFile.status, 1, badNewFile.output);
+  assert.match(badNewFile.output, /raw money toFixed\(2\): pages\/QuoteExport\.ts at offset/);
+
+  const badRatchetGrowth = runGate(t, {
+    "pages/merchant/inquiries/inquiryHelpers.ts":
+      "export const a = (q: { target: number }) => q.target.toFixed(2);\n" +
+      "export const b = (q: { target: number }) => q.target.toFixed(2);\n",
+  });
+  assert.equal(badRatchetGrowth.status, 1, badRatchetGrowth.output);
+  assert.match(badRatchetGrowth.output, /raw money toFixed\(2\): pages\/merchant\/inquiries\/inquiryHelpers\.ts at offset/);
+});

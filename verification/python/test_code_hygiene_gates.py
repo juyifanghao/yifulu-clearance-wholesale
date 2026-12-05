@@ -196,5 +196,46 @@ class MiniProgramUtcSliceAndTestIdGateTests(unittest.TestCase):
         delivery.check_unique_verification_test_ids(ROOT)
 
 
+class AgentDocHygieneGateTests(unittest.TestCase):
+    def test_minimal_agents_md_and_valid_links_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "AGENTS.md").write_text("# Rules\n\n- Run `python tools/pre_pr_check.py`.\n", encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs/README.md").write_text("[Root](../README.md)\n", encoding="utf-8")
+            (root / "README.md").write_text("[Docs](docs/README.md)\n", encoding="utf-8")
+            delivery.check_agent_doc_hygiene(root)
+
+    def test_agents_md_exceeding_byte_ceiling_fails_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "AGENTS.md").write_text("# Rules\n" + ("x" * (delivery.AGENTS_MD_MAX_BYTES + 1)), encoding="utf-8")
+            with self.assertRaises(AssertionError) as ctx:
+                delivery.check_agent_doc_hygiene(root)
+            self.assertIn("exceeds post-ablation ratchet ceiling", str(ctx.exception))
+
+    def test_agents_md_phantom_archived_symbols_fail_gate(self) -> None:
+        for symbol in ("BuyerRef", "WMS", "openapi-p0-vnext"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                (root / "AGENTS.md").write_text(f"# Rules\n- Check {symbol}\n", encoding="utf-8")
+                with self.assertRaises(AssertionError) as ctx:
+                    delivery.check_agent_doc_hygiene(root)
+                self.assertIn(symbol, str(ctx.exception))
+
+    def test_broken_local_markdown_link_fails_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "AGENTS.md").write_text("# Rules\n- Keep clean.\n", encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs/README.md").write_text("[Deleted](HANDOFF.md)\n", encoding="utf-8")
+            with self.assertRaises(AssertionError) as ctx:
+                delivery.check_agent_doc_hygiene(root)
+            self.assertIn("docs/README.md:1 -> HANDOFF.md", str(ctx.exception))
+
+    def test_real_repository_passes_agent_doc_hygiene(self) -> None:
+        delivery.check_agent_doc_hygiene(ROOT)
+
+
 if __name__ == "__main__":
     unittest.main()

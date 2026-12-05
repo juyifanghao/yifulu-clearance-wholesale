@@ -322,6 +322,35 @@ const dateTimeDeclarations = new Set(["toLocalDateTimeInputValue", "formatDateTi
   "formatShanghaiDateTime", "parseShanghaiInputTime", "formatShanghaiDate", "SHANGHAI_TIME_ZONE", "SHANGHAI_OFFSET_MS"]);
 
 const roundingCandidates = [];
+const MONEY_TOFIXED_NAME_RE =
+  /(?:price|amount|yuan|target|cost|fee|total|subtotal|freight|refund|pay|paid|balance|money|cents)$/i;
+const LEGACY_MONEY_TOFIXED_LIMITS = new Map([
+  ["pages/merchant/inquiries/InquiryReplyDrawer.tsx", 5],
+  ["pages/merchant/inquiries/inquiryHelpers.ts", 1],
+  ["pages/merchant/offers/wholesaleCreateFormReducer.ts", 2],
+  ["pages/products/ProductEditor.tsx", 1],
+]);
+const moneyToFixedHits = new Map();
+
+function hasMoneyIdentifier(node, kind, walk) {
+  if (!node) return false;
+  if (node.kind === kind.Identifier && MONEY_TOFIXED_NAME_RE.test(node.text)) return true;
+  if (node.kind === kind.PropertyAccessExpression && MONEY_TOFIXED_NAME_RE.test(node.name?.text ?? "")) return true;
+  let found = false;
+  walk(node, child => { if (!found) found = hasMoneyIdentifier(child, kind, walk); });
+  return found;
+}
+
+function checkMoneyToFixedRatchet() {
+  for (const [file, positions] of moneyToFixedHits.entries()) {
+    const allowed = LEGACY_MONEY_TOFIXED_LIMITS.get(file) ?? 0;
+    if (positions.length > allowed) {
+      for (const pos of positions.slice(allowed)) {
+        violations.add(`raw money toFixed(2): ${file} at offset ${pos}`);
+      }
+    }
+  }
+}
 
 function inspectCanonicalDeclaration(file, node, kind) {
   if ([kind.FunctionDeclaration, kind.FunctionExpression, kind.VariableDeclaration, kind.MethodDeclaration,
@@ -337,6 +366,14 @@ function inspectCanonicalDeclaration(file, node, kind) {
 
 function inspectMoneyDateTime(file, node, kind, walk) {
   if (file === "domain/money.ts" || node.kind !== kind.CallExpression) return;
+  const member = extractMember(node.expression, kind);
+  if (member?.name === "toFixed" && node.arguments?.length === 1 && staticInt(node.arguments[0], kind) === 2) {
+    if (hasMoneyIdentifier(member.receiver, kind, walk)) {
+      const list = moneyToFixedHits.get(file) ?? [];
+      list.push(node.pos);
+      moneyToFixedHits.set(file, list);
+    }
+  }
   const argument = unwrap(node.arguments?.[0], kind);
   if (argument?.kind === kind.BinaryExpression || argument?.kind === kind.PrefixUnaryExpression) {
     roundingCandidates.push({ file, node, argument, walk });
@@ -724,6 +761,7 @@ if (ts.createSourceFile) {
   }
   await checkJsonFallbacks(program.getTypeChecker(), ts.SyntaxKind, ts.NodeFlags);
   await checkRounding(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags, ts.NodeFlags);
+  checkMoneyToFixedRatchet();
   await checkUtcTimestampSlices(program.getTypeChecker(), ts.SyntaxKind, ts.NodeFlags);
   await checkPermissionAliases(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags);
   await checkStatusComparisons(program.getTypeChecker(), ts.SyntaxKind, ts.SymbolFlags);
@@ -746,6 +784,7 @@ if (ts.createSourceFile) {
     }
     await checkJsonFallbacks(snapshot.getProject(config).checker, SyntaxKind, NodeFlags);
     await checkRounding(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags, NodeFlags);
+    checkMoneyToFixedRatchet();
     await checkUtcTimestampSlices(snapshot.getProject(config).checker, SyntaxKind, NodeFlags);
     await checkPermissionAliases(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags);
     await checkStatusComparisons(snapshot.getProject(config).checker, SyntaxKind, SymbolFlags);

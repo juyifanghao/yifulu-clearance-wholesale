@@ -34,9 +34,9 @@
 - 不支持的场景必须显式拒绝或禁用，不得伪造成功。
 - 只增不改已应用迁移；保留审计与历史迁移数据。
 
-## 3. 方法（evidence-driven-change）
+## 3. 方法与可执行门禁
 
-`understand → falsify → bound → implement → verify → deliver`；高风险改动补齐负向/并发/恢复证据。详细规则见 `AGENTS.md` 与 `.agents/skills/evidence-driven-change/SKILL.md`。
+高风险改动需先证伪反例并补齐负向/并发/恢复证据；当前生效的自动化门禁统一收口于可执行代码（`tools/pre_pr_check.py`、`tools/check_delivery.py`、`tools/check_readability_ratchet.py`、`market-app/src/test/.../*ArchitectureTest.java` 与 `clients/admin-web/scripts/verify-fe-architecture.mjs`）。
 
 ## 4. 证据等级（不得互相冒充）
 
@@ -50,8 +50,7 @@
 | [02-problem-inventory.md](02-problem-inventory.md) | 在 `9707e11` 上重新核验的问题清单 |
 | [03-target-architecture.md](03-target-architecture.md) | 目标架构与判定标准 |
 | [04-roadmap.md](04-roadmap.md) | 按收益/风险/成本/依赖排序的整改路线 |
-| [05-execution-log.md](05-execution-log.md) | 每批整改的范围、证据、回滚、剩余风险 |
-| [06-guardrails.md](06-guardrails.md) | 自动化防回归规则（随批次补充） |
+| [05-execution-log.md](05-execution-log.md) | 每批整改的范围、证据、回滚、剩余风险（自动化防回归规则已统一由可执行门禁代码承载） |
 
 ## 6. 编号约定
 

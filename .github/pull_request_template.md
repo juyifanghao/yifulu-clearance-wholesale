@@ -14,7 +14,7 @@
 - [ ] 若为堆叠 PR（Stacked PR），已明确声明基准分支与合并顺序（`Base: ...`，合并于 `#...` 之后）
 - [ ] 生成物仅由仓库生成器产出（`python tools/verify.py` / `build_console.py`），无手改与漂移
 - [ ] 若改动 HTTP 路由、命令、错误码或 DTO 字段，已同步 `ApiOperationDocs.java` / `ApiSchemaDocs.java`、通过 `python tools/verify.py`（含 `check_api_docs.py`）并校验 `python tools/generate_baseline.py --check`（计数变化时 `--write`）
-- [ ] 推送前已通过 `python tools/pre_pr_check.py` 且遵循 `docs/engineering/git-workflow.md`
+- [ ] 推送前已通过 `python tools/pre_pr_check.py` 且遵循 `tools/git_policy.py` 协作策略
 
 ## 切片边界契约
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -274,4 +275,36 @@ test("Issue #134: merchant wholesale catalog and merchant joinedAt map UTC times
   assert.equal(catalogPage.items[0].updatedAt, "2026-12-02 15:00");
   assert.equal(catalogPage.items[1].updatedAt, "2026-12-02 02:00");
   assert.ok(fetchMock.mock.callCount() >= 2);
+});
+
+test("Shanghai dateTime helpers remain bit-for-bit identical under TZ=UTC and TZ=America/Los_Angeles", () => {
+  const adminPkg = fileURLToPath(new URL("../../clients/admin-web/package.json", import.meta.url));
+  const dateTimeTs = fileURLToPath(new URL("../../clients/admin-web/src/domain/dateTime.ts", import.meta.url));
+  const script = `
+    import { createRequire } from "node:module";
+    import { pathToFileURL } from "node:url";
+    const admin = createRequire(${JSON.stringify(adminPkg)});
+    const { runnerImport } = await import(pathToFileURL(admin.resolve("vite")));
+    const dt = (await runnerImport(${JSON.stringify(dateTimeTs)}, { configFile: false })).module;
+    console.log(JSON.stringify({
+      dayBefore: dt.formatShanghaiDate("2026-11-30T15:59:59Z"),
+      dayAfter: dt.formatShanghaiDate("2026-11-30T16:05:00Z"),
+      wall: dt.formatShanghaiDateTime("2026-11-30T16:05:07Z", true),
+      parsed: dt.parseShanghaiInputTime("2026-12-01T00:05"),
+    }));
+  `;
+  const expected = {
+    dayBefore: "2026-11-30",
+    dayAfter: "2026-12-01",
+    wall: "2026-12-01 00:05:07",
+    parsed: Date.parse("2026-11-30T16:05:00Z"),
+  };
+  for (const tz of ["UTC", "America/Los_Angeles"]) {
+    const proc = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      env: { ...process.env, TZ: tz },
+      encoding: "utf-8",
+    });
+    assert.equal(proc.status, 0, `TZ=${tz} failed: ${proc.stderr}`);
+    assert.deepEqual(JSON.parse(proc.stdout.trim()), expected, `TZ=${tz} drift`);
+  }
 });

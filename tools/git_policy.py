@@ -192,7 +192,7 @@ def validate_branch_name(branch: str, allow_main: bool = False) -> list[str]:
     if name == "main":
         if not allow_main:
             errors.append(
-                "direct work on `main` is blocked by git-workflow.md; "
+                "direct work on `main` is blocked by tools/git_policy.py; "
                 "create an isolated worktree branch with `python tools/worktree.py new <type>/<slug>`"
             )
         return errors
@@ -410,7 +410,7 @@ def cmd_pre_push(args: argparse.Namespace) -> int:
                 errors.append("deleting remote `main` is strictly forbidden")
             else:
                 errors.append(
-                    "direct push to `main` is blocked by git-workflow.md; "
+                    "direct push to `main` is blocked by tools/git_policy.py; "
                     "push a feature branch and merge via Squash PR (override only in emergency with ALLOW_MAIN_PUSH=1)"
                 )
     if errors:
