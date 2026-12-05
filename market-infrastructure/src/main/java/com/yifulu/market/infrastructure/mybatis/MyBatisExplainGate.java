@@ -1,0 +1,230 @@
+package com.yifulu.market.infrastructure.mybatis;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import javax.sql.DataSource;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.mapping.SqlCommandType;
+import org.apache.ibatis.scripting.defaults.DefaultParameterHandler;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSessionFactory;
+
+/**
+ * MyBatis 全量 SQL 补偿门禁（真实 MySQL {@code EXPLAIN FORMAT=JSON}）。
+ *
+ * <p>补齐 MyBatis 缺少编译期 SQL 校验的短板：遍历 {@link SqlSessionFactory} 注册的全部
+ * {@code SELECT} / {@code UPDATE} / {@code DELETE} {@link MappedStatement}，绑定样例参数并在真实 MySQL
+ * 上逐条执行 {@code EXPLAIN FORMAT=JSON}：
+ * <ol>
+ *   <li>任意 SQL 语法错误、表名/列名拼写错误立即失败；</li>
+ *   <li>严禁出现无索引全表扫描（{@code access_type == "ALL"}），且每个被访问表必须命中预期索引（{@code key != null}）。</li>
+ * </ol>
+ */
+public final class MyBatisExplainGate {
+    private MyBatisExplainGate() {
+    }
+
+    /** 对 SqlSessionFactory 中注册的全部 SELECT/UPDATE/DELETE 语句执行真实 MySQL EXPLAIN 校验。 */
+    public static ExplainReport verifyAll(
+            SqlSessionFactory sessionFactory,
+            DataSource dataSource,
+            Map<String, Object> sampleParametersByStatementId) {
+        Objects.requireNonNull(sessionFactory, "sessionFactory");
+        Objects.requireNonNull(dataSource, "dataSource");
+        Objects.requireNonNull(sampleParametersByStatementId, "sampleParametersByStatementId");
+        List<MappedStatement> targets = collectExplainableStatements(sessionFactory.getConfiguration());
+        if (targets.isEmpty()) {
+            throw new MyBatisGuardException("SqlSessionFactory 中未注册任何可 EXPLAIN 的 SELECT/UPDATE/DELETE 语句");
+        }
+        var results = new ArrayList<StatementExplainResult>(targets.size());
+        var violations = new ArrayList<String>();
+        try (Connection connection = dataSource.getConnection()) {
+            for (MappedStatement statement : targets) {
+                inspectStatement(connection, statement, sampleParametersByStatementId, results, violations);
+            }
+        } catch (SQLException ex) {
+            throw new MyBatisGuardException("获取 MySQL 连接执行 EXPLAIN 门禁失败: " + ex.getMessage(), ex);
+        }
+        if (!violations.isEmpty()) {
+            throw new MyBatisGuardException(
+                    "MyBatis EXPLAIN 门禁检测到 " + violations.size() + " 项违规:\n - "
+                            + String.join("\n - ", violations),
+                    violations);
+        }
+        return new ExplainReport(results);
+    }
+
+    /** 递归提取 MySQL EXPLAIN FORMAT=JSON 中的全部表访问计划节点（同时供单元测试直接校验）。 */
+    public static List<TableAccessPlan> extractTablePlans(String explainJson) {
+        Object root = ExplainJsonParser.parse(explainJson);
+        var plans = new ArrayList<TableAccessPlan>();
+        collectTableNodes(root, plans);
+        return List.copyOf(plans);
+    }
+
+    private static List<MappedStatement> collectExplainableStatements(Configuration configuration) {
+        var uniqueStatements = new LinkedHashMap<String, MappedStatement>();
+        Collection<?> rawStatements = configuration.getMappedStatements();
+        for (Object rawItem : rawStatements) {
+            if (!(rawItem instanceof MappedStatement statement)) {
+                continue;
+            }
+            SqlCommandType commandType = statement.getSqlCommandType();
+            if (commandType == SqlCommandType.SELECT
+                    || commandType == SqlCommandType.UPDATE
+                    || commandType == SqlCommandType.DELETE) {
+                uniqueStatements.putIfAbsent(statement.getId(), statement);
+            }
+        }
+        return List.copyOf(uniqueStatements.values());
+    }
+
+    private static void inspectStatement(
+            Connection connection,
+            MappedStatement statement,
+            Map<String, Object> sampleParams,
+            List<StatementExplainResult> results,
+            List<String> violations) {
+        String statementId = statement.getId();
+        if (!sampleParams.containsKey(statementId)) {
+            violations.add(statementId + ": 缺少 EXPLAIN 门禁样例参数，禁止静默跳过");
+            return;
+        }
+        Object paramObject = sampleParams.get(statementId);
+        BoundSql boundSql = statement.getBoundSql(paramObject);
+        String rawSql = boundSql.getSql().strip();
+        String explainSql = "EXPLAIN FORMAT=JSON " + rawSql;
+        try (PreparedStatement prepared = connection.prepareStatement(explainSql)) {
+            var parameterHandler = new DefaultParameterHandler(statement, paramObject, boundSql);
+            parameterHandler.setParameters(prepared);
+            String explainJson = readSingleJsonCell(prepared);
+            List<TableAccessPlan> plans = extractTablePlans(explainJson);
+            validatePlans(statementId, plans, explainJson, violations);
+            results.add(
+                    new StatementExplainResult(statementId, statement.getSqlCommandType(), rawSql, plans, explainJson));
+        } catch (SQLException ex) {
+            violations.add(statementId + ": SQL 执行计划解析失败 [" + ex.getSQLState() + "] " + ex.getMessage());
+        } catch (MyBatisGuardException ex) {
+            violations.add(statementId + ": " + ex.getMessage());
+        }
+    }
+
+    private static String readSingleJsonCell(PreparedStatement prepared) throws SQLException {
+        try (ResultSet resultSet = prepared.executeQuery()) {
+            if (!resultSet.next()) {
+                throw new MyBatisGuardException("EXPLAIN FORMAT=JSON 未返回结果行");
+            }
+            return resultSet.getString(1);
+        }
+    }
+
+    private static void validatePlans(
+            String statementId,
+            List<TableAccessPlan> plans,
+            String rawJson,
+            List<String> violations) {
+        if (plans.isEmpty()) {
+            violations.add(statementId + ": EXPLAIN 未命中任何表访问节点（可能触发 Impossible WHERE 或空表退化）: "
+                    + compactSnippet(rawJson));
+            return;
+        }
+        for (TableAccessPlan plan : plans) {
+            String accessType = plan.accessType() == null ? "" : plan.accessType().toUpperCase(Locale.ROOT);
+            if ("ALL".equals(accessType)) {
+                violations.add(statementId + ": 禁止全表扫描 (table=" + plan.tableName()
+                        + ", access_type=ALL, rows=" + plan.rowsExaminedPerScan() + ")");
+            } else if (plan.key() == null || plan.key().isBlank()) {
+                violations.add(statementId + ": 未命中任何主键或二级索引 (table=" + plan.tableName()
+                        + ", access_type=" + plan.accessType() + ", key=null)");
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void collectTableNodes(Object node, List<TableAccessPlan> sink) {
+        if (node instanceof List<?> items) {
+            for (Object item : items) {
+                collectTableNodes(item, sink);
+            }
+            return;
+        }
+        if (!(node instanceof Map<?, ?> rawMap)) {
+            return;
+        }
+        Map<String, Object> objectMap = (Map<String, Object>) rawMap;
+        Object tableNode = objectMap.get("table");
+        if (tableNode instanceof Map<?, ?> rawTableMap) {
+            sink.add(toTableAccessPlan((Map<String, Object>) rawTableMap));
+        }
+        for (var entry : objectMap.entrySet()) {
+            if (!"table".equals(entry.getKey())) {
+                collectTableNodes(entry.getValue(), sink);
+            }
+        }
+    }
+
+    private static TableAccessPlan toTableAccessPlan(Map<String, Object> tableMap) {
+        String tableName = asString(tableMap.get("table_name"));
+        String accessType = asString(tableMap.get("access_type"));
+        String key = asString(tableMap.get("key"));
+        long rowsExamined = asLong(tableMap.get("rows_examined_per_scan"));
+        boolean usingIndex = Boolean.TRUE.equals(tableMap.get("using_index"));
+        return new TableAccessPlan(tableName, accessType, key, rowsExamined, usingIndex);
+    }
+
+    private static String asString(Object value) {
+        return value == null ? null : value.toString();
+    }
+
+    private static long asLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        return -1L;
+    }
+
+    private static String compactSnippet(String rawJson) {
+        String singleLine = rawJson.replace('\n', ' ').replace('\r', ' ').strip();
+        return singleLine.length() <= 240 ? singleLine : singleLine.substring(0, 240) + "...";
+    }
+
+    /** 单个表访问节点的执行计划摘要。 */
+    public record TableAccessPlan(
+            String tableName,
+            String accessType,
+            String key,
+            long rowsExaminedPerScan,
+            boolean usingIndex) {}
+
+    /** 单条 Mapper 语句的 EXPLAIN 校验结果。 */
+    public record StatementExplainResult(
+            String statementId,
+            SqlCommandType commandType,
+            String sql,
+            List<TableAccessPlan> tablePlans,
+            String rawJson) {}
+
+    /** 全量 EXPLAIN 门禁校验报告。 */
+    public record ExplainReport(List<StatementExplainResult> statements) {
+        public ExplainReport {
+            statements = List.copyOf(statements);
+        }
+
+        public StatementExplainResult requireStatement(String statementId) {
+            return statements.stream()
+                    .filter(item -> item.statementId().equals(statementId))
+                    .findFirst()
+                    .orElseThrow(() -> new MyBatisGuardException("EXPLAIN 报告中未找到语句: " + statementId));
+        }
+    }
+}
