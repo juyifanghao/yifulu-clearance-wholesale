@@ -670,6 +670,59 @@ final class JdbcDashboardProjection {
         }
     }
 
+    private static final String PAYMENT_RECONCILE_DRIFT_SQL = "SELECT"
+            + " EXISTS(SELECT 1 FROM aggregate_snapshot s"
+            + "        LEFT JOIN dashboard_payment_fact f ON f.payment_id=s.aggregate_id"
+            + "        WHERE s.aggregate_type='PaymentOrder' AND s.merchant_id=?"
+            + "          AND (f.payment_id IS NULL OR f.aggregate_version<>s.version"
+            + "               OR f.snapshot_updated_at_ms<>s.updated_at_ms))"
+            + " OR EXISTS(SELECT 1 FROM dashboard_payment_fact f"
+            + "           LEFT JOIN aggregate_snapshot s"
+            + "             ON s.aggregate_type='PaymentOrder' AND s.aggregate_id=f.payment_id"
+            + "           WHERE f.merchant_id=? AND s.aggregate_id IS NULL)";
+
+    private static final String REFUND_RECONCILE_DRIFT_SQL = "SELECT"
+            + " EXISTS(SELECT 1 FROM aggregate_snapshot s"
+            + "        LEFT JOIN dashboard_refund_fact f ON f.refund_id=s.aggregate_id"
+            + "        WHERE s.aggregate_type='RefundOrder' AND s.merchant_id=?"
+            + "          AND (f.refund_id IS NULL OR f.aggregate_version<>s.version"
+            + "               OR f.snapshot_updated_at_ms<>s.updated_at_ms))"
+            + " OR EXISTS(SELECT 1 FROM dashboard_refund_fact f"
+            + "           LEFT JOIN aggregate_snapshot s"
+            + "             ON s.aggregate_type='RefundOrder' AND s.aggregate_id=f.refund_id"
+            + "           WHERE f.merchant_id=? AND s.aggregate_id IS NULL)";
+
+    private static boolean isReconciliationProjectionComplete(
+            Connection connection,
+            String driftSql,
+            String merchantId,
+            Runnable onDriftWhenMarkedReady)
+            throws SQLException {
+        if (!isConsistentAndReady(connection, onDriftWhenMarkedReady)) {
+            return false;
+        }
+        try (var statement = connection.prepareStatement(driftSql)) {
+            statement.setString(1, merchantId);
+            statement.setString(2, merchantId);
+            try (var rows = statement.executeQuery()) {
+                if (rows == null || !rows.next()) {
+                    return false;
+                }
+                if (rows.getBoolean(1)) {
+                    onDriftWhenMarkedReady.run();
+                    return false;
+                }
+                return true;
+            }
+        } catch (SQLException sqlException) {
+            if (sqlException.getErrorCode() == ER_NO_SUCH_TABLE
+                    || sqlException.getErrorCode() == ER_BAD_FIELD_ERROR) {
+                return false;
+            }
+            throw sqlException;
+        }
+    }
+
     static Optional<List<String>> findSucceededPaymentIdsInWindow(
             Connection connection,
             String merchantId,
@@ -677,7 +730,8 @@ final class JdbcDashboardProjection {
             Instant periodEnd,
             Runnable onDriftWhenMarkedReady)
             throws SQLException {
-        if (!isConsistentAndReady(connection, onDriftWhenMarkedReady)) {
+        if (!isReconciliationProjectionComplete(
+                connection, PAYMENT_RECONCILE_DRIFT_SQL, merchantId, onDriftWhenMarkedReady)) {
             return Optional.empty();
         }
         long startMs = periodStart.toEpochMilli();
@@ -721,7 +775,8 @@ final class JdbcDashboardProjection {
             Set<String> exceptionOrderIds,
             Runnable onDriftWhenMarkedReady)
             throws SQLException {
-        if (!isConsistentAndReady(connection, onDriftWhenMarkedReady)) {
+        if (!isReconciliationProjectionComplete(
+                connection, REFUND_RECONCILE_DRIFT_SQL, merchantId, onDriftWhenMarkedReady)) {
             return Optional.empty();
         }
         long startMs = periodStart.toEpochMilli();

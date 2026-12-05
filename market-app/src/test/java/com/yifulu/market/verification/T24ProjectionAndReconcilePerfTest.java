@@ -392,6 +392,137 @@ class T24ProjectionAndReconcilePerfTest {
         }
     }
 
+    @Test
+    void mixedVersionStalePaymentRowWithMatchingWatermarkTriggersReconciliationDriftFallback() throws Exception {
+        var codec = new RecordJsonCodec();
+        var cipher = AggregateEnvelopeCipher.fromDerivedSecret(SECRET, codec, false);
+        var harness = new FullProjectionJdbcHarness();
+
+        Instant windowEnd = NOW.minusSeconds(3600);
+        Instant windowStart = windowEnd.minusSeconds(86400);
+        String adminId = "fin-admin";
+        String merchantId = "m-mixed";
+
+        try (var jdbc = new JdbcUnitOfWork(harness::openConnection, codec, cipher, null);
+                var oracle = new MemoryUnitOfWork()) {
+            var line = new OrderLine("line-1", "lst-1", "stk-1", 0L, "五金标准件", 1, 10000L, "TIER", "{}", "",
+                    FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
+            var delivery = new Delivery(DeliveryMethod.SHIP, "对账买家", "13800000000", "杭州市余杭区", "");
+            Instant paidAtA = windowStart.plusSeconds(1200);
+            Instant paidAtB = windowStart.plusSeconds(3600);
+
+            var ordA = new TradeOrder("ord-a", 0, "buyer-1", merchantId, "WHOLESALE", List.of(line),
+                    10000L, 0L, 10000L, delivery, "payee-1", "ACTIVE", "PAID", Map.of(), Map.of(),
+                    RefundBudget.empty(), paidAtA.minusSeconds(60), paidAtA.plusSeconds(3600),
+                    SellerType.MERCHANT.name());
+            var payAPending = new PaymentOrder("pay-a", 0, "buyer-1", merchantId, "ord-a",
+                    "BANK", "payee-1", 10000L, "PENDING", "", null, 0L);
+            var payASucceeded = new PaymentOrder("pay-a", 1, "buyer-1", merchantId, "ord-a",
+                    "BANK", "payee-1", 10000L, "SUCCEEDED", "ext-a", paidAtA, 0L);
+
+            var ordB = new TradeOrder("ord-b", 0, "buyer-1", merchantId, "WHOLESALE", List.of(line),
+                    10000L, 0L, 10000L, delivery, "payee-1", "ACTIVE", "PAID", Map.of(), Map.of(),
+                    RefundBudget.empty(), paidAtB.minusSeconds(60), paidAtB.plusSeconds(3600),
+                    SellerType.MERCHANT.name());
+            var payB = new PaymentOrder("pay-b", 0, "buyer-1", merchantId, "ord-b",
+                    "BANK", "payee-1", 10000L, "SUCCEEDED", "ext-b", paidAtB, 0L);
+
+            var base = List.<Aggregate>of(
+                    new UserAccount(adminId, 0, adminId, "hash", "", Set.of("STAFF"), true),
+                    new Merchant(merchantId, 0, adminId, "混版商家", "LIC-MIX", Set.of("hardware"),
+                            Map.of(adminId, Set.of("OWNER")), "ACTIVE", "", "payee-1", false, SellerType.MERCHANT),
+                    new RoleDefinition("r-fin", 0, "PLATFORM", "", "FIN", "Finance",
+                            Set.of("platform.reconciliation.read"), true),
+                    new RoleBinding("b-fin", 0, adminId, "PLATFORM", "", "r-fin", true),
+                    ordA, ordB, payAPending, payB);
+            seedAll(jdbc, base);
+            seedAll(oracle, base);
+            oracle.transact(tx -> {
+                tx.save(payASucceeded, 0L);
+                return null;
+            });
+
+            // Capture stale PENDING fact before mixed-version snapshot update so paymentFacts stays stale on pay-a
+            PaymentFactRow stalePayAFact = harness.paymentFacts.get("pay-a");
+            jdbc.transact(tx -> {
+                tx.save(payASucceeded, 0L);
+                return null;
+            });
+            harness.paymentFacts.put("pay-a", stalePayAFact);
+
+            // Advance pay-b timestamp later in BOTH snapshot and fact so aggregate watermark (COUNT + MAX updatedAtMs) matches!
+            SnapshotRow payASnap = harness.snapshots.get(new SnapshotKey("PaymentOrder", "pay-a"));
+            SnapshotRow payBSnap = harness.snapshots.get(new SnapshotKey("PaymentOrder", "pay-b"));
+            long laterMs = Math.max(payASnap.updatedAtMs(), payBSnap.updatedAtMs()) + 5000L;
+            harness.snapshots.put(
+                    new SnapshotKey("PaymentOrder", "pay-b"),
+                    new SnapshotRow("PaymentOrder", "pay-b", payBSnap.ownerId(), merchantId, "SUCCEEDED",
+                            payBSnap.version(), payBSnap.payload(), payBSnap.schemaVersion(), laterMs));
+            PaymentFactRow payBFact = harness.paymentFacts.get("pay-b");
+            harness.paymentFacts.put("pay-b", new PaymentFactRow(
+                    payBFact.paymentId(), payBFact.orderId(), payBFact.merchantId(), payBFact.paymentState(),
+                    payBFact.amountCents(), payBFact.paidAtMs(), payBFact.paidDay(),
+                    payBFact.aggregateVersion(), laterMs));
+
+            // Statement contains ONLY ext-b (missing ext-a): accurate reconciliation MUST report MISMATCH_DETECTED!
+            var cmd = new ScalarRequests.Reconcile(
+                    merchantId,
+                    "stmt-mixed-1",
+                    List.of(new ScalarRequests.StatementRow(
+                            "ext-b", 10000L, 0L, "PAYMENT", "BANK", "payee-1", null, paidAtB)),
+                    windowStart, windowEnd, "BANK", "payee-1");
+
+            var jdbcRecon = reconciliationCases(jdbc, codec);
+            var oracleRecon = reconciliationCases(oracle, codec);
+
+            Reconciliation expected = oracleRecon.reconcile(new Actor(adminId), "idem-ora-mix", cmd);
+            Reconciliation actual = jdbcRecon.reconcile(new Actor(adminId), "idem-jdbc-mix", cmd);
+
+            assertEquals("MISMATCH_DETECTED", expected.status());
+            assertEquals(expected.status(), actual.status(),
+                    "Per-row drift check must reject stale dashboard_payment_fact and fall back to snapshot scan");
+            assertEquals(expected.comparedPayments(), actual.comparedPayments());
+            assertEquals(expected.mismatches(), actual.mismatches());
+            assertTrue(harness.queryScanCount("PaymentOrder") >= 1,
+                    "Drift detection must trigger authoritative PaymentOrder snapshot fallback");
+        }
+    }
+
+    @Test
+    void legacyBlankStateReconciliationSnapshotPreservedInPlatformDashboardCount() throws Exception {
+        var codec = new RecordJsonCodec();
+        var cipher = AggregateEnvelopeCipher.fromDerivedSecret(SECRET, codec, false);
+        var harness = new FullProjectionJdbcHarness();
+
+        try (var jdbc = new JdbcUnitOfWork(harness::openConnection, codec, cipher, null);
+                var oracle = new MemoryUnitOfWork()) {
+            List<Aggregate> fixtures = buildDashboardCatalogAndReconcileFixtures();
+            var legacyMismatch = new Reconciliation(
+                    "rec-legacy-blank", 0, "admin-all", "m-1", NOW.minusSeconds(1800),
+                    "legacy-stmt-1", List.of("legacy mismatch"), 1);
+            fixtures.add(legacyMismatch);
+            seedInChunks(jdbc, fixtures, 150);
+            seedInChunks(oracle, fixtures, 150);
+            jdbc.prepareCatalog();
+
+            // Simulate adopted/restored legacy 8-field snapshot whose persisted aggregate_state column is ""
+            SnapshotKey legacyKey = new SnapshotKey("Reconciliation", legacyMismatch.id());
+            SnapshotRow stored = harness.snapshots.get(legacyKey);
+            harness.snapshots.put(legacyKey, new SnapshotRow(
+                    stored.type(), stored.id(), stored.ownerId(), stored.merchantId(),
+                    "", stored.version(), stored.payload(), stored.schemaVersion(), stored.updatedAtMs()));
+
+            var jdbcDash = dashboardService(jdbc, codec);
+            var oracleDash = dashboardService(oracle, codec);
+            Map<String, Object> expected = oracleDash.dashboard(new Actor("admin-all"), "platform", null, "7d");
+            Map<String, Object> actual = jdbcDash.dashboard(new Actor("admin-all"), "platform", null, "7d");
+
+            assertEquals(1L, expected.get("reconciliationMismatches"));
+            assertEquals(expected.get("reconciliationMismatches"), actual.get("reconciliationMismatches"),
+                    "Legacy blank-state Reconciliation snapshot must not be dropped by countByState shortcut");
+        }
+    }
+
     private static List<Aggregate> buildDashboardCatalogAndReconcileFixtures() {
         var items = new ArrayList<Aggregate>();
         items.add(new UserAccount("admin-all", 0, "admin-all", "hash", "", Set.of("STAFF"), true));
@@ -1174,7 +1305,57 @@ class T24ProjectionAndReconcilePerfTest {
                         BigDecimal.valueOf(total), BigDecimal.valueOf(accepted)
                 }));
             }
+            if (sql.startsWith("SELECT EXISTS(SELECT 1 FROM aggregate_snapshot s")
+                    && sql.contains("s.aggregate_type='PaymentOrder' AND s.merchant_id=?")) {
+                String merchant = (String) params.get(1);
+                boolean drifted = hasMerchantPaymentDrift(merchant);
+                return resultSet(List.<Object[]>of(new Object[]{drifted}));
+            }
+            if (sql.startsWith("SELECT EXISTS(SELECT 1 FROM aggregate_snapshot s")
+                    && sql.contains("s.aggregate_type='RefundOrder' AND s.merchant_id=?")) {
+                String merchant = (String) params.get(1);
+                boolean drifted = hasMerchantRefundDrift(merchant);
+                return resultSet(List.<Object[]>of(new Object[]{drifted}));
+            }
             throw new UnsupportedOperationException("Unhandled PreparedStatement.executeQuery: " + sql);
+        }
+
+        private boolean hasMerchantPaymentDrift(String merchant) {
+            for (SnapshotRow s : snapshots.values()) {
+                if ("PaymentOrder".equals(s.type()) && merchant.equals(s.merchantId())) {
+                    PaymentFactRow f = paymentFacts.get(s.id());
+                    if (f == null || f.aggregateVersion() != s.version()
+                            || f.snapshotUpdatedAtMs() != s.updatedAtMs()) {
+                        return true;
+                    }
+                }
+            }
+            for (PaymentFactRow f : paymentFacts.values()) {
+                if (merchant.equals(f.merchantId())
+                        && !snapshots.containsKey(new SnapshotKey("PaymentOrder", f.paymentId()))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean hasMerchantRefundDrift(String merchant) {
+            for (SnapshotRow s : snapshots.values()) {
+                if ("RefundOrder".equals(s.type()) && merchant.equals(s.merchantId())) {
+                    RefundFactRow f = refundFacts.get(s.id());
+                    if (f == null || f.aggregateVersion() != s.version()
+                            || f.snapshotUpdatedAtMs() != s.updatedAtMs()) {
+                        return true;
+                    }
+                }
+            }
+            for (RefundFactRow f : refundFacts.values()) {
+                if (merchant.equals(f.merchantId())
+                        && !snapshots.containsKey(new SnapshotKey("RefundOrder", f.refundId()))) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private ResultSet queryAggregateSnapshots(String sql, Map<Integer, Object> params) {

@@ -317,6 +317,12 @@ public final class DashboardQueryService {
         }
         var tx = context.tx();
         var reconCounts = tx.countByState(Reconciliation.class, null);
+        if (reconCounts.getOrDefault("", 0L) > 0L) {
+            context.result().put(
+                    "reconciliationMismatches",
+                    countLegacyAwareReconciliationMismatches(tx, context.windowStart(), context.now()));
+            return;
+        }
         if (stateCount(reconCounts, ReconciliationStatus.MISMATCH_DETECTED) == 0L) {
             context.result().put("reconciliationMismatches", 0L);
             return;
@@ -531,6 +537,34 @@ public final class DashboardQueryService {
 
     private record StatementScope(String merchant, Instant start, Instant end, String channel, String payee,
             String legacySource) {}
+
+    private static long countLegacyAwareReconciliationMismatches(
+            ReadRepository tx,
+            Instant start,
+            Instant now) {
+        var allReports = scanAll(tx, Reconciliation.class, null, null);
+        var openByScope = new HashMap<StatementScope, Instant>();
+        for (var report : allReports) {
+            if (report.statusEnum() == ReconciliationStatus.MISMATCH_DETECTED
+                    && inWindow(report.createdAt(), start, now)) {
+                openByScope.merge(
+                        statementScopeOf(report),
+                        report.createdAt(),
+                        (first, second) -> second.isAfter(first) ? second : first);
+            }
+        }
+        for (var report : allReports) {
+            if (report.statusEnum() == ReconciliationStatus.MATCHED
+                    && inWindow(report.createdAt(), start, now)) {
+                var scope = statementScopeOf(report);
+                Instant mismatchAt = openByScope.get(scope);
+                if (mismatchAt != null && report.createdAt().isAfter(mismatchAt)) {
+                    openByScope.remove(scope);
+                }
+            }
+        }
+        return openByScope.size();
+    }
 
     private static Map<StatementScope, Instant> latestInWindowMismatches(
             ReadRepository tx,
