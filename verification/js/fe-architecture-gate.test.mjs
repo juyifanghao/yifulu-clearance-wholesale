@@ -529,3 +529,11 @@ test("Issue #134: rejects raw UTC ISO timestamp slicing across business pages an
     assert.ok(result.output.includes(`raw UTC timestamp slice: ${file} at offset`), `missing violation for ${file}:\n${result.output}`);
   }
 });
+
+test("rejects TypeScript non-null assertion (!) across admin-web source", t => {
+  const result = runGate(t, {
+    "pages/Unsafe.tsx": "export function readId(x: { id?: string }) { return x.id!; }",
+  });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /non-null assertion: pages\/Unsafe\.tsx at offset/);
+});

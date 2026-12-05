@@ -754,6 +754,49 @@ class ReadabilityJavaCollectorTest(unittest.TestCase):
             )
             self.assertEqual(json.loads(proc.stdout), first)
 
+    def test_raw_map_and_switch_magic_string_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            raw_rel = _write_java(
+                root,
+                "market-case/src/main/java/demo/RawMapAndSwitch.java",
+                """
+                package demo;
+
+                import java.util.HashMap;
+                import java.util.List;
+                import java.util.Map;
+
+                public class RawMapAndSwitch {
+                    public Map badRawReturn(Map rawParam) {
+                        Map local = new HashMap();
+                        List<Map> nested = List.of();
+                        Map<String, String> typed = new HashMap<>();
+                        return local;
+                    }
+
+                    public int badSwitch(String state, String tradeState) {
+                        int a = switch (state) {
+                            case "PAID" -> 1;
+                            case "SHIPPED", "CLOSED" -> 2;
+                            default -> 0;
+                        };
+                        switch (tradeState) {
+                            case "SUCCESS":
+                                return a;
+                            default:
+                                return 0;
+                        }
+                    }
+                }
+                """,
+            )
+            collected = readability_java.collect(root)
+            # rawReturn + rawParam + local (deduped with new HashMap()) + nested List<Map> = 4 raw Map hits; typed HashMap<> = 0
+            self.assertEqual(collected["java_business_map"][raw_rel], 4)
+            # "PAID", "SHIPPED", "CLOSED" = 3 magic string hits; tradeState "SUCCESS" is exempt external wire status
+            self.assertEqual(collected["java_magic_string"][raw_rel], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

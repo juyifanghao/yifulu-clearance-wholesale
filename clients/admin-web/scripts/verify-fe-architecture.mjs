@@ -611,6 +611,7 @@ function isHealthProbe(read, fallback, ancestors, kind) {
 function inspectApiBoundary(file, node, ancestors, kind) {
   if (file.startsWith("generated/")) return;
   if (node.kind === kind.AnyKeyword) violations.add(`explicit any: ${file} at offset ${node.pos}`);
+  if (node.kind === kind.NonNullExpression) violations.add(`non-null assertion: ${file} at offset ${node.pos}`);
   if (file === "services/apiBoundary.ts" || node.kind !== kind.CallExpression) return;
   const member = extractMember(node.expression, kind);
   let promise;

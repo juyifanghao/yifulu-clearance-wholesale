@@ -341,6 +341,7 @@ public final class JavaReadabilityAudit {
 
         private final Deque<ScopeFrame> scopeStack = new ArrayDeque<>();
         private final Deque<String> methodNameStack = new ArrayDeque<>();
+        private final Deque<ExpressionTree> switchExprStack = new ArrayDeque<>();
         private final Map<String, Integer> seenMethodKeyCounts = new HashMap<>();
         private final Set<Long> seenBusinessMapSpans = new HashSet<>();
         private String pendingEnumConstantName;
@@ -566,6 +567,9 @@ public final class JavaReadabilityAudit {
                         scan(node.getDefaultValue(), null);
                         return null;
                     }
+                    if (trackMap && !inExemptMapMethod()) {
+                        checkRawMapType(node.getReturnType());
+                    }
                     return super.visitMethod(node, null);
                 } finally {
                     scopeStack.pop();
@@ -573,6 +577,9 @@ public final class JavaReadabilityAudit {
                 }
             }
 
+            if (trackMap && !inExemptMapMethod()) {
+                checkRawMapType(node.getReturnType());
+            }
             methodNameStack.push(rawMethodName);
             try {
                 return super.visitMethod(node, null);
@@ -644,39 +651,121 @@ public final class JavaReadabilityAudit {
 
         @Override
         public Void visitVariable(VariableTree node, Void unused) {
-            if (trackMap && !inExemptMapMethod() && node.getInitializer() instanceof NewClassTree newClass) {
+            if (trackMap && !inExemptMapMethod()) {
                 Tree declaredType = node.getType();
-                Tree ctorId = newClass.getIdentifier();
-                if (declaredType != null
-                        && ctorId != null
-                        && containsBusinessMapType(declaredType)
-                        && containsBusinessMapType(ctorId)) {
-                    // Avoid double-counting pre-diamond style `Map<String, Object> m = new HashMap<String, Object>()`.
-                    scan(node.getModifiers(), null);
-                    scan(declaredType, null);
-                    scan(newClass.getEnclosingExpression(), null);
-                    scan(newClass.getTypeArguments(), null);
-                    scan(newClass.getArguments(), null);
-                    scan(newClass.getClassBody(), null);
-                    return null;
+                boolean declaredRawMap = isRawMapType(declaredType);
+                if (declaredRawMap) {
+                    recordBusinessMapSpan(declaredType);
+                }
+                if (node.getInitializer() instanceof NewClassTree newClass) {
+                    Tree ctorId = newClass.getIdentifier();
+                    if (declaredType != null
+                            && ctorId != null
+                            && ((containsBusinessMapType(declaredType) && containsBusinessMapType(ctorId))
+                                    || (declaredRawMap && isRawMapType(ctorId)))) {
+                        // Avoid double-counting `Map<String, Object> m = new HashMap<String, Object>()` or `Map m = new HashMap()`.
+                        scan(node.getModifiers(), null);
+                        scan(declaredType, null);
+                        scan(newClass.getEnclosingExpression(), null);
+                        scan(newClass.getTypeArguments(), null);
+                        scan(newClass.getArguments(), null);
+                        scan(newClass.getClassBody(), null);
+                        return null;
+                    }
                 }
             }
             return super.visitVariable(node, null);
         }
 
         @Override
+        public Void visitTypeCast(TypeCastTree node, Void unused) {
+            if (trackMap && !inExemptMapMethod()) {
+                checkRawMapType(node.getType());
+            }
+            return super.visitTypeCast(node, null);
+        }
+
+        @Override
+        public Void visitNewClass(NewClassTree node, Void unused) {
+            if (trackMap && !inExemptMapMethod()) {
+                checkRawMapType(node.getIdentifier());
+            }
+            return super.visitNewClass(node, null);
+        }
+
+        @Override
         public Void visitParameterizedType(ParameterizedTypeTree node, Void unused) {
-            if (trackMap && !inExemptMapMethod() && isBusinessMapParameterizedType(node)) {
-                long start = positions.getStartPosition(unit, node);
-                long end = positions.getEndPosition(unit, node);
-                if (start >= 0) {
-                    long spanKey = (start << 32) ^ (end & 0xffffffffL);
-                    if (seenBusinessMapSpans.add(spanKey)) {
-                        businessMapCount++;
-                    }
+            if (trackMap && !inExemptMapMethod()) {
+                if (isBusinessMapParameterizedType(node)) {
+                    recordBusinessMapSpan(node);
+                }
+                for (Tree typeArg : node.getTypeArguments()) {
+                    checkRawMapType(typeArg);
                 }
             }
             return super.visitParameterizedType(node, null);
+        }
+
+        @Override
+        public Void visitSwitch(SwitchTree node, Void unused) {
+            switchExprStack.push(unwrapParens(node.getExpression()));
+            try {
+                return super.visitSwitch(node, null);
+            } finally {
+                switchExprStack.pop();
+            }
+        }
+
+        @Override
+        public Void visitSwitchExpression(SwitchExpressionTree node, Void unused) {
+            switchExprStack.push(unwrapParens(node.getExpression()));
+            try {
+                return super.visitSwitchExpression(node, null);
+            } finally {
+                switchExprStack.pop();
+            }
+        }
+
+        @Override
+        public Void visitCase(CaseTree node, Void unused) {
+            if (trackMagic) {
+                ExpressionTree switched = switchExprStack.peek();
+                for (ExpressionTree expr : node.getExpressions()) {
+                    String lit = extractUppercaseLiteral(unwrapParens(expr));
+                    if (lit != null && !isKnownNonBusinessComparison(lit, switched)) {
+                        magicStringCount++;
+                    }
+                }
+            }
+            return super.visitCase(node, null);
+        }
+
+        private void recordBusinessMapSpan(Tree node) {
+            long start = positions.getStartPosition(unit, node);
+            long end = positions.getEndPosition(unit, node);
+            if (start >= 0) {
+                long spanKey = (start << 32) ^ (end & 0xffffffffL);
+                if (seenBusinessMapSpans.add(spanKey)) {
+                    businessMapCount++;
+                }
+            }
+        }
+
+        private void checkRawMapType(Tree typeTree) {
+            if (isRawMapType(typeTree)) {
+                recordBusinessMapSpan(typeTree);
+            }
+        }
+
+        private boolean isRawMapType(Tree typeTree) {
+            if (typeTree == null) {
+                return false;
+            }
+            Tree unwrapped = unwrapAnnotated(typeTree);
+            if (unwrapped instanceof ParameterizedTypeTree) {
+                return false;
+            }
+            return isJavaUtilMapBase(unwrapped);
         }
 
         @Override
