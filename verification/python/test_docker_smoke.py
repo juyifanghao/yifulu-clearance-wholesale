@@ -135,6 +135,16 @@ class DockerSmokeUnitTests(unittest.TestCase):
         self.assertIn("uses: actions/upload-artifact@v4", qg)
         self.assertIn("needs: quality-gate", qg)
         self.assertIn("python -m unittest discover -s verification/python", qg)
+        # 本地自托管 Runner 只能经手动触发显式选择；PR / push 默认必须走 GitHub 托管机器。
+        self.assertIn(
+            "runs-on: ${{ inputs.runner == 'thinkpad' && "
+            "fromJSON('[\"self-hosted\",\"linux\",\"x64\",\"thinkpad-e565\"]') || 'ubuntu-latest' }}",
+            qg,
+        )
+        self.assertIn("default: github-hosted", qg)
+        self.assertEqual(qg.count("self-hosted"), 1, "Self-hosted runner must only be reachable via the manual input")
+        for workflow in (pg, apifox):
+            self.assertNotIn("self-hosted", workflow, "Only Quality Gate may opt into the local runner")
 
         self.assertNotIn("branches: [main]", pg, "PR Governance must also run on Stacked PRs")
         self.assertNotIn("\n  push:\n", apifox, "Manual Apifox workflow must not race Quality Gate on push")

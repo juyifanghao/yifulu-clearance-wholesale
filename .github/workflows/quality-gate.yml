@@ -5,18 +5,27 @@ name: Quality Gate
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "运行机器：github-hosted（默认）或 thinkpad（本地自托管 Runner，仅手动触发可选）"
+        type: choice
+        options: [github-hosted, thinkpad]
+        default: github-hosted
 
 permissions:
   contents: read
 
 concurrency:
-  group: quality-gate-${{ github.ref }}
+  # 手动选择 thinkpad 的运行单独成组，不阻塞 main 上 GitHub 托管机器的常规门禁。
+  group: quality-gate-${{ github.ref }}-${{ inputs.runner || 'github-hosted' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   quality-gate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # PR / push 事件没有 inputs，始终走 GitHub 托管机器；
+    # 只有手动触发并显式选择 thinkpad 时才派发到本地自托管 Runner。
+    runs-on: ${{ inputs.runner == 'thinkpad' && fromJSON('["self-hosted","linux","x64","thinkpad-e565"]') || 'ubuntu-latest' }}
+    timeout-minutes: ${{ inputs.runner == 'thinkpad' && 90 || 35 }}
     outputs:
       openapi_changed: ${{ steps.detect-openapi.outputs.changed }}
 
