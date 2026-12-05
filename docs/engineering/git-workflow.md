@@ -237,6 +237,7 @@ PR 必须区分以下状态，不能相互替代：
 - **远端 CI 门禁**：
   - `PR Governance`（`.github/workflows/pr-governance.yml`）：秒级校验 PR 标题符合 Conventional Commits、分支命名合规、禁止提交运行态/构建产物/密钥文件，并在 Job Summary 自动标注高危区、热点文件与手工代码行数预算（同时覆盖 Stacked PR）；
   - `Quality Gate`（`.github/workflows/quality-gate.yml`）：全量编译、契约一致、真实 MySQL 并发、无头浏览器 E2E、生产 Docker 镜像真实构建与硬化容器冒烟、失败诊断报告归档，以及 `main` 门禁通过后的 Apifox 自动同步。
+    - 运行机器：PR 与 push 一律使用 GitHub 托管机器（`ubuntu-latest`）。仅在手动触发（Actions 页面 Run workflow，或 `gh workflow run quality-gate.yml -f runner=thinkpad`）并显式选择 `thinkpad` 时，才派发到本地自托管 Runner（标签 `thinkpad-e565`，超时 90 分钟）；该 Runner 离线时任务会排队等待，不会自动回落到托管机器。
 - **本地 Git Hooks（`.githooks/`，弥补 GitHub Free 私有库无服务端 Branch Protection）**：运行 `python tools/worktree.py setup-hooks` 后自动生效：
   - `pre-commit`：拦截直接向 `main` 提交，拦截误入库的 `runtime-data/`、`verification/results/`、`static/console/`、`dist/`、`.env`、`*.key`/`*.pem` 等文件，并提醒不在主目录直接做功能提交；
   - `commit-msg`：按本规范校验 Conventional Commits 标题并拦截 `wip`/`fix bug` 等无效标题；
