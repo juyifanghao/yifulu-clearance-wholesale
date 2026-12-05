@@ -412,13 +412,21 @@ test("W2C-10a invariant 1: CheckoutModal handleSyncLivePayment enforces synchron
   const { container, createTrackedRoot } = installFakeDom(t);
   const { CheckoutModal, storefrontApi } = sharedRunner;
 
+  // Part A: WECHAT-locked SELF_OPERATED order — double-click mutex on queryWechatPayment + bank form hidden by channel lock
   const queryDeferred = createDeferred();
   let queryWechatCalls = 0;
-  let loadOrderCalls = 0;
-  let submitBankCalls = 0;
-  let orderPaidCalls = 0;
+  let lockedLoadOrderCalls = 0;
+  let lockedOrderPaidCalls = 0;
 
-  const order = makeOrder({ id: "ORD-LIVE-SYNC-1", merchantId: "M-SELF", sellerType: "SELF_OPERATED" });
+  const lockedOrder = makeOrder({ id: "ORD-LIVE-SYNC-1", merchantId: "M-SELF", sellerType: "SELF_OPERATED" });
+
+  // Part B: Unlocked SELF_OPERATED order (no existing payment yet) — cross-channel submittingRef mutex between live WeChat sync and bank voucher submit
+  const unlockedOrderDeferred = createDeferred();
+  let unlockedLoadOrderCalls = 0;
+  let submitBankCalls = 0;
+  let unlockedOrderPaidCalls = 0;
+
+  const unlockedOrder = makeOrder({ id: "ORD-LIVE-SYNC-UNLOCKED", merchantId: "M-SELF", sellerType: "SELF_OPERATED" });
 
   patchObject(t, storefrontApi, {
     health: async () => ({
@@ -429,7 +437,7 @@ test("W2C-10a invariant 1: CheckoutModal handleSyncLivePayment enforces synchron
       bankTransfer: true,
     }),
     loadBuyerPayments: async () => [
-      { id: "PAY-WECHAT-1", orderId: order.id, channel: "WECHAT", status: "PENDING" },
+      { id: "PAY-WECHAT-1", orderId: lockedOrder.id, channel: "WECHAT", status: "PENDING" },
     ],
     loadShop: async () => ({
       id: "M-SELF",
@@ -442,9 +450,13 @@ test("W2C-10a invariant 1: CheckoutModal handleSyncLivePayment enforces synchron
       queryWechatCalls += 1;
       return queryDeferred.promise;
     },
-    loadOrderDetail: async () => {
-      loadOrderCalls += 1;
-      return { ...order, paymentState: "PAID" };
+    loadOrderDetail: async (orderId) => {
+      if (orderId === lockedOrder.id) {
+        lockedLoadOrderCalls += 1;
+        return { ...lockedOrder, paymentState: "PAID" };
+      }
+      unlockedLoadOrderCalls += 1;
+      return unlockedOrderDeferred.promise;
     },
     submitBankVoucher: async () => {
       submitBankCalls += 1;
@@ -452,16 +464,16 @@ test("W2C-10a invariant 1: CheckoutModal handleSyncLivePayment enforces synchron
     },
   });
 
-  const root = createTrackedRoot();
+  const lockedRoot = createTrackedRoot();
 
   await act(async () => {
-    root.render(
+    lockedRoot.render(
       createElement(CheckoutModal, {
         user: makeUser("U-1", "buyer1"),
-        initialOrder: order,
+        initialOrder: lockedOrder,
         onClose: () => {},
         onOrderPaid: () => {
-          orderPaidCalls += 1;
+          lockedOrderPaidCalls += 1;
         },
         onViewOrderInCenter: () => {},
         onNotify: () => {},
@@ -470,19 +482,24 @@ test("W2C-10a invariant 1: CheckoutModal handleSyncLivePayment enforces synchron
     await flushMicrotasks();
   });
 
-  const syncBtn = findAll(
+  const lockedSyncBtn = findAll(
     container,
     (el) => el.tagName === "BUTTON" && el.textContent.includes("我已完成微信支付 · 同步状态"),
   )[0];
-  assert.ok(syncBtn, "live WeChat sync button should render");
+  assert.ok(lockedSyncBtn, "live WeChat sync button should render on WECHAT-locked order");
+  assert.equal(
+    findAll(container, (el) => el.className.includes("sf-voucher-form")).length,
+    0,
+    "bank voucher form must NOT render when existingPayment.channel === WECHAT",
+  );
 
   // Two synchronous invocations before React re-renders disabled={true}
-  const onClick = getReactProps(syncBtn).onClick;
-  assert.equal(typeof onClick, "function");
+  const lockedOnClick = getReactProps(lockedSyncBtn).onClick;
+  assert.equal(typeof lockedOnClick, "function");
 
   await act(async () => {
-    onClick();
-    onClick();
+    lockedOnClick();
+    lockedOnClick();
     await flushMicrotasks();
   });
 
@@ -492,9 +509,58 @@ test("W2C-10a invariant 1: CheckoutModal handleSyncLivePayment enforces synchron
     "synchronous double-click on live payment sync must only issue 1 queryWechatPayment request",
   );
 
-  // While live WeChat sync is still pending, concurrent bank voucher form submit must also be blocked by submittingRef
+  await act(async () => {
+    queryDeferred.resolve({ status: "PAID" });
+    await flushMicrotasks();
+  });
+
+  assert.equal(lockedLoadOrderCalls, 1, "loadOrderDetail should be called exactly once for WECHAT-locked order");
+  assert.equal(lockedOrderPaidCalls, 1, "onOrderPaid should fire exactly once for WECHAT-locked order");
+
+  await act(async () => {
+    lockedRoot.unmount();
+  });
+
+  // Part B: Unlocked SELF_OPERATED order where live WeChat sync and bank voucher form legitimately coexist
+  const unlockedRoot = createTrackedRoot();
+  await act(async () => {
+    unlockedRoot.render(
+      createElement(CheckoutModal, {
+        user: makeUser("U-1", "buyer1"),
+        initialOrder: unlockedOrder,
+        onClose: () => {},
+        onOrderPaid: () => {
+          unlockedOrderPaidCalls += 1;
+        },
+        onViewOrderInCenter: () => {},
+        onNotify: () => {},
+      }),
+    );
+    await flushMicrotasks();
+  });
+
+  const unlockedSyncBtn = findAll(
+    container,
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("我已完成微信支付 · 同步状态"),
+  )[0];
+  assert.ok(unlockedSyncBtn, "live WeChat sync button should render on unlocked SELF_OPERATED order");
   const voucherForm = findAll(container, (el) => el.className.includes("sf-voucher-form"))[0];
-  assert.ok(voucherForm, "precondition: bank voucher form should be open in live self-operated mode");
+  assert.ok(voucherForm, "precondition: bank voucher form should be open in live self-operated mode when channel is unlocked");
+
+  const unlockedOnClick = getReactProps(unlockedSyncBtn).onClick;
+  await act(async () => {
+    unlockedOnClick();
+    unlockedOnClick();
+    await flushMicrotasks();
+  });
+
+  assert.equal(
+    unlockedLoadOrderCalls,
+    1,
+    "synchronous double-click on unlocked live payment sync must only issue 1 loadOrderDetail request",
+  );
+
+  // While live WeChat sync is still pending, concurrent bank voucher form submit must also be blocked by submittingRef
   await act(async () => {
     getReactProps(voucherForm).onSubmit({ preventDefault() {} });
     await flushMicrotasks();
@@ -513,12 +579,12 @@ test("W2C-10a invariant 1: CheckoutModal handleSyncLivePayment enforces synchron
 
   // Resolve the single in-flight sync and verify exactly 1 order load + 1 onOrderPaid
   await act(async () => {
-    queryDeferred.resolve({ status: "PAID" });
+    unlockedOrderDeferred.resolve({ ...unlockedOrder, paymentState: "PAID" });
     await flushMicrotasks();
   });
 
-  assert.equal(loadOrderCalls, 1, "loadOrderDetail should be called exactly once");
-  assert.equal(orderPaidCalls, 1, "onOrderPaid should fire exactly once");
+  assert.equal(unlockedLoadOrderCalls, 1, "loadOrderDetail should be called exactly once");
+  assert.equal(unlockedOrderPaidCalls, 1, "onOrderPaid should fire exactly once");
   assert.equal(submitBankCalls, 0);
 });
 
