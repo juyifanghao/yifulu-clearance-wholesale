@@ -312,14 +312,17 @@ final class InMemoryRelationalKernelHarness
     public Optional<KernelCommandReceipt> findForUpdate(String commandName, String idempotencyKey) {
         CompositeKey key = new CompositeKey(commandName, idempotencyKey);
         TxWorkspace tx = activeTx.get();
-        if (tx != null && !tx.readOnly) {
-            ReentrantLock lock = rowLocks.computeIfAbsent(key, unused -> new ReentrantLock());
-            if (!lock.isHeldByCurrentThread()) {
-                lock.lock();
-                tx.acquiredLocks.add(lock);
-            }
+        if (tx != null && tx.stagedReceipts.containsKey(key)) {
+            return Optional.of(tx.stagedReceipts.get(key));
         }
-        return find(commandName, idempotencyKey);
+        // 对齐 InnoDB 间隙锁语义：目标行不存在时不阻塞其他事务并发推进至 tryAcquirePending 唯一键抢占点。
+        if (!committedReceipts.containsKey(key)) {
+            return Optional.empty();
+        }
+        if (tx != null && !tx.readOnly) {
+            acquireRowLock(tx, key);
+        }
+        return Optional.ofNullable(committedReceipts.get(key));
     }
 
     @Override
@@ -329,9 +332,18 @@ final class InMemoryRelationalKernelHarness
         if (activeClaims.putIfAbsent(key, Boolean.TRUE) != null) {
             return false;
         }
+        acquireRowLock(tx, key);
         tx.claimedPendingKeys.add(key);
         tx.stagedReceipts.put(key, pendingReceipt);
         return true;
+    }
+
+    private void acquireRowLock(TxWorkspace tx, CompositeKey key) {
+        ReentrantLock lock = rowLocks.computeIfAbsent(key, unused -> new ReentrantLock());
+        if (!lock.isHeldByCurrentThread()) {
+            lock.lock();
+            tx.acquiredLocks.add(lock);
+        }
     }
 
     @Override
@@ -346,7 +358,7 @@ final class InMemoryRelationalKernelHarness
         CompositeKey key = new CompositeKey(commandName, idempotencyKey);
         KernelCommandReceipt current = find(commandName, idempotencyKey)
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.VERSION_CONFLICT));
-        if (current.version() != expectedVersion) {
+        if (current.version() != expectedVersion || !current.status().canTransitionTo(ReceiptStatus.SUCCEEDED)) {
             throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
         }
         KernelCommandReceipt next = new KernelCommandReceipt(
@@ -378,7 +390,7 @@ final class InMemoryRelationalKernelHarness
         CompositeKey key = new CompositeKey(commandName, idempotencyKey);
         KernelCommandReceipt current = find(commandName, idempotencyKey)
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.VERSION_CONFLICT));
-        if (current.version() != expectedVersion) {
+        if (current.version() != expectedVersion || !current.status().canTransitionTo(ReceiptStatus.UNKNOWN_OUTCOME)) {
             throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
         }
         KernelCommandReceipt next = new KernelCommandReceipt(
@@ -410,7 +422,7 @@ final class InMemoryRelationalKernelHarness
         CompositeKey key = new CompositeKey(commandName, idempotencyKey);
         KernelCommandReceipt current = find(commandName, idempotencyKey)
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.VERSION_CONFLICT));
-        if (current.version() != expectedVersion) {
+        if (current.version() != expectedVersion || !current.status().canTransitionTo(ReceiptStatus.FAILED)) {
             throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
         }
         KernelCommandReceipt next = new KernelCommandReceipt(

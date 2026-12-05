@@ -23,6 +23,7 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.ErrorCategory;
 import com.yifulu.market.types.ErrorCode;
+import com.yifulu.market.cases.CommandExecutionOutcome;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -30,12 +31,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -464,7 +465,6 @@ class CommandKernelConformanceTest {
     void eightConcurrentThreadsWithSameIdempotencyKeyExecuteSideEffectExactlyOnce() throws Exception {
         int threadCount = 8;
         AtomicInteger sideEffectCount = new AtomicInteger();
-        CountDownLatch insideHandlerPause = new CountDownLatch(1);
         CommandBus bus = CommandBus.builder()
                 .txRunner(harness)
                 .receiptStore(harness)
@@ -491,7 +491,6 @@ class CommandKernelConformanceTest {
                     @Override
                     public OrderCreatedView handle(CommandContext<PlaceOrderCmd> context) {
                         int seq = sideEffectCount.incrementAndGet();
-                        insideHandlerPause.countDown();
                         try {
                             Thread.sleep(30L);
                         } catch (InterruptedException interrupted) {
@@ -600,13 +599,153 @@ class CommandKernelConformanceTest {
         assertTrue(harness.committedAudits().isEmpty());
         assertTrue(harness.committedOutbox().isEmpty());
 
-        // 恢复正常后执行成功，再以错误响应类型重放 -> IDEMPOTENCY_TYPE_CONFLICT
+        // 恢复正常后执行成功，再以错误响应类型重放 -> IDEMPOTENCY_TYPE_CONFLICT（且记录 UNKNOWN）
         bus.execute(CommandId.ORDER_PLACE, buyerA, "idem-atomic-1",
                 new PlaceOrderCmd("quote_atom", "mch_01", 7200L), OrderCreatedView.class);
-        BusinessException typeConflict = assertThrows(BusinessException.class, () -> bus.execute(
-                CommandId.ORDER_PLACE, buyerA, "idem-atomic-1",
-                new PlaceOrderCmd("quote_atom", "mch_01", 7200L), MerchantApprovedView.class));
-        assertEquals(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT.code(), typeConflict.code());
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException typeConflict = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-atomic-1",
+                    new PlaceOrderCmd("quote_atom", "mch_01", 7200L), MerchantApprovedView.class));
+            assertEquals(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT.code(), typeConflict.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+    }
+
+    /** 场景 9b & 反例 D：验证 tryAcquirePending 唯一键碰撞后进入 handleContendedClaim 恢复，及恢复读库故障时保留 409。 */
+    @Test
+    void contendedTryAcquirePendingRecoversSucceededAndPreservesRetryableConflictOnReadOnlyFailure() {
+        AtomicInteger handlerCalls = new AtomicInteger();
+        AtomicBoolean injectWinnerInGuard = new AtomicBoolean(true);
+        AtomicBoolean injectPendingInGuard = new AtomicBoolean(false);
+        PlaceOrderCmd cmd = new PlaceOrderCmd("quote_contend", "mch_01", 5500L);
+
+        CommandBus bus = CommandBus.builder()
+                .txRunner(harness)
+                .receiptStore(harness)
+                .auditPort(harness)
+                .outboxPort(harness)
+                .authenticator(harness)
+                .clock(FIXED_CLOCK)
+                .register(new CommandHandler<PlaceOrderCmd, OrderCreatedView>() {
+                    @Override
+                    public CommandId commandId() {
+                        return CommandId.ORDER_PLACE;
+                    }
+
+                    @Override
+                    public Class<OrderCreatedView> resultType() {
+                        return OrderCreatedView.class;
+                    }
+
+                    @Override
+                    public void guard(CommandContext<PlaceOrderCmd> context) {
+                        harness.requirePermission(context.actor(), PermissionCatalog.MERCHANT_ORDER_READ);
+                        if (injectWinnerInGuard.compareAndSet(true, false)) {
+                            // 模拟并发事务在 findForUpdate 返回空之后、tryAcquirePending 之前抢先落盘 SUCCEEDED
+                            String resultJson = "{\"orderId\":\"ord_winner\",\"quoteId\":\"quote_contend\","
+                                    + "\"merchantId\":\"mch_01\",\"amountCents\":5500,\"ownerId\":\"user_buyer_a\"}";
+                            harness.seedCommittedReceipt(KernelCommandReceipt.succeeded(
+                                    "rcpt_winner",
+                                    context.commandName(),
+                                    context.idempotencyKey(),
+                                    context.actor().userId(),
+                                    context.requestHash(),
+                                    OrderCreatedView.class.getName(),
+                                    resultJson,
+                                    FIXED_NOW));
+                        } else if (injectPendingInGuard.compareAndSet(true, false)) {
+                            harness.seedCommittedReceipt(KernelCommandReceipt.pending(
+                                    "rcpt_in_flight",
+                                    context.commandName(),
+                                    context.idempotencyKey(),
+                                    context.actor().userId(),
+                                    context.requestHash(),
+                                    "",
+                                    FIXED_NOW));
+                        }
+                    }
+
+                    @Override
+                    public OrderCreatedView handle(CommandContext<PlaceOrderCmd> context) {
+                        handlerCalls.incrementAndGet();
+                        return new OrderCreatedView("ord_loser", "quote_contend", "mch_01", 5500L, buyerA.userId());
+                    }
+                })
+                .build();
+
+        // 分支 A：tryAcquirePending 返回 false -> handleContendedClaim 查到 SUCCEEDED -> 走现时重鉴权返回 replayed=true
+        CommandResult<OrderCreatedView> recovered = bus.execute(
+                CommandId.ORDER_PLACE, buyerA, "idem-contend-win", cmd, OrderCreatedView.class);
+        assertTrue(recovered.replayed());
+        assertEquals("ord_winner", recovered.value().orderId());
+        assertEquals(0, handlerCalls.get());
+
+        // 分支 B（反例 D）：tryAcquirePending 碰撞且对端未提交 + readOnly 恢复读库故障 -> 必须保留 409 DATABASE_RETRYABLE_CONFLICT
+        injectPendingInGuard.set(true);
+        harness.failNextReadOnly(new IllegalStateException("Replica DB unreachable"));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException retryable = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-contend-dblfail", cmd, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.DATABASE_RETRYABLE_CONFLICT.code(), retryable.code());
+            assertEquals(1, retryable.getSuppressed().length);
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(0, handlerCalls.get());
+    }
+
+    /** 场景 12b：历史回执 resultType 漂移触发回执层 IDEMPOTENCY_TYPE_CONFLICT；认证先于类型校验；信封裁剪与嵌套作用域。 */
+    @Test
+    void legacyReceiptTypeMismatchAuthPrecedenceEnvelopeTrimmingAndNestedOutcomeScope() {
+        AtomicInteger handlerCalls = new AtomicInteger();
+        CommandBus bus = createOrderPlaceBus(handlerCalls, false);
+        PlaceOrderCmd cmd = new PlaceOrderCmd("quote_legacy", "mch_01", 3200L);
+        String requestHash = bus.fingerprintPort().fingerprint(cmd);
+
+        harness.seedCommittedReceipt(KernelCommandReceipt.succeeded(
+                "rcpt_legacy_type",
+                CommandId.ORDER_PLACE.receiptAction(),
+                "idem-legacy-type",
+                buyerA.userId(),
+                requestHash,
+                "com.yifulu.market.legacy.OldOrderView",
+                "{}",
+                FIXED_NOW));
+
+        // 历史回执 resultType 与当前处理器不匹配 -> 必须触发回执层 IDEMPOTENCY_TYPE_CONFLICT
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException mismatch = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-legacy-type", cmd, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT.code(), mismatch.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+
+        // 账号禁用状态下传入错误 expectedResultType -> 必须先报 ACCOUNT_DISABLED（403）而非泄露类型冲突
+        harness.setUserEnabled(buyerA.userId(), false);
+        try {
+            BusinessException disabled = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-auth-first", cmd, MerchantApprovedView.class));
+            assertEquals(CommonErrorCode.ACCOUNT_DISABLED.code(), disabled.code());
+        } finally {
+            harness.setUserEnabled(buyerA.userId(), true);
+        }
+
+        // CommandEnvelope 紧凑构造器自动 strip 首尾空白
+        CommandEnvelope<PlaceOrderCmd> rawEnvelope = new CommandEnvelope<>(
+                CommandId.ORDER_PLACE, buyerA, "  idem-trimmed  ", "  " + requestHash + "  ", cmd);
+        assertEquals("idem-trimmed", rawEnvelope.idempotencyKey());
+        assertEquals(requestHash, rawEnvelope.requestHash());
+
+        // KernelOutcomeScope 嵌套开启/关闭恢复外层结论
+        try (KernelOutcomeScope outer = KernelOutcomeScope.open()) {
+            KernelOutcomeScope.recordCurrent(CommandExecutionOutcome.committed(false));
+            assertEquals(TxOutcome.COMMITTED, outer.txOutcome());
+            try (KernelOutcomeScope inner = KernelOutcomeScope.open()) {
+                assertEquals(TxOutcome.UNKNOWN, inner.txOutcome());
+                KernelOutcomeScope.recordCurrent(CommandExecutionOutcome.REJECTED_OUTCOME);
+                assertEquals(TxOutcome.REJECTED, inner.txOutcome());
+            }
+            assertEquals(TxOutcome.COMMITTED, outer.txOutcome());
+        }
     }
 
     private CommandBus createOrderPlaceBus(AtomicInteger handlerCalls, boolean withReceiptGuard) {

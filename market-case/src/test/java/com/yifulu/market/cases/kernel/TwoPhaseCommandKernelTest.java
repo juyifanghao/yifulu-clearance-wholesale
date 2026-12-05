@@ -55,12 +55,15 @@ class TwoPhaseCommandKernelTest {
 
     private InMemoryRelationalKernelHarness harness;
     private Actor operator;
+    private Actor otherOperator;
 
     @BeforeEach
     void setUp() {
         harness = new InMemoryRelationalKernelHarness();
         operator = new Actor("user_shipper");
+        otherOperator = new Actor("user_shipper_other");
         harness.registerUser(operator.userId(), true, PermissionCatalog.MERCHANT_ORDER_SHIP);
+        harness.registerUser(otherOperator.userId(), true, PermissionCatalog.MERCHANT_ORDER_SHIP);
     }
 
     /** 场景 8a：两阶段正常返回——TX1 释放后再外呼，TX2 推进 SUCCEEDED，重放零外呼。 */
@@ -169,6 +172,12 @@ class TwoPhaseCommandKernelTest {
         assertEquals(1, reconcileCalls.get());
         harness.grantPermission(operator.userId(), PermissionCatalog.MERCHANT_ORDER_SHIP);
 
+        // 跨操作人（即使拥有相同发货权限）探测 UNKNOWN_OUTCOME 必须被 403 拦截且不得触发 reconcilePending
+        BusinessException crossActorUnknown = assertThrows(BusinessException.class, () -> bus.execute(
+                CommandId.ISSUE_WAYBILL, otherOperator, "idem-wb-timeout", cmd, WaybillIssuedView.class));
+        assertEquals(CommonErrorCode.FORBIDDEN.code(), crossActorUnknown.code());
+        assertEquals(1, reconcileCalls.get());
+
         // 第 3 次同键重试：外部查单返回 CONFIRMED -> 收敛为 SUCCEEDED（彻底解决 GAP-RECEIPT-01/02 卡死）
         nextReconcile.set(ReconcileOutcome.confirmed(new CarrierWaybillFact("SF999888", "https://label/sf999888")));
         CommandResult<WaybillIssuedView> converged = bus.execute(
@@ -192,6 +201,77 @@ class TwoPhaseCommandKernelTest {
         assertTrue(finalReplay.replayed());
         assertEquals(converged.value(), finalReplay.value());
         assertEquals(2, reconcileCalls.get());
+    }
+
+    /** 场景 8d（MUST-FIX 4）：两阶段 SUCCEEDED 终态重放必须严格校验现时重鉴权（含/不含 receiptGuard）、跨操作人隔离与载荷指纹。 */
+    @Test
+    void succeededReplayEnforcesReAuthCrossActorIsolationAndFingerprintWithReceiptGuard() {
+        verifySucceededReplaySecurity(true, "ord_sec_with_guard", "idem-wb-sec-guard");
+    }
+
+    @Test
+    void succeededReplayEnforcesAuthorizeFallbackCrossActorIsolationAndFingerprintWithoutReceiptGuard() {
+        verifySucceededReplaySecurity(false, "ord_sec_no_guard", "idem-wb-sec-noguard");
+    }
+
+    private void verifySucceededReplaySecurity(boolean withReceiptGuard, String orderId, String idempotencyKey) {
+        AtomicInteger reserveCalls = new AtomicInteger();
+        AtomicInteger externalCalls = new AtomicInteger();
+        AtomicInteger reconcileCalls = new AtomicInteger();
+        CommandBus bus = createWaybillBus(
+                reserveCalls,
+                externalCalls,
+                reconcileCalls,
+                intent -> new CarrierWaybillFact("SF_SEC_1", "https://label/sec"),
+                (intent, receipt) -> ReconcileOutcome.stillUnknown(FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN),
+                withReceiptGuard);
+
+        harness.putBusinessState("order:" + orderId, "PAID");
+        WaybillIssueCmd cmd = new WaybillIssueCmd(orderId, "mch_01", "SF");
+        CommandResult<WaybillIssuedView> first = bus.execute(
+                CommandId.ISSUE_WAYBILL, operator, idempotencyKey, cmd, WaybillIssuedView.class);
+        assertFalse(first.replayed());
+
+        // 1. 合法操作人原样重放成功（即使订单已变为 WAYBILL_ISSUED，不撞首次 guard）
+        CommandResult<WaybillIssuedView> okReplay = bus.execute(
+                CommandId.ISSUE_WAYBILL, operator, idempotencyKey, cmd, WaybillIssuedView.class);
+        assertTrue(okReplay.replayed());
+        assertEquals(first.value(), okReplay.value());
+
+        // 2. 撤销权限后重放 SUCCEEDED -> 必须被 receiptGuard / authorize 403 拦截
+        harness.revokePermission(operator.userId(), PermissionCatalog.MERCHANT_ORDER_SHIP);
+        try {
+            BusinessException revoked = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, idempotencyKey, cmd, WaybillIssuedView.class));
+            assertEquals(CommonErrorCode.FORBIDDEN.code(), revoked.code());
+        } finally {
+            harness.grantPermission(operator.userId(), PermissionCatalog.MERCHANT_ORDER_SHIP);
+        }
+
+        // 3. 禁用账号后重放 SUCCEEDED -> 必须被 authenticate 拦截报 ACCOUNT_DISABLED
+        harness.setUserEnabled(operator.userId(), false);
+        try {
+            BusinessException disabled = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, idempotencyKey, cmd, WaybillIssuedView.class));
+            assertEquals(CommonErrorCode.ACCOUNT_DISABLED.code(), disabled.code());
+        } finally {
+            harness.setUserEnabled(operator.userId(), true);
+        }
+
+        // 4. 跨操作人（即使拥有相同发货权限）重放 SUCCEEDED -> 必须被 requireMatchingActor 403 拦截
+        BusinessException crossActor = assertThrows(BusinessException.class, () -> bus.execute(
+                CommandId.ISSUE_WAYBILL, otherOperator, idempotencyKey, cmd, WaybillIssuedView.class));
+        assertEquals(CommonErrorCode.FORBIDDEN.code(), crossActor.code());
+
+        // 5. 同操作人篡改载荷重放 SUCCEEDED -> 必须报 409 IDEMPOTENCY_CONFLICT
+        WaybillIssueCmd tampered = new WaybillIssueCmd(orderId, "mch_01", "YTO");
+        BusinessException conflict = assertThrows(BusinessException.class, () -> bus.execute(
+                CommandId.ISSUE_WAYBILL, operator, idempotencyKey, tampered, WaybillIssuedView.class));
+        assertEquals(CommonErrorCode.IDEMPOTENCY_CONFLICT.code(), conflict.code());
+
+        assertEquals(1, reserveCalls.get());
+        assertEquals(1, externalCalls.get());
+        assertEquals(0, reconcileCalls.get());
     }
 
     /** 场景 13d & 13e：外部查单明确失败时安全释放预占并落盘 FAILED；进程崩溃遗留 PENDING 回执同样可通过 reconcilePending 恢复。 */
@@ -382,6 +462,16 @@ class TwoPhaseCommandKernelTest {
             AtomicInteger reconcileCalls,
             ExternalCallFn externalCallFn,
             ReconcileFn reconcileFn) {
+        return createWaybillBus(reserveCalls, externalCalls, reconcileCalls, externalCallFn, reconcileFn, true);
+    }
+
+    private CommandBus createWaybillBus(
+            AtomicInteger reserveCalls,
+            AtomicInteger externalCalls,
+            AtomicInteger reconcileCalls,
+            ExternalCallFn externalCallFn,
+            ReconcileFn reconcileFn,
+            boolean withReceiptGuard) {
         return CommandBus.builder()
                 .txRunner(harness)
                 .receiptStore(harness)
@@ -421,6 +511,9 @@ class TwoPhaseCommandKernelTest {
 
                             @Override
                             public Optional<ReceiptReplayGuard<WaybillIssueCmd, WaybillIssuedView>> receiptGuard() {
+                                if (!withReceiptGuard) {
+                                    return Optional.empty();
+                                }
                                 return Optional.of((context, committed) -> harness.requirePermission(
                                         context.actor(), PermissionCatalog.MERCHANT_ORDER_SHIP));
                             }

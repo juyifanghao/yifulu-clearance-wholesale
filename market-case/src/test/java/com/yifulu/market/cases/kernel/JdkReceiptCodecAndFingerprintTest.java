@@ -57,6 +57,34 @@ class JdkReceiptCodecAndFingerprintTest {
     }
 
     @Test
+    void serializerSupportsShortByteEmptyOptionalAndNumericMapKeys() {
+        record NumericPayload(
+                short primitiveShort,
+                Short boxedShort,
+                byte primitiveByte,
+                Byte boxedByte,
+                Optional<String> emptyNote,
+                Map<Integer, String> intKeyMap,
+                Map<Long, String> longKeyMap,
+                Map<ReceiptStatus, Integer> enumKeyMap) {}
+
+        SimpleJdkReceiptSerializer serializer = new SimpleJdkReceiptSerializer();
+        NumericPayload original = new NumericPayload(
+                (short) 12,
+                Short.valueOf((short) -34),
+                (byte) 7,
+                Byte.valueOf((byte) 120),
+                Optional.empty(),
+                Map.of(10, "ten", 2, "two"),
+                Map.of(90000000001L, "big"),
+                Map.of(ReceiptStatus.PENDING, 1, ReceiptStatus.SUCCEEDED, 2));
+
+        String json = serializer.serialize(original);
+        NumericPayload decoded = serializer.deserialize(json, NumericPayload.class);
+        assertEquals(original, decoded);
+    }
+
+    @Test
     void fingerprintIsDeterministicAcrossSetAndMapIterationOrders() {
         Sha256PayloadFingerprint fingerprinter = new Sha256PayloadFingerprint();
 
