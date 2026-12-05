@@ -86,13 +86,17 @@ export function useWorkspaceDatasets({
   }, [products]);
 
   const workspaceScopeKey = `${liveUser?.id ?? "anon"}:${workspace}:${currentMerchant?.id ?? "none"}`;
+  const workspaceScopeKeyRef = useRef(workspaceScopeKey);
 
   const bumpWorkspaceEpoch = useCallback(() => {
     workspaceEpochRef.current += 1;
     dashboardRefreshSeqRef.current += 1;
   }, []);
 
-  useEffect(bumpWorkspaceEpoch, [workspaceScopeKey, bumpWorkspaceEpoch]);
+  useEffect(() => {
+    workspaceScopeKeyRef.current = workspaceScopeKey;
+    bumpWorkspaceEpoch();
+  }, [workspaceScopeKey, bumpWorkspaceEpoch]);
 
   const clearLiveDatasets = useCallback(() => {
     productsRef.current = [];
@@ -348,6 +352,7 @@ export function useWorkspaceDatasets({
   );
 
   const refreshDashboardSummary = useCallback(() => {
+    if (workspaceScopeKeyRef.current !== workspaceScopeKey) return;
     const target = resolveDashboardRefreshTarget({
       isLive: api.isLive(),
       hasLiveUser: Boolean(liveUser),
@@ -370,10 +375,11 @@ export function useWorkspaceDatasets({
         }
       })
       .catch(() => undefined);
-  }, [liveUser, sessionChecking, workspace, currentMerchant?.id, access, dashboardWindow]);
+  }, [workspaceScopeKey, liveUser, sessionChecking, workspace, currentMerchant?.id, access, dashboardWindow]);
 
   const saveProduct = useCallback(
     (product: Product) => {
+      if (workspaceScopeKeyRef.current !== workspaceScopeKey) return;
       productsRef.current = [product, ...productsRef.current];
       setProducts((items) => [product, ...items]);
       if (api.isLive()) {
@@ -390,7 +396,7 @@ export function useWorkspaceDatasets({
         "success",
       );
     },
-    [notify, refreshDashboardSummary],
+    [workspaceScopeKey, notify, refreshDashboardSummary],
   );
   const updateStatus = useCallback(
     async (product: Product, status: ProductStatus): Promise<boolean> => {
@@ -440,6 +446,7 @@ export function useWorkspaceDatasets({
   }, []);
   const updateProduct = useCallback(
     (updated: Product) => {
+      if (workspaceScopeKeyRef.current !== workspaceScopeKey) return;
       const previousProduct = productsRef.current.find((item) => item.id === updated.id);
       productsRef.current = replaceById(productsRef.current, updated);
       setProducts((items) => replaceById(items, updated));
@@ -451,10 +458,11 @@ export function useWorkspaceDatasets({
         refreshDashboardSummary();
       }
     },
-    [refreshDashboardSummary],
+    [workspaceScopeKey, refreshDashboardSummary],
   );
   const replaceMerchantProducts = useCallback(
     (targetMerchantId: string, next: Product[]) => {
+      if (workspaceScopeKeyRef.current !== workspaceScopeKey) return;
       setProducts((items) => {
         const merged = [...items.filter((item) => item.merchantId !== targetMerchantId), ...next];
         productsRef.current = merged;
@@ -462,7 +470,7 @@ export function useWorkspaceDatasets({
       });
       refreshDashboardSummary();
     },
-    [refreshDashboardSummary],
+    [workspaceScopeKey, refreshDashboardSummary],
   );
   const updateAfterSales = useCallback((updated: AfterSalesItem) => {
     setAfterSalesList((items) => replaceById(items, updated));

@@ -535,6 +535,9 @@ test("issue #300: merchant updateProduct reconciles lowStockItems synchronously,
   assert.equal(loadDashboardCall.mock.callCount(), countBeforeMutations + 3);
 
   // 5) Merchant/workspace epoch switch mid-flight discards stale merchant A dashboard response
+  const staleMerchantAUpdateProduct = probe.value.updateProduct;
+  const staleMerchantASaveProduct = probe.value.saveProduct;
+  const staleMerchantAReplaceProducts = probe.value.replaceMerchantProducts;
   const staleMerchantARefresh = deferred();
   nextDashboardImpl = () => staleMerchantARefresh.promise;
   act(() => {
@@ -570,6 +573,27 @@ test("issue #300: merchant updateProduct reconciles lowStockItems synchronously,
       lowStockItems: 99,
     });
   });
+  assert.equal(probe.value.dashboardSummary?.merchantId, "b");
+  assert.equal(probe.value.dashboardSummary?.lowStockItems, 0);
+
+  // 6) Obsolete merchant A callbacks invoked AFTER switching to merchant B must be rejected
+  //    (never adopt merchant B's epoch with merchant A's refresh target or overwrite merchant B state)
+  const callsBeforeObsoleteCallbacks = loadDashboardCall.mock.callCount();
+  nextDashboardImpl = async (_scope, merchantId) => ({
+    scope: "merchant",
+    merchantId,
+    window: "7d",
+    generatedAt: "2026-12-04T08:06:00Z",
+    windowStart: "2026-11-28",
+    lowStockItems: 77,
+  });
+  act(() => {
+    staleMerchantAUpdateProduct({ ...pLow, stock: 1 });
+    staleMerchantASaveProduct({ ...pLow, id: "prd_stale_a", stock: 1 });
+    staleMerchantAReplaceProducts("a", [{ ...pLow, stock: 1 }]);
+  });
+  await act(async () => {});
+  assert.equal(loadDashboardCall.mock.callCount(), callsBeforeObsoleteCallbacks);
   assert.equal(probe.value.dashboardSummary?.merchantId, "b");
   assert.equal(probe.value.dashboardSummary?.lowStockItems, 0);
 });
