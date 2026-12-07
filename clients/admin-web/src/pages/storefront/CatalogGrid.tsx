@@ -524,7 +524,7 @@ export function CatalogGrid({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
+                  onClick={() => onOpenBuyerCenter("orders", "PENDING_PICKUP")}
                 >
                   <b>{buyerStats.pendingPickup}</b>
                   <span>待自提</span>

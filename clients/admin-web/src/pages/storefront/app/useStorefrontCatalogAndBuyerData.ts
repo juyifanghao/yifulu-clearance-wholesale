@@ -12,7 +12,7 @@ import type {
   CartView,
   CatalogItem,
 } from "../storefrontTypes";
-import { orderStatusInfo } from "../storefrontFormat";
+import { summarizeBuyerOrderStats } from "../../../domain/buyerOrderView";
 import { resolveQuoteValidity } from "../../../domain/clearanceValidity";
 import { isListingUnavailableError } from "../../../domain/listingAvailability";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
@@ -172,20 +172,8 @@ export function useStorefrontCatalogAndBuyerData({
       const ords = ordRes.status === "fulfilled" ? ordRes.value : [];
       const quos = quoRes.status === "fulfilled" ? quoRes.value : [];
       const apts = aptRes.status === "fulfilled" ? aptRes.value : [];
-      let pendingPay = 0;
-      let pendingReceive = 0;
-      let pendingPickup = 0;
-      for (const o of ords) {
-        const info = orderStatusInfo(o);
-        if (info.bucket === "PENDING_PAY") pendingPay += 1;
-        else if (
-          info.bucket === "PENDING_RECEIVE" ||
-          info.bucket === "PENDING_SHIP"
-        ) {
-          if (o.delivery?.method === "PICKUP") pendingPickup += 1;
-          else if (info.bucket === "PENDING_RECEIVE") pendingReceive += 1;
-        }
-      }
+      const { pendingPay, pendingReceive, pendingPickup } =
+        summarizeBuyerOrderStats(ords);
       const nowMs = Date.now();
       const activeInquiries =
         quos.filter((q) => resolveQuoteValidity(q, nowMs).countsAsPendingInquiry)

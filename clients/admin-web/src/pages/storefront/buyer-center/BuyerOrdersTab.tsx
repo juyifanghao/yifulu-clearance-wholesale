@@ -140,7 +140,7 @@ export function BuyerOrdersTab({
       try {
         await storefrontApi.cancelOrder(orderId);
         if (!actionGateRef.current.isCurrent(epoch)) return;
-        onNotify("订单已取消，预占库存已释放", "info");
+        onNotify("订单已取消", "info");
         await onReload();
         if (actionGateRef.current.isCurrent(epoch)) onDataChanged?.();
       } catch (cause) {
@@ -191,8 +191,9 @@ export function BuyerOrdersTab({
   const filterTabs: ReadonlyArray<readonly [BuyerOrderBucket, string, number]> = [
     ["ALL", "全部订单", bucketCounts.ALL],
     ["PENDING_PAY", "待付款", bucketCounts.PENDING_PAY],
-    ["PENDING_SHIP", "待发货", bucketCounts.PENDING_SHIP],
-    ["PENDING_RECEIVE", "待收货·待自提", bucketCounts.PENDING_RECEIVE],
+    ["PENDING_SHIP", "待发货·待备货", bucketCounts.PENDING_SHIP],
+    ["PENDING_RECEIVE", "待收货", bucketCounts.PENDING_RECEIVE],
+    ["PENDING_PICKUP", "待自提", bucketCounts.PENDING_PICKUP],
     ...(bucketCounts.EXCEPTION > 0 || orderBucket === "EXCEPTION"
       ? ([["EXCEPTION", "异常/核实中", bucketCounts.EXCEPTION]] as const)
       : []),

@@ -292,7 +292,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   REFUND_REFERENCE_MISMATCH: "退款流水号与原已确认退款记录不一致，请核对后重试",
   REFUND_SHIPMENT_REQUIRED: "请选择本次退款对应的在途包裹",
   RESERVATION_MISMATCH: "库存预占记录与订单明细不一致，请刷新后核实",
-  RESERVATION_NOT_ACTIVE: "订单库存锁定已释放或已变更，请刷新后核实",
+  RESERVATION_NOT_ACTIVE: "订单状态已更新或已失效，请刷新后查看",
   RESERVED_LOGIN: "该账号名为系统保留名称，请更换其他用户名注册",
   RESERVED_LOT_CANNOT_CHANGE: "当前清仓批次存在买家待发锁定库存，暂不可修改",
   RETURN_QUANTITY_EXCEEDS_RECEIPT: "申请退货数量不能超过已签收商品的剩余可退数量（已扣除进行中售后与已退款件数）",

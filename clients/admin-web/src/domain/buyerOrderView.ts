@@ -5,6 +5,7 @@ export type BuyerOrderBucket =
   | "PENDING_PAY"
   | "PENDING_SHIP"
   | "PENDING_RECEIVE"
+  | "PENDING_PICKUP"
   | "EXCEPTION"
   | "DONE";
 
@@ -90,7 +91,7 @@ export function orderHeldRefundCents(order: Pick<BuyerOrderLike, "refundBudget">
  * - CANCELLED + REFUNDED_EXCEPTION -> 已取消 + 异常款已退回 (shows exact refunded amount)
  * - CANCELLED (UNPAID) -> 已取消
  * - CLOSED -> 已退款关闭
- * - ACTIVE (PAID) -> 待发货/待门店备货 or 已发货待收货/已备妥待自提
+ * - ACTIVE (PAID) -> 待卖家发货/待门店备货 (PENDING_SHIP) or 已发货待收货 (PENDING_RECEIVE) / 已备妥待自提 (PENDING_PICKUP)
  * - COMPLETED (PAID) -> 交易完成
  * Never falls back to 待付款 for exception, closing, or unrecognized states.
  */
@@ -269,13 +270,14 @@ export function resolveBuyerOrderStatus(
   }
 
   if (order.state === "ACTIVE" && order.paymentState === "PAID") {
+    const isPickup = order.delivery?.method === "PICKUP";
     const shippedQty = Object.values(order.shipped ?? {}).reduce(
       (sum, n) => sum + Number(n ?? 0),
       0,
     );
     if (shippedQty === 0) {
       return {
-        label: order.delivery?.method === "PICKUP" ? "待门店备货" : "待卖家发货",
+        label: isPickup ? "待门店备货" : "待卖家发货",
         bucket: "PENDING_SHIP",
         tone: "blue",
         stepIndex: 1,
@@ -291,8 +293,8 @@ export function resolveBuyerOrderStatus(
       };
     }
     return {
-      label: order.delivery?.method === "PICKUP" ? "已备妥待自提" : "已发货待收货",
-      bucket: "PENDING_RECEIVE",
+      label: isPickup ? "已备妥待自提" : "已发货待收货",
+      bucket: isPickup ? "PENDING_PICKUP" : "PENDING_RECEIVE",
       tone: "teal",
       stepIndex: 2,
       showStepper: true,
@@ -323,4 +325,31 @@ export function resolveBuyerOrderStatus(
     heldRefundCents,
     amountTag: "订单总额",
   };
+}
+
+export interface BuyerOrderKpiSummary {
+  pendingPay: number;
+  pendingReceive: number;
+  pendingPickup: number;
+}
+
+/**
+ * Single source of truth for homepage buyer KPI counters, aligned 1:1 with BuyerOrderBucket:
+ * - pendingPay     === PENDING_PAY
+ * - pendingReceive === PENDING_RECEIVE (express shipped awaiting receipt only)
+ * - pendingPickup  === PENDING_PICKUP  (store pickup prepared & ready only; excludes PENDING_SHIP)
+ */
+export function summarizeBuyerOrderStats(
+  orders: readonly BuyerOrderLike[],
+): BuyerOrderKpiSummary {
+  let pendingPay = 0;
+  let pendingReceive = 0;
+  let pendingPickup = 0;
+  for (const order of orders) {
+    const { bucket } = resolveBuyerOrderStatus(order);
+    if (bucket === "PENDING_PAY") pendingPay += 1;
+    else if (bucket === "PENDING_RECEIVE") pendingReceive += 1;
+    else if (bucket === "PENDING_PICKUP") pendingPickup += 1;
+  }
+  return { pendingPay, pendingReceive, pendingPickup };
 }
