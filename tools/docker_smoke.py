@@ -2,7 +2,7 @@
 """生产 Docker 镜像真实运行态冒烟与 fail-closed 验证（零第三方依赖，仅允许连接 *_test 隔离库）。
 
 验证项：
-1. 以 compose.prod.yaml 同款容器硬化约束（--read-only、--tmpfs /tmp、no-new-privileges、UID 10001:10001、
+1. 以 compose.prod.yaml 同款容器硬化约束（--read-only、--tmpfs /tmp、--cap-drop ALL、--pids-limit 256、no-new-privileges、UID 10001:10001、
    独立数据卷挂载 /app/runtime-data）与镜像默认 LIVE_MODE=true 冷启动连接临时 *_test MySQL 库；
 2. 校验 Flyway 冷迁移、HikariCP、结构化 JSON 日志（敏感密钥零泄露）、/api/health、容器内 curl readiness 探针、
    Actuator liveness/readiness、管理员登录 /api/me 与内置 /console/index.html 静态管理端；
@@ -129,6 +129,8 @@ def build_docker_run_args(
         "--name", container_name,
         "--read-only",
         "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+        "--cap-drop", "ALL",
+        "--pids-limit", "256",
         "--security-opt", "no-new-privileges:true",
         "-v", f"{volume_name}:/app/runtime-data",
         "--env-file", str(env_file),
@@ -381,7 +383,7 @@ def main(argv: list[str] | None = None) -> int:
             _append_step_summary(
                 args.summary_file,
                 "### Production Docker Image Smoke Verification\n\n"
-                f"- Image: `{args.image}` (hardened `--read-only`, `no-new-privileges`, `UID 10001:10001`, `LIVE_MODE=true`)\n"
+                f"- Image: `{args.image}` (hardened `--read-only`, `--cap-drop ALL`, `--pids-limit 256`, `no-new-privileges`, `UID 10001:10001`, `LIVE_MODE=true`)\n"
                 f"- Checks passed: **{summary['passed']}/{len(checks)}** "
                 "(Flyway V1-V6 cold migration, in-container `curl` readiness probe, admin auth, `/console`, and missing `PII_KEYS` fail-closed guard)",
             )

@@ -103,6 +103,8 @@ def check_dockerfile_version():
     assert f'test -s {expected_jar}' in dockerfile, f'Dockerfile missing build existence check: test -s {expected_jar}'
     assert f'COPY --from=build {expected_jar} /app/market.jar' in dockerfile, f'Dockerfile missing exact jar copy: {expected_jar}'
     assert 'command -v curl >/dev/null' in dockerfile, 'Dockerfile runtime stage must verify curl availability for readiness healthcheck'
+    assert '-XX:MaxRAMPercentage=70.0' in dockerfile, 'Dockerfile must configure container-aware JVM MaxRAMPercentage'
+    assert '-XX:+ExitOnOutOfMemoryError' in dockerfile, 'Dockerfile must configure -XX:+ExitOnOutOfMemoryError fail-fast'
     assert '2.0.0-candidate' not in dockerfile, 'Stale 2.0.0-candidate reference in Dockerfile'
 
 
@@ -212,12 +214,18 @@ def check_prod_compose_hygiene():
         'WX_MERCHANT_API_V3_KEY: "${WX_MERCHANT_API_V3_KEY:-}"',
         'WECHAT_API_V3_KEY: "${WECHAT_API_V3_KEY:-}"',
         'read_only: true',
+        'pids_limit: 256',
+        'JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError}"',
         '/actuator/health/readiness',
         '127.0.0.1:${APP_PORT:-8080}:8080',
         '/app/runtime-data',
     ]
     for expected in required_literals:
         assert expected in prod_text, f'compose.prod.yaml missing required setting: {expected}'
+
+    assert re.search(r'^\s*cap_drop:\s*(?:\[\s*ALL\s*\]|\r?\n\s*-\s*ALL\b)', prod_text, flags=re.M), (
+        'compose.prod.yaml must drop all Linux capabilities via cap_drop: [ALL]'
+    )
 
     assert not re.search(r'^\s*BACKUP_ENCRYPTION_KEY\s*:', prod_text, flags=re.M), (
         'compose.prod.yaml must NOT inject BACKUP_ENCRYPTION_KEY into online app container environment'

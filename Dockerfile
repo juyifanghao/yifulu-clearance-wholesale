@@ -14,6 +14,7 @@ RUN mvn -B -ntp ${MAVEN_SETTINGS_ARG} clean package -DskipTests && test -s /src/
 FROM eclipse-temurin:17-jre
 WORKDIR /app
 ENV LIVE_MODE=true STORE_BACKEND=mysql TEST_PAYMENTS_ENABLED=false WECHAT_PAY_SIMULATOR_ENABLED=false WECHAT_SHIPPING_SIMULATOR_ENABLED=false LOGISTICS_TRACKING_PROVIDER=NONE WAYBILL_PROVIDER=NONE
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError"
 RUN command -v curl >/dev/null && mkdir -p /app/runtime-data && chown 10001:10001 /app/runtime-data
 COPY --from=build /src/market-app/target/market-app-2.1.0-candidate.jar /app/market.jar
 USER 10001:10001
