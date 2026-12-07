@@ -571,6 +571,30 @@ final class JdbcDashboardProjection {
                 });
     }
 
+    static String buildAcceptedPaymentsByDaySql(boolean byMerchant, boolean forceIndex) {
+        String payHint = forceIndex
+                ? (byMerchant
+                        ? " FORCE INDEX (ix_dash_pay_merch_state_paid_cov)"
+                        : " FORCE INDEX (ix_dash_pay_state_paid_cov)")
+                : "";
+        String orderJoinHint = forceIndex ? " FORCE INDEX (ix_dash_order_paid_join)" : "";
+        // STRAIGHT_JOIN locks driving order p -> o so stale InnoDB stats cannot invert o -> p
+        // against a forced payment index whose prefix lacks order_id (O(N*M) scan regression).
+        return byMerchant
+                ? "SELECT p.paid_day,COUNT(*),COALESCE(SUM(p.amount_cents),0)"
+                        + " FROM dashboard_payment_fact p" + payHint
+                        + " STRAIGHT_JOIN dashboard_order_fact o" + orderJoinHint
+                        + " ON o.order_id=p.order_id AND o.merchant_id=p.merchant_id AND o.payment_state='PAID'"
+                        + " WHERE p.merchant_id=? AND p.payment_state='SUCCEEDED' AND p.paid_at_ms BETWEEN ? AND ?"
+                        + " GROUP BY p.paid_day ORDER BY p.paid_day"
+                : "SELECT p.paid_day,COUNT(*),COALESCE(SUM(p.amount_cents),0)"
+                        + " FROM dashboard_payment_fact p" + payHint
+                        + " STRAIGHT_JOIN dashboard_order_fact o" + orderJoinHint
+                        + " ON o.order_id=p.order_id AND o.merchant_id=p.merchant_id AND o.payment_state='PAID'"
+                        + " WHERE p.payment_state='SUCCEEDED' AND p.paid_at_ms BETWEEN ? AND ?"
+                        + " GROUP BY p.paid_day ORDER BY p.paid_day";
+    }
+
     private static long[] executeAcceptedPaymentsByDay(
             Connection connection,
             String merchantId,
@@ -579,25 +603,7 @@ final class JdbcDashboardProjection {
             Map<String, DailyPaidTotal> paidByDay,
             boolean forceIndex)
             throws SQLException {
-        String payHint = forceIndex
-                ? (merchantId == null
-                        ? " FORCE INDEX (ix_dash_pay_state_paid_cov)"
-                        : " FORCE INDEX (ix_dash_pay_merch_state_paid_cov)")
-                : "";
-        String orderJoinHint = forceIndex ? " FORCE INDEX (ix_dash_order_paid_join)" : "";
-        String sql = merchantId == null
-                ? "SELECT p.paid_day,COUNT(*),COALESCE(SUM(p.amount_cents),0)"
-                        + " FROM dashboard_payment_fact p" + payHint
-                        + " INNER JOIN dashboard_order_fact o" + orderJoinHint
-                        + " ON o.order_id=p.order_id AND o.merchant_id=p.merchant_id AND o.payment_state='PAID'"
-                        + " WHERE p.payment_state='SUCCEEDED' AND p.paid_at_ms BETWEEN ? AND ?"
-                        + " GROUP BY p.paid_day ORDER BY p.paid_day"
-                : "SELECT p.paid_day,COUNT(*),COALESCE(SUM(p.amount_cents),0)"
-                        + " FROM dashboard_payment_fact p" + payHint
-                        + " INNER JOIN dashboard_order_fact o" + orderJoinHint
-                        + " ON o.order_id=p.order_id AND o.merchant_id=p.merchant_id AND o.payment_state='PAID'"
-                        + " WHERE p.merchant_id=? AND p.payment_state='SUCCEEDED' AND p.paid_at_ms BETWEEN ? AND ?"
-                        + " GROUP BY p.paid_day ORDER BY p.paid_day";
+        String sql = buildAcceptedPaymentsByDaySql(merchantId != null, forceIndex);
         long totalCount = 0L;
         long totalAmount = 0L;
         try (var statement = connection.prepareStatement(sql)) {
