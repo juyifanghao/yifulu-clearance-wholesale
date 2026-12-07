@@ -51,7 +51,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
  * 履约、售后与发票全量 {@link MyBatisExplainGate} 零全表/全索引扫描门禁套件。
  *
  * <p>灌入高基数多商家/多供应商/多买家/多状态种子并执行 {@code ANALYZE TABLE}，
- * 随后对 {@code fulfillment/} 全部 102 条非 INSERT {@code MappedStatement} 执行真实 MySQL 8.0 EXPLAIN 校验。
+ * 随后对 {@code fulfillment/} 全部 104 条非 INSERT {@code MappedStatement} 执行真实 MySQL 8.0 EXPLAIN 校验。
  */
 public final class FulfillmentExplainGateSuite {
     private static final Instant BASE = FulfillmentTestDbFixtures.BASE_TIME;
@@ -152,7 +152,7 @@ public final class FulfillmentExplainGateSuite {
         }
     }
 
-    /** 对全部 102 条 fulfillment/ 非 INSERT MappedStatement 执行 EXPLAIN 门禁并校验核心索引命中。 */
+    /** 对全部 104 条 fulfillment/ 非 INSERT MappedStatement 执行 EXPLAIN 门禁并校验核心索引命中。 */
     public static void verifyFullExplainGate(
             SqlSessionFactory sessionFactory, DataSource dataSource, FieldCryptoSupport cryptoSupport) {
         LocalDateTime cursorTime = LocalDateTime.ofInstant(BASE.plusSeconds(400), ZoneOffset.UTC);
@@ -169,7 +169,7 @@ public final class FulfillmentExplainGateSuite {
         registerInvoiceRequestParams(params, cursorTime, seedTaxBidx, seedDocSha);
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(sessionFactory, dataSource, params);
-        assertEquals(102, report.statements().size(), "全部 102 条 fulfillment/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
+        assertEquals(104, report.statements().size(), "全部 104 条 fulfillment/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
 
         assertCoreIndexes(report);
     }
@@ -375,6 +375,8 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "selectByIdAndOwnerId", Map.of("id", "inv_exp_001", "ownerId", "u_001"));
         params.put(p + "selectByOrderId", Map.of("orderId", "ord_0021"));
         params.put(p + "selectDocumentByNo", Map.of("documentNo", "BLUE-EXP-001"));
+        params.put(p + "selectDocumentByIdForUpdate", Map.of("id", 1L));
+        params.put(p + "selectDocumentByNoForUpdate", Map.of("documentNo", "BLUE-EXP-001"));
         params.put(p + "selectDocumentByEvidenceId", Map.of("evidenceId", "ev_inv_exp_1"));
         params.put(p + "selectDocumentBySha256", Map.of("fileSha256", seedDocSha));
         params.put(p + "selectByMerchantAndStateFirstPage",
@@ -425,8 +427,8 @@ public final class FulfillmentExplainGateSuite {
                 Map.entry("updatedAt", cursorTime),
                 Map.entry("expectedVersion", 1L)));
         params.put(p + "updateDocumentVerification", Map.of(
-                "id", 1L, "evidenceId", "ev_inv_exp_1", "fileSha256", seedDocSha,
-                "amountCents", 10500L, "verifiedBy", "fin_02", "verifiedAt", cursorTime));
+                "id", 1L, "invoiceRequestId", "inv_exp_001", "evidenceId", "ev_inv_exp_1",
+                "fileSha256", seedDocSha, "amountCents", 10500L, "verifiedBy", "fin_02", "verifiedAt", cursorTime));
     }
 
     private static void assertCoreIndexes(MyBatisExplainGate.ExplainReport report) {
@@ -479,6 +481,10 @@ public final class FulfillmentExplainGateSuite {
                 report.requireStatement(rp + "selectByOrderId").tablePlans().get(0).key());
         assertEquals("uk_invoice_doc_no",
                 report.requireStatement(rp + "selectDocumentByNo").tablePlans().get(0).key());
+        assertEquals("PRIMARY",
+                report.requireStatement(rp + "selectDocumentByIdForUpdate").tablePlans().get(0).key());
+        assertEquals("uk_invoice_doc_no",
+                report.requireStatement(rp + "selectDocumentByNoForUpdate").tablePlans().get(0).key());
         assertEquals("uk_invoice_doc_evidence",
                 report.requireStatement(rp + "selectDocumentByEvidenceId").tablePlans().get(0).key());
         assertEquals("uk_invoice_doc_sha256",

@@ -251,6 +251,15 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
                 "SF", "EXT-RT-001", 0, "", "", Map.of(), Set.of());
         shipmentRepo.insert(express);
 
+        // 拒绝写入已废弃的历史包袱字段 refundCasesBeforeDispatch（与 AfterSalesCase / InvoiceRequest 保持一致）
+        Shipment legacyRefundCases = new Shipment(
+                "ship_legacy_reject", 0L, "u_001", "mer_001", "ord_0005", DeliveryMethod.SHIP,
+                Map.of("ln_a", 1), Map.of(), "顺丰速运", "SF-LEGACY-001",
+                null, null, "", ShipmentState.SHIPPED.name(),
+                FulfillmentMode.COMPANY_WAREHOUSE, "", "", "OPS_MANUAL",
+                "SF", "", 0, "", "", Map.of(), Set.of("as_legacy_001"));
+        assertThrows(IllegalArgumentException.class, () -> shipmentRepo.insert(legacyRefundCases));
+
         Shipment corrected = express.correctTracking("中通快递", "ZTO", "ZTO-RT-002");
         shipmentRepo.updateWithOptimisticLock(corrected, 0L);
         Shipment partialRec = corrected.receive(Map.of("ln_a", 5)).shipment();

@@ -21,6 +21,7 @@ import com.yifulu.market.domain.invoice.adapter.repository.InvoiceRequestRelatio
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceBuyerKind;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceErrorCode;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceType;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
@@ -82,6 +83,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
         verifyAfterSalesRepeatableReadCurrentRead(sessionFactory, afterSalesRepo);
         verifyShipmentRepeatableReadCurrentRead(sessionFactory, shipmentRepo);
         verifyInvoiceRequestRepeatableReadCurrentRead(sessionFactory, invoiceReqRepo);
+        verifyInvoiceRequestRepeatableReadPreservesFileSha256(sessionFactory, invoiceReqRepo);
         verifyDispatchRepeatableReadCurrentRead(sessionFactory, dispatchRepo);
     }
 
@@ -372,6 +374,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
     private static void verifyInvoiceRequestRepeatableReadCurrentRead(
             SqlSessionFactory sessionFactory, InvoiceRequestRelationalRepository invoiceReqRepo) throws Exception {
         String reqId = "inv_rr_lock_01";
+        String blueSha = FulfillmentTestDbFixtures.fakeSha256("rr_blue_01");
         InvoiceRequest initial = InvoiceRequest.create(
                 reqId, "u_001", "mer_001", "ord_0003", 10500L,
                 InvoiceType.NORMAL.name(), InvoiceBuyerKind.ENTERPRISE.name(),
@@ -386,8 +389,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
                 assertTrue(txASnapshotTaken.await(10, TimeUnit.SECONDS));
                 InvoiceRequest loaded = invoiceReqRepo.findById(reqId).orElseThrow();
                 InvoiceRequest issued = loaded.issue("BLUE-RR-001", "ev_rr_blue_01", "fin_01", BASE.plusSeconds(30));
-                invoiceReqRepo.updateWithOptimisticLock(
-                        issued, 0L, Map.of("BLUE-RR-001", FulfillmentTestDbFixtures.fakeSha256("rr_blue_01")));
+                invoiceReqRepo.updateWithOptimisticLock(issued, 0L, Map.of("BLUE-RR-001", blueSha));
                 txBCommitted.countDown();
                 return null;
             });
@@ -407,12 +409,96 @@ public final class FulfillmentConcurrencyAndLockSuite {
                 assertEquals(1L, current.version());
                 assertEquals(1, current.history().size(), "FOR UPDATE 当前读必须看到并发提交的 invoice_document 子表行");
                 assertEquals("BLUE-RR-001", current.history().get(0).number());
+
+                // 故障模式 A 回归：T0 快照无文档 -> T1 并发开蓝票 -> T2 当前读后推进至待红冲必须成功且不误抛 UNIQUE_CLAIM_CONFLICT
+                InvoiceRequest redRequired = current.requireRedFlush("并发退款触发红冲", BASE.plusSeconds(45));
+                invoiceReqRepo.updateWithOptimisticLock(redRequired, 1L);
                 return null;
             });
             txBFuture.get(10, TimeUnit.SECONDS);
+
+            InvoiceRequest committed = invoiceReqRepo.findById(reqId).orElseThrow();
+            assertEquals(2L, committed.version());
+            assertEquals(InvoiceRequestState.RED_FLUSH_REQUIRED.name(), committed.state());
+            assertEquals(1, committed.history().size());
+            assertEquals(blueSha, invoiceReqRepo.findDocumentByNo("BLUE-RR-001").orElseThrow().fileSha256());
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    private static void verifyInvoiceRequestRepeatableReadPreservesFileSha256(
+            SqlSessionFactory sessionFactory, InvoiceRequestRelationalRepository invoiceReqRepo) throws Exception {
+        String reqId = "inv_rr_sha_01";
+        String blueSha = FulfillmentTestDbFixtures.fakeSha256("rr_sha_blue_01");
+        String redSha = FulfillmentTestDbFixtures.fakeSha256("rr_sha_red_01");
+        seedPendingVerificationRedFlush(invoiceReqRepo, reqId, blueSha);
+
+        var txASnapshotTaken = new CountDownLatch(1);
+        var txBCommitted = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Void> txBFuture = executor.submit(() -> {
+                assertTrue(txASnapshotTaken.await(10, TimeUnit.SECONDS));
+                InvoiceRequest loaded = invoiceReqRepo.findById(reqId).orElseThrow();
+                InvoiceRequest verified = loaded.markRedFlushed(
+                        "RED-RR-SHA-01", "ev_rr_sha_red_01", 10500L, "fin_02", BASE.plusSeconds(50).plusNanos(789_000));
+                invoiceReqRepo.updateWithOptimisticLock(verified, 3L, Map.of("RED-RR-SHA-01", redSha));
+                InvoiceRequest resubmitted = verified.resubmit(
+                        8000L, InvoiceType.NORMAL.name(), InvoiceBuyerKind.ENTERPRISE.name(),
+                        "当前读指纹保护企业", "91330782MA2RRSHA01", "rrsha@yifulu.cn", "", "", "", "", BASE.plusSeconds(60));
+                invoiceReqRepo.updateWithOptimisticLock(resubmitted, 4L);
+                txBCommitted.countDown();
+                return null;
+            });
+
+            FulfillmentSessionContext.inTransaction(sessionFactory, () -> {
+                InvoiceRequest snap1 = invoiceReqRepo.findById(reqId).orElseThrow();
+                assertEquals(3L, snap1.version());
+                assertEquals(InvoiceRequestState.RED_FLUSH_PENDING_VERIFICATION.name(), snap1.state());
+                txASnapshotTaken.countDown();
+                awaitQuietly(txBCommitted);
+
+                InvoiceRequest snap2 = invoiceReqRepo.findById(reqId).orElseThrow();
+                assertEquals(3L, snap2.version());
+
+                // 故障模式 B 回归：T0 快照红票 file_sha256=NULL -> T1 补录核验金额与 file_sha256 并重提
+                // -> T2 当前读后执行无新 PDF 传入的驳回更新，已入库 file_sha256 绝不可被静默清零
+                InvoiceRequest current = invoiceReqRepo.findByIdForUpdate(reqId).orElseThrow();
+                assertEquals(5L, current.version());
+                assertEquals(InvoiceRequestState.REQUESTED.name(), current.state());
+                InvoiceRequest rejected = current.reject("财务复核驳回重提申请", BASE.plusSeconds(75));
+                invoiceReqRepo.updateWithOptimisticLock(rejected, 5L);
+                return null;
+            });
+            txBFuture.get(10, TimeUnit.SECONDS);
+
+            InvoiceRequest committed = invoiceReqRepo.findById(reqId).orElseThrow();
+            assertEquals(6L, committed.version());
+            assertEquals(InvoiceRequestState.REJECTED.name(), committed.state());
+            assertEquals(redSha, invoiceReqRepo.findDocumentByNo("RED-RR-SHA-01").orElseThrow().fileSha256(),
+                    "并发提交的红票 file_sha256 严禁被陈旧快照覆写为 NULL");
+            assertEquals(redSha, invoiceReqRepo.findDocumentBySha256(redSha).orElseThrow().fileSha256());
+            assertEquals(blueSha, invoiceReqRepo.findDocumentByNo("BLUE-RR-SHA-01").orElseThrow().fileSha256());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void seedPendingVerificationRedFlush(
+            InvoiceRequestRelationalRepository invoiceReqRepo, String reqId, String blueSha) {
+        InvoiceRequest initial = InvoiceRequest.create(
+                reqId, "u_001", "mer_001", "ord_0015", 10500L,
+                InvoiceType.NORMAL.name(), InvoiceBuyerKind.ENTERPRISE.name(),
+                "当前读指纹保护企业", "91330782MA2RRSHA01", "rrsha@yifulu.cn", "", "", "", "", BASE);
+        invoiceReqRepo.insert(initial);
+        InvoiceRequest issued = initial.issue("BLUE-RR-SHA-01", "ev_rr_sha_blue_01", "fin_01", BASE.plusSeconds(10));
+        invoiceReqRepo.updateWithOptimisticLock(issued, 0L, Map.of("BLUE-RR-SHA-01", blueSha));
+        InvoiceRequest redReq = issued.requireRedFlush("售后退款红冲", BASE.plusSeconds(20));
+        invoiceReqRepo.updateWithOptimisticLock(redReq, 1L);
+        InvoiceRequest redPending = redReq.markRedFlushed(
+                "RED-RR-SHA-01", "ev_rr_sha_red_01", null, "fin_01", BASE.plusSeconds(30));
+        invoiceReqRepo.updateWithOptimisticLock(redPending, 2L);
     }
 
     private static void verifyDispatchRepeatableReadCurrentRead(
