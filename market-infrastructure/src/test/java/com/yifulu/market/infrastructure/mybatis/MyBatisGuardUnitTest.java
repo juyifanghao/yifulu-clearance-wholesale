@@ -132,6 +132,70 @@ class MyBatisGuardUnitTest {
         assertEquals("PRIMARY", plans.get(1).key());
     }
 
+    @Test
+    void explainJsonParserRecursesIntoMaterializedAndAttachedSubqueriesInsideTableNodes() {
+        String nestedSubqueryExplainJson = """
+                {
+                  "query_block": {
+                    "select_id": 1,
+                    "nested_loop": [
+                      {
+                        "table": {
+                          "table_name": "trade_order",
+                          "access_type": "ref",
+                          "key": "ix_trade_order_merchant_state_created",
+                          "rows_examined_per_scan": 12,
+                          "attached_subqueries": [
+                            {
+                              "dependent": true,
+                              "cacheable": false,
+                              "query_block": {
+                                "select_id": 3,
+                                "table": {
+                                  "table_name": "attached_tbl",
+                                  "access_type": "ALL",
+                                  "rows_examined_per_scan": 40
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "table": {
+                          "table_name": "<subquery2>",
+                          "access_type": "eq_ref",
+                          "key": "<auto_distinct_key>",
+                          "rows_examined_per_scan": 1,
+                          "materialized_from_subquery": {
+                            "using_temporary_table": true,
+                            "query_block": {
+                              "select_id": 2,
+                              "table": {
+                                "table_name": "m2",
+                                "access_type": "ALL",
+                                "rows_examined_per_scan": 20
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+                """;
+        List<MyBatisExplainGate.TableAccessPlan> plans = MyBatisExplainGate
+                .extractTablePlans(nestedSubqueryExplainJson);
+        assertEquals(4, plans.size(), "必须递归提取外层表以及 table 内部嵌套的 attached_subqueries 与 materialized_from_subquery");
+        assertEquals("trade_order", plans.get(0).tableName());
+        assertEquals("attached_tbl", plans.get(1).tableName());
+        assertEquals("ALL", plans.get(1).accessType());
+        assertEquals("<subquery2>", plans.get(2).tableName());
+        assertEquals("m2", plans.get(3).tableName());
+        assertEquals("ALL", plans.get(3).accessType());
+        assertEquals(20L, plans.get(3).rowsExaminedPerScan());
+    }
+
     private static final class FakeTenantLineInterceptor implements Interceptor {
         @Override
         public Object intercept(Invocation invocation) throws Throwable {

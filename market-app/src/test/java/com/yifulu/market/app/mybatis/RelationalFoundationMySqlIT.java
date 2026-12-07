@@ -124,7 +124,10 @@ class RelationalFoundationMySqlIT {
                 assertEquals(15, report.statements().size(), "全部 15 条 SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN");
                 assertExpectedIndexHits(report);
 
-                // 6) 门禁反例自验：列名拼写错误与无索引全表扫描必须被 MyBatisExplainGate 真实拦停
+                // 6) 领域边界持久化回归：微信发货全状态、红票待核验可空金额、64 位 keyId 下满长度中文密文落库
+                verifyDomainBoundaryPersistence(dataSource, anchor);
+
+                // 7) 门禁反例自验：列名拼写错误、主查询及子查询/派生表全表扫描必须被 MyBatisExplainGate 真实拦停
                 verifyExplainGateCatchesBrokenSqlAndFullTableScan(dataSource, anchor);
             } finally {
                 dropTempDatabaseQuietly(admin, tempDb);
@@ -642,10 +645,16 @@ class RelationalFoundationMySqlIT {
 
     private static void assertExpectedIndexHits(MyBatisExplainGate.ExplainReport report) {
         String prefix = FoundationProbeMapper.class.getName() + ".";
-        assertEquals("ix_role_binding_user_enabled_scope",
-                report.requireStatement(prefix + "selectActiveRoleBindingsByUserId").tablePlans().get(0).key());
-        assertEquals("ix_supplier_member_user",
-                report.requireStatement(prefix + "selectActiveSuppliersByUserId").tablePlans().get(0).key());
+        var roleBindingPlans = report.requireStatement(prefix + "selectActiveRoleBindingsByUserId").tablePlans();
+        assertEquals(2, roleBindingPlans.size());
+        assertEquals("ix_role_binding_user_enabled_scope", roleBindingPlans.get(0).key());
+        assertEquals("PRIMARY", roleBindingPlans.get(1).key());
+
+        var supplierPlans = report.requireStatement(prefix + "selectActiveSuppliersByUserId").tablePlans();
+        assertEquals(2, supplierPlans.size());
+        assertEquals("ix_supplier_member_user", supplierPlans.get(0).key());
+        assertEquals("PRIMARY", supplierPlans.get(1).key());
+
         assertEquals("ix_trade_order_merchant_state_created",
                 report.requireStatement(prefix + "selectMerchantOrdersPage").tablePlans().get(0).key());
         assertEquals("ix_payment_order_order_id",
@@ -656,20 +665,271 @@ class RelationalFoundationMySqlIT {
                 report.requireStatement(prefix + "selectSupplierShipmentsPage").tablePlans().get(0).key());
         assertEquals("ix_pickup_point_merchant_enabled",
                 report.requireStatement(prefix + "selectMerchantPickupPointsPage").tablePlans().get(0).key());
-        assertEquals("ix_trade_order_merchant_state_paid",
-                report.requireStatement(prefix + "selectMerchantDashboard7dOrders").tablePlans().get(0).key());
-        assertEquals("ix_payment_order_merchant_state_paid",
-                report.requireStatement(prefix + "selectMerchantDashboard7dPayments").tablePlans().get(0).key());
-        assertEquals("ix_payment_order_state_paid",
-                report.requireStatement(prefix + "selectPlatformDashboard7dPayments").tablePlans().get(0).key());
-        assertEquals("ix_dispatch_merchant_supplier_created",
-                report.requireStatement(prefix + "selectSupplierReconciliation").tablePlans().get(0).key());
-        assertEquals("ix_trade_order_phone_bidx",
-                report.requireStatement(prefix + "selectTradeOrderIdsByPhoneBlindIndex").tablePlans().get(0).key());
+
+        var merchantOrders7dPlan = report.requireStatement(prefix + "selectMerchantDashboard7dOrders").tablePlans()
+                .get(0);
+        assertEquals("ix_trade_order_merchant_state_paid", merchantOrders7dPlan.key());
+        assertTrue(merchantOrders7dPlan.usingIndex(), "商家 7 日订单看板必须命中覆盖索引 (Using index)");
+
+        var merchantPayments7dPlan = report.requireStatement(prefix + "selectMerchantDashboard7dPayments").tablePlans()
+                .get(0);
+        assertEquals("ix_payment_order_merchant_state_paid", merchantPayments7dPlan.key());
+        assertTrue(merchantPayments7dPlan.usingIndex(), "商家 7 日支付看板必须命中覆盖索引 (Using index)");
+
+        var platformPayments7dPlan = report.requireStatement(prefix + "selectPlatformDashboard7dPayments").tablePlans()
+                .get(0);
+        assertEquals("ix_payment_order_state_paid", platformPayments7dPlan.key());
+        assertTrue(platformPayments7dPlan.usingIndex(), "平台 7 日支付看板必须命中覆盖索引 (Using index)");
+
+        var reconPlans = report.requireStatement(prefix + "selectSupplierReconciliation").tablePlans();
+        assertEquals(3, reconPlans.size());
+        assertEquals("ix_dispatch_merchant_supplier_created", reconPlans.get(0).key());
+        assertEquals("PRIMARY", reconPlans.get(1).key());
+        assertEquals("PRIMARY", reconPlans.get(2).key());
+
+        var phoneBidxPlan = report.requireStatement(prefix + "selectTradeOrderIdsByPhoneBlindIndex").tablePlans()
+                .get(0);
+        assertEquals("ix_trade_order_phone_bidx", phoneBidxPlan.key());
+        assertTrue(phoneBidxPlan.usingIndex(), "手机号盲索引检索应命中覆盖索引");
+
         assertEquals("PRIMARY",
                 report.requireStatement(prefix + "updateTradeOrderStateOptimistic").tablePlans().get(0).key());
         assertEquals("PRIMARY",
                 report.requireStatement(prefix + "deleteRevokedSessionById").tablePlans().get(0).key());
+    }
+
+    private static void verifyDomainBoundaryPersistence(HikariDataSource dataSource, SeedAnchor anchor)
+            throws SQLException {
+        String maxKeyId = "k".repeat(64);
+        FieldCipher maxKeyCipher = FieldCipher.fromKeyringSpec(maxKeyId + ":" + AES_KEY_2_HEX, maxKeyId);
+        Timestamp tsNow = Timestamp.valueOf(anchor.now());
+
+        try (Connection conn = dataSource.getConnection()) {
+            verifyWechatShippingSyncStateAndCarrierWidths(conn, anchor, tsNow);
+            verifyRedFlushPendingInvoiceDocumentNullAmount(conn, anchor, maxKeyCipher, tsNow);
+            verifyMaxLengthChineseCiphertextsPersistLosslessly(conn, anchor, maxKeyCipher, tsNow);
+        }
+    }
+
+    private static void verifyWechatShippingSyncStateAndCarrierWidths(
+            Connection conn, SeedAnchor anchor, Timestamp tsNow) throws SQLException {
+        String fallbackCarrier = "承".repeat(80);
+        try (PreparedStatement ps = conn.prepareStatement(
+                """
+                        INSERT INTO wechat_shipping_sync (
+                            id, version, buyer_user_id, merchant_id, order_id, shipment_id,
+                            logistics_type, express_company, tracking_no, state,
+                            next_attempt_at, updated_at
+                        ) VALUES (?, 0, ?, ?, ?, 'shp_0001', 1, ?, 'SF100001', 'SKIPPED_NOT_CONFIGURED', ?, ?)
+                        """)) {
+            ps.setString(1, "wxship_shp_0001");
+            ps.setString(2, anchor.userId());
+            ps.setString(3, anchor.merchantId());
+            ps.setString(4, anchor.orderId());
+            ps.setString(5, fallbackCarrier);
+            ps.setTimestamp(6, tsNow);
+            ps.setTimestamp(7, tsNow);
+            assertEquals(1, ps.executeUpdate());
+        }
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT state, express_company FROM wechat_shipping_sync WHERE id = 'wxship_shp_0001'");
+                ResultSet rs = ps.executeQuery()) {
+            assertTrue(rs.next());
+            assertEquals("SKIPPED_NOT_CONFIGURED", rs.getString(1));
+            assertEquals(fallbackCarrier, rs.getString(2));
+        }
+        // 核验 WechatShippingSyncState 全部 6 个领域合法枚举值均可无截断落库
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE wechat_shipping_sync SET state = ? WHERE id = 'wxship_shp_0001'")) {
+            for (String state : List.of(
+                    "PENDING",
+                    "SYNCED",
+                    "SKIPPED_NON_WECHAT",
+                    "SKIPPED_NOT_CONFIGURED",
+                    "FAILED",
+                    "DEAD")) {
+                ps.setString(1, state);
+                assertEquals(1, ps.executeUpdate(), "微信发货同步状态应能无截断写入: " + state);
+            }
+        }
+    }
+
+    private static void verifyRedFlushPendingInvoiceDocumentNullAmount(
+            Connection conn, SeedAnchor anchor, FieldCipher cipher, Timestamp tsNow) throws SQLException {
+        String reqId = "inv_req_red_pending";
+        try (PreparedStatement ps = conn.prepareStatement(
+                """
+                        INSERT INTO invoice_request (
+                            id, version, owner_id, merchant_id, order_id, amount_cents,
+                            invoice_type, buyer_kind, title_enc, state, created_at, updated_at
+                        ) VALUES (?, 0, ?, ?, ?, 15000, 'NORMAL', 'ENTERPRISE', ?, 'RED_FLUSH_PENDING_VERIFICATION', ?, ?)
+                        """)) {
+            ps.setString(1, reqId);
+            ps.setString(2, anchor.userId());
+            ps.setString(3, anchor.merchantId());
+            ps.setString(4, anchor.orderId());
+            ps.setString(5, cipher.encrypt("invoice_request", reqId, "title_enc", "易".repeat(120)));
+            ps.setTimestamp(6, tsNow);
+            ps.setTimestamp(7, tsNow);
+            assertEquals(1, ps.executeUpdate());
+        }
+        try (PreparedStatement ps = conn.prepareStatement(
+                """
+                        INSERT INTO invoice_document (
+                            invoice_request_id, document_no, blue_invoice_no, amount_cents,
+                            registered_by, registered_at, verified_by, verified_at
+                        ) VALUES (?, 'RED-2026-0001', 'BLUE-2026-0001', NULL, 'fin_01', ?, NULL, NULL)
+                        """)) {
+            ps.setString(1, reqId);
+            ps.setTimestamp(2, tsNow);
+            assertEquals(1, ps.executeUpdate());
+        }
+        // verified_by 与 verified_at 必须同时为空或同时非空
+        assertThrows(SQLException.class, () -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    """
+                            INSERT INTO invoice_document (
+                                invoice_request_id, document_no, blue_invoice_no, amount_cents,
+                                registered_by, registered_at, verified_by, verified_at
+                            ) VALUES (?, 'RED-2026-BAD', 'BLUE-2026-0001', NULL, 'fin_01', ?, 'fin_02', NULL)
+                            """)) {
+                ps.setString(1, reqId);
+                ps.setTimestamp(2, tsNow);
+                ps.executeUpdate();
+            }
+        });
+        // 票面金额非空时仍必须严格 > 0
+        assertThrows(SQLException.class, () -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    """
+                            INSERT INTO invoice_document (
+                                invoice_request_id, document_no, blue_invoice_no, amount_cents,
+                                registered_by, registered_at, verified_by, verified_at
+                            ) VALUES (?, 'RED-2026-ZERO', 'BLUE-2026-0001', 0, 'fin_01', ?, 'fin_02', ?)
+                            """)) {
+                ps.setString(1, reqId);
+                ps.setTimestamp(2, tsNow);
+                ps.setTimestamp(3, tsNow);
+                ps.executeUpdate();
+            }
+        });
+    }
+
+    private static void verifyMaxLengthChineseCiphertextsPersistLosslessly(
+            Connection conn, SeedAnchor anchor, FieldCipher cipher, Timestamp tsNow) throws SQLException {
+        String max500 = "浙".repeat(500);
+        String max1000 = "议".repeat(1000);
+        String max120 = "企".repeat(120);
+        String max200 = "址".repeat(200);
+        String max80 = "联".repeat(80);
+        String max40 = "电".repeat(40);
+        String max160 = "收".repeat(160);
+
+        try (PreparedStatement ps = conn.prepareStatement(
+                """
+                        UPDATE trade_order
+                        SET receiver_enc = ?, phone_enc = ?, address_enc = ?, payee_ref_enc = ?
+                        WHERE id = ?
+                        """)) {
+            ps.setString(1, cipher.encrypt("trade_order", anchor.otherOrderId(), "receiver_enc", max80));
+            ps.setString(2, cipher.encrypt("trade_order", anchor.otherOrderId(), "phone_enc", max40));
+            ps.setString(3, cipher.encrypt("trade_order", anchor.otherOrderId(), "address_enc", max500));
+            ps.setString(4, cipher.encrypt("trade_order", anchor.otherOrderId(), "payee_ref_enc", max160));
+            ps.setString(5, anchor.otherOrderId());
+            assertEquals(1, ps.executeUpdate());
+        }
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT address_enc FROM trade_order WHERE id = ?")) {
+            ps.setString(1, anchor.otherOrderId());
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(max500,
+                        cipher.decrypt("trade_order", anchor.otherOrderId(), "address_enc", rs.getString(1)));
+            }
+        }
+
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE supplier SET contact_name_enc = ?, contact_phone_enc = ?, note_enc = ? WHERE id = ?")) {
+            ps.setString(1, cipher.encrypt("supplier", anchor.supplierId(), "contact_name_enc", max80));
+            ps.setString(2, cipher.encrypt("supplier", anchor.supplierId(), "contact_phone_enc", max40));
+            ps.setString(3, cipher.encrypt("supplier", anchor.supplierId(), "note_enc", max500));
+            ps.setString(4, anchor.supplierId());
+            assertEquals(1, ps.executeUpdate());
+        }
+
+        String profileId = "inv_prof_max";
+        try (PreparedStatement ps = conn.prepareStatement(
+                """
+                        INSERT INTO invoice_profile (
+                            id, version, owner_id, invoice_type, buyer_kind,
+                            title_enc, bank_name_enc, register_address_enc, register_phone_enc, updated_at
+                        ) VALUES (?, 0, ?, 'SPECIAL', 'ENTERPRISE', ?, ?, ?, ?, ?)
+                        """)) {
+            ps.setString(1, profileId);
+            ps.setString(2, anchor.userId());
+            ps.setString(3, cipher.encrypt("invoice_profile", profileId, "title_enc", max120));
+            ps.setString(4, cipher.encrypt("invoice_profile", profileId, "bank_name_enc", max120));
+            ps.setString(5, cipher.encrypt("invoice_profile", profileId, "register_address_enc", max200));
+            ps.setString(6, cipher.encrypt("invoice_profile", profileId, "register_phone_enc", max40));
+            ps.setTimestamp(7, tsNow);
+            assertEquals(1, ps.executeUpdate());
+        }
+
+        String lotId = "lot_boundary_1";
+        try (PreparedStatement ps = conn.prepareStatement(
+                """
+                        INSERT INTO clearance_lot (
+                            id, version, merchant_id, title, category_code, sale_mode, unit_or_lot_price_cents,
+                            disclosure_condition, disclosure_defects, disclosure_public_location,
+                            disclosure_handover_terms, disclosure_after_sales_terms,
+                            disclosure_policy_version, disclosure_ownership_declaration, expires_at
+                        ) VALUES (?, 0, ?, '测试清仓', 'CAT_1', 'PIECE', 1000, 'NEW', '无瑕疵', '杭州', '现场交接', '三包', 'v1', '合法自有', ?)
+                        """)) {
+            ps.setString(1, lotId);
+            ps.setString(2, anchor.merchantId());
+            ps.setTimestamp(3, Timestamp.valueOf(anchor.now().plusDays(7)));
+            assertEquals(1, ps.executeUpdate());
+        }
+
+        String quoteId = "qt_boundary_1";
+        try (PreparedStatement ps = conn.prepareStatement(
+                """
+                        INSERT INTO quotation (
+                            id, version, owner_id, merchant_id, lot_id, lot_version, sale_mode,
+                            quantity, goods_total_cents, message_enc, state
+                        ) VALUES (?, 0, ?, ?, ?, 0, 'PIECE', 5, 5000, ?, 'REQUESTED')
+                        """)) {
+            ps.setString(1, quoteId);
+            ps.setString(2, anchor.userId());
+            ps.setString(3, anchor.merchantId());
+            ps.setString(4, lotId);
+            ps.setString(5, cipher.encrypt("quotation", quoteId, "message_enc", max1000));
+            assertEquals(1, ps.executeUpdate());
+        }
+        try (PreparedStatement ps = conn.prepareStatement("SELECT message_enc FROM quotation WHERE id = ?")) {
+            ps.setString(1, quoteId);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(max1000, cipher.decrypt("quotation", quoteId, "message_enc", rs.getString(1)));
+            }
+        }
+
+        String aptId = "apt_boundary_1";
+        try (PreparedStatement ps = conn.prepareStatement(
+                """
+                        INSERT INTO appointment (
+                            id, version, owner_id, merchant_id, lot_id, requested_at, message_enc, state, reply_enc
+                        ) VALUES (?, 0, ?, ?, ?, ?, ?, 'ACCEPTED', ?)
+                        """)) {
+            ps.setString(1, aptId);
+            ps.setString(2, anchor.userId());
+            ps.setString(3, anchor.merchantId());
+            ps.setString(4, lotId);
+            ps.setTimestamp(5, tsNow);
+            ps.setString(6, cipher.encrypt("appointment", aptId, "message_enc", max1000));
+            ps.setString(7, cipher.encrypt("appointment", aptId, "reply_enc", max1000));
+            assertEquals(1, ps.executeUpdate());
+        }
     }
 
     private static void verifyExplainGateCatchesBrokenSqlAndFullTableScan(
@@ -677,9 +937,16 @@ class RelationalFoundationMySqlIT {
         SqlSessionFactory brokenFactory = MyBatisConfigurationGuard.buildGuardedSessionFactory(
                 dataSource, List.of(BrokenProbeMapper.class));
         String prefix = BrokenProbeMapper.class.getName() + ".";
-        Map<String, Object> badParams = Map.of(
-                prefix + "selectUnknownColumn", Map.of("id", anchor.orderId()),
-                prefix + "selectFullScanWithoutIndex", Map.of("sellerType", "SELF_OPERATED"));
+        Map<String, Object> badParams = new LinkedHashMap<>();
+        badParams.put(prefix + "selectUnknownColumn", Map.of("id", anchor.orderId()));
+        badParams.put(prefix + "selectFullScanWithoutIndex", Map.of("sellerType", "SELF_OPERATED"));
+        badParams.put(prefix + "selectOrderWithUnindexedExistsSubquery",
+                Map.of("merchantId", anchor.merchantId(), "state", "ACTIVE"));
+        badParams.put(prefix + "selectOrderWithUnindexedNotExistsSubquery",
+                Map.of("merchantId", anchor.merchantId(), "state", "ACTIVE"));
+        badParams.put(prefix + "selectOrderWithDerivedTableFullScan",
+                Map.of("merchantId", anchor.merchantId()));
+        badParams.put(prefix + "selectFullIndexScanOnPhoneBlindIndex", Map.of());
 
         MyBatisGuardException ex = assertThrows(
                 MyBatisGuardException.class,
@@ -688,15 +955,57 @@ class RelationalFoundationMySqlIT {
         assertTrue(ex.violations().stream().anyMatch(
                 msg -> msg.contains("selectFullScanWithoutIndex") && msg.contains("access_type=ALL")),
                 ex.getMessage());
+        assertTrue(ex.violations().stream().anyMatch(
+                msg -> msg.contains("selectOrderWithUnindexedExistsSubquery") && msg.contains("access_type=ALL")),
+                ex.getMessage());
+        assertTrue(ex.violations().stream().anyMatch(
+                msg -> msg.contains("selectOrderWithUnindexedNotExistsSubquery") && msg.contains("access_type=ALL")),
+                ex.getMessage());
+        assertTrue(ex.violations().stream().anyMatch(
+                msg -> msg.contains("selectOrderWithDerivedTableFullScan") && msg.contains("access_type=ALL")),
+                ex.getMessage());
+        assertTrue(ex.violations().stream().anyMatch(
+                msg -> msg.contains("selectFullIndexScanOnPhoneBlindIndex") && msg.contains("access_type=index")),
+                ex.getMessage());
     }
 
-    /** 仅供负向测试使用：包含拼错列名与无索引全表扫描的恶意/错误 Mapper。 */
+    /** 仅供负向测试使用：包含拼错列名、主查询、全索引扫描及子查询/派生表全表扫描的反例 Mapper。 */
     public interface BrokenProbeMapper {
         @Select("SELECT id, non_existent_column FROM trade_order WHERE id = #{id}")
         String selectUnknownColumn(@Param("id") String id);
 
         @Select("SELECT id FROM trade_order WHERE seller_type = #{sellerType}")
         List<String> selectFullScanWithoutIndex(@Param("sellerType") String sellerType);
+
+        @Select("""
+                SELECT id FROM trade_order
+                WHERE merchant_id = #{merchantId}
+                  AND state = #{state}
+                  AND EXISTS (SELECT 1 FROM merchant m2 WHERE m2.seller_type = trade_order.seller_type AND m2.reason = '')
+                LIMIT 10
+                """)
+        List<String> selectOrderWithUnindexedExistsSubquery(
+                @Param("merchantId") String merchantId, @Param("state") String state);
+
+        @Select("""
+                SELECT id FROM trade_order
+                WHERE merchant_id = #{merchantId}
+                  AND state = #{state}
+                  AND NOT EXISTS (SELECT 1 FROM merchant m2 WHERE m2.seller_type = trade_order.seller_type AND m2.reason = 'x')
+                LIMIT 10
+                """)
+        List<String> selectOrderWithUnindexedNotExistsSubquery(
+                @Param("merchantId") String merchantId, @Param("state") String state);
+
+        @Select("""
+                SELECT d.id
+                FROM (SELECT id FROM merchant WHERE reason = '' LIMIT 100) d
+                WHERE d.id = #{merchantId}
+                """)
+        List<String> selectOrderWithDerivedTableFullScan(@Param("merchantId") String merchantId);
+
+        @Select("SELECT phone_bidx FROM trade_order")
+        List<String> selectFullIndexScanOnPhoneBlindIndex();
     }
 
     private record SeedAnchor(

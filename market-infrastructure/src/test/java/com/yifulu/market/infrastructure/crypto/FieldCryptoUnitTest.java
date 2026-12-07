@@ -138,6 +138,18 @@ class FieldCryptoUnitTest {
                 () -> BlindIndexHasher.create(aesKey1, List.of(aesKey1, aesKey2)));
         assertEquals(FieldCryptoErrorCode.KEY_SEPARATION_VIOLATION, reuseList.errorCode());
 
+        // 禁止隔离密钥集合包含 null 或非 32 字节密钥，防止静默跳过隔离校验
+        List<byte[]> listWithNull = java.util.Arrays.asList(aesKey1, null);
+        FieldCryptoException nullForbidden = assertThrows(
+                FieldCryptoException.class,
+                () -> BlindIndexHasher.create(hmacKey, listWithNull));
+        assertEquals(FieldCryptoErrorCode.INVALID_KEYRING, nullForbidden.errorCode());
+
+        FieldCryptoException shortForbidden = assertThrows(
+                FieldCryptoException.class,
+                () -> BlindIndexHasher.create(hmacKey, List.of(new byte[16])));
+        assertEquals(FieldCryptoErrorCode.INVALID_KEYRING, shortForbidden.errorCode());
+
         // 独立密钥构造成功并校验各域归一化规则与 64 位小写 Hex 输出
         BlindIndexHasher hasher = BlindIndexHasher.create(hmacKey, dualCipher);
         String phoneNormA = hasher.hash(BlindIndexScope.PHONE, " 138-5740 9988 ");
@@ -154,6 +166,12 @@ class FieldCryptoUnitTest {
         assertEquals(
                 hasher.hash(BlindIndexScope.BANK_ACCOUNT, " 3305-0163 8000-9988 "),
                 hasher.hash(BlindIndexScope.BANK_ACCOUNT, "3305016380009988"));
+        assertEquals(
+                hasher.hash(BlindIndexScope.BANK_REFERENCE, " BANK-REF-20261205-001 "),
+                hasher.hash(BlindIndexScope.BANK_REFERENCE, "BANK-REF-20261205-001"));
+        assertNotEquals(
+                hasher.hash(BlindIndexScope.BANK_REFERENCE, "BANK-REF-001"),
+                hasher.hash(BlindIndexScope.PROVIDER_CLAIM, "BANK-REF-001"));
 
         // 微信 OpenID 区分大小写
         assertNotEquals(
@@ -165,5 +183,11 @@ class FieldCryptoUnitTest {
                 hasher.hash(BlindIndexScope.LOGIN, "13857409988"),
                 hasher.hash(BlindIndexScope.PHONE, "13857409988"));
         assertNull(hasher.hashNullable(BlindIndexScope.OPEN_ID, "   "));
+        assertNull(hasher.hashNullable(BlindIndexScope.PHONE, "---"));
+
+        FieldCryptoException emptyNormalized = assertThrows(
+                FieldCryptoException.class,
+                () -> hasher.hash(BlindIndexScope.PHONE, "---"));
+        assertEquals(FieldCryptoErrorCode.INVALID_BLIND_INDEX_INPUT, emptyNormalized.errorCode());
     }
 }
