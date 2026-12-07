@@ -449,6 +449,58 @@ public final class PaymentMysqlTestFixtures {
         }
     }
 
+    public static Instant readRawUtcInstant(
+            DataSource dataSource, String table, String pkColumn, String pkValue, String targetColumn)
+            throws SQLException {
+        String sql = "SELECT " + targetColumn + " FROM " + table + " WHERE " + pkColumn + " = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, pkValue);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new IllegalStateException("未找到预期记录: " + table + "." + pkValue);
+                }
+                LocalDateTime dt = rs.getObject(1, LocalDateTime.class);
+                if (dt == null) {
+                    throw new IllegalStateException("预期非空 UTC 时间列为空: " + table + "." + targetColumn);
+                }
+                return dt.toInstant(ZoneOffset.UTC);
+            }
+        }
+    }
+
+    public static void updateRawUtcInstant(
+            DataSource dataSource, String table, String pkColumn, String pkValue, String targetColumn, Instant value)
+            throws SQLException {
+        String sql = "UPDATE " + table + " SET " + targetColumn + " = ? WHERE " + pkColumn + " = ?";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setObject(1, utc(value));
+            ps.setString(2, pkValue);
+            if (ps.executeUpdate() != 1) {
+                throw new IllegalStateException("原始时间列更新影响行数异常: " + table + "." + pkValue);
+            }
+        }
+    }
+
+    public static int countRawExactCaseRows(
+            DataSource dataSource, String table, String column, String exactValue)
+            throws SQLException {
+        String sql = "SELECT COUNT(*) FROM "
+                + table
+                + " WHERE "
+                + column
+                + " = ? AND CAST("
+                + column
+                + " AS BINARY) = CAST(? AS BINARY)";
+        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, exactValue);
+            ps.setString(2, exactValue);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
+
     private static void seedUsers(
             DataSource dataSource, FieldCryptoSupport crypto, int count, LocalDateTime baseUtc)
             throws SQLException {

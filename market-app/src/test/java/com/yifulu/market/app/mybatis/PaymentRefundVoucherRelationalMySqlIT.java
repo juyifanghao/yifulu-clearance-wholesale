@@ -53,6 +53,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.SQLIntegrityConstraintViolationException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -132,6 +133,8 @@ class PaymentRefundVoucherRelationalMySqlIT {
                 verifyPaymentVoucherRoundTripChineseMaxAadAndIsolation(rawPool, paymentRepo, voucherRepo);
                 verifyRefundOrderRoundTripUnknownGuardClaimsAndIsolation(paymentRepo, refundRepo);
                 verifyUniqueClaimLifecycleCaseSensitivityAndRelease(uniqueClaimRepo);
+                verifyWrongCaseOptimisticUpdateAndUpdateClaimConflicts(rawPool, paymentRepo, voucherRepo, refundRepo);
+                verifyUtcTimestampsAndCursorAlignment(rawPool, paymentRepo, voucherRepo, refundRepo);
 
                 // 4) 8 线程 CyclicBarrier 并发防超退压测 + 数据库 ck_payment_amounts 约束验证
                 verifyConcurrentRefundAntiOverRefundAndCheckConstraint(rawPool, sessionFactory, paymentRepo);
@@ -151,6 +154,8 @@ class PaymentRefundVoucherRelationalMySqlIT {
 
                 verifyKeysetPaginationAndCoveringDashboard(
                         countingDataSource, paymentRepo, voucherRepo, refundRepo, windowFrom, windowTo, expected);
+                verifyDashboardBlankEscalationWrongCaseAndEmptyWindow(paymentRepo, refundRepo, windowFrom, windowTo);
+                verifySameMillisecondTieBreakKeysetPagination(rawPool, paymentRepo);
                 verifyFullExplainGate(sessionFactory, rawPool, cryptoSupport, windowFrom, windowTo);
             } finally {
                 PaymentMysqlTestFixtures.dropTempDatabaseQuietly(admin, tempDb);
@@ -471,6 +476,195 @@ class PaymentRefundVoucherRelationalMySqlIT {
         assertTrue(uniqueClaimRepo.acquire("wxPayment", "Key_Case_01", "pay_owner_B", t0.plusSeconds(10)));
     }
 
+    private static void verifyWrongCaseOptimisticUpdateAndUpdateClaimConflicts(
+            DataSource rawPool,
+            MyBatisPaymentOrderRelationalRepository paymentRepo,
+            MyBatisPaymentVoucherRelationalRepository voucherRepo,
+            MyBatisRefundOrderRelationalRepository refundRepo)
+            throws SQLException {
+        Instant t0 = PaymentMysqlTestFixtures.BASE_TIME;
+        // 1) PaymentOrder 跨大小写主键乐观锁更新（普通 + 带微信单号）必须拒抛 VERSION_CONFLICT 且密文完好
+        PaymentOrder wxPaid = paymentRepo.findById("pay_core_001").orElseThrow();
+        PaymentOrder upperPay = new PaymentOrder(
+                "PAY_CORE_001",
+                wxPaid.version() + 1L,
+                wxPaid.ownerId(),
+                wxPaid.merchantId(),
+                wxPaid.orderId(),
+                wxPaid.channel(),
+                wxPaid.payeeRef(),
+                wxPaid.amountCents(),
+                wxPaid.state(),
+                wxPaid.providerTradeNo(),
+                wxPaid.paidAt(),
+                1_000L,
+                wxPaid.voucherDeadlineAt(),
+                wxPaid.verificationDeadlineAt(),
+                wxPaid.prepayRequestedAt(),
+                wxPaid.payerOpenId());
+        assertEquals(
+                CommonErrorCode.VERSION_CONFLICT.code(),
+                assertThrows(BusinessException.class, () -> paymentRepo.updateWithOptimisticLock(upperPay, 1L)).code());
+        assertEquals(
+                CommonErrorCode.VERSION_CONFLICT.code(),
+                assertThrows(
+                        BusinessException.class,
+                        () -> paymentRepo.updateWithOptimisticLock(upperPay, 1L, "wx_out_trade_core_001"))
+                        .code());
+        assertEquals(wxPaid, paymentRepo.findById("pay_core_001").orElseThrow());
+
+        // 2) PaymentVoucher 跨大小写主键乐观锁更新必须拒抛 VERSION_CONFLICT 且主子表完好
+        PaymentVoucher vch = voucherRepo.findById("vch_core_001").orElseThrow();
+        PaymentVoucher upperVch = new PaymentVoucher(
+                "VCH_CORE_001",
+                vch.version() + 1L,
+                vch.ownerId(),
+                vch.merchantId(),
+                vch.paymentId(),
+                List.of("ev_tampered"),
+                vch.payerNote(),
+                vch.state(),
+                vch.reviewedBy(),
+                vch.bankReference(),
+                vch.submittedAt());
+        assertEquals(
+                CommonErrorCode.VERSION_CONFLICT.code(),
+                assertThrows(BusinessException.class, () -> voucherRepo.updateWithOptimisticLock(upperVch, 1L)).code());
+        assertEquals(vch, voucherRepo.findById("vch_core_001").orElseThrow());
+        assertEquals(4, PaymentMysqlTestFixtures.countRawExactCaseRows(rawPool, "payment_voucher_evidence",
+                "voucher_id", "vch_core_001"));
+        assertEquals(0, PaymentMysqlTestFixtures.countRawExactCaseRows(rawPool, "payment_voucher_evidence",
+                "voucher_id", "VCH_CORE_001"));
+
+        // 3) RefundOrder 跨大小写主键更新（普通 + 带微信单号）拒抛 VERSION_CONFLICT + EXECUTING 迁入 UNKNOWN 禁新绑单号
+        RefundOrder refCase = RefundOrder.requested(
+                "ref_case_001", "usr_pay_04", "mch_pay_04", "ord_core_004", "pay_core_004", null, 2_000L, "maker_04");
+        refundRepo.insert(refCase);
+        RefundOrder upperRef = new RefundOrder(
+                "REF_CASE_001", 1L, "usr_pay_04", "mch_pay_04", "ord_core_004", "pay_core_004", null, 2_000L,
+                RefundOrderState.EXECUTING.name(), null, null, "maker_04", "checker_04", t0, null, "WECHAT", "PROC");
+        assertEquals(
+                CommonErrorCode.VERSION_CONFLICT.code(),
+                assertThrows(BusinessException.class, () -> refundRepo.updateWithOptimisticLock(upperRef, 0L)).code());
+        assertEquals(
+                CommonErrorCode.VERSION_CONFLICT.code(),
+                assertThrows(
+                        BusinessException.class,
+                        () -> refundRepo.updateWithOptimisticLock(upperRef, 0L, "wx_ref_case_001", null))
+                        .code());
+        assertEquals(refCase, refundRepo.findById("ref_case_001").orElseThrow());
+
+        RefundOrder executingNoWx = refCase.authorize("checker_04", t0.plusSeconds(5));
+        refundRepo.updateWithOptimisticLock(executingNoWx, 0L);
+        BusinessException bindOnUnknownEx = assertThrows(
+                BusinessException.class,
+                () -> refundRepo.updateWithOptimisticLock(
+                        executingNoWx.unknown(), 1L, "wx_out_ref_bind_on_unknown", null));
+        assertEquals(PaymentErrorCode.WECHAT_REFUND_STATE_UNKNOWN.code(), bindOnUnknownEx.code());
+        assertEquals(executingNoWx, refundRepo.findById("ref_case_001").orElseThrow());
+
+        // 4) updateWithOptimisticLock 路径触发 uk_payment_provider_claim / uk_refund_provider_claim 唯一冲突映射
+        PaymentOrder dupPay = new PaymentOrder(
+                "pay_dup_upd_01", 0L, "usr_pay_05", "mch_pay_05", "ord_core_005",
+                PaymentChannel.WECHAT.name(), "MCH_WX_001", 25_000L, PaymentOrderState.PENDING.name(), null, null, 0L);
+        paymentRepo.insert(dupPay);
+        BusinessException payDupUpdEx = assertThrows(
+                BusinessException.class,
+                () -> paymentRepo.updateWithOptimisticLock(
+                        dupPay.confirm(25_000L, "MCH_WX_001", "WxTx_AbCd_001", t0.plusSeconds(31)), 0L));
+        assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), payDupUpdEx.code());
+        assertFalse(hasRawSqlIntegrityException(payDupUpdEx));
+
+        String existingRefundClaim = refundRepo.computeProviderClaimBlindIndex(
+                PaymentChannel.WECHAT, "PAYEE_MCH_04", "WX_REF_TX_CORE_001");
+        RefundOrder dupRefConfirm = executingNoWx.confirmChannel(
+                "WX_REF_TX_CORE_001", 2_000L, t0.plusSeconds(45), t0.plusSeconds(44));
+        BusinessException refDupUpdEx = assertThrows(
+                BusinessException.class,
+                () -> refundRepo.updateWithOptimisticLock(dupRefConfirm, 1L, null, existingRefundClaim));
+        assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), refDupUpdEx.code());
+        assertFalse(hasRawSqlIntegrityException(refDupUpdEx));
+    }
+
+    private static void verifyUtcTimestampsAndCursorAlignment(
+            DataSource rawPool,
+            PaymentOrderRelationalRepository paymentRepo,
+            PaymentVoucherRelationalRepository voucherRepo,
+            RefundOrderRelationalRepository refundRepo)
+            throws SQLException {
+        Instant now = Instant.now();
+        assertUtcWithinSeconds(
+                PaymentMysqlTestFixtures.readRawUtcInstant(rawPool, "payment_order", "id", "pay_core_001",
+                        "created_at"),
+                now,
+                "payment_order.created_at");
+        assertUtcWithinSeconds(
+                PaymentMysqlTestFixtures.readRawUtcInstant(rawPool, "refund_order", "id", "ref_core_001", "created_at"),
+                now,
+                "refund_order.created_at");
+        assertUtcWithinSeconds(
+                PaymentMysqlTestFixtures.readRawUtcInstant(rawPool, "refund_order", "id", "ref_core_001", "updated_at"),
+                now,
+                "refund_order.updated_at");
+
+        PaymentOrder utcPay1 = new PaymentOrder(
+                "pay_utc_01", 0L, "usr_pay_05", "mch_pay_05", "ord_core_006",
+                PaymentChannel.BANK.name(), "PAYEE_UTC_05", 10_000L, PaymentOrderState.PENDING.name(), null, null, 0L);
+        paymentRepo.insert(utcPay1);
+        assertUtcWithinSeconds(
+                PaymentMysqlTestFixtures.readRawUtcInstant(rawPool, "payment_order", "id", "pay_utc_01", "updated_at"),
+                Instant.now(),
+                "payment_order.updated_at(insert)");
+        paymentRepo.updateWithOptimisticLock(utcPay1.close(), 0L);
+        assertUtcWithinSeconds(
+                PaymentMysqlTestFixtures.readRawUtcInstant(rawPool, "payment_order", "id", "pay_utc_01", "updated_at"),
+                Instant.now(),
+                "payment_order.updated_at(update)");
+
+        PaymentVoucher utcVch = new PaymentVoucher(
+                "vch_utc_01", 0L, "usr_pay_05", "mch_pay_05", "pay_utc_01",
+                List.of("ev_utc_01"), "UTC水单备注", PaymentVoucherState.SUBMITTED.name(), null, null, now);
+        voucherRepo.insert(utcVch);
+        assertUtcWithinSeconds(
+                PaymentMysqlTestFixtures.readRawUtcInstant(rawPool, "payment_voucher", "id", "vch_utc_01",
+                        "updated_at"),
+                Instant.now(),
+                "payment_voucher.updated_at(insert)");
+        voucherRepo.updateWithOptimisticLock(utcVch.review("fin_utc_01", "BANK_UTC_01", true), 0L);
+        assertUtcWithinSeconds(
+                PaymentMysqlTestFixtures.readRawUtcInstant(rawPool, "payment_voucher", "id", "vch_utc_01",
+                        "updated_at"),
+                Instant.now(),
+                "payment_voucher.updated_at(update)");
+
+        paymentRepo.insert(new PaymentOrder(
+                "pay_utc_02", 0L, "usr_pay_05", "mch_pay_05", "ord_core_007",
+                PaymentChannel.BANK.name(), "PAYEE_UTC_05", 10_000L, PaymentOrderState.PENDING.name(), null, null, 0L));
+        paymentRepo.insert(new PaymentOrder(
+                "pay_utc_03", 0L, "usr_pay_05", "mch_pay_05", "ord_core_008",
+                PaymentChannel.BANK.name(), "PAYEE_UTC_05", 10_000L, PaymentOrderState.PENDING.name(), null, null, 0L));
+        PaymentKeysetPage<PaymentOrder> payPage = paymentRepo.listByMerchantKeyset(
+                "mch_pay_05", PaymentOrderState.PENDING, null, 1);
+        assertNotNull(payPage.nextCursor());
+        assertUtcWithinSeconds(payPage.nextCursor().timestamp(), Instant.now(), "payment cursor.timestamp");
+
+        refundRepo.insert(RefundOrder.requested(
+                "ref_utc_01", "usr_pay_04", "mch_pay_04", "ord_core_004", "pay_core_004", null, 1_000L, "maker_04"));
+        refundRepo.insert(RefundOrder.requested(
+                "ref_utc_02", "usr_pay_04", "mch_pay_04", "ord_core_004", "pay_core_004", null, 1_000L, "maker_04"));
+        PaymentKeysetPage<RefundOrder> refPage = refundRepo.listByMerchantKeyset(
+                "mch_pay_04", RefundOrderState.REQUESTED, null, 1);
+        assertNotNull(refPage.nextCursor());
+        assertUtcWithinSeconds(refPage.nextCursor().timestamp(), Instant.now(), "refund cursor.timestamp");
+    }
+
+    private static void assertUtcWithinSeconds(Instant actual, Instant referenceNow, String label) {
+        long diffSeconds = Math.abs(Duration.between(actual, referenceNow).toSeconds());
+        assertTrue(
+                diffSeconds < 60L,
+                label + " 必须按 UTC 落库，偏差应 < 60s，实际=" + actual + "，参考=" + referenceNow + "，差=" + diffSeconds + "s");
+    }
+
     private static void verifyConcurrentRefundAntiOverRefundAndCheckConstraint(
             DataSource rawPool,
             SqlSessionFactory sessionFactory,
@@ -589,12 +783,39 @@ class PaymentRefundVoucherRelationalMySqlIT {
             refundRepo.insert(refund, "SHARED_WX_OUT_REFUND_NO_RACE", null);
         });
 
-        // C) 8 线程并发抢占同一 unique_claim
+        // C) 8 线程并发抢占同一 unique_claim（异归属对象：1 胜 7 冲突）
         runUniqueRace(8, idx -> {
             boolean acquired = uniqueClaimRepo.acquire(
                     "wxRefundRace", "SHARED_CLAIM_KEY_RACE", "owner_race_" + idx, t0);
             assertTrue(acquired);
         });
+
+        // D) 8 线程同 ownerId 并发幂等抢占同一 unique_claim（精确 1 true + 7 false + 0 异常）
+        var barrier = new CyclicBarrier(8);
+        ExecutorService executor = Executors.newFixedThreadPool(8);
+        try {
+            var futures = new ArrayList<Future<Boolean>>(8);
+            for (int i = 0; i < 8; i++) {
+                futures.add(executor.submit(() -> {
+                    barrier.await(15, TimeUnit.SECONDS);
+                    return uniqueClaimRepo.acquire("wxIdempotentRace", "SAME_OWNER_KEY", "same_owner_01", t0);
+                }));
+            }
+            int trueCount = 0;
+            int falseCount = 0;
+            for (Future<Boolean> future : futures) {
+                if (Boolean.TRUE.equals(future.get(30, TimeUnit.SECONDS))) {
+                    trueCount++;
+                } else {
+                    falseCount++;
+                }
+            }
+            assertEquals(1, trueCount, "同 ownerId 8 线程并发 acquire 必须精确 1 次返回 true");
+            assertEquals(7, falseCount, "同 ownerId 8 线程并发 acquire 其余 7 次必须幂等返回 false");
+        } finally {
+            executor.shutdownNow();
+            executor.awaitTermination(10, TimeUnit.SECONDS);
+        }
     }
 
     private static void runUniqueRace(int threads, IntThrowingConsumer task) throws Exception {
@@ -821,6 +1042,82 @@ class PaymentRefundVoucherRelationalMySqlIT {
         assertEquals(1, countingDataSource.executedSqlCount(), "平台 7 日退款看板必须仅执行 1 条 SQL");
         assertTrue(platRefSummary.refundCount() >= expected.platformRefundCount());
         assertTrue(platRefSummary.totalRefundedAmountCents() >= expected.platformRefundAmountCents());
+    }
+
+    private static void verifyDashboardBlankEscalationWrongCaseAndEmptyWindow(
+            PaymentOrderRelationalRepository paymentRepo,
+            RefundOrderRelationalRepository refundRepo,
+            Instant windowFrom,
+            Instant windowTo) {
+        // 1) 非空空白 merchantId 必须抛 IllegalArgumentException，严禁静默提权为全平台汇总
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> paymentRepo.summarizeSucceededPaymentsByWindow("", windowFrom, windowTo));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> paymentRepo.summarizeSucceededPaymentsByWindow("   ", windowFrom, windowTo));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> refundRepo.summarizeSucceededRefundsByWindow("", windowFrom, windowTo));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> refundRepo.summarizeSucceededRefundsByWindow("   ", windowFrom, windowTo));
+
+        // 2) 大小写错配商家 ID 必须严格隔离返回零汇总
+        assertEquals(
+                PaymentWindowSummary.zero(),
+                paymentRepo.summarizeSucceededPaymentsByWindow("MCH_PAY_01", windowFrom, windowTo));
+        assertEquals(
+                RefundWindowSummary.zero(),
+                refundRepo.summarizeSucceededRefundsByWindow("MCH_PAY_01", windowFrom, windowTo));
+
+        // 3) 空时间窗汇总返回零对象（无空拆箱 NPE）
+        Instant emptyFrom = windowTo.plus(30, ChronoUnit.DAYS);
+        Instant emptyTo = windowTo.plus(37, ChronoUnit.DAYS);
+        assertEquals(
+                PaymentWindowSummary.zero(),
+                paymentRepo.summarizeSucceededPaymentsByWindow("mch_pay_01", emptyFrom, emptyTo));
+        assertEquals(
+                PaymentWindowSummary.zero(),
+                paymentRepo.summarizeSucceededPaymentsByWindow(null, emptyFrom, emptyTo));
+        assertEquals(
+                RefundWindowSummary.zero(),
+                refundRepo.summarizeSucceededRefundsByWindow("mch_pay_01", emptyFrom, emptyTo));
+        assertEquals(
+                RefundWindowSummary.zero(),
+                refundRepo.summarizeSucceededRefundsByWindow(null, emptyFrom, emptyTo));
+    }
+
+    private static void verifySameMillisecondTieBreakKeysetPagination(
+            DataSource rawPool, PaymentOrderRelationalRepository paymentRepo) throws SQLException {
+        Instant sameMs = PaymentMysqlTestFixtures.BASE_TIME.plusMillis(321);
+        var expectedIds = new ArrayList<String>(14);
+        for (int i = 1; i <= 14; i++) {
+            String payId = String.format("pay_tie_%02d", i);
+            String orderId = String.format("ord_core_%03d", 25 + i);
+            paymentRepo.insert(new PaymentOrder(
+                    payId, 0L, "usr_pay_06", "mch_pay_06", orderId,
+                    PaymentChannel.BANK.name(), "PAYEE_TIE_06", 10_000L, PaymentOrderState.CLOSED.name(), null, null,
+                    0L));
+            PaymentMysqlTestFixtures.updateRawUtcInstant(rawPool, "payment_order", "id", payId, "created_at", sameMs);
+            expectedIds.add(payId);
+        }
+        Set<String> seen = new LinkedHashSet<>();
+        PaymentKeysetCursor cursor = null;
+        int pages = 0;
+        do {
+            PaymentKeysetPage<PaymentOrder> page = paymentRepo.listByMerchantKeyset(
+                    "mch_pay_06", PaymentOrderState.CLOSED, cursor, 3);
+            for (PaymentOrder item : page.items()) {
+                assertTrue(seen.add(item.id()), "同毫秒游标翻页出现重复: " + item.id());
+            }
+            cursor = page.nextCursor();
+            pages++;
+        } while (cursor != null);
+        assertTrue(pages >= 5, "14 条同毫秒记录按每页 3 条至少应翻 5 页");
+        for (String expectedId : expectedIds) {
+            assertTrue(seen.contains(expectedId), "同毫秒游标翻页遗漏记录: " + expectedId);
+        }
     }
 
     private static void verifyFullExplainGate(
