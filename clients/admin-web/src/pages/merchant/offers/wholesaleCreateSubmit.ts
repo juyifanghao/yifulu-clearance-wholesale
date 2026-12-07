@@ -29,6 +29,7 @@ export interface WholesaleCommandPayloadInput {
   fulfillmentMode: FulfillmentMode;
   supplierId: string;
   supplierSkuCode: string;
+  supplierCostCents?: number | null;
   tiers: ReadonlyArray<ParsedWholesaleTier>;
   shared: ValidatedSharedWholesaleFields;
 }
@@ -37,6 +38,10 @@ export function buildWholesaleCreateCommandPayload(
   input: WholesaleCommandPayloadInput,
 ): CommandPayloads["wholesale.create"] {
   const isDropship = input.fulfillmentMode === "SUPPLIER_DROPSHIP";
+  const resolvedCostCents =
+    input.supplierCostCents !== undefined
+      ? input.supplierCostCents
+      : input.shared.resolvedCostCents;
   return {
     merchantId: input.merchantId,
     spuId: input.spuId,
@@ -60,7 +65,7 @@ export function buildWholesaleCreateCommandPayload(
     fulfillmentMode: input.fulfillmentMode,
     supplierId: isDropship ? input.supplierId.trim() : "",
     supplierSkuCode: isDropship ? input.supplierSkuCode.trim() : "",
-    supplierCostCents: input.shared.resolvedCostCents,
+    supplierCostCents: isDropship ? resolvedCostCents : null,
   };
 }
 
@@ -248,6 +253,7 @@ export async function submitSingleWholesaleOffer(
           fulfillmentMode: form.fulfillmentMode,
           supplierId: form.supplierId,
           supplierSkuCode: form.supplierSkuCode,
+          supplierCostCents: shared.resolvedCostCents,
           tiers: shared.parsedTiers,
           shared,
         }),
@@ -331,6 +337,7 @@ export async function submitBatchWholesaleOffers(
     appendSpecToTitle: form.appendSpecToTitle,
     description: form.description,
     unit: form.unit,
+    fulfillmentMode: form.fulfillmentMode,
     supplierSkuCode: form.supplierSkuCode,
     shared,
   });
@@ -373,6 +380,7 @@ export async function submitBatchWholesaleOffers(
               fulfillmentMode: form.fulfillmentMode,
               supplierId: form.supplierId,
               supplierSkuCode: plan.effectiveSupplierSku,
+              supplierCostCents: plan.effectiveSupplierCostCents,
               tiers: plan.rowTiers,
               shared,
             }),
@@ -404,7 +412,7 @@ export async function submitBatchWholesaleOffers(
           feeCents: shared.feeCents,
           activeMethods: shared.activeMethods,
           effectiveSupplierSku: plan.effectiveSupplierSku,
-          resolvedCostCents: shared.resolvedCostCents,
+          resolvedCostCents: plan.effectiveSupplierCostCents,
         });
         params.onItemCreated(pair.product, pair.detail);
         newlySucceeded += 1;

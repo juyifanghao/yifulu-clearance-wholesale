@@ -1,5 +1,4 @@
 import {
-  centsToYuan,
   parseOptionalYuanToCents,
   parseYuanToCents,
 } from "../../../domain/money";
@@ -20,25 +19,30 @@ import {
   type PublishMode,
   type WholesaleSavedDraft,
 } from "./offerHelpers";
+import {
+  resolveBatchRowTiers,
+  validateWholesaleTiers,
+  type ParsedWholesaleTier,
+  type TierDraftInput,
+} from "./wholesaleBatchPricing";
+
+export {
+  buildBatchRowTierPreview,
+  parsePreviewWholesaleTiers,
+  resolveBatchRowTiers,
+  validateWholesaleTiers,
+  type BatchRowTierPreview,
+  type ParsedWholesaleTier,
+  type TierDraftInput,
+} from "./wholesaleBatchPricing";
 
 export const MAX_BATCH_SPEC_DIMENSIONS = 4;
 export const MAX_BATCH_SKU_ROWS = 30;
 export const MAX_INITIAL_STOCK = 1_000_000;
 
-export interface TierDraftInput {
-  threshold: string;
-  unitPrice: string;
-}
-
 export interface SpecPairInput {
   key: string;
   value: string;
-}
-
-export interface ParsedWholesaleTier {
-  threshold: number;
-  unitPriceCents: number;
-  unitPrice: number;
 }
 
 export interface ValidatedSharedWholesaleFields {
@@ -91,6 +95,7 @@ export interface ValidatedBatchRowPlan {
   rowTiers: ParsedWholesaleTier[];
   stock: number;
   effectiveSupplierSku: string;
+  effectiveSupplierCostCents: number | null;
 }
 
 export interface BatchMatrixSummary {
@@ -127,7 +132,13 @@ export function restoreBatchRowsFromDraft(
   baseSkuPrefix: string,
 ): BatchSkuRow[] {
   return draftRows.slice(0, MAX_BATCH_SKU_ROWS).map((row, idx) => ({
-    ...makeBatchRow(baseSkuPrefix, idx, specKeys, row),
+    ...makeBatchRow(baseSkuPrefix, idx, specKeys, {
+      ...row,
+      overrideSupplierCostYuan:
+        typeof row.overrideSupplierCostYuan === "string"
+          ? row.overrideSupplierCostYuan
+          : "",
+    }),
     skuCode: row.skuCode || `${baseSkuPrefix}-0${idx + 1}`,
   }));
 }
@@ -143,6 +154,7 @@ export function serializeBatchRowsForDraft(
       overrideBasePriceYuan: row.overrideBasePriceYuan,
       stock: row.stock,
       supplierSkuCode: row.supplierSkuCode,
+      overrideSupplierCostYuan: row.overrideSupplierCostYuan,
     }));
 }
 
@@ -245,6 +257,7 @@ export function duplicateBatchRow(
       overrideBasePriceYuan: source.overrideBasePriceYuan,
       stock: source.stock,
       supplierSkuCode: source.supplierSkuCode,
+      overrideSupplierCostYuan: source.overrideSupplierCostYuan,
     }),
   ];
 }
@@ -314,26 +327,6 @@ export function summarizeBatchRows(
     failedCount,
     pendingCount: rows.length - succeededCount,
   };
-}
-
-export function resolveBatchRowTiers(
-  sharedTiers: ReadonlyArray<ParsedWholesaleTier>,
-  overrideBasePriceCents?: number,
-): ParsedWholesaleTier[] {
-  if (overrideBasePriceCents === undefined) {
-    return [...sharedTiers];
-  }
-  return sharedTiers.map((tier, tIdx) => {
-    const nextCents =
-      tIdx === 0
-        ? overrideBasePriceCents
-        : Math.min(tier.unitPriceCents, overrideBasePriceCents);
-    return {
-      threshold: tier.threshold,
-      unitPriceCents: nextCents,
-      unitPrice: centsToYuan(nextCents),
-    };
-  });
 }
 
 export function validateSharedWholesaleFields(
@@ -406,32 +399,11 @@ export function validateSharedWholesaleFields(
   if (input.imageCount === 0) {
     return { ok: false, error: "请至少上传 1 张商品实拍图" };
   }
-  if (input.tiers.length === 0) {
-    return { ok: false, error: "第 1 档单价必须大于 0" };
+  const tiersResult = validateWholesaleTiers(input.tiers);
+  if (!tiersResult.ok) {
+    return tiersResult;
   }
-
-  const parsedTiers: ParsedWholesaleTier[] = [];
-  for (let i = 0; i < input.tiers.length; i += 1) {
-    const th = i === 0 ? 1 : Number(input.tiers[i].threshold);
-    const cents = parseYuanToCents(input.tiers[i].unitPrice);
-    if (!Number.isInteger(th) || th < 1) {
-      return { ok: false, error: `第 ${i + 1} 档起订数量必须为正整数` };
-    }
-    if (cents === null || cents <= 0) {
-      return { ok: false, error: `第 ${i + 1} 档单价必须大于 0` };
-    }
-    if (i > 0 && th <= parsedTiers[i - 1].threshold) {
-      return { ok: false, error: "阶梯起订数量必须严格递增" };
-    }
-    if (i > 0 && cents > parsedTiers[i - 1].unitPriceCents) {
-      return { ok: false, error: "阶梯单价不能高于前一档" };
-    }
-    parsedTiers.push({
-      threshold: th,
-      unitPriceCents: cents,
-      unitPrice: centsToYuan(cents),
-    });
-  }
+  const parsedTiers = tiersResult.value;
 
   return {
     ok: true,
@@ -504,6 +476,7 @@ export function validateAndBuildBatchRowPlans(input: {
   appendSpecToTitle: boolean;
   description: string;
   unit: string;
+  fulfillmentMode: FulfillmentMode;
   supplierSkuCode: string;
   shared: ValidatedSharedWholesaleFields;
 }): ValidationResult<ValidatedBatchRowPlan[]> {
@@ -564,6 +537,20 @@ export function validateAndBuildBatchRowPlans(input: {
       overCents = parsed;
     }
 
+    let effectiveSupplierCostCents: number | null = null;
+    if (input.fulfillmentMode === "SUPPLIER_DROPSHIP") {
+      const rawRowCost = (row.overrideSupplierCostYuan ?? "").trim();
+      if (rawRowCost) {
+        const parsedCost = parseYuanToCents(rawRowCost);
+        if (parsedCost === null || parsedCost < 0) {
+          return { ok: false, error: `${rowLabel}：请填写有效的代发结算底价` };
+        }
+        effectiveSupplierCostCents = parsedCost;
+      } else {
+        effectiveSupplierCostCents = input.shared.resolvedCostCents;
+      }
+    }
+
     const specsRecord: Record<string, string> = {};
     const specParts: string[] = [];
     for (const dimKey of input.batchSpecKeys) {
@@ -595,6 +582,7 @@ export function validateAndBuildBatchRowPlans(input: {
       rowTiers,
       stock: stockNum,
       effectiveSupplierSku,
+      effectiveSupplierCostCents,
     });
   }
 
@@ -712,7 +700,10 @@ export function buildCreatedWholesaleOfferPair(params: {
       params.fulfillmentMode === "SUPPLIER_DROPSHIP"
         ? params.effectiveSupplierSku
         : "",
-    supplierCostCents: params.resolvedCostCents,
+    supplierCostCents:
+      params.fulfillmentMode === "SUPPLIER_DROPSHIP"
+        ? params.resolvedCostCents
+        : null,
   };
   const product: Product = {
     id: params.createdId,
