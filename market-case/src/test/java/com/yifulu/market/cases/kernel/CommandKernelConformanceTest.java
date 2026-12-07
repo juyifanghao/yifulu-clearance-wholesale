@@ -746,6 +746,222 @@ class CommandKernelConformanceTest {
             }
             assertEquals(TxOutcome.COMMITTED, outer.txOutcome());
         }
+
+        // 其余端口/上下文 Record 紧凑构造器同样回写 Checks.text 裁剪结果
+        CommandContext.OutboxEmission trimmedOutbox = new CommandContext.OutboxEmission(
+                OutboxEventType.TRADE_ORDER_CREATED, "mch_01", "  TradeOrder  ", "  ord_1  ", 1L, Map.of());
+        assertEquals("TradeOrder", trimmedOutbox.aggregateType());
+        assertEquals("ord_1", trimmedOutbox.aggregateId());
+        CommandContext.AuditTarget trimmedAuditTarget = new CommandContext.AuditTarget(
+                "mch_01", "  TradeOrder  ", "  ord_1  ");
+        assertEquals("TradeOrder", trimmedAuditTarget.targetType());
+        assertEquals("ord_1", trimmedAuditTarget.targetId());
+        KernelAuditRecord trimmedAudit = new KernelAuditRecord(
+                "  aud_1  ", "  u_1  ", "mch_01", "  ORDER_PLACE  ", "  TradeOrder  ", "  ord_1  ", "  hash_1  ",
+                FIXED_NOW);
+        assertEquals("aud_1", trimmedAudit.auditId());
+        assertEquals("ORDER_PLACE", trimmedAudit.commandName());
+        KernelCommandReceipt trimmedReceipt = KernelCommandReceipt.pending(
+                "  rcpt_1  ", "  ORDER_PLACE  ", "  idem_1  ", "  u_1  ", "  hash_1  ", "", FIXED_NOW);
+        assertEquals("rcpt_1", trimmedReceipt.receiptId());
+        assertEquals("idem_1", trimmedReceipt.idempotencyKey());
+        KernelOutboxRecord trimmedOutboxRecord = new KernelOutboxRecord(
+                "  evt_1  ", "mch_01", OutboxEventType.TRADE_ORDER_CREATED, "  TradeOrder  ", "  ord_1  ",
+                1L, "  u_1  ", FIXED_NOW, Map.of(), OutboxEventState.NEW, 0, FIXED_NOW);
+        assertEquals("evt_1", trimmedOutboxRecord.eventId());
+        assertEquals("u_1", trimmedOutboxRecord.actorId());
+    }
+
+    /** MUST-FIX 1（CE1/CE4）：漂移回执类型等于调用方 expectedResultType 但异于 handlerType 时严禁堆污染；非 SUCCEEDED 态类型错配报 IDEMPOTENCY_TYPE_CONFLICT。 */
+    @Test
+    void driftedReceiptMatchingCallerTypeAndPendingTypeMismatchThrowIdempotencyTypeConflict() {
+        AtomicInteger reviewCalls = new AtomicInteger();
+        CommandBus reviewBus = CommandBus.builder()
+                .txRunner(harness)
+                .receiptStore(harness)
+                .auditPort(harness)
+                .outboxPort(harness)
+                .authenticator(harness)
+                .clock(FIXED_CLOCK)
+                .register(new CommandHandler<ApproveMerchantCmd, MerchantApprovedView>() {
+                    @Override
+                    public CommandId commandId() {
+                        return CommandId.MERCHANT_REVIEW;
+                    }
+
+                    @Override
+                    public Class<MerchantApprovedView> resultType() {
+                        return MerchantApprovedView.class;
+                    }
+
+                    @Override
+                    public void guard(CommandContext<ApproveMerchantCmd> context) {
+                        harness.requirePermission(context.actor(), PermissionCatalog.PLATFORM_MERCHANT_REVIEW);
+                    }
+
+                    @Override
+                    public MerchantApprovedView handle(CommandContext<ApproveMerchantCmd> context) {
+                        reviewCalls.incrementAndGet();
+                        return new MerchantApprovedView(context.payload().merchantId(), "APPROVED");
+                    }
+                })
+                .build();
+
+        ApproveMerchantCmd reviewCmd = new ApproveMerchantCmd("mch_01", "ok");
+        String reviewHash = reviewBus.fingerprintPort().fingerprint(reviewCmd);
+        String wrongJson = "{\"orderId\":\"ord_1\",\"quoteId\":\"q_1\",\"merchantId\":\"mch_01\","
+                + "\"amountCents\":100,\"ownerId\":\"user_reviewer\"}";
+        harness.seedCommittedReceipt(KernelCommandReceipt.succeeded(
+                "rcpt_ce1",
+                CommandId.MERCHANT_REVIEW.receiptAction(),
+                "idem-ce1-drift",
+                reviewer.userId(),
+                reviewHash,
+                OrderCreatedView.class.getName(),
+                wrongJson,
+                FIXED_NOW));
+
+        // CE1：existing.resultType() == expectedResultType != handler.resultType() -> 必须抛 IDEMPOTENCY_TYPE_CONFLICT，严禁堆污染 ClassCastException
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException typeConflict = assertThrows(BusinessException.class, () -> reviewBus.execute(
+                    CommandId.MERCHANT_REVIEW, reviewer, "idem-ce1-drift", reviewCmd, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT.code(), typeConflict.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(0, reviewCalls.get());
+
+        // CE4：单阶段 PENDING 回执传入错配 expectedResultType -> 必须报 IDEMPOTENCY_TYPE_CONFLICT 而非 DATABASE_RETRYABLE_CONFLICT
+        AtomicInteger orderCalls = new AtomicInteger();
+        CommandBus orderBus = createOrderPlaceBus(orderCalls, false);
+        PlaceOrderCmd orderCmd = new PlaceOrderCmd("quote_ce4", "mch_01", 1800L);
+        String orderHash = orderBus.fingerprintPort().fingerprint(orderCmd);
+        harness.seedCommittedReceipt(KernelCommandReceipt.pending(
+                "rcpt_ce4_pending",
+                CommandId.ORDER_PLACE.receiptAction(),
+                "idem-ce4-pending",
+                buyerA.userId(),
+                orderHash,
+                "",
+                FIXED_NOW));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException pendingTypeConflict = assertThrows(BusinessException.class, () -> orderBus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-ce4-pending", orderCmd, MerchantApprovedView.class));
+            assertEquals(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT.code(), pendingTypeConflict.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(0, orderCalls.get());
+    }
+
+    /** MUST-FIX 2（F1）：并发前置守卫失败时，仅带独立 receiptGuard 的命令允许经 readOnly 重鉴权恢复，不带 receiptGuard 的命令禁止恢复。 */
+    @Test
+    void concurrentGuardFailureRecoversOnlyWhenReceiptGuardPresentAndReAuthorizes() {
+        AtomicInteger guardedCalls = new AtomicInteger();
+        AtomicBoolean injectPeerInGuard = new AtomicBoolean(true);
+        PlaceOrderCmd cmd = new PlaceOrderCmd("quote_f1", "mch_01", 6600L);
+        CommandBus withGuardBus = createGuardRaceBus(guardedCalls, true, injectPeerInGuard);
+        String requestHash = withGuardBus.fingerprintPort().fingerprint(cmd);
+
+        // 1. 带 receiptGuard：guard 期间对端提交 SUCCEEDED 并消费 quote 导致 guard 抛 CHECKOUT_CHANGED_REPREVIEW -> 成功恢复 replayed=true
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            CommandResult<OrderCreatedView> recovered = withGuardBus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-f1-recover", cmd, OrderCreatedView.class);
+            assertTrue(recovered.replayed());
+            assertEquals("ord_peer_guard", recovered.value().orderId());
+            assertEquals(TxOutcome.COMMITTED, scope.txOutcome());
+        }
+        assertEquals(0, guardedCalls.get());
+
+        // 2. 带 receiptGuard 但恢复读阶段操作人权限已被撤销 -> 必须 403 拦截，绝不泄漏历史响应
+        harness.onBeforeNextReadOnly(() -> harness.revokePermission(
+                buyerA.userId(), PermissionCatalog.MERCHANT_ORDER_READ));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException forbidden = assertThrows(BusinessException.class, () -> withGuardBus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-f1-revoked", cmd, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.FORBIDDEN.code(), forbidden.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        } finally {
+            harness.grantPermission(buyerA.userId(), PermissionCatalog.MERCHANT_ORDER_READ);
+        }
+
+        // 3. 带 receiptGuard 但恢复读阶段账号已被禁用 -> 必须 ACCOUNT_DISABLED 拦截
+        harness.onBeforeNextReadOnly(() -> harness.setUserEnabled(buyerA.userId(), false));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException disabled = assertThrows(BusinessException.class, () -> withGuardBus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-f1-disabled", cmd, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.ACCOUNT_DISABLED.code(), disabled.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        } finally {
+            harness.setUserEnabled(buyerA.userId(), true);
+        }
+
+        // 4. 不带 receiptGuard：guard 期间即使对端提交 SUCCEEDED，仍必须原样抛前置业务异常，禁止恢复
+        AtomicInteger plainCalls = new AtomicInteger();
+        CommandBus withoutGuardBus = createGuardRaceBus(plainCalls, false, injectPeerInGuard);
+        assertEquals(requestHash, withoutGuardBus.fingerprintPort().fingerprint(cmd));
+        BusinessException noRecovery = assertThrows(BusinessException.class, () -> withoutGuardBus.execute(
+                CommandId.ORDER_PLACE, buyerA, "idem-f1-no-receipt-guard", cmd, OrderCreatedView.class));
+        assertEquals(TradeErrorCode.CHECKOUT_CHANGED_REPREVIEW.code(), noRecovery.code());
+        assertEquals(0, plainCalls.get());
+    }
+
+    private CommandBus createGuardRaceBus(
+            AtomicInteger handlerCalls,
+            boolean withReceiptGuard,
+            AtomicBoolean injectPeerInGuard) {
+        return CommandBus.builder()
+                .txRunner(harness)
+                .receiptStore(harness)
+                .auditPort(harness)
+                .outboxPort(harness)
+                .authenticator(harness)
+                .clock(FIXED_CLOCK)
+                .register(new CommandHandler<PlaceOrderCmd, OrderCreatedView>() {
+                    @Override
+                    public CommandId commandId() {
+                        return CommandId.ORDER_PLACE;
+                    }
+
+                    @Override
+                    public Class<OrderCreatedView> resultType() {
+                        return OrderCreatedView.class;
+                    }
+
+                    @Override
+                    public void guard(CommandContext<PlaceOrderCmd> context) {
+                        harness.requirePermission(context.actor(), PermissionCatalog.MERCHANT_ORDER_READ);
+                        if (injectPeerInGuard.get()) {
+                            String peerJson = "{\"orderId\":\"ord_peer_guard\",\"quoteId\":\""
+                                    + context.payload().quoteId() + "\",\"merchantId\":\"mch_01\","
+                                    + "\"amountCents\":6600,\"ownerId\":\"" + buyerA.userId() + "\"}";
+                            harness.seedCommittedReceipt(KernelCommandReceipt.succeeded(
+                                    "rcpt_peer_" + context.idempotencyKey(),
+                                    context.commandName(),
+                                    context.idempotencyKey(),
+                                    context.actor().userId(),
+                                    context.requestHash(),
+                                    OrderCreatedView.class.getName(),
+                                    peerJson,
+                                    FIXED_NOW));
+                        }
+                        throw new BusinessException(TradeErrorCode.CHECKOUT_CHANGED_REPREVIEW);
+                    }
+
+                    @Override
+                    public Optional<ReceiptReplayGuard<PlaceOrderCmd, OrderCreatedView>> receiptGuard() {
+                        if (!withReceiptGuard) {
+                            return Optional.empty();
+                        }
+                        return Optional.of((context, committed) -> harness.requirePermission(
+                                context.actor(), PermissionCatalog.MERCHANT_ORDER_READ));
+                    }
+
+                    @Override
+                    public OrderCreatedView handle(CommandContext<PlaceOrderCmd> context) {
+                        handlerCalls.incrementAndGet();
+                        throw new AssertionError("guard 失败路径不应进入 handle");
+                    }
+                })
+                .build();
     }
 
     private CommandBus createOrderPlaceBus(AtomicInteger handlerCalls, boolean withReceiptGuard) {

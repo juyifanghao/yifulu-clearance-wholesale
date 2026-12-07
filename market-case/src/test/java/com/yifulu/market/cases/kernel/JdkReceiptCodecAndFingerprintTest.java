@@ -84,6 +84,34 @@ class JdkReceiptCodecAndFingerprintTest {
         assertEquals(original, decoded);
     }
 
+    enum DisplayStatus {
+        CREATED("已创建"), CLOSED("已关闭");
+
+        private final String label;
+
+        DisplayStatus(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    @Test
+    void serializerRoundTripsMapWithEnumKeyOverridingToString() {
+        record DisplayStatusSummary(Map<DisplayStatus, String> statusNotes) {}
+
+        SimpleJdkReceiptSerializer serializer = new SimpleJdkReceiptSerializer();
+        DisplayStatusSummary original = new DisplayStatusSummary(
+                Map.of(DisplayStatus.CREATED, "n1", DisplayStatus.CLOSED, "n2"));
+
+        String json = serializer.serialize(original);
+        DisplayStatusSummary decoded = serializer.deserialize(json, DisplayStatusSummary.class);
+        assertEquals(original, decoded);
+    }
+
     @Test
     void fingerprintIsDeterministicAcrossSetAndMapIterationOrders() {
         Sha256PayloadFingerprint fingerprinter = new Sha256PayloadFingerprint();

@@ -419,6 +419,289 @@ class TwoPhaseProtocolRegressionTest {
                 harness.find(CommandId.ISSUE_WAYBILL.receiptAction(), "idem-stage-comp").orElseThrow().status());
     }
 
+    /** MUST-FIX 1（CE2）+ SHOULD-FIX 4：两阶段漂移回执匹配调用方类型但异于处理器类型时严禁堆污染；首次及 PENDING/UNKNOWN_OUTCOME 类型错配报冲突。 */
+    @Test
+    void twoPhaseDriftedReceiptMatchingCallerTypeAndNonSucceededTypeMismatchThrowConflict() {
+        AtomicInteger reserveCalls = new AtomicInteger();
+        AtomicInteger reconcileCalls = new AtomicInteger();
+        CommandBus bus = buildBus(
+                reserveCalls, new AtomicInteger(), reconcileCalls, new AtomicInteger(), new AtomicInteger(),
+                (ctx, intent) -> new WaybillFact("SF_UNUSED"),
+                (intent, receipt) -> ReconcileOutcome.confirmed(new WaybillFact("SF_UNUSED")),
+                (ctx, intent, fact) -> new WaybillView(intent.orderId(), fact.trackingNo()),
+                false, false);
+
+        WaybillCmd cmd = new WaybillCmd("ord_ce2", "mch_01", "SF");
+        String hash = bus.fingerprintPort().fingerprint(cmd);
+        String factJson = new SimpleJdkReceiptSerializer().serialize(new WaybillFact("SF_WRONG_TYPE"));
+
+        // 1. CE2：existing.resultType() == expectedResultType (WaybillFact) != handler.resultType() (WaybillView)
+        harness.seedCommittedReceipt(KernelCommandReceipt.succeeded(
+                "rcpt_ce2", CommandId.ISSUE_WAYBILL.receiptAction(), "idem-ce2-2p",
+                operator.userId(), hash, WaybillFact.class.getName(), factJson, FIXED_NOW));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException conflict = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-ce2-2p", cmd, WaybillFact.class));
+            assertEquals(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT.code(), conflict.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+
+        // 2. 首次执行传入错配 expectedResultType -> IDEMPOTENCY_TYPE_CONFLICT，不创建回执
+        harness.putBusinessState("order:ord_ce2", "PAID");
+        BusinessException freshConflict = assertThrows(BusinessException.class, () -> bus.execute(
+                CommandId.ISSUE_WAYBILL, operator, "idem-fresh-wrong-type", cmd, WaybillFact.class));
+        assertEquals(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT.code(), freshConflict.code());
+        assertEquals(0, reserveCalls.get());
+        assertTrue(harness.find(CommandId.ISSUE_WAYBILL.receiptAction(), "idem-fresh-wrong-type").isEmpty());
+
+        // 3. PENDING 与 UNKNOWN_OUTCOME 回执传入错配 expectedResultType -> IDEMPOTENCY_TYPE_CONFLICT
+        String intentJson = new SimpleJdkReceiptSerializer()
+                .serialize(new WaybillIntent("ord_ce2", "mch_01", "res_ce2"));
+        harness.seedCommittedReceipt(KernelCommandReceipt.pending(
+                "rcpt_pend_wrong", CommandId.ISSUE_WAYBILL.receiptAction(), "idem-pend-wrong",
+                operator.userId(), hash, intentJson, FIXED_NOW));
+        BusinessException pendingConflict = assertThrows(BusinessException.class, () -> bus.execute(
+                CommandId.ISSUE_WAYBILL, operator, "idem-pend-wrong", cmd, WaybillFact.class));
+        assertEquals(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT.code(), pendingConflict.code());
+
+        harness.seedCommittedReceipt(new KernelCommandReceipt(
+                "rcpt_unk_wrong", CommandId.ISSUE_WAYBILL.receiptAction(), "idem-unk-wrong",
+                operator.userId(), hash, ReceiptStatus.UNKNOWN_OUTCOME, "", "", intentJson,
+                FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN.code(), FIXED_NOW, FIXED_NOW, 1L));
+        BusinessException unknownConflict = assertThrows(BusinessException.class, () -> bus.execute(
+                CommandId.ISSUE_WAYBILL, operator, "idem-unk-wrong", cmd, WaybillFact.class));
+        assertEquals(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT.code(), unknownConflict.code());
+        assertEquals(0, reconcileCalls.get());
+    }
+
+    /** MUST-FIX 3（F2）：两阶段 TX2 期间对端已推进 SUCCEEDED 时，commitConfirmedFact 与 commitCompensatedFailure 零重复副作用且强制重鉴权。 */
+    @Test
+    void tx2RacingSucceededConvergesWithoutDuplicateCommitOrCompensationAndEnforcesReAuth() {
+        AtomicInteger commitFactCalls = new AtomicInteger();
+        AtomicInteger compensateCalls = new AtomicInteger();
+        AtomicReference<Runnable> peerActionInExternal = new AtomicReference<>(() -> {
+        });
+        AtomicReference<Runnable> peerActionInReconcile = new AtomicReference<>(() -> {
+        });
+
+        CommandBus bus = buildBus(
+                new AtomicInteger(), new AtomicInteger(), new AtomicInteger(), commitFactCalls, compensateCalls,
+                (ctx, intent) -> {
+                    peerActionInExternal.get().run();
+                    return new WaybillFact("SF_LOCAL_LATE");
+                },
+                (intent, receipt) -> {
+                    peerActionInReconcile.get().run();
+                    return ReconcileOutcome.definitelyFailed(
+                            FulfillmentErrorCode.DISPATCH_NOT_SHIPPABLE, "过期失败结论");
+                },
+                (ctx, intent, fact) -> new WaybillView(intent.orderId(), fact.trackingNo()),
+                false, false);
+
+        // 1. callExternal 期间对端已推进 SUCCEEDED -> commitConfirmedFact 零次 commitFact、零重复 Outbox，返回 replayed=true
+        harness.putBusinessState("order:ord_race_s1", "PAID");
+        peerActionInExternal.set(() -> forcePeerMarkSucceeded(
+                CommandId.ISSUE_WAYBILL.receiptAction(), "idem-race-s1",
+                new WaybillView("ord_race_s1", "SF_PEER_WIN")));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            CommandResult<WaybillView> result = bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-race-s1",
+                    new WaybillCmd("ord_race_s1", "mch_01", "SF"), WaybillView.class);
+            assertTrue(result.replayed());
+            assertEquals("SF_PEER_WIN", result.value().trackingNo());
+            assertEquals(TxOutcome.COMMITTED, scope.txOutcome());
+        }
+        assertEquals(0, commitFactCalls.get());
+        assertTrue(harness.committedOutbox().isEmpty());
+
+        // 2. callExternal 期间对端推进 SUCCEEDED 且操作人撤权 -> commitConfirmedFact 重鉴权拦截 403
+        harness.putBusinessState("order:ord_race_s2", "PAID");
+        peerActionInExternal.set(() -> {
+            forcePeerMarkSucceeded(
+                    CommandId.ISSUE_WAYBILL.receiptAction(), "idem-race-s2",
+                    new WaybillView("ord_race_s2", "SF_PEER_2"));
+            harness.revokePermission(operator.userId(), PermissionCatalog.MERCHANT_ORDER_SHIP);
+        });
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException forbidden = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-race-s2",
+                    new WaybillCmd("ord_race_s2", "mch_01", "SF"), WaybillView.class));
+            assertEquals(CommonErrorCode.FORBIDDEN.code(), forbidden.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        } finally {
+            harness.grantPermission(operator.userId(), PermissionCatalog.MERCHANT_ORDER_SHIP);
+        }
+        assertEquals(0, commitFactCalls.get());
+
+        // 3. reconcilePending 返回过期 DEFINITELY_FAILED 但对端已推进 SUCCEEDED -> 零次 compensateFailure 并重放/重鉴权
+        WaybillCmd f2Cmd = new WaybillCmd("ord_race_s3", "mch_01", "SF");
+        String f2Hash = bus.fingerprintPort().fingerprint(f2Cmd);
+        String f2Intent = new SimpleJdkReceiptSerializer()
+                .serialize(new WaybillIntent("ord_race_s3", "mch_01", "res_race_s3"));
+        harness.seedCommittedReceipt(KernelCommandReceipt.pending(
+                "rcpt_race_s3", CommandId.ISSUE_WAYBILL.receiptAction(), "idem-race-s3",
+                operator.userId(), f2Hash, f2Intent, FIXED_NOW));
+        peerActionInReconcile.set(() -> forcePeerMarkSucceeded(
+                CommandId.ISSUE_WAYBILL.receiptAction(), "idem-race-s3",
+                new WaybillView("ord_race_s3", "SF_PEER_REC")));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            CommandResult<WaybillView> replayed = bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-race-s3", f2Cmd, WaybillView.class);
+            assertTrue(replayed.replayed());
+            assertEquals("SF_PEER_REC", replayed.value().trackingNo());
+            assertEquals(TxOutcome.COMMITTED, scope.txOutcome());
+        }
+        assertEquals(0, compensateCalls.get());
+
+        // 4. reconcilePending 竞态 SUCCEEDED 且操作人禁号 -> ACCOUNT_DISABLED 拦截，零补偿
+        harness.seedCommittedReceipt(KernelCommandReceipt.pending(
+                "rcpt_race_s4", CommandId.ISSUE_WAYBILL.receiptAction(), "idem-race-s4",
+                operator.userId(), f2Hash, f2Intent, FIXED_NOW));
+        peerActionInReconcile.set(() -> {
+            forcePeerMarkSucceeded(
+                    CommandId.ISSUE_WAYBILL.receiptAction(), "idem-race-s4",
+                    new WaybillView("ord_race_s4", "SF_PEER_4"));
+            harness.setUserEnabled(operator.userId(), false);
+        });
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException disabled = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-race-s4", f2Cmd, WaybillView.class));
+            assertEquals(CommonErrorCode.ACCOUNT_DISABLED.code(), disabled.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        } finally {
+            harness.setUserEnabled(operator.userId(), true);
+        }
+        assertEquals(0, compensateCalls.get());
+    }
+
+    /** MUST-FIX 4（F3 + CE3）：reconcilePending 抛异常或返回 null 均降级为 unknownOutcomeErrorCode、落盘 UNKNOWN_OUTCOME、保留预占且可重试收敛。 */
+    @Test
+    void reconcilePendingExceptionAndNullReturnDegradeToUnknownOutcomeAndPreserveReservation() {
+        AtomicInteger compensateCalls = new AtomicInteger();
+        AtomicReference<ReconcileFn> reconcileBehavior = new AtomicReference<>();
+        CommandBus bus = buildBus(
+                new AtomicInteger(), new AtomicInteger(), new AtomicInteger(), new AtomicInteger(), compensateCalls,
+                (ctx, intent) -> new WaybillFact("SF_UNUSED"),
+                (intent, receipt) -> reconcileBehavior.get().reconcile(intent, receipt),
+                (ctx, intent, fact) -> new WaybillView(intent.orderId(), fact.trackingNo()),
+                false, false);
+
+        // 1. F3：reconcilePending 抛瞬态异常 -> 推进 PENDING -> UNKNOWN_OUTCOME，保留预占，挂 suppressed，后续重试可收敛
+        WaybillCmd errCmd = new WaybillCmd("ord_rec_err", "mch_01", "SF");
+        String errHash = bus.fingerprintPort().fingerprint(errCmd);
+        String errIntent = new SimpleJdkReceiptSerializer()
+                .serialize(new WaybillIntent("ord_rec_err", "mch_01", "res_rec_err"));
+        harness.putBusinessState("reserve:res_rec_err", "RESERVED");
+        harness.seedCommittedReceipt(KernelCommandReceipt.pending(
+                "rcpt_rec_err", CommandId.ISSUE_WAYBILL.receiptAction(), "idem-rec-err",
+                operator.userId(), errHash, errIntent, FIXED_NOW));
+        reconcileBehavior.set((intent, receipt) -> {
+            throw new IllegalStateException("Carrier reconcile socket timeout");
+        });
+
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException unknown = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-rec-err", errCmd, WaybillView.class));
+            assertEquals(FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN.code(), unknown.code());
+            assertEquals(1, unknown.getSuppressed().length);
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(ReceiptStatus.UNKNOWN_OUTCOME,
+                harness.find(CommandId.ISSUE_WAYBILL.receiptAction(), "idem-rec-err").orElseThrow().status());
+        assertEquals("RESERVED", harness.getBusinessState("reserve:res_rec_err"));
+
+        reconcileBehavior.set((intent, receipt) -> ReconcileOutcome.confirmed(new WaybillFact("SF_RECOVERED_ERR")));
+        CommandResult<WaybillView> errConverged = bus.execute(
+                CommandId.ISSUE_WAYBILL, operator, "idem-rec-err", errCmd, WaybillView.class);
+        assertFalse(errConverged.replayed());
+        assertEquals("SF_RECOVERED_ERR", errConverged.value().trackingNo());
+
+        // 2. CE3：reconcilePending 误返回 null -> 严禁裸 NPE，按 unknownOutcomeErrorCode 落盘 UNKNOWN_OUTCOME 且可重试收敛
+        WaybillCmd nullCmd = new WaybillCmd("ord_rec_null", "mch_01", "SF");
+        String nullHash = bus.fingerprintPort().fingerprint(nullCmd);
+        String nullIntent = new SimpleJdkReceiptSerializer()
+                .serialize(new WaybillIntent("ord_rec_null", "mch_01", "res_rec_null"));
+        harness.putBusinessState("reserve:res_rec_null", "RESERVED");
+        harness.seedCommittedReceipt(KernelCommandReceipt.pending(
+                "rcpt_rec_null", CommandId.ISSUE_WAYBILL.receiptAction(), "idem-rec-null",
+                operator.userId(), nullHash, nullIntent, FIXED_NOW));
+        reconcileBehavior.set((intent, receipt) -> null);
+
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException unknown = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-rec-null", nullCmd, WaybillView.class));
+            assertEquals(FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN.code(), unknown.code());
+            assertEquals(1, unknown.getSuppressed().length);
+            assertTrue(unknown.getSuppressed()[0] instanceof NullPointerException);
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(ReceiptStatus.UNKNOWN_OUTCOME,
+                harness.find(CommandId.ISSUE_WAYBILL.receiptAction(), "idem-rec-null").orElseThrow().status());
+        assertEquals("RESERVED", harness.getBusinessState("reserve:res_rec_null"));
+        assertEquals(0, compensateCalls.get());
+
+        reconcileBehavior.set((intent, receipt) -> ReconcileOutcome.confirmed(new WaybillFact("SF_RECOVERED_NULL")));
+        CommandResult<WaybillView> nullConverged = bus.execute(
+                CommandId.ISSUE_WAYBILL, operator, "idem-rec-null", nullCmd, WaybillView.class);
+        assertFalse(nullConverged.replayed());
+        assertEquals("SF_RECOVERED_NULL", nullConverged.value().trackingNo());
+    }
+
+    /** SHOULD-FIX 2 & 4：TX2 commitConfirmedFact 提交后回包丢失可无缝重放恢复；ReconcileOutcome 紧凑构造器强制状态与载荷不变量。 */
+    @Test
+    void tx2CommitAfterPersistLossRecoversViaReplayAndReconcileOutcomeEnforcesInvariants() {
+        AtomicInteger externalCalls = new AtomicInteger();
+        AtomicInteger reconcileCalls = new AtomicInteger();
+        AtomicInteger commitCalls = new AtomicInteger();
+        CommandBus bus = buildBus(
+                new AtomicInteger(), externalCalls, reconcileCalls, commitCalls, new AtomicInteger(),
+                (ctx, intent) -> new WaybillFact("SF_TX2_LOST_ACK"),
+                (intent, receipt) -> ReconcileOutcome.confirmed(new WaybillFact("SF_UNUSED")),
+                (ctx, intent, fact) -> {
+                    harness.failNextCommitAfterPersist(new IllegalStateException("TX2 commit ack lost"));
+                    return new WaybillView(intent.orderId(), fact.trackingNo());
+                },
+                false, false);
+
+        harness.putBusinessState("order:ord_tx2_ack", "PAID");
+        WaybillCmd cmd = new WaybillCmd("ord_tx2_ack", "mch_01", "SF");
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            assertThrows(IllegalStateException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-tx2-ack", cmd, WaybillView.class));
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(ReceiptStatus.SUCCEEDED,
+                harness.find(CommandId.ISSUE_WAYBILL.receiptAction(), "idem-tx2-ack").orElseThrow().status());
+
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            CommandResult<WaybillView> replayed = bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-tx2-ack", cmd, WaybillView.class);
+            assertTrue(replayed.replayed());
+            assertEquals("SF_TX2_LOST_ACK", replayed.value().trackingNo());
+            assertEquals(TxOutcome.COMMITTED, scope.txOutcome());
+        }
+        assertEquals(1, externalCalls.get());
+        assertEquals(0, reconcileCalls.get());
+        assertEquals(1, commitCalls.get());
+
+        // CE10：ReconcileOutcome 紧凑构造器强制状态与非空载荷不变量
+        assertThrows(NullPointerException.class, () -> new ReconcileOutcome<WaybillFact>(
+                ReconcileOutcome.ReconcileStatus.CONFIRMED, null, null, ""));
+        assertThrows(NullPointerException.class, () -> new ReconcileOutcome<WaybillFact>(
+                ReconcileOutcome.ReconcileStatus.STILL_UNKNOWN, null, null, ""));
+        assertThrows(NullPointerException.class, () -> new ReconcileOutcome<WaybillFact>(
+                ReconcileOutcome.ReconcileStatus.DEFINITELY_FAILED, null, null, ""));
+    }
+
+    private void forcePeerMarkSucceeded(String commandName, String idempotencyKey, WaybillView view) {
+        String payload = new SimpleJdkReceiptSerializer().serialize(view);
+        harness.runInNewTransaction(() -> {
+            KernelCommandReceipt current = harness.findForUpdate(commandName, idempotencyKey).orElseThrow();
+            harness.markSucceeded(
+                    commandName, idempotencyKey, current.version(), WaybillView.class.getName(), payload, FIXED_NOW);
+        });
+    }
+
     private Object executeCapturingConflict(CommandBus bus, WaybillCmd cmd, String key) {
         try {
             return bus.execute(CommandId.ISSUE_WAYBILL, operator, key, cmd, WaybillView.class);
