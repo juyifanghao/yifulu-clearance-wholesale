@@ -422,6 +422,10 @@ export const platformCommandMethods = {
       ...product,
       stock: Math.max(0, onHand - reserved),
       sold: Number(raw?.sold ?? product.sold),
+      replenishable:
+        typeof raw?.replenishable === "boolean"
+          ? raw.replenishable
+          : product.replenishable,
       frozenLegacyRestockQuota: Number(raw?.frozenLegacyRestockQuota ?? 0),
       refundRestockQuota: Number(raw?.refundRestockQuota ?? 0),
       inventoryVersion: Number(
