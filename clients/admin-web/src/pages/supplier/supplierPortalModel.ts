@@ -194,6 +194,7 @@ export const trackingSourceText: Record<string, string> = {
   SUPPLIER_PORTAL: "门户录单",
   SUPPLIER_API: "ERP 自动回传",
   OPS_MANUAL: "运营补录",
+  E_WAYBILL: "电子面单",
 };
 
 export const CARRIER_PRESETS = EXPRESS_CARRIER_OPTIONS.map((item) => item.name);

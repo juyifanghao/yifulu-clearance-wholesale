@@ -532,3 +532,137 @@ test("Issue #194 web parity: formatBuyerInvoiceReason strips internal refund_as_
 
 import "./fe-product-detail.test.mjs";
 import "./fe-product-detail-invariants.test.mjs";
+
+test("Issue #321 Part 3: InvoiceHistory renders styled buttons and BuyerInvoicesTab separates history from non-shrinking action column", async () => {
+  const React = admin("react");
+  const { renderToStaticMarkup } = admin("react-dom/server");
+  const srcRoot = fileURLToPath(
+    new URL("../../clients/admin-web/src/", import.meta.url),
+  ).replaceAll("\\", "/");
+  const entry = "virtual:invoice-history-ui-test";
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: { getItem: () => null },
+  });
+  let InvoiceHistory;
+  let BuyerInvoicesTab;
+  try {
+    ({ InvoiceHistory, BuyerInvoicesTab } = (
+      await runnerImport(entry, {
+        configFile: false,
+        plugins: [
+          {
+            name: "invoice-history-ui-test-entry",
+            resolveId(id) {
+              if (id === entry) return "\0" + entry;
+            },
+            load(id) {
+              if (id === "\0" + entry) {
+                return [
+                  `export { InvoiceHistory } from "/@fs/${srcRoot}components/InvoiceHistory.tsx";`,
+                  `export { BuyerInvoicesTab } from "/@fs/${srcRoot}pages/storefront/buyer-center/BuyerInvoicesTab.tsx";`,
+                ].join("\n");
+              }
+            },
+          },
+        ],
+      })
+    ).module);
+  } finally {
+    if (storage) Object.defineProperty(globalThis, "sessionStorage", storage);
+    else delete globalThis.sessionStorage;
+  }
+
+  // 1. InvoiceHistory renders semantic classes with zero unstyled native <button> elements
+  const historyHtml = renderToStaticMarkup(
+    React.createElement(InvoiceHistory, {
+      load: async () => ({ history: [] }),
+      download: async () => {},
+      currentState: "ISSUED",
+      currentInvoiceNo: "INV-4813",
+    }),
+  );
+  assert.ok(historyHtml.includes('class="invoice-history"'));
+  assert.ok(historyHtml.includes('class="invoice-history-toggle"'));
+  assert.ok(historyHtml.includes('aria-expanded="false"'));
+  assert.ok(historyHtml.includes("查看票据历史"));
+
+  const invoiceHistorySrc = fs.readFileSync(
+    new URL("../../clients/admin-web/src/components/InvoiceHistory.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(invoiceHistorySrc.includes('className="invoice-history-toggle"'));
+  assert.ok(invoiceHistorySrc.includes('className="invoice-history-list"'));
+  assert.ok(invoiceHistorySrc.includes('className="invoice-history-item"'));
+  assert.ok(invoiceHistorySrc.includes('className="invoice-history-item-meta"'));
+  assert.ok(invoiceHistorySrc.includes('className="invoice-history-pdf-btn"'));
+  assert.ok(invoiceHistorySrc.includes("收起票据历史"));
+  assert.ok(invoiceHistorySrc.includes("查看 PDF"));
+  assert.ok(invoiceHistorySrc.includes("暂无历史票据"));
+  const rawButtons = invoiceHistorySrc.match(/<button\b[^>]*>/g) ?? [];
+  assert.ok(rawButtons.length >= 2, "expected toggle and pdf buttons in InvoiceHistory.tsx");
+  for (const tag of rawButtons) {
+    assert.ok(tag.includes("className="), `every <button> in InvoiceHistory must have className: ${tag}`);
+  }
+
+  // 2. BuyerInvoicesTab places main + actions inside .sf-inv-record-top and InvoiceHistory below it
+  const tabHtml = renderToStaticMarkup(
+    React.createElement(BuyerInvoicesTab, {
+      actionGateRef: { current: { runExclusive: async () => {}, isCurrent: () => true } },
+      profiles: [],
+      invoices: [
+        {
+          id: "inv_ord_1",
+          version: 2,
+          orderId: "ord_inv_1",
+          title: "浙江易富路贸易有限公司",
+          amountCents: 23400,
+          state: "ISSUED",
+          invoiceNo: "INV-4813",
+          redFlushInvoiceNo: "INV-4812",
+          evidenceId: "file_pdf_4813",
+          history: [
+            { number: "INV-4811", blueInvoiceNo: "INV-4811", amountCents: 29000, evidenceId: "file_1" },
+            { number: "INV-4812", blueInvoiceNo: "INV-4811", amountCents: 29000, evidenceId: "file_2" },
+            { number: "INV-4813", blueInvoiceNo: "INV-4813", amountCents: 23400, evidenceId: "file_3" },
+          ],
+        },
+      ],
+      ordersById: new Map(),
+      invoicesError: null,
+      profilesError: null,
+      onOpenInvoiceModal: () => {},
+      onReload: async () => {},
+      onNotify: () => {},
+    }),
+  );
+  assert.ok(tabHtml.includes('class="sf-profile-card sf-inv-record-card"'));
+  assert.ok(tabHtml.includes('class="sf-inv-record-top"'));
+  assert.ok(tabHtml.includes("下载发票 PDF"));
+  const topIdx = tabHtml.indexOf('class="sf-inv-record-top"');
+  const mainIdx = tabHtml.indexOf('class="sf-inv-record-main"');
+  const actionsIdx = tabHtml.indexOf('class="sf-inv-record-actions"');
+  const historyIdx = tabHtml.indexOf('class="invoice-history"');
+  assert.ok(
+    topIdx >= 0 && mainIdx > topIdx && actionsIdx > mainIdx && historyIdx > actionsIdx,
+    "InvoiceHistory must render after .sf-inv-record-actions so expanding history never compresses action buttons",
+  );
+
+  // 3. CSS guards for shared InvoiceHistory and storefront non-shrinking actions
+  const sharedCss = fs.readFileSync(
+    new URL("../../clients/admin-web/src/styles/06-ui-polish.css", import.meta.url),
+    "utf8",
+  );
+  assert.ok(sharedCss.includes(".invoice-history-toggle"));
+  assert.ok(sharedCss.includes(".invoice-history-pdf-btn"));
+
+  const sfCss = fs.readFileSync(
+    new URL("../../clients/admin-web/src/styles/storefront/09-invoice-history.css", import.meta.url),
+    "utf8",
+  );
+  assert.ok(sfCss.includes(".sf-inv-record-card"));
+  assert.ok(sfCss.includes("flex-direction: column"));
+  assert.ok(sfCss.includes("flex-shrink: 0"));
+  assert.ok(sfCss.includes("white-space: nowrap"));
+});

@@ -111,10 +111,7 @@
    13. F2 Reliability, 1-Step Pickup, Batch SKU Matrix & Appointments
    ========================================================= */
 /* Sidebar Multi-Merchant Shop Switcher */
-.supplier-shop-switcher {
-  padding: 0 12px 10px;
-}
-
+.supplier-shop-switcher { padding: 0 12px 10px; }
 .supplier-shop-switcher-box {
   height: 36px;
   padding: 0 10px;
@@ -122,24 +119,28 @@
   align-items: center;
   gap: 7px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f8fafc;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
   cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
-
-.supplier-shop-switcher-box:hover {
-  border-color: rgba(255, 136, 77, 0.65);
-  background: rgba(255, 255, 255, 0.12);
+.supplier-shop-switcher-box:hover { border-color: #fb923c; background: #fff7ed; }
+.supplier-shop-switcher-box:focus-within {
+  border-color: #ea580c;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.16);
 }
-
+.supplier-shop-switcher-box svg { color: #475569; }
+.supplier-shop-switcher-box:hover svg,
+.supplier-shop-switcher-box:focus-within svg { color: #ea580c; }
 .supplier-shop-switcher-box select {
   flex: 1;
   min-width: 0;
   border: 0;
   outline: 0;
   background: transparent;
-  color: #ffffff;
+  color: #0f172a;
   font-size: 13px;
   font-weight: 650;
   appearance: none;
@@ -148,11 +149,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.supplier-shop-switcher-box select option {
-  color: #0f172a;
-  background: #ffffff;
-}
+.supplier-shop-switcher-box select:focus { outline: none; border-color: transparent !important; }
+.supplier-shop-switcher-box select option { color: #0f172a; background: #ffffff; }
 
 /* Dirty-Form Guard Confirmation Bar & Compact Buttons */
 .supplier-dirty-confirm {

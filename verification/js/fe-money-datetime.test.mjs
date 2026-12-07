@@ -308,3 +308,47 @@ test("Shanghai dateTime helpers remain bit-for-bit identical under TZ=UTC and TZ
     assert.deepEqual(JSON.parse(proc.stdout.trim()), expected, `TZ=${tz} drift`);
   }
 });
+
+test("Issues #319/#321: shortCode and shortId strip composite and atomic business ID prefixes cleanly", async () => {
+  const formatSource = new URL("../../clients/admin-web/src/utils/format.ts", import.meta.url);
+  const { shortCode, shortId } = (await runnerImport(fileURLToPath(formatSource), { configFile: false })).module;
+
+  // Newly added composite & atomic backend prefixes
+  assert.equal(shortCode("voucher_0f8c12a3b4d5e6f7"), "0F8C12A3");
+  assert.equal(shortId("voucher_0f8c12a3b4d5e6f7"), "#0F8C12A3");
+  assert.equal(shortId("voucher_c91b44e2a0011223"), "#C91B44E2");
+  assert.notEqual(shortId("voucher_0f8c12a3b4d5e6f7"), shortId("voucher_c91b44e2a0011223"));
+
+  assert.equal(shortCode("late_ord_e921ab449900cc11"), "E921AB44");
+  assert.equal(shortId("late_ord_e921ab449900cc11"), "#E921AB44");
+  assert.equal(shortCode("late_7788aabbccdd"), "7788AABB");
+  assert.equal(shortCode("refund_as_9a8b7c6d5e4f"), "9A8B7C6D");
+  assert.equal(shortCode("inv_ord_7f6e5d4c3b2a"), "7F6E5D4C");
+  assert.equal(shortCode("invp_55667788aabb"), "55667788");
+  assert.equal(shortCode("quote_11223344aabb"), "11223344");
+  assert.equal(shortCode("apt_8899aabbccdd"), "8899AABB");
+  assert.equal(shortCode("checkout_abcdef123456"), "ABCDEF12");
+  assert.equal(shortCode("unit_44332211ff00"), "44332211");
+  assert.equal(shortCode("pp_99887766aabb"), "99887766");
+  assert.equal(shortCode("mix_1234abcd5678"), "1234ABCD");
+  assert.equal(shortCode("audit_fedcba987654"), "FEDCBA98");
+  assert.equal(shortCode("bind_a1b2c3d4e5f6"), "A1B2C3D4");
+
+  // Existing prefixes & special document code contracts remain intact
+  assert.equal(shortId("pay_ord_1a2b3c4d5e6f"), "#1A2B3C4D");
+  assert.equal(shortId("refund_ord_6f5e4d3c2b1a"), "#6F5E4D3C");
+  assert.equal(shortId("usr_ec4f724d11223344556677889900aabb"), "#EC4F724D");
+  assert.equal(shortId("SIMULATED_TX_1234567890"), "模拟流水 #12345678");
+  assert.equal(shortId("SIMULATED_REFUND_abcdef1234"), "模拟退单 #ABCDEF12");
+  assert.equal(shortId("SKU-1001"), "SKU-1001");
+  assert.equal(shortId("INV-4813"), "INV-4813");
+
+  // Prefix-only, punctuation-only, and blank edge cases fall back cleanly without crashing
+  assert.equal(shortCode("voucher_"), "VOUCHER");
+  assert.equal(shortCode("late_ord_"), "LATEORD");
+  assert.equal(shortCode("ord_---"), "ORD");
+  assert.equal(shortCode("___"), "___");
+  assert.equal(shortCode(null), "—");
+  assert.equal(shortCode("   "), "—");
+  assert.equal(shortId(""), "—");
+});
