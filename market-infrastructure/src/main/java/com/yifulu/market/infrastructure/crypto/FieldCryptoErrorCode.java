@@ -10,6 +10,8 @@ public enum FieldCryptoErrorCode {
     KEY_SEPARATION_VIOLATION,
     /** 盲索引密钥为空或长度不符合 256-bit 要求。 */
     INVALID_BLIND_INDEX_KEY,
+    /** 盲索引业务域缺失或待索引文本归一化后为空。 */
+    INVALID_BLIND_INDEX_INPUT,
     /** 密文格式不符合 v1:<keyId>:<base64(iv||ct||tag)> 规范。 */
     MALFORMED_CIPHERTEXT,
     /** 密文携带的 keyId 未在当前密钥环中注册。 */

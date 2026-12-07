@@ -7,12 +7,12 @@
 1. **100% 规范化关系建模**：完整覆盖阶段 0 不变量目录（`spec/invariants/aggregates/*.yaml`）中的全部 **38 个领域聚合** 及其明细子表与通用 `unique_claim` 兜底表，**彻底退役 `aggregate_snapshot` 全量加密 JSON Blob**。
 2. **零历史包袱**：全面剔除 `legacy_*` / `historical_*` 兼容列（包括 `UserAccount.platformRoles`、`Merchant.members`、`InventoryItem.legacyStocktake` / `frozenLegacyRestockQuota`、`StockReservation.stocktakeCandidates`、`AfterSalesCase.legacyRestockSource` / `reviewedParcels`、`InvoiceRequest.tracksDocumentsFromCreation`）。
 3. **关键不变量下沉数据库**：
-   - 全链路金额列一律 `BIGINT NOT NULL`（单位：分，`*_cents`），全库零 `FLOAT` / `DOUBLE` / `DECIMAL`；
+   - 全链路金额列一律使用 `BIGINT`（单位：分，`*_cents`；除领域明确可空的 `supplier_cost_cents` 与红冲待核验态 `invoice_document.amount_cents` 外均为 `NOT NULL`），全库零 `FLOAT` / `DOUBLE` / `DECIMAL`；
    - 全部 38 张可变业务聚合根主表均含 `version BIGINT NOT NULL DEFAULT 0` 乐观锁列；
    - 金额守恒、库存三量守恒（`on_hand >= reserved >= 0`、`refund_restock_quota <= sold`）、订单/包裹/派单履约数量守恒均附加 MySQL 8.0 原生 `CHECK` 约束；
    - 关键防重约束由数据库唯一索引直接保障（登录名盲索引唯一、`checkout_quote` 单次转单唯一、支付/退款外部流水与微信单号唯一、`fulfillment_dispatch(order_id, supplier_id)` 唯一、发票号与文件 SHA-256 唯一、`unique_claim` 跨聚合占位兜底）。
 4. **字段级加密与盲索引分离**：
-   - 仅对敏感 PII/凭据列加密存储（`*_enc`，AES-256-GCM + `(tableName, primaryKey, columnName)` 长度前缀 AAD）；
+   - 仅对敏感 PII/凭据列加密存储（`*_enc`，AES-256-GCM + `(tableName, primaryKey, columnName)` 长度前缀 AAD）；全部 `*_enc` 列宽按最坏 UTF-8 多字节膨胀 + 64 字符 `keyId` + Base64 头部预算（`>= ceil(16 * maxChars / 3) + 128`，200 字及以上长文本密文列一律使用 `TEXT` / `MEDIUMTEXT`），避免中文上限密文触发截断；
    - 需要精确查询或全局唯一的敏感字段配套定长 64 位小写十六进制 HMAC-SHA256 盲索引列（`*_bidx CHAR(64)`，强制与 AES 数据密钥隔离）；
    - 状态、金额、租户 ID（`merchant_id`、`supplier_id`、`owner_id`）、关联单号（`order_id`）、时间戳一律明文落列并建立复合覆盖索引。
 
@@ -35,7 +35,7 @@
 | `merchant_orders_p{1,2}` / 买家订单列表 | 单表大杂烩 `aggregate_snapshot` 触发优化器索引回退（扫描行放大 5.4x） | `trade_order(ix_trade_order_merchant_state_created)`、`trade_order(ix_trade_order_owner_state_created)` | 独立业务表 + `(merchant_id, state, created_at DESC, id DESC)` 精确有序扫描，彻底消除跨聚合类型干扰 |
 | `filter_payments_by_order` | 137 SQL / 36,508 扫描行（无 `order_id` 列，被迫解密全量商家支付单） | `payment_order(ix_payment_order_order_id)` | 按 `order_id` 二级索引 O(1) 命中，0 次内存解密过滤 |
 | `filter_shipments_by_order` | 100 SQL / 27,128 扫描行（被迫解密全量商家包裹） | `shipment(ix_shipment_order_id)` | 按 `order_id` 二级索引 O(1) 命中，0 次内存解密过滤 |
-| `filter_refunds_by_order` | 31 SQL / 3,545 扫描行（被迫解密全量商家退款单） | `refund_order(ix_refund_order_order_id)` | 按 `order_id` 二级索引 O(1) 命中，0 次内存解密过滤 |
+| `filter_refunds_by_order` / 买家退款列表 | 31 SQL / 3,545 扫描行（被迫解密全量商家退款单） | `refund_order(ix_refund_order_order_id, ix_refund_order_owner_state_created)` | 按 `order_id` 点查与买家 `(owner_id, state, created_at DESC, id DESC)` 分页均走二级索引，0 次内存解密过滤 |
 | `supplier_shipments_p1` | 565 SQL / 55,906 扫描行 / p95 5.96s（全库按时间扫包裹再内存滤 `supplierId`） | `shipment(ix_shipment_supplier_state_updated)` | `(supplier_id, state, updated_at DESC, id DESC)` 索引直出，仅扫目标页行数 |
 | `dashboard_platform_*` / `dashboard_merchant_*` | 34–58 SQL / 47万–96万扫描行 / p95 6.75–8.76s（V8 水位线退化扫 `aggregate_snapshot` LOB 页） | `trade_order(ix_trade_order_merchant_state_paid, ix_trade_order_state_paid)`、`payment_order(ix_payment_order_merchant_state_paid, ix_payment_order_state_paid)`、`refund_order(ix_refund_order_merchant_state_confirmed, ix_refund_order_state_confirmed)` | 彻底退役 V7/V8 投影与水位线自检，直接使用包含金额列的覆盖索引执行 SQL `COUNT/SUM` 汇总（`Using index`） |
 | `supplier_reconciliation_json` | 235 SQL / 51,979 扫描行 / p95 883ms（全扫商家包裹 + 逐派单 N+1 查订单） | `fulfillment_dispatch(ix_dispatch_merchant_supplier_created)` + `fulfillment_dispatch_line(PRIMARY)` + `trade_order(PRIMARY)` + `shipment(ix_shipment_merchant_supplier_order)` | 关系表 JOIN 与按 `(merchant_id, supplier_id)` 精确过滤，消除 N+1 与跨供应商扫描 |
@@ -58,5 +58,6 @@
 | `payment_voucher` | `payer_note_enc`, `bank_reference_enc` | `bank_reference_bidx` | 银行回单号检索 |
 | `refund_order` | 无额外 PII 明文列 | `provider_claim_bidx` (UNIQUE) | 外部退款单号防重 |
 | `shipment` | `pickup_location_enc` | 无 | 自提点地址快照加密 |
+| `after_sales_case` | 无独立 PII 加密列（显式豁免说明） | 无 | 不含收货人姓名/手机号/详细地址/税号/银行卡/OpenID 等 PII；`reason`/`decision_reason`/`return_tracking` 与 `shipment.tracking_no` 一致保持明文以支撑售后仲裁与退货核验，买家上传的凭证文件统一受控存放在私有 `evidence` 存储中 |
 | `invoice_profile` / `invoice_request` | `title_enc`, `tax_id_enc`, `email_enc`, `bank_name_enc`, `bank_account_enc`, `register_address_enc`, `register_phone_enc` | `tax_id_bidx`, `bank_account_bidx` | 税务抬头敏感信息隔离保护 |
 | `review_record` / `reconciliation` / `reconciliation_mismatch` / `command_receipt` | `snapshot_enc`, `payee_ref_enc`, `detail_enc`, `result_enc` | `reconciliation.payee_ref_bidx` | 防止快照/回执成为二次 PII 明文副本 |

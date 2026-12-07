@@ -1,7 +1,7 @@
 -- ============================================================================
 -- V2：商品类目、挂牌、清仓批次、批发供货、库存、预占、进货车、议价与结算快照（MySQL 8.0 InnoDB）
 -- 设计原则：
---   1. 全链路金额一律使用 BIGINT NOT NULL（单位：分，*_cents），零浮点类型；
+--   1. 全链路金额一律使用 BIGINT（单位：分，*_cents；除领域可空的 supplier_cost_cents 外均为 NOT NULL），零浮点类型；
 --   2. 彻底剔除 InventoryItem 的 legacy_stocktake / frozen_legacy_restock_quota 等历史兼容列；
 --   3. 库存三量守恒（on_hand >= reserved >= 0, sold >= 0, refund_restock_quota <= sold）直接下沉 CHECK 约束；
 --   4. 公开目录浏览与商家库存统计直接使用关系表覆盖索引，退役旧 catalog_projection 同步冗余表。
@@ -290,7 +290,7 @@ CREATE TABLE quotation (
     sale_mode         VARCHAR(20)   NOT NULL COMMENT '销售模式（TAKE_ALL / PIECE）',
     quantity          INT           NOT NULL COMMENT '议价数量',
     goods_total_cents BIGINT        NOT NULL COMMENT '议定商品总价（分，不含运费）',
-    message_enc       VARCHAR(2048) NOT NULL COMMENT '议价留言密文',
+    message_enc       TEXT          NOT NULL COMMENT '议价留言密文',
     state             VARCHAR(20)   NOT NULL COMMENT '状态（REQUESTED / ISSUED / ACCEPTED / CONSUMED / WITHDRAWN）',
     expires_at        DATETIME(3)   NULL     COMMENT '报价有效期（UTC）',
     order_id          VARCHAR(80)   NULL     COMMENT '转单后的订单 ID（数据库唯一防重消费）',
@@ -319,14 +319,14 @@ CREATE TABLE checkout_quote (
     freight_cents          BIGINT        NOT NULL COMMENT '运费金额（分）',
     total_cents            BIGINT        NOT NULL COMMENT '应付总金额（分）',
     delivery_method        VARCHAR(20)   NOT NULL COMMENT '交付方式（SHIP / PICKUP）',
-    receiver_enc           VARCHAR(512)  NOT NULL COMMENT '收货人姓名密文',
-    phone_enc              VARCHAR(256)  NOT NULL COMMENT '收货手机号密文',
-    address_enc            VARCHAR(1536) NOT NULL COMMENT '收货详细地址密文',
+    receiver_enc           VARCHAR(640)  NOT NULL COMMENT '收货人姓名密文',
+    phone_enc              VARCHAR(384)  NOT NULL COMMENT '收货手机号密文',
+    address_enc            TEXT          NOT NULL COMMENT '收货详细地址密文',
     pickup_point_id        VARCHAR(80)   NOT NULL DEFAULT '' COMMENT '自提点 ID 快照',
     pickup_point_name      VARCHAR(80)   NOT NULL DEFAULT '' COMMENT '自提点名称快照',
-    pickup_point_phone_enc VARCHAR(256)  NULL     COMMENT '自提点电话密文快照',
+    pickup_point_phone_enc VARCHAR(384)  NULL     COMMENT '自提点电话密文快照',
     pickup_point_hours     VARCHAR(120)  NOT NULL DEFAULT '' COMMENT '自提点营业时间快照',
-    payee_ref_enc          VARCHAR(512)  NOT NULL COMMENT '合法收款主体引用密文',
+    payee_ref_enc          VARCHAR(1024) NOT NULL COMMENT '合法收款主体引用密文',
     expires_at             DATETIME(3)   NOT NULL COMMENT '预览有效期（UTC）',
     from_cart              TINYINT       NOT NULL DEFAULT 0 COMMENT '是否来源于进货车结算',
     consumed_order_id      VARCHAR(80)   NULL     COMMENT '转单生成的订单 ID（唯一防重转单）',

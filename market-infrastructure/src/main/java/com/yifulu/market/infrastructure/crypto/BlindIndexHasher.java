@@ -52,7 +52,12 @@ public final class BlindIndexHasher {
                     "必须提供待隔离的 AES 数据加密密钥集合");
         }
         for (byte[] dataKey : forbiddenDataKeys) {
-            if (dataKey != null && MessageDigest.isEqual(hmacKey, dataKey)) {
+            if (dataKey == null || dataKey.length != KEY_BYTES) {
+                throw new FieldCryptoException(
+                        FieldCryptoErrorCode.INVALID_KEYRING,
+                        "待隔离的 AES 数据加密密钥集合中存在空元素或非 32 字节密钥");
+            }
+            if (MessageDigest.isEqual(hmacKey, dataKey)) {
                 throw new FieldCryptoException(
                         FieldCryptoErrorCode.KEY_SEPARATION_VIOLATION,
                         "盲索引 HMAC 密钥严禁与 AES 数据加密密钥相同");
@@ -64,15 +69,34 @@ public final class BlindIndexHasher {
     /** 对非空业务文本按指定域归一化并计算 64 位小写十六进制 HMAC-SHA256 盲索引。 */
     public String hash(BlindIndexScope scope, String rawText) {
         if (scope == null) {
-            throw new FieldCryptoException(FieldCryptoErrorCode.INVALID_BLIND_INDEX_KEY, "盲索引业务域不能为空");
+            throw new FieldCryptoException(FieldCryptoErrorCode.INVALID_BLIND_INDEX_INPUT, "盲索引业务域不能为空");
         }
         if (rawText == null || rawText.isBlank()) {
-            throw new FieldCryptoException(FieldCryptoErrorCode.INVALID_BLIND_INDEX_KEY, "待索引文本不能为空白");
+            throw new FieldCryptoException(FieldCryptoErrorCode.INVALID_BLIND_INDEX_INPUT, "待索引文本不能为空白");
         }
         String normalized = scope.normalize(rawText);
         if (normalized.isEmpty()) {
-            throw new FieldCryptoException(FieldCryptoErrorCode.INVALID_BLIND_INDEX_KEY, "归一化后的索引文本不能为空");
+            throw new FieldCryptoException(FieldCryptoErrorCode.INVALID_BLIND_INDEX_INPUT, "归一化后的索引文本不能为空");
         }
+        return computeHmacHex(scope, normalized);
+    }
+
+    /** 允许空值、纯空白或归一化后为空（如纯分隔符 "---"）透传为 null 的盲索引计算方法。 */
+    public String hashNullable(BlindIndexScope scope, String rawText) {
+        if (scope == null) {
+            throw new FieldCryptoException(FieldCryptoErrorCode.INVALID_BLIND_INDEX_INPUT, "盲索引业务域不能为空");
+        }
+        if (rawText == null || rawText.isBlank()) {
+            return null;
+        }
+        String normalized = scope.normalize(rawText);
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        return computeHmacHex(scope, normalized);
+    }
+
+    private String computeHmacHex(BlindIndexScope scope, String normalized) {
         byte[] scopeBytes = scope.name().getBytes(StandardCharsets.US_ASCII);
         byte[] textBytes = normalized.getBytes(StandardCharsets.UTF_8);
         ByteBuffer payload = ByteBuffer.allocate(DOMAIN_PREFIX.length + 8 + scopeBytes.length + textBytes.length);
@@ -88,14 +112,6 @@ public final class BlindIndexHasher {
         } catch (GeneralSecurityException ex) {
             throw new FieldCryptoException(FieldCryptoErrorCode.ENCRYPTION_FAILED, "盲索引 HMAC-SHA256 计算失败", ex);
         }
-    }
-
-    /** 允许空值或纯空白透传为 null 的盲索引计算方法（适配可空列如 open_id_bidx / tax_id_bidx）。 */
-    public String hashNullable(BlindIndexScope scope, String rawText) {
-        if (rawText == null || rawText.isBlank()) {
-            return null;
-        }
-        return hash(scope, rawText);
     }
 
     private static void validateKeyLength(byte[] hmacKey) {

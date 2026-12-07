@@ -57,6 +57,13 @@ public enum BlindIndexScope {
             return rawText.strip().toLowerCase(Locale.ROOT);
         }
     },
+    /** 对公银行转账水单参考号：区分大小写，仅去首尾空白。 */
+    BANK_REFERENCE {
+        @Override
+        public String normalize(String rawText) {
+            return rawText.strip();
+        }
+    },
     /** 通用外部流水防重键：去首尾空白。 */
     PROVIDER_CLAIM {
         @Override

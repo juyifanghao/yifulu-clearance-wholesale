@@ -27,7 +27,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
  * 上逐条执行 {@code EXPLAIN FORMAT=JSON}：
  * <ol>
  *   <li>任意 SQL 语法错误、表名/列名拼写错误立即失败；</li>
- *   <li>严禁出现无索引全表扫描（{@code access_type == "ALL"}），且每个被访问表必须命中预期索引（{@code key != null}）。</li>
+ *   <li>严禁出现无索引全表扫描（{@code access_type == "ALL"}）或全索引扫描（{@code access_type == "index"}），且每个被访问表必须命中预期索引（{@code key != null}）。</li>
  * </ol>
  */
 public final class MyBatisExplainGate {
@@ -143,6 +143,10 @@ public final class MyBatisExplainGate {
             if ("ALL".equals(accessType)) {
                 violations.add(statementId + ": 禁止全表扫描 (table=" + plan.tableName()
                         + ", access_type=ALL, rows=" + plan.rowsExaminedPerScan() + ")");
+            } else if ("INDEX".equals(accessType)) {
+                violations.add(statementId + ": 禁止全索引扫描 (table=" + plan.tableName()
+                        + ", access_type=index, key=" + plan.key()
+                        + ", rows=" + plan.rowsExaminedPerScan() + ")");
             } else if (plan.key() == null || plan.key().isBlank()) {
                 violations.add(statementId + ": 未命中任何主键或二级索引 (table=" + plan.tableName()
                         + ", access_type=" + plan.accessType() + ", key=null)");
@@ -164,7 +168,13 @@ public final class MyBatisExplainGate {
         Map<String, Object> objectMap = (Map<String, Object>) rawMap;
         Object tableNode = objectMap.get("table");
         if (tableNode instanceof Map<?, ?> rawTableMap) {
-            sink.add(toTableAccessPlan((Map<String, Object>) rawTableMap));
+            Map<String, Object> tableMap = (Map<String, Object>) rawTableMap;
+            sink.add(toTableAccessPlan(tableMap));
+            // 递归扫描 table 节点内部嵌套的 materialized_from_subquery / attached_subqueries 等子树，
+            // 防止外层走索引、内层子查询或派生表全表扫描逃逸门禁。
+            for (Object nestedValue : tableMap.values()) {
+                collectTableNodes(nestedValue, sink);
+            }
         }
         for (var entry : objectMap.entrySet()) {
             if (!"table".equals(entry.getKey())) {
