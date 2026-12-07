@@ -1,3 +1,4 @@
+import { TRACKING_SOURCE_LABEL } from "../../../constants/trackingSources";
 import { formatShanghaiDate } from "../../../domain/dateTime";
 import { centsToYuanInput, formatMoneyFromCents } from "../../../domain/money";
 import type {
@@ -10,12 +11,8 @@ import { shortId } from "../../../utils/format";
 
 export type SuppliersTab = "suppliers" | "dispatches" | "reconciliation";
 
-export const TRACKING_SOURCE_LABELS: Record<string, string> = {
-  SUPPLIER_PORTAL: "代发门户",
-  SUPPLIER_API: "API 回传",
-  OPS_MANUAL: "运营补录",
-  E_WAYBILL: "电子面单",
-};
+export const TRACKING_SOURCE_LABELS: Readonly<Record<string, string>> =
+  TRACKING_SOURCE_LABEL;
 
 export interface TrackingSummaryEntry {
   carrier: string;
@@ -184,7 +181,7 @@ export const exportOfflineReconciliationCsv = (
     row.receivedCostCents != null
       ? centsToYuanInput(row.receivedCostCents)
       : "",
-    formatTrackingSummary(row.trackingSummary),
+    row.trackingSummary ?? "",
   ]);
   if (rows.length === 0) {
     for (const sup of suppliers) {

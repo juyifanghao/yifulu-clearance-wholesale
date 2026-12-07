@@ -1017,7 +1017,25 @@ test("Issues #319/#321 Part 2: formatTrackingSummary and SupplierReconciliationT
   );
   assert.equal(supplierHelpers.formatTrackingSummary(""), "");
   assert.equal(supplierHelpers.formatTrackingSummary(null), "");
-  assert.equal(supplierPortalModel.trackingSourceText.E_WAYBILL, "电子面单");
+  assert.strictEqual(
+    supplierHelpers.TRACKING_SOURCE_LABELS,
+    supplierPortalModel.trackingSourceText,
+    "merchant reconciliation and supplier portal must share a single TRACKING_SOURCE_LABEL source of truth",
+  );
+  assert.deepEqual(supplierPortalModel.trackingSourceText, {
+    SUPPLIER_PORTAL: "代发门户",
+    SUPPLIER_API: "API 回传",
+    OPS_MANUAL: "运营补录",
+    E_WAYBILL: "电子面单",
+  });
+  const helpersSrc = fs.readFileSync(
+    path.join(srcRoot, "pages/merchant/suppliers/supplierHelpers.ts"),
+    "utf8",
+  );
+  assert.ok(
+    helpersSrc.includes('row.trackingSummary ?? "",'),
+    "exportOfflineReconciliationCsv must preserve raw trackingSummary parity with backend live CSV",
+  );
 
   const html = renderToStaticMarkup(
     React.createElement(SupplierReconciliationTab, {
