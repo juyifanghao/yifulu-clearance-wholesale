@@ -1,0 +1,541 @@
+package com.yifulu.market.infrastructure.mybatis.payment;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+/**
+ * 支付单表（{@code payment_order}）受控原生 MyBatis Mapper。
+ *
+ * <p>显式声明悲观行锁（{@code FOR UPDATE}）、乐观锁版本号条件、唯一防重索引点查、
+ * 复合倒序游标分页与 7 日覆盖索引汇总 SQL，全部非 INSERT 语句接受 {@code MyBatisExplainGate} 校验。
+ */
+public interface PaymentOrderMapper {
+
+    /** 按支付单主键点查（命中 PRIMARY）。 */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   order_id,
+                   channel,
+                   payee_ref_enc,
+                   payee_ref_bidx,
+                   amount_cents,
+                   refunded_cents,
+                   state,
+                   provider_trade_no,
+                   provider_claim_bidx,
+                   wx_out_trade_no,
+                   paid_at,
+                   voucher_deadline_at,
+                   verification_deadline_at,
+                   prepay_requested_at,
+                   payer_open_id_enc,
+                   payer_open_id_bidx,
+                   created_at
+            FROM payment_order
+            WHERE id = #{id}
+            """)
+    PaymentOrderRow selectById(@Param("id") String id);
+
+    /** 按支付单主键执行 InnoDB 悲观行锁当前读（命中 PRIMARY，保护并发支付确认与退款累扣防超退）。 */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   order_id,
+                   channel,
+                   payee_ref_enc,
+                   payee_ref_bidx,
+                   amount_cents,
+                   refunded_cents,
+                   state,
+                   provider_trade_no,
+                   provider_claim_bidx,
+                   wx_out_trade_no,
+                   paid_at,
+                   voucher_deadline_at,
+                   verification_deadline_at,
+                   prepay_requested_at,
+                   payer_open_id_enc,
+                   payer_open_id_bidx,
+                   created_at
+            FROM payment_order
+            WHERE id = #{id}
+            FOR UPDATE
+            """)
+    PaymentOrderRow selectByIdForUpdate(@Param("id") String id);
+
+    /** 按主键与商家 ID 点查（命中 PRIMARY，防跨商家越权）。 */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   order_id,
+                   channel,
+                   payee_ref_enc,
+                   payee_ref_bidx,
+                   amount_cents,
+                   refunded_cents,
+                   state,
+                   provider_trade_no,
+                   provider_claim_bidx,
+                   wx_out_trade_no,
+                   paid_at,
+                   voucher_deadline_at,
+                   verification_deadline_at,
+                   prepay_requested_at,
+                   payer_open_id_enc,
+                   payer_open_id_bidx,
+                   created_at
+            FROM payment_order
+            WHERE id = #{id}
+              AND merchant_id = #{merchantId}
+            """)
+    PaymentOrderRow selectByIdAndMerchantId(
+            @Param("id") String id, @Param("merchantId") String merchantId);
+
+    /** 按主键与买方用户 ID 点查（命中 PRIMARY，防跨买家越权）。 */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   order_id,
+                   channel,
+                   payee_ref_enc,
+                   payee_ref_bidx,
+                   amount_cents,
+                   refunded_cents,
+                   state,
+                   provider_trade_no,
+                   provider_claim_bidx,
+                   wx_out_trade_no,
+                   paid_at,
+                   voucher_deadline_at,
+                   verification_deadline_at,
+                   prepay_requested_at,
+                   payer_open_id_enc,
+                   payer_open_id_bidx,
+                   created_at
+            FROM payment_order
+            WHERE id = #{id}
+              AND owner_id = #{ownerId}
+            """)
+    PaymentOrderRow selectByIdAndOwnerId(
+            @Param("id") String id, @Param("ownerId") String ownerId);
+
+    /** 按关联交易订单 ID 精准点查最新支付单（命中 ix_payment_order_order_id）。 */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   order_id,
+                   channel,
+                   payee_ref_enc,
+                   payee_ref_bidx,
+                   amount_cents,
+                   refunded_cents,
+                   state,
+                   provider_trade_no,
+                   provider_claim_bidx,
+                   wx_out_trade_no,
+                   paid_at,
+                   voucher_deadline_at,
+                   verification_deadline_at,
+                   prepay_requested_at,
+                   payer_open_id_enc,
+                   payer_open_id_bidx,
+                   created_at
+            FROM payment_order
+            WHERE order_id = #{orderId}
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """)
+    PaymentOrderRow selectByOrderId(@Param("orderId") String orderId);
+
+    /** 按外部流水防重盲索引精确点查（命中 uk_payment_provider_claim）。 */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   order_id,
+                   channel,
+                   payee_ref_enc,
+                   payee_ref_bidx,
+                   amount_cents,
+                   refunded_cents,
+                   state,
+                   provider_trade_no,
+                   provider_claim_bidx,
+                   wx_out_trade_no,
+                   paid_at,
+                   voucher_deadline_at,
+                   verification_deadline_at,
+                   prepay_requested_at,
+                   payer_open_id_enc,
+                   payer_open_id_bidx,
+                   created_at
+            FROM payment_order
+            WHERE provider_claim_bidx = #{providerClaimBidx}
+            """)
+    PaymentOrderRow selectByProviderClaimBidx(@Param("providerClaimBidx") String providerClaimBidx);
+
+    /** 按微信外部商户单号精确点查（命中 uk_payment_wx_out_trade_no）。 */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   order_id,
+                   channel,
+                   payee_ref_enc,
+                   payee_ref_bidx,
+                   amount_cents,
+                   refunded_cents,
+                   state,
+                   provider_trade_no,
+                   provider_claim_bidx,
+                   wx_out_trade_no,
+                   paid_at,
+                   voucher_deadline_at,
+                   verification_deadline_at,
+                   prepay_requested_at,
+                   payer_open_id_enc,
+                   payer_open_id_bidx,
+                   created_at
+            FROM payment_order
+            WHERE wx_out_trade_no = #{wxOutTradeNo}
+            """)
+    PaymentOrderRow selectByWxOutTradeNo(@Param("wxOutTradeNo") String wxOutTradeNo);
+
+    /** 商家视角按状态分页首页（命中 ix_payment_order_merchant_state_created）。 */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   order_id,
+                   channel,
+                   payee_ref_enc,
+                   payee_ref_bidx,
+                   amount_cents,
+                   refunded_cents,
+                   state,
+                   provider_trade_no,
+                   provider_claim_bidx,
+                   wx_out_trade_no,
+                   paid_at,
+                   voucher_deadline_at,
+                   verification_deadline_at,
+                   prepay_requested_at,
+                   payer_open_id_enc,
+                   payer_open_id_bidx,
+                   created_at
+            FROM payment_order
+            WHERE merchant_id = #{merchantId}
+              AND state = #{state}
+            ORDER BY created_at DESC, id DESC
+            LIMIT #{limit}
+            """)
+    List<PaymentOrderRow> selectByMerchantFirstPage(
+            @Param("merchantId") String merchantId,
+            @Param("state") String state,
+            @Param("limit") int limit);
+
+    /** 商家视角按状态游标翻页（命中 ix_payment_order_merchant_state_created）。 */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   order_id,
+                   channel,
+                   payee_ref_enc,
+                   payee_ref_bidx,
+                   amount_cents,
+                   refunded_cents,
+                   state,
+                   provider_trade_no,
+                   provider_claim_bidx,
+                   wx_out_trade_no,
+                   paid_at,
+                   voucher_deadline_at,
+                   verification_deadline_at,
+                   prepay_requested_at,
+                   payer_open_id_enc,
+                   payer_open_id_bidx,
+                   created_at
+            FROM payment_order
+            WHERE merchant_id = #{merchantId}
+              AND state = #{state}
+              AND (created_at < #{cursorCreatedAt}
+                   OR (created_at = #{cursorCreatedAt} AND id < #{cursorId}))
+            ORDER BY created_at DESC, id DESC
+            LIMIT #{limit}
+            """)
+    List<PaymentOrderRow> selectByMerchantAfterCursor(
+            @Param("merchantId") String merchantId,
+            @Param("state") String state,
+            @Param("cursorCreatedAt") LocalDateTime cursorCreatedAt,
+            @Param("cursorId") String cursorId,
+            @Param("limit") int limit);
+
+    /** 买家视角按状态分页首页（命中 ix_payment_order_owner_state_created）。 */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   order_id,
+                   channel,
+                   payee_ref_enc,
+                   payee_ref_bidx,
+                   amount_cents,
+                   refunded_cents,
+                   state,
+                   provider_trade_no,
+                   provider_claim_bidx,
+                   wx_out_trade_no,
+                   paid_at,
+                   voucher_deadline_at,
+                   verification_deadline_at,
+                   prepay_requested_at,
+                   payer_open_id_enc,
+                   payer_open_id_bidx,
+                   created_at
+            FROM payment_order
+            WHERE owner_id = #{ownerId}
+              AND state = #{state}
+            ORDER BY created_at DESC, id DESC
+            LIMIT #{limit}
+            """)
+    List<PaymentOrderRow> selectByOwnerFirstPage(
+            @Param("ownerId") String ownerId,
+            @Param("state") String state,
+            @Param("limit") int limit);
+
+    /** 买家视角按状态游标翻页（命中 ix_payment_order_owner_state_created）。 */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   order_id,
+                   channel,
+                   payee_ref_enc,
+                   payee_ref_bidx,
+                   amount_cents,
+                   refunded_cents,
+                   state,
+                   provider_trade_no,
+                   provider_claim_bidx,
+                   wx_out_trade_no,
+                   paid_at,
+                   voucher_deadline_at,
+                   verification_deadline_at,
+                   prepay_requested_at,
+                   payer_open_id_enc,
+                   payer_open_id_bidx,
+                   created_at
+            FROM payment_order
+            WHERE owner_id = #{ownerId}
+              AND state = #{state}
+              AND (created_at < #{cursorCreatedAt}
+                   OR (created_at = #{cursorCreatedAt} AND id < #{cursorId}))
+            ORDER BY created_at DESC, id DESC
+            LIMIT #{limit}
+            """)
+    List<PaymentOrderRow> selectByOwnerAfterCursor(
+            @Param("ownerId") String ownerId,
+            @Param("state") String state,
+            @Param("cursorCreatedAt") LocalDateTime cursorCreatedAt,
+            @Param("cursorId") String cursorId,
+            @Param("limit") int limit);
+
+    /** 商家 7 日成功支付看板聚合（命中覆盖索引 ix_payment_order_merchant_state_paid，零回表）。 */
+    @Select("""
+            SELECT COUNT(*) AS record_count,
+                   COALESCE(SUM(amount_cents), 0) AS total_amount_cents,
+                   COALESCE(SUM(refunded_cents), 0) AS total_refunded_cents
+            FROM payment_order
+            WHERE merchant_id = #{merchantId}
+              AND state = #{state}
+              AND paid_at >= #{fromInclusive}
+              AND paid_at < #{toExclusive}
+            """)
+    PaymentWindowSummaryRow summarizeMerchantSucceededByWindow(
+            @Param("merchantId") String merchantId,
+            @Param("state") String state,
+            @Param("fromInclusive") LocalDateTime fromInclusive,
+            @Param("toExclusive") LocalDateTime toExclusive);
+
+    /** 平台 7 日成功支付看板聚合（命中覆盖索引 ix_payment_order_state_paid，零回表）。 */
+    @Select("""
+            SELECT COUNT(*) AS record_count,
+                   COALESCE(SUM(amount_cents), 0) AS total_amount_cents,
+                   COALESCE(SUM(refunded_cents), 0) AS total_refunded_cents
+            FROM payment_order
+            WHERE state = #{state}
+              AND paid_at >= #{fromInclusive}
+              AND paid_at < #{toExclusive}
+            """)
+    PaymentWindowSummaryRow summarizePlatformSucceededByWindow(
+            @Param("state") String state,
+            @Param("fromInclusive") LocalDateTime fromInclusive,
+            @Param("toExclusive") LocalDateTime toExclusive);
+
+    /** 写入新支付单记录。 */
+    @Insert("""
+            INSERT INTO payment_order (
+                id,
+                version,
+                owner_id,
+                merchant_id,
+                order_id,
+                channel,
+                payee_ref_enc,
+                payee_ref_bidx,
+                amount_cents,
+                refunded_cents,
+                state,
+                provider_trade_no,
+                provider_claim_bidx,
+                wx_out_trade_no,
+                paid_at,
+                voucher_deadline_at,
+                verification_deadline_at,
+                prepay_requested_at,
+                payer_open_id_enc,
+                payer_open_id_bidx
+            ) VALUES (
+                #{id},
+                #{version},
+                #{ownerId},
+                #{merchantId},
+                #{orderId},
+                #{channel},
+                #{payeeRefEnc},
+                #{payeeRefBidx},
+                #{amountCents},
+                #{refundedCents},
+                #{state},
+                #{providerTradeNo},
+                #{providerClaimBidx},
+                #{wxOutTradeNo},
+                #{paidAt},
+                #{voucherDeadlineAt},
+                #{verificationDeadlineAt},
+                #{prepayRequestedAt},
+                #{payerOpenIdEnc},
+                #{payerOpenIdBidx}
+            )
+            """)
+    int insertPaymentOrder(
+            @Param("id") String id,
+            @Param("version") long version,
+            @Param("ownerId") String ownerId,
+            @Param("merchantId") String merchantId,
+            @Param("orderId") String orderId,
+            @Param("channel") String channel,
+            @Param("payeeRefEnc") String payeeRefEnc,
+            @Param("payeeRefBidx") String payeeRefBidx,
+            @Param("amountCents") long amountCents,
+            @Param("refundedCents") long refundedCents,
+            @Param("state") String state,
+            @Param("providerTradeNo") String providerTradeNo,
+            @Param("providerClaimBidx") String providerClaimBidx,
+            @Param("wxOutTradeNo") String wxOutTradeNo,
+            @Param("paidAt") LocalDateTime paidAt,
+            @Param("voucherDeadlineAt") LocalDateTime voucherDeadlineAt,
+            @Param("verificationDeadlineAt") LocalDateTime verificationDeadlineAt,
+            @Param("prepayRequestedAt") LocalDateTime prepayRequestedAt,
+            @Param("payerOpenIdEnc") String payerOpenIdEnc,
+            @Param("payerOpenIdBidx") String payerOpenIdBidx);
+
+    /** 基于显式版本号执行支付单乐观锁更新（保留已绑定的 wx_out_trade_no，命中 PRIMARY）。 */
+    @Update("""
+            UPDATE payment_order
+            SET version = version + 1,
+                channel = #{channel},
+                payee_ref_enc = #{payeeRefEnc},
+                payee_ref_bidx = #{payeeRefBidx},
+                refunded_cents = #{refundedCents},
+                state = #{state},
+                provider_trade_no = #{providerTradeNo},
+                provider_claim_bidx = #{providerClaimBidx},
+                paid_at = #{paidAt},
+                voucher_deadline_at = #{voucherDeadlineAt},
+                verification_deadline_at = #{verificationDeadlineAt},
+                prepay_requested_at = #{prepayRequestedAt},
+                payer_open_id_enc = #{payerOpenIdEnc},
+                payer_open_id_bidx = #{payerOpenIdBidx}
+            WHERE id = #{id}
+              AND version = #{expectedVersion}
+            """)
+    int updatePaymentOrderOptimistic(
+            @Param("id") String id,
+            @Param("channel") String channel,
+            @Param("payeeRefEnc") String payeeRefEnc,
+            @Param("payeeRefBidx") String payeeRefBidx,
+            @Param("refundedCents") long refundedCents,
+            @Param("state") String state,
+            @Param("providerTradeNo") String providerTradeNo,
+            @Param("providerClaimBidx") String providerClaimBidx,
+            @Param("paidAt") LocalDateTime paidAt,
+            @Param("voucherDeadlineAt") LocalDateTime voucherDeadlineAt,
+            @Param("verificationDeadlineAt") LocalDateTime verificationDeadlineAt,
+            @Param("prepayRequestedAt") LocalDateTime prepayRequestedAt,
+            @Param("payerOpenIdEnc") String payerOpenIdEnc,
+            @Param("payerOpenIdBidx") String payerOpenIdBidx,
+            @Param("expectedVersion") long expectedVersion);
+
+    /** 基于显式版本号执行支付单乐观锁更新并首次绑定 wx_out_trade_no（已绑定时禁止替换为异值，命中 PRIMARY）。 */
+    @Update("""
+            UPDATE payment_order
+            SET version = version + 1,
+                channel = #{channel},
+                payee_ref_enc = #{payeeRefEnc},
+                payee_ref_bidx = #{payeeRefBidx},
+                refunded_cents = #{refundedCents},
+                state = #{state},
+                provider_trade_no = #{providerTradeNo},
+                provider_claim_bidx = #{providerClaimBidx},
+                wx_out_trade_no = #{wxOutTradeNo},
+                paid_at = #{paidAt},
+                voucher_deadline_at = #{voucherDeadlineAt},
+                verification_deadline_at = #{verificationDeadlineAt},
+                prepay_requested_at = #{prepayRequestedAt},
+                payer_open_id_enc = #{payerOpenIdEnc},
+                payer_open_id_bidx = #{payerOpenIdBidx}
+            WHERE id = #{id}
+              AND version = #{expectedVersion}
+              AND (wx_out_trade_no IS NULL OR wx_out_trade_no = #{wxOutTradeNo})
+            """)
+    int updatePaymentOrderOptimisticWithWxOutTradeNo(
+            @Param("id") String id,
+            @Param("channel") String channel,
+            @Param("payeeRefEnc") String payeeRefEnc,
+            @Param("payeeRefBidx") String payeeRefBidx,
+            @Param("refundedCents") long refundedCents,
+            @Param("state") String state,
+            @Param("providerTradeNo") String providerTradeNo,
+            @Param("providerClaimBidx") String providerClaimBidx,
+            @Param("wxOutTradeNo") String wxOutTradeNo,
+            @Param("paidAt") LocalDateTime paidAt,
+            @Param("voucherDeadlineAt") LocalDateTime voucherDeadlineAt,
+            @Param("verificationDeadlineAt") LocalDateTime verificationDeadlineAt,
+            @Param("prepayRequestedAt") LocalDateTime prepayRequestedAt,
+            @Param("payerOpenIdEnc") String payerOpenIdEnc,
+            @Param("payerOpenIdBidx") String payerOpenIdBidx,
+            @Param("expectedVersion") long expectedVersion);
+}
