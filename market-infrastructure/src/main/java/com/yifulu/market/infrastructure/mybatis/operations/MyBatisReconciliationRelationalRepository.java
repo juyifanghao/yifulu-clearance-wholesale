@@ -33,7 +33,7 @@ public final class MyBatisReconciliationRelationalRepository implements Reconcil
     static final String MISMATCH_TABLE_NAME = "reconciliation_mismatch";
     static final String COL_PAYEE_REF = "payee_ref_enc";
     static final String COL_MISMATCH_DETAIL = "detail_enc";
-    private static final int MAX_SOURCE_REFERENCE_LENGTH = 200;
+    private static final int MAX_SOURCE_REFERENCE_LENGTH = 300;
 
     private final SqlSessionFactory sessionFactory;
     private final FieldCryptoSupport cryptoSupport;

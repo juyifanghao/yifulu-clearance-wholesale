@@ -70,7 +70,7 @@ CREATE TABLE reconciliation (
     owner_id          VARCHAR(80)  NOT NULL COMMENT '发起对账操作人 ID',
     merchant_id       VARCHAR(80)  NOT NULL DEFAULT '' COMMENT '关联商家 ID（平台级为空串）',
     created_at        DATETIME(3)  NOT NULL COMMENT '对账执行时间（UTC）',
-    source_reference  VARCHAR(200) NOT NULL COMMENT '外部账单来源引用',
+    source_reference  VARCHAR(300) NOT NULL COMMENT '外部账单来源引用',
     compared_rows     INT          NOT NULL DEFAULT 0 COMMENT '总核对行数',
     period_start      DATETIME(3)  NULL     COMMENT '账单窗口起始时间（UTC）',
     period_end        DATETIME(3)  NULL     COMMENT '账单窗口截止时间（UTC）',

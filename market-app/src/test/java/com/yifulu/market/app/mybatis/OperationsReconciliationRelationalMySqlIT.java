@@ -262,13 +262,19 @@ class OperationsReconciliationRelationalMySqlIT {
                 "bank-statement-2026-12-07.csv", List.of("第1条差异：商家2对账尾差 1 分"), 50,
                 BASE_TIME.minusSeconds(3600), BASE_TIME, "BANK", "PAYEE-M2-001",
                 45, 5, ReconciliationStatus.MISMATCH_DETECTED.name());
+        String fullLenSourceRef = OperationsMysqlTestEnv.repeatChinese("微信对账单来源路径-20261207/", 300);
         Reconciliation recon3 = new Reconciliation(
                 "rec_003", 0L, "u_ops_001", "m_rec_01", BASE_TIME.plusSeconds(50),
-                "wechat-matched-2026-12-07.csv", List.of(), 64);
+                fullLenSourceRef, List.of(), 64);
 
         reconciliationRepo.insert(recon1);
         reconciliationRepo.insert(recon2);
         reconciliationRepo.insert(recon3);
+        Reconciliation tooLongSourceRef = new Reconciliation(
+                "rec_too_long", 0L, "u_ops_001", "m_rec_01", BASE_TIME.plusSeconds(51),
+                fullLenSourceRef + "x", List.of(), 1);
+        assertThrows(IllegalArgumentException.class, () -> reconciliationRepo.insert(tooLongSourceRef),
+                "超过 300 字的 sourceReference 必须被仓储前置校验拒绝");
 
         Reconciliation loaded1 = reconciliationRepo.findById("rec_001").orElseThrow();
         assertEquals(recon1, loaded1);
