@@ -12,6 +12,7 @@ import com.yifulu.market.cases.kernel.port.ReceiptStatus;
 import com.yifulu.market.cases.kernel.port.SimpleJdkReceiptSerializer;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
@@ -691,6 +692,246 @@ class TwoPhaseProtocolRegressionTest {
                 ReconcileOutcome.ReconcileStatus.STILL_UNKNOWN, null, null, ""));
         assertThrows(NullPointerException.class, () -> new ReconcileOutcome<WaybillFact>(
                 ReconcileOutcome.ReconcileStatus.DEFINITELY_FAILED, null, null, ""));
+    }
+
+    /** MUST-FIX 2（V1）& SHOULD-FIX 2：两阶段 authorize 抛确定性错误码必须标 UNKNOWN；reserveIntent 确定性拒绝必须标 REJECTED、回滚 TX1 并释放 activeExternalKeys。 */
+    @Test
+    void twoPhaseAuthorizeBarrierMarksUnknownAndReserveIntentDefiniteRejectionRollsBackAndReleasesKey() {
+        AtomicBoolean failAuthorizeDefinite = new AtomicBoolean(true);
+        AtomicBoolean failReserveOnce = new AtomicBoolean(true);
+        AtomicInteger externalCalls = new AtomicInteger();
+        CommandBus bus = buildPhase1ControlledBus(failAuthorizeDefinite, failReserveOnce, externalCalls);
+        harness.putBusinessState("order:ord_v1_res", "PAID");
+        WaybillCmd cmd = new WaybillCmd("ord_v1_res", "mch_01", "SF");
+
+        // MUST-FIX 2（V1）：authorize 阶段尚未 enteredAction，即使抛 definiteRejection()==true 的 SELF_ROLE_BINDING_FORBIDDEN 也必须标 UNKNOWN
+        assertTrue(CommonErrorCode.SELF_ROLE_BINDING_FORBIDDEN.definiteRejection());
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException authEx = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-v1-auth-def", cmd, WaybillView.class));
+            assertEquals(CommonErrorCode.SELF_ROLE_BINDING_FORBIDDEN.code(), authEx.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        failAuthorizeDefinite.set(false);
+
+        // SHOULD-FIX 2：reserveIntent 内部抛确定性业务拒绝 OUT_OF_STOCK -> 标 REJECTED、回滚 TX1 预占且释放 activeExternalKeys 允许同键重试
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException oos = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-res-oos", cmd, WaybillView.class));
+            assertEquals(InventoryErrorCode.OUT_OF_STOCK.code(), oos.code());
+            assertEquals(TxOutcome.REJECTED, scope.txOutcome());
+        }
+        assertEquals(0, externalCalls.get());
+        assertTrue(harness.find(CommandId.ISSUE_WAYBILL.receiptAction(), "idem-res-oos").isEmpty());
+        assertEquals(null, harness.getBusinessState("reserve:res_ord_v1_res"));
+
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            CommandResult<WaybillView> retried = bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-res-oos", cmd, WaybillView.class);
+            assertFalse(retried.replayed());
+            assertEquals("SF_RES_OK", retried.value().trackingNo());
+            assertEquals(TxOutcome.COMMITTED, scope.txOutcome());
+        }
+        assertEquals(1, externalCalls.get());
+    }
+
+    /** MUST-FIX 4（V3A & V3B）& SHOULD-FIX 1（V5B）：PENDING 查单 STILL_UNKNOWN 推进 UNKNOWN_OUTCOME、callExternal 异常过滤与次生存储异常隔离。 */
+    @Test
+    void pendingStillUnknownTransitionExternalBusinessFilteringAndBestEffortPersistIsolation() {
+        AtomicInteger externalCalls = new AtomicInteger();
+        AtomicInteger reconcileCalls = new AtomicInteger();
+        AtomicInteger compensateCalls = new AtomicInteger();
+        AtomicReference<RuntimeException> externalThrow = new AtomicReference<>();
+        AtomicBoolean injectSecondaryDbFailure = new AtomicBoolean(false);
+        AtomicReference<ReconcileOutcome<WaybillFact>> reconcileResult = new AtomicReference<>(
+                ReconcileOutcome.stillUnknown(FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN));
+        CommandBus bus = buildBus(
+                new AtomicInteger(),
+                externalCalls,
+                reconcileCalls,
+                new AtomicInteger(),
+                compensateCalls,
+                (ctx, intent) -> {
+                    if (injectSecondaryDbFailure.getAndSet(false)) {
+                        harness.failNextCommitBeforePersist(
+                                new IllegalStateException("secondary unknown mark DB down"));
+                    }
+                    RuntimeException toThrow = externalThrow.get();
+                    if (toThrow != null) {
+                        throw toThrow;
+                    }
+                    return new WaybillFact("SF_OK");
+                },
+                (intent, receipt) -> reconcileResult.get(),
+                (ctx, intent, fact) -> new WaybillView(intent.orderId(), fact.trackingNo()),
+                false,
+                false);
+
+        // 1. V3A：崩溃遗留 PENDING 回执查单返回 STILL_UNKNOWN -> 必须推进为 UNKNOWN_OUTCOME 并保留预占
+        WaybillCmd v3aCmd = new WaybillCmd("ord_v3a", "mch_01", "SF");
+        String v3aHash = bus.fingerprintPort().fingerprint(v3aCmd);
+        String v3aIntentJson = new SimpleJdkReceiptSerializer().serialize(
+                new WaybillIntent("ord_v3a", "mch_01", "res_ord_v3a"));
+        harness.putBusinessState("reserve:res_ord_v3a", "RESERVED");
+        harness.seedCommittedReceipt(KernelCommandReceipt.pending(
+                "rcpt_v3a_pending", CommandId.ISSUE_WAYBILL.receiptAction(),
+                "idem-v3a", operator.userId(), v3aHash, v3aIntentJson, FIXED_NOW));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException stillUnknown = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-v3a", v3aCmd, WaybillView.class));
+            assertEquals(FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN.code(), stillUnknown.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        KernelCommandReceipt v3aAfter = harness.find(CommandId.ISSUE_WAYBILL.receiptAction(), "idem-v3a").orElseThrow();
+        assertEquals(ReceiptStatus.UNKNOWN_OUTCOME, v3aAfter.status());
+        assertEquals(FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN.code(), v3aAfter.failureCode());
+        assertEquals("RESERVED", harness.getBusinessState("reserve:res_ord_v3a"));
+        assertEquals(1, reconcileCalls.get());
+
+        // 2. V3B-1：callExternal 抛非确定性 BusinessException（WECHAT_HTTP_503）-> 落盘 UNKNOWN_OUTCOME 且原样透传错误码
+        harness.putBusinessState("order:ord_v3b_1", "PAID");
+        externalThrow.set(new BusinessException("WECHAT_HTTP_503"));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException transientEx = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-v3b-1",
+                    new WaybillCmd("ord_v3b_1", "mch_01", "SF"), WaybillView.class));
+            assertEquals("WECHAT_HTTP_503", transientEx.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(ReceiptStatus.UNKNOWN_OUTCOME,
+                harness.find(CommandId.ISSUE_WAYBILL.receiptAction(), "idem-v3b-1").orElseThrow().status());
+
+        // 3. V3B-2：callExternal 误抛确定性 BusinessException（INVALID_DELIVERY）-> 强制包装为 unknownOutcomeErrorCode 并挂载 suppressed
+        harness.putBusinessState("order:ord_v3b_2", "PAID");
+        externalThrow.set(new BusinessException(CommonErrorCode.INVALID_DELIVERY));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException wrapped = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-v3b-2",
+                    new WaybillCmd("ord_v3b_2", "mch_01", "SF"), WaybillView.class));
+            assertEquals(FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN.code(), wrapped.code());
+            assertEquals(1, wrapped.getSuppressed().length);
+            assertTrue(wrapped.getSuppressed()[0] instanceof BusinessException sup
+                    && CommonErrorCode.INVALID_DELIVERY.code().equals(sup.code()));
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(ReceiptStatus.UNKNOWN_OUTCOME,
+                harness.find(CommandId.ISSUE_WAYBILL.receiptAction(), "idem-v3b-2").orElseThrow().status());
+
+        // 4. V5B：外呼超时期间 persistUnknownOutcomeBestEffort 短事务失败 -> 绝不掩盖原始外呼未知异常，回执保持 PENDING 且后续可查单收敛
+        harness.putBusinessState("order:ord_v5b", "PAID");
+        externalThrow.set(new IllegalStateException("gateway socket timeout"));
+        injectSecondaryDbFailure.set(true);
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException unknownEx = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-v5b",
+                    new WaybillCmd("ord_v5b", "mch_01", "SF"), WaybillView.class));
+            assertEquals(FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN.code(), unknownEx.code());
+            assertEquals(1, unknownEx.getSuppressed().length);
+            assertEquals("gateway socket timeout", unknownEx.getSuppressed()[0].getMessage());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(ReceiptStatus.PENDING,
+                harness.find(CommandId.ISSUE_WAYBILL.receiptAction(), "idem-v5b").orElseThrow().status());
+        reconcileResult.set(ReconcileOutcome.confirmed(new WaybillFact("SF_V5B_RECOVERED")));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            CommandResult<WaybillView> converged = bus.execute(
+                    CommandId.ISSUE_WAYBILL, operator, "idem-v5b",
+                    new WaybillCmd("ord_v5b", "mch_01", "SF"), WaybillView.class);
+            assertFalse(converged.replayed());
+            assertEquals("SF_V5B_RECOVERED", converged.value().trackingNo());
+            assertEquals(TxOutcome.COMMITTED, scope.txOutcome());
+        }
+        assertEquals(0, compensateCalls.get());
+    }
+
+    private CommandBus buildPhase1ControlledBus(
+            AtomicBoolean failAuthorizeDefinite,
+            AtomicBoolean failReserveOnce,
+            AtomicInteger externalCalls) {
+        return CommandBus.builder()
+                .txRunner(harness)
+                .receiptStore(harness)
+                .auditPort(harness)
+                .outboxPort(harness)
+                .authenticator(harness)
+                .clock(FIXED_CLOCK)
+                .registerTwoPhase(
+                        new TwoPhaseExternalCommandHandler<WaybillCmd, WaybillIntent, WaybillFact, WaybillView>() {
+                            @Override
+                            public CommandId commandId() {
+                                return CommandId.ISSUE_WAYBILL;
+                            }
+
+                            @Override
+                            public Class<WaybillIntent> intentType() {
+                                return WaybillIntent.class;
+                            }
+
+                            @Override
+                            public Class<WaybillView> resultType() {
+                                return WaybillView.class;
+                            }
+
+                            @Override
+                            public void authorize(CommandContext<WaybillCmd> context) {
+                                harness.requirePermission(context.actor(), PermissionCatalog.MERCHANT_ORDER_SHIP);
+                                if (failAuthorizeDefinite.get()) {
+                                    throw new BusinessException(CommonErrorCode.SELF_ROLE_BINDING_FORBIDDEN);
+                                }
+                            }
+
+                            @Override
+                            public void guard(CommandContext<WaybillCmd> context) {
+                                String state = harness.getBusinessState("order:" + context.payload().orderId());
+                                if (!"PAID".equals(state)) {
+                                    throw new BusinessException(FulfillmentErrorCode.DISPATCH_NOT_SHIPPABLE);
+                                }
+                            }
+
+                            @Override
+                            public WaybillIntent reserveIntent(CommandContext<WaybillCmd> context, String receiptId) {
+                                String reservationId = "res_" + context.payload().orderId();
+                                harness.putBusinessState("reserve:" + reservationId, "RESERVED");
+                                if (failReserveOnce.getAndSet(false)) {
+                                    throw new BusinessException(InventoryErrorCode.OUT_OF_STOCK);
+                                }
+                                return new WaybillIntent(
+                                        context.payload().orderId(), context.payload().merchantId(), reservationId);
+                            }
+
+                            @Override
+                            public WaybillFact callExternal(
+                                    CommandContext<WaybillCmd> context, WaybillIntent intent, String receiptId) {
+                                externalCalls.incrementAndGet();
+                                return new WaybillFact("SF_RES_OK");
+                            }
+
+                            @Override
+                            public ReconcileOutcome<WaybillFact> reconcilePending(
+                                    CommandContext<WaybillCmd> context, WaybillIntent intent,
+                                    KernelCommandReceipt pendingReceipt) {
+                                return ReconcileOutcome.stillUnknown(FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN);
+                            }
+
+                            @Override
+                            public WaybillView commitFact(
+                                    CommandContext<WaybillCmd> context, WaybillIntent intent, WaybillFact fact) {
+                                return new WaybillView(intent.orderId(), fact.trackingNo());
+                            }
+
+                            @Override
+                            public void compensateFailure(
+                                    CommandContext<WaybillCmd> context, WaybillIntent intent, ErrorCode errorCode,
+                                    String reason) {
+                                harness.putBusinessState("reserve:" + intent.reservationId(), "RELEASED");
+                            }
+
+                            @Override
+                            public ErrorCode unknownOutcomeErrorCode() {
+                                return FulfillmentErrorCode.WAYBILL_OUTCOME_UNKNOWN;
+                            }
+                        })
+                .build();
     }
 
     private void forcePeerMarkSucceeded(String commandName, String idempotencyKey, WaybillView view) {

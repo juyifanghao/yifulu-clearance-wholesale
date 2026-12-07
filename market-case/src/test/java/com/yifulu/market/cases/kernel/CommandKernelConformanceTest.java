@@ -566,20 +566,49 @@ class CommandKernelConformanceTest {
         }
     }
 
-    /** 场景 11：跨操作人隔离——操作人 B 携带与操作人 A 相同的 (command, Idempotency-Key) 必须被 403 拦截，绝不泄漏 A 的回执。 */
+    /** 场景 11（V4）：跨操作人隔离——含无属主校验 receiptGuard 的同角色双人单阶段命令，重放 SUCCEEDED 或探测 PENDING 均必须被内核 403 拦截。 */
     @Test
     void differentActorCannotReplayOrProbeAnotherActorsReceipt() {
-        AtomicInteger handlerCalls = new AtomicInteger();
-        CommandBus bus = createOrderPlaceBus(handlerCalls, true);
+        AtomicInteger guardedCalls = new AtomicInteger();
+        CommandBus guardedBus = createOrderPlaceBus(guardedCalls, true);
         harness.putBusinessState("quote:quote_iso", "OPEN");
         PlaceOrderCmd cmd = new PlaceOrderCmd("quote_iso", "mch_01", 6600L);
+        guardedBus.execute(CommandId.ORDER_PLACE, buyerA, "idem-shared-key", cmd, OrderCreatedView.class);
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException stolenAttempt = assertThrows(BusinessException.class, () -> guardedBus.execute(
+                    CommandId.ORDER_PLACE, buyerB, "idem-shared-key", cmd, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.FORBIDDEN.code(), stolenAttempt.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(1, guardedCalls.get());
 
-        bus.execute(CommandId.ORDER_PLACE, buyerA, "idem-shared-key", cmd, OrderCreatedView.class);
-
-        BusinessException stolenAttempt = assertThrows(BusinessException.class, () -> bus.execute(
-                CommandId.ORDER_PLACE, buyerB, "idem-shared-key", cmd, OrderCreatedView.class));
-        assertEquals(CommonErrorCode.FORBIDDEN.code(), stolenAttempt.code());
-        assertEquals(1, handlerCalls.get());
+        // MUST-FIX 1（V4）：无属主校验 receiptGuard 的同角色双人命令，全靠内核跨操作人守卫拦截 SUCCEEDED 与 PENDING
+        AtomicInteger plainCalls = new AtomicInteger();
+        CommandBus plainBus = createOrderPlaceBus(plainCalls, false);
+        PlaceOrderCmd plainCmd = new PlaceOrderCmd("quote_iso_plain", "mch_01", 6800L);
+        plainBus.execute(CommandId.ORDER_PLACE, buyerA, "idem-shared-plain-ok", plainCmd, OrderCreatedView.class);
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException stolenPlain = assertThrows(BusinessException.class, () -> plainBus.execute(
+                    CommandId.ORDER_PLACE, buyerB, "idem-shared-plain-ok", plainCmd, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.FORBIDDEN.code(), stolenPlain.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        String plainHash = plainBus.fingerprintPort().fingerprint(plainCmd);
+        harness.seedCommittedReceipt(KernelCommandReceipt.pending(
+                "rcpt_v4_pending",
+                CommandId.ORDER_PLACE.receiptAction(),
+                "idem-shared-plain-pending",
+                buyerA.userId(),
+                plainHash,
+                "",
+                FIXED_NOW));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException probePending = assertThrows(BusinessException.class, () -> plainBus.execute(
+                    CommandId.ORDER_PLACE, buyerB, "idem-shared-plain-pending", plainCmd, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.FORBIDDEN.code(), probePending.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(1, plainCalls.get());
     }
 
     /** 场景 12：出箱/审计落盘失败必须原子回滚业务状态与回执；响应类型不匹配触发 IDEMPOTENCY_TYPE_CONFLICT。 */
@@ -596,6 +625,19 @@ class CommandKernelConformanceTest {
                 new PlaceOrderCmd("quote_atom", "mch_01", 7200L), OrderCreatedView.class));
         assertEquals("OPEN", harness.getBusinessState("quote:quote_atom"));
         assertTrue(harness.find(CommandId.ORDER_PLACE.receiptAction(), "idem-atomic-1").isEmpty());
+        assertTrue(harness.committedAudits().isEmpty());
+        assertTrue(harness.committedOutbox().isEmpty());
+
+        // 注入 Audit 写入异常：业务状态、出箱与回执同样必须原子回滚
+        harness.failNextAuditAppend(new IllegalStateException("Audit table lock timeout"));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            assertThrows(IllegalStateException.class, () -> bus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-atomic-audit",
+                    new PlaceOrderCmd("quote_atom", "mch_01", 7200L), OrderCreatedView.class));
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals("OPEN", harness.getBusinessState("quote:quote_atom"));
+        assertTrue(harness.find(CommandId.ORDER_PLACE.receiptAction(), "idem-atomic-audit").isEmpty());
         assertTrue(harness.committedAudits().isEmpty());
         assertTrue(harness.committedOutbox().isEmpty());
 
@@ -894,14 +936,189 @@ class CommandKernelConformanceTest {
             harness.setUserEnabled(buyerA.userId(), true);
         }
 
-        // 4. 不带 receiptGuard：guard 期间即使对端提交 SUCCEEDED，仍必须原样抛前置业务异常，禁止恢复
+        // 4. 不带 receiptGuard：guard 期间即使对端提交 SUCCEEDED，仍必须原样抛前置业务异常，禁止恢复且标 UNKNOWN（未进入动作阶段）
         AtomicInteger plainCalls = new AtomicInteger();
         CommandBus withoutGuardBus = createGuardRaceBus(plainCalls, false, injectPeerInGuard);
         assertEquals(requestHash, withoutGuardBus.fingerprintPort().fingerprint(cmd));
-        BusinessException noRecovery = assertThrows(BusinessException.class, () -> withoutGuardBus.execute(
-                CommandId.ORDER_PLACE, buyerA, "idem-f1-no-receipt-guard", cmd, OrderCreatedView.class));
-        assertEquals(TradeErrorCode.CHECKOUT_CHANGED_REPREVIEW.code(), noRecovery.code());
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException noRecovery = assertThrows(BusinessException.class, () -> withoutGuardBus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-f1-no-receipt-guard", cmd, OrderCreatedView.class));
+            assertEquals(TradeErrorCode.CHECKOUT_CHANGED_REPREVIEW.code(), noRecovery.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
         assertEquals(0, plainCalls.get());
+    }
+
+    /** MUST-FIX 2（V1）：进入动作阶段前（外层拦截器或单阶段 guard）抛出 definiteRejection()==true 错误码必须标 TxOutcome.UNKNOWN。 */
+    @Test
+    void enteredActionBarrierMarksPreActionDefiniteBusinessExceptionAsUnknown() {
+        AtomicInteger handlerCalls = new AtomicInteger();
+        CommandBus guardRejectBus = CommandBus.builder()
+                .txRunner(harness)
+                .receiptStore(harness)
+                .auditPort(harness)
+                .outboxPort(harness)
+                .authenticator(harness)
+                .clock(FIXED_CLOCK)
+                .register(new CommandHandler<PlaceOrderCmd, OrderCreatedView>() {
+                    @Override
+                    public CommandId commandId() {
+                        return CommandId.ORDER_PLACE;
+                    }
+
+                    @Override
+                    public Class<OrderCreatedView> resultType() {
+                        return OrderCreatedView.class;
+                    }
+
+                    @Override
+                    public void guard(CommandContext<PlaceOrderCmd> context) {
+                        throw new BusinessException(CommonErrorCode.PRIVILEGE_ESCALATION_FORBIDDEN);
+                    }
+
+                    @Override
+                    public OrderCreatedView handle(CommandContext<PlaceOrderCmd> context) {
+                        handlerCalls.incrementAndGet();
+                        throw new AssertionError("guard 拒绝后不应进入 handle");
+                    }
+                })
+                .build();
+        assertTrue(CommonErrorCode.PRIVILEGE_ESCALATION_FORBIDDEN.definiteRejection());
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException guardEx = assertThrows(BusinessException.class, () -> guardRejectBus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-v1-guard",
+                    new PlaceOrderCmd("q_v1", "mch_01", 1000L), OrderCreatedView.class));
+            assertEquals(CommonErrorCode.PRIVILEGE_ESCALATION_FORBIDDEN.code(), guardEx.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+
+        // 外层自定义拦截器在进入 IdempotencyAndReplayAuthInterceptor 前抛出确定性错误码 -> OutcomeClassificationInterceptor 屏障必须标 UNKNOWN
+        CommandBus outerInterceptorBus = CommandBus.builder()
+                .txRunner(harness)
+                .receiptStore(harness)
+                .auditPort(harness)
+                .outboxPort(harness)
+                .authenticator(harness)
+                .clock(FIXED_CLOCK)
+                .addInterceptor(new CommandInterceptor() {
+                    @Override
+                    public <C, R> CommandResult<R> intercept(
+                            CommandContext<C> context, CommandInterceptorChain<C, R> chain) {
+                        throw new BusinessException(CommonErrorCode.INVALID_CREDENTIALS);
+                    }
+                })
+                .register(createSimpleMerchantReviewHandler(handlerCalls))
+                .build();
+        assertTrue(CommonErrorCode.INVALID_CREDENTIALS.definiteRejection());
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException outerEx = assertThrows(BusinessException.class, () -> outerInterceptorBus.execute(
+                    CommandId.MERCHANT_REVIEW, reviewer, "idem-v1-outer",
+                    new ApproveMerchantCmd("mch_01", "ok"), MerchantApprovedView.class));
+            assertEquals(CommonErrorCode.INVALID_CREDENTIALS.code(), outerEx.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(0, handlerCalls.get());
+    }
+
+    /** MUST-FIX 3（V2）与 SHOULD-FIX 3：单阶段非 SUCCEEDED 回执守卫链（撤权/篡改指纹/原样重试/FAILED 态拒绝）与重复注册拦截。 */
+    @Test
+    void singlePhaseNonSucceededReceiptsEnforceGuardFingerprintFailedRejectionAndUniqueRegistration() {
+        AtomicInteger handlerCalls = new AtomicInteger();
+        CommandBus bus = createOrderPlaceBus(handlerCalls, false);
+        PlaceOrderCmd original = new PlaceOrderCmd("quote_v2", "mch_01", 5000L);
+        PlaceOrderCmd tampered = new PlaceOrderCmd("quote_v2", "mch_01", 9999L);
+        String originalHash = bus.fingerprintPort().fingerprint(original);
+
+        harness.seedCommittedReceipt(KernelCommandReceipt.pending(
+                "rcpt_v2_pending",
+                CommandId.ORDER_PLACE.receiptAction(),
+                "idem-v2-pending",
+                buyerA.userId(),
+                originalHash,
+                "",
+                FIXED_NOW));
+
+        // 1. PENDING 态下操作人被撤权 -> guard 重鉴权必须拦截 403 FORBIDDEN（TxOutcome.UNKNOWN）
+        harness.revokePermission(buyerA.userId(), PermissionCatalog.MERCHANT_ORDER_READ);
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException revoked = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-v2-pending", original, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.FORBIDDEN.code(), revoked.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        } finally {
+            harness.grantPermission(buyerA.userId(), PermissionCatalog.MERCHANT_ORDER_READ);
+        }
+
+        // 2. PENDING 态下篡改载荷 -> 必须拦截 409 IDEMPOTENCY_CONFLICT
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException conflict = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-v2-pending", tampered, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.IDEMPOTENCY_CONFLICT.code(), conflict.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+
+        // 3. PENDING 态下原样载荷 -> 必须返回 409 DATABASE_RETRYABLE_CONFLICT
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException retryable = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-v2-pending", original, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.DATABASE_RETRYABLE_CONFLICT.code(), retryable.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+
+        // 4. FAILED 态下原样载荷 -> 必须拒绝 409 IDEMPOTENCY_CONFLICT（而非 DATABASE_RETRYABLE_CONFLICT）
+        harness.seedCommittedReceipt(new KernelCommandReceipt(
+                "rcpt_v2_failed",
+                CommandId.ORDER_PLACE.receiptAction(),
+                "idem-v2-failed",
+                buyerA.userId(),
+                originalHash,
+                ReceiptStatus.FAILED,
+                "",
+                "",
+                "",
+                InventoryErrorCode.OUT_OF_STOCK.code(),
+                FIXED_NOW,
+                FIXED_NOW,
+                1L));
+        try (KernelOutcomeScope scope = KernelOutcomeScope.open()) {
+            BusinessException failedConflict = assertThrows(BusinessException.class, () -> bus.execute(
+                    CommandId.ORDER_PLACE, buyerA, "idem-v2-failed", original, OrderCreatedView.class));
+            assertEquals(CommonErrorCode.IDEMPOTENCY_CONFLICT.code(), failedConflict.code());
+            assertEquals(TxOutcome.UNKNOWN, scope.txOutcome());
+        }
+        assertEquals(0, handlerCalls.get());
+
+        // SHOULD-FIX 3：CommandBus.Builder 严禁重复注册同一 CommandId
+        CommandHandler<ApproveMerchantCmd, MerchantApprovedView> reviewHandler = createSimpleMerchantReviewHandler(
+                handlerCalls);
+        CommandBus.Builder dupBuilder = CommandBus.builder().register(reviewHandler);
+        assertThrows(IllegalStateException.class, () -> dupBuilder.register(reviewHandler));
+    }
+
+    private CommandHandler<ApproveMerchantCmd, MerchantApprovedView> createSimpleMerchantReviewHandler(
+            AtomicInteger handlerCalls) {
+        return new CommandHandler<>() {
+            @Override
+            public CommandId commandId() {
+                return CommandId.MERCHANT_REVIEW;
+            }
+
+            @Override
+            public Class<MerchantApprovedView> resultType() {
+                return MerchantApprovedView.class;
+            }
+
+            @Override
+            public void guard(CommandContext<ApproveMerchantCmd> context) {
+                harness.requirePermission(context.actor(), PermissionCatalog.PLATFORM_MERCHANT_REVIEW);
+            }
+
+            @Override
+            public MerchantApprovedView handle(CommandContext<ApproveMerchantCmd> context) {
+                handlerCalls.incrementAndGet();
+                return new MerchantApprovedView(context.payload().merchantId(), "APPROVED");
+            }
+        };
     }
 
     private CommandBus createGuardRaceBus(
