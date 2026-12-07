@@ -27,8 +27,8 @@ public final class CommandContext<C> {
         public OutboxEmission {
             Objects.requireNonNull(eventType, "eventType");
             merchantId = merchantId == null ? "" : merchantId;
-            Checks.text(aggregateType, "AGGREGATE_TYPE", 120);
-            Checks.text(aggregateId, "AGGREGATE_ID", 120);
+            aggregateType = Checks.text(aggregateType, "AGGREGATE_TYPE", 120);
+            aggregateId = Checks.text(aggregateId, "AGGREGATE_ID", 120);
             payload = payload == null ? Map.of() : Map.copyOf(payload);
         }
     }
@@ -37,8 +37,8 @@ public final class CommandContext<C> {
     public record AuditTarget(String merchantId, String targetType, String targetId) {
         public AuditTarget {
             merchantId = merchantId == null ? "" : merchantId;
-            Checks.text(targetType, "TARGET_TYPE", 160);
-            Checks.text(targetId, "TARGET_ID", 120);
+            targetType = Checks.text(targetType, "TARGET_TYPE", 160);
+            targetId = Checks.text(targetId, "TARGET_ID", 120);
         }
     }
 

@@ -168,6 +168,9 @@ public final class IdempotencyAndReplayAuthInterceptor implements CommandInterce
         if (!existing.requestHash().equals(context.requestHash())) {
             throw new BusinessException(CommonErrorCode.IDEMPOTENCY_CONFLICT);
         }
+        if (!handler.resultType().equals(context.resultType())) {
+            throw new BusinessException(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
+        }
         if (existing.status() == ReceiptStatus.FAILED) {
             throw new BusinessException(CommonErrorCode.IDEMPOTENCY_CONFLICT);
         }
@@ -178,28 +181,28 @@ public final class IdempotencyAndReplayAuthInterceptor implements CommandInterce
             CommandContext<C> context,
             CommandHandler<C, R> handler,
             KernelCommandReceipt existing) {
-        String handlerType = handler.resultType().getName();
-        String expectedType = context.resultTypeName();
+        Class<R> handlerResultType = handler.resultType();
         Optional<ReceiptReplayGuard<C, R>> replayGuard = handler.receiptGuard();
-        if (replayGuard.isEmpty() || !existing.resultType().equals(handlerType)) {
+        if (replayGuard.isEmpty() || !existing.resultType().equals(handlerResultType.getName())) {
             handler.guard(context);
-            verifyFingerprintAndType(context, existing, expectedType);
-            return serializer.deserialize(existing.resultPayload(), handler.resultType());
+            verifyFingerprintAndType(context, existing, handlerResultType);
+            return serializer.deserialize(existing.resultPayload(), handlerResultType);
         }
-        R committed = serializer.deserialize(existing.resultPayload(), handler.resultType());
+        R committed = serializer.deserialize(existing.resultPayload(), handlerResultType);
         replayGuard.get().verify(context, committed);
-        verifyFingerprintAndType(context, existing, expectedType);
+        verifyFingerprintAndType(context, existing, handlerResultType);
         return committed;
     }
 
     private static void verifyFingerprintAndType(
             CommandContext<?> context,
             KernelCommandReceipt existing,
-            String expectedType) {
+            Class<?> handlerResultType) {
         if (!existing.requestHash().equals(context.requestHash())) {
             throw new BusinessException(CommonErrorCode.IDEMPOTENCY_CONFLICT);
         }
-        if (!existing.resultType().equals(expectedType)) {
+        if (!existing.resultType().equals(handlerResultType.getName())
+                || !handlerResultType.equals(context.resultType())) {
             throw new BusinessException(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
         }
     }

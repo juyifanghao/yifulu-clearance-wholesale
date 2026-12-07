@@ -14,6 +14,7 @@ import com.yifulu.market.types.ErrorCode;
 import com.yifulu.market.types.ErrorCodeRegistry;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -235,7 +236,8 @@ final class TwoPhaseExecutionCoordinator {
             KernelCommandReceipt pendingReceipt,
             I intent) {
         try {
-            return handler.reconcilePending(context, intent, pendingReceipt);
+            ReconcileOutcome<F> outcome = handler.reconcilePending(context, intent, pendingReceipt);
+            return Objects.requireNonNull(outcome, "reconcilePending must not return null");
         } catch (RuntimeException queryFailure) {
             ErrorCode unknownCode = handler.unknownOutcomeErrorCode();
             if (pendingReceipt.status() == ReceiptStatus.PENDING) {
@@ -264,6 +266,7 @@ final class TwoPhaseExecutionCoordinator {
                         .orElseThrow(() -> new BusinessException(CommonErrorCode.VERSION_CONFLICT));
                 if (locked.status() == ReceiptStatus.SUCCEEDED) {
                     handler.authenticate(context, authenticator);
+                    requireMatchingActor(context, locked);
                     R replayed = authorizedReplay(context, handler, locked);
                     return CommandResult.committed(replayed, true, locked.receiptId());
                 }
@@ -301,6 +304,7 @@ final class TwoPhaseExecutionCoordinator {
                     .orElseThrow(() -> new BusinessException(CommonErrorCode.VERSION_CONFLICT));
             if (locked.status() == ReceiptStatus.SUCCEEDED) {
                 handler.authenticate(context, authenticator);
+                requireMatchingActor(context, locked);
                 R replayed = authorizedReplay(context, handler, locked);
                 return CommandResult.committed(replayed, true, locked.receiptId());
             }
@@ -352,19 +356,18 @@ final class TwoPhaseExecutionCoordinator {
             CommandContext<C> context,
             TwoPhaseExternalCommandHandler<C, I, F, R> handler,
             KernelCommandReceipt existing) {
-        String handlerType = handler.resultType().getName();
-        String expectedType = context.resultTypeName();
+        Class<R> handlerResultType = handler.resultType();
         Optional<ReceiptReplayGuard<C, R>> replayGuard = handler.receiptGuard();
-        if (replayGuard.isEmpty() || !existing.resultType().equals(handlerType)) {
+        if (replayGuard.isEmpty() || !existing.resultType().equals(handlerResultType.getName())) {
             handler.authorize(context);
             requireMatchingFingerprint(context, existing);
-            requireMatchingResultType(existing, expectedType);
-            return serializer.deserialize(existing.resultPayload(), handler.resultType());
+            requireMatchingResultType(context, existing, handlerResultType);
+            return serializer.deserialize(existing.resultPayload(), handlerResultType);
         }
-        R committed = serializer.deserialize(existing.resultPayload(), handler.resultType());
+        R committed = serializer.deserialize(existing.resultPayload(), handlerResultType);
         replayGuard.get().verify(context, committed);
         requireMatchingFingerprint(context, existing);
-        requireMatchingResultType(existing, expectedType);
+        requireMatchingResultType(context, existing, handlerResultType);
         return committed;
     }
 
@@ -392,8 +395,12 @@ final class TwoPhaseExecutionCoordinator {
         }
     }
 
-    private static void requireMatchingResultType(KernelCommandReceipt existing, String expectedType) {
-        if (!existing.resultType().equals(expectedType)) {
+    private static void requireMatchingResultType(
+            CommandContext<?> context,
+            KernelCommandReceipt existing,
+            Class<?> handlerResultType) {
+        if (!existing.resultType().equals(handlerResultType.getName())
+                || !handlerResultType.equals(context.resultType())) {
             throw new BusinessException(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
         }
     }

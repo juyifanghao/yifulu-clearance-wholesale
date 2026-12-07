@@ -19,13 +19,13 @@ public record KernelAuditRecord(
         String idempotencyKeyHash,
         Instant occurredAt) {
     public KernelAuditRecord {
-        Checks.text(auditId, "AUDIT_ID", 120);
-        Checks.text(actorId, "USER_ID", 80);
+        auditId = Checks.text(auditId, "AUDIT_ID", 120);
+        actorId = Checks.text(actorId, "USER_ID", 80);
         merchantId = merchantId == null ? "" : merchantId;
-        Checks.text(commandName, "COMMAND", 100);
-        Checks.text(targetType, "TARGET_TYPE", 160);
-        Checks.text(targetId, "TARGET_ID", 120);
-        Checks.text(idempotencyKeyHash, "IDEMPOTENCY_KEY_HASH", 128);
+        commandName = Checks.text(commandName, "COMMAND", 100);
+        targetType = Checks.text(targetType, "TARGET_TYPE", 160);
+        targetId = Checks.text(targetId, "TARGET_ID", 120);
+        idempotencyKeyHash = Checks.text(idempotencyKeyHash, "IDEMPOTENCY_KEY_HASH", 128);
         Objects.requireNonNull(occurredAt, "occurredAt");
     }
 }

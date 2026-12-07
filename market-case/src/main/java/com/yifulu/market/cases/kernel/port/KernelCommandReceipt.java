@@ -25,11 +25,11 @@ public record KernelCommandReceipt(
         Instant updatedAt,
         long version) {
     public KernelCommandReceipt {
-        Checks.text(receiptId, "RECEIPT_ID", 120);
-        Checks.text(commandName, "COMMAND", 100);
-        Checks.text(idempotencyKey, "IDEMPOTENCY_KEY", 100);
-        Checks.text(actorId, "USER_ID", 80);
-        Checks.text(requestHash, "REQUEST_HASH", 128);
+        receiptId = Checks.text(receiptId, "RECEIPT_ID", 120);
+        commandName = Checks.text(commandName, "COMMAND", 100);
+        idempotencyKey = Checks.text(idempotencyKey, "IDEMPOTENCY_KEY", 100);
+        actorId = Checks.text(actorId, "USER_ID", 80);
+        requestHash = Checks.text(requestHash, "REQUEST_HASH", 128);
         Objects.requireNonNull(status, "status");
         resultType = resultType == null ? "" : resultType;
         resultPayload = resultPayload == null ? "" : resultPayload;

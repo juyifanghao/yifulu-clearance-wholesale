@@ -26,12 +26,12 @@ public record KernelOutboxRecord(
         int attempts,
         Instant nextAttemptAt) {
     public KernelOutboxRecord {
-        Checks.text(eventId, "EVENT_ID", 120);
+        eventId = Checks.text(eventId, "EVENT_ID", 120);
         merchantId = merchantId == null ? "" : merchantId;
         Objects.requireNonNull(eventType, "eventType");
-        Checks.text(aggregateType, "AGGREGATE_TYPE", 120);
-        Checks.text(aggregateId, "AGGREGATE_ID", 120);
-        Checks.text(actorId, "USER_ID", 80);
+        aggregateType = Checks.text(aggregateType, "AGGREGATE_TYPE", 120);
+        aggregateId = Checks.text(aggregateId, "AGGREGATE_ID", 120);
+        actorId = Checks.text(actorId, "USER_ID", 80);
         Objects.requireNonNull(occurredAt, "occurredAt");
         payload = payload == null ? Map.of() : Map.copyOf(payload);
         Objects.requireNonNull(state, "state");

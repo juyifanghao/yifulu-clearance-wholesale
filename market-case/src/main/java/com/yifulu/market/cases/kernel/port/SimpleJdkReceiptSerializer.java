@@ -133,7 +133,9 @@ public final class SimpleJdkReceiptSerializer implements ReceiptSerializerPort {
         record EncodedEntry(String key, String encodedValue) {}
         List<EncodedEntry> encodedEntries = new ArrayList<>(entries.size());
         for (Map.Entry<?, ?> entry : entries.entrySet()) {
-            String keyText = String.valueOf(entry.getKey());
+            String keyText = entry.getKey() instanceof Enum<?> enumKey
+                    ? enumKey.name()
+                    : String.valueOf(entry.getKey());
             encodedEntries.add(new EncodedEntry(keyText, serialize(entry.getValue())));
         }
         encodedEntries.sort(Comparator.comparing(EncodedEntry::key));

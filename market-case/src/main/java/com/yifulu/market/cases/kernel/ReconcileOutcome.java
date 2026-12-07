@@ -23,6 +23,11 @@ public record ReconcileOutcome<F>(
 
     public ReconcileOutcome {
         Objects.requireNonNull(status, "status");
+        if (status == ReconcileStatus.CONFIRMED) {
+            Objects.requireNonNull(fact, "fact");
+        } else {
+            Objects.requireNonNull(errorCode, "errorCode");
+        }
         reason = reason == null ? "" : reason;
     }
 
