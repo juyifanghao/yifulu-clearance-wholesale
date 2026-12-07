@@ -123,6 +123,7 @@ services:
     tmpfs:
       - /var/cache/nginx:size=256m
       - /var/run:size=16m
+      - /run:size=16m
       - /tmp:size=64m
     security_opt:
       - no-new-privileges:true

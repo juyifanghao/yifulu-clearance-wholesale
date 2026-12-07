@@ -9,10 +9,17 @@ import com.yifulu.market.domain.shared.adapter.port.DistributedRateLimiterPort.R
 import com.yifulu.market.infrastructure.cloud.FixedWindowRedisRateLimiter;
 import com.yifulu.market.infrastructure.cloud.FixedWindowRedisRateLimiter.FailureMode;
 import com.yifulu.market.infrastructure.cloud.InMemorySlidingWindowRateLimiter;
+import com.yifulu.market.infrastructure.cloud.MinimalRespClient;
+import com.yifulu.market.infrastructure.cloud.MinimalRespClient.EndpointConfig;
+import com.yifulu.market.infrastructure.cloud.MinimalRespClient.RespException;
 import com.yifulu.market.infrastructure.cloud.ProdConfigFailFastGuard;
 import com.yifulu.market.infrastructure.cloud.ProdConfigFailFastGuard.ProdConfigViolationException;
 import com.yifulu.market.infrastructure.cloud.ProdConfigFailFastGuard.ValidationReport;
 import com.yifulu.market.infrastructure.cloud.ProdConfigFailFastGuard.ViolationCode;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -78,6 +85,14 @@ class RateLimiterAndProdGuardTest {
         int purged = limiter.purgeExpired(tAfterWindow.plusSeconds(11));
         assertEquals(1, purged);
         assertEquals(0, limiter.trackedBucketCount());
+
+        // 乱序时间戳场景：较早过期时间戳落入较新时间戳之后时，仍必须按最小时间戳正确淘汰不误拒
+        Instant t20 = Instant.parse("2026-12-07T10:00:20Z");
+        Instant t10 = Instant.parse("2026-12-07T10:00:10Z");
+        Instant t25 = Instant.parse("2026-12-07T10:00:25Z");
+        assertTrue(limiter.tryAcquire("out-of-order:k1", 2, Duration.ofSeconds(10), t20).allowed());
+        assertTrue(limiter.tryAcquire("out-of-order:k1", 2, Duration.ofSeconds(10), t10).allowed());
+        assertTrue(limiter.tryAcquire("out-of-order:k1", 2, Duration.ofSeconds(10), t25).allowed());
     }
 
     @Test
@@ -269,6 +284,138 @@ class RateLimiterAndProdGuardTest {
         Map<String, String> missingIcp = validProdEnv();
         missingIcp.remove("YIFULU_ICP_FILING_NO");
         assertBlockedWithCode(missingIcp, ViolationCode.ICP_FILING_NO_MISSING, "YIFULU_ICP_FILING_NO");
+    }
+
+    @Test
+    void prodConfigFailFastGuardBlocksAliasShadowingDuplicateTimezoneAndCrossEncodedSameKeys() {
+        // 1. APP_PROFILE=dev 不能遮蔽 SPRING_PROFILES_ACTIVE=prod
+        Map<String, String> springProdShadowed = withOverride(
+                validProdEnv(),
+                Map.of(
+                        "APP_PROFILE", "dev",
+                        "SPRING_PROFILES_ACTIVE", "prod",
+                        "DB_PASSWORD", "1234"));
+        assertTrue(ProdConfigFailFastGuard.isProdProfile(springProdShadowed));
+        assertBlockedWithCode(springProdShadowed, ViolationCode.DB_PASSWORD_WEAK_OR_MISSING, "DB_PASSWORD");
+
+        // 2. 主键为安全值时，别名危险开关/通道/存储模式/CORS 仍必须被拦截
+        assertBlockedWithCode(
+                withOverride(validProdEnv(), Map.of("ALLOW_TEST_PAY", "false", "YIFULU_ALLOW_TEST_PAY", "true")),
+                ViolationCode.TEST_OR_DEV_MODE_ENABLED,
+                "YIFULU_ALLOW_TEST_PAY");
+        assertBlockedWithCode(
+                withOverride(validProdEnv(), Map.of("DEV_MODE", "false", "YIFULU_DEV_MODE", "true")),
+                ViolationCode.TEST_OR_DEV_MODE_ENABLED,
+                "YIFULU_DEV_MODE");
+        assertBlockedWithCode(
+                withOverride(validProdEnv(),
+                        Map.of("PAYMENT_CHANNEL", "WECHAT_PAY_V3", "YIFULU_PAYMENT_CHANNEL", "mock")),
+                ViolationCode.TEST_OR_DEV_MODE_ENABLED,
+                "YIFULU_PAYMENT_CHANNEL");
+        assertBlockedWithCode(
+                withOverride(validProdEnv(), Map.of("STORAGE_MODE", "mysql", "YIFULU_STORAGE_MODE", "h2")),
+                ViolationCode.TEST_OR_DEV_MODE_ENABLED,
+                "YIFULU_STORAGE_MODE");
+        assertBlockedWithCode(
+                withOverride(validProdEnv(), Map.of("YIFULU_CORS_ALLOWED_ORIGINS", "*")),
+                ViolationCode.CORS_WILDCARD_FORBIDDEN,
+                "YIFULU_CORS_ALLOWED_ORIGINS");
+
+        // 3. DB_JDBC_URL / DB_PASSWORD 合规时，Spring 别名违规仍必须被拦截
+        assertBlockedWithCode(
+                withOverride(validProdEnv(), Map.of("SPRING_DATASOURCE_URL", "jdbc:h2:mem:evil")),
+                ViolationCode.TEST_OR_DEV_MODE_ENABLED,
+                "SPRING_DATASOURCE_URL");
+        assertBlockedWithCode(
+                withOverride(validProdEnv(), Map.of("SPRING_DATASOURCE_PASSWORD", "1234")),
+                ViolationCode.DB_PASSWORD_WEAK_OR_MISSING,
+                "SPRING_DATASOURCE_PASSWORD");
+
+        // 4. JDBC 重复 serverTimezone 参数覆盖或片段伪造必须拦截
+        assertBlockedWithCode(
+                withOverride(
+                        validProdEnv(),
+                        Map.of(
+                                "DB_JDBC_URL",
+                                "jdbc:mysql://rm-bp1prod.mysql.rds.aliyuncs.com:3306/yifulu?serverTimezone=UTC&serverTimezone=Asia/Shanghai")),
+                ViolationCode.DB_URL_MISSING_UTC_TIMEZONE,
+                "DB_JDBC_URL");
+        assertBlockedWithCode(
+                withOverride(
+                        validProdEnv(),
+                        Map.of(
+                                "DB_JDBC_URL",
+                                "jdbc:mysql://rm-bp1prod.mysql.rds.aliyuncs.com:3306/yifulu?useSSL=true#&serverTimezone=UTC")),
+                ViolationCode.DB_URL_MISSING_UTC_TIMEZONE,
+                "DB_JDBC_URL");
+
+        // 5. 主密钥与盲索引胡椒跨 Base64 / Hex 编码对应相同 32 字节时必须拦截
+        byte[] sameKey = new byte[32];
+        for (int i = 0; i < sameKey.length; i++) {
+            sameKey[i] = (byte) (i * 13 + 5);
+        }
+        String base64Same = Base64.getEncoder().encodeToString(sameKey);
+        String hexSame = toHex(sameKey);
+        ProdConfigViolationException sameKeyEx = assertBlockedWithCode(
+                withOverride(validProdEnv(), Map.of("PII_MASTER_KEY", base64Same, "BLIND_INDEX_PEPPER", hexSame)),
+                ViolationCode.PII_KEY_WEAK_OR_SHORT,
+                "BLIND_INDEX_PEPPER");
+        assertFalse(sameKeyEx.getMessage().contains(base64Same));
+        assertFalse(sameKeyEx.getMessage().contains(hexSame));
+    }
+
+    @Test
+    void minimalRespClientRedactsPasswordInServerErrorAndEnforcesLineLengthLimit() throws Exception {
+        String secretPwd = "redis-secret-do-not-echo-9988";
+        try (ServerSocket echoErrServer = new ServerSocket(0)) {
+            Thread serverThread = new Thread(() -> serveRawResp(echoErrServer, "-ERR bad auth " + secretPwd + "\r\n"));
+            serverThread.start();
+            MinimalRespClient client = new MinimalRespClient(new EndpointConfig(
+                    "127.0.0.1",
+                    echoErrServer.getLocalPort(),
+                    secretPwd,
+                    0,
+                    Duration.ofSeconds(2),
+                    Duration.ofSeconds(2)));
+            RespException ex = assertThrows(RespException.class, () -> client.execute("PING"));
+            assertTrue(ex.isServerError());
+            assertFalse(ex.getMessage().contains(secretPwd));
+            serverThread.join(2000L);
+        }
+
+        try (ServerSocket overlongServer = new ServerSocket(0)) {
+            String overlong = "+" + "A".repeat(70_000) + "\r\n";
+            Thread serverThread = new Thread(() -> serveRawResp(overlongServer, overlong));
+            serverThread.start();
+            MinimalRespClient client = new MinimalRespClient(new EndpointConfig(
+                    "127.0.0.1",
+                    overlongServer.getLocalPort(),
+                    null,
+                    0,
+                    Duration.ofSeconds(2),
+                    Duration.ofSeconds(2)));
+            RespException ex = assertThrows(RespException.class, () -> client.execute("PING"));
+            assertTrue(ex.getMessage().contains("安全上限"));
+            serverThread.join(2000L);
+        }
+    }
+
+    private static void serveRawResp(ServerSocket server, String rawReply) {
+        try (Socket socket = server.accept()) {
+            OutputStream out = socket.getOutputStream();
+            out.write(rawReply.getBytes(StandardCharsets.UTF_8));
+            out.flush();
+        } catch (Exception ignored) {
+            // 测试一次性应答服务端退出时忽略断开异常
+        }
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format("%02x", b & 0xFF));
+        }
+        return sb.toString();
     }
 
     private static ProdConfigViolationException assertBlockedWithCode(

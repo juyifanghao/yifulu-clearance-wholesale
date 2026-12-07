@@ -127,8 +127,27 @@ class AliyunAcs3SignerAndSmsTest {
                         .requestTimeout(Duration.ofSeconds(60))
                         .build());
 
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> AliyunSmsConfig.builder()
+                        .endpoint("https://gw.example.com/proxy")
+                        .accessKeyId(TEST_AK)
+                        .accessKeySecret(TEST_SK)
+                        .signName("易富路批发")
+                        .build());
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> AliyunSmsConfig.builder()
+                        .endpoint("http://127.0.0.1:18119/proxy")
+                        .allowInsecureLocalHttp(true)
+                        .accessKeyId(TEST_AK)
+                        .accessKeySecret(TEST_SK)
+                        .signName("易富路批发")
+                        .build());
+
         AliyunSmsConfig valid = AliyunSmsConfig.builder()
-                .endpoint("https://dysmsapi.aliyuncs.com")
+                .endpoint("https://dysmsapi.aliyuncs.com/")
                 .accessKeyId(TEST_AK)
                 .accessKeySecret(TEST_SK)
                 .signName("易富路批发")
@@ -217,6 +236,38 @@ class AliyunAcs3SignerAndSmsTest {
             assertFalse(bizEx.getMessage().contains(TEST_SK));
             assertFalse(bizEx.getMessage().contains(TEST_AK));
             assertTrue(bizEx.getMessage().contains(MASKED_PHONE));
+            // 3b. JSON 字段名/值混淆与嵌套对象中的 "Code":"OK" 严禁被误判为发送成功
+            simulator.forceNextResponse(
+                    200,
+                    "{\"InvalidParam\":\"Code\",\"Status\":\"OK\","
+                            + "\"Nested\":{\"Code\":\"OK\"},"
+                            + "\"Code\":\"isv.MOBILE_NUMBER_ILLEGAL\","
+                            + "\"Message\":\"非法号码\",\"RequestId\":\"REQ-CONFUSE-001\"}");
+            AliyunSmsException confuseEx = assertThrows(
+                    AliyunSmsException.class, () -> adapter.sendTemplateSms(command));
+            assertEquals("isv.MOBILE_NUMBER_ILLEGAL", confuseEx.providerCode());
+
+            // 3c. requestId 与 bizId 回显 AccessKeySecret/AccessKeyId/手机号时（失败与成功路径）均须彻底脱敏
+            simulator.forceNextResponse(
+                    403,
+                    "{\"Code\":\"SignatureDoesNotMatch\","
+                            + "\"RequestId\":\"REQ-" + TEST_SK + "-" + TEST_AK + "-" + TEST_PHONE + "\"}");
+            AliyunSmsException reqIdLeakEx = assertThrows(
+                    AliyunSmsException.class, () -> adapter.sendTemplateSms(command));
+            assertFalse(reqIdLeakEx.getMessage().contains(TEST_SK));
+            assertFalse(reqIdLeakEx.getMessage().contains(TEST_AK));
+            assertFalse(reqIdLeakEx.getMessage().contains(TEST_PHONE));
+            assertFalse(reqIdLeakEx.requestId().contains(TEST_SK));
+
+            simulator.forceNextResponse(
+                    200,
+                    "{\"Code\":\"OK\","
+                            + "\"RequestId\":\"REQ-" + TEST_SK + "\","
+                            + "\"BizId\":\"BIZ-" + TEST_AK + "\"}");
+            SendSmsResult sanitizedOk = adapter.sendTemplateSms(command);
+            assertTrue(sanitizedOk.accepted());
+            assertFalse(sanitizedOk.requestId().contains(TEST_SK));
+            assertFalse(sanitizedOk.bizId().contains(TEST_AK));
             simulator.clearForcedResponse();
 
             // 4. 非法手机号直接本地拦截且异常不回显原始值

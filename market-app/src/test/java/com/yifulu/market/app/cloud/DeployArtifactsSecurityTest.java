@@ -90,6 +90,9 @@ class DeployArtifactsSecurityTest {
         Path repoRoot = resolveRepoRoot();
         String dockerfile = Files.readString(repoRoot.resolve("deploy/Dockerfile"), StandardCharsets.UTF_8);
 
+        assertTrue(dockerfile.contains("COPY verification/java verification/java"),
+                "Dockerfile 必须复制 verification/java 以满足 market-app test-compile 依赖");
+        assertTrue(dockerfile.contains("test -s /workspace/app.jar"), "Dockerfile 必须校验产出的 fat-jar 非空");
         assertTrue(dockerfile.contains("AS builder"), "Dockerfile 必须使用多阶段构建");
         assertTrue(dockerfile.contains("AS runtime"), "Dockerfile 必须分离精简运行镜像阶段");
         assertTrue(dockerfile.contains("USER yifulu"), "Dockerfile 必须以非 root 用户 yifulu 运行");
@@ -99,6 +102,9 @@ class DeployArtifactsSecurityTest {
         assertTrue(dockerfile.contains("HEALTHCHECK"), "Dockerfile 必须配置 HEALTHCHECK");
         assertTrue(dockerfile.contains("/api/health"), "Dockerfile HEALTHCHECK 必须探测 /api/health");
         assertFalse(dockerfile.contains("-DskipTests"), "Dockerfile 严禁跳过测试");
+
+        String compose = Files.readString(repoRoot.resolve("deploy/docker-compose.prod.yml"), StandardCharsets.UTF_8);
+        assertTrue(compose.contains("/run:size=16m"), "只读 Nginx 容器必须挂载 /run tmpfs 以支持 /run/nginx.pid");
     }
 
     @Test
@@ -108,6 +114,8 @@ class DeployArtifactsSecurityTest {
 
         assertTrue(nginx.contains("ssl_protocols TLSv1.2 TLSv1.3;"), "Nginx 必须强制 TLS 1.2+");
         assertFalse(nginx.contains("TLSv1 ") || nginx.contains("TLSv1.1"), "Nginx 禁止启用 TLS 1.0/1.1");
+        assertTrue(nginx.contains("http2 on;"), "Nginx 1.27 应使用 http2 on; 避免旧指令弃用告警");
+        assertFalse(nginx.contains("listen 443 ssl http2;"), "Nginx 不应使用已弃用的 listen ... http2 语法");
         assertTrue(nginx.contains("Strict-Transport-Security"), "Nginx 必须配置 HSTS");
         assertTrue(nginx.contains("limit_req_zone"), "Nginx 必须配置 limit_req_zone 边缘限流");
         assertTrue(nginx.contains("location /api/"), "Nginx 必须配置 /api/ 反向代理");
@@ -117,6 +125,18 @@ class DeployArtifactsSecurityTest {
         assertTrue(nginx.contains("x-oss-process=image/format,webp"), "Nginx 必须包含 OSS WebP 透传配置示例");
         assertTrue(nginx.contains("Vary \"Accept\""), "Nginx OSS WebP 缓存必须输出 Vary: Accept");
 
+        assertLocationContainsAllHeaders(nginx, "location ~ ^/api/(auth|sms|payments|refunds)/ {");
+        assertLocationContainsAllHeaders(nginx, "location /api/ {");
+
+        String mediaBlock = extractBlock(nginx, "location /media/public/ {");
+        assertTrue(mediaBlock.contains("Strict-Transport-Security"), "/media/public/ 必须保留 HSTS 安全响应头");
+        assertTrue(mediaBlock.contains("proxy_ssl_server_name on;"), "OSS HTTPS 反代必须启用 proxy_ssl_server_name on;");
+        assertTrue(mediaBlock.contains("proxy_ssl_name "), "OSS HTTPS 反代应显式声明 proxy_ssl_name");
+        assertTrue(
+                mediaBlock.contains("rewrite ^/media/public/(.*)$ /public/$1?$oss_webp_process? break;"),
+                "OSS WebP rewrite 必须以末尾 ? 防止重复拼接原始 $args");
+        assertFalse(mediaBlock.contains("?$oss_query break;"), "OSS rewrite 禁止未封尾直接拼接 $oss_query");
+
         Matcher cspMatcher = CSP_HEADER_PATTERN.matcher(nginx);
         assertTrue(cspMatcher.find(), "Nginx 必须配置严格 Content-Security-Policy");
         do {
@@ -125,6 +145,41 @@ class DeployArtifactsSecurityTest {
             assertFalse(cspValue.contains("unsafe-inline"), "严格 CSP 严禁包含 unsafe-inline");
             assertFalse(cspValue.contains("unsafe-eval"), "严格 CSP 严禁包含 unsafe-eval");
         } while (cspMatcher.find());
+    }
+
+    private static void assertLocationContainsAllHeaders(String nginx, String blockHeader) {
+        String block = extractBlock(nginx, blockHeader);
+        for (String requiredHeader : List.of(
+                "Strict-Transport-Security",
+                "Content-Security-Policy",
+                "X-Content-Type-Options",
+                "X-Frame-Options",
+                "Referrer-Policy",
+                "Permissions-Policy",
+                "X-Request-Id $resolved_request_id")) {
+            assertTrue(
+                    block.contains("add_header " + requiredHeader),
+                    blockHeader + " 存在 add_header 覆写，必须完整保留安全头: " + requiredHeader);
+        }
+    }
+
+    private static String extractBlock(String content, String blockHeader) {
+        int start = content.indexOf(blockHeader);
+        assertTrue(start >= 0, "未找到配置块: " + blockHeader);
+        int braceStart = content.indexOf('{', start);
+        int depth = 0;
+        for (int i = braceStart; i < content.length(); i++) {
+            char ch = content.charAt(i);
+            if (ch == '{') {
+                depth++;
+            } else if (ch == '}') {
+                depth--;
+                if (depth == 0) {
+                    return content.substring(braceStart, i + 1);
+                }
+            }
+        }
+        throw new IllegalStateException("配置块花括号未闭合: " + blockHeader);
     }
 
     private static Path resolveRepoRoot() {
