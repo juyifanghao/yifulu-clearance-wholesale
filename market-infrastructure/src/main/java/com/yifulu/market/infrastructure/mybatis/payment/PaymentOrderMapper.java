@@ -3,6 +3,8 @@ package com.yifulu.market.infrastructure.mybatis.payment;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Options.FlushCachePolicy;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -44,6 +46,7 @@ public interface PaymentOrderMapper {
     PaymentOrderRow selectById(@Param("id") String id);
 
     /** 按支付单主键执行 InnoDB 悲观行锁当前读（命中 PRIMARY，保护并发支付确认与退款累扣防超退）。 */
+    @Options(flushCache = FlushCachePolicy.TRUE)
     @Select("""
             SELECT id,
                    version,
@@ -369,6 +372,7 @@ public interface PaymentOrderMapper {
                    COALESCE(SUM(refunded_cents), 0) AS total_refunded_cents
             FROM payment_order
             WHERE merchant_id = #{merchantId}
+              AND CAST(merchant_id AS BINARY) = CAST(#{merchantId} AS BINARY)
               AND state = #{state}
               AND paid_at >= #{fromInclusive}
               AND paid_at < #{toExclusive}
@@ -416,7 +420,9 @@ public interface PaymentOrderMapper {
                 verification_deadline_at,
                 prepay_requested_at,
                 payer_open_id_enc,
-                payer_open_id_bidx
+                payer_open_id_bidx,
+                created_at,
+                updated_at
             ) VALUES (
                 #{id},
                 #{version},
@@ -437,7 +443,9 @@ public interface PaymentOrderMapper {
                 #{verificationDeadlineAt},
                 #{prepayRequestedAt},
                 #{payerOpenIdEnc},
-                #{payerOpenIdBidx}
+                #{payerOpenIdBidx},
+                UTC_TIMESTAMP(3),
+                UTC_TIMESTAMP(3)
             )
             """)
     int insertPaymentOrder(
@@ -478,8 +486,10 @@ public interface PaymentOrderMapper {
                 verification_deadline_at = #{verificationDeadlineAt},
                 prepay_requested_at = #{prepayRequestedAt},
                 payer_open_id_enc = #{payerOpenIdEnc},
-                payer_open_id_bidx = #{payerOpenIdBidx}
+                payer_open_id_bidx = #{payerOpenIdBidx},
+                updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
+              AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
               AND version = #{expectedVersion}
             """)
     int updatePaymentOrderOptimistic(
@@ -516,10 +526,12 @@ public interface PaymentOrderMapper {
                 verification_deadline_at = #{verificationDeadlineAt},
                 prepay_requested_at = #{prepayRequestedAt},
                 payer_open_id_enc = #{payerOpenIdEnc},
-                payer_open_id_bidx = #{payerOpenIdBidx}
+                payer_open_id_bidx = #{payerOpenIdBidx},
+                updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
+              AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
               AND version = #{expectedVersion}
-              AND (wx_out_trade_no IS NULL OR wx_out_trade_no = #{wxOutTradeNo})
+              AND (wx_out_trade_no IS NULL OR CAST(wx_out_trade_no AS BINARY) = CAST(#{wxOutTradeNo} AS BINARY))
             """)
     int updatePaymentOrderOptimisticWithWxOutTradeNo(
             @Param("id") String id,

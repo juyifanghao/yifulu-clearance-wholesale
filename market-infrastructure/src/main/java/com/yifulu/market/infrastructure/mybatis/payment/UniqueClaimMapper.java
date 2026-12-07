@@ -4,6 +4,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Options.FlushCachePolicy;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
@@ -26,6 +28,7 @@ public interface UniqueClaimMapper {
             @Param("namespace") String namespace, @Param("claimKey") String claimKey);
 
     /** 按主键执行共享当前读（命中 PRIMARY，用于主键冲突后穿透 REPEATABLE_READ 快照读取最新归属）。 */
+    @Options(flushCache = FlushCachePolicy.TRUE)
     @Select("""
             SELECT claim_namespace, claim_key, owner_id, created_at
             FROM unique_claim
@@ -37,6 +40,7 @@ public interface UniqueClaimMapper {
             @Param("namespace") String namespace, @Param("claimKey") String claimKey);
 
     /** 按主键执行排他当前读（命中 PRIMARY，用于删除前大小写精确校验）。 */
+    @Options(flushCache = FlushCachePolicy.TRUE)
     @Select("""
             SELECT claim_namespace, claim_key, owner_id, created_at
             FROM unique_claim
@@ -75,6 +79,9 @@ public interface UniqueClaimMapper {
             WHERE claim_namespace = #{namespace}
               AND claim_key = #{claimKey}
               AND owner_id = #{ownerId}
+              AND CAST(claim_namespace AS BINARY) = CAST(#{namespace} AS BINARY)
+              AND CAST(claim_key AS BINARY) = CAST(#{claimKey} AS BINARY)
+              AND CAST(owner_id AS BINARY) = CAST(#{ownerId} AS BINARY)
             """)
     int deleteByPrimaryKeyAndOwner(
             @Param("namespace") String namespace,

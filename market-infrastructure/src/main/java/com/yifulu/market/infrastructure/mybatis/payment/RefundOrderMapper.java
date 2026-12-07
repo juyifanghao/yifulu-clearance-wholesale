@@ -3,6 +3,8 @@ package com.yifulu.market.infrastructure.mybatis.payment;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Options.FlushCachePolicy;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -43,6 +45,7 @@ public interface RefundOrderMapper {
     RefundOrderRow selectById(@Param("id") String id);
 
     /** 按退款单主键执行悲观行锁当前读（命中 PRIMARY）。 */
+    @Options(flushCache = FlushCachePolicy.TRUE)
     @Select("""
             SELECT id,
                    version,
@@ -386,6 +389,7 @@ public interface RefundOrderMapper {
                    COALESCE(SUM(amount_cents), 0) AS total_amount_cents
             FROM refund_order
             WHERE merchant_id = #{merchantId}
+              AND CAST(merchant_id AS BINARY) = CAST(#{merchantId} AS BINARY)
               AND state = #{state}
               AND confirmed_at >= #{fromInclusive}
               AND confirmed_at < #{toExclusive}
@@ -431,7 +435,9 @@ public interface RefundOrderMapper {
                 authorized_at,
                 provider_refunded_at,
                 settlement_channel,
-                provider_status
+                provider_status,
+                created_at,
+                updated_at
             ) VALUES (
                 #{id},
                 #{version},
@@ -451,7 +457,9 @@ public interface RefundOrderMapper {
                 #{authorizedAt},
                 #{providerRefundedAt},
                 #{settlementChannel},
-                #{providerStatus}
+                #{providerStatus},
+                UTC_TIMESTAMP(3),
+                UTC_TIMESTAMP(3)
             )
             """)
     int insertRefundOrder(
@@ -487,8 +495,10 @@ public interface RefundOrderMapper {
                 authorized_at = #{authorizedAt},
                 provider_refunded_at = #{providerRefundedAt},
                 settlement_channel = #{settlementChannel},
-                provider_status = #{providerStatus}
+                provider_status = #{providerStatus},
+                updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
+              AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
               AND version = #{expectedVersion}
             """)
     int updateRefundOrderOptimistic(
@@ -521,11 +531,13 @@ public interface RefundOrderMapper {
                 authorized_at = #{authorizedAt},
                 provider_refunded_at = #{providerRefundedAt},
                 settlement_channel = #{settlementChannel},
-                provider_status = #{providerStatus}
+                provider_status = #{providerStatus},
+                updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
+              AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
               AND version = #{expectedVersion}
-              AND ((wx_out_refund_no IS NULL AND state <> 'UNKNOWN')
-                   OR wx_out_refund_no = #{wxOutRefundNo})
+              AND ((wx_out_refund_no IS NULL AND state <> 'UNKNOWN' AND #{state} <> 'UNKNOWN')
+                   OR CAST(wx_out_refund_no AS BINARY) = CAST(#{wxOutRefundNo} AS BINARY))
             """)
     int updateRefundOrderOptimisticWithWxOutRefundNo(
             @Param("id") String id,

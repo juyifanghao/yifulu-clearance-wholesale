@@ -4,6 +4,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Options.FlushCachePolicy;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -34,6 +36,7 @@ public interface PaymentVoucherMapper {
     PaymentVoucherRow selectById(@Param("id") String id);
 
     /** 按水单主键执行悲观行锁当前读（命中 PRIMARY）。 */
+    @Options(flushCache = FlushCachePolicy.TRUE)
     @Select("""
             SELECT id,
                    version,
@@ -195,7 +198,8 @@ public interface PaymentVoucherMapper {
                 reviewed_by,
                 bank_reference_enc,
                 bank_reference_bidx,
-                submitted_at
+                submitted_at,
+                updated_at
             ) VALUES (
                 #{id},
                 #{version},
@@ -207,7 +211,8 @@ public interface PaymentVoucherMapper {
                 #{reviewedBy},
                 #{bankReferenceEnc},
                 #{bankReferenceBidx},
-                #{submittedAt}
+                #{submittedAt},
+                UTC_TIMESTAMP(3)
             )
             """)
     int insertVoucher(
@@ -231,8 +236,10 @@ public interface PaymentVoucherMapper {
                 state = #{state},
                 reviewed_by = #{reviewedBy},
                 bank_reference_enc = #{bankReferenceEnc},
-                bank_reference_bidx = #{bankReferenceBidx}
+                bank_reference_bidx = #{bankReferenceBidx},
+                updated_at = UTC_TIMESTAMP(3)
             WHERE id = #{id}
+              AND CAST(id AS BINARY) = CAST(#{id} AS BINARY)
               AND version = #{expectedVersion}
             """)
     int updateVoucherOptimistic(
@@ -254,6 +261,7 @@ public interface PaymentVoucherMapper {
     List<String> selectEvidenceIdsByVoucherId(@Param("voucherId") String voucherId);
 
     /** 按水单主键执行附件子表 FOR UPDATE 当前读（命中 PRIMARY，确保与主表 FOR UPDATE 视图一致）。 */
+    @Options(flushCache = FlushCachePolicy.TRUE)
     @Select("""
             SELECT evidence_id
             FROM payment_voucher_evidence
@@ -291,6 +299,7 @@ public interface PaymentVoucherMapper {
     @Delete("""
             DELETE FROM payment_voucher_evidence
             WHERE voucher_id = #{voucherId}
+              AND CAST(voucher_id AS BINARY) = CAST(#{voucherId} AS BINARY)
             """)
     int deleteEvidencesByVoucherId(@Param("voucherId") String voucherId);
 }

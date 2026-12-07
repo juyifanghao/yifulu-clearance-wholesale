@@ -306,7 +306,9 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
     public RefundWindowSummary summarizeSucceededRefundsByWindow(
             String merchantIdOrNull, Instant fromInclusive, Instant toExclusive) {
         PaymentSqlErrors.requireTimeWindow(fromInclusive, toExclusive);
-        String merchantId = PaymentSqlErrors.normalizeNullable(merchantIdOrNull);
+        String merchantId = merchantIdOrNull == null
+                ? null
+                : PaymentSqlErrors.requireNonBlank(merchantIdOrNull, "merchantId");
         LocalDateTime fromUtc = PaymentSqlErrors.toUtcDateTime(fromInclusive);
         LocalDateTime toUtc = PaymentSqlErrors.toUtcDateTime(toExclusive);
         return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
@@ -401,7 +403,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
             }
             return;
         }
-        if (existingUnknown) {
+        if (existingUnknown || nextRefund.isUnknown()) {
             throw new BusinessException(PaymentErrorCode.WECHAT_REFUND_STATE_UNKNOWN);
         }
     }

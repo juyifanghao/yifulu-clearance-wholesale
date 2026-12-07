@@ -273,7 +273,9 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
     public PaymentWindowSummary summarizeSucceededPaymentsByWindow(
             String merchantIdOrNull, Instant fromInclusive, Instant toExclusive) {
         PaymentSqlErrors.requireTimeWindow(fromInclusive, toExclusive);
-        String merchantId = PaymentSqlErrors.normalizeNullable(merchantIdOrNull);
+        String merchantId = merchantIdOrNull == null
+                ? null
+                : PaymentSqlErrors.requireNonBlank(merchantIdOrNull, "merchantId");
         LocalDateTime fromUtc = PaymentSqlErrors.toUtcDateTime(fromInclusive);
         LocalDateTime toUtc = PaymentSqlErrors.toUtcDateTime(toExclusive);
         return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
