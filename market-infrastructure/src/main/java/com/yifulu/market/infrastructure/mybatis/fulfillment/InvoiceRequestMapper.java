@@ -87,6 +87,26 @@ public interface InvoiceRequestMapper {
             """)
     InvoiceDocumentRow selectDocumentByNo(@Param("documentNo") String documentNo);
 
+    /** 按归档文档主键悲观当前读锁定单行（命中 PRIMARY，已存在行零间隙锁）。 */
+    @Select("""
+            SELECT id, invoice_request_id, document_no, blue_invoice_no, evidence_id,
+                   file_sha256, amount_cents, registered_by, registered_at, verified_by, verified_at
+            FROM invoice_document
+            WHERE id = #{id}
+            FOR UPDATE
+            """)
+    InvoiceDocumentRow selectDocumentByIdForUpdate(@Param("id") long id);
+
+    /** 按税务票号悲观当前读锁定单行（命中 uk_invoice_doc_no，已存在行零间隙锁）。 */
+    @Select("""
+            SELECT id, invoice_request_id, document_no, blue_invoice_no, evidence_id,
+                   file_sha256, amount_cents, registered_by, registered_at, verified_by, verified_at
+            FROM invoice_document
+            WHERE document_no = #{documentNo}
+            FOR UPDATE
+            """)
+    InvoiceDocumentRow selectDocumentByNoForUpdate(@Param("documentNo") String documentNo);
+
     /** 按 PDF 凭证 ID O(1) 反查归档文档（命中 uk_invoice_doc_evidence）。 */
     @Select("""
             SELECT id, invoice_request_id, document_no, blue_invoice_no, evidence_id,
@@ -427,18 +447,20 @@ public interface InvoiceRequestMapper {
             @Param("updatedAt") LocalDateTime updatedAt,
             @Param("expectedVersion") long expectedVersion);
 
-    /** 补录红冲金额复核或文档指纹（命中 PRIMARY）。 */
+    /** 补录红冲金额复核或文档指纹（命中 PRIMARY，受所属申请校验与 COALESCE 指纹保护）。 */
     @Update("""
             UPDATE invoice_document
             SET evidence_id = #{evidenceId},
-                file_sha256 = #{fileSha256},
+                file_sha256 = COALESCE(#{fileSha256}, file_sha256),
                 amount_cents = #{amountCents},
                 verified_by = #{verifiedBy},
                 verified_at = #{verifiedAt}
             WHERE id = #{id}
+              AND invoice_request_id = #{invoiceRequestId}
             """)
     int updateDocumentVerification(
             @Param("id") long id,
+            @Param("invoiceRequestId") String invoiceRequestId,
             @Param("evidenceId") String evidenceId,
             @Param("fileSha256") String fileSha256,
             @Param("amountCents") Long amountCents,

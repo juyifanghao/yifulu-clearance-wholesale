@@ -195,6 +195,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
     @Override
     public void insert(Shipment shipment) {
         Objects.requireNonNull(shipment, "shipment");
+        rejectLegacyRefundCasesBeforeDispatch(shipment);
         FulfillmentSqlErrors.requireInitialVersion(shipment.version());
         String pickupLocationEnc = encryptPickupLocation(shipment.id(), shipment.pickupLocation());
         FulfillmentSessionContext.writeInTransaction(
@@ -232,6 +233,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
     @Override
     public void updateWithOptimisticLock(Shipment shipment, long expectedVersion) {
         Objects.requireNonNull(shipment, "shipment");
+        rejectLegacyRefundCasesBeforeDispatch(shipment);
         FulfillmentSqlErrors.requireNextVersion(shipment.version(), expectedVersion);
         String pickupLocationEnc = encryptPickupLocation(shipment.id(), shipment.pickupLocation());
         FulfillmentSessionContext.writeInTransaction(
@@ -258,6 +260,13 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
                     return null;
                 },
                 ex -> FulfillmentSqlErrors.translate(ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, Map.of()));
+    }
+
+    private static void rejectLegacyRefundCasesBeforeDispatch(Shipment shipment) {
+        if (!shipment.refundCasesBeforeDispatch().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "关系型 V2 仓储拒绝写入历史废弃字段 refundCasesBeforeDispatch");
+        }
     }
 
     private static List<ShipmentRow> querySupplierPage(

@@ -12,6 +12,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -25,6 +26,8 @@ final class FulfillmentSqlErrors {
     private static final int MYSQL_DEADLOCK_CODE = 1213;
     private static final int MYSQL_LOCK_WAIT_TIMEOUT_CODE = 1205;
     private static final Pattern SHA256_HEX_PATTERN = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern DUPLICATE_KEY_NAME_PATTERN = Pattern.compile("for key ['`]?([^'`\\s]+)['`]?",
+            Pattern.CASE_INSENSITIVE);
 
     private FulfillmentSqlErrors() {
     }
@@ -129,9 +132,37 @@ final class FulfillmentSqlErrors {
                 new SQLException("Database operation failed", sqlEx.getSQLState(), errorCode));
     }
 
+    static boolean isDuplicateKeyOnConstraint(Throwable failure, String constraintName) {
+        if (constraintName == null || constraintName.isBlank()) {
+            return false;
+        }
+        SQLException sqlEx = findSqlException(failure);
+        if (sqlEx == null
+                || sqlEx.getErrorCode() != MYSQL_DUPLICATE_KEY_CODE
+                || !"23000".equals(sqlEx.getSQLState())) {
+            return false;
+        }
+        String target = constraintName.strip().toLowerCase(Locale.ROOT);
+        String extracted = extractDuplicateKeyName(sqlEx.getMessage());
+        if (extracted != null) {
+            return extracted.equals(target);
+        }
+        String raw = sqlEx.getMessage();
+        return raw != null && raw.toLowerCase(Locale.ROOT).contains(target);
+    }
+
     private static ErrorCode resolveMappedError(
             String rawMessage, Map<String, ErrorCode> constraintErrorMap, ErrorCode fallback) {
         if (rawMessage == null || constraintErrorMap == null || constraintErrorMap.isEmpty()) {
+            return fallback;
+        }
+        String extractedKey = extractDuplicateKeyName(rawMessage);
+        if (extractedKey != null) {
+            for (var entry : constraintErrorMap.entrySet()) {
+                if (extractedKey.equals(entry.getKey().toLowerCase(Locale.ROOT))) {
+                    return entry.getValue();
+                }
+            }
             return fallback;
         }
         String lower = rawMessage.toLowerCase(Locale.ROOT);
@@ -141,6 +172,22 @@ final class FulfillmentSqlErrors {
             }
         }
         return fallback;
+    }
+
+    private static String extractDuplicateKeyName(String rawMessage) {
+        if (rawMessage == null) {
+            return null;
+        }
+        Matcher matcher = DUPLICATE_KEY_NAME_PATTERN.matcher(rawMessage);
+        if (!matcher.find()) {
+            return null;
+        }
+        String keyToken = matcher.group(1);
+        int lastDot = keyToken.lastIndexOf('.');
+        String simpleName = lastDot >= 0 && lastDot + 1 < keyToken.length()
+                ? keyToken.substring(lastDot + 1)
+                : keyToken;
+        return simpleName.toLowerCase(Locale.ROOT);
     }
 
     private static BusinessException sanitizedConflict(ErrorCode code, SQLException sqlEx) {

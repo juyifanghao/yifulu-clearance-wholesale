@@ -14,6 +14,7 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.ErrorCode;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -338,36 +339,67 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         if (docs.isEmpty()) {
             return;
         }
-        // 父表 invoice_request 已通过乐观锁 UPDATE 持有主键 X 锁并完成版本串行化，
-        // 此处使用一致读查询已有文档，避免空结果集在 ix_invoice_doc_request 上加间隙锁诱发跨订单并发死锁。
-        List<InvoiceDocumentRow> existingRows = mapper.selectDocumentsByRequestId(requestId);
-        Map<String, InvoiceDocumentRow> existingByNo = new LinkedHashMap<>();
-        for (InvoiceDocumentRow row : existingRows) {
-            existingByNo.put(row.documentNo(), row);
+        // 快照读仅作快速索引定位（避免空范围 FOR UPDATE 在 ix_invoice_doc_request 上加间隙锁诱发跨订单死锁）；
+        // 命中既有行时通过主键单行当前读校验已提交最新版本，未命中时直接写入并在 uk_invoice_doc_no 1062 上按票号单行当前读对账。
+        List<InvoiceDocumentRow> snapshotRows = mapper.selectDocumentsByRequestId(requestId);
+        Map<String, InvoiceDocumentRow> snapshotByNo = new LinkedHashMap<>();
+        for (InvoiceDocumentRow row : snapshotRows) {
+            snapshotByNo.put(row.documentNo(), row);
         }
         for (TaxInvoiceDocument doc : docs) {
-            String incomingSha = FulfillmentSqlErrors.normalizeNullableSha256(shaMap.get(doc.number()));
-            InvoiceDocumentRow existing = existingByNo.get(doc.number());
-            if (existing == null) {
-                mapper.insertDocument(
-                        requestId,
-                        doc.number(),
-                        doc.blueInvoiceNo(),
-                        FulfillmentSqlErrors.nullIfBlank(doc.evidenceId()),
-                        incomingSha,
-                        doc.amountCents(),
-                        doc.registeredBy(),
-                        FulfillmentSqlErrors.toUtcDateTime(doc.registeredAt()),
-                        doc.verifiedBy(),
-                        FulfillmentSqlErrors.toNullableUtcDateTime(doc.verifiedAt()));
-            } else {
-                updateExistingDocumentIfChanged(mapper, existing, doc, incomingSha);
+            reconcileSingleDocument(mapper, requestId, snapshotByNo.get(doc.number()), doc, shaMap);
+        }
+    }
+
+    private static void reconcileSingleDocument(
+            InvoiceRequestMapper mapper,
+            String requestId,
+            InvoiceDocumentRow snapshotRow,
+            TaxInvoiceDocument doc,
+            Map<String, String> shaMap) {
+        String incomingSha = FulfillmentSqlErrors.normalizeNullableSha256(shaMap.get(doc.number()));
+        if (snapshotRow != null) {
+            InvoiceDocumentRow current = mapper.selectDocumentByIdForUpdate(snapshotRow.id());
+            if (current != null && requestId.equals(current.invoiceRequestId())) {
+                updateExistingDocumentIfChanged(mapper, requestId, current, doc, incomingSha);
+                return;
             }
+        }
+        insertOrReconcileOnDocumentNoConflict(mapper, requestId, doc, incomingSha);
+    }
+
+    private static void insertOrReconcileOnDocumentNoConflict(
+            InvoiceRequestMapper mapper,
+            String requestId,
+            TaxInvoiceDocument doc,
+            String incomingSha) {
+        try {
+            mapper.insertDocument(
+                    requestId,
+                    doc.number(),
+                    doc.blueInvoiceNo(),
+                    FulfillmentSqlErrors.nullIfBlank(doc.evidenceId()),
+                    incomingSha,
+                    doc.amountCents(),
+                    doc.registeredBy(),
+                    FulfillmentSqlErrors.toUtcDateTime(doc.registeredAt()),
+                    doc.verifiedBy(),
+                    FulfillmentSqlErrors.toNullableUtcDateTime(doc.verifiedAt()));
+        } catch (RuntimeException ex) {
+            if (!FulfillmentSqlErrors.isDuplicateKeyOnConstraint(ex, "uk_invoice_doc_no")) {
+                throw ex;
+            }
+            InvoiceDocumentRow current = mapper.selectDocumentByNoForUpdate(doc.number());
+            if (current == null || !requestId.equals(current.invoiceRequestId())) {
+                throw ex;
+            }
+            updateExistingDocumentIfChanged(mapper, requestId, current, doc, incomingSha);
         }
     }
 
     private static void updateExistingDocumentIfChanged(
             InvoiceRequestMapper mapper,
+            String requestId,
             InvoiceDocumentRow existing,
             TaxInvoiceDocument doc,
             String incomingSha) {
@@ -376,21 +408,25 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             throw new IllegalArgumentException("已归档发票文档的 PDF SHA-256 指纹不可篡改: " + doc.number());
         }
         String resolvedEvidence = FulfillmentSqlErrors.nullIfBlank(doc.evidenceId());
+        Instant normalizedVerifiedAt = doc.verifiedAt() == null
+                ? null
+                : doc.verifiedAt().truncatedTo(ChronoUnit.MILLIS);
         boolean changed = !Objects.equals(existing.evidenceId(), resolvedEvidence)
                 || !Objects.equals(existing.fileSha256(), resolvedSha)
                 || !Objects.equals(existing.amountCents(), doc.amountCents())
                 || !Objects.equals(existing.verifiedBy(), doc.verifiedBy())
                 || !Objects.equals(
                         FulfillmentSqlErrors.fromNullableUtcDateTime(existing.verifiedAt()),
-                        doc.verifiedAt());
+                        normalizedVerifiedAt);
         if (changed) {
             mapper.updateDocumentVerification(
                     existing.id(),
+                    requestId,
                     resolvedEvidence,
                     resolvedSha,
                     doc.amountCents(),
                     doc.verifiedBy(),
-                    FulfillmentSqlErrors.toNullableUtcDateTime(doc.verifiedAt()));
+                    FulfillmentSqlErrors.toNullableUtcDateTime(normalizedVerifiedAt));
         }
     }
 
