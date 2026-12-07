@@ -204,18 +204,14 @@ export function MerchantAfterSalesPage({
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const effectiveMerchantId = merchantId || "m-001";
-  const canReview =
-    hasPermission(access, "merchant.aftersales.review");
-  const canRefundRequest =
-    hasPermission(access, "merchant.refund.request");
+  const canReview = hasPermission(access, "merchant.aftersales.review");
+  const canRefundRequest = hasPermission(access, "merchant.refund.request");
 
   const [cases, setCases] = useState<MerchantAfterSalesDetail[]>(() =>
     api.isLive() ? [] : fallbackMockDetails(fallbackItems, effectiveMerchantId),
   );
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [storefront, setStorefront] = useState<MerchantStorefrontView | null>(
-    null,
-  );
+  const [storefront, setStorefront] = useState<MerchantStorefrontView | null>(null);
   const [loading, setLoading] = useState(() => api.isLive());
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<QueryErrorInfo | null>(null);
@@ -234,10 +230,13 @@ export function MerchantAfterSalesPage({
     if (api.isLive()) {
       setCases([]);
       setLoading(true);
-    } else {
-      setCases(fallbackMockDetails(fallbackItems, effectiveMerchantId));
-      setLoading(false);
     }
+  }, [effectiveMerchantId]);
+
+  useEffect(() => {
+    if (api.isLive()) return;
+    setCases(fallbackMockDetails(fallbackItems, effectiveMerchantId));
+    setLoading(false);
   }, [effectiveMerchantId, fallbackItems]);
 
   const reload = useCallback(async () => {

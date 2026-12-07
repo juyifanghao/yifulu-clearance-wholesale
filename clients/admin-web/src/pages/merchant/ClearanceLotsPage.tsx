@@ -61,14 +61,10 @@ export function ClearanceLotsPage({
   onRefreshProducts?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  const effectiveMerchantId =
-    merchantId || products[0]?.merchantId || "m-001";
-  const canCreate =
-    hasPermission(access, "merchant.clearance.create");
-  const canEdit =
-    hasPermission(access, "merchant.clearance.edit");
-  const canReadInventory =
-    canSeeSection("merchant", "inventory", access);
+  const effectiveMerchantId = merchantId || products[0]?.merchantId || "m-001";
+  const canCreate = hasPermission(access, "merchant.clearance.create");
+  const canEdit = hasPermission(access, "merchant.clearance.edit");
+  const canReadInventory = canSeeSection("merchant", "inventory", access);
   const isMerchantActive = !merchantState || merchantState === "ACTIVE";
 
   const [lots, setLots] = useState<ClearanceLotRecord[]>(() =>
@@ -96,17 +92,23 @@ export function ClearanceLotsPage({
   useEffect(() => {
     setCreating(false);
     setEditingLot(null);
-    setNextCursor(null);
-    setLoadError(null);
     setApprovedCategories([]);
     setSuppliers([]);
+  }, [effectiveMerchantId]);
+
+  useEffect(() => {
+    setNextCursor(null);
+    setLoadError(null);
     if (api.isLive()) {
       setLots([]);
       setLoading(true);
-    } else {
-      setLots(fallbackMockLots(products, effectiveMerchantId, canReadInventory));
-      setLoading(false);
     }
+  }, [effectiveMerchantId, canReadInventory]);
+
+  useEffect(() => {
+    if (api.isLive()) return;
+    setLots(fallbackMockLots(products, effectiveMerchantId, canReadInventory));
+    setLoading(false);
   }, [effectiveMerchantId, canReadInventory, products]);
 
   const reload = useCallback(async () => {
@@ -223,16 +225,11 @@ export function ClearanceLotsPage({
 
   const counts = {
     all: lots.length,
-    published: lots.filter((l) => effectiveLotState(l, lotNowMs) === "PUBLISHED")
-      .length,
-    expired: lots.filter((l) => effectiveLotState(l, lotNowMs) === "EXPIRED")
-      .length,
-    pending: lots.filter((l) => effectiveLotState(l, lotNowMs) === "PENDING_REVIEW")
-      .length,
-    suspended: lots.filter((l) => effectiveLotState(l, lotNowMs) === "SUSPENDED")
-      .length,
-    rejected: lots.filter((l) => effectiveLotState(l, lotNowMs) === "REJECTED")
-      .length,
+    published: lots.filter((l) => effectiveLotState(l, lotNowMs) === "PUBLISHED").length,
+    expired: lots.filter((l) => effectiveLotState(l, lotNowMs) === "EXPIRED").length,
+    pending: lots.filter((l) => effectiveLotState(l, lotNowMs) === "PENDING_REVIEW").length,
+    suspended: lots.filter((l) => effectiveLotState(l, lotNowMs) === "SUSPENDED").length,
+    rejected: lots.filter((l) => effectiveLotState(l, lotNowMs) === "REJECTED").length,
   };
 
   const anyInventoryKnown =
