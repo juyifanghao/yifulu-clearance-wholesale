@@ -93,7 +93,7 @@ public final class MyBatisInboxEntryRelationalRepository implements InboxEntryRe
                         id,
                         entry.version(),
                         ownerId,
-                        OperationsSqlErrors.safeEmpty(entry.merchantId()),
+                        OperationsSqlErrors.normalizeOptionalId(entry.merchantId()),
                         eventType,
                         targetId,
                         OperationsSqlErrors.toUtcDateTime(entry.occurredAt()));

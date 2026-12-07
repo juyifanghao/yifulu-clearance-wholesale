@@ -107,7 +107,7 @@ public final class MyBatisAuditLogRelationalRepository implements AuditLogRelati
                         id,
                         entry.version(),
                         ownerId,
-                        OperationsSqlErrors.safeEmpty(entry.merchantId()),
+                        OperationsSqlErrors.normalizeOptionalId(entry.merchantId()),
                         command,
                         targetType,
                         targetId,

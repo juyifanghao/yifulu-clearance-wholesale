@@ -143,7 +143,7 @@ public final class MyBatisReconciliationRelationalRepository implements Reconcil
                         id,
                         reconciliation.version(),
                         ownerId,
-                        OperationsSqlErrors.safeEmpty(reconciliation.merchantId()),
+                        OperationsSqlErrors.normalizeOptionalId(reconciliation.merchantId()),
                         OperationsSqlErrors.toUtcDateTime(reconciliation.createdAt()),
                         sourceReference,
                         reconciliation.comparedRows(),

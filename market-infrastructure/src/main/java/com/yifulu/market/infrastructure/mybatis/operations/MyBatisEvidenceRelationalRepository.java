@@ -14,7 +14,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
 
 /** 受控业务凭证元数据（{@link Evidence}）原生受控 MyBatis 关系型仓储适配器（零 Spring 依赖）。 */
 public final class MyBatisEvidenceRelationalRepository implements EvidenceRelationalRepository {
-    private static final List<String> STORAGE_KEY_UNIQUE_HINTS = List.of("uk_evidence_storage_key", "storage_key");
+    private static final List<String> STORAGE_KEY_UNIQUE_HINTS = List.of("uk_evidence_storage_key");
 
     private final SqlSessionFactory sessionFactory;
 

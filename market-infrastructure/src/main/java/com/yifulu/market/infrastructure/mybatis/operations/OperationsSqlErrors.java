@@ -57,6 +57,10 @@ final class OperationsSqlErrors {
         return value.strip();
     }
 
+    static String normalizeOptionalId(String value) {
+        return value == null ? "" : value.strip();
+    }
+
     static String safeEmpty(String value) {
         return value == null ? "" : value;
     }

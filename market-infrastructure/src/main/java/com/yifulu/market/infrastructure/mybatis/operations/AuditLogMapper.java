@@ -91,7 +91,10 @@ public interface AuditLogMapper {
             @Param("targetId") String targetId,
             @Param("limit") int limit);
 
-    /** 按全局时间+主键游标倒序分页查询审计日志（命中 ix_audit_log_time 范围扫描，杜绝全索引扫描）。 */
+    /**
+     * 按全局时间+主键游标倒序分页查询审计日志（显式 {@code FORCE INDEX (ix_audit_log_time)}，
+     * 确保首页哨兵游标与翻页游标在任意表规模下均稳定走 {@code range} 倒序早停扫描，杜绝退化为全表/全索引扫描）。
+     */
     @Select("""
             SELECT id,
                    version,
@@ -102,7 +105,7 @@ public interface AuditLogMapper {
                    target_id,
                    request_key,
                    occurred_at
-            FROM audit_log
+            FROM audit_log FORCE INDEX (ix_audit_log_time)
             WHERE occurred_at <= #{cursorOccurredAt}
               AND (occurred_at < #{cursorOccurredAt} OR id < #{cursorId})
             ORDER BY occurred_at DESC, id DESC

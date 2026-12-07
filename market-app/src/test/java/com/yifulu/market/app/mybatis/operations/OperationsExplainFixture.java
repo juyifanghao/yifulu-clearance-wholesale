@@ -1,5 +1,6 @@
 package com.yifulu.market.app.mybatis.operations;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -48,6 +49,8 @@ import org.apache.ibatis.session.SqlSessionFactory;
 public final class OperationsExplainFixture {
     private static final int SEED_COUNT = 80;
     private static final Instant SEED_BASE = OperationsMysqlTestEnv.BASE_TIME.minusSeconds(3600);
+    private static final LocalDateTime AUDIT_FIRST_PAGE_CURSOR = LocalDateTime.of(9999, 12, 31, 23, 59, 59,
+            999_000_000);
 
     private OperationsExplainFixture() {
     }
@@ -189,7 +192,7 @@ public final class OperationsExplainFixture {
         registerCommandReceiptExplainParams(params, midCursor, earlyCutoff);
         registerOutboxExplainParams(params, earlyCutoff);
         registerInboxExplainParams(params, midCursor);
-        registerAuditExplainParams(params, earlyCutoff);
+        registerAuditExplainParams(params, midCursor);
         registerSchedulerLeaseExplainParams(params, midCursor);
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(sessionFactory, rawDataSource, params);
@@ -201,7 +204,29 @@ public final class OperationsExplainFixture {
                         "语句未命中任何索引: " + stmt.statementId() + " -> " + plan);
             }
         }
+        assertAuditAllKeysetUsesTimeIndexRange(report, "首页哨兵游标");
+
+        // 同步校验全局审计日志中游标翻页（非首页场景）同样稳定命中 ix_audit_log_time 范围扫描且无 filesort
+        params.put(AuditLogMapper.class.getName() + ".selectAllKeyset",
+                Map.of("cursorOccurredAt", midCursor, "cursorId", "aud_seed_020", "limit", 11));
+        MyBatisExplainGate.ExplainReport nextPageReport = MyBatisExplainGate.verifyAll(
+                sessionFactory, rawDataSource, params);
+        assertAuditAllKeysetUsesTimeIndexRange(nextPageReport, "中游标翻页");
         return report;
+    }
+
+    private static void assertAuditAllKeysetUsesTimeIndexRange(
+            MyBatisExplainGate.ExplainReport report,
+            String scenarioLabel) {
+        String stmtId = AuditLogMapper.class.getName() + ".selectAllKeyset";
+        MyBatisExplainGate.StatementExplainResult result = report.requireStatement(stmtId);
+        assertEquals(1, result.tablePlans().size(), scenarioLabel + " 应仅访问 audit_log 单表");
+        MyBatisExplainGate.TableAccessPlan plan = result.tablePlans().get(0);
+        assertEquals("ix_audit_log_time", plan.key(), scenarioLabel + " 必须命中 ix_audit_log_time");
+        assertEquals("range", plan.accessType(), scenarioLabel + " 必须为 range 范围扫描");
+        assertFalse(result.rawJson().contains("\"using_filesort\": true")
+                || result.rawJson().contains("\"using_filesort\":true"),
+                scenarioLabel + " 禁止出现 Using filesort: " + result.rawJson());
     }
 
     private static void registerEvidenceExplainParams(Map<String, Object> params, LocalDateTime cursor) {
@@ -300,7 +325,7 @@ public final class OperationsExplainFixture {
                 "merchantId", "m_ops_02", "cursorOccurredAt", cursor, "cursorId", "aud_seed_020", "limit", 10));
         params.put(p + "selectByTarget", Map.of("targetType", "Merchant", "targetId", "tgt_002", "limit", 10));
         params.put(p + "selectAllKeyset",
-                Map.of("cursorOccurredAt", cursor, "cursorId", "aud_seed_008", "limit", 10));
+                Map.of("cursorOccurredAt", AUDIT_FIRST_PAGE_CURSOR, "cursorId", "", "limit", 11));
     }
 
     private static void registerSchedulerLeaseExplainParams(Map<String, Object> params, LocalDateTime now) {

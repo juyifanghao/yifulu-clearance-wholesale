@@ -58,11 +58,11 @@ public final class MyBatisSchedulerLeaseRelationalRepository implements Schedule
                 holderId, "holderId", MAX_HOLDER_ID_LENGTH);
         Objects.requireNonNull(now, "now");
         Objects.requireNonNull(leasedUntil, "leasedUntil");
-        if (!leasedUntil.isAfter(now)) {
-            throw new IllegalArgumentException("租约到期时间 leasedUntil 必须晚于当前时间 now");
-        }
         LocalDateTime nowDt = OperationsSqlErrors.toUtcDateTime(now);
         LocalDateTime leasedUntilDt = OperationsSqlErrors.toUtcDateTime(leasedUntil);
+        if (!leasedUntilDt.isAfter(nowDt)) {
+            throw new IllegalArgumentException("租约到期时间 leasedUntil 截断至毫秒精度后必须晚于当前时间 now");
+        }
         try {
             // 第一步：针对已存在租约执行独立自动提交的单原子条件更新（本人续期或过期接管）
             int updated = executeAutoCommit(session -> session.getMapper(SchedulerLeaseMapper.class)

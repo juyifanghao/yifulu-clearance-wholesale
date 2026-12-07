@@ -28,6 +28,7 @@ import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
 import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
+import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoErrorCode;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoException;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
@@ -123,7 +124,7 @@ class OperationsReconciliationRelationalMySqlIT {
                 // 2) 全部 8 大聚合全字段往返、密文 AAD 防篡改与跨主体/大小写隔离
                 verifyEvidenceRoundTripKeysetAndUniqueKey(evidenceRepo);
                 verifyReviewRecordRoundTripChineseCipherAndAadTamper(rawPool, reviewRepo);
-                verifyReconciliationRoundTripMismatchesIsolationAndRowAadTamper(rawPool, reconciliationRepo);
+                verifyReconciliationRoundTripMismatchesIsolationAndRowAadTamper(rawPool, crypto, reconciliationRepo);
                 verifyCommandReceiptRoundTripIsolationOptimisticCleanupAndAadTamper(rawPool, receiptRepo);
                 verifyOutboxRoundTripPayloadJsonForUpdateGuardAndOptimisticLock(sessionFactory, outboxRepo);
                 verifyInboxAndAuditRoundTripAndKeysetPagination(inboxRepo, auditRepo);
@@ -244,6 +245,7 @@ class OperationsReconciliationRelationalMySqlIT {
 
     private static void verifyReconciliationRoundTripMismatchesIsolationAndRowAadTamper(
             DataSource rawPool,
+            FieldCryptoSupport crypto,
             ReconciliationRelationalRepository reconciliationRepo) throws Exception {
         String longPayeeRef = OperationsMysqlTestEnv.repeatChinese("宁波慈溪对公收款专户", 120);
         List<String> mismatches1 = List.of(
@@ -274,6 +276,13 @@ class OperationsReconciliationRelationalMySqlIT {
         Reconciliation loaded3 = reconciliationRepo.findById("rec_003").orElseThrow();
         assertEquals(recon3, loaded3);
         assertNull(loaded3.payeeRef());
+        assertEquals(
+                crypto.blindIndex(BlindIndexScope.PAYEE_REF, longPayeeRef),
+                OperationsMysqlTestEnv.readRawStringColumn(rawPool, "reconciliation", "id", "rec_001",
+                        "payee_ref_bidx"),
+                "reconciliation.payee_ref_bidx 必须与 BlindIndexScope.PAYEE_REF 盲索引一致");
+        assertNull(OperationsMysqlTestEnv.readRawStringColumn(
+                rawPool, "reconciliation", "id", "rec_003", "payee_ref_bidx"));
 
         // 跨商家隔离与大小写严格校验
         assertTrue(reconciliationRepo.findById("REC_001").isEmpty());
@@ -543,6 +552,9 @@ class OperationsReconciliationRelationalMySqlIT {
         String uninitLeaseId = "job:outbox-dispatch-uninit";
         Instant t0 = BASE_TIME.plusSeconds(200);
         Instant t0Until = t0.plusSeconds(60);
+        // 亚毫秒截断边界：leasedUntil 与 now 截断至毫秒后相等必须被拒绝
+        assertThrows(IllegalArgumentException.class,
+                () -> leaseRepo.tryAcquireOrRenew("job:sub-ms-boundary", "holder-sub-ms", t0, t0.plusNanos(500_000)));
         int winner1Idx = runEightThreadRace("uninit-lease",
                 idx -> leaseRepo.tryAcquireOrRenew(uninitLeaseId, "holder-r1-" + idx, t0, t0Until));
         String winner1 = "holder-r1-" + winner1Idx;

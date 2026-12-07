@@ -107,7 +107,7 @@ public final class MyBatisOutboxEventRelationalRepository implements OutboxEvent
                 session.getMapper(OutboxEventMapper.class).insertOutboxEvent(
                         id,
                         event.version(),
-                        OperationsSqlErrors.safeEmpty(event.merchantId()),
+                        OperationsSqlErrors.normalizeOptionalId(event.merchantId()),
                         eventType,
                         aggregateType,
                         aggregateId,

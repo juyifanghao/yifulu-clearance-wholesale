@@ -99,7 +99,7 @@ public final class MyBatisReviewRecordRelationalRepository implements ReviewReco
                         id,
                         reviewRecord.version(),
                         ownerId,
-                        OperationsSqlErrors.safeEmpty(reviewRecord.merchantId()),
+                        OperationsSqlErrors.normalizeOptionalId(reviewRecord.merchantId()),
                         targetType,
                         targetId,
                         reviewRecord.targetVersion(),
