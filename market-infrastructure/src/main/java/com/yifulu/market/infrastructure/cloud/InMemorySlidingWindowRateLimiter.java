@@ -3,7 +3,7 @@ package com.yifulu.market.infrastructure.cloud;
 import com.yifulu.market.domain.shared.adapter.port.DistributedRateLimiterPort;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayDeque;
+import java.util.PriorityQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -98,17 +98,18 @@ public final class InMemorySlidingWindowRateLimiter implements DistributedRateLi
     }
 
     private static final class SlidingWindowBucket {
-        private final ArrayDeque<Long> timestamps = new ArrayDeque<>();
+        /** 最小堆保证即使在线程乱序调度或非单调时间重放时，也始终优先淘汰最早过期时间戳。 */
+        private final PriorityQueue<Long> timestamps = new PriorityQueue<>();
         private long lastWindowMillis;
 
         RateLimitDecision tryAcquire(long nowMillis, long windowMillis, int maxPermits) {
             this.lastWindowMillis = Math.max(this.lastWindowMillis, windowMillis);
             evictExpired(nowMillis, windowMillis);
             if (timestamps.size() < maxPermits) {
-                timestamps.addLast(nowMillis);
+                timestamps.offer(nowMillis);
                 return RateLimitDecision.allowed(maxPermits - timestamps.size());
             }
-            long oldest = timestamps.peekFirst();
+            long oldest = timestamps.peek();
             long retryAfter = Math.max(1L, (oldest + windowMillis) - nowMillis);
             return RateLimitDecision.rejected(retryAfter);
         }
@@ -120,8 +121,8 @@ public final class InMemorySlidingWindowRateLimiter implements DistributedRateLi
 
         private void evictExpired(long nowMillis, long windowMillis) {
             long cutoff = nowMillis - windowMillis;
-            while (!timestamps.isEmpty() && timestamps.peekFirst() <= cutoff) {
-                timestamps.pollFirst();
+            while (!timestamps.isEmpty() && timestamps.peek() <= cutoff) {
+                timestamps.poll();
             }
         }
     }

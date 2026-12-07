@@ -78,6 +78,10 @@ public record AliyunSmsConfig(
         if (uri.getRawQuery() != null || uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
             throw new IllegalArgumentException("endpoint 不允许携带查询参数、片段或内嵌凭据");
         }
+        String rawPath = uri.getRawPath();
+        if (rawPath != null && !rawPath.isEmpty() && !"/".equals(rawPath)) {
+            throw new IllegalArgumentException("endpoint 不允许携带非根路径前缀，请仅配置协议与主机端口");
+        }
         if ("https".equals(scheme)) {
             return uri;
         }

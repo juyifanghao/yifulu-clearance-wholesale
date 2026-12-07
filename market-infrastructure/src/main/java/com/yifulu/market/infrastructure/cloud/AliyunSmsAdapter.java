@@ -83,9 +83,10 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
         List<QueryParam> queryParams = buildQueryParams(phone, signName, command);
 
         String hostHeader = resolveHostHeader(config.endpoint());
+        String requestPath = resolveCanonicalPath(config.endpoint());
         SignedResult signed = AliyunAcs3Signer.sign(new SignRequest(
                 "POST",
-                "/",
+                requestPath,
                 queryParams,
                 Map.of(),
                 hostHeader,
@@ -97,7 +98,7 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
                 clock.instant(),
                 nonceSupplier.get()));
 
-        HttpRequest httpRequest = buildHttpRequest(signed);
+        HttpRequest httpRequest = buildHttpRequest(requestPath, signed);
         HttpResponse<String> response = executeHttp(httpRequest, maskedPhone);
         return parseAndValidateResponse(response, maskedPhone, command.outId());
     }
@@ -132,9 +133,9 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
         return params;
     }
 
-    private HttpRequest buildHttpRequest(SignedResult signed) {
-        String base = stripTrailingSlash(config.endpoint().toString());
-        URI requestUri = URI.create(base + "/?" + signed.canonicalQueryString());
+    private HttpRequest buildHttpRequest(String requestPath, SignedResult signed) {
+        String authorityBase = config.endpoint().getScheme() + "://" + config.endpoint().getRawAuthority();
+        URI requestUri = URI.create(authorityBase + requestPath + "?" + signed.canonicalQueryString());
         HttpRequest.Builder builder = HttpRequest.newBuilder(requestUri)
                 .timeout(config.requestTimeout())
                 .POST(HttpRequest.BodyPublishers.noBody());
@@ -167,8 +168,8 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
         int status = response.statusCode();
         String body = response.body() == null ? "" : response.body();
         String code = extractJsonStringField(body, "Code");
-        String bizId = extractJsonStringField(body, "BizId");
-        String requestId = extractJsonStringField(body, "RequestId");
+        String bizId = sanitizeErrorMessage(extractJsonStringField(body, "BizId"));
+        String requestId = sanitizeErrorMessage(extractJsonStringField(body, "RequestId"));
         String providerMessage = sanitizeErrorMessage(extractJsonStringField(body, "Message"));
 
         if (status >= 200 && status < 300 && PROVIDER_OK_CODE.equals(code)) {
@@ -245,25 +246,99 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
         sb.append('"');
     }
 
-    /** 从阿里云 OpenAPI 扁平 JSON 响应体中提取指定字符串字段（容错处理转义字符）。 */
+    private record ParsedJsonString(String value, int nextIndex) {}
+
+    /** 从阿里云 OpenAPI 顶层 JSON 对象响应体中提取指定字符串字段（严格区分对象键与值，忽略嵌套层级）。 */
     static String extractJsonStringField(String json, String fieldName) {
-        if (json == null || json.isEmpty()) {
+        if (json == null || json.isEmpty() || fieldName == null) {
             return "";
         }
-        String needle = "\"" + fieldName + "\"";
-        int keyPos = json.indexOf(needle);
-        if (keyPos < 0) {
+        int pos = skipWhitespace(json, 0);
+        if (pos >= json.length() || json.charAt(pos) != '{') {
             return "";
         }
-        int colonPos = json.indexOf(':', keyPos + needle.length());
-        if (colonPos < 0) {
+        pos = skipWhitespace(json, pos + 1);
+        while (pos < json.length() && json.charAt(pos) != '}') {
+            ParsedJsonString key = parseJsonStringToken(json, pos);
+            if (key == null) {
+                return "";
+            }
+            pos = skipWhitespace(json, key.nextIndex());
+            if (pos >= json.length() || json.charAt(pos) != ':') {
+                return "";
+            }
+            pos = skipWhitespace(json, pos + 1);
+            if (fieldName.equals(key.value())) {
+                return readMatchedStringValue(json, pos);
+            }
+            pos = skipJsonValue(json, pos);
+            if (pos < 0) {
+                return "";
+            }
+            pos = skipWhitespace(json, pos);
+            if (pos >= json.length() || json.charAt(pos) != ',') {
+                return "";
+            }
+            pos = skipWhitespace(json, pos + 1);
+        }
+        return "";
+    }
+
+    private static String readMatchedStringValue(String json, int pos) {
+        if (pos >= json.length() || json.charAt(pos) != '"') {
             return "";
         }
-        int start = skipWhitespace(json, colonPos + 1);
-        if (start >= json.length() || json.charAt(start) != '"') {
-            return "";
+        ParsedJsonString value = parseJsonStringToken(json, pos);
+        return value == null ? "" : value.value();
+    }
+
+    private static int skipJsonValue(String json, int pos) {
+        if (pos >= json.length()) {
+            return -1;
         }
-        return readJsonStringLiteral(json, start + 1);
+        char first = json.charAt(pos);
+        if (first == '"') {
+            ParsedJsonString ignored = parseJsonStringToken(json, pos);
+            return ignored == null ? -1 : ignored.nextIndex();
+        }
+        if (first == '{' || first == '[') {
+            return skipJsonContainer(json, pos);
+        }
+        int i = pos;
+        while (i < json.length()) {
+            char ch = json.charAt(i);
+            if (ch == ',' || ch == '}' || ch == ']' || Character.isWhitespace(ch)) {
+                return i;
+            }
+            i++;
+        }
+        return i;
+    }
+
+    private static int skipJsonContainer(String json, int startPos) {
+        int depth = 0;
+        int i = startPos;
+        while (i < json.length()) {
+            char ch = json.charAt(i);
+            if (ch == '"') {
+                ParsedJsonString ignored = parseJsonStringToken(json, i);
+                if (ignored == null) {
+                    return -1;
+                }
+                i = ignored.nextIndex();
+                continue;
+            }
+            if (ch == '{' || ch == '[') {
+                depth++;
+            } else if (ch == '}' || ch == ']') {
+                depth--;
+                if (depth == 0) {
+                    return i + 1;
+                }
+            }
+            i++;
+        }
+        return -1;
     }
 
     private static int skipWhitespace(String text, int index) {
@@ -274,13 +349,16 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
         return i;
     }
 
-    private static String readJsonStringLiteral(String json, int startIndex) {
+    private static ParsedJsonString parseJsonStringToken(String json, int quoteIndex) {
+        if (quoteIndex >= json.length() || json.charAt(quoteIndex) != '"') {
+            return null;
+        }
         StringBuilder sb = new StringBuilder();
-        int i = startIndex;
+        int i = quoteIndex + 1;
         while (i < json.length()) {
             char ch = json.charAt(i);
             if (ch == '"') {
-                return sb.toString();
+                return new ParsedJsonString(sb.toString(), i + 1);
             }
             if (ch == '\\' && i + 1 < json.length()) {
                 i = appendEscapedChar(sb, json, i + 1);
@@ -289,7 +367,7 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
                 i++;
             }
         }
-        return "";
+        return null;
     }
 
     private static int appendEscapedChar(StringBuilder sb, String json, int escapedIndex) {
@@ -297,6 +375,14 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
         return switch (esc) {
             case '"', '\\', '/' -> {
                 sb.append(esc);
+                yield escapedIndex + 1;
+            }
+            case 'b' -> {
+                sb.append('\b');
+                yield escapedIndex + 1;
+            }
+            case 'f' -> {
+                sb.append('\f');
                 yield escapedIndex + 1;
             }
             case 'n' -> {
@@ -341,12 +427,12 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
         return nonDefault ? endpoint.getHost() + ":" + port : endpoint.getHost();
     }
 
-    private static String stripTrailingSlash(String value) {
-        int end = value.length();
-        while (end > 0 && value.charAt(end - 1) == '/') {
-            end--;
+    private static String resolveCanonicalPath(URI endpoint) {
+        String rawPath = endpoint.getRawPath();
+        if (rawPath == null || rawPath.isEmpty()) {
+            return "/";
         }
-        return value.substring(0, end);
+        return rawPath.startsWith("/") ? rawPath : "/" + rawPath;
     }
 
     private static String generateNonce() {

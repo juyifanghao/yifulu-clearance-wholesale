@@ -25,6 +25,9 @@ public final class MinimalRespClient {
     /** 单条 RESP 批量字符串最大安全字节上限（1 MiB），防止恶意响应导致 OOM。 */
     private static final int MAX_BULK_BYTES = 1024 * 1024;
 
+    /** 单条 RESP 文本行最大安全字节上限（64 KiB），防止缺失 CRLF 的异常流引发 OOM。 */
+    private static final int MAX_LINE_BYTES = 64 * 1024;
+
     /** 单条 RESP 数组最大安全元素数上限。 */
     private static final int MAX_ARRAY_ELEMENTS = 1024;
 
@@ -126,10 +129,19 @@ public final class MinimalRespClient {
             initializeSession(session);
             return action.execute(session);
         } catch (RespException e) {
-            throw e;
+            throw sanitizeRespException(e);
         } catch (IOException e) {
             throw new RespException("Redis RESP2 通信失败: " + e.getClass().getSimpleName(), e);
         }
+    }
+
+    private RespException sanitizeRespException(RespException original) {
+        String password = config.password();
+        String message = original.getMessage();
+        if (password == null || password.isEmpty() || message == null || !message.contains(password)) {
+            return original;
+        }
+        return new RespException(message.replace(password, "***"), original.isServerError());
     }
 
     /** 发送 {@code PING} 探测连通与鉴权状态。 */
@@ -242,6 +254,9 @@ public final class MinimalRespClient {
             if (prev == '\r' && cur == '\n') {
                 byte[] all = buffer.toByteArray();
                 return new String(all, 0, all.length - 1, StandardCharsets.UTF_8);
+            }
+            if (buffer.size() >= MAX_LINE_BYTES) {
+                throw new RespException("RESP 响应单行长度超过安全上限", false);
             }
             buffer.write(cur);
             prev = cur;

@@ -3,6 +3,7 @@ package com.yifulu.market.infrastructure.cloud;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
@@ -43,6 +44,16 @@ public final class ProdConfigFailFastGuard {
     private static final Set<String> FORBIDDEN_PROD_STORAGE_MODES = Set.of("memory", "h2", "file", "local");
 
     private static final Set<String> FORBIDDEN_PROD_PAYMENT_CHANNELS = Set.of("test", "mock", "simulated", "fake");
+
+    private static final List<String> PROFILE_KEYS = List.of("APP_PROFILE", "SPRING_PROFILES_ACTIVE", "YIFULU_PROFILE");
+    private static final List<String> DEV_MODE_KEYS = List.of("DEV_MODE", "YIFULU_DEV_MODE");
+    private static final List<String> TEST_PAY_KEYS = List.of("ALLOW_TEST_PAY", "YIFULU_ALLOW_TEST_PAY",
+            "allowTestPay");
+    private static final List<String> PAYMENT_CHANNEL_KEYS = List.of("PAYMENT_CHANNEL", "YIFULU_PAYMENT_CHANNEL");
+    private static final List<String> STORAGE_MODE_KEYS = List.of("STORAGE_MODE", "YIFULU_STORAGE_MODE");
+    private static final List<String> DB_URL_KEYS = List.of("DB_JDBC_URL", "SPRING_DATASOURCE_URL");
+    private static final List<String> DB_PASSWORD_KEYS = List.of("DB_PASSWORD", "SPRING_DATASOURCE_PASSWORD");
+    private static final List<String> CORS_ORIGIN_KEYS = List.of("CORS_ALLOWED_ORIGINS", "YIFULU_CORS_ALLOWED_ORIGINS");
 
     private ProdConfigFailFastGuard() {
     }
@@ -126,10 +137,21 @@ public final class ProdConfigFailFastGuard {
         return new ValidationReport(true, violations);
     }
 
-    /** 判断当前是否启用了生产环境配置（支持逗号分隔多 profile）。 */
+    /** 判断当前是否启用了生产环境配置（遍历全部别名键，任一包含 prod/production 即激活）。 */
     public static boolean isProdProfile(Map<String, String> env) {
-        String raw = firstNonBlank(env, "APP_PROFILE", "SPRING_PROFILES_ACTIVE", "YIFULU_PROFILE");
-        if (raw == null) {
+        if (env == null || env.isEmpty()) {
+            return false;
+        }
+        for (String key : PROFILE_KEYS) {
+            if (containsProdProfileToken(env.get(key))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsProdProfileToken(String raw) {
+        if (raw == null || raw.isBlank()) {
             return false;
         }
         for (String token : raw.split(",")) {
@@ -142,31 +164,48 @@ public final class ProdConfigFailFastGuard {
     }
 
     private static void checkRuntimeAndPaymentMode(Map<String, String> env, List<ConfigViolation> violations) {
-        if (isTrueFlag(firstNonBlank(env, "DEV_MODE", "YIFULU_DEV_MODE"))) {
-            violations.add(new ConfigViolation(
-                    "DEV_MODE", ViolationCode.TEST_OR_DEV_MODE_ENABLED, "生产环境严禁开启开发模式"));
+        for (String key : DEV_MODE_KEYS) {
+            if (isTrueFlag(env.get(key))) {
+                violations.add(new ConfigViolation(
+                        key, ViolationCode.TEST_OR_DEV_MODE_ENABLED, "生产环境严禁开启开发模式"));
+            }
         }
-        if (isTrueFlag(firstNonBlank(env, "ALLOW_TEST_PAY", "YIFULU_ALLOW_TEST_PAY", "allowTestPay"))) {
-            violations.add(new ConfigViolation(
-                    "ALLOW_TEST_PAY", ViolationCode.TEST_OR_DEV_MODE_ENABLED, "生产环境严禁启用测试支付开关"));
+        for (String key : TEST_PAY_KEYS) {
+            if (isTrueFlag(env.get(key))) {
+                violations.add(new ConfigViolation(
+                        key, ViolationCode.TEST_OR_DEV_MODE_ENABLED, "生产环境严禁启用测试支付开关"));
+            }
         }
-        String payChannel = firstNonBlank(env, "PAYMENT_CHANNEL", "YIFULU_PAYMENT_CHANNEL");
-        if (payChannel != null && containsForbiddenToken(payChannel, FORBIDDEN_PROD_PAYMENT_CHANNELS)) {
-            violations.add(new ConfigViolation(
-                    "PAYMENT_CHANNEL", ViolationCode.TEST_OR_DEV_MODE_ENABLED, "生产环境严禁启用测试/模拟支付通道"));
+        for (String key : PAYMENT_CHANNEL_KEYS) {
+            String payChannel = env.get(key);
+            if (payChannel != null && containsForbiddenToken(payChannel, FORBIDDEN_PROD_PAYMENT_CHANNELS)) {
+                violations.add(new ConfigViolation(
+                        key, ViolationCode.TEST_OR_DEV_MODE_ENABLED, "生产环境严禁启用测试/模拟支付通道"));
+            }
         }
-        String storageMode = firstNonBlank(env, "STORAGE_MODE", "YIFULU_STORAGE_MODE");
-        if (storageMode != null
-                && FORBIDDEN_PROD_STORAGE_MODES.contains(storageMode.strip().toLowerCase(Locale.ROOT))) {
-            violations.add(new ConfigViolation(
-                    "STORAGE_MODE", ViolationCode.TEST_OR_DEV_MODE_ENABLED, "生产环境严禁使用内存/H2/本地文件存储模式"));
+        for (String key : STORAGE_MODE_KEYS) {
+            String storageMode = env.get(key);
+            if (storageMode != null
+                    && FORBIDDEN_PROD_STORAGE_MODES.contains(storageMode.strip().toLowerCase(Locale.ROOT))) {
+                violations.add(new ConfigViolation(
+                        key, ViolationCode.TEST_OR_DEV_MODE_ENABLED, "生产环境严禁使用内存/H2/本地文件存储模式"));
+            }
         }
     }
 
     private static void checkDatabaseUrl(Map<String, String> env, List<ConfigViolation> violations) {
-        String key = resolvePresentKey(env, "DB_JDBC_URL", "SPRING_DATASOURCE_URL");
-        String url = key == null ? null : env.get(key);
-        String reportedKey = key == null ? "DB_JDBC_URL" : key;
+        List<String> presentKeys = collectPresentKeys(env, DB_URL_KEYS);
+        if (presentKeys.isEmpty()) {
+            violations.add(new ConfigViolation(
+                    "DB_JDBC_URL", ViolationCode.DB_URL_MISSING_UTC_TIMEZONE, "生产 MySQL JDBC URL 缺失"));
+            return;
+        }
+        for (String key : presentKeys) {
+            validateSingleDatabaseUrl(key, env.get(key), violations);
+        }
+    }
+
+    private static void validateSingleDatabaseUrl(String reportedKey, String url, List<ConfigViolation> violations) {
         if (url == null || url.isBlank()) {
             violations.add(new ConfigViolation(
                     reportedKey, ViolationCode.DB_URL_MISSING_UTC_TIMEZONE, "生产 MySQL JDBC URL 缺失"));
@@ -188,9 +227,21 @@ public final class ProdConfigFailFastGuard {
     }
 
     private static void checkDatabasePassword(Map<String, String> env, List<ConfigViolation> violations) {
-        String key = resolvePresentKey(env, "DB_PASSWORD", "SPRING_DATASOURCE_PASSWORD");
-        String password = key == null ? null : env.get(key);
-        String reportedKey = key == null ? "DB_PASSWORD" : key;
+        List<String> presentKeys = collectPresentKeys(env, DB_PASSWORD_KEYS);
+        if (presentKeys.isEmpty()) {
+            violations.add(new ConfigViolation(
+                    "DB_PASSWORD", ViolationCode.DB_PASSWORD_WEAK_OR_MISSING, "生产数据库密码不能为空"));
+            return;
+        }
+        for (String key : presentKeys) {
+            validateSingleDatabasePassword(key, env.get(key), violations);
+        }
+    }
+
+    private static void validateSingleDatabasePassword(
+            String reportedKey,
+            String password,
+            List<ConfigViolation> violations) {
         if (password == null || password.isBlank()) {
             violations.add(new ConfigViolation(
                     reportedKey, ViolationCode.DB_PASSWORD_WEAK_OR_MISSING, "生产数据库密码不能为空"));
@@ -207,9 +258,15 @@ public final class ProdConfigFailFastGuard {
     private static void checkEncryptionKeys(Map<String, String> env, List<ConfigViolation> violations) {
         String masterKey = env.get("PII_MASTER_KEY");
         String blindPepper = env.get("BLIND_INDEX_PEPPER");
-        validateSingleEncryptionKey("PII_MASTER_KEY", masterKey, violations);
-        validateSingleEncryptionKey("BLIND_INDEX_PEPPER", blindPepper, violations);
-        if (masterKey != null && !masterKey.isBlank() && masterKey.equals(blindPepper)) {
+        byte[] decodedMaster = validateSingleEncryptionKey("PII_MASTER_KEY", masterKey, violations);
+        byte[] decodedPepper = validateSingleEncryptionKey("BLIND_INDEX_PEPPER", blindPepper, violations);
+        boolean sameDecodedBytes = decodedMaster != null && decodedPepper != null
+                && Arrays.equals(decodedMaster, decodedPepper);
+        boolean sameNormalizedText = masterKey != null
+                && blindPepper != null
+                && !masterKey.isBlank()
+                && masterKey.strip().equals(blindPepper.strip());
+        if (sameDecodedBytes || sameNormalizedText) {
             violations.add(new ConfigViolation(
                     "BLIND_INDEX_PEPPER",
                     ViolationCode.PII_KEY_WEAK_OR_SHORT,
@@ -217,19 +274,19 @@ public final class ProdConfigFailFastGuard {
         }
     }
 
-    private static void validateSingleEncryptionKey(
+    private static byte[] validateSingleEncryptionKey(
             String keyName,
             String rawValue,
             List<ConfigViolation> violations) {
         if (rawValue == null || rawValue.isBlank()) {
             violations.add(new ConfigViolation(keyName, ViolationCode.PII_KEY_WEAK_OR_SHORT, "字段加密密钥缺失"));
-            return;
+            return null;
         }
         String trimmed = rawValue.strip();
         if (containsForbiddenToken(trimmed, PLACEHOLDER_KEY_TOKENS)) {
             violations.add(new ConfigViolation(
                     keyName, ViolationCode.PII_KEY_WEAK_OR_SHORT, "字段加密密钥包含 dev/test/default 等占位字样"));
-            return;
+            return null;
         }
         byte[] decoded = decodeKeyBytes(trimmed);
         if (decoded == null || decoded.length < MIN_ENCRYPTION_KEY_BYTES || isAllIdenticalBytes(decoded)) {
@@ -237,7 +294,9 @@ public final class ProdConfigFailFastGuard {
                     keyName,
                     ViolationCode.PII_KEY_WEAK_OR_SHORT,
                     "字段加密密钥解码后不足 32 字节（256 bit）或熵值退化"));
+            return null;
         }
+        return decoded;
     }
 
     private static void checkOssIsolationAndTls(Map<String, String> env, List<ConfigViolation> violations) {
@@ -294,9 +353,21 @@ public final class ProdConfigFailFastGuard {
     }
 
     private static void checkCorsOrigins(Map<String, String> env, List<ConfigViolation> violations) {
-        String key = resolvePresentKey(env, "CORS_ALLOWED_ORIGINS", "YIFULU_CORS_ALLOWED_ORIGINS");
-        String rawOrigins = key == null ? null : env.get(key);
-        String reportedKey = key == null ? "CORS_ALLOWED_ORIGINS" : key;
+        List<String> presentKeys = collectPresentKeys(env, CORS_ORIGIN_KEYS);
+        if (presentKeys.isEmpty()) {
+            violations.add(new ConfigViolation(
+                    "CORS_ALLOWED_ORIGINS", ViolationCode.CORS_WILDCARD_FORBIDDEN, "生产跨域白名单不能为空"));
+            return;
+        }
+        for (String key : presentKeys) {
+            validateSingleCorsOrigins(key, env.get(key), violations);
+        }
+    }
+
+    private static void validateSingleCorsOrigins(
+            String reportedKey,
+            String rawOrigins,
+            List<ConfigViolation> violations) {
         if (rawOrigins == null || rawOrigins.isBlank()) {
             violations.add(new ConfigViolation(
                     reportedKey, ViolationCode.CORS_WILDCARD_FORBIDDEN, "生产跨域白名单不能为空"));
@@ -351,17 +422,27 @@ public final class ProdConfigFailFastGuard {
             return false;
         }
         String query = jdbcUrl.substring(queryIdx + 1);
+        int fragmentIdx = query.indexOf('#');
+        if (fragmentIdx >= 0) {
+            query = query.substring(0, fragmentIdx);
+        }
+        boolean seenUtc = false;
         for (String pair : query.split("&")) {
             int eq = pair.indexOf('=');
-            if (eq > 0) {
-                String k = pair.substring(0, eq).strip();
-                String v = pair.substring(eq + 1).strip();
-                if ("serverTimezone".equals(k) && "UTC".equals(v)) {
-                    return true;
-                }
+            if (eq <= 0) {
+                continue;
             }
+            String k = pair.substring(0, eq).strip();
+            if (!"serverTimezone".equals(k)) {
+                continue;
+            }
+            String v = pair.substring(eq + 1).strip();
+            if (!"UTC".equals(v)) {
+                return false;
+            }
+            seenUtc = true;
         }
-        return false;
+        return seenUtc;
     }
 
     private static boolean isWeakPassword(String password) {
@@ -437,22 +518,13 @@ public final class ProdConfigFailFastGuard {
         return raw != null && "true".equalsIgnoreCase(raw.strip());
     }
 
-    private static String firstNonBlank(Map<String, String> env, String... keys) {
+    private static List<String> collectPresentKeys(Map<String, String> env, List<String> keys) {
+        List<String> present = new ArrayList<>();
         for (String key : keys) {
-            String value = env.get(key);
-            if (value != null && !value.isBlank()) {
-                return value;
+            if (env.containsKey(key)) {
+                present.add(key);
             }
         }
-        return null;
-    }
-
-    private static String resolvePresentKey(Map<String, String> env, String... keys) {
-        for (String key : keys) {
-            if (env.containsKey(key) && env.get(key) != null && !env.get(key).isBlank()) {
-                return key;
-            }
-        }
-        return null;
+        return present;
     }
 }
