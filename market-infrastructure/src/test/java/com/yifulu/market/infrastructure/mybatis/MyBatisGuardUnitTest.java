@@ -16,6 +16,7 @@ import java.util.Set;
 import org.apache.ibatis.plugin.Interceptor;
 import org.apache.ibatis.plugin.Invocation;
 import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.LocalCacheScope;
 import org.junit.jupiter.api.Test;
 
 /** MyBatis 安全配置守卫、显式字段加解密支撑与 EXPLAIN JSON 解析单元测试。 */
@@ -27,6 +28,7 @@ class MyBatisGuardUnitTest {
     void configurationGuardEnforcesDefaultsAndBlocksForbiddenOrUnknownPlugins() {
         Configuration cleanConfig = new Configuration();
         MyBatisConfigurationGuard.enforceDefaults(cleanConfig);
+        assertEquals(LocalCacheScope.STATEMENT, cleanConfig.getLocalCacheScope());
         assertDoesNotThrow(() -> MyBatisConfigurationGuard.verify(cleanConfig));
 
         // 禁止开启二级缓存
@@ -37,6 +39,24 @@ class MyBatisGuardUnitTest {
                 MyBatisGuardException.class,
                 () -> MyBatisConfigurationGuard.verify(cachedConfig));
         assertTrue(cacheEx.getMessage().contains("cacheEnabled"));
+
+        // 必须将一级缓存锁死为 STATEMENT，拒绝默认或显式 LocalCacheScope.SESSION
+        Configuration rawSessionDefaultConfig = new Configuration();
+        rawSessionDefaultConfig.setCacheEnabled(false);
+        rawSessionDefaultConfig.setMapUnderscoreToCamelCase(true);
+        assertEquals(LocalCacheScope.SESSION, rawSessionDefaultConfig.getLocalCacheScope());
+        MyBatisGuardException rawLocalCacheEx = assertThrows(
+                MyBatisGuardException.class,
+                () -> MyBatisConfigurationGuard.verify(rawSessionDefaultConfig));
+        assertTrue(rawLocalCacheEx.getMessage().contains("localCacheScope"));
+
+        Configuration sessionCacheConfig = new Configuration();
+        MyBatisConfigurationGuard.enforceDefaults(sessionCacheConfig);
+        sessionCacheConfig.setLocalCacheScope(LocalCacheScope.SESSION);
+        MyBatisGuardException localCacheEx = assertThrows(
+                MyBatisGuardException.class,
+                () -> MyBatisConfigurationGuard.verify(sessionCacheConfig));
+        assertTrue(localCacheEx.getMessage().contains("localCacheScope"));
 
         // 必须开启下划线转驼峰
         Configuration noCamelConfig = new Configuration();

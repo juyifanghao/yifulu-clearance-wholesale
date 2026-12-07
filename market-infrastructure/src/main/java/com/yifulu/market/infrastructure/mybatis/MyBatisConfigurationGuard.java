@@ -10,6 +10,7 @@ import javax.sql.DataSource;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.plugin.Interceptor;
 import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.LocalCacheScope;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
@@ -20,6 +21,7 @@ import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
  * <p>核心防线：
  * <ul>
  *   <li>强制关闭激进二级缓存（{@code cacheEnabled = false}）；</li>
+ *   <li>强制锁死一级缓存为语句级（{@code localCacheScope = LocalCacheScope.STATEMENT}），杜绝同会话重读陈旧快照或并发撕裂读；</li>
  *   <li>强制开启下划线到驼峰映射（{@code mapUnderscoreToCamelCase = true}）；</li>
  *   <li>严禁挂载隐式多租户插件、全局逻辑删除插件、自动分页 {@code COUNT(*)} 改写插件及任何未在白名单登记的拦截器，
  *       发现即在启动期 fail-fast 抛 {@link MyBatisGuardException}。</li>
@@ -44,6 +46,7 @@ public final class MyBatisConfigurationGuard {
     public static void enforceDefaults(Configuration configuration) {
         Objects.requireNonNull(configuration, "configuration");
         configuration.setCacheEnabled(false);
+        configuration.setLocalCacheScope(LocalCacheScope.STATEMENT);
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.setArgNameBasedConstructorAutoMapping(true);
         configuration.setUseGeneratedKeys(false);
@@ -69,6 +72,9 @@ public final class MyBatisConfigurationGuard {
         var violations = new ArrayList<String>();
         if (configuration.isCacheEnabled()) {
             violations.add("禁止开启 MyBatis 二级缓存（cacheEnabled 必须为 false）");
+        }
+        if (configuration.getLocalCacheScope() != LocalCacheScope.STATEMENT) {
+            violations.add("必须锁死 MyBatis 一级缓存为语句级（localCacheScope 必须为 LocalCacheScope.STATEMENT）");
         }
         if (!configuration.isMapUnderscoreToCamelCase()) {
             violations.add("必须开启下划线转驼峰映射（mapUnderscoreToCamelCase 必须为 true）");
