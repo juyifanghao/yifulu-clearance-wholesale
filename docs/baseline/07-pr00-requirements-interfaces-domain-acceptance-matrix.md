@@ -1,8 +1,10 @@
+> **[历史快照 / 长期候选未签收]** 本文档为未签收的综合 B2B 长期候选设计稿，因只读生成目录 `docs/api/README.md` 存在路径引用而原位保留，不再作为当前开发与运行权威依据。当前权威文档索引见 [docs/README.md](../README.md)。
+
 > **2026-11-22 状态更正：** 本文是综合 B2B 的**候选设计**，不是当前已签收的开发范围。截至目前没有老板或业务方书面需求，当前优先级见 [产品现状与规划](../product/00-产品现状与规划.md)。文中的“已确认”“已冻结”仅表示当时整理的候选决策，实施前需重新确认。
 
 # PR-00｜需求 → SDD → API → 领域 → 验收追踪矩阵（vNext 设计版）
 
-> 范围：**设计交付、非实现验收**。产品规范以 [06 vNext PRD](06-b2b-p0-prd-vnext-dev-baseline.md) 为准，差异以 [04](04-v2.1-to-b2b-p0-delta-migration.md) 为准，执行计划以 [05](05-b2b-p0-implementation-migration-plan.md) 为准。旧代码版本 `main@7c618a3`；以下新增 API **均不在当前可执行路由中**。
+> 范围：**设计交付、非实现验收**。产品规范以 [06 vNext PRD](06-b2b-p0-prd-vnext-dev-baseline.md) 为准，差异以 [04](../archive/baseline/04-v2.1-to-b2b-p0-delta-migration.md) 为准，执行计划以 [05](../archive/baseline/05-b2b-p0-implementation-migration-plan.md) 为准。旧代码版本 `main@7c618a3`；以下新增 API **均不在当前可执行路由中**。
 >
 > 具体候选接口见 [openapi-p0-vnext-proposal.json](../api/openapi-p0-vnext-proposal.json)；该文件 `version=0.0.0-pr00-proposal`、`x-implementation-status=proposal-only`，与 `docs/api/openapi.json` 的真实导出分离。先实现再更新导出物，不能反过来宣称 API 已存在。
 

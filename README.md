@@ -8,26 +8,31 @@ GitHub 仓库：[juyifanghao/yifulu-clearance-wholesale](https://github.com/juyi
 
 > 本包已交付业务规则、商业级四端界面与候选后端代码，并附本地与 CI 自动化验证门禁。**不是已获业务/法务批准、已完成微信实付、小程序真机或生产运维压测的上线包。** 已有 CI `mysql:8.4` 事务并发测试与本地隔离验证记录，见 `verification/results/`；它们不等于生产验收。未验证边界和未实现外围功能均明确列在文档中。无内置真实商户密钥或默认管理员密码。
 
-## 当前产品状态（2026-11-30 · `main@3d659e6`）
+## 当前项目状态（2026-12-08 · `main@ee9ffd85`）
 
-目前没有老板或业务方签收的书面需求。现有代码已收官第一阶段自营试点演示与商业级 UX 改造（PR #14～#44），当前处于**演示彩排封板 → 老板拍板**节点；综合 B2B vNext 文档是候选设计，不是当前开发承诺。先看 [文档总索引](docs/README.md)、[产品现状与规划](docs/product/00-产品现状与规划.md)、[老板需求确认清单](docs/product/01-老板需求确认清单.md) 和 [第一阶段试点方案草案](docs/product/02-第一阶段试点方案草案.md)。
+目前没有老板或业务方签收的书面需求，现系统仍处于**试点拍板与生产接入前夕**。工程侧已按整体重建规划在 `main` 上落地：**阶段 0** 可执行规格（38 聚合不变量、全量 HTTP 权限矩阵、3 个 TLA+ 协议模型）、**阶段 2** 61 表 `mysql-v2` 关系型主引擎与 PII 在线轮换（`db/migration-v2/V1..V4`）、**阶段 4** 三层设计变量 0 硬编码体系与 W4 112 张零漂移视觉基线、**阶段 5** 阿里云 OSS/S3、短信、Redis 限流与 `deploy/` 生产加固模板，以及 **阶段 6** 权威文档收敛（归档 64 份历史快照至 `docs/archive/`，零删除）。先看 [权威文档总索引](docs/README.md)、[产品现状与规划](docs/product/00-产品现状与规划.md)、[老板需求确认清单](docs/product/01-老板需求确认清单.md) 和 [第一阶段试点方案草案](docs/product/02-第一阶段试点方案草案.md)。
 
 ## 1. 从哪里开始
 
 | 路径 | 内容 |
 |---|---|
-| `docs/README.md` | **文档总索引与权威层级表**（区分活文档、候选 vNext 与历史快照） |
-| `docs/product/00-产品现状与规划.md` | 当前产品判断、试点路线和候选文档状态 |
-| `docs/product/01-老板需求确认清单.md` | 需要业务方确认的问题与记录表 |
-| `docs/product/02-第一阶段试点方案草案.md` | 基于最新已知信息的公司自营试点草案（D1–D9） |
+| [docs/README.md](docs/README.md) | **唯一权威文档总索引**（15 份核心权威文档 + 门禁锁定契约 + `docs/archive/` 历史归档导航） |
+| [docs/product/00-产品现状与规划.md](docs/product/00-产品现状与规划.md) | 当前产品判断、试点路线与代码能力全景 |
+| [docs/product/01-老板需求确认清单.md](docs/product/01-老板需求确认清单.md) | 需要业务方确认的问题与记录表 |
+| [docs/product/02-第一阶段试点方案草案.md](docs/product/02-第一阶段试点方案草案.md) | 基于最新已知信息的公司自营试点草案（D1–D9） |
+| [docs/architecture/01-backend-relational-v2.md](docs/architecture/01-backend-relational-v2.md) | 阶段 2 后端七模块与 61 表 `mysql-v2` 关系型架构、字段级加密与两阶段命令内核 |
+| [docs/architecture/02-frontend-design-tokens.md](docs/architecture/02-frontend-design-tokens.md) | 阶段 4 三层设计变量 0 硬编码体系、前端模块化架构与 W4 112 张视觉零漂移基线 |
+| [docs/architecture/03-specs-gates-and-performance.md](docs/architecture/03-specs-gates-and-performance.md) | 阶段 0 可执行规格（38 聚合/权限矩阵/TLA+）、门禁矩阵与 W6 10k/100k 压测基线 |
+| [docs/operations/01-aliyun-production-deployment.md](docs/operations/01-aliyun-production-deployment.md) | 阶段 5 阿里云部署架构（OSS/S3/短信/Redis/`deploy/` 加固与 8 大 Fail-Fast 红线） |
+| [docs/operations/02-runbook-and-verification.md](docs/operations/02-runbook-and-verification.md) | 运维值班、发布回滚、PII 在线轮换、加密备份恢复与分层验证证据准则 |
 | `tools/pre_pr_check.py` | 本地推前全量门禁与 Git 协作校验入口（策略源见 `tools/git_policy.py`） |
-| `docs/演示手册-混合B2B双板块.md` | 一键本地演示（`python tools/run_demo.py`）与四端分幕操作手册 |
-| `docs/api/openapi.json` | 从 **80 个实际命令**和 record 自动生成的 **117 条路径 / 170 个 Schema** 契约 |
-| `docs/sdd/SDD-000～014*` | 当前 v2.1 实现核心 SDD；`SDD-015/016` 是未签收的 vNext 候选设计 |
-| `docs/04-需求实现验收追踪矩阵.md` | 需求—代码—测试—外部待验收 |
-| `docs/微信接入与资金边界.md` | DIRECT/PARTNER 候选适配与默认关闭门槛 |
-| `docs/01-产品PRD-v1.1-工程评审修订版.md` | 当前 v2.1 内核对应的工程评审版 PRD（非业务签收文件） |
-| `docs/02-四色建模与DDD确认-v1.1.md` | 四条彩色 Mermaid 链路、聚合、状态、事务及不变量 |
+| [docs/演示手册-混合B2B双板块.md](docs/演示手册-混合B2B双板块.md) | 一键本地演示（`python tools/run_demo.py`）与四端分幕操作手册 |
+| [docs/api/openapi.json](docs/api/openapi.json) | 从 **80 个实际命令**和 record 自动生成的 **117 条路径 / 170 个 Schema** 契约 |
+| [docs/sdd/README.md](docs/sdd/README.md) | 门禁锁定的 `SDD-000～014` 核心工程契约；`SDD-015/016` 是未签收的 vNext 候选设计 |
+| [docs/04-需求实现验收追踪矩阵.md](docs/04-需求实现验收追踪矩阵.md) | 需求—代码—测试—外部待验收 |
+| [docs/微信接入与资金边界.md](docs/微信接入与资金边界.md) | DIRECT/PARTNER 候选适配、模拟器护栏与默认关闭门槛 |
+| [docs/01-产品PRD-v1.1-工程评审修订版.md](docs/01-产品PRD-v1.1-工程评审修订版.md) | 当前业务内核对应的工程评审版 PRD（非业务签收文件） |
+| [docs/02-四色建模与DDD确认-v1.1.md](docs/02-四色建模与DDD确认-v1.1.md) | 四条彩色 Mermaid 链路、聚合、状态、事务及不变量 |
 | `verification/results/` | 本轮实际运行日志与机器可读结果（本地生成，不提交 Git） |
 | `clients/mini-program/` | 新独立原生微信小程序，**15 个页面**（5 个 tabBar + 10 个子页） |
 | `clients/admin-web/` | 统一的四角色 Web SPA 源码（`/` PC 商城、`#merchant`、`#supplier`、`#platform`） |

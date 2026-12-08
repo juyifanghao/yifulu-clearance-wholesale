@@ -1,77 +1,94 @@
-# 文档总索引与权威层级（`docs/`）
+# 易富路 B2B 平台权威文档总索引（`docs/`）
 
-> 更新：2026-11-30｜代码基准：`main@3d659e6`（PR #111）
+> 更新：2026-12-08｜代码基准：`main@ee9ffd85`（阶段 0 / 2 / 4 / 5 核心能力已合入主干，阶段 6 文档收敛版）
 >
-> **阅读原则**：所有文档按以下 4 个权威层级划分；当历史快照或候选设计与当前活文档或实际代码冲突时，以**第 1 层活文档 + 实际源码/OpenAPI 导出**为准。遵循仓库规则，历史审计、评审闭环与决策留档**仅标注状态或归档，不直接销毁**。
+> **阅读原则**：本仓库已将原近百份分散文档收敛为 **15 份核心权威文档**（另加受自动化门禁锁定的 `docs/api/` 导出契约与 `docs/sdd/SDD-000`～`016` 专项规范）。所有历史阶段快照、早期草案、审计与复盘文档均已统一加注 `历史快照 / 已归档` 标头并迁入 [docs/archive/](archive/README.md)，**零审计历史被删除**。如归档文档与当前权威文档或源码冲突，一律以**本页列出的权威文档 + 实时源码与 OpenAPI 导出**为准。
 
 ---
 
 ## 一、快速导航：按角色从这里开始
 
-| 我想做什么 | 先看这 1～2 份文档 |
+| 我想做什么 | 先看这 1～2 份权威文档 |
 |---|---|
-| **看当前项目真实阶段、边界与下一步计划** | [产品现状与规划](product/00-产品现状与规划.md) → [第一阶段试点方案草案](product/02-第一阶段试点方案草案.md) |
-| **给老板演示并推进拍板会** | [混合 B2B 双板块演示手册](演示手册-混合B2B双板块.md) + [老板需求确认清单](product/01-老板需求确认清单.md) |
-| **新工程师上手、跑通本地构建与验证** | [仓库总览与验证命令](../README.md) + `python tools/pre_pr_check.py`（Git/PR 硬约束以 `tools/git_policy.py` 为准） |
-| **查真实已上线的 HTTP 接口与写命令** | [API 契约说明](api/README.md) + [openapi.json](api/openapi.json) + [command-registry.json](api/command-registry.json) |
-| **准备真实微信登录、支付与资金上线门禁** | [微信接入与资金边界](微信接入与资金边界.md) + [SDD-013 部署验证回滚及上线门槛](sdd/SDD-013-部署验证回滚及上线门槛.md) |
+| **了解项目当前阶段、边界、未拍板事项与试点路线** | [产品现状与规划](product/00-产品现状与规划.md) → [第一阶段试点方案草案](product/02-第一阶段试点方案草案.md) |
+| **给老板演示并推进 D1–D9 业务拍板** | [混合 B2B 双板块演示手册](演示手册-混合B2B双板块.md) + [老板需求确认清单](product/01-老板需求确认清单.md) |
+| **理解阶段 2 后端七模块与 61 表 `mysql-v2` 关系型架构** | [阶段 2 后端关系型架构](architecture/01-backend-relational-v2.md) + [db/migration-v2/README.md](../db/migration-v2/README.md) |
+| **理解阶段 4 前端设计变量体系与 W4 零漂移视觉基线** | [阶段 4 前端与设计变量架构](architecture/02-frontend-design-tokens.md) + [仓库总览](../README.md) |
+| **查看阶段 0 可执行规格、质量门禁与 W6 压测基线** | [阶段 0 规格、门禁与 W6 性能基线](architecture/03-specs-gates-and-performance.md) |
+| **查真实已上线的 HTTP 接口与写命令契约** | [API 契约说明](api/README.md) + [openapi.json](api/openapi.json) + [command-registry.json](api/command-registry.json) |
+| **准备阿里云生产部署、微信支付上线或应急值班运维** | [阶段 5 阿里云生产化部署架构](operations/01-aliyun-production-deployment.md) + [运维值班、备份恢复与验证手册](operations/02-runbook-and-verification.md) + [微信接入与资金边界](微信接入与资金边界.md) |
 
 ---
 
-## 二、文档权威层级全景
+## 二、15 份核心权威文档全景（Single Source of Truth）
 
-### 第 1 层：当前生效活文档（Single Source of Truth）
+### 1. 总览与产品业务（4 份）
 
-| 文档 | 定位与职责 | 当前说明 |
-|---|---|---|
-| [product/00-产品现状与规划.md](product/00-产品现状与规划.md) | 产品方向、真实能力盘点、验证边界与四阶段推进路线 | **当前产品方向唯一总入口**（尚未由老板书面签收） |
-| [product/01-老板需求确认清单.md](product/01-老板需求确认清单.md) | 老板拍板会待确认问题（Q1–Q5、P1–P9） | 所有结论必须记录确认人与日期 |
-| [product/02-第一阶段试点方案草案.md](product/02-第一阶段试点方案草案.md) | 公司自营试点（A 模式）拆解与决策台账（D1–D9） | 待老板书面签收后进入生产接入 |
-| [product/03-落地执行计划与情景预案.md](product/03-落地执行计划与情景预案.md) | 2026-11-26 → 2027-04-30 执行时间表、强制决策节点、S1–S5 主线与 O1–O11 叠加情景 | **唯一执行时间表**（取代 00 第 4 节路线图；未签收） |
-| [演示手册-混合B2B双板块.md](演示手册-混合B2B双板块.md) | `python tools/run_demo.py` 一键演示与四端分幕脚本 | `tools/run_demo.py` 直接引用该路径 |
-| [微信接入与资金边界.md](微信接入与资金边界.md) | 微信登录、APIv3 直连/服务商配置、密钥边界与禁用红线 | 真实资金接入前必读 |
-| [engineering/retrospectives/2026-11-30-rework-retrospective.md](engineering/retrospectives/2026-11-30-rework-retrospective.md) | 本轮 Bug、返工与重复修改的根因复盘及预防机制 | 历史复盘记录；可执行门禁见 `tools/pre_pr_check.py` 与 `tools/check_delivery.py` |
+| # | 文档 | 职责与当前状态 |
+|---:|---|---|
+| 1 | [docs/README.md](README.md) | **唯一文档权威总入口**与归档导航（本文档） |
+| 2 | [product/00-产品现状与规划.md](product/00-产品现状与规划.md) | 产品方向、真实代码能力盘点、阶段 0/2/4/5/6 现状与验证边界（尚未由老板书面签收） |
+| 3 | [product/01-老板需求确认清单.md](product/01-老板需求确认清单.md) | 老板拍板会待确认问题（Q1–Q5、P1–P9），结论须记确认人与日期 |
+| 4 | [product/02-第一阶段试点方案草案.md](product/02-第一阶段试点方案草案.md) | 公司自营试点（Mode-A）范围拆解与决策台账（D1–D9） |
 
-### 第 2 层：契约导出、领域设计（v2.1 基线）与图示
+### 2. 架构、规格与性能基线（3 份）
 
-| 路径 | 定位与现状 |
-|---|---|
-| [api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)、[api/command-registry.json](api/command-registry.json) | 由 `python tools/verify.py` 从实时 Java 路由与 record 自动导出（当前 **80 个写命令 / 117 条路径 / 170 个 Schema**）；CI 强制零漂移与基线计数校验 |
-| [engineering/ddd-pr00/](engineering/ddd-pr00/README.md)、[ddd-r2-acceptance/](engineering/ddd-r2-acceptance/acceptance.md)、[ddd-r2-naming/](engineering/ddd-r2-naming/README.md)、[phase2-business-audit/](engineering/phase2-business-audit/README.md)、[adr/](engineering/adr/catalog-read-snapshot.md) | DDD 重构与 Phase-2 业务一致性审计档案；每份含自身基线 SHA、发现项与验收记录。按其中登记的状态读取，不代表全部问题仍开放 |
-| [sdd/README.md](sdd/README.md) 与 `docs/sdd/SDD-000`～`014` | 当前 v2.1 核心工程契约与安全不变量（`tools/check_delivery.py` 校验从 `SDD-000` 起连续编号 ≥15 份）。注：PR #14–#41 新增的代发供应商、自营开票、微信发货同步、物流/面单适配器已落地代码与 OpenAPI，待第一阶段拍板后按需补写 SDD |
-| [01-产品PRD-v1.1-工程评审修订版.md](01-产品PRD-v1.1-工程评审修订版.md)、[02-四色建模与DDD确认-v1.1.md](02-四色建模与DDD确认-v1.1.md)、[diagrams/](diagrams/) | 当前 v2.1 内核实现所对应的工程评审版 PRD、四色事件风暴模型与 4 张 Mermaid 源图 |
-| [04-需求实现验收追踪矩阵.md](04-需求实现验收追踪矩阵.md) | FR/AC → SDD → 代码 → 验证状态追踪表（保留显式待验缺口） |
+| # | 文档 | 职责与当前状态 |
+|---:|---|---|
+| 5 | [architecture/01-backend-relational-v2.md](architecture/01-backend-relational-v2.md) | **阶段 2 后端权威架构**：七模块 ArchUnit 边界、61 表 `mysql-v2`（现行 `V1–V4` 与 `V5` 规划）、字段级 AES-256-GCM 加密与盲索引、PII 在线轮换与两阶段命令内核 |
+| 6 | [architecture/02-frontend-design-tokens.md](architecture/02-frontend-design-tokens.md) | **阶段 4 前端权威架构**：四角色 Web SPA 与 15 页小程序、三层设计变量（`00-design-tokens.css`）0 硬编码门禁与 W4 112 张跨端零漂移视觉基线 |
+| 7 | [architecture/03-specs-gates-and-performance.md](architecture/03-specs-gates-and-performance.md) | **阶段 0 规格与 W6 性能基线**：38 聚合状态机/20 条守恒公式、全量 HTTP 权限矩阵、3 个 TLA+ 协议模型、仓库门禁矩阵与 10k/100k 真库压测对比 |
 
-### 第 3 层：综合 B2B 长期候选设计（vNext，未签收、禁止擅自实现）
+### 3. 生产化部署、支付边界与运维演练（4 份）
 
-> 依据 `AGENTS.md` 与 2026-11-22 状态更正：以下文档为**综合 B2B 长期候选设计库**，**不是当前试点承诺或实时接口**，仅在试运营验证需求并获业务/合规书面批准后分步启用。
+| # | 文档 | 职责与当前状态 |
+|---:|---|---|
+| 8 | [operations/01-aliyun-production-deployment.md](operations/01-aliyun-production-deployment.md) | **阶段 5 阿里云部署架构**：双实例 ECS/SLB、RDS MySQL 8.0、Tair/Redis 限流、OSS 公私双桶 S3 SigV4、短信 ACS3、`deploy/` 加固模板与 `ProdConfigFailFastGuard` 8 大红线 |
+| 9 | [operations/02-runbook-and-verification.md](operations/02-runbook-and-verification.md) | **运维与验证手册**：巡检指标、发布回滚 SOP、PII `k1 -> k2` 在线轮换、加密备份恢复演练、标准校验命令与诚实证据分级准则 |
+| 10 | [微信接入与资金边界.md](微信接入与资金边界.md) | 微信登录、APIv3 直连/服务商配置、密钥隔离、模拟器护栏与非收付通资金红线 |
+| 11 | [演示手册-混合B2B双板块.md](演示手册-混合B2B双板块.md) | `python tools/run_demo.py` 一键演示与四端分幕脚本（由 `tools/run_demo.py` 直接引用） |
 
-- [baseline/04-v2.1-to-b2b-p0-delta-migration.md](baseline/04-v2.1-to-b2b-p0-delta-migration.md)（v2.1 到 vNext 差异分析）
-- [baseline/05-b2b-p0-implementation-migration-plan.md](baseline/05-b2b-p0-implementation-migration-plan.md)（候选 PR-01～08 拆分计划；企业采购组织早期原型已归档至 Git Tag `archive/buyer-org-rbac-v2`）
-- [baseline/06-b2b-p0-prd-vnext-dev-baseline.md](baseline/06-b2b-p0-prd-vnext-dev-baseline.md)（候选综合 B2B PRD）
-- [baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md](baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md)（候选追踪矩阵）
-- [sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md](sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md)、[sdd/SDD-016-P0付款验收结算与费用契约-vNext.md](sdd/SDD-016-P0付款验收结算与费用契约-vNext.md)
-- [api/openapi-p0-vnext-proposal.json](api/openapi-p0-vnext-proposal.json)（提案 OpenAPI，非运行路由）
+### 4. 核心领域基线与 SDD 索引（4 份）
 
-### 第 4 层：里程碑快照与历史只读留档（不可当当前状态读取）
-
-| 文档 / 目录 | 历史时期与用途 | 查阅注意事项 |
-|---|---|---|
-| [00-交付与验证报告.md](00-交付与验证报告.md)、[实施验收报告-v2.1.md](实施验收报告-v2.1.md) | 由 `python tools/sync_reports.py --write-docs` 生成的周期性里程碑快照 | 两份内容高度重叠；实时测试结果以本地运行生成的 `verification/results/*summary.json` 和 CI `Quality Gate` 为准 |
-| [验收手册.md](验收手册.md) | 原 v2.0 验收手册框架 | 现行完整命令见 [仓库总览](../README.md) §3–5；其 G 节人工签收仍为上线前待填门禁 |
-| [基线审计报告-当前版.md](基线审计报告-当前版.md) | 2026-11-18（`6f36995`）冻结基线审计快照 | 文件名含“当前版”系历史命名，所列旧缺陷已在后续 PR 中修复，切勿当现状 |
-| [供应商工作台-S01-S05交付与验收报告.md](供应商工作台-S01-S05交付与验收报告.md) 与 [evidence/supplier-console/](evidence/supplier-console/) | 2026-11-21 PR #4 商家工作台改造交付与 Mock 截图 | **术语注意**：此处“供应商工作台”指**商家工作台（`#merchant`）**，不是 PR #15 新增的**合作代发供应商门户（`#supplier`）** |
-| [实施变更记录-v2.1.md](实施变更记录-v2.1.md)、[旧版资产处置与技术取舍.md](旧版资产处置与技术取舍.md)、[traceability.json](traceability.json) | 早期 v2.0/v2.1 演进与取舍留档 | 保留架构取舍依据，细节已被后续 PR 演进覆盖 |
-| [review/01-PRD与四色模型评审闭环.md](review/01-PRD与四色模型评审闭环.md)、[review/02-实现后回归复审.md](review/02-实现后回归复审.md) | 2026-11-18 早期工程自审与回归留档 | 历史评审审计轨迹 |
-| [baseline/01-易富路双板块产品PRD-v1.0.md](baseline/01-易富路双板块产品PRD-v1.0.md)、[baseline/02-易富路双板块四色建模与DDD领域模型-v1.0.md](baseline/02-易富路双板块四色建模与DDD领域模型-v1.0.md)、[baseline/03-业务决策台账与评审签收清单.md](baseline/03-业务决策台账与评审签收清单.md) | 2026-11-15 v1.0 早期草案与首轮评审台账 | 已被 v1.1 与 `docs/product/` 取代，仅作历史决策追溯 |
+| # | 文档 | 职责与当前状态 |
+|---:|---|---|
+| 12 | [01-产品PRD-v1.1-工程评审修订版.md](01-产品PRD-v1.1-工程评审修订版.md) | 当前业务内核对应的工程评审版 PRD v1.1（非老板书面签收文件） |
+| 13 | [02-四色建模与DDD确认-v1.1.md](02-四色建模与DDD确认-v1.1.md) | 四条业务链路（配合 `docs/diagrams/01`～`04.mmd`）、聚合状态、事务边界与不变量 |
+| 14 | [04-需求实现验收追踪矩阵.md](04-需求实现验收追踪矩阵.md) | FR/AC → SDD → 代码 → 验证状态追踪表（显式保留外部待验缺口） |
+| 15 | [sdd/README.md](sdd/README.md) | SDD 专项工程契约总索引（导航下述门禁锁定的 17 份 SDD 规范） |
 
 ---
 
-## 三、常用术语防混淆对照
+## 三、机器门禁锁定的契约与专项规范（原位保留）
+
+以下两类目录由仓库自动化脚本与 CI 门禁强制校验路径与计数，保持原位不动：
+
+- **自动导出 API 契约（`docs/api/`）**：[api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)、[api/command-registry.json](api/command-registry.json)、[api/baseline.json](api/baseline.json)、[api/read-visibility.md](api/read-visibility.md)、[api/request-contracts.md](api/request-contracts.md)、[api/apifox-governance.md](api/apifox-governance.md)。由 `python tools/verify.py` 从实时 Java 路由与 DTO 自动导出（当前 **80 个写命令 / 117 条路径 / 170 个 Schema**），禁止手工编辑生成 JSON/CSV。
+- **专项系统设计文档（`docs/sdd/SDD-000`～`SDD-016`）**：共 17 份连续编号规范（`tools/check_delivery.py` 与 `tools/generate_baseline.py` 强制校验数量与编号连续性）。其中 `SDD-000`～`014` 为现行核心工程契约；[SDD-015](sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md) 与 [SDD-016](sdd/SDD-016-P0付款验收结算与费用契约-vNext.md) 为未签收的综合 B2B 长期候选设计稿，禁止擅自实现。
+- **只读引用保留的 vNext 候选设计（`docs/baseline/06`～`07`）**：[06-b2b-p0-prd-vnext-dev-baseline.md](baseline/06-b2b-p0-prd-vnext-dev-baseline.md) 与 [07-pr00-requirements-interfaces-domain-acceptance-matrix.md](baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md) 因只读目录 `docs/api/README.md` 存在直接相对链接而原位保留，已在顶部明确标注 `历史快照 / 长期候选未签收`。
+
+---
+
+## 四、历史快照归档导航（`docs/archive/`）
+
+共 **64** 份历史阶段文档已通过 `git mv` 完整归档至 [docs/archive/](archive/README.md)（零删除，统一加注 `历史快照 / 已归档` 声明）：
+
+| 归档分类 | 位置 | 涵盖内容 |
+|---|---|---|
+| 里程碑与早期报告 | `docs/archive/milestones/`（7 份） | v2.0/v2.1 交付与验收报告、验收手册、2026-11-18 基线审计快照、早期商家台 S01–S05 报告、变更与资产处置记录 |
+| 历史排期草案 | `docs/archive/product/`（1 份） | 2026-11-26 初版落地执行计划与情景预案草案 |
+| 早期 v1.0 与候选 vNext 基线 | `docs/archive/baseline/`（5 份） | v1.0 PRD/四色模型/决策台账及 vNext 差异与迁移草案（`06`/`07` 因 `docs/api/README.md` 引用原位标注留存） |
+| 早期工程评审 | `docs/archive/review/`（2 份） | 2026-11-18 PRD/模型评审闭环与首轮实现后回归复审 |
+| 旧架构治理盘点 | `docs/archive/arch-governance/`（6 份） | `refactor/arch-governance-v2`（`9707e11`/`3d659e6`）架构治理档案 |
+| 历史工程审计与 ADR | `docs/archive/engineering/`（43 份） | V1 时期 6 份 ADR、DDD PR-00/R2 验收与命名审计、早期 Phase 2/3/4 专项审计、事务诊断、可读性治理台账与 `2026-11-30` 返工复盘 |
+
+---
+
+## 五、常用术语防混淆对照
 
 | 易混称呼 | 权威对应 |
 |---|---|
-| 商家工作台（早期 PR #4 曾叫“供应商工作台 S01–S05”） | `/console/#merchant`，面向销售主体（`SELF_OPERATED` / `FACTORY` / `MERCHANT`） |
-| 合作代发供应商门户（PR #15+） | `/console/#supplier`，面向自营一件代发合作厂（`Supplier`），脱敏隔离订单售价与成本 |
-| 阶段 1～4 / 切片 P1～P5 / 模式 A·B·C | 见 [product/00-产品现状与规划.md](product/00-产品现状与规划.md)（当前唯一产品推进口径） |
-| `PR-00`～`PR-08` / vNext | 见 `docs/baseline/04～07`（长期候选综合 B2B 规划，需试点后按信号解锁） |
+| 商家工作台（早期曾叫“供应商工作台 S01–S05”） | `/console/#merchant`，面向销售主体（`SELF_OPERATED` / `FACTORY` / `MERCHANT`） |
+| 合作代发供应商门户 | `/console/#supplier`，面向自营一件代发合作厂（`Supplier`），脱敏隔离原始售价与非本厂订单 |
+| `mysql`（V1）vs `mysql-v2`（V2） | V1 为存量 `db/migration/V1..V9`（`aggregate_snapshot` 锁定迁移）；V2 为阶段 2 `db/migration-v2/V1..V4`（61 张规范化关系表 + 字段级加密 + 盲索引） |
+| `PR-00`～`PR-08` / vNext | 见 `docs/archive/baseline/04～05`、`docs/baseline/06～07` 及 `SDD-015`/`016`（长期候选综合 B2B 设计，未签收前禁止擅自实现） |
