@@ -1,0 +1,18 @@
+# 黄金场景库已知疑似缺陷登记表
+#
+# 规则：
+# 1. 在录制（record）过程中若发现现系统存在明显不符合业务不变量或契约的行为，
+#    严禁把错误行为直接当成标准答案写死在 golden 中。
+# 2. 必须在对应场景步骤上标注 `knownBug: <id>`，并在此文件登记完整信息：
+#    - id: 唯一编号（例如 BUG-ORACLE-001）
+#    - scenario: 所属场景 ID
+#    - step: 所属步骤 ID
+#    - severity: P0 / P1 / P2
+#    - summary: 简明中文描述
+#    - expected: 期望行为
+#    - actual: 现系统实际观察到的行为
+#    - codeLocation: 疑似缺陷所在代码路径与行号
+# 3. runner 在 replay 时对标注了 `knownBug` 的步骤不会把旧系统错误输出当成标准答案强制判失败。
+
+schemaVersion: 1
+bugs: []

@@ -1,0 +1,306 @@
+id: 04-bank-transfer-voucher-verify
+title: 对公银行转账水单提交、财务驳回与财务核验入账
+description: >
+  覆盖自营商家对公银行转账全流程（payment.create(BANK) → payment.voucher →
+  财务驳回水单 → 买家重传水单 → 财务 verifyBank 确认入账），
+  并验证水单驳回不入账、买家无权审单、核验金额不符被拒等失败分支。
+
+actors:
+  - name: seller
+  - name: buyer
+  - name: reviewer
+    platformRoles: [REVIEWER]
+  - name: finance
+    platformRoles: [FINANCE]
+
+steps:
+  - id: upload_qualification
+    description: 上传自营主体资质
+    actor: seller
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: image/png
+      base64: ${fixtures.pngBase64}
+      purpose: QUALIFICATION
+    expectStatus: 200
+    save:
+      qualificationId: data.id
+
+  - id: upload_product_image
+    description: 上传商品图
+    actor: seller
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: image/png
+      base64: ${fixtures.pngBase64}
+      purpose: PRODUCT
+    expectStatus: 200
+    save:
+      productImgId: data.id
+
+  - id: apply_self_operated_merchant
+    description: 申请自营商家
+    actor: seller
+    method: POST
+    path: /api/commands/merchant.apply
+    body:
+      legalName: 易富路对公自营主体
+      qualificationRef: ${qualificationId}
+      categories: [GENERAL]
+    expectStatus: 200
+    save:
+      merchantId: data.id
+
+  - id: approve_self_operated_merchant
+    description: 审核通过并核定为 SELF_OPERATED（银行对公仅允许自营主体）
+    actor: reviewer
+    method: POST
+    path: /api/commands/merchant.review
+    body:
+      merchantId: ${merchantId}
+      approve: true
+      reason: 核准自营主体
+      payeeRef: oracle-bank-selfop-04
+      sellerType: SELF_OPERATED
+    expectStatus: 200
+
+  - id: create_offer
+    description: 创建自营批发商品
+    actor: seller
+    method: POST
+    path: /api/commands/wholesale.create
+    body:
+      merchantId: ${merchantId}
+      spuId: SPU-BANK-04
+      skuCode: SKU-BANK-04
+      title: 自营对公结算纸箱批
+      category: GENERAL
+      unit: 箱
+      minOrderQty: 10
+      purchaseStep: 10
+      tiers:
+        - threshold: 1
+          unitPriceCents: 2500
+      mixedGroupId: ""
+      deliveryMethods: [SHIP]
+      deliveryFeeCents: 0
+      description: 支持对公转账
+      images: ["${productImgId}"]
+      stock: 100
+    expectStatus: 200
+    save:
+      offerId: data.id
+      offerVersion: data.version
+
+  - id: approve_listing
+    description: 商品审核上架
+    actor: reviewer
+    method: POST
+    path: /api/commands/listing.review
+    body:
+      listingId: ${offerId}
+      expectedContentVersion: ${offerVersion}
+      approve: true
+      reason: 上架通过
+    expectStatus: 200
+
+  - id: checkout_preview
+    description: 买家预览下单（10箱 * 2500分 = 25000分）
+    actor: buyer
+    method: POST
+    path: /api/commands/checkout.preview
+    body:
+      selections:
+        - listingId: ${offerId}
+          quantity: 10
+          quotationId: ""
+      delivery:
+        method: SHIP
+        receiver: 对公采购买家
+        phone: "13800138004"
+        address: 杭州市上城区九堡工业园
+    expectStatus: 200
+    save:
+      quoteId: data.id
+
+  - id: place_order
+    description: 买家创建订单
+    actor: buyer
+    method: POST
+    path: /api/commands/order.place
+    body:
+      checkoutQuoteId: ${quoteId}
+    expectStatus: 200
+    save:
+      orderId: data.id
+
+  - id: create_bank_payment
+    description: 买家选择 BANK 对公转账渠道创建支付单
+    actor: buyer
+    method: POST
+    path: /api/commands/payment.create
+    body:
+      orderId: ${orderId}
+      channel: BANK
+    expectStatus: 200
+    save:
+      paymentId: data.id
+      payeeRef: data.payeeRef
+    assert:
+      - path: data.channel
+        equals: BANK
+      - path: data.state
+        equals: PENDING
+
+  - id: upload_voucher_image_1
+    description: 买家上传首张水单截图
+    actor: buyer
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: image/png
+      base64: ${fixtures.pngBase64}
+      purpose: PAYMENT
+    expectStatus: 200
+    save:
+      voucherImg1: data.id
+
+  - id: submit_voucher_1
+    description: 买家提交首次银行水单（上传水单绝不等于入账）
+    actor: buyer
+    method: POST
+    path: /api/commands/payment.voucher
+    body:
+      paymentId: ${paymentId}
+      evidenceIds: ["${voucherImg1}"]
+      payerNote: 首张模糊水单
+    expectStatus: 200
+    save:
+      voucher1Id: data.id
+    assert:
+      - path: data.state
+        equals: SUBMITTED
+
+  - id: fail_buyer_cannot_verify_bank
+    description: 失败分支：买家试图自行审核银行水单被 403 拒绝
+    actor: buyer
+    method: POST
+    path: /api/commands/payment.verifyBank
+    body:
+      voucherId: ${voucher1Id}
+      approve: true
+      bankReference: FAKE-BUYER-REF-001
+      amountCents: 25000
+      payeeRef: ${payeeRef}
+      receivedAt: ${time.now}
+      note: 买家越权审核
+    expectStatus: 403
+    assert:
+      - path: code
+        equals: FORBIDDEN
+
+  - id: finance_reject_voucher_1
+    description: 失败分支（业务驳回）：财务驳回模糊水单
+    actor: finance
+    method: POST
+    path: /api/commands/payment.verifyBank
+    body:
+      voucherId: ${voucher1Id}
+      approve: false
+      bankReference: REJECT-CHECK-04001
+      amountCents: 0
+      payeeRef: ${payeeRef}
+      receivedAt: null
+      note: 水单金额与回单流水号不清晰，请重传
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: REJECTED
+
+  - id: verify_order_still_unpaid_after_reject
+    description: 水单驳回后订单仍保持待付款与未支付状态
+    actor: buyer
+    method: GET
+    path: /api/resources/orders/${orderId}
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: PENDING_PAYMENT
+      - path: data.paymentState
+        equals: UNPAID
+
+  - id: upload_voucher_image_2
+    description: 买家重新上传清晰回单截图
+    actor: buyer
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: image/png
+      base64: ${fixtures.pngBase64}
+      purpose: PAYMENT
+    expectStatus: 200
+    save:
+      voucherImg2: data.id
+
+  - id: submit_voucher_2
+    description: 买家重新提交银行水单
+    actor: buyer
+    method: POST
+    path: /api/commands/payment.voucher
+    body:
+      paymentId: ${paymentId}
+      evidenceIds: ["${voucherImg2}"]
+      payerNote: 清晰对公回单
+    expectStatus: 200
+    save:
+      voucher2Id: data.id
+    assert:
+      - path: data.state
+        equals: SUBMITTED
+
+  - id: fail_finance_verify_wrong_amount
+    description: 失败分支：财务核验实收金额与订单金额不一致被拒绝
+    actor: finance
+    method: POST
+    path: /api/commands/payment.verifyBank
+    body:
+      voucherId: ${voucher2Id}
+      approve: true
+      bankReference: BANK-REF-WRONG-AMT
+      amountCents: 24999
+      payeeRef: ${payeeRef}
+      receivedAt: ${time.now}
+      note: 少收1分不应通过
+    expectStatus: 422
+
+  - id: finance_approve_voucher_2
+    description: 财务核对真实对公流水与足额金额后确认入账
+    actor: finance
+    method: POST
+    path: /api/commands/payment.verifyBank
+    body:
+      voucherId: ${voucher2Id}
+      approve: true
+      bankReference: BANK-STMT-20261205-001
+      amountCents: 25000
+      payeeRef: ${payeeRef}
+      receivedAt: ${time.now}
+      note: 银行流水核对一致
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: VERIFIED
+
+  - id: verify_order_paid_after_bank_verify
+    description: 确认银行水单核验后订单进入 ACTIVE 且 paymentState=PAID
+    actor: buyer
+    method: GET
+    path: /api/resources/orders/${orderId}
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: ACTIVE
+      - path: data.paymentState
+        equals: PAID

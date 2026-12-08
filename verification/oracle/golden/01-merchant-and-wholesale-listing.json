@@ -1,0 +1,309 @@
+{
+  "scenarioId": "01-merchant-and-wholesale-listing",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "actor": "seller",
+      "description": "卖家上传营业执照资质图片",
+      "method": "POST",
+      "path": "/api/commands/evidence.upload",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "id": "<FILE_1>",
+          "mediaType": "image/png",
+          "ownerId": "<USR_2>",
+          "purpose": "QUALIFICATION",
+          "sha256": "9b42e674f6ab691b6d821ecabf6e27fdcea46a4ea8054813a6d8ee7c4f496a7f",
+          "sizeBytes": 68,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "upload_qualification"
+    },
+    {
+      "actor": "seller",
+      "description": "卖家上传商品展示图片",
+      "method": "POST",
+      "path": "/api/commands/evidence.upload",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "id": "<FILE_2>",
+          "mediaType": "image/png",
+          "ownerId": "<USR_2>",
+          "purpose": "PRODUCT",
+          "sha256": "9b42e674f6ab691b6d821ecabf6e27fdcea46a4ea8054813a6d8ee7c4f496a7f",
+          "sizeBytes": 68,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "upload_product_image"
+    },
+    {
+      "actor": "seller",
+      "description": "卖家提交商家入驻申请",
+      "method": "POST",
+      "path": "/api/commands/merchant.apply",
+      "response": {
+        "data": {
+          "categories": [
+            "GENERAL",
+            "PACKAGING"
+          ],
+          "id": "<MER_1>",
+          "legalName": "黄金场景批发商行",
+          "members": {},
+          "ownerId": "<USR_2>",
+          "payeeRef": "",
+          "qualificationRef": "<FILE_1>",
+          "reason": "",
+          "selfOperated": false,
+          "sellerType": "MERCHANT",
+          "state": "APPLIED",
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "apply_merchant"
+    },
+    {
+      "actor": "seller",
+      "description": "失败分支：未过审商家尝试创建批发商品被拒绝",
+      "method": "POST",
+      "path": "/api/commands/wholesale.create",
+      "response": {
+        "code": "MERCHANT_NOT_ACTIVE",
+        "message": "MERCHANT_NOT_ACTIVE",
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "REJECTED"
+      },
+      "status": 422,
+      "stepId": "fail_create_wholesale_before_approval"
+    },
+    {
+      "actor": "seller",
+      "description": "失败分支：卖家不能自审入驻申请",
+      "method": "POST",
+      "path": "/api/commands/merchant.review",
+      "response": {
+        "code": "FORBIDDEN",
+        "message": "FORBIDDEN",
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "UNKNOWN"
+      },
+      "status": 403,
+      "stepId": "fail_seller_self_review_merchant"
+    },
+    {
+      "actor": "reviewer",
+      "description": "独立审核员审核通过商家准入",
+      "method": "POST",
+      "path": "/api/commands/merchant.review",
+      "response": {
+        "data": {
+          "categories": [
+            "GENERAL",
+            "PACKAGING"
+          ],
+          "id": "<MER_1>",
+          "legalName": "黄金场景批发商行",
+          "members": {},
+          "ownerId": "<USR_2>",
+          "payeeRef": "oracle-merchant-payee-01",
+          "qualificationRef": "<FILE_1>",
+          "reason": "资质齐全，核准入驻",
+          "selfOperated": false,
+          "sellerType": "MERCHANT",
+          "state": "ACTIVE",
+          "version": 1
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "review_merchant_approve"
+    },
+    {
+      "actor": "seller",
+      "description": "商家创建阶梯价批发商品",
+      "method": "POST",
+      "path": "/api/commands/wholesale.create",
+      "response": {
+        "data": {
+          "category": "PACKAGING",
+          "deliveryFeeCents": 600,
+          "deliveryMethods": [
+            "SHIP"
+          ],
+          "description": "10箱起订，每步5箱，满50箱享批发阶梯价",
+          "fulfillmentMode": "COMPANY_WAREHOUSE",
+          "id": "<OFF_1>",
+          "images": [
+            "<FILE_2>"
+          ],
+          "merchantId": "<MER_1>",
+          "minOrderQty": 10,
+          "mixedGroupId": "",
+          "purchaseStep": 5,
+          "skuCode": "SKU-ORACLE-01",
+          "specs": {},
+          "spuId": "SPU-ORACLE-01",
+          "supplierCostCents": null,
+          "supplierId": "",
+          "supplierSkuCode": "",
+          "tiers": [
+            {
+              "threshold": 1,
+              "unitPriceCents": 1800
+            },
+            {
+              "threshold": 50,
+              "unitPriceCents": 1500
+            }
+          ],
+          "title": "黄金场景加厚瓦楞纸箱",
+          "unit": "箱",
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "create_wholesale_offer"
+    },
+    {
+      "actor": "reviewer",
+      "description": "失败分支：商品审核携带不匹配版本号被拒绝",
+      "method": "POST",
+      "path": "/api/commands/listing.review",
+      "response": {
+        "code": "CONTENT_VERSION_CONFLICT",
+        "message": "CONTENT_VERSION_CONFLICT",
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "REJECTED"
+      },
+      "status": 409,
+      "stepId": "fail_review_listing_stale_version"
+    },
+    {
+      "actor": "reviewer",
+      "description": "独立审核员按正确版本号审核通过并上架商品",
+      "method": "POST",
+      "path": "/api/commands/listing.review",
+      "response": {
+        "data": {
+          "contentVersion": 0,
+          "id": "<OFF_1>",
+          "merchantId": "<MER_1>",
+          "publishedAt": "<TIMESTAMP>",
+          "reviewReason": "商品图文与阶梯价核对通过",
+          "scene": "WHOLESALE",
+          "state": "PUBLISHED",
+          "stockId": "<OFF_1>",
+          "targetId": "<OFF_1>",
+          "version": 1
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "review_listing_approve"
+    },
+    {
+      "actor": "anonymous",
+      "description": "公开目录查询已上架批发商品详情",
+      "method": "GET",
+      "path": "/api/catalog/<OFF_1>",
+      "response": {
+        "data": {
+          "availability": "AVAILABLE",
+          "available": 200,
+          "category": "PACKAGING",
+          "contentVersion": 0,
+          "deliveryFeeCents": 600,
+          "deliveryMethods": [
+            "SHIP"
+          ],
+          "description": "10箱起订，每步5箱，满50箱享批发阶梯价",
+          "fulfillmentMode": "COMPANY_WAREHOUSE",
+          "id": "<OFF_1>",
+          "images": [
+            "<FILE_2>"
+          ],
+          "listingVersion": 1,
+          "merchantId": "<MER_1>",
+          "merchantName": "黄金场景批发商行",
+          "minOrderQty": 10,
+          "mixedGroupId": "",
+          "pickupPoints": [],
+          "priceCents": 1800,
+          "purchaseStep": 5,
+          "scene": "WHOLESALE",
+          "sellerType": "MERCHANT",
+          "siblingSkus": [
+            {
+              "availability": "AVAILABLE",
+              "available": 200,
+              "deliveryFeeCents": 600,
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "listingId": "<OFF_1>",
+              "minOrderQty": 10,
+              "mixedGroupId": "",
+              "offerId": "<OFF_1>",
+              "priceCents": 1800,
+              "purchaseStep": 5,
+              "skuCode": "SKU-ORACLE-01",
+              "specs": {},
+              "tiers": [
+                {
+                  "threshold": 1,
+                  "unitPriceCents": 1800
+                },
+                {
+                  "threshold": 50,
+                  "unitPriceCents": 1500
+                }
+              ],
+              "title": "黄金场景加厚瓦楞纸箱",
+              "unit": "箱"
+            }
+          ],
+          "skuCode": "SKU-ORACLE-01",
+          "specs": {},
+          "spuId": "SPU-ORACLE-01",
+          "tiers": [
+            {
+              "threshold": 1,
+              "unitPriceCents": 1800
+            },
+            {
+              "threshold": 50,
+              "unitPriceCents": 1500
+            }
+          ],
+          "title": "黄金场景加厚瓦楞纸箱",
+          "unit": "箱"
+        },
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 200,
+      "stepId": "query_public_catalog_detail"
+    }
+  ],
+  "title": "商家入驻申请、平台审核、创建批发商品与审核上架"
+}
