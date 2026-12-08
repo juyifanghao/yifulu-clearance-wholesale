@@ -401,6 +401,26 @@ public enum RelationalAggregateTable {
         return scopedMerchantColumn;
     }
 
+    /** 判定该表是否具备 order_id 列及其专用索引，可下推按订单 ID 筛选。 */
+    public boolean supportsOrderIdPushdown() {
+        return switch (this) {
+            case PAYMENT_ORDER, SHIPMENT, REFUND_ORDER, AFTER_SALES_CASE, INVOICE_REQUEST, FULFILLMENT_DISPATCH ->
+                true;
+            default -> false;
+        };
+    }
+
+    /** 判定该表是否具备以状态列为前导列的二级覆盖索引（供无商家范围按状态分组统计免回表扫描）。 */
+    public boolean hasLeadingStateIndex() {
+        return switch (this) {
+            case MERCHANT, LISTING, STOCK_RESERVATION, TRADE_ORDER, PAYMENT_ORDER, PAYMENT_VOUCHER,
+                    REFUND_ORDER, AFTER_SALES_CASE, INVOICE_REQUEST, RECONCILIATION, OUTBOX_EVENT,
+                    WECHAT_SHIPPING_SYNC ->
+                true;
+            default -> false;
+        };
+    }
+
     /** 判定给定的筛选条件是否必定命中空集（避免对常量空属性列发出无效 SQL）。 */
     public boolean isStaticallyEmptyFilter(String ownerId, String merchantId, String state) {
         if (ownerId != null && ownerColumn == null && !ownerId.isEmpty()) {

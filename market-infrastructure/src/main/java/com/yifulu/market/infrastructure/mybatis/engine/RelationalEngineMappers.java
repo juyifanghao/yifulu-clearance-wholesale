@@ -29,6 +29,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
 public final class RelationalEngineMappers {
     private static final List<Class<?>> ENGINE_MAPPERS = List.of(
             RelationalEngineQueryMapper.class,
+            RelationalEngineBatchMapper.class,
             RelationalEngineWriteMapper.class,
             RelationalEnginePiiMapper.class);
 

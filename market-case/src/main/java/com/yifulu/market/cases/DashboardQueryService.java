@@ -463,9 +463,14 @@ public final class DashboardQueryService {
             return;
         }
         var tx = context.tx();
-        var requestedQuotes = scanAll(tx, Quotation.class, context.merchantId(), QuotationState.REQUESTED.name());
+        long pendingQuotes = tx.countActionablePendingQuotes(context.merchantId(), context.now())
+                .orElseGet(() -> {
+                    var requestedQuotes = scanAll(
+                            tx, Quotation.class, context.merchantId(), QuotationState.REQUESTED.name());
+                    return actionablePendingQuoteCount(tx, requestedQuotes, context.now());
+                });
         var result = context.result();
-        result.put("pendingQuotes", actionablePendingQuoteCount(tx, requestedQuotes, context.now()));
+        result.put("pendingQuotes", pendingQuotes);
         result.put(
                 "pendingAppointments",
                 stateCount(tx.countByState(Appointment.class, context.merchantId()), AppointmentState.REQUESTED));

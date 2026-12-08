@@ -2,9 +2,19 @@ package com.yifulu.market.infrastructure.mybatis.engine;
 
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
+import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.identity.adapter.repository.AccessContextReadRepository;
+import com.yifulu.market.domain.identity.adapter.repository.RelationalAccessContext;
+import com.yifulu.market.domain.identity.model.valobj.AccessContext;
+import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.infrastructure.mybatis.identity.ActiveSupplierAccessRow;
+import com.yifulu.market.infrastructure.mybatis.identity.RbacMapper;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -13,7 +23,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -24,12 +34,12 @@ import java.util.TreeSet;
 import org.apache.ibatis.session.SqlSession;
 
 /**
- * 关系型主引擎仓储桥接实现（同时实现 {@link Repository} 与 {@link CatalogReadRepository}）。
+ * 关系型主引擎仓储桥接实现（同时实现 {@link Repository}、{@link CatalogReadRepository} 与 {@link AccessContextReadRepository}）。
  *
  * <p>全部读写、行锁、分页游标、唯一占位、公开目录检索、经营看板与窗口对账均在当前事务绑定的单个
- * {@link SqlSession} 内直接操作 V1–V4 61 张关系表，彻底脱离 {@code aggregate_snapshot}。
+ * {@link SqlSession} 内直接操作 V1–V5 61 张关系表，彻底脱离 {@code aggregate_snapshot}。
  */
-final class MyBatisRelationalRepository implements Repository, CatalogReadRepository {
+final class MyBatisRelationalRepository implements Repository, CatalogReadRepository, AccessContextReadRepository {
     private static final int BATCH_CHUNK_SIZE = 200;
 
     private final SqlSession session;
@@ -57,16 +67,7 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
 
     @Override
     public <T extends Aggregate> Map<String, T> findAll(Class<T> type, Collection<String> ids) {
-        if (ids == null || ids.isEmpty()) {
-            return Map.of();
-        }
-        var result = new LinkedHashMap<String, T>();
-        for (String id : ids) {
-            if (id != null && !id.isBlank() && !result.containsKey(id)) {
-                find(type, id).ifPresent(item -> result.put(id, item));
-            }
-        }
-        return Collections.unmodifiableMap(result);
+        return router.findAllByIds(session, type, ids);
     }
 
     @Override
@@ -99,6 +100,7 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public <T extends Aggregate> List<T> query(Class<T> type, Query query) {
         Objects.requireNonNull(query, "query");
         RelationalAggregateTable table = RelationalAggregateTable.of(type);
@@ -106,6 +108,12 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
             return List.of();
         }
         String afterId = query.afterId() == null ? "" : query.afterId();
+        if (type == PickupPoint.class
+                && query.ownerId() == null
+                && query.merchantId() != null
+                && "ACTIVE".equals(query.state())) {
+            return (List<T>) router.listEnabledPickupPointsPage(session, query.merchantId(), afterId, query.limit());
+        }
         List<String> ids = session.getMapper(RelationalEngineQueryMapper.class).selectAggregateIdsByFilter(
                 table, query.ownerId(), query.merchantId(), query.state(), afterId, query.limit());
         if (ids.isEmpty()) {
@@ -145,21 +153,7 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
                         cursorTime,
                         cursorId,
                         query.limit());
-        if (keyRows.isEmpty()) {
-            return new NewestPage<>(List.of(), null);
-        }
-        var entries = new ArrayList<NewestEntry<T>>(keyRows.size());
-        for (KeyTimestampRow keyRow : keyRows) {
-            Optional<T> loaded = find(type, keyRow.id());
-            if (loaded.isPresent()) {
-                long updatedAtMs = toEpochMillis(keyRow.sortTime());
-                entries.add(new NewestEntry<>(loaded.get(), updatedAtMs));
-            }
-        }
-        String nextCursor = entries.size() < query.limit() || entries.isEmpty()
-                ? null
-                : entries.get(entries.size() - 1).cursor();
-        return new NewestPage<>(List.copyOf(entries), nextCursor);
+        return hydrateNewestPage(type, keyRows, query.limit());
     }
 
     @Override
@@ -324,6 +318,137 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
         return Optional.of(List.copyOf(refundIds));
     }
 
+    @Override
+    public Optional<AccessContext> findAccessContext(String userId) {
+        RelationalAccessContext context = router.loadAccessContext(userId)
+                .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+        return Optional.of(context.toAccessContext());
+    }
+
+    @Override
+    public Optional<Set<String>> findActiveSupplierIdsByUser(String userId) {
+        List<ActiveSupplierAccessRow> rows = session.getMapper(RbacMapper.class)
+                .selectActiveSuppliersByUser(userId);
+        if (rows.isEmpty()) {
+            return Optional.of(Set.of());
+        }
+        var ids = new LinkedHashSet<String>(rows.size());
+        for (ActiveSupplierAccessRow row : rows) {
+            ids.add(row.supplierId());
+        }
+        return Optional.of(Collections.unmodifiableSet(ids));
+    }
+
+    @Override
+    public <T extends Aggregate> Optional<NewestPage<T>> queryNewestPageByOrderId(
+            Class<T> type, String orderId, Query query) {
+        Objects.requireNonNull(query, "query");
+        if (orderId == null || orderId.isBlank()) {
+            return Optional.empty();
+        }
+        RelationalAggregateTable table = RelationalAggregateTable.of(type);
+        if (!table.supportsOrderIdPushdown()) {
+            return Optional.empty();
+        }
+        if (table.isStaticallyEmptyFilter(query.ownerId(), query.merchantId(), query.state())) {
+            return Optional.of(new NewestPage<>(List.of(), null));
+        }
+        CompositeCursor cursor = null;
+        if (query.afterId() != null) {
+            cursor = resolveOrderIdNewestCursor(table, orderId, query).orElse(null);
+            if (cursor == null) {
+                return Optional.of(new NewestPage<>(List.of(), null));
+            }
+        }
+        LocalDateTime cursorTime = cursor == null ? null : fromEpochMillis(cursor.updatedAtMs());
+        String cursorId = cursor == null ? null : cursor.aggregateId();
+        List<KeyTimestampRow> keyRows = session.getMapper(RelationalEngineQueryMapper.class)
+                .selectAggregateNewestKeysByOrderId(
+                        table, orderId, query.ownerId(), query.merchantId(), query.state(),
+                        cursor != null, cursorTime, cursorId, query.limit());
+        return Optional.of(hydrateNewestPage(type, keyRows, query.limit()));
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T extends Aggregate> Optional<NewestPage<T>> queryNewestPageBySuppliers(
+            Class<T> type, Set<String> supplierIds, String orderId, String state, String afterId, int limit) {
+        if (type == Shipment.class) {
+            return Optional.of((NewestPage<T>) querySupplierShipmentsPage(supplierIds, orderId, state, afterId, limit));
+        }
+        if (type == FulfillmentDispatch.class) {
+            return Optional.of(
+                    (NewestPage<T>) querySupplierDispatchesPage(supplierIds, orderId, state, afterId, limit));
+        }
+        return Optional.empty();
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T extends Aggregate> Optional<List<T>> findDropshipByOrderIds(
+            Class<T> type, String merchantId, Collection<String> orderIds) {
+        if (type != Shipment.class) {
+            return Optional.empty();
+        }
+        return Optional.of((List<T>) router.findDropshipShipmentsByOrderIds(session, merchantId, orderIds));
+    }
+
+    private NewestPage<Shipment> querySupplierShipmentsPage(
+            Set<String> supplierIds, String orderId, String state, String afterId, int limit) {
+        List<String> normalizedSuppliers = normalizeSortedIds(supplierIds);
+        if (normalizedSuppliers.isEmpty()) {
+            return new NewestPage<>(List.of(), null);
+        }
+        RelationalEngineQueryMapper mapper = session.getMapper(RelationalEngineQueryMapper.class);
+        CompositeCursor cursor = null;
+        if (afterId != null) {
+            cursor = resolveSupplierCursor(afterId,
+                    () -> mapper.selectSupplierShipmentSortTimeById(afterId, normalizedSuppliers, orderId, state))
+                    .orElse(null);
+            if (cursor == null) {
+                return new NewestPage<>(List.of(), null);
+            }
+        }
+        LocalDateTime cursorTime = cursor == null ? null : fromEpochMillis(cursor.updatedAtMs());
+        String cursorId = cursor == null ? null : cursor.aggregateId();
+        List<KeyTimestampRow> keyRows = mapper.selectSupplierShipmentNewestKeys(
+                normalizedSuppliers, orderId, state, cursor != null, cursorTime, cursorId, limit);
+        return hydrateNewestPage(Shipment.class, keyRows, limit);
+    }
+
+    private NewestPage<FulfillmentDispatch> querySupplierDispatchesPage(
+            Set<String> supplierIds, String orderId, String state, String afterId, int limit) {
+        List<String> normalizedSuppliers = normalizeSortedIds(supplierIds);
+        if (normalizedSuppliers.isEmpty()) {
+            return new NewestPage<>(List.of(), null);
+        }
+        RelationalEngineQueryMapper mapper = session.getMapper(RelationalEngineQueryMapper.class);
+        CompositeCursor cursor = null;
+        if (afterId != null) {
+            cursor = resolveSupplierCursor(afterId,
+                    () -> mapper.selectSupplierDispatchSortTimeById(afterId, normalizedSuppliers, orderId, state))
+                    .orElse(null);
+            if (cursor == null) {
+                return new NewestPage<>(List.of(), null);
+            }
+        }
+        LocalDateTime cursorTime = cursor == null ? null : fromEpochMillis(cursor.updatedAtMs());
+        String cursorId = cursor == null ? null : cursor.aggregateId();
+        List<KeyTimestampRow> keyRows = mapper.selectSupplierDispatchNewestKeys(
+                normalizedSuppliers, orderId, state, cursor != null, cursorTime, cursorId, limit);
+        return hydrateNewestPage(FulfillmentDispatch.class, keyRows, limit);
+    }
+
+    @Override
+    public Optional<Long> countActionablePendingQuotes(String merchantId, Instant activeAt) {
+        if (merchantId == null || merchantId.isBlank()) {
+            return Optional.empty();
+        }
+        long count = session.getMapper(RelationalEngineQueryMapper.class)
+                .countActionablePendingQuotes(merchantId, toUtcDateTime(activeAt));
+        return Optional.of(count);
+    }
+
     private TradeDashboardSummary buildTradeDashboardSummary(
             RelationalEngineQueryMapper mapper,
             String merchantId,
@@ -383,12 +508,75 @@ final class MyBatisRelationalRepository implements Repository, CatalogReadReposi
         return Optional.of(new CompositeCursor(toEpochMillis(sortTime), query.afterId()));
     }
 
+    private Optional<CompositeCursor> resolveOrderIdNewestCursor(
+            RelationalAggregateTable table, String orderId, Query query) {
+        Optional<CompositeCursor> parsed = CompositeCursor.tryParse(query.afterId());
+        if (parsed.isPresent()) {
+            return parsed;
+        }
+        LocalDateTime sortTime = session.getMapper(RelationalEngineQueryMapper.class)
+                .selectAggregateSortTimeByIdAndOrderId(
+                        table, query.afterId(), orderId, query.ownerId(), query.merchantId(), query.state());
+        return sortTime == null
+                ? Optional.empty()
+                : Optional.of(new CompositeCursor(toEpochMillis(sortTime), query.afterId()));
+    }
+
+    private Optional<CompositeCursor> resolveSupplierCursor(
+            String afterId, java.util.function.Supplier<LocalDateTime> sortTimeLookup) {
+        Optional<CompositeCursor> parsed = CompositeCursor.tryParse(afterId);
+        if (parsed.isPresent()) {
+            return parsed;
+        }
+        LocalDateTime sortTime = sortTimeLookup.get();
+        return sortTime == null
+                ? Optional.empty()
+                : Optional.of(new CompositeCursor(toEpochMillis(sortTime), afterId));
+    }
+
+    private <T extends Aggregate> NewestPage<T> hydrateNewestPage(
+            Class<T> type, List<KeyTimestampRow> keyRows, int limit) {
+        if (keyRows.isEmpty()) {
+            return new NewestPage<>(List.of(), null);
+        }
+        List<String> ids = keyRows.stream().map(KeyTimestampRow::id).toList();
+        Map<String, T> loadedById = router.findAllByIds(session, type, ids);
+        var entries = new ArrayList<NewestEntry<T>>(keyRows.size());
+        for (KeyTimestampRow keyRow : keyRows) {
+            T loaded = loadedById.get(keyRow.id());
+            if (loaded != null) {
+                entries.add(new NewestEntry<>(loaded, toEpochMillis(keyRow.sortTime())));
+            }
+        }
+        String nextCursor = entries.size() < limit || entries.isEmpty()
+                ? null
+                : entries.get(entries.size() - 1).cursor();
+        return new NewestPage<>(List.copyOf(entries), nextCursor);
+    }
+
     private <T extends Aggregate> List<T> hydrateOrderedList(Class<T> type, List<String> ids) {
-        var items = new ArrayList<T>(ids.size());
+        Map<String, T> loadedById = router.findAllByIds(session, type, ids);
+        var items = new ArrayList<T>(loadedById.size());
         for (String id : ids) {
-            find(type, id).ifPresent(items::add);
+            T item = loadedById.get(id);
+            if (item != null) {
+                items.add(item);
+            }
         }
         return List.copyOf(items);
+    }
+
+    private static List<String> normalizeSortedIds(Set<String> rawIds) {
+        if (rawIds == null || rawIds.isEmpty()) {
+            return List.of();
+        }
+        var sorted = new TreeSet<String>();
+        for (String id : rawIds) {
+            if (id != null && !id.isBlank()) {
+                sorted.add(id.strip());
+            }
+        }
+        return sorted.isEmpty() ? List.of() : List.copyOf(sorted);
     }
 
     private static String escapeLikeKeyword(String keyword) {

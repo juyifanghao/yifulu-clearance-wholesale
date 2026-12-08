@@ -111,8 +111,8 @@ class PaymentRefundVoucherRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(4, migrateResult.migrationsExecuted);
-                assertEquals("4", migrateResult.targetSchemaVersion);
+                assertEquals(5, migrateResult.migrationsExecuted);
+                assertEquals("5", migrateResult.targetSchemaVersion);
 
                 FieldCryptoSupport cryptoSupport = PaymentMysqlTestFixtures.createCryptoSupport();
                 var countingDataSource = new PaymentSqlCountingDataSource(rawPool);

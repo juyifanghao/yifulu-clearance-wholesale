@@ -343,7 +343,7 @@ final class CatalogDetailHydrator {
         var points = new ArrayList<CatalogQueryService.PickupPointView>();
         String cursor = null;
         do {
-            var page = tx.query(PickupPoint.class, new Repository.Query(null, merchantId, "ACTIVE", cursor, 100));
+            var page = tx.query(PickupPoint.class, new Repository.Query(null, merchantId, "ACTIVE", cursor, 500));
             for (var point : page) {
                 if (!point.enabled()) {
                     continue;
@@ -356,7 +356,7 @@ final class CatalogDetailHydrator {
                         point.contactPhone(),
                         point.businessHours()));
             }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            cursor = page.size() == 500 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
         return points;
     }

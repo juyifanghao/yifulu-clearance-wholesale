@@ -138,9 +138,9 @@ public final class ResourceQueryService {
                 return filterOrderId == null || orderIdMatches(row, filterOrderId);
             };
 
-            ReadPage page = scanFiltered(tx, type, listScope.ownerId(), listScope.merchantId(), state, cursor,
-                    DEFAULT_PAGE_LIMIT, newestFirst, predicate,
-                    maskingPolicy.listRowMasker(tx, actor, view, scope));
+            var rowMasker = maskingPolicy.listRowMasker(tx, actor, view, scope);
+            ReadPage page = queryListPage(tx, type, listScope, filterOrderId, state, cursor, newestFirst,
+                    filterReviewerScene, predicate, rowMasker);
             if (view.equals("dispatches")) {
                 return listEnricher.projectDispatchPage(tx, page, dispatchView);
             }
@@ -149,6 +149,35 @@ public final class ResourceQueryService {
             }
             return listEnricher.enrich(tx, actor, view, scope, page);
         });
+    }
+
+    private static ReadPage queryListPage(
+            ReadRepository tx,
+            Class<? extends Aggregate> type,
+            ReadAccessPolicy.ListScope listScope,
+            String filterOrderId,
+            String state,
+            String cursor,
+            boolean newestFirst,
+            boolean filterReviewerScene,
+            Predicate<Aggregate> predicate,
+            Function<Aggregate, ?> rowMasker) {
+        if (newestFirst && filterOrderId != null && !filterReviewerScene) {
+            var pushed = tx.queryNewestPageByOrderId(
+                    type,
+                    filterOrderId,
+                    new Repository.Query(
+                            listScope.ownerId(),
+                            listScope.merchantId(),
+                            blank(state),
+                            blank(cursor),
+                            DEFAULT_PAGE_LIMIT));
+            if (pushed.isPresent()) {
+                return mapNewestPage(pushed.get(), rowMasker);
+            }
+        }
+        return scanFiltered(tx, type, listScope.ownerId(), listScope.merchantId(), state, cursor,
+                DEFAULT_PAGE_LIMIT, newestFirst, predicate, rowMasker);
     }
 
     public RefundPoolAvailability afterSalesPools(Actor buyer, String orderId) {
@@ -176,14 +205,47 @@ public final class ResourceQueryService {
                 ? Set.of(supplierId.strip())
                 : authorization.activeSupplierIds(tx, actor);
         if (view.equals("dispatches")) {
-            var page = scanFiltered(tx, FulfillmentDispatch.class, ownerId, null, state, cursor, DEFAULT_PAGE_LIMIT,
-                    newestFirst,
-                    dispatch -> allowedSuppliers.contains(dispatch.supplierId())
-                            && (filterOrderId == null || dispatch.orderId().equals(filterOrderId)),
-                    FulfillmentDispatch::forSupplierView);
+            if (allowedSuppliers.isEmpty()) {
+                return new ReadPage(List.of(), null);
+            }
+            ReadPage page = null;
+            if (newestFirst) {
+                var pushed = tx.queryNewestPageBySuppliers(
+                        FulfillmentDispatch.class,
+                        allowedSuppliers,
+                        filterOrderId,
+                        blank(state),
+                        blank(cursor),
+                        DEFAULT_PAGE_LIMIT);
+                if (pushed.isPresent()) {
+                    page = mapNewestPage(pushed.get(), FulfillmentDispatch::forSupplierView);
+                }
+            }
+            if (page == null) {
+                page = scanFiltered(tx, FulfillmentDispatch.class, ownerId, null, state, cursor, DEFAULT_PAGE_LIMIT,
+                        newestFirst,
+                        dispatch -> allowedSuppliers.contains(dispatch.supplierId())
+                                && (filterOrderId == null || dispatch.orderId().equals(filterOrderId)),
+                        FulfillmentDispatch::forSupplierView);
+            }
             return listEnricher.projectDispatchPage(tx, page, dispatchView);
         }
         if (view.equals("shipments")) {
+            if (allowedSuppliers.isEmpty()) {
+                return new ReadPage(List.of(), null);
+            }
+            if (newestFirst) {
+                var pushed = tx.queryNewestPageBySuppliers(
+                        Shipment.class,
+                        allowedSuppliers,
+                        filterOrderId,
+                        blank(state),
+                        blank(cursor),
+                        DEFAULT_PAGE_LIMIT);
+                if (pushed.isPresent()) {
+                    return mapNewestPage(pushed.get(), Function.identity());
+                }
+            }
             return scanFiltered(tx, Shipment.class, null, null, state, cursor, DEFAULT_PAGE_LIMIT, newestFirst,
                     shipment -> shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
                             && allowedSuppliers.contains(shipment.supplierId())
@@ -191,6 +253,15 @@ public final class ResourceQueryService {
                     Function.identity());
         }
         return null;
+    }
+
+    private static <T extends Aggregate, R> ReadPage mapNewestPage(
+            ReadRepository.NewestPage<T> pushed, Function<? super T, ? extends R> mapper) {
+        var items = new ArrayList<Object>(pushed.entries().size());
+        for (var entry : pushed.entries()) {
+            items.add(mapper.apply(entry.item()));
+        }
+        return new ReadPage(items, pushed.nextCursor());
     }
 
     private static boolean orderIdMatches(Aggregate row, String filterOrderId) {
