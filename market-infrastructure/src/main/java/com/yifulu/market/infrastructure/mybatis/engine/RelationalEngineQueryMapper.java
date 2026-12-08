@@ -201,13 +201,14 @@ public interface RelationalEngineQueryMapper {
             """)
     List<StateCountRow> countOrdersByStateByMerchant(@Param("merchantId") String merchantId);
 
-    /** 看板平台维度：统计待发货 ACTIVE 订单数（全覆盖索引免回表）。 */
+    /** 看板平台维度：统计公司仓待发货 ACTIVE 订单数（命中 ix_trade_order_state_freight_held 与 ix_order_line_pending_ship）。 */
     @Select("""
             SELECT COUNT(DISTINCT o.id)
             FROM trade_order o FORCE INDEX (ix_trade_order_state_freight_held)
             STRAIGHT_JOIN trade_order_line l FORCE INDEX (ix_order_line_pending_ship) ON l.order_id = o.id
             WHERE o.state = 'ACTIVE'
               AND o.freight_held_cents = 0
+              AND l.fulfillment_mode = 'COMPANY_WAREHOUSE'
               AND l.quantity > l.shipped_qty + l.unshipped_refunded_qty
               AND NOT EXISTS (
                   SELECT 1
@@ -218,7 +219,7 @@ public interface RelationalEngineQueryMapper {
             """)
     long countPendingShipmentsPlatform();
 
-    /** 看板商家维度：统计待发货 ACTIVE 订单数（全覆盖索引免回表）。 */
+    /** 看板商家维度：统计公司仓待发货 ACTIVE 订单数（命中 ix_trade_order_merchant_state_freight_held 与 ix_order_line_pending_ship）。 */
     @Select("""
             SELECT COUNT(DISTINCT o.id)
             FROM trade_order o FORCE INDEX (ix_trade_order_merchant_state_freight_held)
@@ -226,6 +227,7 @@ public interface RelationalEngineQueryMapper {
             WHERE o.merchant_id = #{merchantId}
               AND o.state = 'ACTIVE'
               AND o.freight_held_cents = 0
+              AND l.fulfillment_mode = 'COMPANY_WAREHOUSE'
               AND l.quantity > l.shipped_qty + l.unshipped_refunded_qty
               AND NOT EXISTS (
                   SELECT 1
