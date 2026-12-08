@@ -36,32 +36,32 @@ transitions:
     to: DISABLED
     trigger_type: command
     trigger: PLATFORM_USER_STATUS
-    guard: 平台 ADMIN 操作，禁止停用本人，禁止通过此命令变更其他 ADMIN，且目标账号未匿名注销
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:223-240
+    guard: 平台 ADMIN 操作，禁止停用本人，禁止通过此命令变更其他 ADMIN，且目标账号未匿名注销；停用时同步调用 revokeAllUserSessions 吊销该账号全部既有会话
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:230-250
   - from: DISABLED
     to: ACTIVE
     trigger_type: command
     trigger: PLATFORM_USER_STATUS
     guard: 平台 ADMIN 操作，目标账号非匿名注销墓碑（!isAnonymizedDeleted()）
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:223-240
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:230-250
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command
     trigger: PLATFORM_USER_STATUS
     guard: 平台 ADMIN 对启用态非 ADMIN 账号重复提交 enabled=true，未做同态短路，无条件 tx.save(setEnabled(true)) 递增 version 与 PermissionRevision 并发射 USER_ENABLED，维持 ACTIVE
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:233-237
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:240-247
   - from: DISABLED
     to: DISABLED
     trigger_type: command
     trigger: PLATFORM_USER_STATUS
     guard: 平台 ADMIN 对非注销停用态账号重复提交 enabled=false，未做同态短路，无条件 tx.save(setEnabled(false)) 递增 version 与 PermissionRevision 并发射 USER_DISABLED，维持 DISABLED
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:233-237
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:240-247
   - from: ACTIVE
     to: DISABLED
     trigger_type: command
     trigger: IDENTITY_DELETE_ACCOUNT
     guard: 账号本人确认 DELETE，非末位 ADMIN，无在营/待审商家或供应商绑定，无未完结订单/售后/退款/开票/议价/预约义务；同步吊销全部会话与角色绑定并匿名化（不可逆）
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:241-275
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:251-285
 exits:
   ACTIVE:
     success:
