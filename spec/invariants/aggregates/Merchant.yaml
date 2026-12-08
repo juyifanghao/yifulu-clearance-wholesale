@@ -1,0 +1,139 @@
+code: Merchant
+context: merchant
+sensitive: true
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/merchant/model/aggregate/Merchant.java
+state_enum: market-domain/src/main/java/com/yifulu/market/domain/merchant/model/valobj/MerchantState.java
+owner: 店主账号 ID（UserAccount.id），受 unique_claim(merchantOwner) 约束一人一主体，自动拥有全部商家权限
+merchant: 商家自身 ID（merchantId() 返回 id）
+states:
+  - name: APPLIED
+    description: 已提交入驻申请，待平台审核
+    source: market-domain/src/main/java/com/yifulu/market/domain/merchant/model/valobj/MerchantState.java:10
+  - name: ACTIVE
+    description: 审核通过并正常经营，允许发布商品、接单收款与成员授权
+    source: market-domain/src/main/java/com/yifulu/market/domain/merchant/model/valobj/MerchantState.java:10
+  - name: REJECTED
+    description: 准入审核被驳回，可由店主补充资质后重新提交
+    source: market-domain/src/main/java/com/yifulu/market/domain/merchant/model/valobj/MerchantState.java:10
+  - name: SUSPENDED
+    description: 平台暂停经营，禁止新增交易与商品上架，仍保留 payeeRef 占用与历史履约查询
+    source: market-domain/src/main/java/com/yifulu/market/domain/merchant/model/valobj/MerchantState.java:10
+terminal: []
+transitions:
+  - from: null
+    to: APPLIED
+    trigger_type: command
+    trigger: MERCHANT_APPLY
+    guard: 账号启用、类目合法、资质凭证归属本人且 purpose=QUALIFICATION、占有 unique_claim(merchantOwner)
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:112-155
+  - from: APPLIED
+    to: ACTIVE
+    trigger_type: command
+    trigger: MERCHANT_REVIEW
+    guard: 平台独立审核员（非商家成员），approve=true，payeeRef 非空且通过 MerchantPayeeBindings 全局独占声明，sellerType 在允许范围内；同步初始化默认 Storefront 并写 ReviewRecord
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:157-217
+  - from: APPLIED
+    to: REJECTED
+    trigger_type: command
+    trigger: MERCHANT_REVIEW
+    guard: 平台独立审核员（非商家成员），approve=false 且填写审核理由；写 ReviewRecord
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:157-217
+  - from: REJECTED
+    to: APPLIED
+    trigger_type: command
+    trigger: MERCHANT_RESUBMIT
+    guard: 店主本人操作，重新校验资质凭证与类目，重置 sellerType=MERCHANT 并重新进入待审
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:245-276
+  - from: ACTIVE
+    to: ACTIVE
+    trigger_type: command
+    trigger: MERCHANT_SELLER_TYPE
+    guard: 平台独立审核员变更卖家类型（SELF_OPERATED/FACTORY/MERCHANT），新旧类型不同且在系统允许范围内
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:219-243
+  - from: ACTIVE
+    to: SUSPENDED
+    trigger_type: command
+    trigger: MERCHANT_SUSPEND
+    guard: 平台独立审核员填写停业理由并写 ReviewRecord
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:278-301
+  - from: SUSPENDED
+    to: ACTIVE
+    trigger_type: command
+    trigger: MERCHANT_RESTORE
+    guard: 平台独立审核员填写恢复理由且商家 sellerType 仍处于允许开放范围
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:303-328
+exits:
+  APPLIED:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 平台审核员通过 MERCHANT_REVIEW(approve=true) 核准入驻并绑定唯一 payeeRef
+    failure:
+      status: DEFINED
+      target: REJECTED
+      mechanism: 平台审核员通过 MERCHANT_REVIEW(approve=false) 驳回申请
+    timeout:
+      status: MISSING_EXIT
+      gap_id: GAP-MERCHANT-01
+      reason: 商家准入申请无审核超时提醒或自动关闭任务
+    abandon:
+      status: MISSING_EXIT
+      gap_id: GAP-MERCHANT-02
+      reason: 申请人无法主动撤回待审商家申请，且占用 merchantOwner 唯一占位并阻塞账号注销
+  REJECTED:
+    success:
+      status: DEFINED
+      target: APPLIED
+      mechanism: 店主调用 MERCHANT_RESUBMIT 更新资质与类目后重新送审
+    failure:
+      status: DEFINED
+      target: REJECTED
+      stay_mode: rollback
+      mechanism: 资质或类目不合法时保持 REJECTED
+    timeout:
+      status: DEFINED
+      target: REJECTED
+      stay_mode: no_timeout_semantics
+      mechanism: 驳回态无过期限制，可按需重提或静默放弃
+    abandon:
+      status: DEFINED
+      target: REJECTED
+      stay_mode: quiescent_archive
+      mechanism: 保持 REJECTED 不再重提即可（不阻塞店主注销账号）
+  ACTIVE:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 持续正常经营（可经 MERCHANT_SELLER_TYPE 调整卖家类型）
+    failure:
+      status: DEFINED
+      target: SUSPENDED
+      mechanism: 平台审核员调用 MERCHANT_SUSPEND 暂停违规或异常商家
+    timeout:
+      status: DEFINED
+      target: ACTIVE
+      stay_mode: no_timeout_semantics
+      mechanism: 正常经营主体无自动过期语义
+    abandon:
+      status: DEFINED
+      target: SUSPENDED
+      mechanism: 平台调用 MERCHANT_SUSPEND 暂停经营（注：暂停态缺少永久退店终态，见 GAP-MERCHANT-03）
+  SUSPENDED:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 平台审核员调用 MERCHANT_RESTORE 恢复经营
+    failure:
+      status: DEFINED
+      target: SUSPENDED
+      stay_mode: rollback
+      mechanism: 卖家类型被全局关闭时拒绝恢复，保持 SUSPENDED
+    timeout:
+      status: DEFINED
+      target: SUSPENDED
+      stay_mode: no_timeout_semantics
+      mechanism: 暂停态无自动超时恢复或关店机制
+    abandon:
+      status: MISSING_EXIT
+      gap_id: GAP-MERCHANT-03
+      reason: 缺少商家永久退店/注销终态，暂停商家永久占用 payeeRef 并阻塞店主注销账号

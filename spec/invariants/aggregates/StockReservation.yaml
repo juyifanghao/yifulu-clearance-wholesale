@@ -1,0 +1,107 @@
+code: StockReservation
+context: inventory
+sensitive: false
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/inventory/model/aggregate/StockReservation.java
+state_enum: market-domain/src/main/java/com/yifulu/market/domain/inventory/model/valobj/StockReservationState.java
+owner: 下单买家用户 ID（UserAccount.id）
+merchant: 所属卖家商家 ID（Merchant.id）
+states:
+  - name: RESERVED
+    description: 预占中（绑定订单 ID 与逐库存件数，存在 expiresAt 截止期）
+    source: market-domain/src/main/java/com/yifulu/market/domain/inventory/model/valobj/StockReservationState.java:9
+  - name: CONFIRMED
+    description: 已随支付实收确认扣减库存（终态，不可再次确认或释放）
+    source: market-domain/src/main/java/com/yifulu/market/domain/inventory/model/valobj/StockReservationState.java:9
+  - name: RELEASED
+    description: 已随取消、超时或迟到异常释放预占库存（终态，不可再次确认或释放）
+    source: market-domain/src/main/java/com/yifulu/market/domain/inventory/model/valobj/StockReservationState.java:9
+terminal:
+  - CONFIRMED
+  - RELEASED
+transitions:
+  - from: null
+    to: RESERVED
+    trigger_type: command
+    trigger: ORDER_PLACE
+    guard: 订单创建事务内扣增各 InventoryItem.reserved 后同事务创建 id==orderId 的 RESERVED 预占单
+    source: market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:435-438
+  - from: RESERVED
+    to: RESERVED
+    trigger_type: command
+    trigger: PAYMENT_CREATE
+    guard: 选择对公银行转账时，按 bankVoucherUploadTtl 单调延展 expiresAt（extendDeadline）
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:109-110
+  - from: RESERVED
+    to: RESERVED
+    trigger_type: command
+    trigger: PAYMENT_VOUCHER
+    guard: 首次提交对公银行水单时，按 bankReservationTtl 单调延展 expiresAt（extendDeadline）
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:155-156
+  - from: RESERVED
+    to: CONFIRMED
+    trigger_type: internal
+    trigger: PaymentCases.applyFact
+    guard: 支付实收事实在订单有效支付窗内（hold.isReserved() && order.acceptsPaymentAt(paidAt)），同事务扣减 InventoryItem.onHand/reserved 并加 sold
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:410-415
+  - from: RESERVED
+    to: RELEASED
+    trigger_type: internal
+    trigger: PaymentCases.applyFact
+    guard: 支付实收迟到（!order.acceptsPaymentAt(paidAt)）时释放预占并将订单转入 PAYMENT_EXCEPTION
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:418-422
+  - from: RESERVED
+    to: RELEASED
+    trigger_type: command
+    trigger: ORDER_CANCEL
+    guard: 无未关闭支付单的待付订单取消时，通过 PaymentCases.cancelAndRelease 释放预占
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:474-483
+  - from: RESERVED
+    to: RELEASED
+    trigger_type: command
+    trigger: PAYMENT_CLOSE_UNPAID
+    guard: 独立财务确认银行/测试渠道未付关闭时，释放预占并取消订单
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:466-483
+  - from: RESERVED
+    to: RELEASED
+    trigger_type: job
+    trigger: ReliabilityJobs.expire
+    timeout_transition: true
+    guard: 订单超期且无待核验银行水单/非微信待付时，经 PaymentCases.cancelAndRelease 自动释放预占并取消订单
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:474-483
+  - from: RESERVED
+    to: RELEASED
+    trigger_type: job
+    trigger: WechatPaymentCases.sweep
+    timeout_transition: true
+    guard: 微信补偿扫描（WechatPaymentCases.sweep -> WechatCompensationJob.sweep）关单并二次查单确认 CLOSED（或超过 120s 保护窗确认未创建）后经 PaymentCases.cancelAndRelease 释放预占并取消订单
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:474-483
+  - from: RESERVED
+    to: RELEASED
+    trigger_type: endpoint
+    trigger: WechatPaymentCases.close
+    guard: 买家或平台财务主动调用微信关单接口确权未付后经 PaymentCases.cancelAndRelease 释放预占并取消订单
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:474-483
+  - from: RESERVED
+    to: RELEASED
+    trigger_type: internal
+    trigger: AfterSalesRefundFlow.settleLateExceptionRefund
+    guard: 迟到付款异常退款确认兜底释放残留 RESERVED 预占
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:383-387
+exits:
+  RESERVED:
+    success:
+      status: DEFINED
+      target: CONFIRMED
+      mechanism: 有效支付窗内确认收款事实，由 PaymentCases.applyFact 转为 CONFIRMED 并扣减实物在库
+    failure:
+      status: DEFINED
+      target: RELEASED
+      mechanism: 迟到入账或异常退款时由 PaymentCases.applyFact / settleLateExceptionRefund 释放预占
+    timeout:
+      status: DEFINED
+      target: RELEASED
+      mechanism: ReliabilityJobs.expire / WechatCompensationJob.sweep / PAYMENT_CLOSE_UNPAID 确认未付后释放预占
+    abandon:
+      status: DEFINED
+      target: RELEASED
+      mechanism: ORDER_CANCEL（无待付支付单直接释放；存在待付支付单经 CLOSING 确认未付后释放）

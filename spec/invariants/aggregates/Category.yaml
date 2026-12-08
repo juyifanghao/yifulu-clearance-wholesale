@@ -1,0 +1,89 @@
+code: Category
+context: catalog
+sensitive: false
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/catalog/model/aggregate/Category.java
+state_enum: null
+owner: 空串（平台全局受控类目字典，不归属个人）
+merchant: 空串（平台全局受控类目字典，不归属单一商家）
+states:
+  - name: ACTIVE
+    description: 启用中（enabled=true），允许在声明的 MarketScene（CLEARANCE/WHOLESALE）中使用
+    source: market-domain/src/main/java/com/yifulu/market/domain/catalog/model/aggregate/Category.java:46-49
+  - name: DISABLED
+    description: 已停用（enabled=false），禁止新商家申请、新商品发布与新下单使用该类目
+    source: market-domain/src/main/java/com/yifulu/market/domain/catalog/model/aggregate/Category.java:46-49
+terminal: []
+transitions:
+  - from: null
+    to: ACTIVE
+    trigger_type: command
+    trigger: CATEGORY_SAVE
+    guard: 平台具备 PLATFORM_CATALOG_MANAGE 权限，code 匹配 [A-Z][A-Z0-9_]{1,39}，无父级环路，enabled=true 时父级类目须存在且启用
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:437-490
+  - from: null
+    to: DISABLED
+    trigger_type: command
+    trigger: CATEGORY_SAVE
+    guard: 平台具备 PLATFORM_CATALOG_MANAGE 权限，新建类目时可直接传入 enabled=false 以停用态落库
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:477-486
+  - from: ACTIVE
+    to: DISABLED
+    trigger_type: command
+    trigger: CATEGORY_SAVE
+    guard: 平台具备 PLATFORM_CATALOG_MANAGE 权限，传 enabled=false
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:437-490
+  - from: DISABLED
+    to: ACTIVE
+    trigger_type: command
+    trigger: CATEGORY_SAVE
+    guard: 平台具备 PLATFORM_CATALOG_MANAGE 权限，传 enabled=true 且父级链有效启用无环路
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:437-490
+  - from: ACTIVE
+    to: ACTIVE
+    trigger_type: command
+    trigger: CATEGORY_SAVE
+    guard: 平台具备 PLATFORM_CATALOG_MANAGE 权限，更新启用类目名称、排序、父级或市场场景并维持 ACTIVE
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:437-490
+  - from: DISABLED
+    to: DISABLED
+    trigger_type: command
+    trigger: CATEGORY_SAVE
+    guard: 平台具备 PLATFORM_CATALOG_MANAGE 权限，停用态下传 enabled=false 更新类目名称、排序、父级或市场场景并维持 DISABLED
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:437-490
+exits:
+  ACTIVE:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 持续作为受控商品类目供商家资质与商品目录引用，可经 CATEGORY_SAVE 更新名称/排序/场景
+    failure:
+      status: DEFINED
+      target: DISABLED
+      mechanism: 平台可通过 CATEGORY_SAVE(enabled=false) 停用类目
+    timeout:
+      status: DEFINED
+      target: ACTIVE
+      stay_mode: no_timeout_semantics
+      mechanism: 类目字典无自动过期语义
+    abandon:
+      status: DEFINED
+      target: DISABLED
+      mechanism: 平台调用 CATEGORY_SAVE(enabled=false) 逻辑停用，保留历史商品引用完整性
+  DISABLED:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 平台调用 CATEGORY_SAVE(enabled=true) 重新启用
+    failure:
+      status: DEFINED
+      target: DISABLED
+      mechanism: 停用态拦截新发布与新结算校验；允许经 CATEGORY_SAVE(enabled=false) 更新元数据并维持 DISABLED
+    timeout:
+      status: DEFINED
+      target: DISABLED
+      stay_mode: no_timeout_semantics
+      mechanism: 停用态长期保留供历史订单查询
+    abandon:
+      status: DEFINED
+      target: DISABLED
+      mechanism: 保持 DISABLED 归档（停用态仍可经 CATEGORY_SAVE(enabled=false) 调整类目元数据）

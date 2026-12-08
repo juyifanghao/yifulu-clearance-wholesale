@@ -1,0 +1,101 @@
+code: RoleDefinition
+context: identity
+sensitive: false
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/identity/model/aggregate/RoleDefinition.java
+state_enum: market-domain/src/main/java/com/yifulu/market/domain/identity/model/valobj/AccountLifecycleState.java
+owner: 空串（角色定义归属平台或商家作用域，不归属个人用户）
+merchant: 当 scopeType=MERCHANT 时为所属商家 ID（scopeId），当 scopeType=PLATFORM 时为空串
+states:
+  - name: ACTIVE
+    description: 启用中（enabled=true），其包含的受控权限码对有效 RoleBinding 生效
+    source: market-domain/src/main/java/com/yifulu/market/domain/identity/model/valobj/AccountLifecycleState.java:10
+  - name: DISABLED
+    description: 已停用（enabled=false），禁止新建启用绑定且不再赋予运行时权限
+    source: market-domain/src/main/java/com/yifulu/market/domain/identity/model/valobj/AccountLifecycleState.java:10
+terminal: []
+transitions:
+  - from: null
+    to: ACTIVE
+    trigger_type: internal
+    trigger: AuthorizationCases.ensurePresetRole
+    guard: 系统按需物化平台或商家预设角色定义（PermissionCatalog.preset），缺失时以 enabled=true 持久化落库
+    source: market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:443-465
+  - from: ACTIVE
+    to: ACTIVE
+    trigger_type: internal
+    trigger: AuthorizationCases.ensurePresetRole
+    guard: 已落库启用态预设角色权限集合与 PermissionCatalog.preset 漂移时，调用 role.update(name, permissions, true) 持久化修复权限并维持 ACTIVE
+    source: market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:452-460
+  - from: DISABLED
+    to: ACTIVE
+    trigger_type: internal
+    trigger: AuthorizationCases.ensurePresetRole
+    guard: 已落库历史停用预设角色权限集合与 PermissionCatalog.preset 漂移时，调用 role.update(name, permissions, true) 修复权限并强制恢复 enabled=true 至 ACTIVE
+    source: market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:452-460
+  - from: null
+    to: ACTIVE
+    trigger_type: command
+    trigger: ROLE_CREATE
+    guard: 权限码均来自 PermissionCatalog 且前缀匹配作用域；非店主商家成员须满足权限子集约束；同作用域 roleCode 全局唯一；同步递增 PermissionRevision
+    source: market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:49-100
+  - from: ACTIVE
+    to: DISABLED
+    trigger_type: command
+    trigger: ROLE_UPDATE
+    guard: 仅允许修改自定义角色（禁止修改预设角色 PRESET_ROLE_IMMUTABLE），商家非店主须覆盖旧/新权限子集；同步递增 PermissionRevision
+    source: market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:102-147
+  - from: DISABLED
+    to: ACTIVE
+    trigger_type: command
+    trigger: ROLE_UPDATE
+    guard: 仅允许修改自定义角色，满足作用域权限与子集约束；同步递增 PermissionRevision
+    source: market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:102-147
+  - from: ACTIVE
+    to: ACTIVE
+    trigger_type: command
+    trigger: ROLE_UPDATE
+    guard: 仅允许修改自定义角色，在 enabled=true 下调整名称或权限集合并同步递增 PermissionRevision，维持 ACTIVE
+    source: market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:102-147
+  - from: DISABLED
+    to: DISABLED
+    trigger_type: command
+    trigger: ROLE_UPDATE
+    guard: 仅允许修改自定义角色，在 enabled=false 下调整名称或权限集合并同步递增 PermissionRevision，维持 DISABLED
+    source: market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:102-147
+exits:
+  ACTIVE:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 持续生效；自定义角色可通过 ROLE_UPDATE 调整名称与权限集合并维持 ACTIVE
+    failure:
+      status: DEFINED
+      target: DISABLED
+      mechanism: 自定义角色可通过 ROLE_UPDATE(enabled=false) 停用，立即停止授权生效
+    timeout:
+      status: DEFINED
+      target: ACTIVE
+      stay_mode: no_timeout_semantics
+      mechanism: 角色定义无自动超时语义，长期有效直至管理员调整
+    abandon:
+      status: DEFINED
+      target: DISABLED
+      mechanism: 通过 ROLE_UPDATE(enabled=false) 逻辑停用自定义角色（保留历史审计与 roleCode 占位）
+  DISABLED:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 通过 ROLE_UPDATE(enabled=true) 重新启用自定义角色
+    failure:
+      status: DEFINED
+      target: DISABLED
+      mechanism: 停用态禁止被 ROLE_BINDING(enabled=true) 绑定（ROLE_DISABLED）；允许 ROLE_UPDATE(enabled=false) 维护元数据并维持 DISABLED
+    timeout:
+      status: DEFINED
+      target: DISABLED
+      stay_mode: no_timeout_semantics
+      mechanism: 无自动超时清理，作为历史停用记录保留
+    abandon:
+      status: DEFINED
+      target: DISABLED
+      mechanism: 保持 DISABLED 逻辑归档（停用态仍可经 ROLE_UPDATE 调整名称与权限并保持 DISABLED）

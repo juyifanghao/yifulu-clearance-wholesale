@@ -1,0 +1,348 @@
+code: WechatShippingSync
+context: fulfillment
+sensitive: true
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/WechatShippingSync.java
+state_enum: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/valobj/WechatShippingSyncState.java
+owner: 空串（未覆写 ownerId()，订单买家 ID 保存在 buyerUserId 字段）
+merchant: 所属卖家商家 ID（Merchant.id）
+states:
+  - name: PENDING
+    description: 已入队等待事务外 sweep 向微信上报发货信息（含预约中 uploadInProgress 子状态）
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/valobj/WechatShippingSyncState.java:9
+  - name: SYNCED
+    description: 微信接口已确认接收发货信息（若后续更正物流单号或退款补齐最终发货态可重新排队至 PENDING）
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/valobj/WechatShippingSyncState.java:9
+  - name: SKIPPED_NON_WECHAT
+    description: 非真实微信支付订单无需上报，永久跳过终态
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/valobj/WechatShippingSyncState.java:9
+  - name: SKIPPED_NOT_CONFIGURED
+    description: 入队时未配置微信发货上报凭证，待补齐配置后可由财务经 WECHAT_SHIPPING_RETRY 重置为 PENDING
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/valobj/WechatShippingSyncState.java:9
+  - name: FAILED
+    description: 微信明确返回非零错误码且失败次数 < 8，按指数退避等待自动重试或人工立即重试
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/valobj/WechatShippingSyncState.java:9
+  - name: DEAD
+    description: 连续失败满 8 次或外呼结果未知（WECHAT_SHIPPING_VERIFY_RESULT），退出自动 sweep 等待人工排查与 WECHAT_SHIPPING_RETRY
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/valobj/WechatShippingSyncState.java:9
+terminal:
+  - SYNCED
+  - SKIPPED_NON_WECHAT
+transitions:
+  - from: null
+    to: PENDING
+    trigger_type: job
+    trigger: ReliabilityJobs.dispatch
+    guard: 消费 GOODS_SHIPPED / GOODS_HANDED_OVER / SHIPMENT_TRACKING_CORRECTED 事件，关联有效微信已付支付单且发货上报已配置（若记录已存在且为 SHIPMENT_TRACKING_CORRECTED 且运单字段不一致，enqueueFromOutbox L91-101 防御性调用 updateCorrectedTracking 更新运单并落库）
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:76-153
+  - from: null
+    to: SKIPPED_NON_WECHAT
+    trigger_type: job
+    trigger: ReliabilityJobs.dispatch
+    guard: 非微信支付单、未实付、无交易流水号或未开模拟器时的模拟交易号
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:138-147
+  - from: null
+    to: SKIPPED_NOT_CONFIGURED
+    trigger_type: job
+    trigger: ReliabilityJobs.dispatch
+    guard: 微信实付订单但当前未配置 WECHAT_SHIPPING_UPLOAD_ENABLED 凭证
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:148-151
+  - from: PENDING
+    to: PENDING
+    trigger_type: job
+    trigger: WechatShippingSyncCases.sweep
+    guard: 第一阶段短事务 prepareUpload 调用 beginUpload 预约外呼版本（写 uploadInProgress 标记与 nextAttemptAt=now+300s），若事务外调用期间进程崩溃则库内滞留 PENDING(uploadInProgress) 待 300s 后由 recordUnknown 判 DEAD；此外并发过期回执进入 requeueStaleReport 且命中 current.uploadInProgress() 时调用 requireRepairAfterUpload()（WechatShippingSyncCases.java:360-364）同态持久化维持 PENDING
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:281-331
+  - from: PENDING
+    to: SYNCED
+    trigger_type: job
+    trigger: WechatShippingSyncCases.sweep
+    guard: 事务内 beginUpload 预约版本，事务外调用 WechatShippingPort.upload 返回 accepted=true 后提交 SYNCED
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:204-262
+  - from: PENDING
+    to: FAILED
+    trigger_type: job
+    trigger: WechatShippingSyncCases.sweep
+    guard: 微信返回明确业务拒绝且 attempts+1 < 8，按指数退避（上限 3600s）设置 nextAttemptAt
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:246-252
+  - from: PENDING
+    to: DEAD
+    trigger_type: job
+    trigger: WechatShippingSyncCases.sweep
+    guard: finish() 收到外呼异常/errCode=-1 未知结果（recordUnknown）或第 8 次明确失败，落入 DEAD 并发送死信事件
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:242-251
+  - from: PENDING
+    to: DEAD
+    trigger_type: job
+    trigger: WechatShippingSyncCases.sweep
+    guard: prepareUpload() 发现预约外呼（uploadInProgress）进程崩溃残留满 300s 后再次到期，经 recordUnknown 落入 DEAD（注：缺 payerOpenId 时 L308-310 直接 return null，无整体超时出口，见 GAP-WXSHIP-01）
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:289-292
+  - from: FAILED
+    to: PENDING
+    trigger_type: job
+    trigger: WechatShippingSyncCases.sweep
+    guard: 退避到期后第一阶段短事务 prepareUpload 调用 beginUpload 持久化写入 state=PENDING 与 uploadInProgress 预约标记（nextAttemptAt=now+300s），事务外崩溃时数据库实际滞留 PENDING 而非 FAILED
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/WechatShippingSync.java:167-174
+  - from: FAILED
+    to: SYNCED
+    trigger_type: job
+    trigger: WechatShippingSyncCases.sweep
+    guard: 退避到期后重试上报微信成功
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:171-262
+  - from: FAILED
+    to: DEAD
+    trigger_type: job
+    trigger: WechatShippingSyncCases.sweep
+    timeout_transition: true
+    guard: 指数退避重试至第 8 次失败（nextAttempts >= 8）或外呼结果未知转入 DEAD
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/WechatShippingSync.java:233-248
+  - from: DEAD
+    to: PENDING
+    trigger_type: job
+    trigger: WechatShippingSyncCases.sweep
+    guard: recordUnknown 将部分上报落入 DEAD（awaitingVerification 且 lastUploadAllDelivered==false）时，若订单此时已满足整单发齐且同单其他包裹均已 SYNCED，立即 requeueFinalDelivery 重排最终上报；或同单另一包裹部分回执进入 refreshFinalReport 时唤醒该 DEAD 记录
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:333-343
+  - from: FAILED
+    to: PENDING
+    trigger_type: job
+    trigger: WechatShippingSyncCases.sweep
+    guard: 并发过期回执进入 requeueStaleReport 且满足 canRefreshReport()，单号变化或已具备最终上报条件时重排至 PENDING
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:351-365
+  - from: SYNCED
+    to: PENDING
+    trigger_type: job
+    trigger: WechatShippingSyncCases.sweep
+    terminal_exception: true
+    terminal_exception_reason: 部分上报确认 SYNCED 后若存在并发更正标记（repairRequiredAfterUpload）或订单此时已发齐需补发最终 is_all_delivered 标志，必须重排为 PENDING
+    guard: finish 提交 SYNCED 后触发 repairRequiredAfterUpload、refreshFinalReport 或 requeueStaleReport 重排最终/修复上报
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:253-261
+  - from: PENDING
+    to: PENDING
+    trigger_type: command
+    trigger: WECHAT_SHIPPING_RETRY
+    guard: 处于 waitingForFinalReport()（PENDING && finalReportOnly && !uploadInProgress）时，财务/运维手动重置计数并清除 finalReportOnly 标志立即重排
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/WechatShippingSync.java:250-261
+  - from: FAILED
+    to: PENDING
+    trigger_type: command
+    trigger: WECHAT_SHIPPING_RETRY
+    guard: 平台财务/运维人员手动重置计数与退避时间重新排队
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:264-277
+  - from: DEAD
+    to: PENDING
+    trigger_type: command
+    trigger: WECHAT_SHIPPING_RETRY
+    guard: 平台财务/运维排查确认后手动重置重新上报
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:264-277
+  - from: SKIPPED_NOT_CONFIGURED
+    to: PENDING
+    trigger_type: command
+    trigger: WECHAT_SHIPPING_RETRY
+    guard: 补齐微信发货凭证配置后由财务/运维手动重置补报
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:264-277
+  - from: PENDING
+    to: PENDING
+    trigger_type: command
+    trigger: SHIPMENT_CORRECT_TRACKING
+    guard: 物流单号或快递公司变化时，updateCorrectedTracking -> requeueTracking 重置运单与重试计数维持 PENDING
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:118-127
+  - from: FAILED
+    to: PENDING
+    trigger_type: command
+    trigger: SHIPMENT_CORRECT_TRACKING
+    guard: 物流单号或快递公司变化时，requeueTracking 将非 SKIPPED_NON_WECHAT 的 FAILED 记录重置为 PENDING 重新排队
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/WechatShippingSync.java:263-291
+  - from: DEAD
+    to: PENDING
+    trigger_type: command
+    trigger: SHIPMENT_CORRECT_TRACKING
+    guard: 物流单号或快递公司变化（sameTracking==false）时，requeueTracking 将 DEAD 记录重置为 PENDING 以新运单重新上报
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/WechatShippingSync.java:263-291
+  - from: SKIPPED_NOT_CONFIGURED
+    to: PENDING
+    trigger_type: command
+    trigger: SHIPMENT_CORRECT_TRACKING
+    guard: 物流单号或快递公司变化时，requeueTracking 将非 SKIPPED_NON_WECHAT 的 SKIPPED_NOT_CONFIGURED 记录推进至 PENDING
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/WechatShippingSync.java:263-291
+  - from: SKIPPED_NON_WECHAT
+    to: SKIPPED_NON_WECHAT
+    trigger_type: command
+    trigger: SHIPMENT_CORRECT_TRACKING
+    guard: 非微信支付订单（对公银行或测试通道）包裹更正物流单号且 expressCompany 或 trackingNo 变化时，requeueTracking 保持 SKIPPED_NON_WECHAT 终态但递增 version+1 并持久化写入新运单字段
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/WechatShippingSync.java:263-291
+  - from: SYNCED
+    to: PENDING
+    trigger_type: command
+    trigger: SHIPMENT_CORRECT_TRACKING
+    terminal_exception: true
+    terminal_exception_reason: 买家签收前允许更正一次物流单号，必须重排微信发货信息同步以覆盖旧运单
+    guard: 包裹物流单号更正导致快递公司或单号变化时重新排队补报微信
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:118-127
+  - from: SYNCED
+    to: PENDING
+    trigger_type: internal
+    trigger: WechatShippingSyncCases.refreshLastShipmentAfterRefund
+    terminal_exception: true
+    terminal_exception_reason: 拆分发货订单因退款补齐整单发货完成条件时，必须重报最后一个包裹的 is_all_delivered 终态标志
+    guard: 订单经退款补齐整单发货完成条件时，对最后一个已同步包裹重排最终 is_all_delivered 终态上报
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:368-419
+  - from: FAILED
+    to: PENDING
+    trigger_type: internal
+    trigger: WechatShippingSyncCases.refreshLastShipmentAfterRefund
+    guard: 订单经退款补齐整单发货完成条件且唯一未同步包裹处于 FAILED（canRefreshReport()==true）时，requeueFinalDelivery 重排为 PENDING
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:406-419
+  - from: DEAD
+    to: PENDING
+    trigger_type: internal
+    trigger: WechatShippingSyncCases.refreshLastShipmentAfterRefund
+    guard: 订单经退款补齐整单发货完成条件且唯一未同步包裹处于 DEAD（awaitingVerification && lastUploadAllDelivered==false）时，requeueFinalDelivery 重排为 PENDING
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:406-419
+  - from: PENDING
+    to: PENDING
+    trigger_type: internal
+    trigger: WechatShippingSyncCases.refreshLastShipmentAfterRefund
+    guard: 订单经退款补齐整单发货完成条件时，若存在未分类在途记录（PENDING(uploadInProgress) 且 lastUploadAllDelivered==null）即使 outstandingCount > 1 也无条件执行 tx.save(sync.recordPartialAttempt())；或唯一未同步记录处于普通 PENDING（canRefreshReport()==true 且 acknowledgedPartial==null）时执行 tx.save(current.requeueFinalDelivery(now))，均持久化维持 PENDING（version+1）
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:386-419
+  - from: DEAD
+    to: DEAD
+    trigger_type: internal
+    trigger: WechatShippingSyncCases.refreshLastShipmentAfterRefund
+    guard: 订单经退款补齐整单发货完成条件时，若存在未分类死信记录（DEAD(awaitingVerification) 且 lastUploadAllDelivered==null），即使 outstandingCount > 1 也无条件执行 tx.save(sync.recordPartialAttempt()) 标记部分上报并持久化维持 DEAD（version+1）
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:386-390
+  - from: SYNCED
+    to: PENDING
+    trigger_type: command
+    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
+    terminal_exception: true
+    terminal_exception_reason: 历史退款归属核实后若补齐整单发货完成条件，须同步重排最后一个已同步包裹的 is_all_delivered 上报
+    guard: 平台独立仲裁员核实历史退款归属触发 refreshLastShipmentAfterRefund，满足整单发货完成条件时重排终态上报
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:164-165
+  - from: FAILED
+    to: PENDING
+    trigger_type: command
+    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
+    guard: 历史退款归属核实触发 refreshLastShipmentAfterRefund，唯一未同步包裹处于 FAILED 时重排为 PENDING
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:164-165
+  - from: DEAD
+    to: PENDING
+    trigger_type: command
+    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
+    guard: 历史退款归属核实触发 refreshLastShipmentAfterRefund，唯一未同步包裹处于 DEAD（awaitingVerification && lastUploadAllDelivered==false）时重排为 PENDING
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:164-165
+  - from: PENDING
+    to: PENDING
+    trigger_type: command
+    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
+    guard: 历史退款归属核实触发 refreshLastShipmentAfterRefund，对未分类 PENDING(uploadInProgress) 执行 recordPartialAttempt() 或对唯一未同步普通 PENDING 执行 requeueFinalDelivery(now)，持久化维持 PENDING（version+1）
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:164-165
+  - from: DEAD
+    to: DEAD
+    trigger_type: command
+    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
+    guard: 历史退款归属核实触发 refreshLastShipmentAfterRefund，对未分类 DEAD(awaitingVerification)（lastUploadAllDelivered==null）执行 recordPartialAttempt() 持久化维持 DEAD（version+1）
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:164-165
+  - from: SYNCED
+    to: PENDING
+    trigger_type: command
+    trigger: SHIPMENT_PICKUP
+    terminal_exception: true
+    terminal_exception_reason: 已部分核销的自提包裹完成后续交接并补齐整单发齐条件时，须重排最终 is_all_delivered 上报
+    guard: 自提包裹已有历史核销记录（!old.received().isEmpty()）且本次交接补齐整单发齐条件时，调用 refreshLastShipmentAfterRefund 重排终态上报
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:237-238
+  - from: FAILED
+    to: PENDING
+    trigger_type: command
+    trigger: SHIPMENT_PICKUP
+    guard: 已部分核销自提包裹完成后续交接补齐整单发齐条件，唯一未同步包裹处于 FAILED 时经 refreshLastShipmentAfterRefund 重排为 PENDING
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:237-238
+  - from: DEAD
+    to: PENDING
+    trigger_type: command
+    trigger: SHIPMENT_PICKUP
+    guard: 已部分核销自提包裹完成后续交接补齐整单发齐条件，唯一未同步包裹处于 DEAD（awaitingVerification && lastUploadAllDelivered==false）时重排为 PENDING
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:237-238
+  - from: PENDING
+    to: PENDING
+    trigger_type: command
+    trigger: SHIPMENT_PICKUP
+    guard: 已部分核销自提包裹完成后续交接补齐整单发齐条件，经 refreshLastShipmentAfterRefund 对未分类 PENDING(uploadInProgress) 执行 recordPartialAttempt() 或对唯一未同步普通 PENDING 执行 requeueFinalDelivery(now)，持久化维持 PENDING（version+1）
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:237-238
+  - from: DEAD
+    to: DEAD
+    trigger_type: command
+    trigger: SHIPMENT_PICKUP
+    guard: 已部分核销自提包裹完成后续交接补齐整单发齐条件，经 refreshLastShipmentAfterRefund 对未分类 DEAD(awaitingVerification)（lastUploadAllDelivered==null）执行 recordPartialAttempt() 持久化维持 DEAD（version+1）
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:237-238
+exits:
+  PENDING:
+    success:
+      status: DEFINED
+      target: SYNCED
+      mechanism: WechatShippingSyncCases.sweep 上报微信发货接口成功
+    failure:
+      status: DEFINED
+      target: FAILED | DEAD
+      mechanism: 明确拒绝进 FAILED（第 8 次进 DEAD）；外呼异常/未知结果或预约崩溃进 DEAD
+    timeout:
+      status: MISSING_EXIT
+      gap_id: GAP-WXSHIP-01
+      reason: 当买家 payerOpenId 缺失时 prepareUpload 直接返回 null，不推进状态也不累加失败次数，记录永久滞留 PENDING
+    abandon:
+      status: DEFINED
+      target: DEAD
+      mechanism: 微信合规则强制要求真实微信订单完成发货上报，异常情况退化至 DEAD 供人工处置
+  FAILED:
+    success:
+      status: DEFINED
+      target: SYNCED
+      mechanism: 退避到期自动 sweep 重试或人工 WECHAT_SHIPPING_RETRY 后上报成功
+    failure:
+      status: DEFINED
+      target: DEAD
+      mechanism: 连续失败达到 8 次或发生未知结果后转入 DEAD
+    timeout:
+      status: DEFINED
+      target: DEAD
+      mechanism: 指数退避重试 8 次上限收敛至 DEAD
+    abandon:
+      status: DEFINED
+      target: DEAD
+      mechanism: 达到最大重试次数自动收敛至 DEAD 退出定时轮询
+  DEAD:
+    success:
+      status: DEFINED
+      target: PENDING
+      mechanism: 运维/财务排障后调用 WECHAT_SHIPPING_RETRY 重置为 PENDING；或当原部分上报进入未知态（awaitingVerification 且 lastUploadAllDelivered==false）且后续退款/自提补齐发齐条件或 SHIPMENT_CORRECT_TRACKING 更正单号时，自动经 requeueFinalDelivery/requeueTracking 重排为 PENDING
+    failure:
+      status: DEFINED
+      target: DEAD
+      mechanism: 停留在死信态不再消耗自动 sweep 配额，等待人工介入或触发终态补报/更正单号（未分类死信记录在终态刷新链路中可经 recordPartialAttempt() 持久化自环标记部分上报）
+    timeout:
+      status: DEFINED
+      target: DEAD
+      stay_mode: no_timeout_semantics
+      mechanism: 死信态为静态挂起态，已发射 WECHAT_SHIPPING_SYNC_DEAD 告警事件
+    abandon:
+      status: DEFINED
+      target: DEAD
+      mechanism: 保持 DEAD 作为死信留痕不再自动执行（终态刷新链路对未分类死信记录可持久化执行 recordPartialAttempt() 维持 DEAD）
+  SKIPPED_NOT_CONFIGURED:
+    success:
+      status: DEFINED
+      target: PENDING
+      mechanism: 补齐微信发货配置后调用 WECHAT_SHIPPING_RETRY 重置补报，或更正物流单号（SHIPMENT_CORRECT_TRACKING）时重排为 PENDING
+    failure:
+      status: DEFINED
+      target: SKIPPED_NOT_CONFIGURED
+      stay_mode: rollback
+      mechanism: 未配置凭证时 WECHAT_SHIPPING_RETRY 直接拒绝 WECHAT_SHIPPING_NOT_CONFIGURED
+    timeout:
+      status: DEFINED
+      target: SKIPPED_NOT_CONFIGURED
+      stay_mode: no_timeout_semantics
+      mechanism: 静态跳过态不参与定时轮询
+    abandon:
+      status: DEFINED
+      target: SKIPPED_NOT_CONFIGURED
+      stay_mode: quiescent_archive
+      mechanism: 若业务明确不启用微信发货上报，保持 SKIPPED_NOT_CONFIGURED 留痕

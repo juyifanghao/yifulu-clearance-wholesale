@@ -1,0 +1,425 @@
+# 跨聚合业务守恒规则（机器可读规格）
+# 权威基准：当前代码实现（阶段 0 零行为变更提取），供红队、随机测试、差分验证与阶段 2 重建共用。
+
+rules:
+  - id: CONS-MONEY-01
+    category: money
+    description: 订单总金额等于全部订单行商品金额之和加上运费，全链路采用非负整数分（long *Cents），禁止浮点运算
+    formula: "order.goodsCents == sum(line.goodsCents for line in order.lines) and order.totalCents == order.goodsCents + order.freightCents and order.goodsCents >= 0 and order.freightCents >= 0"
+    aggregates:
+      - TradeOrder
+      - CheckoutQuote
+    fields:
+      - TradeOrder.lines[].goodsCents
+      - TradeOrder.goodsCents
+      - TradeOrder.freightCents
+      - TradeOrder.totalCents
+      - CheckoutQuote.goodsCents
+      - CheckoutQuote.freightCents
+      - CheckoutQuote.totalCents
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:32-37
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/CheckoutQuote.java:24-27
+
+  - id: CONS-MONEY-02
+    category: money
+    description: 支付单金额与关联订单总金额严格相等，累计已退款金额不得超过支付实收金额，且等于所有已成功退款单金额之和
+    formula: "payment.amountCents == order.totalCents and 0 <= payment.refundedCents <= payment.amountCents and sum(refund.amountCents where refund.paymentId == payment.id and refund.state == 'SUCCEEDED') == payment.refundedCents"
+    aggregates:
+      - TradeOrder
+      - PaymentOrder
+      - RefundOrder
+    fields:
+      - TradeOrder.totalCents
+      - PaymentOrder.amountCents
+      - PaymentOrder.refundedCents
+      - PaymentOrder.state
+      - RefundOrder.amountCents
+      - RefundOrder.state
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/PaymentOrder.java:19-21
+      - market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/PaymentOrder.java:103-123
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:194-227
+
+  - id: CONS-MONEY-03
+    category: money
+    description: 订单退款预算（RefundBudget）金额守恒：在途冻结金额与已确认退款金额之和不得超过订单总额，逐行冻结与已退金额不得超过该行商品金额，运费冻结与已退不得超过订单运费
+    formula: "order.refundBudget.held() + order.refundBudget.refunded() <= order.totalCents and forall(l in order.lines): (heldCents[l] + paidCents[l] <= l.goodsCents) and (freightHeld + freightPaid <= order.freightCents)"
+    aggregates:
+      - TradeOrder
+      - AfterSalesCase
+      - RefundOrder
+    fields:
+      - TradeOrder.totalCents
+      - TradeOrder.freightCents
+      - TradeOrder.refundBudget.heldCents
+      - TradeOrder.refundBudget.paidCents
+      - TradeOrder.refundBudget.freightHeld
+      - TradeOrder.refundBudget.freightPaid
+      - AfterSalesCase.allocation
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:55-56
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/valobj/RefundBudget.java:188-227
+
+  - id: CONS-MONEY-04
+    category: money
+    description: 退款预算多池数量守恒：逐行冻结数量与已退数量之和不超过购买数量；已退数量中归属未发货池、在途包裹池与待归属历史池之和不得超过该行已退总数量；已签收池、未发货池、各在途包裹池独立核算互不重算
+    formula: "forall(l in order.lines): (heldQty[l] + paidQty[l] <= l.quantity) and (unshippedRefundedQty[l] + inTransitRefundedQty[l] + pendingQuantity(l) <= paidQty[l]) and (confirmedReceived(l) + unshippedRefundedQty[l] + inTransitRefundedQty[l] + pendingQuantity(l) == paidQty[l])"
+    aggregates:
+      - TradeOrder
+      - AfterSalesCase
+      - Shipment
+    fields:
+      - TradeOrder.refundBudget.heldQty
+      - TradeOrder.refundBudget.paidQty
+      - TradeOrder.refundBudget.unshippedRefundedQty
+      - TradeOrder.refundBudget.inTransitRefundedQty
+      - TradeOrder.refundBudget.pendingAttribution
+      - AfterSalesCase.refundTarget
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/valobj/RefundBudget.java:82-92
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/valobj/RefundBudget.java:122-125
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/valobj/RefundBudget.java:207-208
+      - market-domain/src/main/java/com/yifulu/market/domain/aftersales/service/RefundTargetPolicy.java:37-81
+
+  - id: CONS-MONEY-05
+    category: money
+    description: 运费仅在订单存在运费（order.freightCents > 0）、整单未发货且本次售后申请覆盖全部剩余未退件数时才允许退还，且每笔订单运费最多退还一次；免运费订单（order.freightCents == 0）即使传入 includeFreight=true 也退化为不退运费（allocation.freightCents == 0）且不触发整单未发资格校验
+    formula: "((includeFreight == true and order.freightCents > 0) implies (forall(l in order.lines): order.shipped[l] == 0 and requestedQty[l] == l.quantity - unshippedRefundedQty[l]) and (order.freightCents - freightHeld - freightPaid > 0) and afterSalesCase.allocation.freightCents == order.freightCents - freightHeld - freightPaid) and (order.freightCents == 0 implies afterSalesCase.allocation.freightCents == 0)"
+    aggregates:
+      - TradeOrder
+      - AfterSalesCase
+    fields:
+      - TradeOrder.shipped
+      - TradeOrder.freightCents
+      - TradeOrder.refundBudget.freightHeld
+      - TradeOrder.refundBudget.freightPaid
+      - AfterSalesCase.allocation.freightCents
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:81-91
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/valobj/RefundBudget.java:221-222
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java:112-115
+
+  - id: CONS-MONEY-06
+    category: money
+    description: 外部支付流水号与银行回单（paymentProvider）、外部退款流水号（refundProvider）、微信外部商户单号（wxPayment/wxRefund）以及税务蓝红票号（taxInvoiceNo，并跨检历史 invoiceNo/redFlushInvoiceNo）与电子发票 PDF 附件（taxInvoiceFile/taxInvoiceContent）均通过 unique_claim 命名空间保证全局仅能核销绑定一次，禁止重复入账或重复核销
+    formula: "unique(unique_claim['paymentProvider', hash(channel + ':' + payeeRef + ':' + normTradeNo)] -> paymentOrder.id) and unique(unique_claim['refundProvider', hash(channel + ':' + payeeRef + ':' + normRefundNo)] -> refundOrder.id) and unique(unique_claim['wxPayment', outTradeNo] -> paymentOrder.id) and unique(unique_claim['wxRefund', outRefundNo] -> refundOrder.id) and unique(unique_claim['taxInvoiceNo', invoiceNo] -> (invoiceRequest.id + ':' + invoiceRequest.version)) and absent(unique_claim['invoiceNo', invoiceNo], unique_claim['redFlushInvoiceNo', invoiceNo]) and unique(unique_claim['taxInvoiceFile', evidence.id] -> invoiceRequest.id) and unique(unique_claim['taxInvoiceContent', evidence.sha256] -> invoiceRequest.id)"
+    aggregates:
+      - PaymentOrder
+      - PaymentVoucher
+      - RefundOrder
+      - InvoiceRequest
+      - Evidence
+    fields:
+      - PaymentOrder.providerTradeNo
+      - PaymentVoucher.bankReference
+      - RefundOrder.providerRefundNo
+      - InvoiceRequest.invoiceNo
+      - InvoiceRequest.redFlushInvoiceNo
+      - Evidence.id
+      - Evidence.sha256
+      - unique_claim.claim_namespace
+    sources:
+      - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:111-113
+      - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:394-405
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:228-246
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:397-501
+      - market-case/src/main/java/com/yifulu/market/cases/InvoiceDocumentBindings.java:26-50
+      - market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcRepository.java:78-106
+
+  - id: CONS-MONEY-07
+    category: money
+    description: 一笔交易订单仅归属唯一卖家与唯一合法收款主体（payeeRef），结算快照（checkoutQuote）与清仓议价单（quotationUse）各只能消费转单一次，在营/暂停商家的收款账户引用全局独占（merchantPayee，按去空格转大写后哈希）
+    formula: "count(distinct line.merchantId for line in order.lines) == 1 and unique(unique_claim['checkoutQuote', quote.id] -> order.id) and unique(unique_claim['quotationUse', quotation.id] -> order.id) and unique(unique_claim['merchantPayee', hash(upper(strip(payeeRef)))] -> merchant.id)"
+    aggregates:
+      - Merchant
+      - CheckoutQuote
+      - Quotation
+      - TradeOrder
+    fields:
+      - TradeOrder.merchantId
+      - TradeOrder.payeeRef
+      - CheckoutQuote.id
+      - Quotation.id
+      - Merchant.payeeRef
+    sources:
+      - market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:182-198
+      - market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:421-422
+      - market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:606-608
+      - market-case/src/main/java/com/yifulu/market/cases/MerchantPayeeBindings.java:50-59
+
+  - id: CONS-MONEY-08
+    category: money
+    description: 自营订单处于待开票（REQUESTED）或已开蓝票（ISSUED）时，发票金额等于净已付金额（总额减去已退金额），在途退款期间禁止申请或开具发票；已开具发票的订单一旦确认退款必须在同事务内标记 RED_FLUSH_REQUIRED 且保留原蓝票 amountCents 不变（以支撑后续全额红冲核验），待开票申请自动 REJECTED；红冲登记金额必须等于原蓝票全额且红蓝票号不可重复
+    formula: "(invoice.state in {'REQUESTED', 'ISSUED'} implies invoice.amountCents == order.totalCents - order.refundBudget.refunded()) and (invoice.state in {'RED_FLUSH_REQUIRED', 'RED_FLUSH_PENDING_VERIFICATION', 'RED_FLUSHED'} implies invoice.amountCents == issuedBlueAmountCents) and (invoice.state == 'ISSUED' and refundConfirmed implies next(invoice.state) == 'RED_FLUSH_REQUIRED') and (invoice.state == 'RED_FLUSHED' implies actualRedAmountCents == invoice.amountCents and redFlushInvoiceNo != invoiceNo)"
+    aggregates:
+      - TradeOrder
+      - RefundOrder
+      - InvoiceRequest
+    fields:
+      - TradeOrder.totalCents
+      - TradeOrder.refundBudget.held
+      - TradeOrder.refundBudget.refunded
+      - InvoiceRequest.amountCents
+      - InvoiceRequest.state
+      - InvoiceRequest.invoiceNo
+      - InvoiceRequest.redFlushInvoiceNo
+    sources:
+      - market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:105-116
+      - market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:184-187
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:391-406
+      - market-domain/src/main/java/com/yifulu/market/domain/invoice/model/aggregate/InvoiceRequest.java:90-95
+      - market-domain/src/main/java/com/yifulu/market/domain/invoice/model/aggregate/InvoiceRequest.java:198-213
+      - market-domain/src/main/java/com/yifulu/market/domain/invoice/model/aggregate/InvoiceRequest.java:259-260
+
+  - id: CONS-INV-01
+    category: inventory
+    description: 库存三量守恒：在库量（onHand）、预占量（reserved）、已售量（sold）非负，预占量不超过在库量；可售量等于在库减预占（历史待成色复核或待复盘期间对外强制归零）；确认付款原子同步减 onHand、减 reserved、加 sold
+    formula: "item.onHand >= 0 and item.reserved >= 0 and item.reserved <= item.onHand and item.sold >= 0 and item.available() == (0 if (item.conditionReviewPending() or (item.legacyStocktake != null and item.legacyStocktake.requiresRecount())) else (item.onHand - item.reserved))"
+    aggregates:
+      - InventoryItem
+      - StockReservation
+    fields:
+      - InventoryItem.onHand
+      - InventoryItem.reserved
+      - InventoryItem.sold
+      - InventoryItem.legacyStocktake
+      - StockReservation.quantities
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/inventory/model/aggregate/InventoryItem.java:96-101
+      - market-domain/src/main/java/com/yifulu/market/domain/inventory/model/aggregate/InventoryItem.java:139-173
+
+  - id: CONS-INV-02
+    category: inventory
+    description: 同一库存预占单（StockReservation）只能从 RESERVED 迁移一次至 CONFIRMED 或 RELEASED，禁止重复确认或重复释放；所有处于 RESERVED 状态的预占单数量汇总等于对应库存聚合的 reserved 字段
+    formula: "forall(r in StockReservation): transitions(r.state) subset_of {RESERVED->CONFIRMED, RESERVED->RELEASED} and forall(s in InventoryItem): sum(r.quantities[s.id] where r.state == 'RESERVED') == s.reserved"
+    aggregates:
+      - InventoryItem
+      - StockReservation
+      - TradeOrder
+    fields:
+      - StockReservation.state
+      - StockReservation.quantities
+      - InventoryItem.reserved
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/inventory/model/aggregate/StockReservation.java:48-57
+      - market-infrastructure/src/main/java/com/yifulu/market/infrastructure/adapter/repository/TransactionalPaymentReservationRepository.java:22-39
+
+  - id: CONS-INV-03
+    category: inventory
+    description: 外部支付或退款结果未知（UNKNOWN / 非终态 / 预下单 120s 保护窗内 404）时，严禁当作成功放货或当作失败释放库存/退款预算，必须保留原预占与原外部商户单号待补偿查单收敛
+    formula: "(wechatCloseQuery not in {'SUCCESS', 'CLOSED'} implies order.state == 'CLOSING' and reservation.state == 'RESERVED') and (wechatRefundOutcome == 'UNKNOWN' implies refund.state == 'UNKNOWN' and order.refundBudget.held() unchanged and outRefundNo unchanged)"
+    aggregates:
+      - TradeOrder
+      - PaymentOrder
+      - RefundOrder
+      - StockReservation
+    fields:
+      - TradeOrder.state
+      - TradeOrder.refundBudget
+      - PaymentOrder.state
+      - PaymentOrder.prepayRequestedAt
+      - RefundOrder.state
+      - StockReservation.state
+    sources:
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:267-303
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:323-347
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:515-532
+
+  - id: CONS-INV-04
+    category: inventory
+    description: 清仓物理资产通过 physicalAsset 唯一占位防止同一实物重复建批；不可补货清仓库存（replenishable=false）禁止超过退货返仓配额正向补货，整批买断（TAKE_ALL）禁止负向减库存
+    formula: "unique(unique_claim['physicalAsset', hash(merchantId + ':' + upper(strip(assetRef)))] -> clearanceLot.id) and (not item.replenishable and delta > 0 implies delta <= item.refundRestockQuota) and (lot.saleMode == 'TAKE_ALL' implies delta >= 0)"
+    aggregates:
+      - ClearanceLot
+      - InventoryItem
+    fields:
+      - ClearanceLot.assets[].assetRef
+      - ClearanceLot.saleMode
+      - InventoryItem.replenishable
+      - InventoryItem.refundRestockQuota
+    sources:
+      - market-case/src/main/java/com/yifulu/market/cases/ClearanceListingFlow.java:159-167
+      - market-domain/src/main/java/com/yifulu/market/domain/inventory/model/aggregate/InventoryItem.java:182-197
+      - market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:536-541
+
+  - id: CONS-INV-05
+    category: inventory
+    description: 返仓配额（refundRestockQuota + frozenLegacyRestockQuota）不得超过累计已售数量（sold），也不得超过对应已退回实物/未发取消件数；已签收退货退款不自动增加 onHand，须人工质检后在配额内调增且清仓退货自动下架挂牌复审成色
+    formula: "item.refundRestockQuota >= 0 and item.frozenLegacyRestockQuota >= 0 and (item.refundRestockQuota + item.frozenLegacyRestockQuota <= item.sold) and (returnRefundConfirmed implies delta(item.onHand) == 0 and delta(item.refundRestockQuota) == returnedQty)"
+    aggregates:
+      - InventoryItem
+      - AfterSalesCase
+      - TradeOrder
+      - Listing
+    fields:
+      - InventoryItem.sold
+      - InventoryItem.onHand
+      - InventoryItem.refundRestockQuota
+      - InventoryItem.frozenLegacyRestockQuota
+      - AfterSalesCase.allocation.quantities
+      - Listing.state
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/inventory/model/aggregate/InventoryItem.java:98-100
+      - market-domain/src/main/java/com/yifulu/market/domain/inventory/model/aggregate/InventoryItem.java:174-181
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:263-269
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:180-205
+
+  - id: CONS-AUTH-01
+    category: permission
+    description: 操作人身份（Actor）只能来自服务端已校验未吊销且未过期的 Bearer Session（或供应商专用 API 密钥哈希常量时间比对），且对应账号必须处于启用状态，严禁采信客户端请求体传入的 actorId、tenantId 或角色
+    formula: "actor.userId == session.ownerId where session.id == sha256(bearerToken) and not session.revoked and now < session.expiresAt and userAccount[actor.userId].enabled == true"
+    aggregates:
+      - Session
+      - UserAccount
+      - Supplier
+    fields:
+      - Session.id
+      - Session.ownerId
+      - Session.revoked
+      - Session.expiresAt
+      - UserAccount.enabled
+      - Supplier.apiKeyHash
+      - Supplier.state
+    sources:
+      - market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java:226-237
+      - market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java:354-356
+      - market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:183-193
+      - market-case/src/main/java/com/yifulu/market/cases/AccessPolicy.java:42-53
+      - market-case/src/main/java/com/yifulu/market/cases/SupplierDropshipFlow.java:110-118
+
+  - id: CONS-AUTH-02
+    category: permission
+    description: 写命令幂等回执（CommandReceipt）重放或异常恢复时，必须重新执行当前身份认证（authenticate）与当前授权守卫（guard 或 receiptGuard），并校验请求参数指纹与返回类型一致，禁止跳过现时鉴权直接吐出历史结果
+    formula: "onReplay(receipt) implies authenticate(tx, actor) and (receiptGuard(tx, committed) if receiptGuard != null else guard(tx)) and receipt.fingerprint == requestFingerprint and receipt.resultType == expectedType"
+    aggregates:
+      - CommandReceipt
+      - UserAccount
+      - RoleBinding
+      - RoleDefinition
+    fields:
+      - CommandReceipt.id
+      - CommandReceipt.ownerId
+      - CommandReceipt.fingerprint
+      - CommandReceipt.resultType
+      - UserAccount.enabled
+      - RoleBinding.enabled
+    sources:
+      - market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:317-323
+      - market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:338-345
+      - market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:402-418
+
+  - id: CONS-AUTH-03
+    category: permission
+    description: 敏感资金与仲裁操作强制双人独立复核（Maker-Checker）：退款审批/确认/异常收口/取消人不得为买家本人、不得为商家成员；退款审批/确认/异常收口人不得等于退款申请人（requestedBy；历史空值时回溯 AfterSalesCase.timeline 最近 REFUND_REQUESTED 发起人）；微信异常退款线下收口（WECHAT_REFUND_ABNORMAL_RESOLVE）若操作人等于原微信授权人（authorizedBy），仅允许在原申请人（requestedBy）自身具备 PLATFORM_PAYMENT_VERIFY 权限时放行，否则必须由第二名独立财务执行二次独立复核（REFUND_CANCEL 仅拦截买家与商家成员，不限制 canceller != requestedBy）；银行水单核验、银行直认、关单未付、自营开票/红冲与平台仲裁同样隔离利益相关方
+    formula: "refundApprover != refund.ownerId and not isMerchantMember(refundApprover, refund.merchantId) and (effectiveRequester(refund, afterSalesCase) == '' or refundApprover != effectiveRequester(refund, afterSalesCase)) and (onAbnormalResolve and refund.authorizedBy == refundApprover implies (refund.requestedBy != '' and hasPlatformPermission(refund.requestedBy, PLATFORM_PAYMENT_VERIFY))) and voucherReviewer != voucher.ownerId and not isMerchantMember(voucherReviewer, voucher.merchantId)"
+    aggregates:
+      - RefundOrder
+      - PaymentVoucher
+      - PaymentOrder
+      - AfterSalesCase
+      - InvoiceRequest
+      - RoleBinding
+    fields:
+      - RefundOrder.ownerId
+      - RefundOrder.merchantId
+      - RefundOrder.requestedBy
+      - RefundOrder.authorizedBy
+      - AfterSalesCase.timeline
+      - PaymentVoucher.ownerId
+      - PaymentVoucher.reviewedBy
+      - InvoiceRequest.issuedBy
+      - InvoiceRequest.redFlushedBy
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/RefundOrder.java:29-33
+      - market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/RefundOrder.java:92-128
+      - market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/PaymentVoucher.java:40-54
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:114-116
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:151-170
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:442-448
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:470-475
+      - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:244-246
+      - market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:180-182
+
+  - id: CONS-AUTH-04
+    category: permission
+    description: 商家非店主成员授权遵循最小权限子集原则（ROLE_BINDING 启用授予与 MERCHANT_MEMBER 成员调整均禁止操作本人，ROLE_BINDING 允许非店主停用自身既有绑定），平台最后一个有效 ADMIN 账号不可被解绑或自行注销，权限变更必须同事务递增对应作用域的 PermissionRevision
+    formula: "(actor != merchant.ownerId implies grantedPermissions subset_of actorMerchantPermissions and ((roleBindingEnable or merchantMemberChange) implies targetUser != actor)) and count(activeAdminBindings) >= 1 and (roleOrBindingChanged implies next(permissionRevision.revision) == prev.revision + 1)"
+    aggregates:
+      - RoleDefinition
+      - RoleBinding
+      - PermissionRevision
+      - UserAccount
+      - Merchant
+    fields:
+      - RoleDefinition.permissions
+      - RoleBinding.enabled
+      - PermissionRevision.revision
+      - Merchant.ownerId
+      - UserAccount.enabled
+    sources:
+      - market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:54-69
+      - market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:204-218
+      - market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:535-556
+      - market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:247-251
+
+  - id: CONS-FUL-01
+    category: fulfillment
+    description: 订单级发货、收货与退款数量守恒：逐行已发货量与未发已退量之和不超过下单数量，已收货量与在途已退量之和不超过已发货量；存在未完结在途售后冻结预算时严禁新发货与新收货/自提核销
+    formula: "forall(l in order.lines): (order.shipped[l] + order.refundBudget.unshippedRefundedQty[l] <= l.quantity) and (order.received[l] + order.refundBudget.inTransitRefundedQty[l] <= order.shipped[l]) and (order.refundBudget.held() > 0 implies forbid(ship, receive, pickup))"
+    aggregates:
+      - TradeOrder
+      - Shipment
+      - AfterSalesCase
+    fields:
+      - TradeOrder.lines[].quantity
+      - TradeOrder.shipped
+      - TradeOrder.received
+      - TradeOrder.refundBudget.unshippedRefundedQty
+      - TradeOrder.refundBudget.inTransitRefundedQty
+      - TradeOrder.refundBudget.held
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:45-54
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:143-156
+      - market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:179-201
+      - market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:330-334
+
+  - id: CONS-FUL-02
+    category: fulfillment
+    description: 包裹级收货与在途退款守恒：同一包裹逐行已签收数量与在途已退数量之和不得超过该包裹发货数量，累计收货值单调不减，且同一包裹严禁混装不同履约主体（公司仓与供应商或不同供应商）
+    formula: "forall(p in Shipment, l in p.quantities): (p.received[l] >= 0 and p.inTransitRefunded[l] >= 0 and p.received[l] + p.inTransitRefunded[l] <= p.quantities[l]) and count(distinct (line.fulfillmentMode, line.supplierId) for line in p.lines) == 1"
+    aggregates:
+      - Shipment
+      - TradeOrder
+    fields:
+      - Shipment.quantities
+      - Shipment.received
+      - Shipment.inTransitRefunded
+      - Shipment.fulfillmentMode
+      - Shipment.supplierId
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:82-84
+      - market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:144-170
+      - market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:190-205
+
+  - id: CONS-FUL-03
+    category: fulfillment
+    description: 供应商代发派单数量与隔离守恒：同一订单对每个代发供应商仅通过 orderSupplierDispatch 唯一生成一张派单，逐行已发与未发已退之和不超过派单数量，且代发商品严禁配置或履约门店自提（PICKUP）
+    formula: "unique(unique_claim['orderSupplierDispatch', order.id + ':' + supplierId] -> dispatch.id) and forall(l in dispatch.lines): (dispatch.shipped[l] + dispatch.refunded[l] <= l.quantity) and (fulfillmentMode == 'SUPPLIER_DROPSHIP' implies deliveryMethod != 'PICKUP')"
+    aggregates:
+      - FulfillmentDispatch
+      - TradeOrder
+      - Shipment
+      - ClearanceLot
+      - WholesaleOffer
+    fields:
+      - FulfillmentDispatch.lines[].quantity
+      - FulfillmentDispatch.shipped
+      - FulfillmentDispatch.refunded
+      - FulfillmentDispatch.supplierId
+      - TradeOrder.delivery.method
+    sources:
+      - market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/FulfillmentDispatch.java:83-88
+      - market-case/src/main/java/com/yifulu/market/cases/SupplierDispatchSettlement.java:31-75
+      - market-domain/src/main/java/com/yifulu/market/domain/catalog/model/aggregate/ClearanceLot.java:62-66
+      - market-domain/src/main/java/com/yifulu/market/domain/wholesale/model/aggregate/WholesaleOffer.java:71-75

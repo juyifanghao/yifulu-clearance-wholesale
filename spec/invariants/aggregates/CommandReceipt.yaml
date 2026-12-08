@@ -1,0 +1,58 @@
+code: CommandReceipt
+context: operations
+sensitive: true
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/operations/model/aggregate/CommandReceipt.java
+state_enum: null
+owner: 写命令发起操作人 ID（Actor.userId，用于幂等键作用域隔离）
+merchant: 空串（回执按 actor + command + idempotencyKey 哈希索引，不单独设商家字段）
+states:
+  - name: COMMITTED
+    description: 常规写命令单事务落库的不可变幂等回执（resultType 为对应返回聚合类型码），重放时须重新鉴权并校验参数指纹
+    source: market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:392-418
+  - name: WaybillPending
+    description: 电子面单取号两阶段协议中间态（resultType=WaybillPending），先落意图再事务外调用承运商取号
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:179-182
+  - name: WaybillResult
+    description: 电子面单取号两阶段协议终态（resultType=WaybillResult），固化承运商返回面单结果供幂等重放
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:204-210
+terminal:
+  - COMMITTED
+  - WaybillResult
+transitions:
+  - from: null
+    to: COMMITTED
+    trigger_type: internal
+    trigger: CaseSupport.executeAndRecord
+    guard: 全部标准写命令在主业务事务内与业务聚合、AuditEntry 原子同提交创建，永不再改写
+    source: market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:392-400
+  - from: null
+    to: WaybillPending
+    trigger_type: command
+    trigger: ISSUE_WAYBILL
+    guard: 订单已付可发货、无售后冻结、未存在同键回执；第一阶段短事务先落 WaybillPending 意图
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:155-183
+  - from: WaybillPending
+    to: WaybillResult
+    trigger_type: command
+    trigger: ISSUE_WAYBILL
+    guard: 事务外调用 WaybillPort.create 成功返回后，第二阶段短事务 CAS 升级为 WaybillResult
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:204-210
+exits:
+  WaybillPending:
+    success:
+      status: DEFINED
+      target: WaybillResult
+      mechanism: WaybillPort.create 成功返回后第二阶段事务原子更新为 WaybillResult
+    failure:
+      status: DEFINED
+      target: WaybillPending
+      stay_mode: rollback
+      mechanism: 外呼异常记录 UNKNOWN_OUTCOME 并抛出 WAYBILL_OUTCOME_UNKNOWN，回执滞留 WaybillPending 阻止换单重取
+    timeout:
+      status: MISSING_EXIT
+      gap_id: GAP-RECEIPT-01
+      reason: 承运商取号外呼失败或超时后回执永久滞留 WaybillPending，缺少定时查单补偿或超时回收任务
+    abandon:
+      status: MISSING_EXIT
+      gap_id: GAP-RECEIPT-02
+      reason: 缺少取消或重置卡死 WaybillPending 回执的命令，同幂等键再次请求永远报错 WAYBILL_OUTCOME_UNKNOWN
