@@ -60,6 +60,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -72,6 +73,33 @@ import org.apache.ibatis.session.SqlSession;
 final class RelationalBatchHydrator {
     static final int MAX_IN_CHUNK_SIZE = 500;
 
+    /**
+     * 批量水合且单行 {@code findById} 遵循 MySQL {@code utf8mb4_unicode_ci} 大小写不敏感主键查回语义的聚合集合。
+     *
+     * <p>注意：{@link RelationalAggregateTable#PAYMENT_ORDER}、{@link RelationalAggregateTable#REFUND_ORDER}、
+     * {@link RelationalAggregateTable#PAYMENT_VOUCHER} 与 {@link RelationalAggregateTable#RECONCILIATION}
+     * 在单行 {@code findById} 中显式校验 {@code normalizedId.equals(row.id())}（严格区分大小写），
+     * 而 {@code default} 回退分支已直接调用单行 {@code router.find} 并按请求主键回填，因此均不启用大小写不敏感兜底。
+     */
+    private static final Set<RelationalAggregateTable> CASE_INSENSITIVE_BATCH_TABLES = EnumSet.of(
+            RelationalAggregateTable.TRADE_ORDER,
+            RelationalAggregateTable.AFTER_SALES_CASE,
+            RelationalAggregateTable.SHIPMENT,
+            RelationalAggregateTable.FULFILLMENT_DISPATCH,
+            RelationalAggregateTable.PICKUP_POINT,
+            RelationalAggregateTable.LISTING,
+            RelationalAggregateTable.CLEARANCE_LOT,
+            RelationalAggregateTable.WHOLESALE_OFFER,
+            RelationalAggregateTable.INVENTORY_ITEM,
+            RelationalAggregateTable.CATEGORY,
+            RelationalAggregateTable.MIXED_BATCH_POLICY,
+            RelationalAggregateTable.MERCHANT,
+            RelationalAggregateTable.STOREFRONT,
+            RelationalAggregateTable.SUPPLIER,
+            RelationalAggregateTable.USER_ACCOUNT,
+            RelationalAggregateTable.QUOTATION,
+            RelationalAggregateTable.INVOICE_REQUEST);
+
     private final FieldCryptoSupport crypto;
     private final RelationalAggregateRouter router;
 
@@ -81,26 +109,57 @@ final class RelationalBatchHydrator {
     }
 
     /** 按输入 ID 集合分片批量加载聚合，返回严格保序且只读的 ID -> 聚合映射（空集合 0 SQL）。 */
-    @SuppressWarnings("unchecked")
     <T extends Aggregate> Map<String, T> findAllByIds(SqlSession session, Class<T> type, Collection<String> rawIds) {
         List<String> uniqueIds = normalizeDistinctIds(rawIds);
         if (uniqueIds.isEmpty()) {
             return Map.of();
         }
         RelationalAggregateTable table = RelationalAggregateTable.of(type);
-        var loadedById = new HashMap<String, Aggregate>(uniqueIds.size());
+        var loadedById = new LinkedHashMap<String, Aggregate>(uniqueIds.size());
         for (int start = 0; start < uniqueIds.size(); start += MAX_IN_CHUNK_SIZE) {
             List<String> chunk = uniqueIds.subList(start, Math.min(start + MAX_IN_CHUNK_SIZE, uniqueIds.size()));
             loadChunk(session, table, type, chunk, loadedById);
         }
-        var ordered = new LinkedHashMap<String, T>(loadedById.size());
-        for (String id : uniqueIds) {
-            Aggregate item = loadedById.get(id);
+        return mapToRequestedIds(table, uniqueIds, loadedById);
+    }
+
+    /**
+     * 将按库内规范主键装载的聚合映射回调用方请求主键：
+     * 优先精确匹配大小写；若未命中且该表在单行查回上允许 MySQL {@code utf8mb4_unicode_ci} 大小写等价，
+     * 再按 {@link Locale#ROOT} 小写兜底并挂在调用方请求主键下，同时保持所有字段解密 AAD 始终绑定库内规范主键。
+     */
+    @SuppressWarnings("unchecked")
+    private static <T extends Aggregate> Map<String, T> mapToRequestedIds(
+            RelationalAggregateTable table,
+            List<String> uniqueIds,
+            Map<String, Aggregate> loadedById) {
+        if (loadedById.isEmpty()) {
+            return Map.of();
+        }
+        boolean allowCaseInsensitiveFallback = CASE_INSENSITIVE_BATCH_TABLES.contains(table);
+        Map<String, Aggregate> loadedByLowerId = null;
+        var ordered = new LinkedHashMap<String, T>(uniqueIds.size());
+        for (String requestedId : uniqueIds) {
+            Aggregate item = loadedById.get(requestedId);
+            if (item == null && allowCaseInsensitiveFallback) {
+                if (loadedByLowerId == null) {
+                    loadedByLowerId = indexByLowerCase(loadedById);
+                }
+                item = loadedByLowerId.get(requestedId.toLowerCase(Locale.ROOT));
+            }
             if (item != null) {
-                ordered.put(id, (T) item);
+                ordered.put(requestedId, (T) item);
             }
         }
-        return Collections.unmodifiableMap(ordered);
+        return ordered.isEmpty() ? Map.of() : Collections.unmodifiableMap(ordered);
+    }
+
+    private static Map<String, Aggregate> indexByLowerCase(Map<String, Aggregate> loadedById) {
+        var byLower = new HashMap<String, Aggregate>(loadedById.size());
+        for (Map.Entry<String, Aggregate> entry : loadedById.entrySet()) {
+            byLower.putIfAbsent(entry.getKey().toLowerCase(Locale.ROOT), entry.getValue());
+        }
+        return byLower;
     }
 
     /** 按订单 ID 集合分片批量查询代发包裹及其明细行（按 shipment.id 升序，空集合 0 SQL）。 */
