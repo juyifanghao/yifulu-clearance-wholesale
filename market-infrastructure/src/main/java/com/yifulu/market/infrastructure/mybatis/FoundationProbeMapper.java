@@ -217,7 +217,7 @@ public interface FoundationProbeMapper {
                    fdl.shipped_qty,
                    fdl.refunded_qty,
                    fdl.supplier_cost_cents
-            FROM fulfillment_dispatch fd
+            FROM fulfillment_dispatch fd FORCE INDEX (ix_dispatch_merchant_supplier_created)
             INNER JOIN fulfillment_dispatch_line fdl ON fdl.dispatch_id = fd.id
             INNER JOIN trade_order ord ON ord.id = fd.order_id
             WHERE fd.merchant_id = #{merchantId}
