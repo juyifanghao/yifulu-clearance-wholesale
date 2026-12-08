@@ -1,4 +1,5 @@
 import { backofficeWorkspacesForUser } from "../domain/accessControl";
+import { resolveMerchantEntry } from "../domain/merchantEntry";
 import { useState } from "react";
 import { api } from "../services/api";
 import type {
@@ -69,9 +70,7 @@ export function StorefrontOpenShopModal({
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   if (!open) return null;
-  const rejectedMerchant =
-    user?.merchants?.find((m) => m.state === "REJECTED" && m.owner) ??
-    user?.merchants?.find((m) => m.state === "REJECTED");
+  const rejectedMerchant = resolveMerchantEntry(user).ownerRejectedMerchant;
 
   return (
     <div className="sf-modal-backdrop" onClick={onClose}>
@@ -175,9 +174,7 @@ export function LiveOnboarding({
     }
   };
 
-  const rejectedMerchant =
-    user.merchants?.find((m) => m.state === "REJECTED" && m.owner) ??
-    user.merchants?.find((m) => m.state === "REJECTED");
+  const rejectedMerchant = resolveMerchantEntry(user).ownerRejectedMerchant;
   const pendingMerchant = user.merchants?.find((m) => m.state === "APPLIED");
 
   const copyAccountId = async () => {

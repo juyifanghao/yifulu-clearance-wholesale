@@ -4,6 +4,7 @@ import {
   canSeeSection, getAccessEpochKey,
 } from "./domain/accessControl";
 import { isOrderAwaitingShipment, isOrderPaidActive } from "./domain/orderModel";
+import { pickPreferredMerchant } from "./domain/merchantEntry";
 import {
   Suspense,
   lazy,
@@ -15,8 +16,14 @@ import {
 } from "react";
 import { api } from "./services/api";
 import { shouldNotifySessionExpired } from "./services/sessionGuard";
-import type { PlatformSection, SearchSeed, Workspace } from "./types";
-import { useConsoleSession, useConsoleSessionExpiry, formatPlatformRole, formatMerchantRole } from "./hooks/useConsoleSession";
+import type { LiveUser, PlatformSection, SearchSeed, Workspace } from "./types";
+import {
+  computeAvailableWorkspaces,
+  useConsoleSession,
+  useConsoleSessionExpiry,
+  formatPlatformRole,
+  formatMerchantRole,
+} from "./hooks/useConsoleSession";
 import { useConsoleToasts } from "./hooks/useConsoleToasts";
 import { computePlatformPendingCounts, useWorkspaceDatasets } from "./hooks/useWorkspaceDatasets";
 import {
@@ -234,11 +241,20 @@ export default function App() {
   });
 
   const changeWorkspace = useCallback(
-    (next: Workspace) => {
+    (next: Workspace, userOverride?: LiveUser | null) => {
+      const effectiveUser = userOverride !== undefined ? userOverride : liveUser;
+      const effectiveWorkspaces =
+        userOverride !== undefined
+          ? computeAvailableWorkspaces(
+              api.isLive(),
+              pcStorefrontEnabled,
+              effectiveUser,
+            )
+          : availableWorkspaces;
       if (next === "buyer") {
         if (api.isLive() && !pcStorefrontEnabled) {
-          const fallback = liveUser
-            ? (backofficeWorkspacesForUser(liveUser)[0] ?? "platform")
+          const fallback = effectiveUser
+            ? (backofficeWorkspacesForUser(effectiveUser)[0] ?? "platform")
             : "platform";
           syncHashForWorkspace(fallback);
           setWorkspace(fallback);
@@ -248,21 +264,27 @@ export default function App() {
         setWorkspace("buyer");
         return;
       }
-      if (api.isLive() && !liveUser) {
+      if (api.isLive() && !effectiveUser) {
         syncHashForWorkspace(next);
         setWorkspace(next);
         setSection("dashboard");
         return;
       }
-      if (!availableWorkspaces.includes(next)) {
+      if (!effectiveWorkspaces.includes(next)) {
         notify("当前账号没有该工作空间权限", "warning");
         return;
+      }
+      if (userOverride !== undefined && next === "merchant") {
+        const preferredMerchant = pickPreferredMerchant(userOverride?.merchants);
+        if (preferredMerchant) {
+          setSelectedMerchantId(preferredMerchant.id);
+        }
       }
       syncHashForWorkspace(next);
       setWorkspace(next);
       setSection("dashboard");
     },
-    [availableWorkspaces, liveUser, notify, pcStorefrontEnabled],
+    [availableWorkspaces, liveUser, notify, pcStorefrontEnabled, setSelectedMerchantId],
   );
 
   const handleSelectMerchant = useCallback(
@@ -273,6 +295,15 @@ export default function App() {
       setSelectedMerchantId(nextMerchantId);
     },
     [currentMerchant?.id, bumpWorkspaceEpoch, clearLiveDatasets, setSelectedMerchantId],
+  );
+
+  const handleMerchantResubmitted = useCallback(
+    (updatedUser: LiveUser) => {
+      bumpWorkspaceEpoch();
+      clearLiveDatasets();
+      setLiveUser(updatedUser);
+    },
+    [bumpWorkspaceEpoch, clearLiveDatasets, setLiveUser],
   );
 
   const handleLogout = useCallback(() => {
@@ -676,10 +707,13 @@ export default function App() {
         access={access}
         merchantName={merchantName}
         merchantState={api.isLive() ? currentMerchant?.state : undefined}
+        merchantOwner={api.isLive() ? Boolean(currentMerchant?.owner) : false}
         sellerType={api.isLive() ? currentSellerType : undefined}
         merchants={api.isLive() ? multiMerchants : undefined}
         selectedMerchantId={currentMerchant?.id}
         onSelectMerchant={handleSelectMerchant}
+        onMerchantResubmitted={api.isLive() ? handleMerchantResubmitted : undefined}
+        onNotify={api.isLive() ? notify : undefined}
         userName={userName}
         userRoleLabel={userRoleLabel}
         pendingOrderCount={pendingOrderCount}
@@ -702,7 +736,7 @@ export default function App() {
     workspace, workspaceScopeKey, section, dashboardWindow, products, demoMerchantName,
     enrichedMerchants, orderList, quoteList, afterSalesList, dashboardSummary, shopInfo,
     liveUser, access, currentMerchant, searchSeed, nextCursors, loadingMoreKey, workspaceLoadError,
-    availableWorkspaces, changeWorkspace, handleSelectMerchant, handleLoadMoreResource,
+    availableWorkspaces, changeWorkspace, handleSelectMerchant, handleMerchantResubmitted, handleLoadMoreResource,
     handleLogout, handleQuickSearchSelect, retryWorkspaceLoad, notify, saveProduct, updateStatus,
     updateQuote, updateOrder, updateMerchant, updateProduct, replaceMerchantProducts, updateAfterSales,
     syncAfterFinanceAction, refreshMerchantProducts, refreshMerchantAfterSales, setShopInfo,
@@ -743,7 +777,7 @@ export default function App() {
               bumpWorkspaceEpoch();
               clearLiveDatasets();
               setLiveUser(user);
-              setSelectedMerchantId(user.merchants?.[0]?.id ?? "");
+              setSelectedMerchantId(pickPreferredMerchant(user.merchants)?.id ?? "");
               setSection("dashboard");
               const allowedBackoffice = backofficeWorkspacesForUser(user);
               const candidateWs = allowedBackoffice.includes(workspace)
@@ -785,7 +819,7 @@ export default function App() {
             onRefreshUser={(next) => {
               bumpWorkspaceEpoch();
               setLiveUser(next);
-              setSelectedMerchantId(next.merchants?.[0]?.id ?? "");
+              setSelectedMerchantId(pickPreferredMerchant(next.merchants)?.id ?? "");
               const allowed = backofficeWorkspacesForUser(next);
               if (allowed.length > 0) {
                 setSection("dashboard");

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { backofficeWorkspacesForUser, workspacesForUser } from "../domain/accessControl";
+import { pickPreferredMerchant } from "../domain/merchantEntry";
 import { api } from "../services/api";
 import {
   SESSION_CLEARED_EVENT,
@@ -41,6 +42,18 @@ export const formatMerchantRole = (
     .join(" / ");
 };
 
+export function computeAvailableWorkspaces(
+  isLive: boolean,
+  pcStorefrontEnabled: boolean,
+  user: LiveUser | null | undefined,
+): Workspace[] {
+  if (!isLive) return ["platform", "merchant", "buyer"];
+  if (pcStorefrontEnabled) {
+    return user ? workspacesForUser(user) : ["buyer"];
+  }
+  return user ? backofficeWorkspacesForUser(user) : [];
+}
+
 export function useConsoleSession(pcStorefrontEnabled: boolean) {
   const [liveUser, setLiveUser] = useState<LiveUser | null>(null);
   const [selectedMerchantId, setSelectedMerchantId] = useState<string>("");
@@ -52,7 +65,7 @@ export function useConsoleSession(pcStorefrontEnabled: boolean) {
     if (!liveUser?.merchants?.length) return undefined;
     return (
       liveUser.merchants.find((m) => m.id === selectedMerchantId) ??
-      liveUser.merchants[0]
+      pickPreferredMerchant(liveUser.merchants)
     );
   }, [liveUser, selectedMerchantId]);
 
@@ -62,7 +75,7 @@ export function useConsoleSession(pcStorefrontEnabled: boolean) {
       return;
     }
     if (!liveUser.merchants.some((m) => m.id === selectedMerchantId)) {
-      setSelectedMerchantId(liveUser.merchants[0].id);
+      setSelectedMerchantId(pickPreferredMerchant(liveUser.merchants)?.id ?? "");
     }
   }, [liveUser, selectedMerchantId]);
 
@@ -99,16 +112,7 @@ export function useConsoleSession(pcStorefrontEnabled: boolean) {
   }, []);
 
   const availableWorkspaces: Workspace[] = useMemo(
-    () =>
-      api.isLive()
-        ? pcStorefrontEnabled
-          ? liveUser
-            ? workspacesForUser(liveUser)
-            : ["buyer"]
-          : liveUser
-            ? backofficeWorkspacesForUser(liveUser)
-            : []
-        : ["platform", "merchant", "buyer"],
+    () => computeAvailableWorkspaces(api.isLive(), pcStorefrontEnabled, liveUser),
     [liveUser, pcStorefrontEnabled],
   );
 
