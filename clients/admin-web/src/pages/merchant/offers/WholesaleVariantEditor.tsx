@@ -5,6 +5,10 @@ import type {
   WholesaleCreateFormState,
 } from "./wholesaleCreateFormReducer";
 import {
+  buildBatchRowTierPreview,
+  parsePreviewWholesaleTiers,
+} from "./wholesaleBatchPricing";
+import {
   addBatchDimension,
   MAX_BATCH_SKU_ROWS,
   MAX_BATCH_SPEC_DIMENSIONS,
@@ -20,6 +24,7 @@ export interface WholesaleVariantEditorProps {
     | "unit"
     | "fulfillmentMode"
     | "supplierSkuCode"
+    | "supplierCostYuan"
   >;
   baseSkuPrefix: string;
   submitting: boolean;
@@ -45,8 +50,10 @@ export function WholesaleVariantEditor({
     unit,
     fulfillmentMode,
     supplierSkuCode: defaultSupplierSkuCode,
+    supplierCostYuan: defaultSupplierCostYuan,
   } = form;
   const defaultBasePriceYuan = tiers[0]?.unitPrice ?? "";
+  const previewSharedTiers = parsePreviewWholesaleTiers(tiers);
   const [newSpecDimInput, setNewSpecDimInput] = useState("");
   const rowLimitReached = batchRows.length >= MAX_BATCH_SKU_ROWS;
 
@@ -80,7 +87,11 @@ export function WholesaleVariantEditor({
     <div className="quote-editor-section">
       <div className="quote-tier-heading">
         <b>批量添加规格（{batchRows.length} 个）</b>
-        {failedBatchCount > 0 && <small>修正标红行后可单独重试</small>}
+        <small>
+          {failedBatchCount > 0
+            ? "修正标红行后可单独重试"
+            : "填写独立首档价时，后续阶梯将按默认折扣比例自动换算"}
+        </small>
       </div>
 
       <div className="batch-dim-bar">
@@ -130,6 +141,10 @@ export function WholesaleVariantEditor({
         {batchRows.map((row, rowIdx) => {
           const locked =
             row.status === "SUCCESS" || row.status === "SUBMITTING";
+          const tierPreview = buildBatchRowTierPreview(
+            previewSharedTiers,
+            row.overrideBasePriceYuan,
+          );
           return (
             <div
               className={`batch-sku-row is-${row.status.toLowerCase()}`}
@@ -238,6 +253,7 @@ export function WholesaleVariantEditor({
                       value={row.overrideBasePriceYuan}
                       readOnly={locked}
                       inputMode="decimal"
+                      aria-label={`第${rowIdx + 1}行独立首档价`}
                       onChange={(e) =>
                         dispatch({
                           type: "UPDATE_BATCH_ROW",
@@ -269,25 +285,77 @@ export function WholesaleVariantEditor({
                   />
                 </label>
                 {fulfillmentMode === "SUPPLIER_DROPSHIP" && (
-                  <label className="supplier-form-field">
-                    <span>厂家货号（选填）</span>
-                    <input
-                      value={row.supplierSkuCode}
-                      readOnly={locked}
-                      onChange={(e) =>
-                        dispatch({
-                          type: "UPDATE_BATCH_ROW",
-                          rowId: row.rowId,
-                          updater: () => ({
-                            supplierSkuCode: e.target.value,
-                          }),
-                        })
-                      }
-                      placeholder={defaultSupplierSkuCode || "对应厂家SKU"}
-                    />
-                  </label>
+                  <>
+                    <label className="supplier-form-field">
+                      <span>厂家货号（选填）</span>
+                      <input
+                        value={row.supplierSkuCode}
+                        readOnly={locked}
+                        onChange={(e) =>
+                          dispatch({
+                            type: "UPDATE_BATCH_ROW",
+                            rowId: row.rowId,
+                            updater: () => ({
+                              supplierSkuCode: e.target.value,
+                            }),
+                          })
+                        }
+                        placeholder={defaultSupplierSkuCode || "对应厂家SKU"}
+                      />
+                    </label>
+                    <label className="supplier-form-field">
+                      <span>代发结算底价（选填）</span>
+                      <div className="supplier-prefix-input">
+                        <i>¥</i>
+                        <input
+                          value={row.overrideSupplierCostYuan}
+                          readOnly={locked}
+                          inputMode="decimal"
+                          aria-label={`第${rowIdx + 1}行代发结算底价`}
+                          onChange={(e) =>
+                            dispatch({
+                              type: "UPDATE_BATCH_ROW",
+                              rowId: row.rowId,
+                              updater: () => ({
+                                overrideSupplierCostYuan: e.target.value,
+                              }),
+                            })
+                          }
+                          placeholder={
+                            defaultSupplierCostYuan.trim()
+                              ? `默认 ${defaultSupplierCostYuan.trim()}`
+                              : "留空沿用公共底价"
+                          }
+                        />
+                      </div>
+                    </label>
+                  </>
                 )}
               </div>
+              {tierPreview && (
+                <div
+                  className={
+                    tierPreview.kind === "invalid"
+                      ? "supplier-inline-error batch-tier-preview is-invalid"
+                      : "supplier-readonly-note batch-tier-preview"
+                  }
+                  aria-label={`规格 #${rowIdx + 1} 最终阶梯价预览`}
+                >
+                  {tierPreview.kind === "invalid" ? (
+                    <>
+                      <Icon name="alert" size={14} />
+                      <span>{tierPreview.summary}</span>
+                    </>
+                  ) : (
+                    <span>
+                      {tierPreview.isMultiTier
+                        ? "按默认折扣等比换算："
+                        : "独立批发单价："}
+                      <b>{tierPreview.summary}</b>
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}
