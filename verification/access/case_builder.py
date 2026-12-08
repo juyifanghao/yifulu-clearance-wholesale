@@ -496,7 +496,8 @@ def _build_dedicated_read_cases(matrix: dict[str, Any], catalog: dict[str, str],
             {"suffix": "rejected_merchant", "path": f"/api/shops/{ids['merchant_rejected_id']}", "ctx": ResourceContext(), "candidates": ["anonymous"], "force_deny_pattern": "forbidden_scope"},
         ],
         "PUBLIC_SHOP_LOGO": [
-            {"suffix": "missing_logo", "path": f"/api/shops/{mx}/logo", "ctx": ResourceContext(), "candidates": ["anonymous"], "force_deny_pattern": "forbidden_scope", "allowed_deny_statuses": (404,), "expected_error_code": "NOT_FOUND"},
+            # 使用独立无 Logo 的 ACTIVE 商家夹具，避免被 seed_demo.py 或前置 MERCHANT_STOREFRONT 写入 Logo 污染
+            {"suffix": "missing_logo", "path": f"/api/shops/{ids['merchant_no_logo_id']}/logo", "ctx": ResourceContext(), "candidates": ["anonymous"], "force_deny_pattern": "forbidden_scope", "allowed_deny_statuses": (404,), "expected_error_code": "NOT_FOUND"},
             {"suffix": "rejected_merchant", "path": f"/api/shops/{ids['merchant_rejected_id']}/logo", "ctx": ResourceContext(), "candidates": ["anonymous"], "force_deny_pattern": "forbidden_scope", "allowed_deny_statuses": (404,), "expected_error_code": "NOT_FOUND"},
         ],
         "PUBLIC_CATALOG": [
