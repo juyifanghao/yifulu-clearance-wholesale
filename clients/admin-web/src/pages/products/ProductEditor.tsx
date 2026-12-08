@@ -1,18 +1,13 @@
-import { useState } from "react";
-import type {
-  CommandResponsesClearanceLot,
-  CommandResponsesWholesaleOffer,
-} from "../../generated/contracts";
-import { parseYuanToCents } from "../../domain/money";
 import { ModalDialog } from "../../components/Overlays";
-import { ProductThumb } from "../../components/ProductThumb";
-import { Icon, modeLabel, money } from "../../components/ui";
-import { api } from "../../services/api";
+import { Icon } from "../../components/ui";
 import type { Product, ProductMode } from "../../types";
+import { ProductEditorPreviewCard } from "./editor/ProductEditorPreviewCard";
 import {
-  resolveEditorConditionCode,
-  validateProductEditorFields,
-} from "./productHelpers";
+  ProductEditorBasicStep,
+  ProductEditorClearanceStep,
+  ProductEditorWholesaleStep,
+} from "./editor/ProductEditorStepSections";
+import { useProductEditorForm } from "./editor/useProductEditorForm";
 
 export interface ProductEditorProps {
   mode: ProductMode;
@@ -21,191 +16,51 @@ export interface ProductEditorProps {
   onSave: (product: Product) => void;
 }
 
+/** 平台/演示商品发布分步编辑器（瘦入口协调组件） */
 export function ProductEditor({
   mode,
   merchantId,
   onClose,
   onSave,
 }: ProductEditorProps) {
-  const [step, setStep] = useState(1);
-  const [title, setTitle] = useState(mode === "clearance" ? "" : "");
-  const [category, setCategory] = useState(
-    mode === "clearance" ? "商用设备" : "家居百货",
-  );
-  const [price, setPrice] = useState(mode === "clearance" ? "" : "9.80");
-  const [stock, setStock] = useState(mode === "clearance" ? "1" : "1000");
-  const [saleMode, setSaleMode] = useState<"PIECE" | "TAKE_ALL">("PIECE");
-  const [minOrderQty, setMinOrderQty] = useState("20");
-  const [stepQty, setStepQty] = useState("10");
-  const [condition, setCondition] = useState("全新库存");
-  const [assetRef, setAssetRef] = useState("");
-  const [defects, setDefects] = useState("");
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [liveError, setLiveError] = useState("");
-  const [saved, setSaved] = useState(false);
-  const priceCents = parseYuanToCents(price);
-  const fieldError = validateProductEditorFields(title, priceCents, stock);
-  const submit = async () => {
-    if (fieldError || priceCents === null) {
-      setSaved(false);
-      return;
-    }
-    if (api.isLive()) {
-      if (!merchantId) {
-        setLiveError("当前账号没有可经营的商家");
-        return;
-      }
-      if (!imageFile) {
-        setLiveError("请上传至少一张商品图片");
-        return;
-      }
-      if (mode === "clearance" && (!assetRef.trim() || !defects.trim())) {
-        setLiveError("清仓商品需要填写资产编号和瑕疵说明");
-        return;
-      }
-      setLiveError("");
-      setBusy(true);
-      try {
-        const evidence = await api.uploadEvidence(imageFile);
-        let created: CommandResponsesClearanceLot | CommandResponsesWholesaleOffer;
-        if (mode === "clearance") {
-          const conditionCode = resolveEditorConditionCode(condition);
-          created = await api.createClearance({
-            merchantId,
-            title,
-            category,
-            saleMode,
-            assets: [
-              {
-                assetRef: assetRef.trim(),
-                name: title,
-                quantity: saleMode === "TAKE_ALL" ? 1 : Number(stock),
-                unit: "件",
-              },
-            ],
-            priceCents,
-            negotiable: true,
-            disclosure: {
-              condition: conditionCode,
-              defects,
-              manufactureYear: null,
-              publicLocation: "待补充公开地区",
-              images: [evidence.id],
-              handoverTerms: "物流或自提，具体以商家确认",
-              afterSalesTerms: "按平台售后规则处理",
-              policyVersion: "v2.1",
-            },
-            deliveryMethods: ["SHIP", "PICKUP"],
-            deliveryFeeCents: 0,
-            expiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
-          });
-        } else {
-          created = await api.createWholesale({
-            merchantId,
-            spuId: `spu-${Date.now()}`,
-            skuCode: `sku-${Date.now()}`,
-            title,
-            category,
-            unit: "件",
-            minOrderQty: Number(minOrderQty),
-            purchaseStep: Number(stepQty),
-            tiers: [
-              { threshold: 1, unitPriceCents: priceCents },
-              {
-                threshold: Math.max(100, Number(minOrderQty)),
-                unitPriceCents: Math.max(1, priceCents - 50),
-              },
-            ],
-            mixedGroupId: "",
-            deliveryMethods: ["SHIP", "PICKUP"],
-            deliveryFeeCents: 0,
-            description: "请补充商品详情",
-            images: [evidence.id],
-            stock: Number(stock),
-          });
-        }
-        const product: Product = {
-          id: created.id,
-          listingId: created.id,
-          title,
-          mode,
-          status: "PENDING_REVIEW",
-          merchantId,
-          merchantName: "当前商家",
-          category,
-          price: Number(price),
-          stock: Number(stock),
-          sold: 0,
-          updatedAt: "刚刚",
-          cover: mode === "clearance" ? "新" : "批",
-          accent: mode === "clearance" ? "steel" : "mint",
-          saleMode: mode === "clearance" ? saleMode : undefined,
-          condition: mode === "clearance" ? condition : undefined,
-          minOrderQty: mode === "wholesale" ? Number(minOrderQty) : undefined,
-          purchaseStep: mode === "wholesale" ? Number(stepQty) : undefined,
-          skuCount: mode === "wholesale" ? 1 : undefined,
-        };
-        onSave(product);
-        setSaved(true);
-      } catch (cause) {
-        setLiveError(
-          cause instanceof Error ? cause.message : "提交失败，请检查字段和图片",
-        );
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-    const product: Product = {
-      id: `p-${Date.now()}`,
-      title,
-      mode,
-      status: "PENDING_REVIEW",
-      merchantId: "m-001",
-      merchantName: "华东商用设备仓",
-      category,
-      price: Number(price),
-      stock: Number(stock),
-      sold: 0,
-      updatedAt: "刚刚",
-      cover: mode === "clearance" ? "新" : "批",
-      accent: mode === "clearance" ? "steel" : "mint",
-      saleMode: mode === "clearance" ? saleMode : undefined,
-      condition: mode === "clearance" ? condition : undefined,
-      minOrderQty: mode === "wholesale" ? Number(minOrderQty) : undefined,
-      purchaseStep: mode === "wholesale" ? Number(stepQty) : undefined,
-      skuCount: mode === "wholesale" ? 1 : undefined,
-    };
-    onSave(product);
-  };
-  const isEditorDirty = Boolean(
-    title.trim() || assetRef.trim() || defects.trim() || imageFile,
-  );
+  const {
+    state,
+    priceCents,
+    fieldError,
+    isDirty,
+    isLive,
+    nextStep,
+    prevStep,
+    setField,
+    setSaleMode,
+    setImageFile,
+    submit,
+  } = useProductEditorForm({ mode, merchantId, onSave });
+
   return (
     <ModalDialog
       open
       width="lg"
       title={mode === "clearance" ? "发布清仓商品" : "发布批发商品"}
-      dirty={isEditorDirty && !saved}
-      busy={busy}
+      dirty={isDirty}
+      busy={state.busy}
       onClose={onClose}
       footer={
         <>
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={busy}
-            onClick={step === 1 ? onClose : () => setStep(step - 1)}
+            disabled={state.busy}
+            onClick={state.step === 1 ? onClose : prevStep}
           >
-            {step === 1 ? "取消" : "上一步"}
+            {state.step === 1 ? "取消" : "上一步"}
           </button>
           <div className="footer-right">
-            {step < 3 ? (
+            {state.step < 3 ? (
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => setStep(step + 1)}
+                onClick={nextStep}
               >
                 下一步 <Icon name="arrow" size={15} />
               </button>
@@ -214,13 +69,13 @@ export function ProductEditor({
                 type="button"
                 className="btn btn-primary"
                 onClick={() => void submit()}
-                disabled={!!fieldError || busy}
+                disabled={!!fieldError || state.busy}
               >
-                {api.isLive()
-                  ? busy
+                {isLive
+                  ? state.busy
                     ? "提交中…"
                     : "提交审核"
-                  : saved
+                  : state.saved
                     ? "已提交"
                     : "提交审核"}
               </button>
@@ -231,395 +86,50 @@ export function ProductEditor({
     >
       <div>
         <div className="stepper">
-          <div className={step >= 1 ? "step active" : "step"}>
+          <div className={state.step >= 1 ? "step active" : "step"}>
             <i>1</i>
             <span>基本信息</span>
           </div>
           <div className="step-line" />
-          <div className={step >= 2 ? "step active" : "step"}>
+          <div className={state.step >= 2 ? "step active" : "step"}>
             <i>2</i>
             <span>{mode === "clearance" ? "资产与交付" : "规格与价格"}</span>
           </div>
           <div className="step-line" />
-          <div className={step >= 3 ? "step active" : "step"}>
+          <div className={state.step >= 3 ? "step active" : "step"}>
             <i>3</i>
             <span>预览提交</span>
           </div>
         </div>
         <div className="editor-body">
-          {step === 1 && (
-            <div className="editor-section">
-              <div className="form-grid">
-                <label className="form-field full">
-                  <span>
-                    商品名称 <em>*</em>
-                  </span>
-                  <input
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder={
-                      mode === "clearance"
-                        ? "例如：商用四门冷柜 2024 年库存尾货"
-                        : "例如：家用收纳箱 透明款 60L"
-                    }
-                  />
-                  <small>建议包含品牌、规格和商品状态，最多 60 个字</small>
-                </label>
-                <label className="form-field">
-                  <span>
-                    商品类目 <em>*</em>
-                  </span>
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                  >
-                    <option>商用设备</option>
-                    <option>商用家具</option>
-                    <option>家居百货</option>
-                    <option>餐饮耗材</option>
-                    <option>展示陈列</option>
-                  </select>
-                </label>
-                <label className="form-field">
-                  <span>
-                    主图 <em>*</em>
-                  </span>
-                  <label className="upload-box">
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg"
-                      onChange={(event) =>
-                        setImageFile(event.target.files?.[0] ?? null)
-                      }
-                      hidden
-                    />
-                    <Icon name="plus" size={22} />
-                    <span>{imageFile ? imageFile.name : "上传图片"}</span>
-                    <small>PNG/JPG，最大 2MiB</small>
-                  </label>
-                </label>
-              </div>
-              <div className="form-section-title">商品图片</div>
-              <div className="upload-grid">
-                <div className="upload-box upload-main">
-                  <Icon name="plus" size={22} />
-                  <span>添加主图</span>
-                  <small>第一张作为封面</small>
-                </div>
-                <div className="upload-box">
-                  <Icon name="plus" size={20} />
-                  <span>添加图片</span>
-                </div>
-                <div className="upload-box">
-                  <Icon name="plus" size={20} />
-                  <span>添加图片</span>
-                </div>
-              </div>
-            </div>
+          {state.step === 1 && (
+            <ProductEditorBasicStep
+              mode={mode}
+              state={state}
+              onFieldChange={setField}
+              onImageFileChange={setImageFile}
+            />
           )}
-          {step === 2 && mode === "clearance" && (
-            <div className="editor-section">
-              <div className="mode-selector">
-                <button
-                  className={saleMode === "PIECE" ? "selected" : ""}
-                  onClick={() => setSaleMode("PIECE")}
-                >
-                  <span className="mode-icon">
-                    <Icon name="box" size={19} />
-                  </span>
-                  <span>
-                    <b>按件出售</b>
-                    <small>每件单独定价，买家可以选择数量</small>
-                  </span>
-                  <i>{saleMode === "PIECE" ? "✓" : ""}</i>
-                </button>
-                <button
-                  className={saleMode === "TAKE_ALL" ? "selected" : ""}
-                  onClick={() => setSaleMode("TAKE_ALL")}
-                >
-                  <span className="mode-icon mode-purple">
-                    <Icon name="shop" size={19} />
-                  </span>
-                  <span>
-                    <b>整批全包</b>
-                    <small>整批资产一起出售，只能一次买下</small>
-                  </span>
-                  <i>{saleMode === "TAKE_ALL" ? "✓" : ""}</i>
-                </button>
-              </div>
-              <div className="form-grid">
-                <label className="form-field">
-                  <span>
-                    {saleMode === "PIECE" ? "单件价格" : "整批价格"} <em>*</em>
-                  </span>
-                  <div className="input-prefix">
-                    <i>¥</i>
-                    <input
-                      value={price}
-                      onChange={(e) => setPrice(e.target.value)}
-                      placeholder="0.00"
-                      inputMode="decimal"
-                    />
-                  </div>
-                </label>
-                <label className="form-field">
-                  <span>
-                    {saleMode === "PIECE" ? "可售数量" : "批次数量"} <em>*</em>
-                  </span>
-                  <input
-                    value={stock}
-                    onChange={(e) => setStock(e.target.value)}
-                    type="number"
-                    min="1"
-                  />
-                  <small>
-                    {saleMode === "TAKE_ALL"
-                      ? "整批商品固定为 1 批"
-                      : "只能填写整数"}
-                  </small>
-                </label>
-                <label className="form-field">
-                  <span>商品状态</span>
-                  <select
-                    value={condition}
-                    onChange={(e) => setCondition(e.target.value)}
-                  >
-                    <option>全新库存</option>
-                    <option>尾货积压</option>
-                    <option>闲置资产</option>
-                    <option>二手设备</option>
-                  </select>
-                </label>
-                <label className="form-field">
-                  <span>交付方式</span>
-                  <div className="check-group">
-                    <label>
-                      <input type="checkbox" defaultChecked />
-                      物流配送
-                    </label>
-                    <label>
-                      <input type="checkbox" defaultChecked />
-                      到店自提
-                    </label>
-                  </div>
-                </label>
-              </div>
-              <label className="form-field full">
-                <span>
-                  资产编号 <em>*</em>
-                </span>
-                <input
-                  value={assetRef}
-                  onChange={(event) => setAssetRef(event.target.value)}
-                  placeholder="例如：EQ-2026-0001"
-                />
-              </label>
-              <label className="form-field full">
-                <span>
-                  成色与瑕疵说明 <em>*</em>
-                </span>
-                <textarea
-                  value={defects}
-                  onChange={(event) => setDefects(event.target.value)}
-                  placeholder="请写清楚使用情况、外观瑕疵、是否能正常使用以及买家需要注意的事项。"
-                  rows={4}
-                />
-              </label>
-            </div>
+          {state.step === 2 && mode === "clearance" && (
+            <ProductEditorClearanceStep
+              state={state}
+              onSaleModeChange={setSaleMode}
+              onFieldChange={setField}
+            />
           )}
-          {step === 2 && mode === "wholesale" && (
-            <div className="editor-section">
-              <div className="form-grid">
-                <label className="form-field">
-                  <span>
-                    基础价格 <em>*</em>
-                  </span>
-                  <div className="input-prefix">
-                    <i>¥</i>
-                    <input
-                      value={price}
-                      onChange={(e) => setPrice(e.target.value)}
-                      placeholder="0.00"
-                    />
-                  </div>
-                </label>
-                <label className="form-field">
-                  <span>
-                    可售库存 <em>*</em>
-                  </span>
-                  <input
-                    value={stock}
-                    onChange={(e) => setStock(e.target.value)}
-                    type="number"
-                    min="1"
-                  />
-                </label>
-                <label className="form-field">
-                  <span>
-                    起批量 <em>*</em>
-                  </span>
-                  <div className="input-suffix">
-                    <input
-                      value={minOrderQty}
-                      onChange={(e) => setMinOrderQty(e.target.value)}
-                      type="number"
-                    />
-                    <i>件起</i>
-                  </div>
-                </label>
-                <label className="form-field">
-                  <span>
-                    购买倍数 <em>*</em>
-                  </span>
-                  <div className="input-suffix">
-                    <input
-                      value={stepQty}
-                      onChange={(e) => setStepQty(e.target.value)}
-                      type="number"
-                    />
-                    <i>件/份</i>
-                  </div>
-                </label>
-              </div>
-              <div className="form-section-title row-title">
-                <span>规格与 SKU</span>
-                <button className="text-button">
-                  <Icon name="plus" size={15} />
-                  添加规格
-                </button>
-              </div>
-              <div className="sku-editor">
-                <div className="sku-head">
-                  <span>颜色</span>
-                  <span>规格</span>
-                  <span>SKU 编码</span>
-                  <span>价格</span>
-                  <span>库存</span>
-                  <span>操作</span>
-                </div>
-                {["透明款 / 60L", "白色款 / 60L", "透明款 / 100L"].map(
-                  (sku, index) => (
-                    <div className="sku-row" key={sku}>
-                      <input value={sku.split(" / ")[0]} readOnly />
-                      <input value={sku.split(" / ")[1]} readOnly />
-                      <input defaultValue={`SH-${index + 1}001`} />
-                      <input
-                        defaultValue={
-                          index === 0
-                            ? price
-                            : (Number(price || 0) + index).toFixed(2)
-                        }
-                      />
-                      <input defaultValue={index === 0 ? stock : "600"} />
-                      <button className="icon-button small">
-                        <Icon name="more" size={16} />
-                      </button>
-                    </div>
-                  ),
-                )}
-              </div>
-              <div className="tier-table">
-                <div className="form-section-title">
-                  <span>阶梯价格</span>
-                  <small>每个 SKU 可以单独设置</small>
-                </div>
-                <div className="tier-row tier-head">
-                  <span>购买数量</span>
-                  <span>单价</span>
-                  <span>节省</span>
-                </div>
-                {[
-                  [20, price || "9.80", ""],
-                  [100, "8.90", "9%"],
-                  [500, "7.80", "20%"],
-                ].map(([qty, amount, save]) => (
-                  <div className="tier-row" key={qty}>
-                    <span>≥ {qty} 件</span>
-                    <input defaultValue={amount as string} />
-                    <span className="save-tag">{save || "基础价"}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
+          {state.step === 2 && mode === "wholesale" && (
+            <ProductEditorWholesaleStep
+              state={state}
+              priceCents={priceCents}
+              onFieldChange={setField}
+            />
           )}
-          {step === 3 && (
-            <div className="editor-section preview-section">
-              <div className="preview-title">
-                <span>买家看到的样子</span>
-                <span className="preview-chip">{modeLabel[mode]}</span>
-              </div>
-              <div className="buyer-preview">
-                <ProductThumb
-                  product={{
-                    id: "preview",
-                    title: title || "商品名称",
-                    mode,
-                    status: "PENDING_REVIEW",
-                    merchantId: "m-001",
-                    merchantName: "华东商用设备仓",
-                    category,
-                    price: Number(price) || 0,
-                    stock: Number(stock) || 0,
-                    sold: 0,
-                    updatedAt: "刚刚",
-                    cover: mode === "clearance" ? "新" : "批",
-                    accent: mode === "clearance" ? "steel" : "mint",
-                  }}
-                  large
-                />
-                <div>
-                  <h3>{title || "商品名称"}</h3>
-                  <div className="preview-price">
-                    {money(Number(price) || 0)}{" "}
-                    <small>
-                      {mode === "clearance" && saleMode === "TAKE_ALL"
-                        ? "整批价"
-                        : "起"}
-                    </small>
-                  </div>
-                  <p>
-                    {mode === "clearance"
-                      ? `${condition} · ${saleMode === "TAKE_ALL" ? "整批全包" : "按件出售"}`
-                      : `起批 ${minOrderQty} 件 · 每次加购 ${stepQty} 件`}
-                  </p>
-                  <div className="preview-skeleton">
-                    <i />
-                    <i />
-                    <i />
-                  </div>
-                </div>
-              </div>
-              <div className="preview-checks">
-                <div>
-                  <Icon name="check" size={16} />
-                  <span>商品信息已填写</span>
-                </div>
-                <div>
-                  <Icon name="check" size={16} />
-                  <span>
-                    {mode === "clearance"
-                      ? "成色和交付已说明"
-                      : "起批和阶梯价已设置"}
-                  </span>
-                </div>
-                <div>
-                  <Icon name="check" size={16} />
-                  <span>提交后进入平台审核</span>
-                </div>
-              </div>
-              {fieldError && (
-                <div className="form-error">
-                  <Icon name="question" size={16} />
-                  {fieldError}
-                </div>
-              )}
-              {liveError && (
-                <div className="form-error">
-                  <Icon name="question" size={16} />
-                  {liveError}
-                </div>
-              )}
-            </div>
+          {state.step === 3 && (
+            <ProductEditorPreviewCard
+              mode={mode}
+              state={state}
+              fieldError={fieldError}
+            />
           )}
         </div>
       </div>

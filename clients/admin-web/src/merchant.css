@@ -1,3 +1,4 @@
+@import "./styles/00-design-tokens.css";
 @import "./styles/merchant/01-shell-and-tables.css";
 @import "./styles/merchant/02-badges-pagination-drawers.css";
 @import "./styles/merchant/03-forms-and-gallery.css";

@@ -1,0 +1,273 @@
+/* ==========================================================================
+   易富路 B2B 统一设计变量体系（00-design-tokens.css）
+   三层架构：
+     第一层：基础色板与透明阶梯原语（Primitive Palette & Alpha Tokens）
+     第二层：全局语义变量（Semantic Tokens：文本/背景/边框/状态/阴影/遮罩）
+     第三层：三端主题变量映射（平台后台 / 商家与代发工作台 / PC 买家商城）
+   约束：100% 精确映射存量真实色值，确保重构前后像素零漂移。
+   ========================================================================== */
+
+:root {
+  /* ---------- 第一层（1/2）：核心基础色板原语 ---------- */
+  --palette-white: #ffffff; --palette-black: #000000; --palette-slate-50: #f8fafc;
+  --palette-slate-100: #f1f5f9; --palette-slate-200: #e2e8f0; --palette-slate-300: #cbd5e1;
+  --palette-slate-400: #94a3b8; --palette-slate-500: #64748b; --palette-slate-600: #475569;
+  --palette-slate-700: #334155; --palette-slate-800: #1e293b; --palette-slate-900: #0f172a;
+  --palette-gray-50: #f9fafb; --palette-gray-100: #f3f4f6; --palette-gray-200: #e5e7eb;
+  --palette-gray-300: #d1d5db; --palette-gray-400: #9ca3af; --palette-gray-500: #6b7280;
+  --palette-gray-600: #4b5563; --palette-gray-700: #374151; --palette-gray-800: #1f2937;
+  --palette-gray-900: #111827; --palette-cool-50: #f6f8fb; --palette-blue-50: #eff6ff;
+  --palette-blue-100: #dbeafe; --palette-blue-200: #bfdbfe; --palette-blue-400: #60a5fa;
+  --palette-blue-500: #3b82f6; --palette-blue-600: #2563eb; --palette-blue-700: #1d4ed8;
+  --palette-blue-800: #1e40af; --palette-sky-50: #eff8ff; --palette-sky-600: #0284c7;
+  --palette-orange-50: #fff7ed; --palette-orange-100: #ffedd5; --palette-orange-200: #fed7aa;
+  --palette-orange-300: #fdba74; --palette-orange-400: #fb923c; --palette-orange-500: #ff5000;
+  --palette-orange-600: #ea580c; --palette-orange-700: #c2410c; --palette-orange-800: #9a3412;
+  --palette-orange-brand-hover: #e64500; --palette-orange-brand-dark: #e04600; --palette-orange-brand-deep: #d93800;
+  --palette-orange-brand-soft: #fff4ee; --palette-orange-brand-tint: #fff4ed; --palette-orange-brand-border: #ffc7ad;
+  --palette-orange-supplier-border: #ffc2a3; --palette-amber-50: #fffbeb; --palette-amber-100: #fef3c7;
+  --palette-amber-200: #fde68a; --palette-amber-600: #d97706; --palette-amber-700: #b45309;
+  --palette-amber-800: #92400e; --palette-red-50: #fef2f2; --palette-red-100: #fee2e2;
+  --palette-red-200: #fecaca; --palette-red-400: #f87171; --palette-red-500: #ef4444; --palette-red-600: #dc2626;
+  --palette-red-700: #b91c1c; --palette-red-900: #7f1d1d; --palette-rose-50: #fff1f3; --palette-rose-600: #e11d48;
+  --palette-green-50: #f0fdf4; --palette-green-500: #22c55e; --palette-green-600: #16a34a;
+  --palette-emerald-50: #ecfdf5; --palette-emerald-600: #059669; --palette-emerald-800: #065f46;
+  --palette-wechat-500: #07c160; --palette-wechat-600: #06ad56; --palette-purple-600: #7c3aed;
+
+  /* ---------- 第一层（2/2）：存量精确色阶原语（按色相分组，像素零漂移） ---------- */
+  /* 中性灰精确阶梯 */
+  --palette-neutral-fafafa: #fafafa;
+  /* 冷灰蓝精确阶梯（后台与表格） */
+  --palette-cool-e7edf5: #e7edf5;
+  --palette-cool-33415b: #33415b; --palette-cool-33445e: #33445e; --palette-cool-354660: #354660; --palette-cool-384963: #384963;
+  --palette-cool-394963: #394963; --palette-cool-3b4b65: #3b4b65; --palette-cool-3c4c64: #3c4c64; --palette-cool-3d4f6b: #3d4f6b;
+  --palette-cool-3e4e68: #3e4e68; --palette-cool-43536b: #43536b; --palette-cool-44556f: #44556f; --palette-cool-455772: #455772;
+  --palette-cool-465671: #465671; --palette-cool-465773: #465773; --palette-cool-485770: #485770; --palette-cool-4a5b76: #4a5b76;
+  --palette-cool-4b5a72: #4b5a72; --palette-cool-4e5d75: #4e5d75; --palette-cool-515a68: #515a68; --palette-cool-52627a: #52627a;
+  --palette-cool-53617a: #53617a; --palette-cool-53627a: #53627a; --palette-cool-55647b: #55647b; --palette-cool-56657c: #56657c;
+  --palette-cool-566680: #566680; --palette-cool-566782: #566782; --palette-cool-5c687a: #5c687a; --palette-cool-5c6b82: #5c6b82;
+  --palette-cool-5c6c84: #5c6c84; --palette-cool-5c6c85: #5c6c85; --palette-cool-5d6b82: #5d6b82; --palette-cool-5d6c82: #5d6c82;
+  --palette-cool-5e6d83: #5e6d83; --palette-cool-5e6e86: #5e6e86; --palette-cool-617087: #617087; --palette-cool-637188: #637188;
+  --palette-cool-64738b: #64738b; --palette-cool-65738a: #65738a; --palette-cool-65748b: #65748b; --palette-cool-66778c: #66778c;
+  --palette-cool-68778d: #68778d; --palette-cool-68778e: #68778e; --palette-cool-6881ac: #6881ac; --palette-cool-6b7a91: #6b7a91;
+  --palette-cool-6b7c93: #6b7c93; --palette-cool-6e7d93: #6e7d93; --palette-cool-6f7c90: #6f7c90; --palette-cool-718097: #718097;
+  --palette-cool-718098: #718098; --palette-cool-748198: #748198; --palette-cool-7a879b: #7a879b; --palette-cool-7c8aa0: #7c8aa0;
+  --palette-cool-7e8b9f: #7e8b9f; --palette-cool-8197ad: #8197ad; --palette-cool-8390a3: #8390a3; --palette-cool-8491a4: #8491a4;
+  --palette-cool-8492a6: #8492a6; --palette-cool-8693a6: #8693a6; --palette-cool-8793a6: #8793a6; --palette-cool-8793a7: #8793a7;
+  --palette-cool-8794a9: #8794a9; --palette-cool-8895a8: #8895a8; --palette-cool-8995a7: #8995a7; --palette-cool-8995a8: #8995a8;
+  --palette-cool-8996a8: #8996a8; --palette-cool-8b96a9: #8b96a9; --palette-cool-8b97aa: #8b97aa; --palette-cool-8b9ab0: #8b9ab0;
+  --palette-cool-8c98aa: #8c98aa; --palette-cool-8c98ab: #8c98ab; --palette-cool-8d99aa: #8d99aa; --palette-cool-8d9ab0: #8d9ab0;
+  --palette-cool-8d9bb1: #8d9bb1; --palette-cool-8e9aab: #8e9aab; --palette-cool-96a2b4: #96a2b4; --palette-cool-97a3b4: #97a3b4;
+  --palette-cool-98a3b4: #98a3b4; --palette-cool-98a4b5: #98a4b5; --palette-cool-98a4b6: #98a4b6; --palette-cool-99a4b6: #99a4b6;
+  --palette-cool-9aa5b5: #9aa5b5; --palette-cool-9aa6b8: #9aa6b8; --palette-cool-9ba6b6: #9ba6b6; --palette-cool-9ba8bb: #9ba8bb;
+  --palette-cool-9ca7b6: #9ca7b6; --palette-cool-9ca7b7: #9ca7b7; --palette-cool-9ca8b9: #9ca8b9; --palette-cool-9da7b5: #9da7b5;
+  --palette-cool-9da8b7: #9da8b7; --palette-cool-a0a9b7: #a0a9b7; --palette-cool-a0aaba: #a0aaba; --palette-cool-a0aabb: #a0aabb;
+  --palette-cool-a0aabc: #a0aabc; --palette-cool-a0aabd: #a0aabd; --palette-cool-a1aaba: #a1aaba; --palette-cool-a1acbc: #a1acbc;
+  --palette-cool-a2adbc: #a2adbc; --palette-cool-a4adba: #a4adba; --palette-cool-a5afbd: #a5afbd; --palette-cool-a8b1bf: #a8b1bf;
+  --palette-cool-aab3c1: #aab3c1; --palette-cool-abb4c1: #abb4c1; --palette-cool-afb8c5: #afb8c5; --palette-cool-b0b9c8: #b0b9c8;
+  --palette-cool-bdc6d3: #bdc6d3; --palette-cool-bdc7d5: #bdc7d5; --palette-cool-c3cbd7: #c3cbd7; --palette-cool-dbe2eb: #dbe2eb;
+  --palette-cool-dce2ec: #dce2ec; --palette-cool-dfe4ed: #dfe4ed; --palette-cool-e0e5ed: #e0e5ed; --palette-cool-e2e7ef: #e2e7ef;
+  --palette-cool-e3e8ef: #e3e8ef; --palette-cool-e4e8ef: #e4e8ef; --palette-cool-e6eaf1: #e6eaf1; --palette-cool-e7ebf0: #e7ebf0;
+  --palette-cool-e7ebf1: #e7ebf1; --palette-cool-e7ebf2: #e7ebf2; --palette-cool-e8ebf1: #e8ebf1; --palette-cool-e8ecf2: #e8ecf2;
+  --palette-cool-eaedf2: #eaedf2; --palette-cool-ebedf2: #ebedf2; --palette-cool-eceef2: #eceef2; --palette-cool-edf0f4: #edf0f4;
+  --palette-cool-edf0f5: #edf0f5; --palette-cool-edf1f4: #edf1f4; --palette-cool-eef0f3: #eef0f3; --palette-cool-eef0f4: #eef0f4;
+  --palette-cool-eef1f5: #eef1f5; --palette-cool-eff2f6: #eff2f6; --palette-cool-f0f1f5: #f0f1f5; --palette-cool-f0f2f5: #f0f2f5;
+  --palette-cool-f0f2f6: #f0f2f6; --palette-cool-f1f3f6: #f1f3f6; --palette-cool-f5f6f8: #f5f6f8; --palette-cool-f8f9fb: #f8f9fb;
+  --palette-cool-fcfcfd: #fcfcfd;
+  /* 蓝色精确阶梯 */
+  --palette-blue-0369a1: #0369a1; --palette-blue-17284c: #17284c; --palette-blue-172e63: #172e63; --palette-blue-182235: #182235;
+  --palette-blue-1c2b46: #1c2b46; --palette-blue-1c2d48: #1c2d48; --palette-blue-1d2d47: #1d2d47; --palette-blue-1e2c45: #1e2c45;
+  --palette-blue-1e3a8a: #1e3a8a; --palette-blue-1f2a44: #1f2a44; --palette-blue-1f2f46: #1f2f46; --palette-blue-1f57d6: #1f57d6;
+  --palette-blue-24344e: #24344e; --palette-blue-243652: #243652; --palette-blue-2457b9: #2457b9; --palette-blue-26344b: #26344b;
+  --palette-blue-26354e: #26354e; --palette-blue-263651: #263651; --palette-blue-263854: #263854; --palette-blue-263957: #263957;
+  --palette-blue-273650: #273650; --palette-blue-273752: #273752; --palette-blue-283750: #283750; --palette-blue-293953: #293953;
+  --palette-blue-293954: #293954; --palette-blue-293a56: #293a56; --palette-blue-294575: #294575; --palette-blue-295fd6: #295fd6;
+  --palette-blue-2b63c5: #2b63c5; --palette-blue-2b68dc: #2b68dc; --palette-blue-2c3d59: #2c3d59; --palette-blue-2f5bb9: #2f5bb9;
+  --palette-blue-2f6bff: #2f6bff; --palette-blue-2f6df6: #2f6df6; --palette-blue-31415d: #31415d; --palette-blue-3264c7: #3264c7;
+  --palette-blue-326ef1: #326ef1; --palette-blue-38517a: #38517a; --palette-blue-3a83ff: #3a83ff; --palette-blue-3d70dd: #3d70dd;
+  --palette-blue-3f76e9: #3f76e9; --palette-blue-3f83f8: #3f83f8; --palette-blue-40567b: #40567b; --palette-blue-4338ca: #4338ca;
+  --palette-blue-4678e1: #4678e1; --palette-blue-4a70c2: #4a70c2; --palette-blue-4b7dec: #4b7dec; --palette-blue-4c76cf: #4c76cf;
+  --palette-blue-4c7cf1: #4c7cf1; --palette-blue-4d7be2: #4d7be2; --palette-blue-4d7de1: #4d7de1; --palette-blue-4d7de6: #4d7de6;
+  --palette-blue-4e7de1: #4e7de1; --palette-blue-4e7fe5: #4e7fe5; --palette-blue-4e7fe8: #4e7fe8; --palette-blue-4e83e5: #4e83e5;
+  --palette-blue-4f7fec: #4f7fec; --palette-blue-4f81ed: #4f81ed; --palette-blue-5080e4: #5080e4; --palette-blue-5284f5: #5284f5;
+  --palette-blue-5483e2: #5483e2; --palette-blue-5683da: #5683da; --palette-blue-5999d7: #5999d7; --palette-blue-5b6cf3: #5b6cf3;
+  --palette-blue-5b8edd: #5b8edd; --palette-blue-6359e8: #6359e8; --palette-blue-72a0ff: #72a0ff; --palette-blue-74a4ff: #74a4ff;
+  --palette-blue-83a7f7: #83a7f7; --palette-blue-93c5fd: #93c5fd; --palette-blue-9eb9f5: #9eb9f5; --palette-blue-a4bffb: #a4bffb;
+  --palette-blue-a9c2fa: #a9c2fa; --palette-blue-bae6fd: #bae6fd; --palette-blue-bfd0ef: #bfd0ef; --palette-blue-c3d6ff: #c3d6ff;
+  --palette-blue-c5d7ff: #c5d7ff; --palette-blue-c7d2fe: #c7d2fe; --palette-blue-c9d8fb: #c9d8fb; --palette-blue-cbd9f8: #cbd9f8;
+  --palette-blue-cbdafa: #cbdafa; --palette-blue-cedafa: #cedafa; --palette-blue-cfe0fc: #cfe0fc; --palette-blue-d2dbe9: #d2dbe9;
+  --palette-blue-d3efff: #d3efff; --palette-blue-d5dfec: #d5dfec; --palette-blue-d6e6ff: #d6e6ff; --palette-blue-d7e3fc: #d7e3fc;
+  --palette-blue-d7e4fb: #d7e4fb; --palette-blue-d8e9ff: #d8e9ff; --palette-blue-d9e6ff: #d9e6ff; --palette-blue-dbe2ec: #dbe2ec;
+  --palette-blue-dbe2ee: #dbe2ee; --palette-blue-dbe5f5: #dbe5f5; --palette-blue-dbe9ff: #dbe9ff; --palette-blue-dce4ef: #dce4ef;
+  --palette-blue-dce4f0: #dce4f0; --palette-blue-dce6f5: #dce6f5; --palette-blue-dce8fb: #dce8fb; --palette-blue-dce8ff: #dce8ff;
+  --palette-blue-dce9ff: #dce9ff; --palette-blue-dde5f0: #dde5f0; --palette-blue-dfe5ef: #dfe5ef; --palette-blue-dfe7f5: #dfe7f5;
+  --palette-blue-e0e6ef: #e0e6ef; --palette-blue-e0e7f1: #e0e7f1; --palette-blue-e0ecff: #e0ecff; --palette-blue-e1e8f2: #e1e8f2;
+  --palette-blue-e2e8f2: #e2e8f2; --palette-blue-e3e8f0: #e3e8f0; --palette-blue-e3eaf4: #e3eaf4; --palette-blue-e4efff: #e4efff;
+  --palette-blue-e5ebf3: #e5ebf3; --palette-blue-e5ebf4: #e5ebf4; --palette-blue-e5efff: #e5efff; --palette-blue-e6ebf2: #e6ebf2;
+  --palette-blue-e7efff: #e7efff; --palette-blue-e8edf4: #e8edf4; --palette-blue-e8edf5: #e8edf5; --palette-blue-e8f0ff: #e8f0ff;
+  --palette-blue-e9edf4: #e9edf4; --palette-blue-eaf1ff: #eaf1ff; --palette-blue-ebeff5: #ebeff5; --palette-blue-ebeff6: #ebeff6;
+  --palette-blue-edf1f7: #edf1f7; --palette-blue-edf2f7: #edf2f7; --palette-blue-edf3ff: #edf3ff; --palette-blue-edf4ff: #edf4ff;
+  --palette-blue-edf5ff: #edf5ff; --palette-blue-eef1f6: #eef1f6; --palette-blue-eef2f7: #eef2f7; --palette-blue-eef2ff: #eef2ff;
+  --palette-blue-eef6fc: #eef6fc; --palette-blue-eff2f7: #eff2f7; --palette-blue-eff5ff: #eff5ff; --palette-blue-f0f4f7: #f0f4f7;
+  --palette-blue-f0f7ff: #f0f7ff; --palette-blue-f0f9ff: #f0f9ff; --palette-blue-f1f4f9: #f1f4f9; --palette-blue-f2f5fb: #f2f5fb;
+  --palette-blue-f2f7ff: #f2f7ff; --palette-blue-f4f6fa: #f4f6fa; --palette-blue-f4f7fb: #f4f7fb; --palette-blue-f4f8ff: #f4f8ff;
+  --palette-blue-f5f8ff: #f5f8ff; --palette-blue-f5f9ff: #f5f9ff; --palette-blue-f6f9ff: #f6f9ff; --palette-blue-f7f9fc: #f7f9fc;
+  --palette-blue-f7faff: #f7faff; --palette-blue-f8fafd: #f8fafd; --palette-blue-f8faff: #f8faff; --palette-blue-f8fbff: #f8fbff;
+  --palette-blue-f9fbff: #f9fbff; --palette-blue-fafbfd: #fafbfd; --palette-blue-fafcff: #fafcff; --palette-blue-fbfcfe: #fbfcfe;
+  --palette-blue-fbfdff: #fbfdff; --palette-blue-fcfdff: #fcfdff;
+  /* 紫靛精确阶梯 */
+  --palette-purple-6a44d1: #6a44d1; --palette-purple-7b62d9: #7b62d9; --palette-purple-7e62db: #7e62db; --palette-purple-805edf: #805edf;
+  --palette-purple-805fdc: #805fdc; --palette-purple-8062dc: #8062dc; --palette-purple-8063dd: #8063dd; --palette-purple-8b6fe1: #8b6fe1;
+  --palette-purple-8b75e4: #8b75e4; --palette-purple-dad0fc: #dad0fc; --palette-purple-e1d9ff: #e1d9ff; --palette-purple-f0ecff: #f0ecff;
+  --palette-purple-f1ecff: #f1ecff; --palette-purple-f2ebff: #f2ebff; --palette-purple-f3e8ff: #f3e8ff;
+  /* 翠绿精确阶梯 */
+  --palette-green-047857: #047857; --palette-green-064e3b: #064e3b; --palette-green-15803d: #15803d; --palette-green-166534: #166534;
+  --palette-green-1f8558: #1f8558; --palette-green-1f8b5c: #1f8b5c; --palette-green-28a174: #28a174; --palette-green-2da370: #2da370;
+  --palette-green-2ea471: #2ea471; --palette-green-31a272: #31a272; --palette-green-31a473: #31a473; --palette-green-31b779: #31b779;
+  --palette-green-32a274: #32a274; --palette-green-51bb91: #51bb91; --palette-green-5b987b: #5b987b; --palette-green-6ee7b7: #6ee7b7;
+  --palette-green-86efac: #86efac; --palette-green-a7f3d0: #a7f3d0; --palette-green-bbf7d0: #bbf7d0; --palette-green-bfe6d3: #bfe6d3;
+  --palette-green-c5ecd9: #c5ecd9; --palette-green-d1fae5: #d1fae5; --palette-green-d6f4e6: #d6f4e6; --palette-green-dcfce7: #dcfce7;
+  --palette-green-e6f8ef: #e6f8ef; --palette-green-e7f8f0: #e7f8f0; --palette-green-e8f8f1: #e8f8f1; --palette-green-e9f8f1: #e9f8f1;
+  --palette-green-ecf9f3: #ecf9f3;
+  /* 琥珀暖黄精确阶梯 */
+  --palette-amber-f3d6a2: #f3d6a2; --palette-amber-f4bc32: #f4bc32; --palette-amber-f8f2e7: #f8f2e7; --palette-amber-fbbf24: #fbbf24;
+  --palette-amber-fbf3d9: #fbf3d9; --palette-amber-fcd34d: #fcd34d; --palette-amber-fff8eb: #fff8eb;
+  /* 橙色精确阶梯 */
+  --palette-orange-78350f: #78350f; --palette-orange-7c2d12: #7c2d12; --palette-orange-9e7c4e: #9e7c4e; --palette-orange-9f704c: #9f704c;
+  --palette-orange-ad6513: #ad6513; --palette-orange-b86b14: #b86b14; --palette-orange-d4862c: #d4862c; --palette-orange-d99333: #d99333;
+  --palette-orange-da8b2d: #da8b2d; --palette-orange-da8d32: #da8d32; --palette-orange-db8b31: #db8b31; --palette-orange-db902f: #db902f;
+  --palette-orange-dc3a00: #dc3a00; --palette-orange-dc9136: #dc9136; --palette-orange-de9a37: #de9a37; --palette-orange-ecd6c3: #ecd6c3;
+  --palette-orange-eeb05c: #eeb05c; --palette-orange-ef9a4f: #ef9a4f; --palette-orange-f04b00: #f04b00; --palette-orange-f05a00: #f05a00;
+  --palette-orange-f25f00: #f25f00; --palette-orange-f59e0b: #f59e0b; --palette-orange-f5d8a8: #f5d8a8; --palette-orange-f6eee5: #f6eee5;
+  --palette-orange-fde2d2: #fde2d2; --palette-orange-ff4400: #ff4400; --palette-orange-ff6600: #ff6600; --palette-orange-ff6614: #ff6614;
+  --palette-orange-ff6a00: #ff6a00; --palette-orange-ff6a1a: #ff6a1a; --palette-orange-ff8f5c: #ff8f5c; --palette-orange-ff9c6e: #ff9c6e;
+  --palette-orange-ffad54: #ffad54; --palette-orange-ffb088: #ffb088; --palette-orange-ffc29e: #ffc29e; --palette-orange-ffc6a3: #ffc6a3;
+  --palette-orange-ffc8a6: #ffc8a6; --palette-orange-ffc9ad: #ffc9ad; --palette-orange-ffd2b5: #ffd2b5; --palette-orange-ffd4bc: #ffd4bc;
+  --palette-orange-ffd5b8: #ffd5b8; --palette-orange-ffd5bf: #ffd5bf; --palette-orange-ffd6bd: #ffd6bd; --palette-orange-ffd9c7: #ffd9c7;
+  --palette-orange-ffe0bd: #ffe0bd; --palette-orange-ffe0cc: #ffe0cc; --palette-orange-ffe3d1: #ffe3d1; --palette-orange-ffe4c4: #ffe4c4;
+  --palette-orange-ffe4d1: #ffe4d1; --palette-orange-ffe6d5: #ffe6d5; --palette-orange-ffe8d6: #ffe8d6; --palette-orange-ffe8d9: #ffe8d9;
+  --palette-orange-ffe8db: #ffe8db; --palette-orange-ffeadb: #ffeadb; --palette-orange-ffece0: #ffece0; --palette-orange-fff1e8: #fff1e8;
+  --palette-orange-fff2e0: #fff2e0; --palette-orange-fff2e1: #fff2e1; --palette-orange-fff2e3: #fff2e3; --palette-orange-fff2e5: #fff2e5;
+  --palette-orange-fff3df: #fff3df; --palette-orange-fff3e4: #fff3e4; --palette-orange-fff3e8: #fff3e8; --palette-orange-fff3eb: #fff3eb;
+  --palette-orange-fff5eb: #fff5eb; --palette-orange-fff5ed: #fff5ed; --palette-orange-fff5ee: #fff5ee; --palette-orange-fff6f0: #fff6f0;
+  --palette-orange-fff7ea: #fff7ea; --palette-orange-fff7f2: #fff7f2; --palette-orange-fff8f1: #fff8f1; --palette-orange-fff8f3: #fff8f3;
+  --palette-orange-fff8f4: #fff8f4; --palette-orange-fff9f5: #fff9f5; --palette-orange-fffaf5: #fffaf5; --palette-orange-fffaf6: #fffaf6;
+  --palette-orange-fffaf7: #fffaf7; --palette-orange-fffdfb: #fffdfb;
+  /* 红色精确阶梯 */
+  --palette-red-991b1b: #991b1b; --palette-red-be123c: #be123c; --palette-red-c24f3f: #c24f3f; --palette-red-c62828: #c62828;
+  --palette-red-d93400: #d93400; --palette-red-dc3500: #dc3500; --palette-red-df6868: #df6868; --palette-red-df6b6b: #df6b6b;
+  --palette-red-e2694d: #e2694d; --palette-red-e26c4c: #e26c4c; --palette-red-e36b4d: #e36b4d; --palette-red-e36d4f: #e36d4f;
+  --palette-red-e60012: #e60012; --palette-red-e87b7b: #e87b7b; --palette-red-ef725d: #ef725d; --palette-red-f0c9c2: #f0c9c2;
+  --palette-red-f26958: #f26958; --palette-red-f4e9e7: #f4e9e7; --palette-red-fca5a5: #fca5a5; --palette-red-fda4af: #fda4af;
+  --palette-red-fecdd3: #fecdd3; --palette-red-fecdd6: #fecdd6; --palette-red-feeceb: #feeceb; --palette-red-ff3b00: #ff3b00;
+  --palette-red-ff3d00: #ff3d00; --palette-red-ffd2dc: #ffd2dc; --palette-red-ffe2e8: #ffe2e8; --palette-red-ffe4e6: #ffe4e6;
+  --palette-red-ffe4ea: #ffe4ea; --palette-red-fff0ef: #fff0ef; --palette-red-fff0f0: #fff0f0; --palette-red-fff1f4: #fff1f4;
+  --palette-red-fff2f1: #fff2f1; --palette-red-fff3f5: #fff3f5; --palette-red-fff4f1: #fff4f1;
+  /* 玫红精确阶梯 */
+  --palette-rose-881337: #881337; --palette-rose-9f1239: #9f1239;
+
+  /* ---------- 第一层（透明阶梯）：精确 Alpha 原语 ---------- */
+  --alpha-black-12: rgba(0, 0, 0, 0.12); --alpha-black-17: rgba(0, 0, 0, 0.17); --alpha-black-25: rgba(0, 0, 0, 0.25);
+  --alpha-black-45: rgba(0, 0, 0, 0.45); --alpha-blue-10: rgba(37, 99, 235, 0.1); --alpha-blue-12: rgba(37, 99, 235, 0.12);
+  --alpha-blue-35: rgba(37, 99, 235, 0.35); --alpha-orange-600-16: rgba(234, 88, 12, 0.16);
+  --alpha-crimson-24: rgba(225, 29, 72, 0.24); --alpha-crimson-88: rgba(225, 29, 72, 0.88); --alpha-ink-04: rgba(17, 24, 39, 0.04);
+  --alpha-ink-06: rgba(17, 24, 39, 0.06); --alpha-ink-08: rgba(17, 24, 39, 0.08); --alpha-ink-24: rgba(17, 24, 39, 0.24);
+  --alpha-ink-48: rgba(17, 24, 39, 0.48); --alpha-ink-68: rgba(17, 24, 39, 0.68); --alpha-navy-06: rgba(31, 55, 91, 0.06);
+  --alpha-navy-08: rgba(31, 55, 91, 0.08); --alpha-navy-09: rgba(31, 55, 91, 0.09); --alpha-orange-06: rgba(255, 80, 0, 0.06);
+  --alpha-orange-10: rgba(255, 80, 0, 0.1); --alpha-orange-12: rgba(255, 80, 0, 0.12); --alpha-orange-14: rgba(255, 80, 0, 0.14);
+  --alpha-orange-16: rgba(255, 80, 0, 0.16); --alpha-orange-20: rgba(255, 80, 0, 0.2); --alpha-orange-25: rgba(255, 80, 0, 0.25);
+  --alpha-orange-28: rgba(255, 80, 0, 0.28); --alpha-orange-90: rgba(255, 80, 0, 0.9); --alpha-red-08: rgba(220, 38, 38, 0.08);
+  --alpha-red-10: rgba(220, 38, 38, 0.1); --alpha-red-18: rgba(220, 38, 38, 0.18); --alpha-royal-09: rgba(47, 109, 246, 0.09);
+  --alpha-royal-14: rgba(47, 109, 246, 0.14); --alpha-royal-18: rgba(47, 109, 246, 0.18); --alpha-slate-025: rgba(15, 23, 42, 0.025);
+  --alpha-slate-03: rgba(15, 23, 42, 0.03); --alpha-slate-04: rgba(15, 23, 42, 0.04); --alpha-slate-05: rgba(15, 23, 42, 0.05);
+  --alpha-slate-06: rgba(15, 23, 42, 0.06); --alpha-slate-07: rgba(15, 23, 42, 0.07); --alpha-slate-08: rgba(15, 23, 42, 0.08);
+  --alpha-slate-10: rgba(15, 23, 42, 0.1); --alpha-slate-12: rgba(15, 23, 42, 0.12); --alpha-slate-14: rgba(15, 23, 42, 0.14);
+  --alpha-slate-16: rgba(15, 23, 42, 0.16); --alpha-slate-18: rgba(15, 23, 42, 0.18); --alpha-slate-22: rgba(15, 23, 42, 0.22);
+  --alpha-slate-24: rgba(15, 23, 42, 0.24); --alpha-slate-28: rgba(15, 23, 42, 0.28); --alpha-slate-34: rgba(15, 23, 42, 0.34);
+  --alpha-slate-42: rgba(15, 23, 42, 0.42); --alpha-slate-52: rgba(15, 23, 42, 0.52); --alpha-slate-55: rgba(15, 23, 42, 0.55);
+  --alpha-slate-68: rgba(15, 23, 42, 0.68); --alpha-slate-72: rgba(15, 23, 42, 0.72); --alpha-slate-78: rgba(15, 23, 42, 0.78);
+  --alpha-slate-92: rgba(15, 23, 42, 0.92); --alpha-white-025: rgba(255, 255, 255, 0.025); --alpha-white-03: rgba(255, 255, 255, 0.03);
+  --alpha-white-06: rgba(255, 255, 255, 0.06); --alpha-white-07: rgba(255, 255, 255, 0.07); --alpha-white-08: rgba(255, 255, 255, 0.08);
+  --alpha-white-09: rgba(255, 255, 255, 0.09); --alpha-white-10: rgba(255, 255, 255, 0.1); --alpha-white-12: rgba(255, 255, 255, 0.12);
+  --alpha-white-13: rgba(255, 255, 255, 0.13); --alpha-white-14: rgba(255, 255, 255, 0.14); --alpha-white-18: rgba(255, 255, 255, 0.18);
+  --alpha-white-20: rgba(255, 255, 255, 0.2); --alpha-white-25: rgba(255, 255, 255, 0.25); --alpha-white-35: rgba(255, 255, 255, 0.35);
+  --alpha-white-40: rgba(255, 255, 255, 0.4); --alpha-white-45: rgba(255, 255, 255, 0.45); --alpha-white-50: rgba(255, 255, 255, 0.5);
+  --alpha-white-55: rgba(255, 255, 255, 0.55); --alpha-white-68: rgba(255, 255, 255, 0.68); --alpha-white-70: rgba(255, 255, 255, 0.7);
+  --alpha-white-72: rgba(255, 255, 255, 0.72); --alpha-white-74: rgba(255, 255, 255, 0.74); --alpha-white-78: rgba(255, 255, 255, 0.78);
+  --alpha-white-82: rgba(255, 255, 255, 0.82); --alpha-white-85: rgba(255, 255, 255, 0.85); --alpha-white-90: rgba(255, 255, 255, 0.9);
+  --alpha-white-95: rgba(255, 255, 255, 0.95); --alpha-white-96: rgba(255, 255, 255, 0.96); --alpha-white-97: rgba(255, 255, 255, 0.97);
+  --alpha-c041437-20: rgba(4, 20, 55, 0.2); --alpha-c07c160-25: rgba(7, 193, 96, 0.25); --alpha-c090e1a-88: rgba(9, 14, 26, 0.88);
+  --alpha-c091939-23: rgba(9, 25, 57, 0.23); --alpha-c0b1d3a-18: rgba(11, 29, 58, 0.18); --alpha-c101f3a-47: rgba(16, 31, 58, 0.47);
+  --alpha-c1a3050-09: rgba(26, 48, 80, 0.09); --alpha-c1b3358-08: rgba(27, 51, 88, 0.08); --alpha-c223d65-12: rgba(34, 61, 101, 0.12);
+  --alpha-c28a174-12: rgba(40, 161, 116, 0.12); --alpha-c2c3952-08: rgba(44, 57, 82, 0.08); --alpha-c2d4a79-16: rgba(45, 74, 121, 0.16);
+  --alpha-c356eff-32: rgba(53, 110, 255, 0.32); --alpha-cd97706-12: rgba(217, 119, 6, 0.12); --alpha-cd99333-12: rgba(217, 147, 51, 0.12);
+  --alpha-cdf6868-12: rgba(223, 104, 104, 0.12); --alpha-cea580c-12: rgba(234, 88, 12, 0.12); --alpha-cef4444-22: rgba(239, 68, 68, 0.22);
+  --alpha-cff884d-65: rgba(255, 136, 77, 0.65);
+
+  /* ---------- 第二层：全局语义变量（文本 / 表面 / 边框 / 品牌 / 状态 / 阴影） ---------- */
+  --color-text-primary: var(--palette-slate-900); --color-text-ink: var(--palette-gray-900);
+  --color-text-strong: var(--palette-slate-800); --color-text-secondary: var(--palette-slate-700);
+  --color-text-body: var(--palette-slate-600); --color-text-neutral: var(--palette-gray-600);
+  --color-text-muted: var(--palette-slate-500); --color-text-subtle: var(--palette-gray-500);
+  --color-text-placeholder: var(--palette-slate-400); --color-surface: var(--palette-white);
+  --color-bg-canvas: var(--palette-slate-50); --color-bg-console: var(--palette-cool-50);
+  --color-bg-storefront: var(--palette-gray-100); --color-bg-subtle: var(--palette-gray-50);
+  --color-bg-muted: var(--palette-slate-100); --color-border: var(--palette-gray-200);
+  --color-border-slate: var(--palette-slate-200); --color-border-strong: var(--palette-gray-300);
+  --color-border-slate-strong: var(--palette-slate-300); --color-brand-blue: var(--palette-blue-600);
+  --color-brand-blue-dark: var(--palette-blue-700); --color-brand-orange: var(--palette-orange-500);
+  --color-brand-orange-hover: var(--palette-orange-brand-hover); --color-brand-orange-dark: var(--palette-orange-brand-dark);
+  --color-brand-orange-deep: var(--palette-orange-brand-deep); --color-brand-orange-soft: var(--palette-orange-brand-soft);
+  --color-brand-orange-tint: var(--palette-orange-brand-tint); --color-brand-orange-border: var(--palette-orange-brand-border);
+  --color-brand-orange-border-deep: var(--palette-orange-supplier-border); --color-info-soft: var(--palette-blue-50);
+  --color-info-border: var(--palette-blue-100); --color-info-sky: var(--palette-sky-600);
+  --color-info-sky-soft: var(--palette-sky-50); --color-success: var(--palette-green-600);
+  --color-success-emerald: var(--palette-emerald-600); --color-success-soft: var(--palette-emerald-50);
+  --color-success-ink: var(--palette-emerald-800); --color-wechat: var(--palette-wechat-500);
+  --color-wechat-hover: var(--palette-wechat-600); --color-warning: var(--palette-amber-600);
+  --color-warning-soft: var(--palette-amber-50); --color-warning-ink: var(--palette-amber-800);
+  --color-warning-orange: var(--palette-orange-600); --color-warning-orange-soft: var(--palette-orange-50);
+  --color-warning-orange-border: var(--palette-orange-200); --color-warning-orange-accent: var(--palette-orange-300);
+  --color-warning-orange-ink: var(--palette-orange-800); --color-danger: var(--palette-red-600);
+  --color-danger-soft: var(--palette-red-50); --color-crimson: var(--palette-rose-600);
+  --color-crimson-soft: var(--palette-rose-50); --color-accent-purple: var(--palette-purple-600);
+  --color-overlay-dark: var(--alpha-slate-72); --color-overlay-toast: var(--alpha-slate-92);
+  --shadow-panel: 0 4px 16px var(--alpha-slate-04); --shadow-card: 0 2px 10px var(--alpha-ink-04);
+  --shadow-brand-hover: 0 12px 28px var(--alpha-orange-12); --shadow-modal: 0 24px 64px var(--alpha-slate-24);
+  --radius-sm: 8px; --radius-md: 12px; --radius-lg: 16px;
+
+  /* ---------- 第三层（1/3）：平台后台主题映射（Platform Console · 蓝色主色系） ---------- */
+  --navy: var(--color-text-primary); --navy-2: var(--color-text-strong);
+  --primary: var(--color-brand-blue); --primary-dark: var(--color-brand-blue-dark);
+  --muted: var(--color-text-muted); --line: var(--color-border); --bg: var(--color-bg-canvas);
+  --green: var(--color-success); --orange: var(--color-warning-orange);
+  --red: var(--color-danger); --purple: var(--color-accent-purple);
+  --shadow: var(--shadow-panel);
+
+  /* ---------- 第三层（2/3）：商家与代发供应商工作台主题映射（Merchant / Supplier · 橙色主色系） ---------- */
+  --supplier-orange: var(--color-brand-orange); --supplier-orange-dark: var(--color-brand-orange-dark);
+  --supplier-orange-soft: var(--color-brand-orange-tint); --supplier-orange-border: var(--color-brand-orange-border-deep);
+  --supplier-ink: var(--color-text-primary); --supplier-muted: var(--color-text-muted);
+  --supplier-soft: var(--color-bg-console); --supplier-line: var(--color-border);
+  --supplier-blue: var(--color-brand-blue); --supplier-green: var(--color-success);
+  --supplier-purple: var(--color-accent-purple); --supplier-red: var(--color-danger);
+}
+
+/* ---------- 第三层（3/3）：PC 买家商城主题映射（Storefront · 橙色主色系，保留原作用域） ---------- */
+.sf-root,
+.sf-standalone-auth,
+.sf-floating-market-bar {
+  --sf-brand: var(--color-brand-orange); --sf-brand-hover: var(--color-brand-orange-hover);
+  --sf-brand-deep: var(--color-brand-orange-deep); --sf-brand-soft: var(--color-brand-orange-soft);
+  --sf-brand-border: var(--color-brand-orange-border);
+  --sf-crimson: var(--color-crimson); --sf-crimson-soft: var(--color-crimson-soft);
+  --sf-factory: var(--color-info-sky); --sf-factory-soft: var(--color-info-sky-soft);
+  --sf-merchant: var(--color-warning); --sf-merchant-soft: var(--color-warning-soft);
+  --sf-pickup: var(--color-success-emerald); --sf-pickup-soft: var(--color-success-soft);
+  --sf-wechat: var(--color-wechat); --sf-wechat-hover: var(--color-wechat-hover);
+  --sf-bg: var(--color-bg-storefront); --sf-surface: var(--color-surface);
+  --sf-border: var(--color-border); --sf-border-strong: var(--color-border-strong);
+  --sf-ink: var(--color-text-ink); --sf-ink-secondary: var(--color-text-neutral); --sf-ink-muted: var(--color-text-subtle);
+  --sf-radius-sm: var(--radius-sm); --sf-radius-md: var(--radius-md); --sf-radius-lg: var(--radius-lg);
+  --sf-shadow-card: var(--shadow-card); --sf-shadow-hover: var(--shadow-brand-hover); --sf-shadow-modal: var(--shadow-modal);
+}

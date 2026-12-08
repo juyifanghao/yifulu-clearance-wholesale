@@ -8,6 +8,8 @@ const admin = createRequire(new URL("../../clients/admin-web/package.json", impo
 const { runnerImport } = await import(pathToFileURL(admin.resolve("vite")));
 const source = new URL("../../clients/admin-web/src/pages/merchant/offers/offerHelpers.ts", import.meta.url);
 const { module: helpers } = await runnerImport(fileURLToPath(source), { configFile: false });
+const catalogModelSource = new URL("../../clients/admin-web/src/pages/merchant/offers/offersCatalogModel.ts", import.meta.url);
+const { module: catalogModel } = await runnerImport(fileURLToPath(catalogModelSource), { configFile: false });
 
 test("specs preserve order, free text and colons within values", () => {
   for (const empty of [undefined, "", " · "]) {
@@ -197,6 +199,8 @@ test("Issue #155: resolveOfferDisplayReason hides generic self-suspend notes whi
     "../../clients/admin-web/src/services/apiProductMapper.ts",
     "../../clients/admin-web/src/services/platformCommands.ts",
     "../../clients/admin-web/src/pages/merchant/OffersPage.tsx",
+    "../../clients/admin-web/src/pages/merchant/offers/offersCatalogModel.ts",
+    "../../clients/admin-web/src/pages/merchant/offers/useOffersActions.ts",
   ]) {
     const src = fs.readFileSync(new URL(rel, import.meta.url), "utf8");
     assert.doesNotMatch(
@@ -205,4 +209,223 @@ test("Issue #155: resolveOfferDisplayReason hides generic self-suspend notes whi
       `${rel} must not collapse SUSPENDED into ABNORMAL quoteStatus`,
     );
   }
+});
+
+test("offersCatalogModel: mergeWholesaleCatalogItems 区分离线与在线模式并仅回填缺失主图", () => {
+  const props = [
+    { id: "w1", mode: "wholesale", title: "A", imageUrl: "https://img/a.png" },
+    { id: "w2", mode: "wholesale", title: "B", imageUrl: "https://img/b.png" },
+    { id: "c1", mode: "clearance", title: "C", imageUrl: "https://img/c.png" },
+  ];
+  const live = [
+    { id: "w1", mode: "wholesale", title: "A-live", imageUrl: "" },
+    { id: "w2", mode: "wholesale", title: "B-live", imageUrl: "https://img/live-b.png" },
+  ];
+  assert.deepEqual(
+    catalogModel.mergeWholesaleCatalogItems(props, live, { isLive: false, catalogLoaded: false }).map((p) => p.id),
+    ["w1", "w2"],
+  );
+  assert.deepEqual(
+    catalogModel.mergeWholesaleCatalogItems(props, live, { isLive: true, catalogLoaded: false }),
+    [],
+  );
+  const merged = catalogModel.mergeWholesaleCatalogItems(props, live, { isLive: true, catalogLoaded: true });
+  assert.equal(merged[0].imageUrl, "https://img/a.png");
+  assert.equal(merged[1].imageUrl, "https://img/live-b.png");
+});
+
+test("offersCatalogModel: filterWholesaleOffers 与 paginateOffers 正确组合多维筛选与分页边界", () => {
+  const items = [
+    {
+      id: "o1", offerId: "off-1", mode: "wholesale", status: "PUBLISHED",
+      title: "304不锈钢螺丝", skuCode: "SS-01", specs: "规格：M6", category: "HARDWARE", stockSource: "OWN",
+    },
+    {
+      id: "o2", offerId: "off-2", mode: "wholesale", status: "PUBLISHED",
+      title: "纯棉工装T恤", skuCode: "AP-02", specs: "颜色：藏青", category: "APPAREL", stockSource: "OWN",
+    },
+    {
+      id: "o3", offerId: "off-3", mode: "wholesale", status: "SUSPENDED",
+      title: "纸箱打包带", skuCode: "PK-03", specs: "", category: "PACKAGING", stockSource: "DROPSHIP",
+    },
+  ];
+  const offerDetails = new Map([
+    ["off-2", { id: "off-2", fulfillmentMode: "SUPPLIER_DROPSHIP", supplierId: "sup-9" }],
+  ]);
+  const lookups = {
+    offerDetails,
+    categoryLabelMap: new Map([["HARDWARE", "五金工具"], ["APPAREL", "服装鞋帽"]]),
+    supplierNameMap: new Map([["sup-9", "广州源头制衣厂"]]),
+  };
+
+  // 按代发厂家名称关键词 + 厂家代发筛选
+  const dropshipMatched = catalogModel.filterWholesaleOffers(
+    items,
+    { tab: "published", categoryFilter: catalogModel.ALL_CATEGORIES_FILTER, stockFilter: catalogModel.STOCK_FILTER_DROPSHIP, query: "源头制衣" },
+    lookups,
+  );
+  assert.deepEqual(dropshipMatched.map((x) => x.id), ["o2"]);
+
+  // 按类目中文名称筛选 + 自有库存筛选
+  const ownMatched = catalogModel.filterWholesaleOffers(
+    items,
+    { tab: "all", categoryFilter: "HARDWARE", stockFilter: catalogModel.STOCK_FILTER_OWN, query: "五金" },
+    lookups,
+  );
+  assert.deepEqual(ownMatched.map((x) => x.id), ["o1"]);
+
+  // 分页边界：页码超出最大页时自动钳位，空数组仍返回第 1 页
+  const paged = catalogModel.paginateOffers(items, 99, 2);
+  assert.equal(paged.pages, 2);
+  assert.equal(paged.currentPage, 2);
+  assert.deepEqual(paged.visibleIds, ["o3"]);
+  const emptyPage = catalogModel.paginateOffers([], 3, 8);
+  assert.equal(emptyPage.pages, 1);
+  assert.equal(emptyPage.currentPage, 1);
+  assert.deepEqual(emptyPage.pageRows, []);
+});
+
+test("offersCatalogModel: buildWholesaleCloneSeed 正确保留阶梯价、规格维度、图片与金额转换", () => {
+  const product = {
+    id: "p-1",
+    offerId: "off-1",
+    title: "工业加厚收纳箱",
+    category: "PACKAGING",
+    price: 38.5,
+    tiers: [{ threshold: 10, unitPrice: 38.5 }, { threshold: 50, unitPrice: 34 }],
+    unit: "箱",
+    minOrderQty: 10,
+    purchaseStep: 5,
+    specs: "颜色：灰 · 容积：60L",
+    imageUrl: "https://img/cover.png",
+    evidenceId: "ev-fallback",
+  };
+  const detail = {
+    id: "off-1",
+    spuId: "spu-99",
+    unit: "件",
+    minOrderQty: 2,
+    purchaseStep: 1,
+    specs: { 颜色: "灰", 型号: "XL" },
+    mixedGroupId: "mix-7",
+    deliveryMethods: ["SHIP"],
+    deliveryFeeCents: 1500,
+    description: "加厚抗压",
+    images: ["img-1", "img-2"],
+    fulfillmentMode: "SUPPLIER_DROPSHIP",
+    supplierId: "sup-1",
+    supplierSkuCode: "SUP-XL",
+    supplierCostCents: 2280,
+  };
+  const seedWithDetail = catalogModel.buildWholesaleCloneSeed(product, detail);
+  assert.equal(seedWithDetail.spuId, "spu-99");
+  assert.deepEqual(seedWithDetail.tiers, [
+    { threshold: 10, unitPrice: 38.5 },
+    { threshold: 50, unitPrice: 34 },
+  ]);
+  assert.deepEqual(seedWithDetail.specKeys, ["颜色", "型号"]);
+  assert.equal(seedWithDetail.deliveryFeeYuan, "15");
+  assert.equal(seedWithDetail.supplierCostYuan, "22.80");
+  assert.equal(seedWithDetail.mixedGroupId, "mix-7");
+  assert.deepEqual(seedWithDetail.images, [
+    { id: "img-1", name: "主图 1", previewUrl: "https://img/cover.png" },
+    { id: "img-2", name: "主图 2", previewUrl: undefined },
+  ]);
+
+  // 无详情回退：从 product.specs / evidenceId / price 推导
+  const seedFallback = catalogModel.buildWholesaleCloneSeed({ ...product, tiers: [] }, undefined);
+  assert.equal(seedFallback.spuId, "off-1");
+  assert.deepEqual(seedFallback.specKeys, ["颜色", "容积"]);
+  assert.deepEqual(seedFallback.tiers, [{ threshold: 1, unitPrice: 38.5 }]);
+  assert.equal(seedFallback.deliveryFeeYuan, "0");
+  assert.equal(seedFallback.supplierCostYuan, "");
+  assert.equal(seedFallback.fulfillmentMode, "COMPANY_WAREHOUSE");
+  assert.deepEqual(seedFallback.images, [
+    { id: "ev-fallback", name: "工业加厚收纳箱", previewUrl: "https://img/cover.png" },
+  ]);
+});
+
+test("offersCatalogModel: 状态补丁、批量目标筛选、库存权限与去重列表合并保持不变量", () => {
+  const base = { id: "p1", offerId: "off-1", status: "PUBLISHED", quoteStatus: "NORMAL", reason: "旧原因", updatedAt: "昨天" };
+  const suspended = catalogModel.applyOfferStatusPatch(base, "SUSPENDED");
+  assert.equal(suspended.status, "SUSPENDED");
+  assert.equal(suspended.quoteStatus, "NORMAL");
+  assert.equal(suspended.reason, "工作台下架");
+
+  const resubmitted = catalogModel.applyOfferResubmitPatch(suspended);
+  assert.equal(resubmitted.status, "PENDING_REVIEW");
+  assert.equal(resubmitted.quoteStatus, "PENDING");
+  assert.equal(resubmitted.reason, undefined);
+
+  const list = [
+    { id: "a", status: "PUBLISHED" },
+    { id: "b", status: "SUSPENDED" },
+    { id: "c", status: "REJECTED" },
+    { id: "d", status: "PENDING_REVIEW" },
+  ];
+  const allSelected = new Set(["a", "b", "c", "d"]);
+  assert.deepEqual(catalogModel.selectBatchSuspendTargets(list, allSelected).map((x) => x.id), ["a"]);
+  assert.deepEqual(catalogModel.selectBatchResubmitTargets(list, allSelected).map((x) => x.id), ["b", "c"]);
+
+  assert.equal(catalogModel.resolveOfferStatusLabel("PUBLISHED"), "在售");
+  assert.equal(catalogModel.resolveOfferStatusLabel("SUSPENDED"), "已下架");
+  assert.equal(catalogModel.resolveOfferStatusLabel("PENDING_REVIEW"), "待审核");
+  assert.equal(catalogModel.resolveOfferStatusLabel("REJECTED"), "已驳回");
+
+  assert.equal(
+    catalogModel.hasOfferInventoryAccess(base, { canReadInventory: false, isLive: true, inventoryKnownIds: new Set(["p1"]) }),
+    false,
+  );
+  assert.equal(
+    catalogModel.hasOfferInventoryAccess(base, { canReadInventory: true, isLive: true, inventoryKnownIds: new Set(["off-1"]) }),
+    true,
+  );
+  assert.deepEqual(
+    catalogModel.appendUniqueOffers([{ id: "1" }], [{ id: "1" }, { id: "2" }]).map((x) => x.id),
+    ["1", "2"],
+  );
+  assert.deepEqual(
+    catalogModel.prependUniqueOffers([{ id: "1" }], [{ id: "2" }, { id: "1" }]).map((x) => x.id),
+    ["2", "1"],
+  );
+});
+
+test("offersCatalogModel: 类目提取、详情查找、代发判定与多分支状态补丁边界", () => {
+  assert.deepEqual(
+    catalogModel.extractOfferCategories([
+      { category: "HARDWARE" },
+      { category: "" },
+      { category: "APPAREL" },
+      { category: "HARDWARE" },
+    ]),
+    ["HARDWARE", "APPAREL"],
+  );
+
+  const detailByOffer = { id: "off-9", fulfillmentMode: "SUPPLIER_DROPSHIP" };
+  const detailById = { id: "p-9", fulfillmentMode: "COMPANY_WAREHOUSE" };
+  const details = new Map([
+    ["off-9", detailByOffer],
+    ["p-9", detailById],
+  ]);
+  assert.equal(catalogModel.resolveOfferDetail(details, { id: "p-9", offerId: "off-9" }), detailByOffer);
+  assert.equal(catalogModel.resolveOfferDetail(details, { id: "p-9" }), detailById);
+  assert.equal(catalogModel.isDropshipOffer({ stockSource: "OWN" }, detailByOffer), true);
+  assert.equal(catalogModel.isDropshipOffer({ stockSource: "DROPSHIP" }, detailById), false);
+  assert.equal(catalogModel.isDropshipOffer({ stockSource: "DROPSHIP" }, undefined), true);
+
+  const base = { id: "p2", status: "REJECTED", quoteStatus: "ABNORMAL", reason: "资质缺失", updatedAt: "昨天" };
+  const pending = catalogModel.applyOfferStatusPatch(base, "PENDING_REVIEW");
+  assert.equal(pending.status, "PENDING_REVIEW");
+  assert.equal(pending.quoteStatus, "PENDING");
+  assert.equal(pending.reason, undefined);
+
+  const published = catalogModel.applyOfferStatusPatch(base, "PUBLISHED");
+  assert.equal(published.status, "PUBLISHED");
+  assert.equal(published.quoteStatus, "NORMAL");
+  assert.equal(published.reason, "资质缺失");
+
+  const clamped = catalogModel.paginateOffers([{ id: "a" }, { id: "b" }], 0, 0);
+  assert.equal(clamped.pages, 2);
+  assert.equal(clamped.currentPage, 1);
+  assert.deepEqual(clamped.visibleIds, ["a"]);
 });

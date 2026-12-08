@@ -1,3 +1,4 @@
+@import "./styles/00-design-tokens.css";
 @import "./styles/storefront/01-base-header-hero.css";
 @import "./styles/storefront/02-cards-and-controls.css";
 @import "./styles/storefront/03-detail-and-shop.css";

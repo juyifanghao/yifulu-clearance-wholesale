@@ -29,12 +29,12 @@
 
 .sf-inv-record-card .invoice-history {
   padding-top: 10px;
-  border-top: 1px dashed #e5e7eb;
+  border-top: 1px dashed var(--palette-gray-200);
 }
 
 .sf-inv-record-card .invoice-history-toggle {
-  border-color: #d1d5db;
-  background: #ffffff;
+  border-color: var(--palette-gray-300);
+  background: var(--palette-white);
   color: var(--sf-ink-secondary);
 }
 
@@ -45,15 +45,15 @@
 }
 
 .sf-inv-record-card .invoice-history-pdf-btn {
-  border-color: #fed7aa;
-  background: #fff7ed;
+  border-color: var(--palette-orange-200);
+  background: var(--palette-orange-50);
   color: var(--sf-brand-deep);
 }
 
 .sf-inv-record-card .invoice-history-pdf-btn:hover:not(:disabled) {
   border-color: var(--sf-brand);
-  background: #ffedd5;
-  color: #9a3412;
+  background: var(--palette-orange-100);
+  color: var(--palette-orange-800);
 }
 
 @media (max-width: 640px) {

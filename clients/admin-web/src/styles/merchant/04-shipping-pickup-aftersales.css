@@ -9,10 +9,10 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 14px;
-  border: 1px solid #fdba74;
+  border: 1px solid var(--color-warning-orange-accent);
   border-radius: 12px;
-  background: linear-gradient(90deg, #fffaf5 0%, #fff3e8 100%);
-  box-shadow: 0 4px 14px rgba(255, 80, 0, 0.06);
+  background: linear-gradient(90deg, var(--palette-orange-fffaf5) 0%, var(--palette-orange-fff3e8) 100%);
+  box-shadow: 0 4px 14px var(--alpha-orange-06);
 }
 
 .pickup-station-info {
@@ -27,20 +27,20 @@
   flex: 0 0 auto;
   border-radius: 10px;
   background: var(--supplier-orange);
-  color: #fff;
+  color: var(--color-surface);
   display: grid;
   place-items: center;
 }
 
 .pickup-station-info b {
   display: block;
-  color: #9a3412;
+  color: var(--color-warning-orange-ink);
   font-size: 15px;
   font-weight: 750;
 }
 
 .pickup-station-info small {
-  color: #7c2d12;
+  color: var(--palette-orange-7c2d12);
   font-size: 12px;
 }
 
@@ -55,10 +55,10 @@
 .pickup-station-controls input {
   height: 38px;
   padding: 0 12px;
-  border: 1px solid #fdba74;
+  border: 1px solid var(--color-warning-orange-accent);
   border-radius: 8px;
-  background: #fff;
-  color: #0f172a;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
   font-size: 13px;
 }
 
@@ -94,7 +94,7 @@
 }
 
 .shipping-amount {
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-size: 14px;
   font-weight: 700;
 }
@@ -106,7 +106,7 @@
   gap: 12px;
   padding-bottom: 16px;
   margin-bottom: 14px;
-  border-bottom: 1px solid #ebeff5;
+  border-bottom: 1px solid var(--palette-blue-ebeff5);
 }
 
 .inquiry-product-summary .mp-visual,
@@ -126,21 +126,21 @@
 
 .inquiry-product-summary b,
 .order-drawer-product b {
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-size: 14px;
   line-height: 1.4;
 }
 
 .inquiry-product-summary span,
 .order-drawer-product span {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1.45;
 }
 
 .inquiry-product-summary small,
 .order-drawer-product small {
-  color: #1e293b;
+  color: var(--color-text-strong);
   font-size: 13px;
   font-weight: 650;
 }
@@ -155,7 +155,7 @@
 
 .order-section-title {
   margin: 14px 0 8px;
-  color: #1e293b;
+  color: var(--color-text-strong);
   font-size: 13px;
   font-weight: 720;
 }
@@ -176,17 +176,17 @@
   align-items: center;
   gap: 10px;
   padding: 7px 0;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--color-bg-muted);
 }
 
 .order-info-list dt {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 
 .order-info-list dd {
   margin: 0;
-  color: #1e293b;
+  color: var(--color-text-strong);
   font-size: 13px;
   line-height: 1.5;
   text-align: right;
@@ -200,7 +200,7 @@
 
 .shipment-compact-info {
   display: grid;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--color-bg-muted);
 }
 
 .shipment-compact-info > div {
@@ -210,16 +210,16 @@
   align-items: center;
   gap: 8px;
   padding: 6px 0;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--color-bg-muted);
 }
 
 .shipment-compact-info span {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 
 .shipment-compact-info b {
-  color: #1e293b;
+  color: var(--color-text-strong);
   font-size: 13px;
   font-weight: 600;
   text-align: right;
@@ -228,9 +228,9 @@
 .fulfillment-progress {
   margin-top: 14px;
   padding: 12px;
-  border: 1px solid #ebeff5;
+  border: 1px solid var(--palette-blue-ebeff5);
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--color-bg-canvas);
 }
 
 .fulfillment-progress > div {
@@ -238,7 +238,7 @@
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
-  color: #475569;
+  color: var(--color-text-body);
   font-size: 12px;
 }
 
@@ -249,7 +249,7 @@
 }
 
 .order-line-list {
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--color-bg-muted);
 }
 
 .order-line-list > div {
@@ -258,17 +258,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--color-bg-muted);
 }
 
 .order-line-list b {
-  color: #1e293b;
+  color: var(--color-text-strong);
   font-size: 13px;
   font-weight: 650;
 }
 
 .order-line-list small {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 
@@ -283,9 +283,9 @@
 .split-ship-box {
   margin-top: 14px;
   padding: 12px;
-  border: 1px solid #e6ebf2;
+  border: 1px solid var(--palette-blue-e6ebf2);
   border-radius: 9px;
-  background: #f8fafc;
+  background: var(--color-bg-canvas);
 }
 
 .split-ship-summary {
@@ -294,7 +294,7 @@
   justify-content: space-between;
   gap: 10px;
   font-size: 13px;
-  color: #334155;
+  color: var(--color-text-secondary);
 }
 
 .shipment-quantity-list {
@@ -309,17 +309,17 @@
   gap: 12px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #fff;
-  border: 1px solid #e6ebf2;
+  background: var(--color-surface);
+  border: 1px solid var(--palette-blue-e6ebf2);
 }
 
 .shipment-quantity-list b {
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-size: 13px;
 }
 
 .shipment-quantity-list small {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 
@@ -351,19 +351,19 @@
 .inquiry-info-strip > div {
   padding: 10px 12px;
   border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e6ebf2;
+  background: var(--color-bg-canvas);
+  border: 1px solid var(--palette-blue-e6ebf2);
   display: grid;
   gap: 3px;
 }
 
 .inquiry-info-strip span {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 
 .inquiry-info-strip b {
-  color: #1e293b;
+  color: var(--color-text-strong);
   font-size: 13px;
   font-weight: 650;
 }
@@ -375,9 +375,9 @@
   margin-bottom: 16px;
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid #fed7aa;
-  color: #9a3412;
-  background: #fffaf5;
+  border: 1px solid var(--color-warning-orange-border);
+  color: var(--color-warning-orange-ink);
+  background: var(--palette-orange-fffaf5);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -389,7 +389,7 @@
 
 .inquiry-form-section h3 {
   margin: 0;
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-size: 14px;
   font-weight: 700;
 }
@@ -401,9 +401,9 @@
   justify-content: space-between;
   gap: 10px;
   padding: 10px 14px;
-  border: 1px solid #fed7aa;
+  border: 1px solid var(--color-warning-orange-border);
   border-radius: 10px;
-  background: #fff8f3;
+  background: var(--palette-orange-fff8f3);
 }
 
 .inquiry-estimate > div {
@@ -414,7 +414,7 @@
 }
 
 .inquiry-estimate span {
-  color: #475569;
+  color: var(--color-text-body);
   font-size: 13px;
 }
 
@@ -436,13 +436,13 @@
   width: 76px;
   height: 76px;
   padding: 0;
-  border: 1px solid #dbe2ec;
+  border: 1px solid var(--palette-blue-dbe2ec);
   border-radius: 8px;
   overflow: hidden;
-  background: #fff;
+  background: var(--color-surface);
   display: grid;
   place-items: center;
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 
@@ -457,8 +457,8 @@
   margin-bottom: 14px;
   padding: 11px 13px;
   border-radius: 9px;
-  border: 1px solid #dbeafe;
-  background: #f8fbff;
+  border: 1px solid var(--color-info-border);
+  background: var(--palette-blue-f8fbff);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -467,7 +467,7 @@
 
 .return-address-helper span {
   display: block;
-  color: #2563eb;
+  color: var(--color-brand-blue);
   font-size: 12px;
   font-weight: 650;
 }
@@ -475,13 +475,13 @@
 .return-address-helper b {
   display: block;
   margin-top: 3px;
-  color: #1e293b;
+  color: var(--color-text-strong);
   font-size: 13px;
 }
 
 .preset-chip-section small {
   display: block;
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
   font-weight: 600;
   margin-bottom: 4px;

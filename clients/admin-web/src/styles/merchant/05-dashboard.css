@@ -10,7 +10,7 @@
 .supplier-dashboard-heading p i {
   width: 1px;
   height: 12px;
-  background: #cbd5e1;
+  background: var(--color-border-slate-strong);
 }
 
 .dashboard-refresh {
@@ -18,7 +18,7 @@
   height: 26px;
   border: 0;
   border-radius: 6px;
-  color: #64748b;
+  color: var(--color-text-muted);
   background: transparent;
   display: grid;
   place-items: center;
@@ -26,11 +26,11 @@
 
 .dashboard-refresh:hover {
   color: var(--supplier-orange);
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .dashboard-date {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 13px;
 }
 
@@ -48,10 +48,10 @@
   align-items: center;
   gap: 13px;
   padding: 16px 18px;
-  border: 1px solid #e6ebf2;
+  border: 1px solid var(--palette-blue-e6ebf2);
   border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 3px 14px rgba(15, 23, 42, 0.03);
+  background: var(--color-surface);
+  box-shadow: 0 3px 14px var(--alpha-slate-03);
 }
 
 .dashboard-action-card > div {
@@ -62,20 +62,20 @@
 
 .dashboard-action-card small,
 .dashboard-sales-card small {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 13px;
   font-weight: 600;
 }
 
 .dashboard-action-card b {
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-size: 27px;
   line-height: 1;
 }
 
 .dashboard-action-card b em {
   margin-left: 4px;
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 13px;
   font-style: normal;
   font-weight: 550;
@@ -89,7 +89,7 @@
   gap: 4px;
   border: 0;
   border-radius: 7px;
-  color: #fff;
+  color: var(--color-surface);
   background: var(--supplier-orange);
   font-size: 13px;
   font-weight: 650;
@@ -102,7 +102,7 @@
 
 .dashboard-action-card > button:disabled {
   opacity: 0.45;
-  background: #94a3b8;
+  background: var(--color-text-placeholder);
 }
 
 .dashboard-stat-icon {
@@ -120,18 +120,18 @@
 }
 
 .dashboard-stat-icon.is-blue {
-  color: #2563eb;
-  background: #dbeafe;
+  color: var(--color-brand-blue);
+  background: var(--color-info-border);
 }
 
 .dashboard-stat-icon.is-purple {
-  color: #7c3aed;
-  background: #f3e8ff;
+  color: var(--color-accent-purple);
+  background: var(--palette-purple-f3e8ff);
 }
 
 .dashboard-stat-icon.is-green {
-  color: #16a34a;
-  background: #dcfce7;
+  color: var(--color-success);
+  background: var(--palette-green-dcfce7);
 }
 
 .dashboard-sales-card {
@@ -153,7 +153,7 @@
 }
 
 .dashboard-sales-card b {
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-size: 24px;
   line-height: 1;
 }
@@ -163,7 +163,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #15803d;
+  color: var(--palette-green-15803d);
   font-size: 12px;
   font-style: normal;
   font-weight: 650;
@@ -179,10 +179,10 @@
 .supplier-dashboard-panel {
   min-width: 0;
   padding: 18px;
-  border: 1px solid #e6ebf2;
+  border: 1px solid var(--palette-blue-e6ebf2);
   border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 3px 14px rgba(15, 23, 42, 0.03);
+  background: var(--color-surface);
+  box-shadow: 0 3px 14px var(--alpha-slate-03);
 }
 
 .dashboard-panel-head {
@@ -195,7 +195,7 @@
 
 .dashboard-panel-head h2 {
   margin: 0;
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-size: 16px;
   font-weight: 740;
 }
@@ -221,17 +221,17 @@
   display: flex;
   align-items: center;
   overflow: hidden;
-  border: 1px solid #dbe2ec;
+  border: 1px solid var(--palette-blue-dbe2ec);
   border-radius: 7px;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .dashboard-range-toggle button {
   height: 100%;
   padding: 0 12px;
   border: 0;
-  border-right: 1px solid #dbe2ec;
-  color: #475569;
+  border-right: 1px solid var(--palette-blue-dbe2ec);
+  color: var(--color-text-body);
   background: transparent;
   font-size: 12px;
   font-weight: 600;
@@ -242,7 +242,7 @@
 }
 
 .dashboard-range-toggle button.is-active {
-  color: #fff;
+  color: var(--color-surface);
   background: var(--supplier-orange);
 }
 
@@ -259,7 +259,7 @@
   flex-direction: column;
   justify-content: space-between;
   padding: 16px 0 8px;
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
   text-align: right;
 }
@@ -275,7 +275,7 @@
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 
@@ -315,19 +315,19 @@
   align-content: center;
   justify-content: center;
   border-radius: 50%;
-  background: #fff;
+  background: var(--color-surface);
   transform: rotate(36deg);
 }
 
 .order-donut span {
   width: 100%;
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
   text-align: center;
 }
 
 .order-donut b {
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-size: 23px;
   line-height: 1.2;
 }
@@ -335,7 +335,7 @@
 .order-donut small {
   align-self: center;
   margin-left: 2px;
-  color: #475569;
+  color: var(--color-text-body);
   font-size: 12px;
 }
 
@@ -351,7 +351,7 @@
   grid-template-columns: 10px 1fr auto auto;
   align-items: center;
   gap: 8px;
-  color: #334155;
+  color: var(--color-text-secondary);
   font-size: 12px;
 }
 
@@ -362,28 +362,28 @@
 }
 
 .distribution-legend i.legend-dot.is-green {
-  background: #31b779;
+  background: var(--palette-green-31b779);
 }
 
 .distribution-legend i.legend-dot.is-blue {
-  background: #3f83f8;
+  background: var(--palette-blue-3f83f8);
 }
 
 .distribution-legend i.legend-dot.is-yellow {
-  background: #f4bc32;
+  background: var(--palette-amber-f4bc32);
 }
 
 .distribution-legend i.legend-dot.is-gray {
-  background: #cbd5e1;
+  background: var(--color-border-slate-strong);
 }
 
 .distribution-legend b {
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-weight: 650;
 }
 
 .distribution-legend em {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-style: normal;
 }
 
@@ -403,8 +403,8 @@
 
 .dashboard-mini-head {
   min-height: 34px;
-  border-bottom: 1px solid #ebeff5;
-  color: #64748b;
+  border-bottom: 1px solid var(--palette-blue-ebeff5);
+  color: var(--color-text-muted);
   font-size: 12px;
   font-weight: 600;
 }
@@ -412,7 +412,7 @@
 .dashboard-mini-row {
   min-height: 58px;
   padding: 6px 0;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--color-bg-muted);
   font-size: 12px;
 }
 
@@ -437,7 +437,7 @@
 }
 
 .dashboard-mini-row b {
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-size: 13px;
   font-weight: 650;
 }
@@ -453,7 +453,7 @@
   display: block;
   margin-top: 2px;
   overflow: hidden;
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -481,7 +481,7 @@
   gap: 10px;
   padding: 6px 0;
   border: 0;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--color-bg-muted);
   background: transparent;
   text-align: left;
 }
@@ -495,7 +495,7 @@
 .dashboard-stock-list b {
   display: block;
   overflow: hidden;
-  color: #0f172a;
+  color: var(--color-text-primary);
   font-size: 13px;
   font-weight: 650;
   white-space: nowrap;
@@ -504,16 +504,16 @@
 
 .dashboard-quote-list small,
 .dashboard-stock-list small {
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 
 .dashboard-quote-list em {
   padding: 4px 9px;
-  border: 1px solid #fdba74;
+  border: 1px solid var(--color-warning-orange-accent);
   border-radius: 6px;
   color: var(--supplier-orange);
-  background: #fff;
+  background: var(--color-surface);
   font-size: 12px;
   font-style: normal;
   font-weight: 650;
@@ -526,7 +526,7 @@
   gap: 10px;
   padding: 6px 0;
   border: 0;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--color-bg-muted);
   background: transparent;
   text-align: left;
 }
@@ -543,7 +543,7 @@
 }
 
 .dashboard-stock-list small em {
-  color: #dc2626;
+  color: var(--color-danger);
   font-style: normal;
   font-weight: 700;
 }
@@ -592,7 +592,7 @@
 .dashboard-skeleton span {
   display: block;
   border-radius: 12px;
-  background: linear-gradient(90deg, #e2e8f0 20%, #f8fafc 50%, #e2e8f0 80%);
+  background: linear-gradient(90deg, var(--color-border-slate) 20%, var(--color-bg-canvas) 50%, var(--color-border-slate) 80%);
   background-size: 200% 100%;
   animation: supplier-skeleton 1.3s infinite linear;
 }

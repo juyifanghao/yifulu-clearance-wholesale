@@ -1130,15 +1130,27 @@ test("Issues #322/#319/#321 CSS regression: sidebar switcher uses high-contrast 
   const switcherSectionEnd = switcherCss.indexOf("/* Dirty-Form Guard", switcherSectionStart);
   assert.ok(switcherSectionStart >= 0 && switcherSectionEnd > switcherSectionStart);
   const switcherBlock = switcherCss.slice(switcherSectionStart, switcherSectionEnd);
+  const tokensCss = fs.readFileSync(
+    path.join(repoRoot, "clients/admin-web/src/styles/00-design-tokens.css"),
+    "utf8",
+  );
+  const tokenMap = new Map();
+  for (const [, name, val] of tokensCss.matchAll(/(--[a-zA-Z0-9_-]+):\s*([^;]+);/g)) {
+    tokenMap.set(name, val.trim());
+  }
+  const resolvedSwitcherBlock = switcherBlock.replace(/var\((--[a-zA-Z0-9_-]+)\)/g, (m, name) => tokenMap.get(name) ?? m);
 
-  assert.ok(switcherBlock.includes("background: #f8fafc;"));
-  assert.ok(switcherBlock.includes("border: 1px solid #cbd5e1;"));
-  assert.ok(switcherBlock.includes("color: #0f172a;"));
+  assert.ok(switcherBlock.includes("background: var(--palette-slate-50);"));
+  assert.ok(switcherBlock.includes("border: 1px solid var(--palette-slate-300);"));
+  assert.ok(switcherBlock.includes("color: var(--palette-slate-900);"));
+  assert.ok(resolvedSwitcherBlock.includes("background: #f8fafc;"));
+  assert.ok(resolvedSwitcherBlock.includes("border: 1px solid #cbd5e1;"));
+  assert.ok(resolvedSwitcherBlock.includes("color: #0f172a;"));
   assert.ok(switcherBlock.includes(".supplier-shop-switcher-box:focus-within"));
-  assert.ok(!switcherBlock.includes("rgba(255, 255, 255, 0.08)"));
-  assert.ok(!switcherBlock.includes("rgba(255, 255, 255, 0.14)"));
-  assert.ok(!/color:\s*#ffffff/i.test(switcherBlock), "switcher must not use white text on light sidebar");
-  assert.ok(!/color:\s*#f8fafc/i.test(switcherBlock), "switcher must not use #f8fafc text on light sidebar");
+  assert.ok(!resolvedSwitcherBlock.includes("rgba(255, 255, 255, 0.08)"));
+  assert.ok(!resolvedSwitcherBlock.includes("rgba(255, 255, 255, 0.14)"));
+  assert.ok(!/color:\s*#ffffff/i.test(resolvedSwitcherBlock), "switcher must not use white text on light sidebar");
+  assert.ok(!/color:\s*#f8fafc/i.test(resolvedSwitcherBlock), "switcher must not use #f8fafc text on light sidebar");
 
   const merchantEntry = fs.readFileSync(
     path.join(repoRoot, "clients/admin-web/src/merchant.css"),

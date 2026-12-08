@@ -4,7 +4,7 @@
   position: fixed;
   inset: 0;
   z-index: 200;
-  background: rgba(15, 23, 42, 0.52);
+  background: var(--alpha-slate-52);
   backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
@@ -22,7 +22,7 @@
   height: 34px;
   border-radius: 50%;
   border: 0;
-  background: #f3f4f6;
+  background: var(--color-bg-storefront);
   color: var(--sf-ink-secondary);
   display: inline-flex;
   align-items: center;
@@ -31,7 +31,7 @@
 }
 
 .sf-modal-close:hover {
-  background: #e5e7eb;
+  background: var(--color-border);
   color: var(--sf-ink);
 }
 
@@ -54,7 +54,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #fafafa;
+  background: var(--palette-neutral-fafafa);
 }
 
 .sf-detail-crumb {
@@ -110,7 +110,7 @@
   padding: 2px;
   border-radius: 8px;
   border: 2px solid transparent;
-  background: #ffffff;
+  background: var(--color-surface);
   cursor: pointer;
 }
 
@@ -156,8 +156,8 @@
 }
 
 .sf-stock-pill {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--color-success-soft);
+  color: var(--palette-green-047857);
 }
 
 .sf-detail-title {
@@ -170,15 +170,15 @@
 
 /* 1688 Warm Orange Tier Bar */
 .sf-tier-banner {
-  background: linear-gradient(135deg, #fff6f0 0%, #ffe8d6 100%);
-  border: 1px solid #ffd2b5;
+  background: linear-gradient(135deg, var(--palette-orange-fff6f0) 0%, var(--palette-orange-ffe8d6) 100%);
+  border: 1px solid var(--palette-orange-ffd2b5);
   border-radius: 12px;
   padding: 14px 18px;
 }
 
 .sf-tier-banner-clearance {
-  background: linear-gradient(135deg, #fff3f5 0%, #ffe4ea 100%);
-  border-color: #fecdd6;
+  background: linear-gradient(135deg, var(--palette-red-fff3f5) 0%, var(--palette-red-ffe4ea) 100%);
+  border-color: var(--palette-red-fecdd6);
 }
 
 .sf-tier-columns {
@@ -197,9 +197,9 @@
 }
 
 .sf-tier-col.is-active {
-  background: #ffffff;
-  border-color: #ff9c6e;
-  box-shadow: 0 4px 12px rgba(255, 80, 0, 0.1);
+  background: var(--color-surface);
+  border-color: var(--palette-orange-ff9c6e);
+  box-shadow: 0 4px 12px var(--alpha-orange-10);
 }
 
 .sf-tier-col span {
@@ -210,7 +210,7 @@
 .sf-mixed-banner {
   margin-top: 10px;
   padding-top: 8px;
-  border-top: 1px dashed #ffc29e;
+  border-top: 1px dashed var(--palette-orange-ffc29e);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -237,7 +237,7 @@
   padding: 4px 10px;
   border-radius: 999px;
   background: var(--sf-crimson);
-  color: #ffffff;
+  color: var(--color-surface);
   font-size: 12px;
   font-weight: 700;
 }
@@ -245,12 +245,12 @@
 .sf-clearance-meta-strip {
   margin-top: 10px;
   padding-top: 8px;
-  border-top: 1px dashed #fda4af;
+  border-top: 1px dashed var(--palette-red-fda4af);
   display: flex;
   gap: 16px;
   flex-wrap: wrap;
   font-size: 12.5px;
-  color: #881337;
+  color: var(--palette-rose-881337);
 }
 
 .sf-detail-meta-rows {
@@ -301,7 +301,7 @@
   padding: 6px 14px;
   border-radius: 8px;
   border: 1px solid var(--sf-border-strong);
-  background: #ffffff;
+  background: var(--color-surface);
   font-size: 13px;
   font-weight: 600;
   color: var(--sf-ink);
@@ -320,7 +320,7 @@
 .sf-spec-pill em {
   font-style: normal;
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--palette-gray-400);
 }
 
 .sf-qty-control-wrap {
@@ -336,14 +336,14 @@
   border: 1px solid var(--sf-border-strong);
   border-radius: 8px;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--color-surface);
 }
 
 .sf-stepper button {
   width: 34px;
   height: 34px;
   border: 0;
-  background: #f9fafb;
+  background: var(--color-bg-subtle);
   font-size: 18px;
   font-weight: 700;
   color: var(--sf-ink);
@@ -351,7 +351,7 @@
 }
 
 .sf-stepper button:disabled {
-  color: #d1d5db;
+  color: var(--color-border-strong);
   cursor: not-allowed;
 }
 
@@ -392,7 +392,7 @@
 }
 
 .sf-live-calc-bar {
-  background: #f9fafb;
+  background: var(--color-bg-subtle);
   border: 1px solid var(--sf-border);
   border-radius: 10px;
   padding: 10px 16px;
@@ -411,7 +411,7 @@
 }
 
 .sf-action-drawer {
-  background: #fffaf7;
+  background: var(--palette-orange-fffaf7);
   border: 1px solid var(--sf-brand-border);
   border-radius: 10px;
   padding: 14px 16px;
@@ -458,7 +458,7 @@
   padding: 8px 10px;
   font: inherit;
   font-size: 13px;
-  background: #ffffff;
+  background: var(--color-surface);
 }
 
 .sf-action-drawer-foot {
@@ -469,7 +469,7 @@
 
 /* Right Shop Card in Detail Modal */
 .sf-detail-shop-panel {
-  background: #fafafa;
+  background: var(--palette-neutral-fafafa);
   border: 1px solid var(--sf-border);
   border-radius: 12px;
   padding: 16px;
@@ -488,8 +488,8 @@
   width: 44px;
   height: 44px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #ff6a00 0%, #ff4400 100%);
-  color: #ffffff;
+  background: linear-gradient(135deg, var(--palette-orange-ff6a00) 0%, var(--palette-orange-ff4400) 100%);
+  color: var(--color-surface);
   font-size: 18px;
   font-weight: 800;
   display: flex;
@@ -505,8 +505,8 @@
 }
 
 .sf-shop-stores-box {
-  background: #ffffff;
-  border: 1px solid #d1fae5;
+  background: var(--color-surface);
+  border: 1px solid var(--palette-green-d1fae5);
   border-radius: 10px;
   padding: 10px 12px;
 }
@@ -531,7 +531,7 @@
 
 .sf-shop-stores-list li {
   padding-top: 7px;
-  border-top: 1px dashed #e5e7eb;
+  border-top: 1px dashed var(--color-border);
 }
 
 .sf-shop-stores-list li:first-child {
@@ -584,7 +584,7 @@
 }
 
 .sf-detail-panel {
-  background: #fafafa;
+  background: var(--palette-neutral-fafafa);
   border: 1px solid var(--sf-border);
   border-radius: 12px;
   padding: 16px 18px;
@@ -605,7 +605,7 @@
 .sf-manifest-table {
   width: 100%;
   border-collapse: collapse;
-  background: #ffffff;
+  background: var(--color-surface);
   border-radius: 8px;
   overflow: hidden;
   font-size: 13px;
@@ -615,11 +615,11 @@
 .sf-manifest-table td {
   padding: 8px 12px;
   text-align: left;
-  border-bottom: 1px solid #f1f3f6;
+  border-bottom: 1px solid var(--palette-cool-f1f3f6);
 }
 
 .sf-manifest-table th {
-  background: #f3f4f6;
+  background: var(--color-bg-storefront);
   font-weight: 700;
   color: var(--sf-ink-secondary);
   font-size: 12px;
@@ -661,7 +661,7 @@
 }
 
 .sf-spec-kv-grid div {
-  background: #ffffff;
+  background: var(--color-surface);
   border: 1px solid var(--sf-border);
   border-radius: 8px;
   padding: 10px 12px;
@@ -721,8 +721,8 @@
   width: 64px;
   height: 64px;
   border-radius: 16px;
-  background: linear-gradient(135deg, #ff6a00 0%, #ff3d00 100%);
-  color: #ffffff;
+  background: linear-gradient(135deg, var(--palette-orange-ff6a00) 0%, var(--palette-red-ff3d00) 100%);
+  color: var(--color-surface);
   font-size: 28px;
   font-weight: 800;
   display: flex;
@@ -762,7 +762,7 @@
   padding: 4px 10px;
   border-radius: 999px;
   font-size: 12px;
-  background: #f3f4f6;
+  background: var(--color-bg-storefront);
   color: var(--sf-ink-secondary);
   display: inline-flex;
   align-items: center;
@@ -774,14 +774,14 @@
   padding: 14px 16px;
   border-radius: 12px;
   background: var(--sf-pickup-soft);
-  border: 1px solid #a7f3d0;
+  border: 1px solid var(--palette-green-a7f3d0);
 }
 
 .sf-shop-pickup-single {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #065f46;
+  color: var(--color-success-ink);
   font-weight: 600;
 }
 
@@ -789,7 +789,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #065f46;
+  color: var(--color-success-ink);
   margin-bottom: 10px;
 }
 
@@ -800,8 +800,8 @@
 }
 
 .sf-shop-pickup-item {
-  background: #ffffff;
-  border: 1px solid #d1fae5;
+  background: var(--color-surface);
+  border: 1px solid var(--palette-green-d1fae5);
   border-radius: 10px;
   padding: 10px 12px;
 }
@@ -843,7 +843,7 @@
   border: 1px solid var(--sf-border-strong);
   border-radius: 999px;
   padding: 6px 14px;
-  background: #f9fafb;
+  background: var(--color-bg-subtle);
 }
 
 .sf-shop-search input {

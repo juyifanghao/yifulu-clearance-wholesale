@@ -5,14 +5,14 @@
   gap: 6px;
   padding: 3px 8px;
   border-radius: 8px;
-  background: #fff7ed;
-  border: 1px solid #fdba74;
+  background: var(--color-warning-orange-soft);
+  border: 1px solid var(--color-warning-orange-accent);
   font-size: 12px;
 }
 
 .sf-popconfirm-text {
   font-weight: 700;
-  color: #9a3412;
+  color: var(--color-warning-orange-ink);
 }
 
 .sf-popconfirm-ok,
@@ -27,11 +27,11 @@
 
 .sf-popconfirm-ok {
   background: var(--sf-brand);
-  color: #ffffff;
+  color: var(--color-surface);
 }
 
 .sf-popconfirm-cancel {
-  background: #ffffff;
+  background: var(--color-surface);
   border: 1px solid var(--sf-border-strong);
   color: var(--sf-ink-secondary);
 }
@@ -45,7 +45,7 @@
 .sf-upload-card {
   border: 1.5px dashed var(--sf-border-strong);
   border-radius: 10px;
-  background: #fafafa;
+  background: var(--palette-neutral-fafafa);
   padding: 14px 16px;
   display: flex;
   align-items: center;
@@ -62,7 +62,7 @@
 
 .sf-upload-card.is-filled {
   border-style: solid;
-  background: #ffffff;
+  background: var(--color-surface);
   cursor: default;
 }
 
@@ -70,7 +70,7 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: #fff1e8;
+  background: var(--palette-orange-fff1e8);
   color: var(--sf-brand);
   display: inline-flex;
   align-items: center;
@@ -130,7 +130,7 @@
 }
 
 .sf-upload-err {
-  color: #dc2626;
+  color: var(--color-danger);
   font-size: 12px;
 }
 
@@ -152,7 +152,7 @@
   border-radius: 8px;
   overflow: hidden;
   border: 1px solid var(--sf-border);
-  background: #f8fafc;
+  background: var(--color-bg-canvas);
 }
 
 .sf-multi-thumb-img {
@@ -169,8 +169,8 @@
   height: 22px;
   border-radius: 50%;
   border: 0;
-  background: rgba(15, 23, 42, 0.68);
-  color: #ffffff;
+  background: var(--alpha-slate-68);
+  color: var(--color-surface);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -210,8 +210,8 @@
   min-height: 42px;
   padding: 8px 14px;
   border-radius: 10px;
-  border: 1px solid #fed7aa;
-  background: linear-gradient(90deg, #fff7ed 0%, #ffedd5 100%);
+  border: 1px solid var(--color-warning-orange-border);
+  background: linear-gradient(90deg, var(--color-warning-orange-soft) 0%, var(--palette-orange-100) 100%);
   color: var(--sf-brand-deep);
   font-size: 13.5px;
   font-weight: 800;
@@ -224,7 +224,7 @@
 }
 
 .sf-demo-instant-btn:hover:not(:disabled) {
-  background: #ffe4c4;
+  background: var(--palette-orange-ffe4c4);
   border-color: var(--sf-brand);
 }
 
@@ -247,7 +247,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #6b7280;
+  color: var(--color-text-subtle);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -256,11 +256,11 @@
 
 .sf-pwd-eye-btn:hover {
   color: var(--sf-ink);
-  background: #f3f4f6;
+  background: var(--color-bg-storefront);
 }
 
 .sf-demo-quick-box {
-  border-top: 1px dashed #e5e7eb;
+  border-top: 1px dashed var(--color-border);
   padding-top: 10px;
   display: flex;
   flex-direction: column;
@@ -291,7 +291,7 @@
 
 .sf-demo-account-chip {
   border: 1px solid var(--sf-border);
-  background: #f9fafb;
+  background: var(--color-bg-subtle);
   border-radius: 8px;
   padding: 5px 8px;
   text-align: left;
@@ -318,7 +318,7 @@
 }
 
 .sf-onboarding-staff-collapse {
-  border-top: 1px solid #f1f3f6;
+  border-top: 1px solid var(--palette-cool-f1f3f6);
   padding-top: 10px;
   display: flex;
   flex-direction: column;
@@ -352,27 +352,27 @@
   border-radius: 999px;
   font-size: 12px;
   font-weight: 700;
-  background: #f0f9ff;
-  color: #0369a1;
-  border: 1px solid #bae6fd;
+  background: var(--palette-blue-f0f9ff);
+  color: var(--palette-blue-0369a1);
+  border: 1px solid var(--palette-blue-bae6fd);
 }
 
 .sf-fulfill-pill.is-teal {
-  background: #ecfdf5;
-  color: #047857;
-  border-color: #a7f3d0;
+  background: var(--color-success-soft);
+  color: var(--palette-green-047857);
+  border-color: var(--palette-green-a7f3d0);
 }
 
 .sf-fulfill-pill.is-blue {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border-color: #bfdbfe;
+  background: var(--color-info-soft);
+  color: var(--color-brand-blue-dark);
+  border-color: var(--palette-blue-200);
 }
 
 .sf-fulfill-pill.is-green {
   background: var(--sf-pickup-soft);
-  color: #065f46;
-  border-color: #a7f3d0;
+  color: var(--color-success-ink);
+  border-color: var(--palette-green-a7f3d0);
 }
 
 .sf-sku-fulfill-row {
@@ -390,18 +390,18 @@
   border-radius: 4px;
   font-size: 11px;
   font-weight: 700;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--color-info-soft);
+  color: var(--color-brand-blue-dark);
 }
 
 .sf-sku-fulfill-badge.is-teal {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--color-success-soft);
+  color: var(--palette-green-047857);
 }
 
 .sf-sku-fulfill-badge.is-green {
   background: var(--sf-pickup-soft);
-  color: #065f46;
+  color: var(--color-success-ink);
 }
 
 .sf-sku-fee-note {
@@ -410,8 +410,8 @@
 }
 
 .sf-commercial-disclosure-card {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--color-bg-canvas);
+  border: 1px solid var(--color-border-slate);
   border-radius: 12px;
   padding: 14px 16px;
   display: flex;
@@ -457,14 +457,14 @@
 }
 
 .sf-price-diff-banner {
-  background: #fffbeb;
-  border: 1.5px solid #f59e0b;
+  background: var(--color-warning-soft);
+  border: 1.5px solid var(--palette-orange-f59e0b);
   border-radius: 12px;
   padding: 13px 16px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  color: #92400e;
+  color: var(--color-warning-ink);
 }
 
 .sf-price-diff-title {
@@ -472,7 +472,7 @@
   align-items: center;
   gap: 6px;
   font-size: 13.5px;
-  color: #b45309;
+  color: var(--palette-amber-700);
 }
 
 .sf-price-diff-banner p {
@@ -486,7 +486,7 @@
   flex-wrap: wrap;
   gap: 14px;
   padding-top: 6px;
-  border-top: 1px dashed #fcd34d;
+  border-top: 1px dashed var(--palette-amber-fcd34d);
   font-size: 12px;
 }
 
@@ -498,8 +498,8 @@
 }
 
 .sf-resubmit-banner {
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
+  background: var(--color-warning-orange-soft);
+  border: 1px solid var(--color-warning-orange-border);
   border-radius: 10px;
   padding: 12px 14px;
   display: flex;
@@ -510,27 +510,27 @@
 
 .sf-resubmit-banner strong {
   font-size: 13.5px;
-  color: #c2410c;
+  color: var(--palette-orange-700);
 }
 
 .sf-resubmit-banner p {
   margin: 0;
   font-size: 12.5px;
-  color: #9a3412;
+  color: var(--color-warning-orange-ink);
 }
 
 .sf-staff-id-code {
   display: inline-block;
   padding: 2px 8px;
   border-radius: 6px;
-  background: #f1f5f9;
+  background: var(--color-bg-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   color: var(--sf-ink);
 }
 
 .sf-inv-net-summary {
-  background: #f8fafc;
+  background: var(--color-bg-canvas);
   border: 1px solid var(--sf-border);
   border-radius: 10px;
   padding: 12px 14px;
@@ -550,7 +550,7 @@
 
 .sf-inv-net-row.is-total {
   padding-top: 6px;
-  border-top: 1px dashed #cbd5e1;
+  border-top: 1px dashed var(--color-border-slate-strong);
   font-weight: 700;
   color: var(--sf-ink);
 }
@@ -581,13 +581,13 @@
 
 .sf-inv-redflush-note {
   font-size: 12px;
-  color: #b45309;
+  color: var(--palette-amber-700);
 }
 
 .sf-tag-brand {
   background: var(--sf-brand-soft);
   color: var(--sf-brand-deep);
-  border: 1px solid #fed7aa;
+  border: 1px solid var(--color-warning-orange-border);
 }
 
 .sf-address-editor-form {
@@ -601,7 +601,7 @@
 }
 
 .sf-address-book-card {
-  background: #ffffff;
+  background: var(--color-surface);
   border: 1px solid var(--sf-border);
   border-radius: 12px;
   padding: 14px 18px;
@@ -613,8 +613,8 @@
 }
 
 .sf-address-book-card.is-default {
-  border-color: #fdba74;
-  background: #fffdfb;
+  border-color: var(--color-warning-orange-accent);
+  background: var(--palette-orange-fffdfb);
 }
 
 .sf-address-book-main {
@@ -726,8 +726,8 @@
   gap: 8px;
   padding: 12px 14px;
   border-radius: 10px;
-  border: 1px dashed #f59e0b;
-  background: #fffbeb;
+  border: 1px dashed var(--palette-orange-f59e0b);
+  background: var(--color-warning-soft);
   margin-bottom: 10px;
 }
 
@@ -740,15 +740,15 @@
 }
 
 .sf-sandbox-bank-head b {
-  color: #92400e;
+  color: var(--color-warning-ink);
   font-size: 13px;
 }
 
 .sf-sandbox-bank-head span {
   padding: 2px 8px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--palette-amber-100);
+  color: var(--palette-amber-700);
   font-size: 11px;
   font-weight: 700;
 }
@@ -758,7 +758,7 @@
   flex-direction: column;
   gap: 3px;
   font-size: 12px;
-  color: #78350f;
+  color: var(--palette-orange-78350f);
 }
 
 .sf-sandbox-tracking-banner {
@@ -767,9 +767,9 @@
   gap: 8px;
   padding: 9px 12px;
   border-radius: 8px;
-  border: 1px solid #fed7aa;
-  background: #fff7ed;
-  color: #9a3412;
+  border: 1px solid var(--color-warning-orange-border);
+  background: var(--color-warning-orange-soft);
+  color: var(--color-warning-orange-ink);
   font-size: 12px;
   line-height: 1.5;
   margin-bottom: 12px;
@@ -785,9 +785,9 @@
   margin: 12px 0 4px;
   padding: 12px 16px;
   border-radius: 10px;
-  border: 1px solid #fdba74;
-  background: #fff7ed;
-  color: #9a3412;
+  border: 1px solid var(--color-warning-orange-accent);
+  background: var(--color-warning-orange-soft);
+  color: var(--color-warning-orange-ink);
 }
 
 .sf-tx-recovery-copy {
@@ -799,7 +799,7 @@
 
 .sf-tx-recovery-copy strong {
   font-size: 13.5px;
-  color: #7c2d12;
+  color: var(--palette-orange-7c2d12);
 }
 
 .sf-tx-recovery-actions {
@@ -816,16 +816,16 @@
   margin: 10px 0 4px;
   padding: 6px 14px;
   border-radius: 999px;
-  border: 1px solid #fdba74;
-  background: #fff7ed;
-  color: #9a3412;
+  border: 1px solid var(--color-warning-orange-accent);
+  background: var(--color-warning-orange-soft);
+  color: var(--color-warning-orange-ink);
   font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .sf-tx-recovery-pill:hover {
-  background: #ffedd5;
+  background: var(--palette-orange-100);
 }
 
 .sf-checkout-unknown-panel {
@@ -835,9 +835,9 @@
   margin-bottom: 12px;
   padding: 12px 14px;
   border-radius: 10px;
-  border: 1px solid #fdba74;
-  background: #fff7ed;
-  color: #9a3412;
+  border: 1px solid var(--color-warning-orange-accent);
+  background: var(--color-warning-orange-soft);
+  color: var(--color-warning-orange-ink);
 }
 
 .sf-checkout-unknown-head {
@@ -849,7 +849,7 @@
 
 .sf-checkout-unknown-head strong {
   font-size: 13.5px;
-  color: #7c2d12;
+  color: var(--palette-orange-7c2d12);
 }
 
 .sf-checkout-unknown-actions {

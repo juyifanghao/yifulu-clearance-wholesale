@@ -48,9 +48,9 @@
   min-height: 30px;
   padding: 4px 12px;
   border-radius: 7px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  color: #334155;
+  border: 1px solid var(--palette-slate-300);
+  background: var(--palette-slate-50);
+  color: var(--palette-slate-700);
   font-size: 12px;
   font-weight: 600;
   line-height: 1.2;
@@ -60,13 +60,13 @@
 }
 
 .invoice-history-toggle:hover:not(:disabled) {
-  border-color: #93c5fd;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border-color: var(--palette-blue-93c5fd);
+  background: var(--palette-blue-50);
+  color: var(--palette-blue-700);
 }
 
 .invoice-history-toggle:focus-visible {
-  outline: 2px solid rgba(37, 99, 235, 0.35);
+  outline: 2px solid var(--alpha-blue-35);
   outline-offset: 1px;
 }
 
@@ -77,8 +77,8 @@
   gap: 6px;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  border: 1px solid var(--palette-slate-200);
+  background: var(--palette-slate-50);
 }
 
 .invoice-history-item {
@@ -88,10 +88,10 @@
   gap: 10px;
   padding: 6px 10px;
   border-radius: 6px;
-  border: 1px solid #e7edf5;
-  background: #ffffff;
+  border: 1px solid var(--palette-cool-e7edf5);
+  background: var(--palette-white);
   font-size: 12px;
-  color: #334155;
+  color: var(--palette-slate-700);
 }
 
 .invoice-history-item-meta {
@@ -106,9 +106,9 @@
   min-height: 26px;
   padding: 2px 10px;
   border-radius: 6px;
-  border: 1px solid #bfdbfe;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border: 1px solid var(--palette-blue-200);
+  background: var(--palette-blue-50);
+  color: var(--palette-blue-700);
   font-size: 12px;
   font-weight: 600;
   line-height: 1.2;
@@ -118,18 +118,18 @@
 }
 
 .invoice-history-pdf-btn:hover:not(:disabled) {
-  border-color: #60a5fa;
-  background: #dbeafe;
-  color: #1e40af;
+  border-color: var(--palette-blue-400);
+  background: var(--palette-blue-100);
+  color: var(--palette-blue-800);
 }
 
 .invoice-history-empty {
   font-size: 12px;
-  color: #64748b;
+  color: var(--palette-slate-500);
 }
 
 .invoice-history-error {
   font-size: 12px;
-  color: #dc2626;
+  color: var(--palette-red-600);
   font-weight: 600;
 }

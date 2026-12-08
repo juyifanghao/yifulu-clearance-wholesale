@@ -670,9 +670,13 @@ test("Issue #335: PENDING_PICKUP is a first-class BuyerOrderBucket and homepage 
     false,
   );
 
-  // Wiring guards across CatalogGrid, homepage hook, and BuyerCenterView
+  // Wiring guards across CatalogGrid / CatalogHeroSection (P4-5), homepage hook, and BuyerCenterView
   const catalogGridSrc = fs.readFileSync(
     new URL("../../clients/admin-web/src/pages/storefront/CatalogGrid.tsx", import.meta.url),
+    "utf8",
+  );
+  const catalogHeroSrc = fs.readFileSync(
+    new URL("../../clients/admin-web/src/pages/storefront/catalog/CatalogHeroSection.tsx", import.meta.url),
     "utf8",
   );
   const buyerDataHookSrc = fs.readFileSync(
@@ -686,8 +690,9 @@ test("Issue #335: PENDING_PICKUP is a first-class BuyerOrderBucket and homepage 
     new URL("../../clients/admin-web/src/pages/storefront/BuyerCenterView.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(catalogGridSrc, /onOpenBuyerCenter\("orders", "PENDING_RECEIVE"\)/);
-  assert.match(catalogGridSrc, /onOpenBuyerCenter\("orders", "PENDING_PICKUP"\)/);
+  assert.match(catalogGridSrc, /<CatalogHeroSection[\s\S]*onOpenBuyerCenter=\{onOpenBuyerCenter\}/);
+  assert.match(catalogHeroSrc, /onOpenBuyerCenter\("orders", "PENDING_RECEIVE"\)/);
+  assert.match(catalogHeroSrc, /onOpenBuyerCenter\("orders", "PENDING_PICKUP"\)/);
   assert.match(buyerDataHookSrc, /summarizeBuyerOrderStats\(/);
   assert.match(
     buyerCenterViewSrc,
