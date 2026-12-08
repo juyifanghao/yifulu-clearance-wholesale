@@ -564,3 +564,338 @@ describe("AfterSalesPage behavior characterization", () => {
     assert.deepEqual(navigated, ["finance"]);
   });
 });
+
+describe("MerchantAfterSalesPage & afterSalesModel regression coverage", () => {
+  let viteServer;
+  let moduleRunner;
+  let MerchantAfterSalesPage;
+  let model;
+  let prevLive;
+
+  before(async () => {
+    prevLive = process.env.VITE_LIVE_MODE;
+    process.env.VITE_LIVE_MODE = "true";
+    viteServer = await createServer({
+      root: adminWebRoot,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [reactPlugin()],
+      server: { middlewareMode: true, ws: false },
+      appType: "custom",
+      optimizeDeps: { noDiscovery: true },
+    });
+    moduleRunner = createServerModuleRunner(viteServer.environments.ssr);
+    const pageMod = await moduleRunner.import("/src/pages/merchant/MerchantAfterSalesPage.tsx");
+    MerchantAfterSalesPage = pageMod.MerchantAfterSalesPage;
+    model = await moduleRunner.import("/src/pages/merchant/after-sales/afterSalesModel.ts");
+  });
+
+  after(async () => {
+    if (moduleRunner) await moduleRunner.close();
+    if (viteServer) await viteServer.close();
+    if (prevLive === undefined) delete process.env.VITE_LIVE_MODE;
+    else process.env.VITE_LIVE_MODE = prevLive;
+  });
+
+  const sampleCases = [
+    {
+      id: "as_m_01",
+      version: 1,
+      ownerId: "u_b1",
+      buyerDisplay: "南昌恒远机电",
+      merchantId: "mer_1",
+      orderId: "ord_101",
+      type: "REFUND_ONLY",
+      quantities: { l1: 2 },
+      lineCents: { l1: 12000 },
+      freightCents: 0,
+      totalRefundCents: 12000,
+      reason: "少发两箱需要退款",
+      evidenceIds: [],
+      state: "APPLIED",
+      decisionReason: "",
+      returnCarrier: "",
+      returnTracking: "",
+      createdAt: "2026-12-01T08:00:00Z",
+      reviewDeadline: "",
+      timeline: [],
+      orderLinesSummary: "安全帽 × 2",
+      orderTotalCents: 12000,
+    },
+    {
+      id: "as_m_02",
+      version: 2,
+      ownerId: "u_b2",
+      buyerDisplay: "赣州万象商贸",
+      merchantId: "mer_1",
+      orderId: "ord_102",
+      type: "RETURN_REFUND",
+      quantities: { l2: 5 },
+      lineCents: { l2: 25000 },
+      freightCents: 1500,
+      totalRefundCents: 26500,
+      reason: "尺码偏差寄回验货",
+      evidenceIds: [],
+      state: "RETURN_IN_TRANSIT",
+      decisionReason: "同意退货",
+      returnCarrier: "顺丰速运",
+      returnTracking: "SF100200300",
+      createdAt: "2026-12-02T09:00:00Z",
+      reviewDeadline: "",
+      timeline: [],
+      orderLinesSummary: "反光背心 × 5",
+      orderTotalCents: 26500,
+    },
+    {
+      id: "as_m_03",
+      version: 3,
+      ownerId: "u_b3",
+      buyerDisplay: "九江宏达五金",
+      merchantId: "mer_1",
+      orderId: "ord_103",
+      type: "REFUND_ONLY",
+      quantities: { l3: 1 },
+      lineCents: { l3: 8000 },
+      freightCents: 0,
+      totalRefundCents: 8000,
+      reason: "协商一致退款",
+      evidenceIds: [],
+      state: "REFUNDED",
+      decisionReason: "已处理",
+      returnCarrier: "",
+      returnTracking: "",
+      createdAt: "2026-12-03T10:00:00Z",
+      reviewDeadline: "",
+      timeline: [],
+      orderLinesSummary: "扳手套装 × 1",
+      orderTotalCents: 8000,
+    },
+  ];
+
+  test("afterSalesModel counts, filtering, cursor merge, formatting, and action metadata are deterministic", () => {
+    const counts = model.computeAfterSalesCounts(sampleCases);
+    assert.deepEqual(counts, {
+      ALL: 3,
+      PENDING: 1,
+      RETURN: 1,
+      APPROVED: 0,
+      REFUND: 0,
+      DONE: 1,
+    });
+
+    assert.deepEqual(
+      model.filterAfterSalesCases(sampleCases, "RETURN", "").map((c) => c.id),
+      ["as_m_02"],
+    );
+    assert.deepEqual(
+      model.filterAfterSalesCases(sampleCases, "ALL", "  ORD_103 ").map((c) => c.id),
+      ["as_m_03"],
+    );
+    assert.deepEqual(
+      model.filterAfterSalesCases(sampleCases, "ALL", "安全帽").map((c) => c.id),
+      ["as_m_01"],
+    );
+
+    const merged = model.mergeAfterSalesPages(
+      [sampleCases[0], sampleCases[1]],
+      [sampleCases[1], sampleCases[2]],
+    );
+    assert.deepEqual(merged.map((c) => c.id), ["as_m_01", "as_m_02", "as_m_03"]);
+
+    assert.equal(model.formatTimelineNote(""), "");
+    assert.equal(model.formatTimelineNote("普通备注"), "普通备注");
+    assert.match(model.formatTimelineNote("refund_1234567890abcdef"), /^关联退款单 #/);
+
+    assert.equal(model.formatReturnAddressSummary(null), "");
+    assert.equal(
+      model.formatReturnAddressSummary({
+        shopName: "华东直发仓",
+        servicePhone: "400-800-1234",
+        pickupAddress: "江西省南昌市高新区 88 号",
+      }),
+      "华东直发仓 · 400-800-1234 · 江西省南昌市高新区 88 号",
+    );
+
+    assert.deepEqual(model.getAfterSalesRowActionMeta("APPLIED"), { label: "处理售后", isPrimary: true });
+    assert.deepEqual(model.getAfterSalesRowActionMeta("RETURN_IN_TRANSIT"), { label: "退货验货", isPrimary: true });
+    assert.deepEqual(model.getAfterSalesRowActionMeta("APPROVED"), { label: "发起退款", isPrimary: true });
+    assert.deepEqual(model.getAfterSalesRowActionMeta("REFUNDED"), { label: "查看详情", isPrimary: false });
+  });
+
+  test("afterSalesModel review/inspect validation, fallback mock details, and mock mutations enforce invariants", () => {
+    assert.deepEqual(
+      model.resolveReviewSubmission({
+        canReview: false,
+        approve: true,
+        alsoRequestRefund: false,
+        reviewNote: "",
+        type: "REFUND_ONLY",
+      }),
+      { ok: false, error: "当前岗位无售后审核权限" },
+    );
+
+    assert.deepEqual(
+      model.resolveReviewSubmission({
+        canReview: true,
+        approve: false,
+        alsoRequestRefund: false,
+        reviewNote: "   ",
+        type: "REFUND_ONLY",
+      }),
+      { ok: false, error: "驳回售后申请必须选择或填写明确的驳回原因" },
+    );
+
+    const approveRefund = model.resolveReviewSubmission({
+      canReview: true,
+      approve: true,
+      alsoRequestRefund: true,
+      reviewNote: "",
+      type: "REFUND_ONLY",
+    });
+    assert.equal(approveRefund.ok, true);
+    assert.equal(approveRefund.effectiveReason, "核实属实，同意处理");
+    assert.equal(approveRefund.busyKey, "approve-refund");
+    assert.equal(approveRefund.mockNextState, "REFUNDING");
+
+    assert.deepEqual(
+      model.resolveInspectSubmission({
+        canReview: true,
+        inspectNote: "   ",
+        decision: "accept",
+      }),
+      { ok: false, error: "请填写退货实物验收记录" },
+    );
+
+    const inspectAndRefund = model.resolveInspectSubmission({
+      canReview: true,
+      inspectNote: "  开箱验收完好  ",
+      decision: "acceptAndRefund",
+    });
+    assert.equal(inspectAndRefund.ok, true);
+    assert.equal(inspectAndRefund.trimmedNote, "开箱验收完好");
+    assert.equal(inspectAndRefund.alsoRequestRefund, true);
+    assert.equal(inspectAndRefund.mockNextState, "REFUNDING");
+
+    const mutated = model.applyMockCaseMutation(sampleCases, "as_m_01", "APPROVED", "核实通过");
+    assert.equal(mutated[0].state, "APPROVED");
+    assert.equal(mutated[0].version, 2);
+    assert.equal(mutated[0].decisionReason, "核实通过");
+    assert.equal(mutated[1].version, 2);
+
+    const defaults = model.fallbackMockDetails([], "mer_demo");
+    assert.equal(defaults.length, 2);
+    assert.equal(defaults[0].merchantId, "mer_demo");
+
+    const mapped = model.fallbackMockDetails(
+      [{ id: "as_f1", order: "ord_f1", buyer: "测试买家", item: "托盘", reason: "破损", status: "处理中", time: "2026-12-01", amount: 99.5 }],
+      "mer_demo",
+    );
+    assert.equal(mapped[0].state, "APPROVED");
+    assert.equal(mapped[0].totalRefundCents, 9950);
+  });
+
+  test("MerchantAfterSalesPage enforces reject reason guard and submits approve-and-refund workflow", async (t) => {
+    const dom = installFakeDom(t);
+    const commands = [];
+    const notices = [];
+
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      const parsed = new URL(String(url), "http://localhost");
+      const view = parsed.searchParams.get("view");
+      if (parsed.pathname === "/api/query" && view === "aftersales") {
+        return Response.json({
+          data: {
+            items: [
+              {
+                id: "as_live_1",
+                version: 1,
+                ownerId: "u_b1",
+                merchantId: "mer_1",
+                orderId: "ord_live_1",
+                type: "REFUND_ONLY",
+                allocation: { quantities: { l1: 1 }, cents: { l1: 15000 }, freightCents: 0 },
+                reason: "外包装严重破损",
+                evidenceIds: [],
+                state: "APPLIED",
+                createdAt: "2026-12-01T08:00:00Z",
+                timeline: [],
+                _order: {
+                  totalCents: 15000,
+                  lines: [{ lineId: "l1", title: "工业胶带", quantity: 1 }],
+                  delivery: { receiver: "陈经理", phone: "13800138000" },
+                },
+              },
+            ],
+            nextCursor: null,
+          },
+        });
+      }
+      if (parsed.pathname === "/api/commands/aftersales.review" || parsed.pathname === "/api/commands/refund.request") {
+        commands.push({ path: parsed.pathname, body: JSON.parse(String(init?.body ?? "{}")) });
+        return Response.json({ ok: true, txOutcome: "COMMITTED", data: {} });
+      }
+      return Response.json({ data: { items: [], nextCursor: null } });
+    });
+
+    await dom.mount(
+      createElement(MerchantAfterSalesPage, {
+        merchantId: "mer_1",
+        fallbackItems: [],
+        access: {
+          kind: "authenticated",
+          scope: "merchant",
+          userId: "u_mer_1",
+          platformRoles: [],
+          permissions: ["merchant.aftersales.review", "merchant.refund.request"],
+          memberMerchantIds: ["mer_1"],
+        },
+        onNotify: (text, tone) => notices.push({ text, tone }),
+      }),
+    );
+
+    assert.match(dom.container.textContent, /售后服务处理/);
+    assert.match(dom.container.textContent, /工业胶带/);
+
+    const openBtn = findOne(
+      dom.container,
+      (el) => el.tagName === "BUTTON" && el.textContent === "处理售后",
+      "open merchant aftersales drawer",
+    );
+    await clickEl(openBtn);
+    assert.match(dom.container.textContent, /售后工单详情/);
+
+    // Blank review note -> reject must fail locally without hitting backend
+    const rejectBtn = findOne(
+      dom.container,
+      (el) => el.tagName === "BUTTON" && el.textContent === "驳回售后申请",
+      "reject button",
+    );
+    await clickEl(rejectBtn);
+    assert.equal(commands.length, 0);
+    assert.match(dom.container.textContent, /驳回售后申请必须选择或填写明确的驳回原因/);
+
+    // Approve & immediately request refund
+    const approveRefundBtn = findOne(
+      dom.container,
+      (el) => el.tagName === "BUTTON" && el.textContent === "同意并立即退款",
+      "approve and refund button",
+    );
+    await clickEl(approveRefundBtn);
+
+    assert.deepEqual(commands, [
+      {
+        path: "/api/commands/aftersales.review",
+        body: {
+          afterSalesId: "as_live_1",
+          approve: true,
+          reason: "核实属实，同意处理",
+        },
+      },
+      {
+        path: "/api/commands/refund.request",
+        body: { afterSalesId: "as_live_1" },
+      },
+    ]);
+    assert.ok(notices.some((n) => n.text.includes("已同意售后并生成正式退款单")));
+  });
+});
