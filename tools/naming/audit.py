@@ -82,7 +82,7 @@ def audit_java(files):
     jars = resolved_classpath()
     (OUT / "classpath.txt").write_text(os.pathsep.join(jars), encoding="utf-8")
     (OUT / "java-files.txt").write_text("\n".join(f for f in files if f.endswith(".java")), encoding="utf-8")
-    subprocess.run(["java", "-Xms16m", "-Xmx320m", "-XX:+UseSerialGC", "-XX:ActiveProcessorCount=2",
+    subprocess.run(["java", "-Xms64m", "-Xmx1024m", "-XX:+UseSerialGC", "-XX:ActiveProcessorCount=2",
                     "-Dfile.encoding=UTF-8", "tools/naming/SourceInventory.java", str(OUT)], cwd=ROOT, check=True)
 
 
