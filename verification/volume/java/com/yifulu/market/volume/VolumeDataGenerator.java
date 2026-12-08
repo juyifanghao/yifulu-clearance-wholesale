@@ -1,7 +1,9 @@
 package com.yifulu.market.volume;
 
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
+import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.cases.InvoiceCases;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -100,6 +102,11 @@ public final class VolumeDataGenerator {
         Map<String, String> cli = parseArgs(args);
         Path configPath = Path.of(cli.getOrDefault("config", "verification/volume/profiles.json"));
         String profileName = cli.getOrDefault("profile", "smoke");
+        String storeBackend = cli.getOrDefault("store-backend", "mysql");
+        if (!"mysql".equals(storeBackend) && !RelationalEngineFactory.STORE_BACKEND_MYSQL_V2.equals(storeBackend)) {
+            throw new IllegalArgumentException("不支持的 --store-backend: " + storeBackend);
+        }
+        boolean mysqlV2 = RelationalEngineFactory.STORE_BACKEND_MYSQL_V2.equals(storeBackend);
         Path manifestPath = Path.of(cli.getOrDefault("manifest",
                 "runtime-data/phase0-volume-baseline/seed-manifest-" + profileName + ".json"));
 
@@ -116,18 +123,17 @@ public final class VolumeDataGenerator {
         long startNanos = System.nanoTime();
 
         var env = new LinkedHashMap<String, String>(System.getenv());
-        env.put("STORE_BACKEND", "mysql");
+        env.put("STORE_BACKEND", storeBackend);
         env.put("LIVE_MODE", "false");
         env.put("FLYWAY_ENABLED", "true");
         env.put("PICKUP_SECRET", pickupSecret);
 
         var codec = new RecordJsonCodec();
-        var cipher = AggregateEnvelopeCipher.fromEnvironment(env, false, pickupSecret, codec);
         var security = new SecurityAdapter(pickupSecret);
         var log = new StructuredJsonLogger(Clock.systemUTC(), System.err::println);
 
         var hikari = new HikariConfig();
-        hikari.setJdbcUrl(jdbcUrl);
+        hikari.setJdbcUrl(mysqlV2 ? RelationalEngineFactory.ensureUtcJdbcUrl(jdbcUrl) : jdbcUrl);
         hikari.setUsername(dbUser);
         hikari.setPassword(dbPassword);
         hikari.setPoolName("volume-generator-hikari");
@@ -138,11 +144,18 @@ public final class VolumeDataGenerator {
         var counts = new ConcurrentHashMap<String, LongAdder>();
         try (var pool = new HikariDataSource(hikari)) {
             MarketFlywayMigrator.migrateIfEnabled(pool, env, log);
-            var uow = new JdbcUnitOfWork(pool, codec, cipher);
-            uow.prepareCatalog();
+            CatalogUnitOfWork uow;
+            if (mysqlV2) {
+                uow = RelationalEngineFactory.createUnitOfWork(pool, env);
+            } else {
+                var cipher = AggregateEnvelopeCipher.fromEnvironment(env, false, pickupSecret, codec);
+                var legacyUow = new JdbcUnitOfWork(pool, codec, cipher);
+                legacyUow.prepareCatalog();
+                uow = legacyUow;
+            }
 
-            System.out.printf("[volume-gen] profile=%s db=%s seed=%d baseTime=%s threads=%d batch=%d%n",
-                    profileName, dbName, loaded.seed(), baseTime, p.threads(), p.batchSize());
+            System.out.printf("[volume-gen] backend=%s profile=%s db=%s seed=%d baseTime=%s threads=%d batch=%d%n",
+                    storeBackend, profileName, dbName, loaded.seed(), baseTime, p.threads(), p.batchSize());
 
             // 第 1 阶段：用户、角色、商家、店铺、供应商、商品与库存（建立基础主数据与 catalog_projection）
             var masterStart = System.nanoTime();
@@ -175,7 +188,8 @@ public final class VolumeDataGenerator {
                     clearanceListingIds, rng);
             String legacyInvoiceId = InvoiceCases.invoiceIdForOrder(orderMetas.get(0).orderId());
             seedOrdersAndChildrenParallel(
-                    uow, codec, p, baseTime, merchants, orderMetas, clearanceListingIds, legacyInvoiceId, counts);
+                    uow, codec, p, baseTime, merchants, orderMetas, clearanceListingIds, legacyInvoiceId, mysqlV2,
+                    counts);
             var shpStart = System.nanoTime();
             seedShipmentsSequential(uow, orderMetas, Math.max(p.batchSize(), 1000), counts);
             System.out.printf("[volume-gen] phase3b (shipments-seq) done in %.2fs%n", elapsedSec(shpStart));
@@ -193,6 +207,7 @@ public final class VolumeDataGenerator {
 
             var manifest = new LinkedHashMap<String, Object>();
             manifest.put("profile", profileName);
+            manifest.put("storeBackend", storeBackend);
             manifest.put("description", p.description());
             manifest.put("dbName", dbName);
             manifest.put("seed", loaded.seed());
@@ -232,7 +247,7 @@ public final class VolumeDataGenerator {
     }
 
     private static List<Merchant> seedUsersAndMerchants(
-            JdbcUnitOfWork uow,
+            CatalogUnitOfWork uow,
             VolumeProfile.Profile p,
             Instant baseTime,
             String dummyHash,
@@ -306,7 +321,7 @@ public final class VolumeDataGenerator {
     }
 
     private static List<String> seedSuppliers(
-            JdbcUnitOfWork uow,
+            CatalogUnitOfWork uow,
             VolumeProfile.Profile p,
             List<Merchant> merchants,
             Map<String, LongAdder> counts) {
@@ -333,7 +348,7 @@ public final class VolumeDataGenerator {
     }
 
     private static void seedListingsAndInventory(
-            JdbcUnitOfWork uow,
+            CatalogUnitOfWork uow,
             VolumeProfile.LoadedProfile loaded,
             Instant baseTime,
             List<Merchant> merchants,
@@ -482,7 +497,7 @@ public final class VolumeDataGenerator {
     }
 
     private static void seedPickupPointsParallel(
-            JdbcUnitOfWork uow,
+            CatalogUnitOfWork uow,
             VolumeProfile.Profile p,
             List<Merchant> merchants,
             Instant baseTime,
@@ -723,7 +738,7 @@ public final class VolumeDataGenerator {
     }
 
     private static void seedOrdersAndChildrenParallel(
-            JdbcUnitOfWork uow,
+            CatalogUnitOfWork uow,
             RecordJsonCodec codec,
             VolumeProfile.Profile p,
             Instant baseTime,
@@ -731,6 +746,7 @@ public final class VolumeDataGenerator {
             List<OrderMeta> orderMetas,
             List<String> clearanceListingIds,
             String legacyInvoiceId,
+            boolean mysqlV2,
             Map<String, LongAdder> counts) throws Exception {
         var tasks = new ArrayList<Callable<Void>>();
         int batch = p.batchSize();
@@ -812,11 +828,17 @@ public final class VolumeDataGenerator {
 
                         if (m.hasInvoice()) {
                             String eviId = VolumeDatasetFactory.evidenceId(i);
+                            String invId = InvoiceCases.invoiceIdForOrder(m.orderId());
                             saveAgg(tx, VolumeDatasetFactory.invoiceEvidence(
                                     eviId, VolumeDatasetFactory.ADMIN_USER_ID, m.createdAt()), counts);
+                            boolean tracked = mysqlV2 || !m.legacyInvoice();
+                            var docs = mysqlV2
+                                    ? List.of(VolumeDatasetFactory.invoiceDocument(
+                                            invId, eviId, m.totalCents(), m.createdAt()))
+                                    : List.<com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument>of();
                             saveAgg(tx, VolumeDatasetFactory.invoiceRequest(
-                                    InvoiceCases.invoiceIdForOrder(m.orderId()), m.buyerId(), m.merchantId(),
-                                    m.orderId(), m.totalCents(), eviId, !m.legacyInvoice(), m.createdAt()), counts);
+                                    invId, m.buyerId(), m.merchantId(),
+                                    m.orderId(), m.totalCents(), eviId, tracked, docs, m.createdAt()), counts);
                         }
                     }
                     return null;
@@ -825,36 +847,7 @@ public final class VolumeDataGenerator {
             });
         }
 
-        // 2. 专用旧发票（tracksDocumentsFromCreation=false，使用 InvoiceCases.invoiceIdForOrder 命名走通全量回执归属校验）
-        OrderMeta benchOrder = orderMetas.get(0);
-        tasks.add(() -> {
-            uow.transact(tx -> {
-                var evi = VolumeDatasetFactory.invoiceEvidence(
-                        VolumeDatasetFactory.LEGACY_EVIDENCE_ID, VolumeDatasetFactory.ADMIN_USER_ID, baseTime);
-                InvoiceRequest legacyInv = VolumeDatasetFactory.invoiceRequest(
-                        legacyInvoiceId,
-                        VolumeDatasetFactory.BUYER_USER_ID,
-                        VolumeDatasetFactory.MEGA_MERCHANT_ID,
-                        benchOrder.orderId(),
-                        benchOrder.totalCents(),
-                        evi.id(),
-                        false,
-                        baseTime.minusSeconds(86400 * 10L));
-                saveAgg(tx, evi, counts);
-                saveAgg(tx, legacyInv, counts);
-                saveAgg(tx, VolumeDatasetFactory.commandReceipt(
-                        "rcpt_legacy_inv_bench",
-                        VolumeDatasetFactory.ADMIN_USER_ID,
-                        "invoice.issue",
-                        "InvoiceRequest",
-                        codec.encode(legacyInv),
-                        baseTime.minusSeconds(86400 * 10L)), counts);
-                return null;
-            });
-            return null;
-        });
-
-        // 3. CommandReceipt 批量写入（10k 档 1.5 万，100k 档 15 万）
+        // 2. CommandReceipt 批量写入（10k 档 1.5 万，100k 档 15 万）
         for (int start = 0; start < p.commandReceipts(); start += batch) {
             int s = start;
             int e = Math.min(p.commandReceipts(), start + batch);
@@ -979,6 +972,39 @@ public final class VolumeDataGenerator {
         });
 
         runParallel(tasks, p.threads(), "orders+children");
+
+        // 专用旧发票放在订单并发批次提交之后写入，确保满足 V2 fk_invoice_request_order 外键约束；
+        // V1 模式保留 tracksDocumentsFromCreation=false 触发历史全扫，V2 模式已将文档结构化落库至 invoice_document 子表。
+        OrderMeta benchOrder = orderMetas.get(0);
+        Instant legacyIssuedAt = baseTime.minusSeconds(86400 * 10L);
+        uow.transact(tx -> {
+            var evi = VolumeDatasetFactory.invoiceEvidence(
+                    VolumeDatasetFactory.LEGACY_EVIDENCE_ID, VolumeDatasetFactory.ADMIN_USER_ID, baseTime);
+            var legacyDocs = mysqlV2
+                    ? List.of(VolumeDatasetFactory.invoiceDocument(
+                            legacyInvoiceId, evi.id(), benchOrder.totalCents(), legacyIssuedAt))
+                    : List.<com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument>of();
+            InvoiceRequest legacyInv = VolumeDatasetFactory.invoiceRequest(
+                    legacyInvoiceId,
+                    VolumeDatasetFactory.BUYER_USER_ID,
+                    VolumeDatasetFactory.MEGA_MERCHANT_ID,
+                    benchOrder.orderId(),
+                    benchOrder.totalCents(),
+                    evi.id(),
+                    mysqlV2,
+                    legacyDocs,
+                    legacyIssuedAt);
+            saveAgg(tx, evi, counts);
+            saveAgg(tx, legacyInv, counts);
+            saveAgg(tx, VolumeDatasetFactory.commandReceipt(
+                    "rcpt_legacy_inv_bench",
+                    VolumeDatasetFactory.ADMIN_USER_ID,
+                    "invoice.issue",
+                    "InvoiceRequest",
+                    codec.encode(legacyInv),
+                    legacyIssuedAt), counts);
+            return null;
+        });
     }
 
     /**
@@ -987,7 +1013,7 @@ public final class VolumeDataGenerator {
      * 消除多线程调度导致的 updated_at_ms DESC 分页竞态，确保同随机种子跨次从零灌库 100% 可复现。
      */
     private static void seedShipmentsSequential(
-            JdbcUnitOfWork uow,
+            CatalogUnitOfWork uow,
             List<OrderMeta> orderMetas,
             int batchSize,
             Map<String, LongAdder> counts) {
@@ -1042,7 +1068,7 @@ public final class VolumeDataGenerator {
     }
 
     private static void saveBatch(
-            JdbcUnitOfWork uow, List<Aggregate> items, Map<String, LongAdder> counts) {
+            CatalogUnitOfWork uow, List<Aggregate> items, Map<String, LongAdder> counts) {
         uow.transact(tx -> {
             for (Aggregate item : items) {
                 saveAgg(tx, item, counts);
@@ -1107,10 +1133,28 @@ public final class VolumeDataGenerator {
         long totalIndex = 0L;
         long totalRows = 0L;
         try (Connection conn = pool.getConnection()) {
-            // 刷新测试库内各表统计信息，确保磁盘占用读数与 InnoDB 优化器基数估计真实反映当前数据量
-            try (var stmt = conn.createStatement()) {
-                stmt.execute("ANALYZE TABLE aggregate_snapshot, catalog_projection, "
-                        + "dashboard_order_fact, dashboard_payment_fact, dashboard_refund_fact, unique_claim");
+            // 动态刷新目标库内全部业务基表统计信息（兼容 V1 aggregate_snapshot 与 V2 61 张关系表），确保磁盘占用与优化器基数估计真实反映当前数据量
+            var tableNames = new ArrayList<String>();
+            try (PreparedStatement listPs = conn.prepareStatement(
+                    "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME")) {
+                listPs.setString(1, dbName);
+                try (ResultSet rs = listPs.executeQuery()) {
+                    while (rs.next()) {
+                        tableNames.add(rs.getString(1));
+                    }
+                }
+            }
+            if (!tableNames.isEmpty()) {
+                var analyzeSql = new StringBuilder("ANALYZE TABLE ");
+                for (int i = 0; i < tableNames.size(); i++) {
+                    if (i > 0) {
+                        analyzeSql.append(", ");
+                    }
+                    analyzeSql.append('`').append(tableNames.get(i).replace("`", "``")).append('`');
+                }
+                try (var stmt = conn.createStatement()) {
+                    stmt.execute(analyzeSql.toString());
+                }
             }
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT TABLE_NAME, TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH "
