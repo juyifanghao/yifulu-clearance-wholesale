@@ -1,0 +1,912 @@
+package com.yifulu.market.app.mybatis;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.yifulu.market.api.Transport.Request;
+import com.yifulu.market.api.Transport.Response;
+import com.yifulu.market.app.RuntimeWiring;
+import com.yifulu.market.app.mybatis.engine.RelationalEngineExplainFixtures;
+import com.yifulu.market.app.spring.MarketFlywayMigrator;
+import com.yifulu.market.app.spring.RelationalEngineFactory;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.UnitOfWork.PiiEncryptionStatus;
+import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.infrastructure.json.RecordJsonCodec;
+import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
+import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
+import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserAccountRelationalRepository;
+import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
+import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
+import com.yifulu.market.infrastructure.storage.s3.S3ObjectStorageAdapter;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.apache.ibatis.session.LocalCacheScope;
+import org.flywaydb.core.api.output.MigrateResult;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * 阶段 2 关系型主引擎切流真实 MySQL 8.0 端到端集成测试（P2-9A）。
+ *
+ * <p>自动创建专属临时库 {@code yifulu_phase2_cutover_<uuid>_test} 并在 {@code finally} 彻底清理：
+ * <ol>
+ *   <li>验证 {@code STORE_BACKEND=mysql-v2} 仅执行 {@code db/migration-v2}，库内零 {@code aggregate_snapshot}、
+ *       零 {@code catalog_projection}、零 {@code dashboard_*_fact}；</li>
+ *   <li>经 {@link RelationalEngineFactory} + {@link RuntimeWiring} 跑通完整真实 HTTP 业务闭环（账号/商家/
+ *       门店/自提点/批发与清仓发布审核/目录检索/进货车结算下单/支付/发货签收/开票红冲/售后退款/对账与看板）；</li>
+ *   <li>验证乐观锁冲突、非法版本拒绝、唯一占位防重与释放、游标分页及在线 PII 密钥轮换（k1 -> k2）；</li>
+ *   <li>验证 {@link RelationalEngineFactory#resolveBlobPort} 装配 P5-1 {@link S3ObjectStorageAdapter}；</li>
+ *   <li>执行真实 MySQL {@link MyBatisExplainGate#verifyAll} 校验引擎全部新增索引查询语句（0 ALL、0 index）。</li>
+ * </ol>
+ */
+class RelationalEngineCutoverMySqlIT {
+    private static final Pattern JDBC_BASE_PATTERN = Pattern.compile("^(jdbc:mysql://[^/]+/)([^?]*)(\\?.*)?$");
+    private static final String TEMP_DB_PREFIX = "yifulu_phase2_cutover_";
+    private static final String KEY_1_HEX = "11223344556677889900aabbccddeeff00112233445566778899aabbccddeeff";
+    private static final String KEY_2_HEX = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
+    private static final String HMAC_KEY_HEX = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a1234567890abcdef1234567890abcdef";
+    private static final String BACKUP_KEY_HEX = "99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa";
+    private static final String PICKUP_SECRET = "cutover-mysql-v2-test-secret-0123456789abcdef";
+    private static final String ADMIN_LOGIN = "cutover_admin";
+    private static final String ADMIN_PASSWORD = "CutoverAdmin!2026";
+    private static final byte[] SAMPLE_PNG = new byte[]{
+            (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x02, 0x00, 0x00, 0x00, (byte) 0x90, 0x77, 0x53, (byte) 0xDE
+    };
+    private static final byte[] SAMPLE_PDF = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+            .getBytes(StandardCharsets.US_ASCII);
+
+    private static final RecordJsonCodec CODEC = new RecordJsonCodec();
+    private static final DiagnosticLogPort SILENT_LOG = new DiagnosticLogPort() {
+        @Override
+        public void info(String event, Map<String, Object> fields) {
+        }
+
+        @Override
+        public void warn(String event, Map<String, Object> fields) {
+        }
+
+        @Override
+        public void warn(String event, Map<String, Object> fields, Throwable error) {
+        }
+
+        @Override
+        public void error(String event, Map<String, Object> fields, Throwable error) {
+        }
+    };
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void relationalEngineCutoverEndToEndRotationAndExplainGateOnRealMysql() throws Exception {
+        MysqlTarget target = resolveMysqlTarget();
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String tempDb = TEMP_DB_PREFIX + suffix + "_test";
+        String tempJdbcUrl = RelationalEngineFactory.ensureUtcJdbcUrl(
+                target.prefixUrl() + tempDb + target.querySuffix());
+
+        try (Connection admin = DriverManager.getConnection(target.adminJdbcUrl(), target.user(), target.password())) {
+            recreateTempDatabase(admin, tempDb);
+            try {
+                runCutoverSuite(tempJdbcUrl, target.user(), target.password());
+            } finally {
+                dropTempDatabaseQuietly(admin, tempDb);
+            }
+        }
+    }
+
+    @Test
+    void factoryWiresS3StorageAdapterAndUtcJdbcUrl() {
+        assertNull(RelationalEngineFactory.resolveBlobPort(Map.of(), false));
+        assertNull(RelationalEngineFactory.resolveBlobPort(Map.of("STORAGE_BACKEND", "local"), false));
+
+        Map<String, String> s3Env = Map.of(
+                "STORAGE_BACKEND", "s3",
+                "S3_ENDPOINT", "https://oss-cn-hangzhou.aliyuncs.com",
+                "S3_REGION", "oss-cn-hangzhou",
+                "S3_ACCESS_KEY_ID", "ak-cutover-test-key",
+                "S3_SECRET_ACCESS_KEY", "sk-cutover-test-secret-value",
+                "S3_PUBLIC_BUCKET", "yifulu-public-media",
+                "S3_PRIVATE_BUCKET", "yifulu-private-evidence");
+        BlobPort blobPort = RelationalEngineFactory.resolveBlobPort(s3Env, true);
+        assertTrue(blobPort instanceof S3ObjectStorageAdapter);
+
+        Map<String, String> insecureLiveS3 = new LinkedHashMap<>(s3Env);
+        insecureLiveS3.put("S3_ENDPOINT", "http://127.0.0.1:9000");
+        assertThrows(IllegalArgumentException.class,
+                () -> RelationalEngineFactory.resolveBlobPort(insecureLiveS3, true));
+
+        assertEquals(
+                "jdbc:mysql://127.0.0.1:3306/demo?serverTimezone=UTC",
+                RelationalEngineFactory.ensureUtcJdbcUrl("jdbc:mysql://127.0.0.1:3306/demo"));
+        assertEquals(
+                "jdbc:mysql://127.0.0.1:3306/demo?useSSL=false&serverTimezone=UTC",
+                RelationalEngineFactory.ensureUtcJdbcUrl("jdbc:mysql://127.0.0.1:3306/demo?useSSL=false"));
+    }
+
+    @Test
+    void piiSecurityHardeningBlindIndexKeyWildcardAndUppercasePlaintextGateOnRealMysql() throws Exception {
+        MysqlTarget target = resolveMysqlTarget();
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String tempDb = TEMP_DB_PREFIX + "sec_" + suffix + "_test";
+        String tempJdbcUrl = RelationalEngineFactory.ensureUtcJdbcUrl(
+                target.prefixUrl() + tempDb + target.querySuffix());
+
+        try (Connection admin = DriverManager.getConnection(target.adminJdbcUrl(), target.user(), target.password())) {
+            recreateTempDatabase(admin, tempDb);
+            try {
+                runPiiSecurityRegressionSuite(tempJdbcUrl, target.user(), target.password());
+            } finally {
+                dropTempDatabaseQuietly(admin, tempDb);
+            }
+        }
+    }
+
+    private void runCutoverSuite(String jdbcUrl, String user, String password) throws Exception {
+        Path dataDir = Files.createDirectories(tempDir.resolve("cutover-data"));
+        Map<String, String> envK1 = buildBaseEnv(jdbcUrl, user, password, dataDir, "k1:" + KEY_1_HEX, "k1");
+
+        String merchantId;
+        String wholesaleListingId;
+        String completedOrderId;
+        String buyerUserId;
+        String adminToken;
+
+        try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
+            MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
+            assertNotNull(migrateResult);
+            assertEquals(4, migrateResult.migrationsExecuted);
+            assertEquals("4", migrateResult.targetSchemaVersion);
+            assertZeroLegacySnapshotTables(pool);
+
+            MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, envK1);
+            MyBatisConfigurationGuard.verify(uow.sessionFactory());
+            assertEquals(LocalCacheScope.STATEMENT, uow.sessionFactory().getConfiguration().getLocalCacheScope());
+            assertTrue(uow.healthy());
+
+            try (RuntimeWiring runtime = new RuntimeWiring(envK1, pool, null, SILENT_LOG, uow, null)) {
+                adminToken = login(runtime, ADMIN_LOGIN, ADMIN_PASSWORD);
+                String merchantToken = register(runtime, "cutover_merchant", "MerchantPass!2026");
+                String buyerToken = register(runtime, "cutover_buyer", "BuyerPass!2026");
+
+                Map<String, Object> buyerMe = getOk(runtime, "/api/me", buyerToken);
+                buyerUserId = str(buyerMe.get("id"));
+                assertNotNull(buyerUserId);
+
+                // 商家入驻（自营）+ 审批 + 店铺 + 自提点 + 类目
+                String qualEvidenceId = uploadEvidence(
+                        runtime, merchantToken, "QUALIFICATION", "image/png", SAMPLE_PNG);
+                Map<String, Object> merchantRes = postCommandOk(runtime, "merchant.apply", merchantToken, Map.of(
+                        "legalName", "易富路自营供应链有限公司",
+                        "qualificationRef", qualEvidenceId,
+                        "categories", List.of("GENERAL", "EQUIPMENT")));
+                merchantId = str(merchantRes.get("id"));
+                postCommandOk(runtime, "merchant.review", adminToken, Map.of(
+                        "merchantId", merchantId,
+                        "approve", true,
+                        "reason", "关系型切流核验通过",
+                        "payeeRef", "PAYEE-CUTOVER-001",
+                        "sellerType", "SELF_OPERATED"));
+                postCommandOk(runtime, "merchant.storefront", merchantToken, Map.of(
+                        "merchantId", merchantId,
+                        "shopName", "易富路自营旗舰仓",
+                        "logoRef", "",
+                        "intro", "关系型主引擎直连旗舰店",
+                        "servicePhone", "13800138000",
+                        "pickupAddress", "杭州市余杭区仓前仓库1号门"));
+                Map<String, Object> pickupPoint = postCommandOk(
+                        runtime, "merchant.pickupPointCreate", merchantToken, Map.of(
+                                "merchantId", merchantId,
+                                "name", "余杭自提总仓",
+                                "address", "杭州市余杭区文一西路888号",
+                                "contactPhone", "13800138001",
+                                "businessHours", "09:00-18:00"));
+                String pickupPointId = str(pickupPoint.get("id"));
+                postCommandOk(runtime, "category.save", adminToken, Map.of(
+                        "code", "GENERAL",
+                        "name", "日用百货",
+                        "parentCode", "",
+                        "scenes", List.of("CLEARANCE", "WHOLESALE"),
+                        "sortOrder", 1,
+                        "enabled", true));
+
+                // 上传商品公开图并发布批发商品 + 清仓批次 + 审核上架
+                String productImgId = uploadEvidence(runtime, merchantToken, "PRODUCT", "image/png", SAMPLE_PNG);
+                Map<String, Object> wholesaleRes = postCommandOk(
+                        runtime, "wholesale.create", merchantToken, Map.ofEntries(
+                                Map.entry("merchantId", merchantId),
+                                Map.entry("spuId", "SPU-CUTOVER-1"),
+                                Map.entry("skuCode", "SKU-CUTOVER-01"),
+                                Map.entry("title", "不锈钢货架批发款"),
+                                Map.entry("category", "GENERAL"),
+                                Map.entry("unit", "套"),
+                                Map.entry("minOrderQty", 2),
+                                Map.entry("purchaseStep", 1),
+                                Map.entry("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", 12000))),
+                                Map.entry("stock", 50),
+                                Map.entry("deliveryMethods", List.of("SHIP", "PICKUP")),
+                                Map.entry("deliveryFeeCents", 1500),
+                                Map.entry("images", List.of(productImgId)),
+                                Map.entry("specs", Map.of("材质", "304不锈钢")),
+                                Map.entry("description", "商用重型货架"),
+                                Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                wholesaleListingId = str(wholesaleRes.get("id"));
+                postCommandOk(runtime, "listing.review", adminToken, Map.of(
+                        "listingId", wholesaleListingId,
+                        "approve", true,
+                        "reason", "批发审核通过",
+                        "expectedContentVersion", 0));
+
+                Map<String, Object> clearanceRes = postCommandOk(
+                        runtime, "clearance.create", merchantToken, Map.ofEntries(
+                                Map.entry("merchantId", merchantId),
+                                Map.entry("title", "清仓折叠展架整批"),
+                                Map.entry("category", "GENERAL"),
+                                Map.entry("saleMode", "PIECE"),
+                                Map.entry("assets", List.of(
+                                        Map.of("assetRef", "AST-CUT-001", "name", "折叠展架", "quantity", 20, "unit",
+                                                "套"))),
+                                Map.entry("priceCents", 8000),
+                                Map.entry("negotiable", true),
+                                Map.entry("disclosure", Map.of(
+                                        "condition", "NEW_OVERSTOCK",
+                                        "defects", "轻微展示划痕",
+                                        "manufactureYear", 2025,
+                                        "publicLocation", "杭州余杭",
+                                        "handoverTerms", "仓交或快递",
+                                        "afterSalesTerms", "7天质量保障",
+                                        "policyVersion", "v1",
+                                        "ownershipDeclaration", "自有合法权属",
+                                        "images", List.of(productImgId))),
+                                Map.entry("deliveryMethods", List.of("SHIP")),
+                                Map.entry("deliveryFeeCents", 1000),
+                                Map.entry("expiresAt", Instant.now().plusSeconds(86400 * 7).toString()),
+                                Map.entry("fulfillmentMode", "COMPANY_WAREHOUSE")));
+                String clearanceListingId = str(clearanceRes.get("id"));
+                postCommandOk(runtime, "listing.review", adminToken, Map.of(
+                        "listingId", clearanceListingId,
+                        "approve", true,
+                        "reason", "清仓审核通过",
+                        "expectedContentVersion", 0));
+
+                // 公开目录检索验证（批发/清仓/关键词/销售模式）
+                Map<String, Object> catalogAll = getOk(runtime, "/api/catalog", null);
+                assertTrue(asList(catalogAll.get("items")).size() >= 2);
+                Map<String, Object> catalogKeyword = getOk(
+                        runtime, "/api/catalog?scene=WHOLESALE&q=SKU-CUTOVER-01", null);
+                assertEquals(1, asList(catalogKeyword.get("items")).size());
+                Map<String, Object> catalogNoMatch = getOk(
+                        runtime, "/api/catalog?scene=WHOLESALE&q=SKU-NON-EXISTENT-999", null);
+                assertEquals(0, asList(catalogNoMatch.get("items")).size());
+                Map<String, Object> catalogClearance = getOk(
+                        runtime, "/api/catalog?scene=CLEARANCE&saleMode=PIECE", null);
+                assertEquals(1, asList(catalogClearance.get("items")).size());
+
+                // 订单 1：加车 -> 预览 -> 下单 -> 测试支付 -> 发货 -> 签收 -> 开票 -> 蓝票
+                postCommandOk(runtime, "cart.change", buyerToken, Map.of(
+                        "listingId", wholesaleListingId,
+                        "quantity", 3,
+                        "expectedVersion", -1,
+                        "selected", true));
+                Map<String, Object> preview1 = postCommandOk(runtime, "checkout.preview", buyerToken, Map.of(
+                        "fromCart", true,
+                        "selections", List.of(Map.of("listingId", wholesaleListingId, "quantity", 3)),
+                        "delivery", Map.of(
+                                "method", "SHIP",
+                                "receiver", "张三",
+                                "phone", "13900139000",
+                                "address", "上海市浦东新区张江路100号")));
+                Map<String, Object> order1 = postCommandOk(runtime, "order.place", buyerToken, Map.of(
+                        "checkoutQuoteId", str(preview1.get("id"))));
+                completedOrderId = str(order1.get("id"));
+                String line1Id = str(asMap(asList(order1.get("lines")).get(0)).get("lineId"));
+                Map<String, Object> pay1 = postCommandOk(runtime, "payment.create", buyerToken, Map.of(
+                        "orderId", completedOrderId,
+                        "channel", "TEST"));
+                String pay1Id = str(pay1.get("id"));
+                postCommandOk(runtime, "payment.testConfirm", adminToken, Map.of(
+                        "paymentId", pay1Id,
+                        "amountCents", 37500,
+                        "payeeRef", "PAYEE-CUTOVER-001",
+                        "providerTradeNo", "TEST-CUTOVER-001"));
+                Map<String, Object> ship1 = postCommandOk(runtime, "shipment.create", merchantToken, Map.of(
+                        "orderId", completedOrderId,
+                        "quantities", Map.of(line1Id, 3),
+                        "carrier", "顺丰速运",
+                        "trackingNo", "SF1234567890"));
+                postCommandOk(runtime, "shipment.receive", buyerToken, Map.of(
+                        "shipmentId", str(ship1.get("id")),
+                        "cumulative", Map.of(line1Id, 3)));
+                Map<String, Object> completedOrder = getOk(
+                        runtime, "/api/resources/orders/" + completedOrderId, buyerToken);
+                assertEquals("COMPLETED", completedOrder.get("state"));
+
+                Map<String, Object> invProfile = postCommandOk(runtime, "invoice.profileSave", buyerToken, Map.of(
+                        "invoiceType", "NORMAL",
+                        "buyerKind", "ENTERPRISE",
+                        "title", "上海采购测试有限公司",
+                        "taxId", "91310115MA1K998877",
+                        "email", "finance@example.com"));
+                Map<String, Object> invReq = postCommandOk(runtime, "invoice.request", buyerToken, Map.of(
+                        "orderId", completedOrderId,
+                        "profileId", str(invProfile.get("id"))));
+                String invId = str(invReq.get("id"));
+                String bluePdfId = uploadEvidence(runtime, adminToken, "INVOICE", "application/pdf", SAMPLE_PDF);
+                postCommandOk(runtime, "invoice.issue", adminToken, Map.of(
+                        "invoiceId", invId,
+                        "invoiceNo", "INV-BLUE-CUTOVER-001",
+                        "evidenceId", bluePdfId));
+
+                // 订单 2：清仓直购 -> 支付 -> 仅退款售后 -> 商家同意 -> 申请退款 -> 财务确认退款
+                Map<String, Object> preview2 = postCommandOk(runtime, "checkout.preview", buyerToken, Map.of(
+                        "fromCart", false,
+                        "selections", List.of(Map.of("listingId", clearanceListingId, "quantity", 2)),
+                        "delivery", Map.of(
+                                "method", "SHIP",
+                                "receiver", "李四",
+                                "phone", "13900139001",
+                                "address", "苏州市工业园区星湖街99号")));
+                Map<String, Object> order2 = postCommandOk(runtime, "order.place", buyerToken, Map.of(
+                        "checkoutQuoteId", str(preview2.get("id"))));
+                String order2Id = str(order2.get("id"));
+                String line2Id = str(asMap(asList(order2.get("lines")).get(0)).get("lineId"));
+                Map<String, Object> pay2 = postCommandOk(runtime, "payment.create", buyerToken, Map.of(
+                        "orderId", order2Id,
+                        "channel", "TEST"));
+                String pay2Id = str(pay2.get("id"));
+                postCommandOk(runtime, "payment.testConfirm", adminToken, Map.of(
+                        "paymentId", pay2Id,
+                        "amountCents", 17000,
+                        "payeeRef", "PAYEE-CUTOVER-001",
+                        "providerTradeNo", "TEST-CUTOVER-002"));
+                String afterSalesEvId = uploadEvidence(
+                        runtime, buyerToken, "AFTERSALES", "image/png", SAMPLE_PNG);
+                Map<String, Object> afterSales = postCommandOk(runtime, "aftersales.open", buyerToken, Map.of(
+                        "orderId", order2Id,
+                        "type", "REFUND_ONLY",
+                        "quantities", Map.of(line2Id, 1),
+                        "includeFreight", false,
+                        "reason", "数量买多申请部分仅退款",
+                        "evidenceIds", List.of(afterSalesEvId)));
+                String afterSalesId = str(afterSales.get("id"));
+                postCommandOk(runtime, "aftersales.review", merchantToken, Map.of(
+                        "afterSalesId", afterSalesId,
+                        "approve", true,
+                        "reason", "同意未发货部分退款"));
+                Map<String, Object> refundReq = postCommandOk(runtime, "refund.request", merchantToken, Map.of(
+                        "afterSalesId", afterSalesId));
+                String refundId = str(refundReq.get("id"));
+                postCommandOk(runtime, "refund.confirm", adminToken, Map.of(
+                        "refundId", refundId,
+                        "externalReference", "REF-CUTOVER-001",
+                        "amountCents", 8000));
+
+                // 对账与双端经营看板验证
+                Instant now = Instant.now();
+                postCommandOk(runtime, "finance.reconcile", adminToken, Map.of(
+                        "merchantId", merchantId,
+                        "sourceReference", "cutover-reconcile-v2",
+                        "periodStart", now.minusSeconds(3600).toString(),
+                        "periodEnd", now.plusSeconds(3600).toString(),
+                        "channel", "TEST",
+                        "payeeRef", "PAYEE-CUTOVER-001",
+                        "rows", List.of(
+                                Map.of("providerTradeNo", "TEST-CUTOVER-001", "paidCents", 37500, "refundedCents", 0),
+                                Map.of(
+                                        "providerTradeNo", "TEST-CUTOVER-002",
+                                        "paidCents", 17000,
+                                        "refundedCents", 8000,
+                                        "providerRefundNo", "REF-CUTOVER-001"))));
+                Map<String, Object> platformDash = getOk(runtime, "/api/dashboard?scope=platform", adminToken);
+                Map<String, Object> merchantDash = getOk(
+                        runtime, "/api/dashboard?scope=merchant&merchantId=" + merchantId, merchantToken);
+                assertEquals("platform", platformDash.get("scope"));
+                assertEquals(2L, ((Number) platformDash.get("paidOrders")).longValue());
+                assertEquals(54500L, ((Number) platformDash.get("paidGmvCents")).longValue());
+                assertEquals(8000L, ((Number) platformDash.get("refundedCents")).longValue());
+                assertEquals(46500L, ((Number) platformDash.get("netPaidCents")).longValue());
+                assertEquals("merchant", merchantDash.get("scope"));
+                assertEquals(2L, ((Number) merchantDash.get("publishedListings")).longValue());
+                assertEquals(0L, ((Number) merchantDash.get("pendingListings")).longValue());
+                assertEquals(0L, ((Number) merchantDash.get("lowStockItems")).longValue());
+
+                // 底层 UoW 契约核验：乐观锁冲突、非法版本、唯一占位防重与释放、复合游标分页
+                verifyUnitOfWorkContracts(uow, pickupPointId, merchantId);
+            }
+        }
+
+        // 在线 PII 密钥轮换验证（k1 -> k2，PII_ALLOW_PLAINTEXT_READ=false，且不篡改历史 updated_at）
+        Timestamp historicalUpdatedAt = Timestamp.valueOf("2025-01-01 00:00:00.000");
+        Map<String, String> envK2 = buildBaseEnv(
+                jdbcUrl, user, password, dataDir, "k1:" + KEY_1_HEX + ",k2:" + KEY_2_HEX, "k2");
+        envK2.put("PII_ALLOW_PLAINTEXT_READ", "false");
+        try (HikariDataSource pool2 = createPool(jdbcUrl, user, password)) {
+            setRowUpdatedAt(pool2, "user_account", buyerUserId, historicalUpdatedAt);
+            setRowUpdatedAt(pool2, "trade_order", completedOrderId, historicalUpdatedAt);
+            assertEquals(historicalUpdatedAt, readRowUpdatedAt(pool2, "user_account", buyerUserId));
+            assertEquals(historicalUpdatedAt, readRowUpdatedAt(pool2, "trade_order", completedOrderId));
+
+            MyBatisRelationalUnitOfWork uow2 = RelationalEngineFactory.createUnitOfWork(pool2, envK2);
+            try (RuntimeWiring runtime2 = new RuntimeWiring(envK2, pool2, null, SILENT_LOG, uow2, null)) {
+                PiiEncryptionStatus before = runtime2.piiEncryptionStatus();
+                assertEquals("k2", before.activeKeyId());
+                assertEquals(0L, before.unencryptedCount());
+                assertTrue(before.staleKeyCount() > 0L, "切换主密钥至 k2 后应检测到 k1 密文待轮换");
+
+                int totalRotated = rotateAllBatches(runtime2);
+                assertTrue(totalRotated > 0, "应真实完成批量字段级密文重加密");
+                PiiEncryptionStatus after = runtime2.piiEncryptionStatus();
+                assertEquals(0L, after.unencryptedCount());
+                assertEquals(0L, after.staleKeyCount());
+                assertTrue(after.fullyEncrypted());
+
+                assertEquals(
+                        historicalUpdatedAt,
+                        readRowUpdatedAt(pool2, "user_account", buyerUserId),
+                        "在线 PII 轮换不得触发 user_account.updated_at 自动更新");
+                assertEquals(
+                        historicalUpdatedAt,
+                        readRowUpdatedAt(pool2, "trade_order", completedOrderId),
+                        "在线 PII 轮换不得触发 trade_order.updated_at 自动更新");
+
+                // 验证轮换后原有登录、订单与商家数据解密完好
+                String adminToken2 = login(runtime2, ADMIN_LOGIN, ADMIN_PASSWORD);
+                Map<String, Object> orderAfterRotation = getOk(
+                        runtime2, "/api/resources/orders/" + completedOrderId, adminToken2);
+                assertEquals("COMPLETED", orderAfterRotation.get("state"));
+            }
+        }
+
+        // 运行真实 MySQL EXPLAIN 补偿门禁（独立连接池，在真实基数下覆盖全部 engine/* 新增 Mapper 语句）
+        try (HikariDataSource explainPool = createPool(jdbcUrl, user, password)) {
+            Instant explainNow = Instant.now();
+            MyBatisExplainGate.ExplainReport explainReport = RelationalEngineExplainFixtures.verifyAllEngineStatements(
+                    explainPool,
+                    merchantId,
+                    completedOrderId,
+                    wholesaleListingId,
+                    buyerUserId,
+                    LocalDateTime.ofInstant(explainNow.minusSeconds(3600), ZoneOffset.UTC),
+                    LocalDateTime.ofInstant(explainNow.plusSeconds(3600), ZoneOffset.UTC));
+            assertEquals(33, explainReport.statements().size(), "全部 33 条引擎新增语句必须逐一通过 EXPLAIN 门禁");
+        }
+    }
+
+    private void runPiiSecurityRegressionSuite(String jdbcUrl, String user, String password) throws Exception {
+        Path dataDir = Files.createDirectories(tempDir.resolve("pii-sec-data"));
+        Map<String, String> baseEnv = buildBaseEnv(jdbcUrl, user, password, dataDir, "k12:" + KEY_1_HEX, "k12");
+
+        String probeUserId;
+        try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
+            MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, baseEnv, SILENT_LOG);
+            assertNotNull(migrateResult);
+            assertEquals(4, migrateResult.migrationsExecuted);
+
+            // 1) MUST-FIX #1A: LIVE_MODE=true 缺 PII_BLIND_INDEX_KEY / 全常量弱密钥 / 与 BACKUP_ENCRYPTION_KEY 重合必须 fail-closed
+            Map<String, String> liveMissingBidx = new LinkedHashMap<>(baseEnv);
+            liveMissingBidx.put("LIVE_MODE", "true");
+            liveMissingBidx.remove("PII_BLIND_INDEX_KEY");
+            IllegalArgumentException missingBidxEx = assertThrows(
+                    IllegalArgumentException.class,
+                    () -> RelationalEngineFactory.createUnitOfWork(pool, liveMissingBidx));
+            assertTrue(missingBidxEx.getMessage().contains("PII_BLIND_INDEX_KEY"));
+
+            Map<String, String> liveConstantBidx = new LinkedHashMap<>(liveMissingBidx);
+            liveConstantBidx.put("PII_BLIND_INDEX_KEY", "aa".repeat(32));
+            IllegalArgumentException constantBidxEx = assertThrows(
+                    IllegalArgumentException.class,
+                    () -> RelationalEngineFactory.createUnitOfWork(pool, liveConstantBidx));
+            assertTrue(constantBidxEx.getMessage().contains("PII_BLIND_INDEX_KEY"));
+
+            Map<String, String> liveBackupCollision = new LinkedHashMap<>(liveMissingBidx);
+            liveBackupCollision.put("PII_BLIND_INDEX_KEY", BACKUP_KEY_HEX);
+            liveBackupCollision.put("BACKUP_ENCRYPTION_KEY", BACKUP_KEY_HEX);
+            IllegalArgumentException backupCollisionEx = assertThrows(
+                    IllegalArgumentException.class,
+                    () -> RelationalEngineFactory.createUnitOfWork(pool, liveBackupCollision));
+            assertTrue(backupCollisionEx.getMessage().contains("BACKUP_ENCRYPTION_KEY"));
+
+            // 2) MUST-FIX #1B + #2A: LIVE_MODE=false 缺 PII_BLIND_INDEX_KEY，先用 k12 写入，再轮换至含下划线密钥 k_2
+            Map<String, String> devNoBidxK12 = new LinkedHashMap<>(baseEnv);
+            devNoBidxK12.remove("PII_BLIND_INDEX_KEY");
+            MyBatisRelationalUnitOfWork uowK12 = RelationalEngineFactory.createUnitOfWork(pool, devNoBidxK12);
+            try (RuntimeWiring runtimeK12 = new RuntimeWiring(devNoBidxK12, pool, null, SILENT_LOG, uowK12, null)) {
+                String probeToken = register(runtimeK12, "alice_rot_probe", "AlicePass!2026");
+                probeUserId = str(getOk(runtimeK12, "/api/me", probeToken).get("id"));
+                assertNotNull(probeUserId);
+            }
+        }
+
+        // 切换到含下划线活跃密钥 k_2（若未转义 LIKE 通配符 _，MySQL 会把 v1:k12:... 误判为匹配 v1:k_2:%）
+        Map<String, String> devNoBidxKUnderscore2 = buildBaseEnv(
+                jdbcUrl, user, password, dataDir, "k12:" + KEY_1_HEX + ",k_2:" + KEY_2_HEX, "k_2");
+        devNoBidxKUnderscore2.remove("PII_BLIND_INDEX_KEY");
+        devNoBidxKUnderscore2.put("PII_ALLOW_PLAINTEXT_READ", "false");
+        try (HikariDataSource poolRot = createPool(jdbcUrl, user, password)) {
+            MyBatisRelationalUnitOfWork uowKUnderscore2 = RelationalEngineFactory.createUnitOfWork(poolRot,
+                    devNoBidxKUnderscore2);
+            try (RuntimeWiring runtimeRot = new RuntimeWiring(
+                    devNoBidxKUnderscore2, poolRot, null, SILENT_LOG, uowKUnderscore2, null)) {
+                PiiEncryptionStatus before = runtimeRot.piiEncryptionStatus();
+                assertEquals("k_2", before.activeKeyId());
+                assertEquals(0L, before.unencryptedCount());
+                assertTrue(before.staleKeyCount() >= 2L, "k12 密文不得被 k_2 下划线通配符误判为已轮换");
+                assertFalse(before.fullyEncrypted());
+
+                int rotated = rotateAllBatches(runtimeRot);
+                assertTrue(rotated >= 2, "必须实际重加密全部 k12 密文为 k_2");
+                PiiEncryptionStatus after = runtimeRot.piiEncryptionStatus();
+                assertEquals(0L, after.unencryptedCount());
+                assertEquals(0L, after.staleKeyCount());
+                assertTrue(after.fullyEncrypted());
+
+                // 验证无显式 PII_BLIND_INDEX_KEY 时，AES 密钥轮换后盲索引精确检索 findByLogin 仍稳定命中
+                var userRepoAfterRotation = new MyBatisUserAccountRelationalRepository(
+                        uowKUnderscore2.sessionFactory(), uowKUnderscore2.cryptoSupport(), Clock.systemUTC());
+                UserAccount foundByBlindIndex = userRepoAfterRotation
+                        .findByLogin("alice_rot_probe")
+                        .orElseThrow(() -> new AssertionError("AES 密钥轮换后按 login_bidx 盲索引查询必须仍能命中已有用户"));
+                assertEquals(probeUserId, foundByBlindIndex.id());
+                assertEquals("alice_rot_probe", foundByBlindIndex.login());
+
+                String tokenAfterRotation = login(runtimeRot, "alice_rot_probe", "AlicePass!2026");
+                assertEquals(probeUserId, str(getOk(runtimeRot, "/api/me", tokenAfterRotation).get("id")));
+            }
+        }
+
+        // 彻底下线旧密钥 k12，仅保留 k_2，确认读取与登录全部正常（零漏轮换）
+        Map<String, String> retiredK12Env = buildBaseEnv(
+                jdbcUrl, user, password, dataDir, "k_2:" + KEY_2_HEX, "k_2");
+        retiredK12Env.remove("PII_BLIND_INDEX_KEY");
+        retiredK12Env.put("PII_ALLOW_PLAINTEXT_READ", "false");
+        try (HikariDataSource poolRetired = createPool(jdbcUrl, user, password)) {
+            MyBatisRelationalUnitOfWork uowRetired = RelationalEngineFactory.createUnitOfWork(poolRetired,
+                    retiredK12Env);
+            try (RuntimeWiring runtimeRetired = new RuntimeWiring(
+                    retiredK12Env, poolRetired, null, SILENT_LOG, uowRetired, null)) {
+                String tokenAfterRetire = login(runtimeRetired, "alice_rot_probe", "AlicePass!2026");
+                assertEquals(probeUserId, str(getOk(runtimeRetired, "/api/me", tokenAfterRetire).get("id")));
+            }
+        }
+
+        // 3) MUST-FIX #2B: 大写 'V1:...' 明文在 PII_ALLOW_PLAINTEXT_READ=false 下必须计入 unencryptedCount 并触发启动门禁阻断
+        try (HikariDataSource poolPlaintext = createPool(jdbcUrl, user, password)) {
+            try (Connection conn = poolPlaintext.getConnection();
+                    PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE user_account SET login_enc = 'V1:PlaintextLoginName' WHERE id = ?")) {
+                ps.setString(1, probeUserId);
+                assertEquals(1, ps.executeUpdate());
+            }
+            MyBatisRelationalUnitOfWork uowPlaintextCheck = RelationalEngineFactory.createUnitOfWork(poolPlaintext,
+                    retiredK12Env);
+            PiiEncryptionStatus statusWithUppercaseV1 = uowPlaintextCheck.piiEncryptionStatus();
+            assertEquals(1L, statusWithUppercaseV1.unencryptedCount(), "大写 'V1:...' 明文必须计入 unencryptedCount");
+            IllegalStateException gateBlocked = assertThrows(
+                    IllegalStateException.class,
+                    () -> new RuntimeWiring(retiredK12Env, poolPlaintext, null, SILENT_LOG, uowPlaintextCheck, null));
+            assertEquals(AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE, gateBlocked.getMessage());
+        }
+    }
+
+    private static int rotateAllBatches(RuntimeWiring runtime) {
+        int totalRotated = 0;
+        for (int round = 0; round < 20; round++) {
+            int rotated = runtime.reencryptSensitiveAggregates(200);
+            totalRotated += rotated;
+            if (rotated == 0) {
+                break;
+            }
+        }
+        return totalRotated;
+    }
+
+    private static void setRowUpdatedAt(HikariDataSource pool, String table, String id, Timestamp timestamp)
+            throws SQLException {
+        try (Connection conn = pool.getConnection();
+                PreparedStatement ps = conn
+                        .prepareStatement("UPDATE `" + table + "` SET updated_at = ? WHERE id = ?")) {
+            ps.setTimestamp(1, timestamp);
+            ps.setString(2, id);
+            assertEquals(1, ps.executeUpdate());
+        }
+    }
+
+    private static Timestamp readRowUpdatedAt(HikariDataSource pool, String table, String id) throws SQLException {
+        try (Connection conn = pool.getConnection();
+                PreparedStatement ps = conn.prepareStatement("SELECT updated_at FROM `" + table + "` WHERE id = ?")) {
+            ps.setString(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                return rs.getTimestamp(1);
+            }
+        }
+    }
+
+    private static void verifyUnitOfWorkContracts(
+            MyBatisRelationalUnitOfWork uow, String pickupPointId, String merchantId) {
+        // 1) 乐观锁版本号冲突与非法版本号拦截
+        PickupPoint current = uow.readOnly(tx -> tx.get(PickupPoint.class, pickupPointId));
+        PickupPoint v1 = current.update(
+                current.name(), current.address(), current.contactPhone(),
+                "09:00-19:00", current.enabled(), Instant.now());
+        uow.transact(tx -> {
+            tx.save(v1, current.version());
+            return null;
+        });
+        BusinessException versionConflict = assertThrows(BusinessException.class, () -> uow.transact(tx -> {
+            PickupPoint staleUpdate = current.update(
+                    current.name(), current.address(), current.contactPhone(),
+                    "08:00-20:00", current.enabled(), Instant.now());
+            tx.save(staleUpdate, current.version());
+            return null;
+        }));
+        assertEquals(CommonErrorCode.VERSION_CONFLICT.code(), versionConflict.code());
+
+        BusinessException invalidVersion = assertThrows(BusinessException.class, () -> uow.transact(tx -> {
+            tx.save(current, current.version());
+            return null;
+        }));
+        assertEquals(PersistenceErrorCode.INVALID_AGGREGATE_VERSION.code(), invalidVersion.code());
+
+        // 2) 唯一占位防重与主键点删释放
+        uow.transact(tx -> {
+            tx.claim("cutoverProbe", "key-001", "owner-A");
+            tx.claim("cutoverProbe", "key-001", "owner-A");
+            return null;
+        });
+        assertEquals("owner-A", uow.readOnly(tx -> tx.claimOwner("cutoverProbe", "key-001")).orElseThrow());
+        BusinessException claimConflict = assertThrows(BusinessException.class, () -> uow.transact(tx -> {
+            tx.claim("cutoverProbe", "key-001", "owner-B");
+            return null;
+        }));
+        assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), claimConflict.code());
+        uow.transact(tx -> {
+            tx.releaseClaim("cutoverProbe", "key-001", "owner-A");
+            return null;
+        });
+        assertTrue(uow.readOnly(tx -> tx.claimOwner("cutoverProbe", "key-001")).isEmpty());
+
+        // 3) queryNewestPage 复合游标分页闭环
+        ReadRepository.NewestPage<TradeOrder> page1 = uow.readOnly(tx -> tx.queryNewestPage(
+                TradeOrder.class, new Repository.Query(null, merchantId, null, null, 1)));
+        assertEquals(1, page1.entries().size());
+        assertNotNull(page1.nextCursor());
+        ReadRepository.NewestPage<TradeOrder> page2 = uow.readOnly(tx -> tx.queryNewestPage(
+                TradeOrder.class, new Repository.Query(null, merchantId, null, page1.nextCursor(), 1)));
+        assertEquals(1, page2.entries().size());
+        assertFalse(page1.entries().get(0).item().id().equals(page2.entries().get(0).item().id()));
+    }
+
+    private static void assertZeroLegacySnapshotTables(HikariDataSource pool) throws SQLException {
+        Set<String> tables = new LinkedHashSet<>();
+        try (Connection conn = pool.getConnection();
+                Statement stmt = conn.createStatement();
+                ResultSet rs = stmt.executeQuery("SHOW TABLES")) {
+            while (rs.next()) {
+                tables.add(rs.getString(1).toLowerCase(Locale.ROOT));
+            }
+        }
+        assertFalse(tables.contains("aggregate_snapshot"), "mysql-v2 库内严禁存在 aggregate_snapshot 表");
+        assertFalse(tables.contains("catalog_projection"), "mysql-v2 库内严禁存在 catalog_projection 表");
+        assertFalse(tables.contains("dashboard_order_fact"), "mysql-v2 库内严禁存在 dashboard_order_fact 表");
+        assertFalse(tables.contains("dashboard_payment_fact"), "mysql-v2 库内严禁存在 dashboard_payment_fact 表");
+        assertFalse(tables.contains("dashboard_refund_fact"), "mysql-v2 库内严禁存在 dashboard_refund_fact 表");
+        assertTrue(tables.contains("user_account"));
+        assertTrue(tables.contains("trade_order"));
+        assertTrue(tables.contains("unique_claim"));
+        assertTrue(tables.size() >= 61, "V1–V4 应至少包含 61 张关系表与 flyway 历史表，实际=" + tables.size());
+    }
+
+    private static void analyzeCutoverTables(HikariDataSource pool) throws SQLException {
+        List<String> tables = List.of(
+                "user_account", "merchant", "pickup_point", "inventory_item", "listing",
+                "clearance_lot", "wholesale_offer", "trade_order", "trade_order_line",
+                "payment_order", "refund_order", "permission_revision", "scheduler_lease",
+                "reconciliation_mismatch");
+        try (Connection conn = pool.getConnection(); Statement stmt = conn.createStatement()) {
+            for (String table : tables) {
+                stmt.execute("ANALYZE TABLE `" + table + "`");
+            }
+        }
+    }
+
+    private static Map<String, String> buildBaseEnv(
+            String jdbcUrl, String user, String password, Path dataDir, String piiKeys, String activeKeyId) {
+        var env = new LinkedHashMap<String, String>();
+        env.put("LIVE_MODE", "false");
+        env.put("STORE_BACKEND", "mysql-v2");
+        env.put("JDBC_URL", jdbcUrl);
+        env.put("DB_USER", user);
+        env.put("DB_PASSWORD", password);
+        env.put("DATA_DIR", dataDir.toString());
+        env.put("PICKUP_SECRET", PICKUP_SECRET);
+        env.put("PII_KEYS", piiKeys);
+        env.put("PII_ACTIVE_KEY_ID", activeKeyId);
+        env.put("PII_BLIND_INDEX_KEY", HMAC_KEY_HEX);
+        env.put("TEST_PAYMENTS_ENABLED", "true");
+        env.put("BANK_TRANSFER_ENABLED", "true");
+        env.put("BOOTSTRAP_ADMIN_LOGIN", ADMIN_LOGIN);
+        env.put("BOOTSTRAP_ADMIN_PASSWORD", ADMIN_PASSWORD);
+        return env;
+    }
+
+    private static String login(RuntimeWiring runtime, String loginName, String password) {
+        Map<String, Object> body = postJsonOk(runtime, "/api/auth/login", null, null,
+                Map.of("login", loginName, "password", password));
+        return str(body.get("token"));
+    }
+
+    private static String register(RuntimeWiring runtime, String loginName, String password) {
+        Map<String, Object> body = postJsonOk(runtime, "/api/auth/register", null, null,
+                Map.of("login", loginName, "password", password));
+        return str(body.get("token"));
+    }
+
+    private static String uploadEvidence(
+            RuntimeWiring runtime, String token, String purpose, String mediaType, byte[] rawBytes) {
+        Map<String, Object> data = postCommandOk(runtime, "evidence.upload", token, Map.of(
+                "purpose", purpose,
+                "mediaType", mediaType,
+                "base64", Base64.getEncoder().encodeToString(rawBytes)));
+        return str(data.get("id"));
+    }
+
+    private static Map<String, Object> postCommandOk(
+            RuntimeWiring runtime, String command, String token, Map<String, Object> payload) {
+        return postJsonOk(runtime, "/api/commands/" + command, token, "idem-" + UUID.randomUUID(), payload);
+    }
+
+    private static Map<String, Object> postJsonOk(
+            RuntimeWiring runtime, String path, String token, String idempotencyKey, Map<String, Object> payload) {
+        var headers = new LinkedHashMap<String, String>();
+        headers.put("content-type", "application/json");
+        if (token != null) {
+            headers.put("authorization", "Bearer " + token);
+        }
+        if (idempotencyKey != null) {
+            headers.put("idempotency-key", idempotencyKey);
+        }
+        Response response = runtime.router.handle(
+                new Request("POST", path, Map.of(), headers, CODEC.encode(payload), "127.0.0.1"));
+        String text = new String(response.body(), StandardCharsets.UTF_8);
+        assertEquals(200, response.status(), "POST " + path + " 应返回 200，实际=" + text);
+        return asMap(asMap(CODEC.parse(text)).get("data"));
+    }
+
+    private static Map<String, Object> getOk(RuntimeWiring runtime, String rawPath, String token) {
+        String path = rawPath;
+        var query = new LinkedHashMap<String, String>();
+        int qIdx = rawPath.indexOf('?');
+        if (qIdx >= 0) {
+            path = rawPath.substring(0, qIdx);
+            for (String pair : rawPath.substring(qIdx + 1).split("&")) {
+                int eq = pair.indexOf('=');
+                if (eq > 0) {
+                    query.put(pair.substring(0, eq), pair.substring(eq + 1));
+                }
+            }
+        }
+        var headers = new LinkedHashMap<String, String>();
+        if (token != null) {
+            headers.put("authorization", "Bearer " + token);
+        }
+        Response response = runtime.router.handle(new Request("GET", path, query, headers, "", "127.0.0.1"));
+        String text = new String(response.body(), StandardCharsets.UTF_8);
+        assertEquals(200, response.status(), "GET " + rawPath + " 应返回 200，实际=" + text);
+        return asMap(asMap(CODEC.parse(text)).get("data"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        assertNotNull(value);
+        return (Map<String, Object>) value;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> asList(Object value) {
+        assertNotNull(value);
+        return (List<Object>) value;
+    }
+
+    private static String str(Object value) {
+        return value == null ? null : value.toString();
+    }
+
+    private record MysqlTarget(
+            String adminJdbcUrl, String prefixUrl, String querySuffix, String user, String password) {}
+
+    private static MysqlTarget resolveMysqlTarget() {
+        String rawUrl = System.getenv("MYSQL_TEST_URL");
+        if (rawUrl == null || rawUrl.isBlank()) {
+            rawUrl = "jdbc:mysql://127.0.0.1:3306/?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
+        }
+        Matcher matcher = JDBC_BASE_PATTERN.matcher(rawUrl);
+        assertTrue(matcher.matches(), "非法 MySQL JDBC URL: " + rawUrl);
+        String prefix = matcher.group(1);
+        String querySuffix = matcher.group(3) == null
+                ? "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+                : matcher.group(3);
+        String user = System.getenv("MYSQL_TEST_USER");
+        if (user == null || user.isBlank()) {
+            user = "root";
+        }
+        String password = System.getenv("MYSQL_TEST_PASSWORD");
+        if (password == null) {
+            password = System.getenv("MYSQL_PWD");
+        }
+        if (password == null) {
+            throw new IllegalStateException("请通过环境变量 MYSQL_TEST_PASSWORD 或 MYSQL_PWD 传入本机 MySQL 密码");
+        }
+        return new MysqlTarget(prefix + querySuffix, prefix, querySuffix, user, password);
+    }
+
+    private static HikariDataSource createPool(String jdbcUrl, String user, String password) {
+        var config = new HikariConfig();
+        config.setJdbcUrl(jdbcUrl);
+        config.setUsername(user);
+        config.setPassword(password);
+        config.setMaximumPoolSize(4);
+        config.setMinimumIdle(1);
+        return new HikariDataSource(config);
+    }
+
+    private static void recreateTempDatabase(Connection admin, String dbName) throws SQLException {
+        if (!dbName.startsWith(TEMP_DB_PREFIX) || !dbName.endsWith("_test")) {
+            throw new IllegalArgumentException("拒绝操作非专属临时测试库: " + dbName);
+        }
+        try (Statement stmt = admin.createStatement()) {
+            stmt.execute("DROP DATABASE IF EXISTS `" + dbName + "`");
+            stmt.execute("CREATE DATABASE `" + dbName + "` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        }
+    }
+
+    private static void dropTempDatabaseQuietly(Connection admin, String dbName) {
+        if (!dbName.startsWith(TEMP_DB_PREFIX) || !dbName.endsWith("_test")) {
+            return;
+        }
+        try (Statement stmt = admin.createStatement()) {
+            stmt.execute("DROP DATABASE IF EXISTS `" + dbName + "`");
+        } catch (SQLException ignored) {
+        }
+    }
+}

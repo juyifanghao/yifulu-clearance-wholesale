@@ -3,6 +3,8 @@ package com.yifulu.market.app.spring;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.infrastructure.persistence.CatalogProjectionRebuild;
 import db.migration.V6__rebuild_catalog_history;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -30,6 +32,7 @@ import org.flywaydb.core.api.output.MigrateResult;
  */
 public final class MarketFlywayMigrator {
     private static final String DEFAULT_LOCATION = "classpath:db/migration";
+    private static final String V2_DEFAULT_LOCATION = "classpath:db/migration-v2";
     private static final int MAX_LEGACY_SCHEMA_VERSION = 4;
     private static final Set<String> KNOWN_V21_TABLES = Set.of(
             "aggregate_snapshot", "unique_claim", "market_schema_history", "catalog_projection",
@@ -79,18 +82,59 @@ public final class MarketFlywayMigrator {
             log.info("db.flyway.skipped", Map.of("reason", "FLYWAY_ENABLED=false"));
             return null;
         }
-        String rawLocations = env.getOrDefault("FLYWAY_LOCATIONS", DEFAULT_LOCATION);
+        boolean mysqlV2 = RelationalEngineFactory.STORE_BACKEND_MYSQL_V2
+                .equals(env.getOrDefault("STORE_BACKEND", "file"));
+        String defaultLocation = mysqlV2 ? resolveDefaultV2Location() : DEFAULT_LOCATION;
+        String rawLocations = env.getOrDefault("FLYWAY_LOCATIONS", defaultLocation);
         String[] locations = Arrays.stream(rawLocations.split(","))
                 .map(String::strip)
                 .filter(s -> !s.isEmpty())
                 .toArray(String[]::new);
         if (locations.length == 0) {
-            locations = new String[]{DEFAULT_LOCATION};
+            locations = new String[]{defaultLocation};
+        }
+        if (mysqlV2) {
+            return migrateRelationalV2(dataSource, log, locations);
         }
         var cipher = CatalogProjectionRebuild.migrationCipher(env);
         var resolvedLocations = locations;
         return V6__rebuild_catalog_history.withCipher(cipher,
                 () -> migrate(dataSource, log, resolvedLocations));
+    }
+
+    private static String resolveDefaultV2Location() {
+        if (MarketFlywayMigrator.class.getClassLoader()
+                .getResource("db/migration-v2/V1__identity_and_merchant.sql") != null) {
+            return V2_DEFAULT_LOCATION;
+        }
+        if (Files.isRegularFile(Path.of("db", "migration-v2", "V1__identity_and_merchant.sql"))) {
+            return "filesystem:db/migration-v2";
+        }
+        if (Files.isRegularFile(Path.of("..", "db", "migration-v2", "V1__identity_and_merchant.sql"))) {
+            return "filesystem:../db/migration-v2";
+        }
+        return V2_DEFAULT_LOCATION;
+    }
+
+    /** 关系型 V2 专用迁移路径：仅执行 db/migration-v2（V1–V4），禁止接管或回放旧 aggregate_snapshot 迁移。 */
+    public static MigrateResult migrateRelationalV2(DataSource dataSource, DiagnosticLogPort log, String... locations) {
+        MigrateResult result = Flyway.configure()
+                .dataSource(dataSource)
+                .locations(locations)
+                .validateMigrationNaming(true)
+                .baselineOnMigrate(false)
+                .load()
+                .migrate();
+        if (result.targetSchemaVersion == null) {
+            throw new FlywayException("mysql-v2 未发现任何有效 V2 迁移脚本，locations=" + Arrays.toString(locations));
+        }
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("mode", RelationalEngineFactory.STORE_BACKEND_MYSQL_V2);
+        fields.put("migrationsExecuted", result.migrationsExecuted);
+        fields.put("initialSchemaVersion", result.initialSchemaVersion == null ? "EMPTY" : result.initialSchemaVersion);
+        fields.put("targetSchemaVersion", result.targetSchemaVersion);
+        log.info("db.flyway.migrated", fields);
+        return result;
     }
 
     public static MigrateResult migrate(DataSource dataSource, DiagnosticLogPort log, String... locations) {

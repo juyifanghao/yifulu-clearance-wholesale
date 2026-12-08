@@ -2,7 +2,9 @@ package com.yifulu.market.app.spring;
 
 import com.yifulu.market.cases.JobProgress;
 import com.yifulu.market.app.RuntimeWiring;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
@@ -29,10 +31,15 @@ import org.springframework.scheduling.annotation.Scheduled;
 @EnableScheduling
 public class MarketConfiguration {
     private static final List<String> KNOWN_ENV_KEYS = List.of(
-            "LIVE_MODE", "STORE_BACKEND", "PICKUP_SECRET", "PII_KEYS", "PII_ACTIVE_KEY_ID",
+            "LIVE_MODE", "STORE_BACKEND", "STORAGE_BACKEND", "PICKUP_SECRET",
+            "PII_KEYS", "PII_ACTIVE_KEY_ID", "PII_BLIND_INDEX_KEY",
             "PII_ALLOW_PLAINTEXT_READ", "BACKUP_ENCRYPTION_KEY", "DATA_DIR", "DISK_MIN_FREE_BYTES",
             "JDBC_URL", "DB_USER", "DB_PASSWORD", "DB_POOL_MAX", "DB_POOL_MIN_IDLE", "DB_CONN_TIMEOUT_MS",
             "FLYWAY_ENABLED", "FLYWAY_LOCATIONS",
+            "S3_ENDPOINT", "S3_REGION", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY",
+            "S3_PUBLIC_BUCKET", "S3_PRIVATE_BUCKET", "S3_PUBLIC_CDN_BASE_URL",
+            "S3_WEBP_TRANSFORM_QUERY", "S3_PATH_STYLE_ACCESS",
+            "S3_MAX_PRESIGN_TTL_SECONDS", "S3_MAX_OBJECT_BYTES",
             "ALLOWED_CATEGORIES", "ENABLED_SCENES", "ALLOWED_SELLER_TYPES", "PC_STOREFRONT_ENABLED",
             "BANK_TRANSFER_ENABLED", "BANK_ACCOUNT_NAME", "BANK_OPEN_BRANCH", "BANK_ACCOUNT_NO",
             "TEST_PAYMENTS_ENABLED",
@@ -55,27 +62,49 @@ public class MarketConfiguration {
     RuntimeWiring runtime(Environment springEnv, ObjectProvider<WechatShippingPort> shippingPortOverride,
             DiagnosticLogPort diagnosticLogPort) {
         Map<String, String> env = resolveEnvironment(springEnv);
+        String backend = env.getOrDefault("STORE_BACKEND", "file");
+        boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
+        boolean mysqlLegacy = "mysql".equals(backend);
+        boolean mysqlV2 = RelationalEngineFactory.STORE_BACKEND_MYSQL_V2.equals(backend);
         HikariDataSource pool = null;
+        CatalogUnitOfWork uowOverride = null;
         try {
-            if ("mysql".equals(env.getOrDefault("STORE_BACKEND", "file"))) {
-                var cfg = new HikariConfig();
-                cfg.setJdbcUrl(required(env, "JDBC_URL"));
-                cfg.setUsername(required(env, "DB_USER"));
-                cfg.setPassword(required(env, "DB_PASSWORD"));
-                cfg.setPoolName("yifulu-clearance-wholesale-hikari");
-                cfg.setMaximumPoolSize(Integer.parseInt(env.getOrDefault("DB_POOL_MAX", "20")));
-                cfg.setMinimumIdle(Integer.parseInt(env.getOrDefault("DB_POOL_MIN_IDLE", "4")));
-                cfg.setConnectionTimeout(Long.parseLong(env.getOrDefault("DB_CONN_TIMEOUT_MS", "5000")));
-                pool = new HikariDataSource(cfg);
+            if (mysqlLegacy || mysqlV2) {
+                pool = buildHikariPool(env, mysqlV2);
                 MarketFlywayMigrator.migrateIfEnabled(pool, env, diagnosticLogPort);
+                if (mysqlV2) {
+                    uowOverride = RelationalEngineFactory.createUnitOfWork(pool, env);
+                }
             }
-            return new RuntimeWiring(env, pool, shippingPortOverride.getIfAvailable(), diagnosticLogPort);
+            BlobPort blobStoreOverride = RelationalEngineFactory.resolveBlobPort(env, live);
+            return new RuntimeWiring(
+                    env, pool, shippingPortOverride.getIfAvailable(), diagnosticLogPort, uowOverride,
+                    blobStoreOverride);
         } catch (RuntimeException | Error ex) {
-            if (pool != null) {
+            if (uowOverride != null) {
+                try {
+                    uowOverride.close();
+                } catch (RuntimeException closeEx) {
+                    ex.addSuppressed(closeEx);
+                }
+            } else if (pool != null) {
                 pool.close();
             }
             throw ex;
         }
+    }
+
+    private static HikariDataSource buildHikariPool(Map<String, String> env, boolean ensureUtcTimezone) {
+        var cfg = new HikariConfig();
+        String jdbcUrl = required(env, "JDBC_URL");
+        cfg.setJdbcUrl(ensureUtcTimezone ? RelationalEngineFactory.ensureUtcJdbcUrl(jdbcUrl) : jdbcUrl);
+        cfg.setUsername(required(env, "DB_USER"));
+        cfg.setPassword(required(env, "DB_PASSWORD"));
+        cfg.setPoolName(ensureUtcTimezone ? "yifulu-relational-v2-hikari" : "yifulu-clearance-wholesale-hikari");
+        cfg.setMaximumPoolSize(Integer.parseInt(env.getOrDefault("DB_POOL_MAX", "20")));
+        cfg.setMinimumIdle(Integer.parseInt(env.getOrDefault("DB_POOL_MIN_IDLE", "4")));
+        cfg.setConnectionTimeout(Long.parseLong(env.getOrDefault("DB_CONN_TIMEOUT_MS", "5000")));
+        return new HikariDataSource(cfg);
     }
 
     /**
