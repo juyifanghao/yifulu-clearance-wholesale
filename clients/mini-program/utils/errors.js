@@ -7,7 +7,7 @@ const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   INVALID_INVOICE_TITLE: "请正确填写发票抬头名称",
   MIXED_UNIT_MISMATCH: "按件数混批的商品计价单位必须一致",
   HISTORICAL_REFUND_QUANTITY_EXCEEDED: "本次数量超过剩余可核实件数，请刷新订单和包裹。",
-  RESERVATION_NOT_ACTIVE: "订单库存锁定已释放或已变更，请刷新后核实",
+  RESERVATION_NOT_ACTIVE: "订单状态已更新或已失效，请刷新后查看",
   TEST_CHANNEL_DISABLED: "当前环境未启用 TEST 演示支付通道",
   DUPLICATE_KEY: "请求正在处理或已提交，请勿重复操作",
   UNAUTHORIZED: "登录已失效，请重新登录",

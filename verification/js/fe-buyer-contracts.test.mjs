@@ -14,6 +14,12 @@ async function loadDomain(relPath) {
 }
 
 const buyerOrderView = await loadDomain("buyerOrderView.ts");
+const { module: buyerCenterModels } = await runnerImport(
+  fileURLToPath(
+    new URL("../../clients/admin-web/src/pages/storefront/buyer-center/buyerCenterModels.ts", import.meta.url),
+  ),
+  { configFile: false },
+);
 const timelineDomain = await loadDomain("afterSalesTimeline.ts");
 const invoiceDomain = await loadDomain("invoicePresentation.ts");
 const errorCatalog = await loadDomain("errorCatalog.ts");
@@ -528,6 +534,197 @@ test("Issue #194 web parity: formatBuyerInvoiceReason strips internal refund_as_
   assert.match(financeInvoicesSrc, /inv\.redFlushReason/);
   assert.match(financeInvoicesSrc, /inv\.rejectReason/);
   assert.doesNotMatch(financeInvoicesSrc, /formatBuyerInvoiceReason/);
+});
+
+test("Issue #335: PENDING_PICKUP is a first-class BuyerOrderBucket and homepage KPI stats match BuyerCenter counts 1:1", () => {
+  const orders = [
+    {
+      id: "ord_unpaid",
+      state: "PENDING_PAYMENT",
+      paymentState: "UNPAID",
+      totalCents: 12000,
+      delivery: { method: "SHIP" },
+      shipped: {},
+    },
+    {
+      id: "ord_ship_wait_1",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 15000,
+      delivery: { method: "SHIP" },
+      shipped: {},
+    },
+    {
+      id: "ord_ship_wait_2",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 16000,
+      delivery: { method: "SHIP" },
+      shipped: { l_w2: 0 },
+    },
+    {
+      id: "ord_ship_wait_3",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 17000,
+      delivery: { method: "SHIP" },
+      shipped: {},
+    },
+    {
+      id: "ord_pickup_wait_1",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 21000,
+      delivery: { method: "PICKUP" },
+      shipped: {},
+    },
+    {
+      id: "ord_ship_sent_1",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 25000,
+      delivery: { method: "SHIP" },
+      shipped: { l_s1: 4 },
+    },
+    {
+      id: "ord_ship_sent_2",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 26000,
+      delivery: { method: "SHIP" },
+      shipped: { l_s2: 2 },
+    },
+    {
+      id: "ord_pickup_ready_1",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 31000,
+      delivery: { method: "PICKUP" },
+      shipped: { l_p1: 6 },
+    },
+    {
+      id: "ord_done_1",
+      state: "COMPLETED",
+      paymentState: "PAID",
+      totalCents: 40000,
+      delivery: { method: "PICKUP" },
+      shipped: { l_d1: 10 },
+    },
+  ];
+
+  // Verify all 4 active fulfillment states + unpaid + completed
+  const byId = Object.fromEntries(
+    orders.map((o) => [o.id, buyerOrderView.resolveBuyerOrderStatus(o)]),
+  );
+  assert.equal(byId.ord_unpaid.label, "待付款");
+  assert.equal(byId.ord_unpaid.bucket, "PENDING_PAY");
+
+  assert.equal(byId.ord_ship_wait_1.label, "待卖家发货");
+  assert.equal(byId.ord_ship_wait_1.bucket, "PENDING_SHIP");
+
+  assert.equal(byId.ord_pickup_wait_1.label, "待门店备货");
+  assert.equal(byId.ord_pickup_wait_1.bucket, "PENDING_SHIP");
+  assert.notEqual(byId.ord_pickup_wait_1.bucket, "PENDING_PICKUP");
+
+  assert.equal(byId.ord_ship_sent_1.label, "已发货待收货");
+  assert.equal(byId.ord_ship_sent_1.bucket, "PENDING_RECEIVE");
+
+  assert.equal(byId.ord_pickup_ready_1.label, "已备妥待自提");
+  assert.equal(byId.ord_pickup_ready_1.bucket, "PENDING_PICKUP");
+  assert.notEqual(byId.ord_pickup_ready_1.bucket, "PENDING_RECEIVE");
+
+  assert.equal(byId.ord_done_1.label, "交易完成");
+  assert.equal(byId.ord_done_1.bucket, "DONE");
+
+  // Homepage KPI summary MUST match computeOrderBucketCounts 100%
+  const kpi = buyerOrderView.summarizeBuyerOrderStats(orders);
+  const buckets = buyerCenterModels.computeOrderBucketCounts(orders, new Map());
+  assert.deepEqual(kpi, {
+    pendingPay: 1,
+    pendingReceive: 2,
+    pendingPickup: 1,
+  });
+  assert.equal(kpi.pendingPay, buckets.PENDING_PAY);
+  assert.equal(kpi.pendingReceive, buckets.PENDING_RECEIVE);
+  assert.equal(kpi.pendingPickup, buckets.PENDING_PICKUP);
+  assert.equal(buckets.PENDING_SHIP, 4);
+  assert.equal(buckets.DONE, 1);
+  assert.equal(buckets.ALL, orders.length);
+
+  // Express 待收货 and Pickup 待自提 lists are strictly mutually exclusive
+  const receiveIds = orders
+    .filter((o) => buyerOrderView.resolveBuyerOrderStatus(o).bucket === "PENDING_RECEIVE")
+    .map((o) => o.id);
+  const pickupIds = orders
+    .filter((o) => buyerOrderView.resolveBuyerOrderStatus(o).bucket === "PENDING_PICKUP")
+    .map((o) => o.id);
+  const shipWaitIds = orders
+    .filter((o) => buyerOrderView.resolveBuyerOrderStatus(o).bucket === "PENDING_SHIP")
+    .map((o) => o.id);
+  assert.deepEqual(receiveIds, ["ord_ship_sent_1", "ord_ship_sent_2"]);
+  assert.deepEqual(pickupIds, ["ord_pickup_ready_1"]);
+  assert.ok(shipWaitIds.includes("ord_pickup_wait_1"));
+  assert.ok(shipWaitIds.includes("ord_ship_wait_1"));
+  assert.equal(
+    receiveIds.some((id) => pickupIds.includes(id)),
+    false,
+  );
+
+  // Wiring guards across CatalogGrid, homepage hook, and BuyerCenterView
+  const catalogGridSrc = fs.readFileSync(
+    new URL("../../clients/admin-web/src/pages/storefront/CatalogGrid.tsx", import.meta.url),
+    "utf8",
+  );
+  const buyerDataHookSrc = fs.readFileSync(
+    new URL(
+      "../../clients/admin-web/src/pages/storefront/app/useStorefrontCatalogAndBuyerData.ts",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const buyerCenterViewSrc = fs.readFileSync(
+    new URL("../../clients/admin-web/src/pages/storefront/BuyerCenterView.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(catalogGridSrc, /onOpenBuyerCenter\("orders", "PENDING_RECEIVE"\)/);
+  assert.match(catalogGridSrc, /onOpenBuyerCenter\("orders", "PENDING_PICKUP"\)/);
+  assert.match(buyerDataHookSrc, /summarizeBuyerOrderStats\(/);
+  assert.match(
+    buyerCenterViewSrc,
+    /bucketCounts\.PENDING_PAY\s*\+\s*bucketCounts\.PENDING_RECEIVE\s*\+\s*bucketCounts\.PENDING_PICKUP/,
+  );
+});
+
+test("Issue #332: buyer cancel toast and RESERVATION_NOT_ACTIVE avoid internal stock jargon while keeping finance copy intact", () => {
+  const buyerOrdersTabSrc = fs.readFileSync(
+    new URL(
+      "../../clients/admin-web/src/pages/storefront/buyer-center/BuyerOrdersTab.tsx",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(buyerOrdersTabSrc, /onNotify\("订单已取消", "info"\)/);
+  assert.doesNotMatch(buyerOrdersTabSrc, /预占库存/);
+
+  const expectedReservationCopy = "订单状态已更新或已失效，请刷新后查看";
+  assert.equal(
+    errorCatalog.resolveErrorMessage("RESERVATION_NOT_ACTIVE", "buyer"),
+    expectedReservationCopy,
+  );
+  assert.equal(
+    mpErrors.message("RESERVATION_NOT_ACTIVE", 409),
+    expectedReservationCopy,
+  );
+  assert.doesNotMatch(expectedReservationCopy, /库存锁定|预占库存/);
+
+  const financeModalSrc = fs.readFileSync(
+    new URL(
+      "../../clients/admin-web/src/pages/finance/payments/PaymentActionModals.tsx",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(financeModalSrc, /锁定库存已释放/);
 });
 
 import "./fe-product-detail.test.mjs";

@@ -149,6 +149,7 @@ export function computeOrderBucketCounts(
     PENDING_PAY: 0,
     PENDING_SHIP: 0,
     PENDING_RECEIVE: 0,
+    PENDING_PICKUP: 0,
     EXCEPTION: 0,
     DONE: 0,
   };
