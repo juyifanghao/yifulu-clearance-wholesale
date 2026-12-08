@@ -1,6 +1,7 @@
 package com.yifulu.market.app.spring;
 
 import java.lang.reflect.Proxy;
+import java.net.URL;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -12,11 +13,33 @@ import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Behavior-locking unit tests for {@link MarketFlywayMigrator} primary-key inspection rules. */
+/** Behavior-locking unit tests for {@link MarketFlywayMigrator} primary-key inspection and V2 packaging rules. */
 class MarketFlywayMigratorPrimaryKeyTest {
+
+    @Test
+    void resolvesV2MigrationsFromProductionMainClasspath() {
+        String location = MarketFlywayMigrator.resolveDefaultV2Location();
+        assertEquals("classpath:db/migration-v2", location, "V2 迁移默认路径必须直接命中生产主类路径而非文件系统回退");
+        assertFalse(location.startsWith("filesystem:"), "V2 迁移不得退化为 filesystem 回退路径");
+
+        ClassLoader loader = MarketFlywayMigrator.class.getClassLoader();
+        for (String script : List.of(
+                "V1__identity_and_merchant.sql",
+                "V2__catalog_inventory_and_quote.sql",
+                "V3__trade_payment_fulfillment_aftersales_invoice.sql",
+                "V4__operations_receipt_outbox_audit_claims.sql")) {
+            URL resource = loader.getResource("db/migration-v2/" + script);
+            assertNotNull(resource, "生产主类路径缺少 V2 迁移脚本: " + script);
+            assertFalse(
+                    resource.toString().contains("test-classes"),
+                    "V2 迁移脚本必须打包进生产主类路径 target/classes，不得仅存在 test-classes: " + resource);
+        }
+    }
 
     @Test
     void skipsNullPrimaryKeyColumnRowAndAdoptsValidV1Schema() {
