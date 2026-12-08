@@ -185,8 +185,15 @@ public final class IdentityCases {
         return runtime.uow().readOnly(tx -> {
             var session = tx.find(Session.class, runtime.security().hash(token))
                     .orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
-            require(!session.revoked() && runtime.now().isBefore(session.expiresAt()), CommonErrorCode.UNAUTHORIZED);
+            require(runtime.now().isBefore(session.expiresAt()), CommonErrorCode.UNAUTHORIZED);
             var actor = new Actor(session.ownerId());
+            if (session.revoked()) {
+                var user = tx.find(UserAccount.class, session.ownerId());
+                if (user.isPresent() && !user.get().enabled() && !user.get().isAnonymizedDeleted()) {
+                    throw new BusinessException(CommonErrorCode.ACCOUNT_DISABLED);
+                }
+                throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
+            }
             actorAuthorization.user(tx, actor);
             return actor;
         });
@@ -232,6 +239,9 @@ public final class IdentityCases {
                             IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE);
                     var updated = user.setEnabled(cmd.enabled());
                     tx.save(updated, user.version());
+                    if (!cmd.enabled()) {
+                        revokeAllUserSessions(tx, user.id());
+                    }
                     actorAuthorization.bumpPermissionRevision(tx, RoleScopeType.PLATFORM.name(), "");
                     eventJournal.emit(tx, actor,
                             cmd.enabled() ? OutboxEventType.USER_ENABLED : OutboxEventType.USER_DISABLED, updated);

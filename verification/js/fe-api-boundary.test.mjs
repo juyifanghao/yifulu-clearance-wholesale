@@ -28,14 +28,29 @@ test("handles no content and rejects corrupt successful responses", async () => 
   }
 });
 
-test("preserves HTTP errors and invokes session expiration only for 401", async () => {
+test("preserves HTTP errors and invokes session callbacks only on 401 and 403 ACCOUNT_DISABLED", async () => {
   let expired = 0;
-  const buyer = { surface: "buyer", onUnauthorized: () => { expired++; } };
+  let disabled = 0;
+  const buyer = {
+    surface: "buyer",
+    onUnauthorized: () => { expired++; },
+    onAccountDisabled: () => { disabled++; },
+  };
   for (const status of [401, 403, 409, 500]) {
     const response = Response.json({ code: "NEW_CODE", message: "server detail" }, { status });
     await assert.rejects(unwrapJsonResponse(response, buyer), { code: "NEW_CODE", status, message: "server detail" });
   }
   assert.equal(expired, 1);
+  assert.equal(disabled, 0);
+  await assert.rejects(
+    unwrapJsonResponse(
+      Response.json({ code: "ACCOUNT_DISABLED", message: "disabled" }, { status: 403 }),
+      buyer,
+    ),
+    { code: "ACCOUNT_DISABLED", status: 403 },
+  );
+  assert.equal(expired, 1);
+  assert.equal(disabled, 1);
   for (const body of ["<html>Bad gateway</html>", ""]) {
     await assert.rejects(unwrapJsonResponse(new Response(body, { status: 502 }), buyer), {
       code: "", status: 502, message: "请求未能完成（状态 502）",
@@ -92,6 +107,9 @@ test("platform, merchant and buyer clients preserve their 401 session rules", as
   const { storefrontApi } = await load("../pages/storefront/storefrontApi.ts");
   const fetch = t.mock.method(globalThis, "fetch", async () => new Response("Unauthorized", { status: 401 }));
   await assert.rejects(storefrontApi.loadShop("m"), { status: 401 });
+  await assert.rejects(api.login("buyer_bad", "wrong"), { status: 401 });
+  await assert.rejects(api.me(), { status: 401 });
+  await assert.rejects(merchantRequest("/api/me"), { status: 401 });
   assert.deepEqual(expired, []);
   for (const [request, key] of [
     [() => api.me(), "yifulu.market.console.token"],

@@ -1379,7 +1379,10 @@ public final class CoreVerification {
                     new ScalarRequests.UserStatusChange(ADMIN.userId(), false, "不能禁用自身")));
             f.identity.changeStatus(ADMIN, f.key(), new ScalarRequests.UserStatusChange(reg.userId(), true, "人工复核解封"));
             eq(router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/me", Map.of(),
-                    Map.of("authorization", "Bearer " + reg.token()), "", "127.0.0.1")).status(), 200);
+                    Map.of("authorization", "Bearer " + reg.token()), "", "127.0.0.1")).status(), 401);
+            var relogin = f.identity.login("temp_buyer_1", "Password123456!");
+            eq(router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/me", Map.of(),
+                    Map.of("authorization", "Bearer " + relogin.token()), "", "127.0.0.1")).status(), 200);
         });
         test("T101_access_context_multi_merchant_and_spoofed_headers_ignored", f -> {
             var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.evidenceCases, f.query,

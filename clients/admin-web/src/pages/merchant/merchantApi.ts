@@ -6,9 +6,10 @@ import {
 } from "../../services/apiBoundary";
 import {
   captureSessionSnapshot,
+  handleAccountDisabledForSnapshot,
   handleUnauthorizedForSnapshot,
+  isPublicAuthPath,
   readActiveSessionToken,
-  resetSession,
 } from "../../services/sessionGuard";
 import { fetchJsonRequest } from "../../services/webTransport";
 import {
@@ -132,17 +133,6 @@ export function mapListingStatus(rawState: unknown): ProductStatus {
   return "PENDING_REVIEW";
 }
 
-function clearExpiredSession(): void {
-  resetSession();
-  api.clearSession();
-  if (
-    typeof window !== "undefined" &&
-    typeof window.dispatchEvent === "function"
-  ) {
-    window.dispatchEvent(new CustomEvent("market-auth-expired"));
-  }
-}
-
 export async function merchantRequest<T>(
   path: string,
   init: RequestInit = {},
@@ -151,6 +141,7 @@ export async function merchantRequest<T>(
   const snapshot = captureSessionSnapshot();
   const tok = readActiveSessionToken();
   const reqEpoch = getSessionEpoch();
+  const allowSessionExpiry = !isPublicAuthPath(path);
   const response = await fetchJsonRequest(path, init, {
     bearerToken: tok,
   });
@@ -158,14 +149,20 @@ export async function merchantRequest<T>(
     surface: "merchant",
     strictCommandEnvelope,
     onUnauthorized: () => {
-      if (getSessionEpoch() !== reqEpoch) return;
-      if (snapshot.token) {
-        handleUnauthorizedForSnapshot(snapshot, () => {
-          api.clearSession();
-        });
-      } else {
-        clearExpiredSession();
+      if (!allowSessionExpiry || getSessionEpoch() !== reqEpoch || !snapshot.token) {
+        return;
       }
+      handleUnauthorizedForSnapshot(snapshot, () => {
+        api.clearSession();
+      });
+    },
+    onAccountDisabled: () => {
+      if (!allowSessionExpiry || getSessionEpoch() !== reqEpoch || !snapshot.token) {
+        return;
+      }
+      handleAccountDisabledForSnapshot(snapshot, () => {
+        api.clearSession();
+      });
     },
     fallbackRateLimitCode: true,
   });
