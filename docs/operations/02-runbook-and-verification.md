@@ -13,7 +13,7 @@
 | 应用存活与就绪 | `GET /api/health`、`/actuator/health/readiness` | HTTP `200`，数据库、磁盘与调度健康正常；生产环境 `wechatPaySimulator` 必为 `false`、`testPayments` 必为 `false` | 单节点就绪失败时由 SLB 摘流，排查容器 OOM（`-XX:+ExitOnOutOfMemoryError`）或 RDS 连接池耗尽 |
 | Outbox / 微信发货同步 / 补偿任务 | `outbox_event`、`wechat_shipping_sync`、`scheduler_lease` 指标与日志 | 死信（`DEAD`）增量为 0、租约按期续约 | 检查外部通道超时与重试次数；未知态（`UNKNOWN`）严禁人工直接改库放货或退库，须先向渠道查单核实 |
 | 资金与对账异常 | `payment_order`、`refund_order`、`reconciliation_mismatch` | 对账无未解释金额差异、无长期滞留 `CLOSING` / `ABNORMAL` | 异常退款须走双人复核（Maker-Checker）并留存真实银行回单流水号（`bankReference`） |
-| 敏感字段加密巡检 | `GET /api/admin/pii-status`（管理员权限） | `unencryptedCount = 0`、`staleKeyCount = 0`、`fullyEncrypted = true` | 发现未加密行或旧密钥行时立即按第 3 节执行在线轮换，严禁在生产长期开启 `PII_ALLOW_PLAINTEXT_READ=true` |
+| 敏感字段加密巡检 | `GET /api/admin/pii-encryption-status`（仅平台超级管理员 `ADMIN`） | `unencryptedCount = 0`、`staleKeyCount = 0`、`fullyEncrypted = true`、`allowPlaintextRead = false` | 发现未加密行或旧密钥行时立即按第 3 节执行在线轮换，严禁在生产长期开启 `PII_ALLOW_PLAINTEXT_READ=true` |
 
 ---
 
@@ -22,7 +22,7 @@
 ### 2.1 标准发布步骤
 
 1. **发版前门禁**：确认 CI `Quality Gate` 全绿（含契约零漂移、ArchUnit、真实 MySQL 8 集成测试、前端 653 项单测与静态安全检查）。
-2. **环境配置预检**：在目标部署机执行 `python tools/check_prod_env.py` 与 `docker compose -f deploy/docker-compose.prod.yml config > /dev/null`，确认零缺失必填密钥。
+2. **环境配置预检**：在目标部署机执行 `python tools/check_prod_env.py --app-env /etc/yifulu/app.env`（如需同步核验独立备份环境可追加 `--backup-env /etc/yifulu/backup.env`；宿主机/裸机回环反代场景显式追加 `--allow-loopback-proxy`）与 `docker compose -f deploy/docker-compose.prod.yml config > /dev/null`，确认零缺失必填密钥且配置合法。
 3. **滚动发布双实例**：
    - 先停 `app-1`（`docker compose -f deploy/docker-compose.prod.yml stop app-1`），确认 30 秒内平滑排空在途请求、无 `502` 抖动；
    - 启动新版 `app-1` 并等待 `/api/health` 连续通过后，再滚动更新 `app-2`。
@@ -37,12 +37,13 @@
 
 ## 3. PII 在线密钥轮换 SOP（`k1 -> k2`）
 
-`mysql-v2` 关系型引擎内置 `RelationalPiiRotationService`（详见 [阶段 2 后端架构](../architecture/01-backend-relational-v2.md) §4），支持零停机轮换字段级加密密钥：
+`mysql-v2` 关系型引擎由 `RelationalEngineFactory.resolveFieldCipher()` 装配 `FieldCipher`，并内置 `RelationalPiiRotationService`（详见 [阶段 2 后端架构](../architecture/01-backend-relational-v2.md) §4）。由于 `FieldCipher.decrypt()` 在读到未注册密钥 ID 的密文时会立即 fail-closed 抛出 `UNKNOWN_KEY_ID`，**双实例零停机轮换必须严格分两阶段滚动发布（禁止在同一轮重启中同时下发 `k2` 与切换 `PII_ACTIVE_KEY_ID=k2`）**：
 
-1. **准备新密钥**：在 KMS 生成新的 256-bit 密钥 `k2`，保持 `PII_KEYS` 同时包含 `k1` 与 `k2`，将 `PII_ACTIVE_KEY_ID` 切换为 `k2` 并滚动重启双实例（此后新写入一律用 `k2` 加密，旧密文仍可由 `k1` 解密）。
-2. **触发在线重加密**：通过管理员运维入口（`POST /api/admin/reencrypt-pii`）分批将所有 `*_enc` 列的 `k1` 密文重加密为 `k2`；该过程通过 `updated_at = updated_at` 严格保真历史业务时间戳，不破坏订单/售后时间排序。
-3. **核验并下线旧密钥**：调用 PII 状态巡检确认 `staleKeyCount == 0` 且 `unencryptedCount == 0` 后，方可在下一次窗口从 `PII_KEYS` 中安全摘除 `k1`。
-4. **安全隔离红线**：`PII_BLIND_INDEX_KEY` 必须独立于 `PII_MASTER_KEY` 与 `BACKUP_ENCRYPTION_KEY`，变更盲索引密钥需专门迁移窗口全量重算 `*_bidx`，不可与普通数据密钥轮换混为一谈。
+1. **阶段 A（分发新密钥，保持 `k1` 为写主密钥）**：在 KMS 生成新的 256-bit 密钥 `k2`，在**全部实例**的环境配置中将 `PII_KEYS` 更新为同时包含 `k1` 与 `k2`（`PII_KEYS=k1:<old_key>,k2:<new_key>`），**同时保持 `PII_ACTIVE_KEY_ID=k1` 不变**。执行第一轮滚动重启：先重启 `app-1` 并确认 `GET /api/health` 连续返回 `200`，再重启 `app-2` 并确认 `GET /api/health` 连续返回 `200`。此阶段结束后，确保全部运行实例均已加载 `k2` 并具备解密 `k2` 密文的能力，且尚无任何实例写出 `k2` 密文。
+2. **阶段 B（切换 `k2` 为新写入主密钥）**：保持 `PII_KEYS=k1:<old_key>,k2:<new_key>` 不变，将全部实例的 `PII_ACTIVE_KEY_ID` 更新为 `k2`，执行第二轮滚动重启（先 `app-1` → 验证 `GET /api/health`，再 `app-2` → 验证 `GET /api/health`）。此后双实例新写入一律采用 `k2` 加密，且双方均可无故障解密 `k1` 与 `k2` 密文。
+3. **阶段 C（在线分批重加密与状态核验）**：使用平台超级管理员（`ADMIN`）凭证调用 `POST /api/admin/reencrypt-pii`（可选通过 query 或 JSON body 传入 `batchLimit`，默认 `200`，上限 `1000`）分批将存量 `*_enc` 列的 `k1` 密文重加密为 `k2`（更新时通过 `updated_at = updated_at` 严格保真历史业务时间戳，不破坏订单/售后时间排序）。循环执行直至剩余待轮换数为 0，并调用 `GET /api/admin/pii-encryption-status`（仅 `ADMIN`）核验确认 `activeKeyId = "k2"`、`staleKeyCount = 0`、`unencryptedCount = 0` 且 `fullyEncrypted = true`。
+4. **下线旧密钥 `k1`**：仅在阶段 C 确认零存量 `k1` 行且无在途回滚窗口后，方可在最终滚动发布窗口将配置收敛为 `PII_KEYS=k2:<new_key>` 与 `PII_ACTIVE_KEY_ID=k2`，并逐台滚动重启 `app-1` → 验证 `GET /api/health` → 滚动重启 `app-2` → 验证 `GET /api/health`。
+5. **安全隔离红线**：`PII_BLIND_INDEX_KEY` 必须独立于 `PII_KEYS` / `PII_MASTER_KEY` 与 `BACKUP_ENCRYPTION_KEY`，变更盲索引密钥需专门迁移窗口全量重算 `*_bidx`，不可与普通数据密钥轮换混为一谈。
 
 ---
 

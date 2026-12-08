@@ -8,11 +8,11 @@
 
 |交付物|可核查内容|
 |---|---|
-|[SQL 台账](sql-ledger.md)、[SQL 模板](sql-statements.json)、[入口定位](sql-entrypoints.tsv)|动态条件、调用链、索引、分页、全历史读取及测试断言|
+|[SQL 台账](sql-ledger.md)、[SQL 模板](../../../engineering/phase3-database-audit/sql-statements.json)、[入口定位](../../../engineering/phase3-database-audit/sql-entrypoints.tsv)|动态条件、调用链、索引、分页、全历史读取及测试断言|
 |[存储模型台账与架构路线](storage.md)|37 类根、19 种嵌套记录、21 类加密载荷、数据库与领域约束、版本与历史兼容、回填及核对|
-|[事务、迁移、恢复与运行](operations.md)、[隔离探针结果](operations-result.json)|18 条具名断言，含已复现的完整性反例；恢复所需的业务核对、运营交接、候选 RPO/RTO|
-|[MySQL 8.4.13](primary84.json)、[MySQL 8.0.31](confirmed80.json)|各表实数和物理大小、载荷字节、查询原文、执行计划、耗时和进程资源|
-|[本地门禁清单](gates.json)、[GitHub Actions](ci-baseline.json)|每个门禁的提交与日志摘要、第二阶段业务断言；本次手动触发的 main quality-gate job 141647943326|
+|[事务、迁移、恢复与运行](operations.md)、[隔离探针结果](../../../engineering/phase3-database-audit/operations-result.json)|18 条具名断言，含已复现的完整性反例；恢复所需的业务核对、运营交接、候选 RPO/RTO|
+|[MySQL 8.4.13](../../../engineering/phase3-database-audit/primary84.json)、[MySQL 8.0.31](../../../engineering/phase3-database-audit/confirmed80.json)|各表实数和物理大小、载荷字节、查询原文、执行计划、耗时和进程资源|
+|[本地门禁清单](../../../engineering/phase3-database-audit/gates.json)、[GitHub Actions](../../../engineering/phase3-database-audit/ci-baseline.json)|每个门禁的提交与日志摘要、第二阶段业务断言；本次手动触发的 main quality-gate job 141647943326|
 
 ### 业务影响与整改顺序
 

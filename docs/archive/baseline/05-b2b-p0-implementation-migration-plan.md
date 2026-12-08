@@ -1,12 +1,12 @@
 > **[历史快照 / 已归档]** 本文档为历史阶段记录，仅作审计追溯保留，不再作为当前开发与运行权威依据。当前权威文档索引见 [docs/README.md](../../README.md)。
 
-> **2026-11-22 状态更正：** 本文是综合 B2B 的**候选设计**，不是当前已签收的开发范围。截至目前没有老板或业务方书面需求，当前优先级见 [产品现状与规划](../product/00-产品现状与规划.md)。文中的“已确认”“已冻结”仅表示当时整理的候选决策，实施前需重新确认。
+> **2026-11-22 状态更正：** 本文是综合 B2B 的**候选设计**，不是当前已签收的开发范围。截至目前没有老板或业务方书面需求，当前优先级见 [产品现状与规划](../../product/00-产品现状与规划.md)。文中的“已确认”“已冻结”仅表示当时整理的候选决策，实施前需重新确认。
 
 # 综合 B2B P0：v2.1 增量迁移实施计划（研发执行基线草案）
 
 > 2026-11-21。母文档：[04-v2.1-to-b2b-p0-delta-migration.md](04-v2.1-to-b2b-p0-delta-migration.md)。来源仓库 `ProfessorZJH/yifulu-clearance-wholesale`，参照 `main@7c618a3`。此文件仅规划工程工作与验收，不宣布任何功能已完成、测试通过或经营/支付资质获批。
 >
-> **正式研发 PRD：** [06-P0 vNext 开发基线](06-b2b-p0-prd-vnext-dev-baseline.md)。本文件负责 PR 分批、模型变更和验收计划；未签收商规不作为自动执行默认值。
+> **正式研发 PRD：** [06-P0 vNext 开发基线](../../baseline/06-b2b-p0-prd-vnext-dev-baseline.md)。本文件负责 PR 分批、模型变更和验收计划；未签收商规不作为自动执行默认值。
 >
 > **业务范围不再开放重新选型：** POS-001、POS-002 B、ORG-001～008、ORG-PAY-001 B、CART-001～008 A、UNIT-001～008 B、QUOTE-001 A、CLEAR-SPLIT-001 B、**ACCEPT-001 B（买方主动确认 + 有条件自动整单验收）**、**BANK-001 B（自营银行转账两个工作日发起）**、**FREIGHT-001 A（区域运费模板）**、**QUANTITY-TECH-001 A（SKU数量 0～3 位、单价最多 6 位）**、**ACCEPT-TIME-001 A（标准商品 7 自然日）**、**BANK-HOLD-001 A（自营银行两阶段保留）**、**FEE-001 A（合同模式计费）**，及此前已确认的自营/第三方代储/直发、在线支付窗口、整单验收后七自然日结算和 P0 发票管理。规则详情以母文档和对应冻结记录为准。
 >
@@ -139,11 +139,11 @@
 
 ### PR-00 设计产物（已进入 main，仍为候选设计）
 
-- [P0 vNext 研发 PRD](06-b2b-p0-prd-vnext-dev-baseline.md)
-- [SDD-015 领域边界与数据迁移](../sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md)
-- [SDD-016 付款、验收、结算与费用](../sdd/SDD-016-P0付款验收结算与费用契约-vNext.md)
-- [vNext OpenAPI 增量提案（未实现）](../api/openapi-p0-vnext-proposal.json)
-- [PR-00 需求→接口→领域→验收矩阵](07-pr00-requirements-interfaces-domain-acceptance-matrix.md)
+- [P0 vNext 研发 PRD](../../baseline/06-b2b-p0-prd-vnext-dev-baseline.md)
+- [SDD-015 领域边界与数据迁移](../../sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md)
+- [SDD-016 付款、验收、结算与费用](../../sdd/SDD-016-P0付款验收结算与费用契约-vNext.md)
+- [vNext OpenAPI 增量提案（未实现）](../../api/openapi-p0-vnext-proposal.json)
+- [PR-00 需求→接口→领域→验收矩阵](../../baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md)
 
 **注意：** PR-00 的文档设计不证明 PR-01～08 的业务逻辑已实现，也不改变真实 Java ApiSchemaExporter 导出的 `docs/api/openapi.json`。
 

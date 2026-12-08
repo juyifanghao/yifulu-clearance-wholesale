@@ -7,7 +7,7 @@
 | 验收维度 | 观察结果 | 原件与适用范围 |
 |---|---|---|
 | 编码、静态契约 | 155 个 Java 文件，73 个写命令，28 种内部返回声明 | [源码、行数及 blob](sources.md)；[注册点、请求、Case 签名与返回类型](commands.md)。HTTP 专用入口另查。 |
-| 本次七模块构建 | Maven 默认 verify 成功，Surefire 19 项，失败、错误、跳过均为 0 | 由固定提交导出的干净源码编译。模块顺序、插件阶段和各模块结果见[构建日志](maven-verify.txt)。 |
+| 本次七模块构建 | Maven 默认 verify 成功，Surefire 19 项，失败、错误、跳过均为 0 | 由固定提交导出的干净源码编译。模块顺序、插件阶段和各模块结果见[构建日志](../../../engineering/ddd-r2-acceptance/maven-verify.txt)。 |
 | 本次离线及模拟渠道 | OfflineVerificationTest 等已执行，包含 T145、W035、W038、W040、W042、R408 | [记录 A](run-records.md)。内部场景属于同一个 JUnit 方法，未重复累计。 |
 | 历史真实 MySQL | PR-00 原轮次 5/6，整体失败。PR-06a 工作树历史 6/6 Failsafe，含 Flyway、事务和备份验证 | [记录 C、D](run-records.md)。工作树提交 `2bd5d0e` 与本基线 tree 均为 `908114e2aa158b1c3e2f7908e37d5c0bb7206870`。日志本身未盖 HEAD 和 dirty 戳，本次未重跑该 profile。 |
 | 历史真实浏览器 | Spring + MySQL + Chrome，原轮 B005 失败、8/9；PR-06a 工作树历史 B001–B009 为 9/9 | [记录 C、D、P](run-records.md)。P 是浏览器 JSON 汇总，C 才含 Maven 进程结论。 |
@@ -38,7 +38,7 @@
 
 ## 模块依赖和实际调用
 
-七模块的直接 Maven 项目依赖如下。reactor 还列一个父 POM。[七模块依赖树](reactor-dependencies.txt)
+七模块的直接 Maven 项目依赖如下。reactor 还列一个父 POM。[七模块依赖树](../../../engineering/ddd-r2-acceptance/reactor-dependencies.txt)
 
 ~~~mermaid
 graph LR

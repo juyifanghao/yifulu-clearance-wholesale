@@ -14,27 +14,27 @@
 
 `1fa2c3d` 是可交付基线。它以 `087961a` 为父提交，通过原有 `tools/check_delivery.py` 调用命名门禁。已在本地重跑旧提交 `0435034` 和替代基线的离线 Maven、全量扫描与纯改名契约比对，两者均复现下表的 16 项 P2 和 47 项 P3。
 
-[63 项处理记录](remaining-decisions.tsv) 按基线路径、声明行、最远使用行及严重度，逐项给出所属方法或类型、改名后行号、名称、引用数和业务或算法用途。此次共改 16 个生产文件、875 处显式引用。JSON 构造器的 `componentIndex` 同时对应组件、签名和参数数组，IPv4 的 `octetIndex` 对应每段地址的输出位置。三条目录投影语句各自绑定不同列，分别命名为 `updateLotProjection`、`updateOfferProjection` 和 `upsertListingProjection`。
+[63 项处理记录](../../../engineering/ddd-r2-naming/remaining-decisions.tsv) 按基线路径、声明行、最远使用行及严重度，逐项给出所属方法或类型、改名后行号、名称、引用数和业务或算法用途。此次共改 16 个生产文件、875 处显式引用。JSON 构造器的 `componentIndex` 同时对应组件、签名和参数数组，IPv4 的 `octetIndex` 对应每段地址的输出位置。三条目录投影语句各自绑定不同列，分别命名为 `updateLotProjection`、`updateOfferProjection` 和 `upsertListingProjection`。
 
 同一分析器在改名前以非零退出并报告 63 条，格式化后复跑为 0。CI 继续通过既有交付入口执行门禁，检查所有生产 Java 的候选，沿用原跨度与严重度规则。扫描失败、命名违规或新增跨域依赖均导致失败。命名检查逐条应用于当前源码。
 
 ## #86 合并后的主线落地
 
-在 #86 主线提交 `58c2752` 上重放后，随 #92、#91 更新至 `eb28845`，按此业务树的 javac 声明及源码摘要重新生成计划。#85、#94 合入后在 `8de0e03` 重扫，52 个声明的文件摘要、位置及引用数均一致，新增回执鉴权和预约回复代码没有触发此规则。保留 #91 中由对账与平台维护用例执行的鉴权、轮换及审计，HTTP 路由继续调用这些用例。原 63 项中，微信网关的 10 项和拆分后 JDBC 的 6 项已在主线获得业务名，保留主线实现。其余 47 项按当前绑定重放。#86 的异常参数规则在扩大到生产 Java 后，另识别 5 项，分别属于文件后端初始化、JDBC 事务失败、上传预检、对账预检和请求处理。逐项基线行号、类型、目标名称及显式引用数见 [实际主线重放记录](main-replay.tsv)。
+在 #86 主线提交 `58c2752` 上重放后，随 #92、#91 更新至 `eb28845`，按此业务树的 javac 声明及源码摘要重新生成计划。#85、#94 合入后在 `8de0e03` 重扫，52 个声明的文件摘要、位置及引用数均一致，新增回执鉴权和预约回复代码没有触发此规则。保留 #91 中由对账与平台维护用例执行的鉴权、轮换及审计，HTTP 路由继续调用这些用例。原 63 项中，微信网关的 10 项和拆分后 JDBC 的 6 项已在主线获得业务名，保留主线实现。其余 47 项按当前绑定重放。#86 的异常参数规则在扩大到生产 Java 后，另识别 5 项，分别属于文件后端初始化、JDBC 事务失败、上传预检、对账预检和请求处理。逐项基线行号、类型、目标名称及显式引用数见 [实际主线重放记录](../../../engineering/ddd-r2-naming/main-replay.tsv)。
 
 ## JDBC、支付与 API 试合并
 
 独立临时检出合并了 JDBC `364e726`、支付 `3926004` 和 API `e347345`，得到 `78506c2`。这三个功能头的组合单独执行了 Maven test 和全生产 Java 门禁。该组合源于 `e25b22d`，没有包含两个命名切片。正式集成时需按下节在实际 HEAD 上重扫。
 
-[新增生产文件覆盖表](merge-preview-coverage.tsv) 登记了 20 个新增 Java 文件的声明数和改名前 P2/P3 数量。10 项在 `JdbcQueries`、`JdbcRepository`、`JdbcCatalogProjection`，4 项在 `SupplierDispatchSettlement`。支付领域服务、其仓储接口和适配器，以及新 API DTO、请求/响应映射与历史快照类在本规则下均为 0。结算辅助类的两个 `recordingActor` 分别随付款创建、退款同步的代发事件落款。
+[新增生产文件覆盖表](../../../engineering/ddd-r2-naming/merge-preview-coverage.tsv) 登记了 20 个新增 Java 文件的声明数和改名前 P2/P3 数量。10 项在 `JdbcQueries`、`JdbcRepository`、`JdbcCatalogProjection`，4 项在 `SupplierDispatchSettlement`。支付领域服务、其仓储接口和适配器，以及新 API DTO、请求/响应映射与历史快照类在本规则下均为 0。结算辅助类的两个 `recordingActor` 分别随付款创建、退款同步的代发事件落款。
 
-[14 项试合并改名计划](merge-preview-plan.tsv) 绑定完整文件摘要、所属声明、类型和 ordinal，附原始行号、严重度和引用数。已在试合并树实跑该计划，核对 4 个文件的绑定和受保护契约，并在格式化后确认这 20 个新增文件的候选归零。这份计划对应上述三个功能头。集成其他版本时，从实际业务树重新生成模板并核对声明。
+[14 项试合并改名计划](../../../engineering/ddd-r2-naming/merge-preview-plan.tsv) 绑定完整文件摘要、所属声明、类型和 ordinal，附原始行号、严重度和引用数。已在试合并树实跑该计划，核对 4 个文件的绑定和受保护契约，并在格式化后确认这 20 个新增文件的候选归零。这份计划对应上述三个功能头。集成其他版本时，从实际业务树重新生成模板并核对声明。
 
 同次试合并另检出两条新增领域边。首处均位于 `market-domain/src/main/java/com/yifulu/market/domain/payment/service/PaymentCapture.java:12`，参数 `StockReservation` 引入 `payment → inventory`，参数 `TradeOrder` 引入 `payment → trade`。新增边保持门禁失败，交由领域变更评审。
 
 ### #82、#88 已改名后的重放
 
-以 #86 `08a8dda` 为起点，依次试合并 #88 `9aa4752`、#82 `d1e1735`、#80 `e347345`，使用后继分支 `eef278e` 的分析器。在此业务树上直接合并后继提交时，`git merge-tree` 报告微信网关、`JdbcUnitOfWork`、`ApiRouter` 三个文件冲突。排练从业务实现重新生成声明模板，按当前文件摘要、声明及引用重放改名。[47 项重放记录](merge-replay-82-88.tsv) 含业务树上的路径、行号、类型、声明者、命名依据对应的原名与新名、严重度及引用数。
+以 #86 `08a8dda` 为起点，依次试合并 #88 `9aa4752`、#82 `d1e1735`、#80 `e347345`，使用后继分支 `eef278e` 的分析器。在此业务树上直接合并后继提交时，`git merge-tree` 报告微信网关、`JdbcUnitOfWork`、`ApiRouter` 三个文件冲突。排练从业务实现重新生成声明模板，按当前文件摘要、声明及引用重放改名。[47 项重放记录](../../../engineering/ddd-r2-naming/merge-replay-82-88.tsv) 含业务树上的路径、行号、类型、声明者、命名依据对应的原名与新名、严重度及引用数。
 
 | 位置 | 对原 63 项的处置 |
 |---|---|
@@ -52,16 +52,16 @@
 
 | 交付物 | 如何使用 |
 |---|---|
-| [逐源文件索引](source-counts.tsv) | 332 个源文件，逐文件给出解析器、条目数、命名候选数和语法恢复节点数。 |
-| [改名记录](renames.tsv) | 212 个声明、1,691 处已解析引用，含基线行号、最终行号、声明者、解析类型、名称和基线优先级。 |
-| [首轮剩余 Java 命名候选](findings.tsv) | 生产 Java 剩余 16 项 P2、47 项 P3，含起止行、声明种类及使用次数。Case 的长跨度单字母变量由 114 项降至 0。 |
-| [领域图](domain.mmd) · [逐边证据](domain-edges.tsv) | 14 个领域包，17 条跨域依赖。每条边可追到源码行和解析后的目标类型。 |
+| [逐源文件索引](../../../engineering/ddd-r2-naming/source-counts.tsv) | 332 个源文件，逐文件给出解析器、条目数、命名候选数和语法恢复节点数。 |
+| [改名记录](../../../engineering/ddd-r2-naming/renames.tsv) | 212 个声明、1,691 处已解析引用，含基线行号、最终行号、声明者、解析类型、名称和基线优先级。 |
+| [首轮剩余 Java 命名候选](../../../engineering/ddd-r2-naming/findings.tsv) | 生产 Java 剩余 16 项 P2、47 项 P3，含起止行、声明种类及使用次数。Case 的长跨度单字母变量由 114 项降至 0。 |
+| [领域图](../../../engineering/ddd-r2-naming/domain.mmd) · [逐边证据](../../../engineering/ddd-r2-naming/domain-edges.tsv) | 14 个领域包，17 条跨域依赖。每条边可追到源码行和解析后的目标类型。 |
 
 P2/P3 是**命名审查优先级**。对生产 Java 中有使用点的单字母变量，声明与本文件最远一次使用相距至少 8 行时列入报告。字段或跨度至少 30 行列 P2，其他列 P3。基线的 114 项中有 84 项名为 `a/s/p/o/r/m/q`。改名清单也包含同一业务流程里的短作用域变量及经过授权路径核对的 `actor`。未达阈值的主动改名标为 `reviewed`。
 
-- **支付凭证复核**用 `voucherReviewer` 表示持有银行核验权限的操作人。下单入口使用 `buyer`，微信回调和人工确认共用的落款参数使用 `recordingActor`。[PaymentCases.java，第 151 行](../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L151)
-- **对账匹配**中的 `p` 是字符串 `payeeRef`，超时关单中的 `p` 是可能缺席的 `existingPayment`。两者的声明、引用和作用域独立核对。[ReconciliationCases.java，第 430 行](../../../market-case/src/main/java/com/yifulu/market/cases/ReconciliationCases.java#L430) · [ReliabilityJobs.java，第 96 行](../../../market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java#L96)
-- **领域边**来自正式领域源码内已解析的类型或成员使用，忽略 import 以及域内自环。例如定价实现使 `trade → catalog` 和 `trade → wholesale` 均成立。14 个节点包括只有入边的 `shared`。[CheckoutPricing.java，第 13 行](../../../market-domain/src/main/java/com/yifulu/market/domain/trade/service/CheckoutPricing.java#L13) · [CheckoutPricing.java，第 34 行](../../../market-domain/src/main/java/com/yifulu/market/domain/trade/service/CheckoutPricing.java#L34)
+- **支付凭证复核**用 `voucherReviewer` 表示持有银行核验权限的操作人。下单入口使用 `buyer`，微信回调和人工确认共用的落款参数使用 `recordingActor`。[PaymentCases.java，第 151 行](../../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L151)
+- **对账匹配**中的 `p` 是字符串 `payeeRef`，超时关单中的 `p` 是可能缺席的 `existingPayment`。两者的声明、引用和作用域独立核对。[ReconciliationCases.java，第 430 行](../../../../market-case/src/main/java/com/yifulu/market/cases/ReconciliationCases.java#L430) · [ReliabilityJobs.java，第 96 行](../../../../market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java#L96)
+- **领域边**来自正式领域源码内已解析的类型或成员使用，忽略 import 以及域内自环。例如定价实现使 `trade → catalog` 和 `trade → wholesale` 均成立。14 个节点包括只有入边的 `shared`。[CheckoutPricing.java，第 13 行](../../../../market-domain/src/main/java/com/yifulu/market/domain/trade/service/CheckoutPricing.java#L13) · [CheckoutPricing.java，第 34 行](../../../../market-domain/src/main/java/com/yifulu/market/domain/trade/service/CheckoutPricing.java#L34)
 
 ## 在合并后的工作树重跑
 

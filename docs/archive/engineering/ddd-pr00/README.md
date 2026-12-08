@@ -23,7 +23,7 @@
 影响：成本可随首响和旧回执进入买家 JSON。R408 证明内部样本为 1200 分、买家订单详情被遮蔽。售后列表的嵌套订单是另一条输出路径。命令分支和回执分支为静态追踪。
 处理：按用例投影买家 DTO。保持回执内部快照，重放后应用同一投影。首批覆盖买家取消、微信关单和售后列表嵌套订单，商家查询保留其既有权限。
 
-证据：[CommerceCommandRegistry.java L25](../../../market-trigger/src/main/java/com/yifulu/market/trigger/CommerceCommandRegistry.java#L25) `new CommandSpec<>("checkout.preview", Commands.Preview.class, checkout::preview),`；[CheckoutCases.java L137](../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L137) `offer.supplierCostCents()));`；[ApiRouter.java L602](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L602) `Object out = handler.invoke(actor, r.headers().get("idempotency-key"), payload);`；[ApiRouter.java L881](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L881) `return json(200, Map.of("requestId", id, "data", sanitize(s.codec.parse(s.codec.encode(value)))));`；[CaseSupport.java L153](../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L153) `return codec.decodeSnapshot(prior.resultJson(), type);`；[ResourceQueryService.java L480](../../../market-case/src/main/java/com/yifulu/market/cases/ResourceQueryService.java#L480) `private TradeOrder maskOrderSupplierCost(TradeOrder order) {`。
+证据：[CommerceCommandRegistry.java L25](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/CommerceCommandRegistry.java#L25) `new CommandSpec<>("checkout.preview", Commands.Preview.class, checkout::preview),`；[CheckoutCases.java L137](../../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L137) `offer.supplierCostCents()));`；[ApiRouter.java L602](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L602) `Object out = handler.invoke(actor, r.headers().get("idempotency-key"), payload);`；[ApiRouter.java L881](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L881) `return json(200, Map.of("requestId", id, "data", sanitize(s.codec.parse(s.codec.encode(value)))));`；[CaseSupport.java L153](../../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L153) `return codec.decodeSnapshot(prior.resultJson(), type);`；[ResourceQueryService.java L480](../../../../market-case/src/main/java/com/yifulu/market/cases/ResourceQueryService.java#L480) `private TradeOrder maskOrderSupplierCost(TradeOrder order) {`。
 
 ### 02　HTTP 字段授权依赖字段名排除（高）
 
@@ -31,7 +31,7 @@
 影响：公共正常响应先序列化完整结果；动态 Map 和 JSON 字符串有不同的审查边界。直接返回对象包含字段不等于每个已授权角色发生泄露。
 处理：以命令、主体、用途建立字段许可矩阵，嵌套对象也声明 DTO；保留认证 token 和授权轮换密钥等专用响应的单独契约。
 
-证据：[ApiRouter.java L894](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L894) `private Object sanitize(Object value) {`；[RecordJsonCodec.java L102](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/RecordJsonCodec.java#L102) `map.put(c.getName(), c.getAccessor().invoke(v));`；[CommandSpec.java L9](../../../market-trigger/src/main/java/com/yifulu/market/trigger/CommandSpec.java#L9) `Object apply(Actor actor, String idempotencyKey, C command);`；[ResourceQueryService.java L38](../../../market-case/src/main/java/com/yifulu/market/cases/ResourceQueryService.java#L38) `public Aggregate resource(Actor actor, String kind, String id) {`。
+证据：[ApiRouter.java L894](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L894) `private Object sanitize(Object value) {`；[RecordJsonCodec.java L102](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/RecordJsonCodec.java#L102) `map.put(c.getName(), c.getAccessor().invoke(v));`；[CommandSpec.java L9](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/CommandSpec.java#L9) `Object apply(Actor actor, String idempotencyKey, C command);`；[ResourceQueryService.java L38](../../../../market-case/src/main/java/com/yifulu/market/cases/ResourceQueryService.java#L38) `public Aggregate resource(Actor actor, String kind, String id) {`。
 
 ### 03　存储类型绑定 Java 简名（高）
 
@@ -39,7 +39,7 @@
 影响：已有 MySQL/File 快照会失去反向映射，相关恢复和读取路径受影响。
 处理：先引入与现存值逐字相同的业务类型编码和双向唯一性测试，使用旧库/文件作为只读输入，再改类名。
 
-证据：[AggregateTypes.java L30](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/AggregateTypes.java#L30) `return type.getSimpleName();`；[AggregateTypes.java L33](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/AggregateTypes.java#L33) `return ALL.stream().filter(x -> x.getSimpleName().equals(name)).findFirst()`。
+证据：[AggregateTypes.java L30](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/AggregateTypes.java#L30) `return type.getSimpleName();`；[AggregateTypes.java L33](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/AggregateTypes.java#L33) `return ALL.stream().filter(x -> x.getSimpleName().equals(name)).findFirst()`。
 
 ### 04　幂等、审计、事件共用简名（高）
 
@@ -47,7 +47,7 @@
 影响：旧回执可能出现类型或指纹冲突。审计、Outbox 和评审记录可能出现两个类型标识。
 处理：固定用户、内部命令码和幂等键构成的回执身份，另保留供应商发货的供应商与外部运单键、授权前置及冲突后回读。固定审计和事件类型字典，保留旧指纹算法和旧载荷解码，逐条核对消费者。
 
-证据：[CaseSupport.java L119](../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L119) `String fingerprint = security.hash(codec.encode(payload));`；[CaseSupport.java L152](../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L152) `require(prior.resultType().equals(type.getSimpleName()), "IDEMPOTENCY_TYPE_CONFLICT");`；[CaseSupport.java L156](../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L156) `tx.save(new OutboxEvent(id("evt"), 0, aggregate.merchantId(), eventType, aggregate.getClass().getSimpleName(),`；[PaymentCases.java L231](../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L231) `s.recordReview(tx, a, confirmed.merchantId(), PaymentOrder.class.getSimpleName(),`。
+证据：[CaseSupport.java L119](../../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L119) `String fingerprint = security.hash(codec.encode(payload));`；[CaseSupport.java L152](../../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L152) `require(prior.resultType().equals(type.getSimpleName()), "IDEMPOTENCY_TYPE_CONFLICT");`；[CaseSupport.java L156](../../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L156) `tx.save(new OutboxEvent(id("evt"), 0, aggregate.merchantId(), eventType, aggregate.getClass().getSimpleName(),`；[PaymentCases.java L231](../../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L231) `s.recordReview(tx, a, confirmed.merchantId(), PaymentOrder.class.getSimpleName(),`。
 
 ### 05　字段名称与旧快照、加密范围耦合（高）
 
@@ -55,7 +55,7 @@
 影响：快照映射使用组件名；密文认证绑定历史类型和 ID。类名变化还可能改变新写入的加密分类。
 处理：分别冻结字段键、历史 upcast 和 AAD 字节；覆盖旧密文、新写、轮换、备份恢复和幂等回执。正常请求继续严格校验。
 
-证据：[RecordJsonCodec.java L273](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/RecordJsonCodec.java#L273) `boolean keyPresent = m.containsKey(rc.getName());`；[SnapshotUpcasters.java L30](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/SnapshotUpcasters.java#L30) `.register(Cart.Item.class, renameField("offerId", "listingId"))`；[AggregateEnvelopeCipher.java L368](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/security/AggregateEnvelopeCipher.java#L368) `return type != null && SENSITIVE_TYPES.contains(type.getSimpleName());`；[AggregateEnvelopeCipher.java L407](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/security/AggregateEnvelopeCipher.java#L407) `aes.updateAAD(aadBytes(aggregateType, aggregateId));`。
+证据：[RecordJsonCodec.java L273](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/RecordJsonCodec.java#L273) `boolean keyPresent = m.containsKey(rc.getName());`；[SnapshotUpcasters.java L30](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/SnapshotUpcasters.java#L30) `.register(Cart.Item.class, renameField("offerId", "listingId"))`；[AggregateEnvelopeCipher.java L368](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/security/AggregateEnvelopeCipher.java#L368) `return type != null && SENSITIVE_TYPES.contains(type.getSimpleName());`；[AggregateEnvelopeCipher.java L407](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/security/AggregateEnvelopeCipher.java#L407) `aes.updateAAD(aadBytes(aggregateType, aggregateId));`。
 
 ### 06　混批、定价与运费分散（中）
 
@@ -63,7 +63,7 @@
 影响：购物车展示、报价说明与可成交金额可能漂移。加购允许先凑单，有独立语义。
 处理：先提取纯混批判定，随后按清仓/批发提取报价计算；固定同 SPU 最高运费、跨 SPU 累加、自提零运费的对照用例。
 
-证据：[MixedBatchPolicy.java L19](../../../market-domain/src/main/java/com/yifulu/market/domain/wholesale/MixedBatchPolicy.java#L19) `boolean effectiveWaive = waiveSkuMinimum && offers.size() >= 2;`；[CheckoutCases.java L128](../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L128) `boolean waive = !offer.mixedGroupId().isBlank()`；[CatalogQueryService.java L407](../../../market-case/src/main/java/com/yifulu/market/cases/CatalogQueryService.java#L407) `&& selectedGroupOffers.getOrDefault(offer.mixedGroupId(), List.of()).size() >= 2`；[CheckoutCases.java L154](../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L154) `feeByProduct.merge(offer.spuId(), offer.deliveryFeeCents(), Math::max);`；[CartCases.java L185](../../../market-case/src/main/java/com/yifulu/market/cases/CartCases.java#L185) `boolean waiveMinimum = !offer.mixedGroupId().isBlank()`。
+证据：[MixedBatchPolicy.java L19](../../../market-domain/src/main/java/com/yifulu/market/domain/wholesale/MixedBatchPolicy.java#L19) `boolean effectiveWaive = waiveSkuMinimum && offers.size() >= 2;`；[CheckoutCases.java L128](../../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L128) `boolean waive = !offer.mixedGroupId().isBlank()`；[CatalogQueryService.java L407](../../../../market-case/src/main/java/com/yifulu/market/cases/CatalogQueryService.java#L407) `&& selectedGroupOffers.getOrDefault(offer.mixedGroupId(), List.of()).size() >= 2`；[CheckoutCases.java L154](../../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L154) `feeByProduct.merge(offer.spuId(), offer.deliveryFeeCents(), Math::max);`；[CartCases.java L185](../../../../market-case/src/main/java/com/yifulu/market/cases/CartCases.java#L185) `boolean waiveMinimum = !offer.mixedGroupId().isBlank()`。
 
 ### 07　退款分配与跨聚合记账在同一方法（高）
 
@@ -71,7 +71,7 @@
 影响：修改数量归属可能影响退款余额、可补库存和发货记录。当前代码的排序和锁序属于现行业务保障。
 处理：申请阶段的金额比例、尾差和运费已由 RefundBudget.reserve 确定。确认阶段提取履约数量分配，消费已持有 allocation；保留原事务和写序；用不可整除金额、并发确认、重复事实和库存额度反例校验。
 
-证据：[AfterSalesCases.java L293](../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L293) `private RefundOrder applyRefundFact(Repository tx, Actor a, RefundOrder refund, long amount, String external,`；[AfterSalesCases.java L339](../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L339) `int fromUnshipped = Math.min(confirmedQty, genuinelyUnshipped);`；[AfterSalesCases.java L365](../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L365) `int fromInTransit = Math.min(rem, inTransitAvail);`；[AfterSalesCases.java L376](../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L376) `tx.save(stock.recordRefundAllowance(quotaEntry.getValue()), stock.version());`；[AfterSalesCases.java L446](../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L446) `result.sort(Comparator.comparing(Shipment::id));`。
+证据：[AfterSalesCases.java L293](../../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L293) `private RefundOrder applyRefundFact(Repository tx, Actor a, RefundOrder refund, long amount, String external,`；[AfterSalesCases.java L339](../../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L339) `int fromUnshipped = Math.min(confirmedQty, genuinelyUnshipped);`；[AfterSalesCases.java L365](../../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L365) `int fromInTransit = Math.min(rem, inTransitAvail);`；[AfterSalesCases.java L376](../../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L376) `tx.save(stock.recordRefundAllowance(quotaEntry.getValue()), stock.version());`；[AfterSalesCases.java L446](../../../../market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java#L446) `result.sort(Comparator.comparing(Shipment::id));`。
 
 ### 08　运营用例包含证据与两种对账算法（中）
 
@@ -87,7 +87,7 @@
 影响：拆解时若移动 claim 或提前执行外部副作用，会引入双写、重复派发或假成功。
 处理：分离渠道事实处理与补偿遍历，派单仍在原事务内唯一认领；模拟与实付分别验收。
 
-证据：[PaymentCases.java L320](../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L320) `private void createSupplierDispatches(Repository tx, Actor a, TradeOrder order) {`；[PaymentCases.java L335](../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L335) `tx.claim("orderSupplierDispatch", claimKey, dispatchId);`；[WechatPaymentCases.java L396](../../../market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java#L396) `public synchronized Map<String, Integer> sweep() {`；[WechatPaymentCases.java L313](../../../market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java#L313) `var resolved = after.applyRefundFact(tx, a, r, amountCents, normalizedRef, effectiveRefundedAt);`。
+证据：[PaymentCases.java L320](../../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L320) `private void createSupplierDispatches(Repository tx, Actor a, TradeOrder order) {`；[PaymentCases.java L335](../../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L335) `tx.claim("orderSupplierDispatch", claimKey, dispatchId);`；[WechatPaymentCases.java L396](../../../../market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java#L396) `public synchronized Map<String, Integer> sweep() {`；[WechatPaymentCases.java L313](../../../../market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java#L313) `var resolved = after.applyRefundFact(tx, a, r, amountCents, normalizedRef, effectiveRefundedAt);`。
 
 ### 10　通用写仓储可触及所有聚合（高）
 
@@ -95,7 +95,7 @@
 影响：类型系统无法限制可读写的域。现有角色校验仍有效，宽接口本身不能证明已发生租户越权。
 处理：先给结算定义窄读/预留能力，在同一个现有事务上实现；逐步禁止 Trigger 引用写仓储，保留权限、锁顺序和失败回滚。
 
-证据：[Repository.java L32](../../../market-domain/src/main/java/com/yifulu/market/domain/shared/Repository.java#L32) `void save(Aggregate aggregate, long expectedVersion);`；[ReadRepository.java L7](../../../market-domain/src/main/java/com/yifulu/market/domain/shared/ReadRepository.java#L7) `<T extends Aggregate> Optional<T> find(Class<T> type, String id);`；[ApiRouter.java L650](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L650) `tx.save(new com.yifulu.market.domain.operations.Records.AuditEntry(`；[JdbcUnitOfWork.java L614](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java#L614) `private void syncProjection(Aggregate a) throws SQLException {`。
+证据：[Repository.java L32](../../../../market-domain/src/main/java/com/yifulu/market/domain/shared/Repository.java#L32) `void save(Aggregate aggregate, long expectedVersion);`；[ReadRepository.java L7](../../../../market-domain/src/main/java/com/yifulu/market/domain/shared/ReadRepository.java#L7) `<T extends Aggregate> Optional<T> find(Class<T> type, String id);`；[ApiRouter.java L650](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L650) `tx.save(new com.yifulu.market.domain.operations.Records.AuditEntry(`；[JdbcUnitOfWork.java L614](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java#L614) `private void syncProjection(Aggregate a) throws SQLException {`。
 
 ### 11　JDBC 实现合并了事务重试、轮换、读分页、写快照和投影（中）
 
@@ -103,7 +103,7 @@
 影响：切错连接边界会令投影与快照提交不同步；分页修改可能影响历史游标。
 处理：先分出无状态 SQL 映射和投影写入，同一个 Connection 执行；独立比较 File/MySQL、旧游标、冲突、回滚和恢复。
 
-证据：[JdbcUnitOfWork.java L87](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java#L87) `private static boolean isDeadlockConflict(Throwable t) {`；[JdbcUnitOfWork.java L303](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java#L303) `private String encodeAggregate(Aggregate a) {`；[JdbcUnitOfWork.java L588](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java#L588) `public void save(Aggregate a, long expected) {`；[JdbcUnitOfWork.java L614](../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java#L614) `private void syncProjection(Aggregate a) throws SQLException {`。
+证据：[JdbcUnitOfWork.java L87](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java#L87) `private static boolean isDeadlockConflict(Throwable t) {`；[JdbcUnitOfWork.java L303](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java#L303) `private String encodeAggregate(Aggregate a) {`；[JdbcUnitOfWork.java L588](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java#L588) `public void save(Aggregate a, long expected) {`；[JdbcUnitOfWork.java L614](../../../../market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcUnitOfWork.java#L614) `private void syncProjection(Aggregate a) throws SQLException {`。
 
 ### 12　长作用域单字母命名（低）
 
@@ -111,7 +111,7 @@
 影响：价格单位、订单级与行级数据容易误读。只改局部变量与改 record 组件的风险不同。
 处理：在业务变更之外单独改局部名字。金额使用 Cents，数量映射显式标注 key，enum 表示值沿用现有 wire code。
 
-证据：[CheckoutCases.java L102](../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L102) `var o = tx.get(WholesaleOffer.class, l.targetId());`；[CheckoutCases.java L68](../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L68) `String quotation = pick.quotationId() == null ? "" : pick.quotationId();`；[CheckoutCases.java L132](../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L132) `long unit = offer.unitPrice(qty, waive);`；[MixedBatchPolicy.java L20](../../../market-domain/src/main/java/com/yifulu/market/domain/wholesale/MixedBatchPolicy.java#L20) `long total = 0;`。
+证据：[CheckoutCases.java L102](../../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L102) `var o = tx.get(WholesaleOffer.class, l.targetId());`；[CheckoutCases.java L68](../../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L68) `String quotation = pick.quotationId() == null ? "" : pick.quotationId();`；[CheckoutCases.java L132](../../../../market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java#L132) `long unit = offer.unitPrice(qty, waive);`；[MixedBatchPolicy.java L20](../../../market-domain/src/main/java/com/yifulu/market/domain/wholesale/MixedBatchPolicy.java#L20) `long total = 0;`。
 
 ### 13　浏览器红冲基线有失败（中）
 
@@ -119,7 +119,7 @@
 影响：读取到 RED_FLUSH_REQUIRED，期望 RED_FLUSHED；现有证据不能区分选错行、响应未完成和业务拒绝。
 处理：按目标发票定位，等待对应命令响应并核对 ID、状态及最终持久化；保留原断言，重复执行。
 
-证据：[live-behavioral-e2e.cjs L1953](../../../verification/js/live-behavioral-e2e.cjs#L1953) `await finPage.waitForTimeout(600);`；[live-behavioral-e2e.cjs L1963](../../../verification/js/live-behavioral-e2e.cjs#L1963) `invAfterRedFlush.state,`。
+证据：[live-behavioral-e2e.cjs L1953](../../../../verification/js/live-behavioral-e2e.cjs#L1953) `await finPage.waitForTimeout(600);`；[live-behavioral-e2e.cjs L1963](../../../../verification/js/live-behavioral-e2e.cjs#L1963) `invAfterRedFlush.state,`。
 
 ## 分批实施与合并顺序
 
@@ -147,10 +147,10 @@
 
 ## 独立审查补充证据
 
-- 售后嵌套单的所有者分支。[ResourceQueryService L413](../../../market-case/src/main/java/com/yifulu/market/cases/ResourceQueryService.java#L413) `if (order != null && !order.ownerId().equals(actor.userId())) {`
-- 买家撤单。[PaymentCases L285](../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L285) `public TradeOrder cancel(Actor a, String key, Commands.OrderId c) {`
-- 微信关单。[WechatPaymentCases L169](../../../market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java#L169) `public TradeOrder close(Actor a, String id) {`
-- 常规回执定位。[CaseSupport L120](../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L120) `String receiptId = security.hash(actor.userId() + "\n" + command + "\n" + key);`
-- 供应商发货独立回执。[FulfillmentCases L114](../../../market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java#L114) `var prior = tx.find(CommandReceipt.class, receiptId);`
+- 售后嵌套单的所有者分支。[ResourceQueryService L413](../../../../market-case/src/main/java/com/yifulu/market/cases/ResourceQueryService.java#L413) `if (order != null && !order.ownerId().equals(actor.userId())) {`
+- 买家撤单。[PaymentCases L285](../../../../market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java#L285) `public TradeOrder cancel(Actor a, String key, Commands.OrderId c) {`
+- 微信关单。[WechatPaymentCases L169](../../../../market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java#L169) `public TradeOrder close(Actor a, String id) {`
+- 常规回执定位。[CaseSupport L120](../../../../market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java#L120) `String receiptId = security.hash(actor.userId() + "\n" + command + "\n" + key);`
+- 供应商发货独立回执。[FulfillmentCases L114](../../../../market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java#L114) `var prior = tx.find(CommandReceipt.class, receiptId);`
 - 先持有退款金额分配。[RefundBudget L62](../../../market-domain/src/main/java/com/yifulu/market/domain/trade/RefundBudget.java#L62) `public Reserved reserve(List<OrderLine> lines, Map<String, Integer> requested, boolean freight, long freightTotal) {`
-- 生成器 [ApiSchemaExporter.java L104](../../../verification/java/com/yifulu/market/verification/ApiSchemaExporter.java#L104) 使用无字段约束的 data。
+- 生成器 [ApiSchemaExporter.java L104](../../../../verification/java/com/yifulu/market/verification/ApiSchemaExporter.java#L104) 使用无字段约束的 data。

@@ -6,7 +6,7 @@
 >
 > **状态声明**：本文档与 `tools/readability-ratchet.json` 为本仓唯一可读性治理台账；所有实测数值均由 `python tools/check_readability_ratchet.py` 在对应基准提交上实测采集，未验证项均明确标注，不替代独立复审、CI 门禁、部署上线或业务验收。
 >
-> **关联权威文档**：[自动化防回归规则（GUARD-21 ～ GUARD-26）](../arch-governance/06-guardrails.md) · [编码、分层对象与接口契约规范](coding-and-api-conventions.md) · [AGENTS.md](../../AGENTS.md)
+> **关联权威文档**：[自动化防回归规则（GUARD-21 ～ GUARD-26）](../arch-governance/06-guardrails.md) · [编码、分层对象与接口契约规范](coding-and-api-conventions.md) · [AGENTS.md](../../../AGENTS.md)
 
 ---
 

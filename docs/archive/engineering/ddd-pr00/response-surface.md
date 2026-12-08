@@ -43,26 +43,26 @@
 
 | 输出点 | 代码 |
 |---|---|
-| [ApiRouter L353](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L353) | return completeSuccess(r, actorId, requestId, startNanos, ok(shipment, requestId)); |
-| [ApiRouter L381](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L381) | return completeSuccess(r, actorId, requestId, startNanos, ok(result, requestId)); |
-| [ApiRouter L434](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L434) | ok(queries.categories(r.query().get("scene")), requestId)); |
-| [ApiRouter L437](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L437) | ok(queries.shop(r.path().substring("/api/shops/".length())), requestId)); |
-| [ApiRouter L440](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L440) | ok(queries.catalog(r.query().get("scene"), r.query().get("category"), r.query().get("saleMode"), |
-| [ApiRouter L445](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L445) | ok(queries.detail(r.path().substring("/api/catalog/".length())), requestId)); |
-| [ApiRouter L486](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L486) | return completeSuccess(r, actorId, requestId, startNanos, ok(result, requestId)); |
-| [ApiRouter L489](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L489) | return completeSuccess(r, actorId, requestId, startNanos, ok(queries.me(actor), requestId)); |
-| [ApiRouter L492](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L492) | ok(queries.dashboard(actor, r.query().get("scope"), r.query().get("merchantId"), |
-| [ApiRouter L495](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L495) | return completeSuccess(r, actorId, requestId, startNanos, ok(queries.cartView(actor), requestId)); |
-| [ApiRouter L498](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L498) | ok(queries.list(actor, r.query().getOrDefault("view", "orders"), |
-| [ApiRouter L509](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L509) | ok(suppliers.rotateApiKey(actor, supplierId), requestId)); |
-| [ApiRouter L524](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L524) | return completeSuccess(r, actorId, requestId, startNanos, ok(report, requestId)); |
-| [ApiRouter L531](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L531) | ok(queries.resource(actor, parts[0], parts[1]), requestId)); |
-| [ApiRouter L540](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L540) | return completeSuccess(r, actorId, requestId, startNanos, ok(preview, requestId)); |
-| [ApiRouter L544](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L544) | ok(Map.of("code", fulfillment.pickupCode(actor, r.path().substring(17))), requestId)); |
-| [ApiRouter L552](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L552) | ok(logistics.shipmentTracking(actor, sid), requestId)); |
-| [ApiRouter L559](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L559) | ok(logistics.issueWaybill(actor, payload), requestId)); |
-| [ApiRouter L600](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L600) | return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId)); |
-| [ApiRouter L603](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L603) | return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId)); |
-| [ApiRouter L611](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L611) | ok(Map.of("expiredOrders", jobs.expire(), "deliveredEvents", jobs.dispatch(), "wechatSweep", |
-| [ApiRouter L635](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L635) | return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId)); |
-| [ApiRouter L677](../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L677) | return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId)); |
+| [ApiRouter L353](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L353) | return completeSuccess(r, actorId, requestId, startNanos, ok(shipment, requestId)); |
+| [ApiRouter L381](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L381) | return completeSuccess(r, actorId, requestId, startNanos, ok(result, requestId)); |
+| [ApiRouter L434](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L434) | ok(queries.categories(r.query().get("scene")), requestId)); |
+| [ApiRouter L437](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L437) | ok(queries.shop(r.path().substring("/api/shops/".length())), requestId)); |
+| [ApiRouter L440](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L440) | ok(queries.catalog(r.query().get("scene"), r.query().get("category"), r.query().get("saleMode"), |
+| [ApiRouter L445](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L445) | ok(queries.detail(r.path().substring("/api/catalog/".length())), requestId)); |
+| [ApiRouter L486](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L486) | return completeSuccess(r, actorId, requestId, startNanos, ok(result, requestId)); |
+| [ApiRouter L489](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L489) | return completeSuccess(r, actorId, requestId, startNanos, ok(queries.me(actor), requestId)); |
+| [ApiRouter L492](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L492) | ok(queries.dashboard(actor, r.query().get("scope"), r.query().get("merchantId"), |
+| [ApiRouter L495](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L495) | return completeSuccess(r, actorId, requestId, startNanos, ok(queries.cartView(actor), requestId)); |
+| [ApiRouter L498](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L498) | ok(queries.list(actor, r.query().getOrDefault("view", "orders"), |
+| [ApiRouter L509](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L509) | ok(suppliers.rotateApiKey(actor, supplierId), requestId)); |
+| [ApiRouter L524](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L524) | return completeSuccess(r, actorId, requestId, startNanos, ok(report, requestId)); |
+| [ApiRouter L531](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L531) | ok(queries.resource(actor, parts[0], parts[1]), requestId)); |
+| [ApiRouter L540](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L540) | return completeSuccess(r, actorId, requestId, startNanos, ok(preview, requestId)); |
+| [ApiRouter L544](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L544) | ok(Map.of("code", fulfillment.pickupCode(actor, r.path().substring(17))), requestId)); |
+| [ApiRouter L552](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L552) | ok(logistics.shipmentTracking(actor, sid), requestId)); |
+| [ApiRouter L559](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L559) | ok(logistics.issueWaybill(actor, payload), requestId)); |
+| [ApiRouter L600](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L600) | return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId)); |
+| [ApiRouter L603](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L603) | return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId)); |
+| [ApiRouter L611](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L611) | ok(Map.of("expiredOrders", jobs.expire(), "deliveredEvents", jobs.dispatch(), "wechatSweep", |
+| [ApiRouter L635](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L635) | return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId)); |
+| [ApiRouter L677](../../../../market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java#L677) | return completeSuccess(r, actorId, requestId, startNanos, ok(out, requestId)); |

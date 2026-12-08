@@ -21,7 +21,7 @@
 
 按日键分别采用主键 ref / range，再以快照联合主键 eq_ref 回表。对照组完整业务命令要读取头部商家 44,418 笔成功支付和 44,418 笔成功退款。日 BANK 最终各 37 笔，月各 1,197 笔。两组的计时边界不同，候选 SQL 计时含网络取数，未含业务解密、父支付及异常订单查询、核对、申请回执和写入结果。完整命令性能收益尚待同库交替测量。
 
-从仓库根执行 `python docs/engineering/phase3-database-audit/measure.py --mysql-bin <隔离二进制目录> --sizes 1000000 --samples 30 --day-index --output <新文件>`。输出含 EXPLAIN、计划估计行数、实际返回数和建立临时索引前的业务表大小。临时索引自身的磁盘占用和持续写放大仍待测量。原始测量见 [day84.json](../phase3-database-audit/day84.json)。
+从仓库根执行 `python docs/engineering/phase3-database-audit/measure.py --mysql-bin <隔离二进制目录> --sizes 1000000 --samples 30 --day-index --output <新文件>`。输出含 EXPLAIN、计划估计行数、实际返回数和建立临时索引前的业务表大小。临时索引自身的磁盘占用和持续写放大仍待测量。原始测量见 [day84.json](../../../engineering/phase3-database-audit/day84.json)。
 
 ## 上线前的迁移与核对方案
 
