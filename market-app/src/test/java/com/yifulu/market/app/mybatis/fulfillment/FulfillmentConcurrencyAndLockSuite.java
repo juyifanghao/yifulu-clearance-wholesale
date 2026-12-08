@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.app.mybatis.merchant.SqlCountingDataSource;
 import com.yifulu.market.domain.aftersales.adapter.repository.AfterSalesCaseRelationalRepository;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
@@ -60,7 +59,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
     /** 执行全部 8 线程并发唯一约束压测与 O(1) 单条 SQL 查重断言。 */
     public static void verifyEightThreadUniquenessStress(
             DataSource rawPool,
-            SqlCountingDataSource countingDataSource,
+            FulfillmentSqlCountingDataSource countingDataSource,
             FieldCryptoSupport crypto,
             FulfillmentDispatchRelationalRepository dispatchRepo,
             InvoiceRequestRelationalRepository invoiceReqRepo)
@@ -150,7 +149,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
 
     private static void verifyConcurrentInvoiceDocumentBlueNoUnique(
             DataSource rawPool,
-            SqlCountingDataSource countingDataSource,
+            FulfillmentSqlCountingDataSource countingDataSource,
             FieldCryptoSupport crypto,
             InvoiceRequestRelationalRepository invoiceReqRepo)
             throws Exception {
@@ -177,7 +176,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
 
     private static void verifyConcurrentInvoiceDocumentSha256Unique(
             DataSource rawPool,
-            SqlCountingDataSource countingDataSource,
+            FulfillmentSqlCountingDataSource countingDataSource,
             FieldCryptoSupport crypto,
             InvoiceRequestRelationalRepository invoiceReqRepo)
             throws Exception {
@@ -204,7 +203,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
 
     private static void verifyConcurrentInvoiceDocumentRedNoUnique(
             DataSource rawPool,
-            SqlCountingDataSource countingDataSource,
+            FulfillmentSqlCountingDataSource countingDataSource,
             FieldCryptoSupport crypto,
             InvoiceRequestRelationalRepository invoiceReqRepo)
             throws Exception {

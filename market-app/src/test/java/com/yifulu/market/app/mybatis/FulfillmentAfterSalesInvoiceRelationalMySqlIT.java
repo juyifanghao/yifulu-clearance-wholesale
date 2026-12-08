@@ -9,8 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.app.mybatis.fulfillment.FulfillmentConcurrencyAndLockSuite;
 import com.yifulu.market.app.mybatis.fulfillment.FulfillmentExplainGateSuite;
+import com.yifulu.market.app.mybatis.fulfillment.FulfillmentSqlCountingDataSource;
 import com.yifulu.market.app.mybatis.fulfillment.FulfillmentTestDbFixtures;
-import com.yifulu.market.app.mybatis.merchant.SqlCountingDataSource;
 import com.yifulu.market.domain.aftersales.adapter.repository.AfterSalesCaseRelationalRepository;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
@@ -112,7 +112,7 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
                         "k1:" + AES_KEY_1_HEX + ",k2:" + AES_KEY_2_HEX, "k2");
                 BlindIndexHasher hasher = BlindIndexHasher.create(HexFormat.of().parseHex(HMAC_KEY_HEX), cipher);
                 var crypto = new FieldCryptoSupport(cipher, hasher);
-                var countingDataSource = new SqlCountingDataSource(rawPool);
+                var countingDataSource = new FulfillmentSqlCountingDataSource(rawPool);
                 SqlSessionFactory sessionFactory = FulfillmentMyBatisMappers
                         .buildGuardedSessionFactory(countingDataSource);
                 MyBatisConfigurationGuard.verify(sessionFactory);
@@ -240,7 +240,7 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
 
     private static void verifyShipmentRoundTripPickupAadIsolationAndKeyset(
             DataSource rawPool,
-            SqlCountingDataSource countingDataSource,
+            FulfillmentSqlCountingDataSource countingDataSource,
             ShipmentRelationalRepository shipmentRepo)
             throws Exception {
         Shipment express = new Shipment(
@@ -555,7 +555,7 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
 
     private static void verifyInvoiceRequestSevenEncryptedColsRedFlushNullAndLifecycle(
             DataSource rawPool,
-            SqlCountingDataSource countingDataSource,
+            FulfillmentSqlCountingDataSource countingDataSource,
             InvoiceRequestRelationalRepository invoiceReqRepo)
             throws Exception {
         String maxTitle = FulfillmentTestDbFixtures.repeatChinese("浙江义乌自营开票采购企业有限公司", 120);
