@@ -1,18 +1,8 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { LiveUser, ToastMessage, Workspace } from "../../types";
 import type { CheckoutSelection } from "./storefrontTypes";
 import { storefrontApi } from "./storefrontApi";
-import {
-  SESSION_CLEARED_EVENT,
-  SESSION_EXPIRED_EVENT,
-} from "../../services/sessionGuard";
+import { SESSION_CLEARED_EVENT, SESSION_EXPIRED_EVENT, getSessionEpoch } from "../../services/sessionGuard";
 import { StorefrontHeader } from "./StorefrontHeader";
 import { replaceStorefrontHash } from "./storefrontRouting";
 import { useStorefrontLocationSync } from "./useStorefrontLocationSync";
@@ -124,11 +114,14 @@ export function StorefrontApp({
       return;
     }
     let cancelled = false;
+    const probeEpoch = getSessionEpoch();
     setLocalSessionChecking(true);
     storefrontApi
       .me()
       .then((loadedUser) => {
-        if (!cancelled) onUserChange(loadedUser);
+        if (!cancelled && getSessionEpoch() === probeEpoch && storefrontApi.hasSessionToken()) {
+          onUserChange(loadedUser);
+        }
       })
       .catch(() => undefined)
       .finally(() => {

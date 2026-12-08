@@ -319,7 +319,8 @@ describe("W2C-09 StorefrontApp filters, overlays, recovery banner, and routing b
     const { StorefrontApp } = await runner.import("/src/pages/storefront/StorefrontApp.tsx");
     const { storefrontApi } = await runner.import("/src/pages/storefront/storefrontApi.ts");
     const { saveTxHandle, removeTxHandle } = await runner.import("/src/services/txRecoveryStore.ts");
-    shared = { StorefrontApp, storefrontApi, saveTxHandle, removeTxHandle };
+    const { notifySessionChanged } = await runner.import("/src/services/sessionGuard.ts");
+    shared = { StorefrontApp, storefrontApi, saveTxHandle, removeTxHandle, notifySessionChanged };
   });
 
   after(async () => {
@@ -677,6 +678,54 @@ describe("W2C-09 StorefrontApp filters, overlays, recovery banner, and routing b
       pendingPayBtn?.textContent,
       "2待付款",
       "userB pendingPay stats must render 2待付款 after direct userA -> userB switch",
+    );
+  });
+
+  test("Issue #343: StorefrontApp cold-load session probe ignores late me() resolution after session epoch bump or token clear", async (t) => {
+    const { createTrackedRoot } = installFakeDom(t);
+    const { StorefrontApp, storefrontApi, notifySessionChanged } = shared;
+
+    let resolveMe;
+    const mePromise = new Promise((resolve) => {
+      resolveMe = resolve;
+    });
+    let tokenPresent = true;
+    const userChanges = [];
+
+    patchObject(t, storefrontApi, {
+      hasSessionToken: () => tokenPresent,
+      me: () => mePromise,
+      loadCategories: async () => [],
+      loadCatalog: async () => [],
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(StorefrontApp, {
+          user: null,
+          onUserChange: (next) => userChanges.push(next),
+          onSwitchWorkspace: () => {},
+          onLogout: async () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(8);
+    });
+
+    // Session cleared / epoch bumped while cold-load me() is still in flight
+    tokenPresent = false;
+    notifySessionChanged();
+
+    await act(async () => {
+      resolveMe({ id: "U-ZOMBIE", login: "zombie", roles: ["BUYER"] });
+      await flushMicrotasks(12);
+    });
+
+    assert.deepEqual(
+      userChanges,
+      [],
+      "late cold-load me() must not revive logged-out user after epoch change / token clear",
     );
   });
 });

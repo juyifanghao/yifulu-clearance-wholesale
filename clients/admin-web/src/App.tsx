@@ -226,7 +226,9 @@ export default function App() {
     bumpWorkspaceEpoch();
     clearLiveDatasets();
     setSection("dashboard");
-    if (shouldNotifySessionExpired(reason)) {
+    if (reason === "account_disabled") {
+      notify("当前账号已被停用，请联系平台管理员", "warning");
+    } else if (shouldNotifySessionExpired(reason)) {
       notify("登录会话已过期，请重新登录", "warning");
     }
   });
