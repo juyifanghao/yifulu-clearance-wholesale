@@ -526,8 +526,9 @@ def check_runtime_summaries(
     require_browser: bool = False,
     require_spring_mysql_browser: bool = False,
     allow_stale: bool = False,
+    scoped_skip_runtime: bool = False,
 ):
-    is_ci = os.environ.get('CI', '').lower() == 'true'
+    is_ci = False if scoped_skip_runtime else (os.environ.get('CI', '').lower() == 'true')
     need_spawn_browser = require_browser or is_ci
     need_spring_mysql_browser = require_spring_mysql_browser or is_ci
 
@@ -700,7 +701,7 @@ def main() -> int:
     check(
         'Verification runtime summaries clean',
         lambda: check_runtime_summaries(
-            require_results, require_browser, require_spring_mysql_browser, args.allow_stale
+            require_results, require_browser, require_spring_mysql_browser, args.allow_stale, args.scoped_skip_runtime
         ),
     )
 
