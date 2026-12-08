@@ -115,6 +115,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   INVALID_LOGIN: "登录名需为 3-80 位字母、数字、下划线、点号或中划线（须以字母或数字开头），且不能使用 wx_、deleted_ 等系统保留前缀",
   INVALID_MERCHANT_ROLE: "所选店铺岗位角色无效",
   INVALID_MERCHANT_STATE: "当前商家状态不允许执行该操作，请刷新后核实最新状态",
+  INVALID_MESSAGE: "留言备注不能为空且长度不能超过 1000 字",
   INVALID_MIXED_MINIMUM: "混批最低门槛必须大于 0",
   INVALID_MIXED_THRESHOLD: "请选择有效的混批门槛类型（按件数或按金额）",
   INVALID_NAME: "名称不能为空且长度不能超过 120 个字符",
@@ -136,6 +137,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   INVALID_QUANTITY: "请输入有效的正整数数量",
   INVALID_QUOTE_BINDING: "议价单与当前结算商品不匹配，请重新发起结算",
   INVALID_QUOTE_EXPIRY: "报价有效期须晚于当前时间",
+  INVALID_QUOTE_MESSAGE: "议价备注不能为空且长度不能超过 1000 字",
   INVALID_QUOTE_STATE: "当前议价单状态不支持此操作",
   INVALID_RECEIPT_QUANTITY: "确认收货数量无效，请核对本次待签收件数",
   INVALID_RECEIVER: "请填写收货人或提货人姓名",
@@ -612,10 +614,8 @@ export function classifyErrorCode(code?: string, status?: number): ApiErrorCateg
 
 interface FormatOptions { rejectRawUpperCode?: boolean; rateLimitFallback?: boolean; }
 
-function friendlyMessage(code: string | undefined, status: number | undefined, surface: ErrorSurface,
-  rateLimitFallback = surface === "merchant"): string | undefined {
-  return resolveErrorMessage(code, surface) ??
-    (rateLimitFallback && status === 429 ? resolveErrorMessage("RATE_LIMITED", surface) : undefined);
+function friendlyMessage(code: string | undefined, status: number | undefined, surface: ErrorSurface, rateLimitFallback = surface === "merchant"): string | undefined {
+  return resolveErrorMessage(code, surface) ?? (rateLimitFallback && status === 429 ? resolveErrorMessage("RATE_LIMITED", surface) : undefined);
 }
 
 export function resolveHttpErrorMessage({
@@ -630,14 +630,12 @@ export function resolveHttpErrorMessage({
   return defaultMessage ?? (surface === "buyer" ? `请求未能完成（状态 ${status}）` : `请求失败（${status}）`);
 }
 
-export function formatSurfaceError(cause: unknown, surface: ErrorSurface, fallback: string,
-  { rejectRawUpperCode = surface === "buyer", rateLimitFallback }: FormatOptions = {}): string {
+export function formatSurfaceError(cause: unknown, surface: ErrorSurface, fallback: string, { rejectRawUpperCode = surface === "buyer", rateLimitFallback }: FormatOptions = {}): string {
   if (!cause || typeof cause !== "object") return fallback;
   const { code, status, message } = cause as { code?: string; status?: number; message?: unknown };
   const friendly = friendlyMessage(code, status, surface, rateLimitFallback);
   if (friendly) return friendly;
   if (typeof message !== "string" || !message.trim()) return fallback;
   const raw = surface === "buyer" ? message.trim() : message;
-  return resolveErrorMessage(raw, surface) ??
-    (rejectRawUpperCode && /^[A-Z0-9_]{3,}$/.test(raw) ? fallback : raw);
+  return resolveErrorMessage(raw, surface) ?? (rejectRawUpperCode && /^[A-Z0-9_]{3,}$/.test(raw) ? fallback : raw);
 }

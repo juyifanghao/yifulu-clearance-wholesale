@@ -20,6 +20,8 @@
 }
 
 .history-chip {
+  display: inline-block;
+  vertical-align: middle;
   padding: 6rpx 20rpx;
   border-radius: 24rpx;
   background: #ffffff;

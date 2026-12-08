@@ -119,7 +119,7 @@ const enums = {
   availability: {
     AVAILABLE: "有货",
     PAUSED: "暂停售卖",
-    RESERVED: "抢购中",
+    RESERVED: "已被预订",
     SOLD_OUT: "已售罄",
   },
   scene: { CLEARANCE: "企业清仓", WHOLESALE: "批发采购" },
@@ -193,6 +193,16 @@ function mediaUrl(listingId, evidenceId) {
     encodeURIComponent(listingId) +
     "/" +
     encodeURIComponent(evidenceId);
+  return api && typeof api.url === "function" ? api.url(path) : path;
+}
+/**
+ * @param {string} merchantId
+ * @returns {string}
+ */
+function shopLogoUrl(merchantId) {
+  const id = String(merchantId || "").trim();
+  if (!id) return "";
+  const path = "/api/shops/" + encodeURIComponent(id) + "/logo";
   return api && typeof api.url === "function" ? api.url(path) : path;
 }
 function images(item) {
@@ -335,6 +345,7 @@ module.exports = {
   orderStateText,
   label,
   mediaUrl,
+  shopLogoUrl,
   images,
   snapshotImageId,
   snapshotThumb,

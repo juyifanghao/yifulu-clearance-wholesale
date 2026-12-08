@@ -1,4 +1,5 @@
 const ui = require("../../utils/ui");
+const { shopLogoUrl } = require("../../utils/format");
 const {
   createCatalogListHandlers,
   loadCatalogPage,
@@ -11,10 +12,15 @@ Page({
     merchantId: "",
     shop: null,
     shopInitial: "",
+    shopLogoSrc: "",
+    logoFailed: false,
     pickupPoints: [],
     shopCategories: [],
     names: {},
     scene: "",
+    clearanceEnabled: true,
+    wholesaleEnabled: true,
+    healthChecked: false,
     sortBy: "DEFAULT",
     onlyInStock: false,
     rawItems: [],
@@ -28,15 +34,71 @@ Page({
   },
   onLoad(o) {
     const merchantId = (o && (o.merchantId || o.id)) || "";
-    this.setData({ merchantId });
+    try {
+      const stored = wx.getStorageSync("market.enabledScenes");
+      if (Array.isArray(stored)) {
+        this.applyEnabledScenes(stored, false);
+      }
+    } catch (ignored) {}
+    this.setData({ merchantId, shopLogoSrc: "", logoFailed: false });
     this.reload();
   },
   onShow() {
     ui.refreshCartBadge();
+    return this.syncCapabilities();
+  },
+  applyEnabledScenes(enabledScenes, markChecked) {
+    const hasList = Array.isArray(enabledScenes);
+    const wholesaleEnabled = !hasList || enabledScenes.includes("WHOLESALE");
+    const clearanceEnabled = !hasList || enabledScenes.includes("CLEARANCE");
+    /** @type {Record<string, unknown>} */
+    const patch = { wholesaleEnabled, clearanceEnabled };
+    if (markChecked) patch.healthChecked = true;
+    let sceneChanged = false;
+    if (!clearanceEnabled && this.data.scene === "CLEARANCE") {
+      patch.scene = "";
+      sceneChanged = true;
+    } else if (!wholesaleEnabled && this.data.scene === "WHOLESALE") {
+      patch.scene = "";
+      sceneChanged = true;
+    }
+    this.setData(patch);
+    return sceneChanged;
+  },
+  async syncCapabilities() {
+    if (this.data.healthChecked) return;
+    const h = await Promise.resolve()
+      .then(() => api.request("/api/health"))
+      .catch(() => null);
+    if (h && Array.isArray(h.enabledScenes)) {
+      try {
+        wx.setStorageSync("market.enabledScenes", h.enabledScenes);
+      } catch (ignored) {}
+    }
+    const sceneChanged = this.applyEnabledScenes(
+      h && Array.isArray(h.enabledScenes) ? h.enabledScenes : null,
+      true,
+    );
+    if (sceneChanged && this.data.loaded && this.data.merchantId) {
+      this.setData({ rawItems: [], items: [], cursor: "" });
+      await this.load("");
+    }
+  },
+  onLogoError() {
+    if (!this.data.logoFailed) {
+      this.setData({ logoFailed: true });
+    }
   },
   pickScene(e) {
+    const nextScene = e.currentTarget.dataset.scene || "";
+    if (nextScene === "CLEARANCE" && !this.data.clearanceEnabled) {
+      return Promise.resolve();
+    }
+    if (nextScene === "WHOLESALE" && !this.data.wholesaleEnabled) {
+      return Promise.resolve();
+    }
     this.setData({
-      scene: e.currentTarget.dataset.scene || "",
+      scene: nextScene,
       rawItems: [],
       items: [],
       cursor: "",
@@ -46,6 +108,8 @@ Page({
   reload() {
     this.setData({
       shop: null,
+      shopLogoSrc: "",
+      logoFailed: false,
       rawItems: [],
       items: [],
       cursor: "",
@@ -69,9 +133,17 @@ Page({
         const pickupPoints = Array.isArray(shop.pickupPoints)
           ? shop.pickupPoints.filter((p) => p && p.enabled !== false)
           : [];
+        const hasLogoRef = Boolean(
+          shop && typeof shop.logoRef === "string" && shop.logoRef.trim(),
+        );
+        const resolvedMerchantId =
+          (shop && shop.merchantId) || this.data.merchantId;
+        const shopLogoSrc = hasLogoRef ? shopLogoUrl(resolvedMerchantId) : "";
         this.setData({
           shop,
           shopInitial: String(shop.shopName || "店").slice(0, 1),
+          shopLogoSrc,
+          logoFailed: false,
           names,
           pickupPoints,
           shopCategories: (shop.categories || []).map((c) => names[c] || c),
@@ -80,9 +152,14 @@ Page({
           wx.setNavigationBarTitle({ title: shop.shopName });
         }
       }
+      const effectiveScene =
+        (!this.data.clearanceEnabled && this.data.scene === "CLEARANCE") ||
+        (!this.data.wholesaleEnabled && this.data.scene === "WHOLESALE")
+          ? ""
+          : this.data.scene;
       await loadCatalogPage(this, {
         merchantId: this.data.merchantId,
-        scene: this.data.scene,
+        scene: effectiveScene,
         cursor,
       });
     });

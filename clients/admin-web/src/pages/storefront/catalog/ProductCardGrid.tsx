@@ -48,6 +48,8 @@ export function ProductCardGrid({
           displayTiers,
           hasPickup,
           soldOut,
+          insufficientForMoq,
+          badgeLabel,
           isMultiSku,
         } = buildProductCardDisplayState(item, resolvedMultiSet);
 
@@ -70,7 +72,13 @@ export function ProductCardGrid({
               >
                 {isClearance ? saleModeLabelOf(item.saleMode) : "源头批发"}
               </span>
-              {soldOut && <span className="sf-card-soldout-mask">已抢光</span>}
+              {soldOut && (
+                <span
+                  className={`sf-card-soldout-mask${insufficientForMoq ? " is-insufficient-moq" : ""}`}
+                >
+                  {badgeLabel}
+                </span>
+              )}
 
               {!soldOut && (
                 <div className="sf-card-quick-overlay">

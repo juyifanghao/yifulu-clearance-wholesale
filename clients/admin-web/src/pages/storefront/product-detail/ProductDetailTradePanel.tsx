@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   CatalogDetail,
   CatalogItem,
@@ -13,23 +13,20 @@ import {
   matchWholesaleTier,
   snapQuantity,
   stepQuantityByDelta,
-  validateQuantity,
 } from "../storefrontFormat";
-import { translateStorefrontError } from "../storefrontApi";
-import {
-  isListingUnavailableError,
-  resolveListingUnavailableMessage,
-} from "../../../domain/listingAvailability";
 import {
   computeProductDetailMatrix,
   computeSnappedMatrixQty,
   computeSteppedMatrixQty,
-  defaultInitialQty,
+  evaluateSingleSkuQty,
+  initialSkuDraftsForItem,
   isSkuMinWaived,
-  resolveAddCartEntries,
-  resolveBatchIdemKey,
+  isWholesaleSkuPurchasable,
   resolveBuyNowSelections,
+  sanitizeSkuDrafts,
+  snapSingleSkuQty,
 } from "./productDetailMatrix";
+import { useProductDetailCartAction } from "./useProductDetailCartAction";
 import {
   ProductDetailDeliveryRow,
   ProductDetailPriceBanner,
@@ -39,12 +36,23 @@ import { ProductSingleQtyPanel } from "./ProductSingleQtyPanel";
 import { ProductDetailActionBar } from "./ProductDetailActionBar";
 
 interface ProductDetailTradePanelProps {
-  initialItem: Pick<CatalogItem, "id" | "minOrderQty">;
+  initialItem: Pick<
+    CatalogItem,
+    | "id"
+    | "available"
+    | "availability"
+    | "minOrderQty"
+    | "purchaseStep"
+    | "mixedGroupId"
+    | "mixedPolicy"
+  >;
   activeId: string;
   detail: CatalogDetail;
   loading: boolean;
   loadError: string;
   unavailableReason: string;
+  delistedSiblingIds?: ReadonlySet<string>;
+  siblingNotice?: string;
   itemResetSeq: number;
   loadedSeq: number;
   isClearance: boolean;
@@ -83,6 +91,8 @@ export function ProductDetailTradePanel({
   loading,
   loadError,
   unavailableReason,
+  delistedSiblingIds,
+  siblingNotice,
   itemResetSeq,
   loadedSeq,
   isClearance,
@@ -110,50 +120,19 @@ export function ProductDetailTradePanel({
   onOpenVisit,
   onNotify,
 }: ProductDetailTradePanelProps) {
-  const pendingBatchIdemKeyRef = useRef<{
-    signature: string;
-    key: string;
-  } | null>(null);
-  const cartInFlightRef = useRef(false);
-  const activeRef = useRef(true);
-  const itemResetSeqRef = useRef(itemResetSeq);
-
-  useEffect(() => {
-    activeRef.current = true;
-    return () => {
-      activeRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    itemResetSeqRef.current = itemResetSeq;
-  }, [itemResetSeq]);
-
-  const [skuDrafts, setSkuDrafts] = useState<Record<string, string>>(() => ({
-    [initialItem.id]: String(Math.max(1, initialItem.minOrderQty || 1)),
-  }));
-  const [cartBusy, setCartBusy] = useState(false);
+  const [skuDrafts, setSkuDrafts] = useState<Record<string, string>>(() =>
+    initialSkuDraftsForItem(initialItem),
+  );
   const [inlineError, setInlineError] = useState("");
 
   useEffect(() => {
     if (itemResetSeq === 0) return;
-    pendingBatchIdemKeyRef.current = null;
-    setSkuDrafts({
-      [initialItem.id]: String(Math.max(1, initialItem.minOrderQty || 1)),
-    });
-  }, [itemResetSeq, initialItem.id, initialItem.minOrderQty]);
+    setSkuDrafts(initialSkuDraftsForItem(initialItem));
+  }, [itemResetSeq, initialItem]);
 
   useEffect(() => {
     setInlineError("");
   }, [activeId]);
-
-  useEffect(() => {
-    if (loadedSeq === 0) return;
-    const defaultQty = defaultInitialQty(detail);
-    setSkuDrafts((prev) =>
-      Object.keys(prev).length > 0 ? prev : { [detail.id]: String(defaultQty) },
-    );
-  }, [loadedSeq, detail]);
 
   const clearErrors = () => {
     setInlineError("");
@@ -163,13 +142,33 @@ export function ProductDetailTradePanel({
   const siblings = useMemo(() => detail.siblingSkus ?? [], [detail.siblingSkus]);
   const isMultiSku = !isClearance && siblings.length >= 2;
 
+  useEffect(() => {
+    if (loadedSeq === 0 && (!delistedSiblingIds || delistedSiblingIds.size === 0)) {
+      return;
+    }
+    setSkuDrafts((prev) =>
+      sanitizeSkuDrafts(prev, detail, siblings, delistedSiblingIds),
+    );
+  }, [loadedSeq, detail, siblings, delistedSiblingIds]);
+
+  const singleQtyEval = useMemo(
+    () =>
+      evaluateSingleSkuQty({
+        detail,
+        isClearance,
+        isTakeAll,
+        parsedQty,
+        minQty,
+        stepQty,
+        unit,
+      }),
+    [detail, isClearance, isTakeAll, minQty, parsedQty, stepQty, unit],
+  );
   const qtyValidationMsg = isMultiSku
     ? ""
-    : isTakeAll
-      ? detail.available > 0
-        ? ""
-        : "该整批货源已售罄"
-      : validateQuantity(parsedQty, minQty, stepQty, detail.available, unit);
+    : isClearance
+      ? singleQtyEval.buyNowError
+      : singleQtyEval.addCartError;
 
   const tierCols = useMemo(
     () =>
@@ -203,17 +202,21 @@ export function ProductDetailTradePanel({
         skuDrafts,
         mixedPolicy: detail.mixedPolicy,
         unit,
+        delistedSiblingIds,
       }),
-    [detail.mixedPolicy, isMultiSku, siblings, skuDrafts, unit],
+    [delistedSiblingIds, detail.mixedPolicy, isMultiSku, siblings, skuDrafts, unit],
   );
 
-  const handleSelectTierThreshold = (threshold: number) => {
+  const handleSelectTierThreshold = (targetQty: number) => {
     if (isMultiSku) {
       const targetSku =
         siblings.find((s) => s.listingId === activeId) ?? siblings[0];
-      if (targetSku && targetSku.available > 0) {
+      if (
+        targetSku &&
+        isWholesaleSkuPurchasable(targetSku, detail.mixedPolicy, delistedSiblingIds)
+      ) {
         const snapped = snapQuantity(
-          Math.max(targetSku.minOrderQty || 1, threshold),
+          Math.max(targetSku.minOrderQty || 1, targetQty),
           targetSku.minOrderQty || 1,
           targetSku.purchaseStep || 1,
           targetSku.available,
@@ -222,7 +225,7 @@ export function ProductDetailTradePanel({
       }
     } else if (detail.available > 0) {
       const snapped = snapQuantity(
-        Math.max(minQty, threshold),
+        Math.max(minQty, targetQty),
         minQty,
         stepQty,
         detail.available,
@@ -234,9 +237,11 @@ export function ProductDetailTradePanel({
 
   const stepSingleQty = (delta: number) => {
     if (isTakeAll) return;
+    const floor = singleQtyEval.cartMinQty;
+    const current = parsedQty || (singleQtyEval.singleWaiveMin ? floor : minQty);
     onQtyTextChange(
       String(
-        stepQuantityByDelta(parsedQty || minQty, delta, minQty, stepQty, detail.available),
+        stepQuantityByDelta(current, delta, floor, stepQty, detail.available),
       ),
     );
     clearErrors();
@@ -248,7 +253,16 @@ export function ProductDetailTradePanel({
       return;
     }
     onQtyTextChange(
-      String(snapQuantity(parsedQty || minQty, minQty, stepQty, detail.available)),
+      String(
+        snapSingleSkuQty(
+          parsedQty,
+          singleQtyEval.cartMinQty,
+          minQty,
+          stepQty,
+          detail.available,
+          singleQtyEval.singleWaiveMin,
+        ),
+      ),
     );
   };
 
@@ -284,6 +298,7 @@ export function ProductDetailTradePanel({
       stepQty,
       unit,
       matrixSummary,
+      singleWaiveMin: singleQtyEval.singleWaiveMin,
     });
     if (!resolved.ok) {
       setInlineError(resolved.error);
@@ -293,81 +308,26 @@ export function ProductDetailTradePanel({
     onBuyNow(resolved.selections);
   };
 
-  const triggerAddCart = async () => {
-    if (unavailableReason || cartInFlightRef.current) return;
-    const resolved = resolveAddCartEntries({
-      isMultiSku,
-      detail,
-      parsedQty,
-      minQty,
-      stepQty,
-      unit,
-      matrixSummary,
-    });
-    if (!resolved.ok) {
-      setInlineError(resolved.error);
-      return;
-    }
-    const { entries: entriesToAdd, signature } = resolved;
-    pendingBatchIdemKeyRef.current = resolveBatchIdemKey(
-      pendingBatchIdemKeyRef.current,
-      signature,
-    );
-    const idemKey = pendingBatchIdemKeyRef.current.key;
-    const requestResetSeq = itemResetSeqRef.current;
-
-    const execute = async () => {
-      if (
-        cartInFlightRef.current ||
-        !activeRef.current ||
-        itemResetSeqRef.current !== requestResetSeq
-      ) {
-        return;
-      }
-      cartInFlightRef.current = true;
-      setCartBusy(true);
-      clearErrors();
-      try {
-        await onAddBatchToCart(entriesToAdd, idemKey);
-        if (itemResetSeqRef.current === requestResetSeq) {
-          pendingBatchIdemKeyRef.current = null;
-        }
-      } catch (cause) {
-        if (!activeRef.current || itemResetSeqRef.current !== requestResetSeq) {
-          return;
-        }
-        if (isListingUnavailableError(cause)) {
-          const unavailableMsg = resolveListingUnavailableMessage(cause);
-          const singleActiveListing =
-            entriesToAdd.length === 1 && entriesToAdd[0].listingId === detail.id;
-          if (singleActiveListing) {
-            onListingUnavailable(detail.id, unavailableMsg);
-          } else {
-            setInlineError(unavailableMsg);
-            onListingUnavailable("");
-          }
-          onNotify(unavailableMsg, "warning");
-          return;
-        }
-        const msg = translateStorefrontError(cause, "加入进货单失败");
-        setInlineError(msg);
-        onNotify(msg, "warning");
-      } finally {
-        cartInFlightRef.current = false;
-        if (activeRef.current) {
-          setCartBusy(false);
-        }
-      }
-    };
-
-    if (!isLoggedIn) {
-      onRequireLogin(() => {
-        void execute();
-      });
-      return;
-    }
-    await execute();
-  };
+  const { cartBusy, triggerAddCart } = useProductDetailCartAction({
+    detail,
+    unavailableReason,
+    itemResetSeq,
+    isMultiSku,
+    parsedQty,
+    minQty,
+    stepQty,
+    unit,
+    matrixSummary,
+    singleWaiveMin: singleQtyEval.singleWaiveMin,
+    cartMinQty: singleQtyEval.cartMinQty,
+    isLoggedIn,
+    clearErrors,
+    setInlineError,
+    onAddBatchToCart,
+    onListingUnavailable,
+    onRequireLogin,
+    onNotify,
+  });
 
   return (
     <div className="sf-detail-trade">
@@ -394,6 +354,8 @@ export function ProductDetailTradePanel({
             detail={detail}
             siblings={siblings}
             skuDrafts={skuDrafts}
+            delistedSiblingIds={delistedSiblingIds}
+            siblingNotice={siblingNotice}
             onSelectActiveSku={onSelectActiveSku}
             onChangeSkuDraft={(listingId, value) => {
               setSkuDrafts((prev) => ({ ...prev, [listingId]: value }));
@@ -410,6 +372,7 @@ export function ProductDetailTradePanel({
             qtyText={qtyText}
             safeQty={safeQty}
             minQty={minQty}
+            inputMinQty={singleQtyEval.cartMinQty}
             stepQty={stepQty}
             unit={unit}
             nextTierHint={nextTierHint}
@@ -433,6 +396,9 @@ export function ProductDetailTradePanel({
         matrixSummary={matrixSummary}
         inlineError={inlineError || loadError}
         qtyValidationMsg={qtyValidationMsg}
+        waiveCartHint={isMultiSku ? "" : singleQtyEval.waiveCartHint}
+        canBuyNowSingle={singleQtyEval.canBuyNow}
+        canAddCartSingle={singleQtyEval.canAddCart}
         cartBusy={cartBusy}
         onBuyNow={triggerBuyNow}
         onAddCart={() => void triggerAddCart()}

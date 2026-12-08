@@ -6,42 +6,68 @@ import type {
   StorefrontScene,
   StorefrontSort,
 } from "./storefrontTypes";
+import { categoryNameOf, sortPickupPoints } from "./storefrontFormat";
 import {
-  categoryNameOf,
-  lowestUnitPriceCents,
-  sortPickupPoints,
-} from "./storefrontFormat";
-import { storefrontApi, translateStorefrontError } from "./storefrontApi";
+  shopLogoUrl,
+  storefrontApi,
+  translateStorefrontError,
+} from "./storefrontApi";
 import { SellerBadge, SfIcon } from "./StorefrontIcons";
 import { ProductCardGrid, buildMultiSkuSpuSet } from "./CatalogGrid";
 import { ProductGridSkeleton } from "./StorefrontWidgets";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  computeSceneCounts,
+  filterCatalogItemsExcludingScene,
+  isSceneEnabled,
+  sortCatalogItems,
+  type StorefrontCapabilities,
+} from "./app/storefrontCatalogRules";
+
+interface ShopLoadState {
+  shop: ShopDetail | null;
+  items: CatalogItem[];
+  loading: boolean;
+  error: string;
+  failedLogoKey: string;
+}
 
 export function ShopView({
   merchantId,
   categories,
+  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   onBackToMarket,
   onSelectProduct,
   onQuickAddToCart,
 }: {
   merchantId: string;
   categories: CategoryOption[];
+  capabilities?: StorefrontCapabilities;
   onBackToMarket: () => void;
   onSelectProduct: (item: CatalogItem, initialAction?: "bid") => void;
   onQuickAddToCart?: (item: CatalogItem) => Promise<void>;
 }) {
-  const [shop, setShop] = useState<ShopDetail | null>(null);
-  const [items, setItems] = useState<CatalogItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [shopState, setShopState] = useState<ShopLoadState>({
+    shop: null,
+    items: [],
+    loading: true,
+    error: "",
+    failedLogoKey: "",
+  });
   const [scene, setScene] = useState<StorefrontScene>("ALL");
   const [shopCategory, setShopCategory] = useState("ALL");
   const [sortBy, setSortBy] = useState<StorefrontSort>("RECOMMENDED");
   const [shopQuery, setShopQuery] = useState("");
+  const { shop, items, loading, error, failedLogoKey } = shopState;
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError("");
+    setShopState((prev) => ({
+      ...prev,
+      loading: true,
+      error: "",
+      failedLogoKey: "",
+    }));
     setScene("ALL");
     setShopCategory("ALL");
     setSortBy("RECOMMENDED");
@@ -52,21 +78,33 @@ export function ShopView({
     ])
       .then(([loadedShop, loadedItems]) => {
         if (cancelled) return;
-        setShop(loadedShop);
-        setItems(loadedItems);
+        setShopState({
+          shop: loadedShop,
+          items: loadedItems,
+          loading: false,
+          error: "",
+          failedLogoKey: "",
+        });
       })
       .catch((cause) => {
         if (!cancelled) {
-          setError(translateStorefrontError(cause, "店铺信息暂时未能读取"));
+          setShopState((prev) => ({
+            ...prev,
+            loading: false,
+            error: translateStorefrontError(cause, "店铺信息暂时未能读取"),
+          }));
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
   }, [merchantId]);
+
+  useEffect(() => {
+    if (scene !== "ALL" && !isSceneEnabled(scene, capabilities)) {
+      setScene("ALL");
+    }
+  }, [capabilities, scene]);
 
   const shopCategoryCodes = useMemo(() => {
     const codes = new Set<string>();
@@ -81,38 +119,36 @@ export function ShopView({
 
   const multiSkuKeys = useMemo(() => buildMultiSkuSpuSet(items), [items]);
 
-  const filtered = useMemo(() => {
-    const q = shopQuery.trim().toLowerCase();
-    const matched = items.filter((item) => {
-      if (scene !== "ALL" && item.scene !== scene) return false;
-      if (shopCategory !== "ALL" && item.category !== shopCategory) return false;
-      if (q && !item.title.toLowerCase().includes(q)) return false;
-      return true;
-    });
-    if (sortBy === "PRICE_ASC") {
-      return [...matched].sort(
-        (a, b) => lowestUnitPriceCents(a) - lowestUnitPriceCents(b),
-      );
-    }
-    if (sortBy === "PRICE_DESC") {
-      return [...matched].sort(
-        (a, b) => lowestUnitPriceCents(b) - lowestUnitPriceCents(a),
-      );
-    }
-    if (sortBy === "MOQ_ASC") {
-      return [...matched].sort(
-        (a, b) => (a.minOrderQty ?? 1) - (b.minOrderQty ?? 1),
-      );
-    }
-    return matched;
-  }, [items, scene, shopCategory, shopQuery, sortBy]);
+  const preSceneItems = useMemo(
+    () =>
+      filterCatalogItemsExcludingScene(items, {
+        selectedCategory: shopCategory,
+        appliedKeyword: shopQuery,
+      }),
+    [items, shopCategory, shopQuery],
+  );
 
-  const wholesaleCount = items.filter((i) => i.scene === "WHOLESALE").length;
-  const clearanceCount = items.filter((i) => i.scene === "CLEARANCE").length;
+  const shopSceneCounts = useMemo(
+    () => computeSceneCounts(preSceneItems),
+    [preSceneItems],
+  );
+
+  const filtered = useMemo(() => {
+    const matched =
+      scene === "ALL"
+        ? preSceneItems
+        : preSceneItems.filter((item) => item.scene === scene);
+    return sortCatalogItems(matched, sortBy);
+  }, [preSceneItems, scene, sortBy]);
+
   const pickupPoints = useMemo(
     () => sortPickupPoints(shop?.pickupPoints),
     [shop?.pickupPoints],
   );
+  const currentLogoKey = shop?.logoRef
+    ? `${shop.merchantId}::${shop.logoRef}`
+    : "";
+  const logoFailed = Boolean(currentLogoKey && failedLogoKey === currentLogoKey);
 
   return (
     <div className="sf-shop-page sf-container">
@@ -146,7 +182,21 @@ export function ShopView({
           <section className="sf-shop-hero-card">
             <div className="sf-shop-hero-main">
               <div className="sf-shop-logo-lg">
-                {(shop.shopName || "店").slice(0, 1)}
+                {shop.logoRef && !logoFailed ? (
+                  <img
+                    src={shopLogoUrl(shop.merchantId)}
+                    alt={shop.shopName}
+                    className="sf-shop-logo-img"
+                    onError={() =>
+                      setShopState((prev) => ({
+                        ...prev,
+                        failedLogoKey: currentLogoKey,
+                      }))
+                    }
+                  />
+                ) : (
+                  (shop.shopName || "店").slice(0, 1)
+                )}
               </div>
               <div className="sf-shop-hero-info">
                 <div className="sf-shop-title-row">
@@ -214,26 +264,30 @@ export function ShopView({
                   className={scene === "ALL" ? "is-active" : ""}
                   onClick={() => setScene("ALL")}
                 >
-                  全部在售 <em>{items.length}</em>
+                  全部在售 <em>{shopSceneCounts.all}</em>
                 </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={scene === "WHOLESALE"}
-                  className={scene === "WHOLESALE" ? "is-active" : ""}
-                  onClick={() => setScene("WHOLESALE")}
-                >
-                  源头批发 <em>{wholesaleCount}</em>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={scene === "CLEARANCE"}
-                  className={scene === "CLEARANCE" ? "is-active" : ""}
-                  onClick={() => setScene("CLEARANCE")}
-                >
-                  企业清仓 <em>{clearanceCount}</em>
-                </button>
+                {capabilities.wholesaleEnabled && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scene === "WHOLESALE"}
+                    className={scene === "WHOLESALE" ? "is-active" : ""}
+                    onClick={() => setScene("WHOLESALE")}
+                  >
+                    源头批发 <em>{shopSceneCounts.wholesale}</em>
+                  </button>
+                )}
+                {capabilities.clearanceEnabled && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scene === "CLEARANCE"}
+                    className={scene === "CLEARANCE" ? "is-active" : ""}
+                    onClick={() => setScene("CLEARANCE")}
+                  >
+                    企业清仓 <em>{shopSceneCounts.clearance}</em>
+                  </button>
+                )}
               </div>
 
               <div className="sf-sort-group">

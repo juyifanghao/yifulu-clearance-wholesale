@@ -43,6 +43,13 @@ export function ProductDetailPriceBanner({
   deadlineInfo,
   onSelectTierThreshold,
 }: ProductDetailPriceBannerProps) {
+  const stockPillMod =
+    detail.availability === "SOLD_OUT"
+      ? " is-sold-out"
+      : detail.availability === "RESERVED"
+        ? " is-reserved"
+        : "";
+
   return (
     <>
       <div className="sf-detail-badges">
@@ -56,7 +63,7 @@ export function ProductDetailPriceBanner({
               ? "多规格源头批发"
               : "源头阶梯批发"}
         </span>
-        <span className="sf-stock-pill">
+        <span className={`sf-stock-pill${stockPillMod}`}>
           {availabilityLabelOf(detail.availability)}
         </span>
         {loading && <span className="sf-syncing-pill">同步库存中…</span>}
@@ -113,7 +120,7 @@ export function ProductDetailPriceBanner({
                   key={col.threshold}
                   type="button"
                   className={`sf-tier-col sf-tier-col-btn ${active ? "is-active" : ""}`}
-                  onClick={() => onSelectTierThreshold(col.threshold)}
+                  onClick={() => onSelectTierThreshold(col.clickQty)}
                 >
                   <PriceDisplay cents={col.priceCents} size="lg" />
                   <span>

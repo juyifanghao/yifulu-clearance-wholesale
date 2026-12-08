@@ -7,7 +7,10 @@
   <view wx:if="{{shop}}" class="shop-head">
     <view class="row-between">
       <view class="group-head-left">
-        <view class="shop-avatar">{{shopInitial || '店'}}</view>
+        <view class="shop-avatar">
+          <image wx:if="{{shopLogoSrc && !logoFailed}}" class="shop-logo-img" src="{{shopLogoSrc}}" mode="aspectFill" binderror="onLogoError"/>
+          <text wx:else="">{{shopInitial || '店'}}</text>
+        </view>
         <view class="line-body">
           <view class="shop-name">{{shop.shopName}}<seller-badge source="{{shop}}"/></view>
           <view wx:if="{{shop.intro}}" class="muted">{{shop.intro}}</view>
@@ -37,10 +40,10 @@
     </view>
   </view>
 
-  <view wx:if="{{shop}}" class="tabs">
+  <view wx:if="{{shop && wholesaleEnabled && clearanceEnabled}}" class="tabs">
     <view class="tab {{scene === '' ? 'active' : ''}}" data-scene="" bindtap="pickScene">全部商品</view>
-    <view class="tab {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">源头批发</view>
-    <view class="tab {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">尾货清仓</view>
+    <view wx:if="{{wholesaleEnabled}}" class="tab {{scene === 'WHOLESALE' ? 'active' : ''}}" data-scene="WHOLESALE" bindtap="pickScene">源头批发</view>
+    <view wx:if="{{clearanceEnabled}}" class="tab {{scene === 'CLEARANCE' ? 'active' : ''}}" data-scene="CLEARANCE" bindtap="pickScene">尾货清仓</view>
   </view>
 
   <view wx:if="{{shop}}" class="sticky-filter-wrap">

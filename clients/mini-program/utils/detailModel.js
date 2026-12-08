@@ -74,22 +74,122 @@ function pillsForMode(mode, item) {
 }
 
 /**
+ * Whether a single-SKU wholesale listing qualifies for below-MOQ Add-to-Cart
+ * under an active store mixed-batch policy with waiveSkuMinimum=true.
+ * @param {any} x
+ * @returns {boolean}
+ */
+function isSingleSkuMixedWaived(x) {
+  if (!x || x.scene !== "WHOLESALE") return false;
+  if (Array.isArray(x.siblingSkus) && x.siblingSkus.length > 1) return false;
+  const policy = x.mixedPolicy;
+  if (!policy || !policy.enabled || !policy.waiveSkuMinimum) return false;
+  if (
+    policy.thresholdType === "QUANTITY" &&
+    policy.quantityUnit &&
+    x.unit &&
+    String(policy.quantityUnit).trim() !== String(x.unit).trim()
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Returns a Chinese toast/error message when a clearance lot cannot accept
+ * quotation or appointment requests (RESERVED or SOLD_OUT / depleted stock).
+ * @param {any} item
+ * @returns {string}
+ */
+function clearanceUnavailableToast(item) {
+  if (!item || item.scene !== "CLEARANCE") return "";
+  const available = Number(item.available || 0);
+  if (item.availability === "RESERVED") {
+    return "该批次已被预订，暂不可议价或预约看货";
+  }
+  if (
+    item.availability === "SOLD_OUT" ||
+    available <= 0 ||
+    (item.availability !== undefined && item.availability !== "AVAILABLE")
+  ) {
+    return "该清仓货源已售罄，暂不可议价或预约看货";
+  }
+  return "";
+}
+
+/**
  * 根据商品详情与用户输入数量计算阶梯价、下一档凑单提示与步进边界状态。
  * @param {string | number} rawQty
  * @param {any} x
  */
 function computeQuantityState(rawQty, x) {
   const isTakeAll = x.scene === "CLEARANCE" && x.saleMode === "TAKE_ALL";
-  const minQty = isTakeAll ? 1 : x.minOrderQty || 1;
-  const stepQty = isTakeAll ? 1 : x.purchaseStep || 1;
+  const minQty = isTakeAll ? 1 : Math.max(1, Number(x.minOrderQty) || 1);
+  const stepQty = isTakeAll ? 1 : Math.max(1, Number(x.purchaseStep) || 1);
+  const singleWaived = !isTakeAll && isSingleSkuMixedWaived(x);
+  const cartMinQty = singleWaived ? stepQty : minQty;
+  const available = Number(x.available || 0);
   const unitText = x.unitText || x.unit || "件";
   const qtyText = isTakeAll ? "1" : String(rawQty);
   const qtyNum = Number(qtyText);
-  const hint = isTakeAll
-    ? x.available > 0
-      ? ""
-      : "该批次已售罄或已锁定"
-    : quantityHint(qtyText, minQty, stepQty, x.available, unitText);
+  const clearanceBlocked = Boolean(clearanceUnavailableToast(x));
+  const availabilityBlocked =
+    x.availability !== undefined && x.availability !== "AVAILABLE";
+
+  let hint = "";
+  let cartHint = "";
+  if (isTakeAll) {
+    hint =
+      x.availability === "RESERVED"
+        ? "该批次已被预订"
+        : available > 0 && !availabilityBlocked
+          ? ""
+          : "该批次已售罄或已锁定";
+    cartHint = hint;
+  } else if (singleWaived) {
+    if (!Number.isInteger(qtyNum) || qtyNum <= 0) {
+      hint = "请输入正整数数量";
+      cartHint = hint;
+    } else if (available <= 0 || availabilityBlocked) {
+      hint = "当前规格暂时无货";
+      cartHint = hint;
+    } else if (qtyNum > available) {
+      hint = "超过当前可售库存（最多 " + available + unitText + "）";
+      cartHint = hint;
+    } else if (qtyNum < cartMinQty) {
+      hint =
+        "混批加购最低 " +
+        cartMinQty +
+        unitText +
+        " 起（按 " +
+        stepQty +
+        unitText +
+        " 递增）";
+      cartHint = hint;
+    } else if (qtyNum < minQty) {
+      if (qtyNum % stepQty !== 0) {
+        cartHint = "加入进货车须按 " + stepQty + unitText + " 的整数倍递增";
+        hint = cartHint;
+      } else {
+        cartHint = "";
+        hint =
+          "低于单款起批（" +
+          minQty +
+          unitText +
+          "），可先加入进货车凑同店混批，或增至 " +
+          minQty +
+          unitText +
+          " 立即下单";
+      }
+    } else {
+      hint = quantityHint(qtyText, minQty, stepQty, x.available, unitText);
+      cartHint = !hint || qtyNum % stepQty === 0 ? "" : hint;
+    }
+  } else {
+    hint = quantityHint(qtyText, minQty, stepQty, x.available, unitText);
+    cartHint = hint;
+  }
+
   const hitTier =
     x.scene === "WHOLESALE" ? matchedTier(x.rawTiers, qtyNum) : null;
   const unitCents = hitTier ? hitTier.unitPriceCents : x.priceCents;
@@ -110,7 +210,7 @@ function computeQuantityState(rawQty, x) {
   if (
     x.scene === "WHOLESALE" &&
     rawTiers.length > 1 &&
-    (x.available || 0) >= minQty
+    available >= minQty
   ) {
     for (const t of rawTiers) {
       if (t.threshold > validQty && t.unitPriceCents < unitCents) {
@@ -118,7 +218,7 @@ function computeQuantityState(rawQty, x) {
           t.threshold <= minQty
             ? minQty
             : minQty + Math.ceil((t.threshold - minQty) / stepQty) * stepQty;
-        if (aligned <= (x.available || 0) && aligned > validQty) {
+        if (aligned <= available && aligned > validQty) {
           nextTier = t;
           nextTierThreshold = aligned;
           tierDiff = aligned - validQty;
@@ -133,24 +233,28 @@ function computeQuantityState(rawQty, x) {
     }
   }
 
+  const baseAvailable =
+    available > 0 && !availabilityBlocked && !isListingStatusUnavailable(x);
   const nextItem = Object.assign({}, x, { tiers });
   return {
     item: nextItem,
     qty: qtyText,
     qtyHint: hint,
+    cartHint,
     unitText,
     nextTier,
     tierDiff,
     nextTierPrice,
     nextTierThreshold,
     atBestTier,
-    canMinus: !isTakeAll && qtyNum > minQty,
+    canMinus: !isTakeAll && qtyNum > cartMinQty,
     canPlus:
       !isTakeAll &&
       Number.isInteger(qtyNum) &&
-      qtyNum + stepQty <= (x.available || 0),
-    canSubmit:
-      !hint && (x.available || 0) > 0 && !isListingStatusUnavailable(x),
+      qtyNum + stepQty <= available,
+    canSubmit: !hint && baseAvailable,
+    canAddToCart: !cartHint && baseAvailable,
+    clearanceActionDisabled: clearanceBlocked,
     activeUnitPriceText: money(unitCents),
     estSubtotalText: money(unitCents * (isTakeAll ? 1 : validQty)),
   };
@@ -182,7 +286,15 @@ function buildDetailViewState(raw, categoryNames, cartCount) {
     soldOut: !(s.available > 0),
   }));
   const isTakeAll = raw.scene === "CLEARANCE" && raw.saleMode === "TAKE_ALL";
-  const defaultQty = isTakeAll ? 1 : raw.minOrderQty || 1;
+  const minQty = isTakeAll ? 1 : Math.max(1, Number(raw.minOrderQty) || 1);
+  const stepQty = isTakeAll ? 1 : Math.max(1, Number(raw.purchaseStep) || 1);
+  const singleWaived = !isTakeAll && isSingleSkuMixedWaived(raw);
+  const available = Number(raw.available || 0);
+  const defaultQty = isTakeAll
+    ? 1
+    : singleWaived && available >= stepQty && available < minQty
+      ? stepQty
+      : minQty;
   const supportsPickup =
     !Array.isArray(raw.deliveryMethods) ||
     !raw.deliveryMethods.length ||
@@ -234,6 +346,8 @@ function buildUnavailableState(cause) {
     item: null,
     pickupPoints: [],
     canSubmit: false,
+    canAddToCart: false,
+    clearanceActionDisabled: true,
     sheetOpen: false,
     clearanceSheetOpen: false,
     error: "",
@@ -253,7 +367,21 @@ function isPrecheckSoldOut(latest) {
     latest.available !== undefined &&
     latest.available !== null &&
     Number(latest.available) <= 0;
-  return availabilitySoldOut || stockDepleted;
+  const waiveMinimum = Boolean(
+    latest.mixedPolicy &&
+      latest.mixedPolicy.enabled &&
+      latest.mixedPolicy.waiveSkuMinimum,
+  );
+  const effectiveMinQty = waiveMinimum
+    ? Math.max(1, Number(latest.purchaseStep) || 1)
+    : Math.max(1, Number(latest.minOrderQty) || 1);
+  const insufficientForMoq =
+    latest.scene === "WHOLESALE" &&
+    latest.available !== undefined &&
+    latest.available !== null &&
+    Number(latest.available) > 0 &&
+    Number(latest.available) < effectiveMinQty;
+  return availabilitySoldOut || stockDepleted || insufficientForMoq;
 }
 
 /**
@@ -277,6 +405,8 @@ module.exports = {
   tomorrowDate,
   formatMixedPolicy,
   pillsForMode,
+  isSingleSkuMixedWaived,
+  clearanceUnavailableToast,
   computeQuantityState,
   buildDetailViewState,
   markSiblingSoldOut,

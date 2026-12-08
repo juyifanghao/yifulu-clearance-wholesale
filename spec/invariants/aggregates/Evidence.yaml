@@ -17,5 +17,5 @@ transitions:
     trigger_type: command
     trigger: EVIDENCE_UPLOAD
     guard: 上传账号启用（INVOICE/WAREHOUSE_RECEIPT 需对应平台权限），校验文件魔数与大小上限，先写私有 Blob 再短事务落库并支持事务回滚清理孤儿文件
-    source: market-case/src/main/java/com/yifulu/market/cases/EvidenceCases.java:50-92
+    source: market-case/src/main/java/com/yifulu/market/cases/EvidenceCases.java:51-93
 exits: {}

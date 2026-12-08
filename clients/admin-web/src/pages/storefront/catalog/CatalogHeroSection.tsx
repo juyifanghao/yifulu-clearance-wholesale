@@ -19,10 +19,15 @@ import {
   categoryIconName,
 } from "../StorefrontIcons";
 import { shouldShowOpenShopBanner } from "./catalogGridModel";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  type StorefrontCapabilities,
+} from "../app/storefrontCatalogRules";
 
 /** 商城首屏核心货源导览区：包含左侧全部分类导航、中部批发/清仓主视觉频道与右侧买家服务卡片。 */
 export function CatalogHeroSection({
   user,
+  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   buyerStats,
   enabledCategories,
   countByCategory,
@@ -42,6 +47,7 @@ export function CatalogHeroSection({
   onOpenBuyerCenter,
 }: {
   user: LiveUser | null;
+  capabilities?: StorefrontCapabilities;
   buyerStats: BuyerLiveStats;
   enabledCategories: CategoryOption[];
   countByCategory: Map<string, number>;
@@ -64,6 +70,8 @@ export function CatalogHeroSection({
   ) => void;
 }) {
   const { ownerRejectedMerchant } = resolveMerchantEntry(user);
+  const singleHeroChannel =
+    Number(capabilities.wholesaleEnabled) + Number(capabilities.clearanceEnabled) === 1;
   return (
     <section className="sf-container sf-hero-grid" aria-label="核心货源导览">
       <aside className="sf-cat-nav">
@@ -103,86 +111,90 @@ export function CatalogHeroSection({
         </ul>
       </aside>
 
-      <div className="sf-hero-showcase">
-        <div className="sf-channel-banner sf-channel-wholesale">
-          <div className="sf-channel-copy">
-            <span className="sf-channel-kicker">源头厂货 · 阶梯批价</span>
-            <h2>工厂与自营仓直采</h2>
-            <p>多规格批量采购 · 阶梯批价 · 同店混批</p>
-            <button
-              type="button"
-              className="sf-channel-cta"
-              onClick={() => onSceneChange("WHOLESALE")}
-            >
-              进入源头批发 ({wholesaleCount})
-              <SfIcon name="arrowRight" size={15} />
-            </button>
-          </div>
-          {wholesaleHighlights.length > 0 && (
-            <div className="sf-channel-picks">
-              {wholesaleHighlights.map((item) => {
-                const imgs = catalogImageIds(item);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="sf-mini-pick"
-                    onClick={() => onSelectProduct(item)}
-                  >
-                    <ProductPhoto
-                      listingId={item.id}
-                      imageId={imgs[0]}
-                      category={item.category}
-                      title={item.title}
-                      className="sf-mini-pick-photo"
-                    />
-                    <span>¥{formatYuan(lowestUnitPriceCents(item))}起</span>
-                  </button>
-                );
-              })}
+      <div className={`sf-hero-showcase${singleHeroChannel ? " is-single" : ""}`}>
+        {capabilities.wholesaleEnabled && (
+          <div className="sf-channel-banner sf-channel-wholesale">
+            <div className="sf-channel-copy">
+              <span className="sf-channel-kicker">源头厂货 · 阶梯批价</span>
+              <h2>工厂与自营仓直采</h2>
+              <p>多规格批量采购 · 阶梯批价 · 同店混批</p>
+              <button
+                type="button"
+                className="sf-channel-cta"
+                onClick={() => onSceneChange("WHOLESALE")}
+              >
+                进入源头批发 ({wholesaleCount})
+                <SfIcon name="arrowRight" size={15} />
+              </button>
             </div>
-          )}
-        </div>
+            {wholesaleHighlights.length > 0 && (
+              <div className="sf-channel-picks">
+                {wholesaleHighlights.map((item) => {
+                  const imgs = catalogImageIds(item);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="sf-mini-pick"
+                      onClick={() => onSelectProduct(item)}
+                    >
+                      <ProductPhoto
+                        listingId={item.id}
+                        imageId={imgs[0]}
+                        category={item.category}
+                        title={item.title}
+                        className="sf-mini-pick-photo"
+                      />
+                      <span>¥{formatYuan(lowestUnitPriceCents(item))}起</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
-        <div className="sf-channel-banner sf-channel-clearance">
-          <div className="sf-channel-copy">
-            <span className="sf-channel-kicker">撤场设备 · 尾货特卖</span>
-            <h2>企业闲置与尾货清仓</h2>
-            <p>实拍成色 · 支持议价与现场看货</p>
-            <button
-              type="button"
-              className="sf-channel-cta sf-channel-cta-clearance"
-              onClick={() => onSceneChange("CLEARANCE")}
-            >
-              进入清仓频道 ({clearanceCount})
-              <SfIcon name="arrowRight" size={15} />
-            </button>
-          </div>
-          {clearanceHighlights.length > 0 && (
-            <div className="sf-channel-picks">
-              {clearanceHighlights.map((item) => {
-                const imgs = catalogImageIds(item);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="sf-mini-pick"
-                    onClick={() => onSelectProduct(item)}
-                  >
-                    <ProductPhoto
-                      listingId={item.id}
-                      imageId={imgs[0]}
-                      category={item.category}
-                      title={item.title}
-                      className="sf-mini-pick-photo"
-                    />
-                    <span>¥{formatYuan(item.priceCents)}</span>
-                  </button>
-                );
-              })}
+        {capabilities.clearanceEnabled && (
+          <div className="sf-channel-banner sf-channel-clearance">
+            <div className="sf-channel-copy">
+              <span className="sf-channel-kicker">撤场设备 · 尾货特卖</span>
+              <h2>企业闲置与尾货清仓</h2>
+              <p>实拍成色 · 支持议价与现场看货</p>
+              <button
+                type="button"
+                className="sf-channel-cta sf-channel-cta-clearance"
+                onClick={() => onSceneChange("CLEARANCE")}
+              >
+                进入清仓频道 ({clearanceCount})
+                <SfIcon name="arrowRight" size={15} />
+              </button>
             </div>
-          )}
-        </div>
+            {clearanceHighlights.length > 0 && (
+              <div className="sf-channel-picks">
+                {clearanceHighlights.map((item) => {
+                  const imgs = catalogImageIds(item);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="sf-mini-pick"
+                      onClick={() => onSelectProduct(item)}
+                    >
+                      <ProductPhoto
+                        listingId={item.id}
+                        imageId={imgs[0]}
+                        category={item.category}
+                        title={item.title}
+                        className="sf-mini-pick-photo"
+                      />
+                      <span>¥{formatYuan(item.priceCents)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <aside className="sf-service-card">
@@ -192,7 +204,7 @@ export function CatalogHeroSection({
           </div>
           <div>
             <strong>{user ? `Hi，${user.login}` : "采购中心"}</strong>
-            <small>批发 · 清仓 · 自提</small>
+            <small>{capabilities.clearanceEnabled ? "批发 · 清仓 · 自提" : "源头批发 · 自提"}</small>
           </div>
         </div>
 
@@ -272,7 +284,7 @@ export function CatalogHeroSection({
           </li>
         </ul>
 
-        {shouldShowOpenShopBanner(user) && (
+        {capabilities.externalMerchantEntryEnabled && shouldShowOpenShopBanner(user) && (
           <button
             type="button"
             className="sf-open-shop-banner"

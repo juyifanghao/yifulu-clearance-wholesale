@@ -21,7 +21,7 @@ def require(condition, message):
 
 # Reviewed exceptions are scoped to the operation and dimension. A new operation defaults to needing evidence.
 PUBLIC = {"/api/catalog", "/api/catalog/{listingId}", "/api/categories", "/api/health",
-          "/api/media/{listingId}/{evidenceId}", "/api/shops/{merchantId}"}
+          "/api/media/{listingId}/{evidenceId}", "/api/shops/{merchantId}", "/api/shops/{merchantId}/logo"}
 ISSUE_SESSION = {"/api/auth/login", "/api/auth/register", "/api/auth/wechat"}
 PROVIDER = {"/api/supplier-api/shipments", "/api/wechat/notify/{accountKey}"}
 DELETE_ACCOUNT = "/api/commands/identity.deleteAccount"

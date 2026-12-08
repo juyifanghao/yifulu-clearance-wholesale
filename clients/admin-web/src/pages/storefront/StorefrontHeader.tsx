@@ -8,6 +8,23 @@ import type {
   StorefrontScene,
 } from "./storefrontTypes";
 import { SfIcon } from "./StorefrontIcons";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  SEARCH_KEYWORD_MAX_LENGTH,
+  clearSearchHistoryAll,
+  loadSearchHistory,
+  removeSearchHistoryTerm,
+  saveSearchHistoryTerm,
+  searchHistoryStorageKey,
+  type StorefrontCapabilities,
+} from "./app/storefrontCatalogRules";
+
+export {
+  SEARCH_KEYWORD_MAX_LENGTH,
+  loadSearchHistory,
+  saveSearchHistoryTerm,
+  searchHistoryStorageKey,
+};
 
 const HOT_KEYWORDS = [
   "奶茶杯",
@@ -18,55 +35,10 @@ const HOT_KEYWORDS = [
   "复印纸",
 ];
 
-const SEARCH_HISTORY_KEY = "yifulu.search.history.v1";
-
-export function loadSearchHistory(): string[] {
-  try {
-    const raw = localStorage.getItem(SEARCH_HISTORY_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
-      .slice(0, 8);
-  } catch {
-    return [];
-  }
-}
-
-export function saveSearchHistoryTerm(term: string): string[] {
-  const clean = term.trim();
-  if (!clean) return loadSearchHistory();
-  const prev = loadSearchHistory().filter((item) => item !== clean);
-  const next = [clean, ...prev].slice(0, 8);
-  try {
-    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota errors
-  }
-  return next;
-}
-
-function removeSearchHistoryTerm(term: string): string[] {
-  const next = loadSearchHistory().filter((item) => item !== term);
-  try {
-    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage errors
-  }
-  return next;
-}
-
-function clearSearchHistoryAll(): void {
-  try {
-    localStorage.removeItem(SEARCH_HISTORY_KEY);
-  } catch {
-    // Ignore storage errors
-  }
-}
-
 export function StorefrontHeader({
   user,
+  userId,
+  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   pageView,
   scene,
   keyword,
@@ -85,6 +57,8 @@ export function StorefrontHeader({
   onLogout,
 }: {
   user: LiveUser | null;
+  userId?: string | null;
+  capabilities?: StorefrontCapabilities;
   pageView: StorefrontPageView;
   scene: StorefrontScene;
   keyword: string;
@@ -102,13 +76,21 @@ export function StorefrontHeader({
   onSwitchWorkspace: (workspace: Workspace, userOverride?: LiveUser | null) => void;
   onLogout: () => void;
 }) {
-  const [historyItems, setHistoryItems] = useState<string[]>(loadSearchHistory);
+  const historyScopeId = userId !== undefined ? userId : (user?.id ?? null);
+  const [historyItems, setHistoryItems] = useState<string[]>(() =>
+    loadSearchHistory(historyScopeId),
+  );
   const [historyOpen, setHistoryOpen] = useState(false);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
 
   const merchantEntry = resolveMerchantEntry(user);
   const hasSupplier = hasSupplierWorkspace(user);
   const hasPlatform = hasPlatformWorkspace(user);
+
+  useEffect(() => {
+    setHistoryItems(loadSearchHistory(historyScopeId));
+    setHistoryOpen(false);
+  }, [historyScopeId]);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -134,14 +116,14 @@ export function StorefrontHeader({
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (keyword.trim()) {
-      setHistoryItems(saveSearchHistoryTerm(keyword));
+      setHistoryItems(saveSearchHistoryTerm(keyword, historyScopeId));
     }
     setHistoryOpen(false);
     onSearchSubmit();
   };
 
   const handlePickKeyword = (kw: string) => {
-    setHistoryItems(saveSearchHistoryTerm(kw));
+    setHistoryItems(saveSearchHistoryTerm(kw, historyScopeId));
     setHistoryOpen(false);
     onHotKeyword(kw);
   };
@@ -239,7 +221,8 @@ export function StorefrontHeader({
                 入驻已驳回 · 重新提交
               </button>
             )}
-            {!merchantEntry.hasMerchantCenter &&
+            {capabilities.externalMerchantEntryEnabled &&
+              !merchantEntry.hasMerchantCenter &&
               !merchantEntry.ownerRejectedMerchant && (
                 <button
                   type="button"
@@ -284,7 +267,11 @@ export function StorefrontHeader({
             <span className="sf-brand-mark">易</span>
             <span className="sf-brand-copy">
               <strong>易富路</strong>
-              <small>源头批发 &amp; 企业清仓</small>
+              <small>
+                {capabilities.clearanceEnabled
+                  ? "源头批发 & 企业清仓"
+                  : "源头批发直采"}
+              </small>
             </span>
           </button>
 
@@ -299,24 +286,28 @@ export function StorefrontHeader({
               >
                 全部货源
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={scene === "WHOLESALE"}
-                className={scene === "WHOLESALE" ? "is-active" : ""}
-                onClick={() => onSceneChange("WHOLESALE")}
-              >
-                源头批发
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={scene === "CLEARANCE"}
-                className={scene === "CLEARANCE" ? "is-active" : ""}
-                onClick={() => onSceneChange("CLEARANCE")}
-              >
-                清仓捡漏
-              </button>
+              {capabilities.wholesaleEnabled && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={scene === "WHOLESALE"}
+                  className={scene === "WHOLESALE" ? "is-active" : ""}
+                  onClick={() => onSceneChange("WHOLESALE")}
+                >
+                  源头批发
+                </button>
+              )}
+              {capabilities.clearanceEnabled && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={scene === "CLEARANCE"}
+                  className={scene === "CLEARANCE" ? "is-active" : ""}
+                  onClick={() => onSceneChange("CLEARANCE")}
+                >
+                  清仓捡漏
+                </button>
+              )}
             </div>
 
             <div className="sf-search-box-rel">
@@ -324,16 +315,21 @@ export function StorefrontHeader({
                 <SfIcon name="search" size={18} className="sf-search-icon" />
                 <input
                   type="text"
+                  maxLength={SEARCH_KEYWORD_MAX_LENGTH}
                   value={keyword}
                   onFocus={() => {
-                    setHistoryItems(loadSearchHistory());
+                    setHistoryItems(loadSearchHistory(historyScopeId));
                     setHistoryOpen(true);
                   }}
-                  onChange={(e) => onKeywordChange(e.target.value)}
+                  onChange={(e) =>
+                    onKeywordChange(
+                      e.target.value.slice(0, SEARCH_KEYWORD_MAX_LENGTH),
+                    )
+                  }
                   placeholder={
                     scene === "CLEARANCE"
                       ? "搜撤场货架、不锈钢设备、断码尾货…"
-                      : scene === "WHOLESALE"
+                      : scene === "WHOLESALE" || !capabilities.clearanceEnabled
                         ? "搜奶茶杯、胶带、五金工具、办公耗材…"
                         : "搜源头批发好货、企业撤场设备、门店耗材…"
                   }
@@ -370,7 +366,7 @@ export function StorefrontHeader({
                       type="button"
                       className="sf-history-clear-all"
                       onClick={() => {
-                        clearSearchHistoryAll();
+                        clearSearchHistoryAll(historyScopeId);
                         setHistoryItems([]);
                         setHistoryOpen(false);
                       }}
@@ -384,6 +380,7 @@ export function StorefrontHeader({
                         <button
                           type="button"
                           className="sf-history-term-btn"
+                          title={term}
                           onClick={() => handlePickKeyword(term)}
                         >
                           {term}
@@ -394,7 +391,10 @@ export function StorefrontHeader({
                           aria-label={`删除历史词 ${term}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            const next = removeSearchHistoryTerm(term);
+                            const next = removeSearchHistoryTerm(
+                              term,
+                              historyScopeId,
+                            );
                             setHistoryItems(next);
                           }}
                         >

@@ -11,6 +11,36 @@ import { defaultVisitDate } from "./productDetailMatrix";
 
 export type ProductInquiryDrawerMode = "none" | "bid" | "visit";
 
+export const MAX_INQUIRY_NOTE_LENGTH = 1000;
+
+export function getLocalTodayIsoDate(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function extractInquiryErrorCode(cause: unknown): string {
+  if (!cause || typeof cause !== "object") return "";
+  const code = (cause as { code?: unknown }).code;
+  if (typeof code === "string" && code.trim()) {
+    return code.trim().toUpperCase();
+  }
+  const msg = (cause as { message?: unknown }).message;
+  if (typeof msg === "string" && /^[A-Z0-9_]+$/.test(msg.trim())) {
+    return msg.trim().toUpperCase();
+  }
+  return "";
+}
+
+export function translateAppointmentError(cause: unknown): string {
+  const code = extractInquiryErrorCode(cause);
+  if (code === "OUT_OF_STOCK" || code === "LOT_ALREADY_SOLD") {
+    return "该清仓货源已售罄或已被预订，暂无法预约看货";
+  }
+  return translateStorefrontError(cause, "预约看货提交失败");
+}
+
 export function ProductInquiryDrawer({
   mode,
   openToken,
@@ -87,9 +117,13 @@ export function ProductInquiryDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [hidden, mode, closeDrawer]);
 
+  const clearanceUnavailable =
+    detail.scene === "CLEARANCE" && detail.available <= 0;
+  const todayIsoDate = getLocalTodayIsoDate();
+
   const submitBid = async (event: FormEvent) => {
     event.preventDefault();
-    if (hidden || submitInFlightRef.current) return;
+    if (hidden || clearanceUnavailable || submitInFlightRef.current) return;
     const qty = isTakeAll
       ? 1
       : snapQuantity(parsedQty || minQty, minQty, stepQty, detail.available);
@@ -97,6 +131,10 @@ export function ProductInquiryDrawer({
       ? `意向总价 ¥${bidPriceYuan.trim()}；`
       : "";
     const message = `${priceHint}${bidNote.trim() || "诚意采购，申请优惠报价"}`;
+    if (message.length > MAX_INQUIRY_NOTE_LENGTH) {
+      setDrawerError("议价备注不能为空且长度不能超过 1000 字");
+      return;
+    }
 
     const runBid = async () => {
       if (submitInFlightRef.current || !activeRef.current) return;
@@ -139,10 +177,24 @@ export function ProductInquiryDrawer({
 
   const submitVisit = async (event: FormEvent) => {
     event.preventDefault();
-    if (hidden || submitInFlightRef.current) return;
+    if (hidden || clearanceUnavailable || submitInFlightRef.current) return;
+    const currentToday = getLocalTodayIsoDate();
+    if (!visitDate || visitDate < currentToday) {
+      setDrawerError("预约看货日期不能早于今天");
+      return;
+    }
     const dt = new Date(`${visitDate}T${visitTime || "10:00"}:00+08:00`);
     if (!Number.isFinite(dt.getTime())) {
       setDrawerError("请选择有效的预约看货日期与时间");
+      return;
+    }
+    if (dt.getTime() <= Date.now()) {
+      setDrawerError("预约看货时间需晚于当前时间");
+      return;
+    }
+    const finalVisitNote = visitNote.trim() || "预约到仓现场验货";
+    if (finalVisitNote.length > MAX_INQUIRY_NOTE_LENGTH) {
+      setDrawerError("留言备注不能为空且长度不能超过 1000 字");
       return;
     }
     const runVisit = async () => {
@@ -154,7 +206,7 @@ export function ProductInquiryDrawer({
         await storefrontApi.requestAppointment(
           detail.id,
           dt.toISOString(),
-          visitNote.trim() || "预约到仓现场验货",
+          finalVisitNote,
         );
         if (!activeRef.current) return;
         onNotify("看货预约已提交，可在“议价与看货”查看接待回复", "success");
@@ -169,7 +221,7 @@ export function ProductInquiryDrawer({
           onNotify(unavailableMsg, "warning");
           return;
         }
-        setDrawerError(translateStorefrontError(cause, "预约看货提交失败"));
+        setDrawerError(translateAppointmentError(cause));
       } finally {
         submitInFlightRef.current = false;
         if (activeRef.current) {
@@ -187,7 +239,7 @@ export function ProductInquiryDrawer({
     await runVisit();
   };
 
-  if (hidden || mode === "none") {
+  if (hidden || clearanceUnavailable || mode === "none") {
     return null;
   }
 
@@ -234,9 +286,15 @@ export function ProductInquiryDrawer({
             </label>
 
             <label className="sf-block-field">
-              <span>采购与提货说明</span>
+              <span className="sf-field-label-row">
+                <span>采购与提货说明</span>
+                <small className="sf-char-counter">
+                  {bidNote.length}/{MAX_INQUIRY_NOTE_LENGTH}
+                </small>
+              </span>
               <input
                 type="text"
+                maxLength={MAX_INQUIRY_NOTE_LENGTH}
                 value={bidNote}
                 onChange={(e) => setBidNote(e.target.value)}
                 placeholder="如：本周可安排车辆自提，诚意求整批底价"
@@ -317,6 +375,7 @@ export function ProductInquiryDrawer({
                 <span>预约日期 *</span>
                 <input
                   type="date"
+                  min={todayIsoDate}
                   value={visitDate}
                   onChange={(e) => setVisitDate(e.target.value)}
                   required
@@ -334,9 +393,15 @@ export function ProductInquiryDrawer({
             </div>
 
             <label className="sf-block-field">
-              <span>到场人数与验货需求</span>
+              <span className="sf-field-label-row">
+                <span>到场人数与验货需求</span>
+                <small className="sf-char-counter">
+                  {visitNote.length}/{MAX_INQUIRY_NOTE_LENGTH}
+                </small>
+              </span>
               <input
                 type="text"
+                maxLength={MAX_INQUIRY_NOTE_LENGTH}
                 value={visitNote}
                 onChange={(e) => setVisitNote(e.target.value)}
                 placeholder="如：2人到场核点层板数量与设备通电状态"

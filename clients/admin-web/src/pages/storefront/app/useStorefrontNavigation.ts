@@ -52,6 +52,7 @@ export function useStorefrontNavigation({
   );
 
   const savedScrollYRef = useRef(0);
+  const savedShopScrollYRef = useRef(0);
   const productOpenEpoch = useRequestEpoch("product-open");
 
   const applyParsedRoute = useCallback((parsed: ParsedStorefrontRoute) => {
@@ -114,10 +115,20 @@ export function useStorefrontNavigation({
     [openShopPage],
   );
 
+  const backToCatalogFromShop = useCallback(() => {
+    suppressMountResetRef.current = false;
+    dispatchRoute({ type: "NAVIGATE_MARKET" });
+    pushStorefrontHash("#market");
+    const targetY = savedScrollYRef.current;
+    window.requestAnimationFrame(() => window.scrollTo(0, targetY));
+  }, [suppressMountResetRef]);
+
   const openProductDetailPage = useCallback(
     (item: CatalogItem, initialAction?: "bid") => {
       suppressMountResetRef.current = false;
-      if (route.pageView !== "product") {
+      if (route.pageView === "shop") {
+        savedShopScrollYRef.current = window.scrollY;
+      } else if (route.pageView !== "product") {
         savedScrollYRef.current = window.scrollY;
       }
       dispatchRoute({ type: "OPEN_PRODUCT_DETAIL", item, initialAction });
@@ -134,9 +145,11 @@ export function useStorefrontNavigation({
 
   const handleCloseProductDetail = useCallback(() => {
     suppressMountResetRef.current = false;
+    let targetY = savedScrollYRef.current;
     if (route.productReturnView === "shop" && route.activeShopId) {
       dispatchRoute({ type: "SET_PAGE_VIEW", pageView: "shop" });
       pushStorefrontHash(`#market/shop/${encodeURIComponent(route.activeShopId)}`);
+      targetY = savedShopScrollYRef.current;
     } else if (route.productReturnView === "buyer-center" && user) {
       dispatchRoute({ type: "SET_PAGE_VIEW", pageView: "buyer-center" });
       pushStorefrontHash(buildBuyerHash(route.buyerTab));
@@ -144,7 +157,6 @@ export function useStorefrontNavigation({
       dispatchRoute({ type: "SET_PAGE_VIEW", pageView: "market" });
       pushStorefrontHash("#market");
     }
-    const targetY = savedScrollYRef.current;
     window.requestAnimationFrame(() => window.scrollTo(0, targetY));
   }, [
     route.activeShopId,
@@ -222,6 +234,7 @@ export function useStorefrontNavigation({
     navigateToMarketHome,
     openShopPage,
     openShopFromCatalog,
+    backToCatalogFromShop,
     openProductDetailPage,
     handleActiveListingChange,
     handleCloseProductDetail,

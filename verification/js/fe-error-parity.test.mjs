@@ -14,7 +14,7 @@ const mini = admin("../mini-program/utils/errors.js");
 // These existing Mini-Program translations have no explicit Web base entry.
 // Compare the exact difference so additions and obsolete exceptions both fail.
 const miniOnly = [
-  "INTERNAL_ERROR", "INVALID_CARRIER", "INVALID_MESSAGE", "INVALID_PICKUP_POINT",
+  "INTERNAL_ERROR", "INVALID_CARRIER", "INVALID_PICKUP_POINT",
   "INVALID_REASON", "INVALID_REQUEST", "INVALID_TRACKING_NO", "INVOICE_ALREADY_ISSUED",
   "LOGIN_REQUIRED", "MISSING_DELIVERY", "REQUEST_TOO_LARGE",
 ];

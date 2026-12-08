@@ -9,7 +9,7 @@
 
   <block wx:else="">
   <view class="search-bar">
-    <input value="{{q}}" placeholder="搜清仓商品/设备" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
+    <input value="{{q}}" maxlength="80" placeholder="搜清仓商品/设备" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
     <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
     <view class="search-btn" bindtap="search">搜索</view>
   </view>

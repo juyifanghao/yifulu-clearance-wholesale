@@ -4,6 +4,8 @@ import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.cart.model.valobj.CartErrorCode;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
+import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
@@ -249,6 +251,8 @@ public final class CartCases {
         validation.requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
         validation.requireActiveDropshipSupplier(tx, offer.merchantId(), offer.fulfillmentMode(), offer.supplierId());
         validateOfferQuantity(tx, offer, quantity);
+        InventoryItem stock = tx.get(InventoryItem.class, listing.stockId());
+        require(stock.available() >= quantity, InventoryErrorCode.OUT_OF_STOCK);
     }
 
     private void validateOfferQuantity(Repository tx, WholesaleOffer offer, int quantity) {

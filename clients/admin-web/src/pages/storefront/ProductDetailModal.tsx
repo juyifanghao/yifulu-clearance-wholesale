@@ -70,6 +70,9 @@ export function ProductDetailModal({
 }) {
   const [activeId, setActiveId] = useState(initialItem.id);
   const activeIdRef = useRef(initialItem.id);
+  const lastValidIdRef = useRef<string>(initialItem.id);
+  const loadSourceRef = useRef<"initial" | "sibling">("initial");
+  const skipFetchIdRef = useRef<string | null>(null);
   const onActiveListingChangeRef = useRef(onActiveListingChange);
   const onListingUnavailableRef = useRef(onListingUnavailable);
 
@@ -104,6 +107,10 @@ export function ProductDetailModal({
     loadedSeq,
   } = detailView;
 
+  const [delistedSiblingIds, setDelistedSiblingIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [siblingNotice, setSiblingNotice] = useState("");
   const [qtyText, setQtyText] = useState(() =>
     String(defaultInitialQty(initialItem)),
   );
@@ -111,7 +118,12 @@ export function ProductDetailModal({
     mode: ProductInquiryDrawerMode;
     openToken: number;
   }>(() => ({
-    mode: initialAction === "bid" && initialItem.negotiable ? "bid" : "none",
+    mode:
+      initialAction === "bid" &&
+      initialItem.negotiable &&
+      initialItem.available > 0
+        ? "bid"
+        : "none",
     openToken: 0,
   }));
 
@@ -136,8 +148,13 @@ export function ProductDetailModal({
 
   useEffect(() => {
     if (initialItem.id === activeIdRef.current) return;
+    loadSourceRef.current = "initial";
+    lastValidIdRef.current = initialItem.id;
+    skipFetchIdRef.current = null;
     activeIdRef.current = initialItem.id;
     setActiveId(initialItem.id);
+    setDelistedSiblingIds(new Set());
+    setSiblingNotice("");
     setDetailView((prev) => ({
       ...prev,
       detail: initialItem,
@@ -145,22 +162,37 @@ export function ProductDetailModal({
     }));
     setPanelState((prev) => ({
       ...prev,
-      mode: initialAction === "bid" && initialItem.negotiable ? "bid" : "none",
+      mode:
+        initialAction === "bid" &&
+        initialItem.negotiable &&
+        initialItem.available > 0
+          ? "bid"
+          : "none",
     }));
   }, [initialItem, initialAction]);
 
   useEffect(() => {
+    if (skipFetchIdRef.current === activeId) {
+      skipFetchIdRef.current = null;
+      return;
+    }
     let cancelled = false;
+    const targetId = activeId;
+    const isSiblingSwitch = loadSourceRef.current === "sibling";
+    const rollbackId = lastValidIdRef.current;
+
     setDetailView((prev) => ({
       ...prev,
       loading: true,
       loadError: "",
-      unavailableReason: "",
+      unavailableReason: isSiblingSwitch ? prev.unavailableReason : "",
     }));
     storefrontApi
-      .loadCatalogDetail(activeId)
+      .loadCatalogDetail(targetId)
       .then((loaded) => {
         if (cancelled) return;
+        loadSourceRef.current = "initial";
+        lastValidIdRef.current = loaded.id;
         activeIdRef.current = loaded.id;
         setDetailView((prev) => ({
           ...prev,
@@ -169,17 +201,36 @@ export function ProductDetailModal({
           loadedSeq: prev.loadedSeq + 1,
         }));
         setQtyText(String(defaultInitialQty(loaded)));
+        if (loaded.scene === "CLEARANCE" && loaded.available <= 0) {
+          setPanelState((prev) =>
+            prev.mode === "none" ? prev : { ...prev, mode: "none" },
+          );
+        }
         onActiveListingChangeRef.current?.(loaded);
       })
       .catch((err) => {
         if (cancelled) return;
         if (isListingUnavailableError(err)) {
+          if (isSiblingSwitch && rollbackId && rollbackId !== targetId) {
+            loadSourceRef.current = "initial";
+            skipFetchIdRef.current = rollbackId;
+            activeIdRef.current = rollbackId;
+            setActiveId(rollbackId);
+            setDelistedSiblingIds((prev) => {
+              const next = new Set(prev);
+              next.add(targetId);
+              return next;
+            });
+            setSiblingNotice("所选规格已下架，请选购其他在售规格");
+            onListingUnavailableRef.current?.(targetId);
+            return;
+          }
           setDetailView((prev) => ({
             ...prev,
             unavailableReason: resolveListingUnavailableMessage(err),
           }));
           setPanelState((prev) => ({ ...prev, mode: "none" }));
-          onListingUnavailableRef.current?.(activeId);
+          onListingUnavailableRef.current?.(targetId);
           return;
         }
         setDetailView((prev) => ({
@@ -286,6 +337,8 @@ export function ProductDetailModal({
               loading={loading}
               loadError={loadError}
               unavailableReason={unavailableReason}
+              delistedSiblingIds={delistedSiblingIds}
+              siblingNotice={siblingNotice}
               itemResetSeq={itemResetSeq}
               loadedSeq={loadedSeq}
               isClearance={isClearance}
@@ -304,7 +357,13 @@ export function ProductDetailModal({
               isLoggedIn={isLoggedIn}
               onQtyTextChange={setQtyText}
               onSelectActiveSku={(listingId) => {
+                if (delistedSiblingIds.has(listingId)) {
+                  setSiblingNotice("所选规格已下架，请选购其他在售规格");
+                  return;
+                }
                 if (listingId !== activeId) {
+                  loadSourceRef.current = "sibling";
+                  setSiblingNotice("");
                   activeIdRef.current = listingId;
                   setActiveId(listingId);
                 }
@@ -314,23 +373,26 @@ export function ProductDetailModal({
               onAddBatchToCart={onAddBatchToCart}
               onListingUnavailable={handleUnavailableFromChild}
               onRequireLogin={onRequireLogin}
-              onOpenBid={() =>
+              onOpenBid={() => {
+                if (isClearance && detail.available <= 0) return;
                 setPanelState((prev) => ({
                   mode: "bid",
                   openToken: prev.openToken + 1,
-                }))
-              }
-              onOpenVisit={() =>
+                }));
+              }}
+              onOpenVisit={() => {
+                if (isClearance && detail.available <= 0) return;
                 setPanelState((prev) => ({
                   mode: "visit",
                   openToken: prev.openToken + 1,
-                }))
-              }
+                }));
+              }}
               onNotify={onNotify}
             />
 
             <ProductDetailShopPanel
               detail={detail}
+              isClearance={isClearance}
               pickupStores={pickupStores}
               onOpenShop={onOpenShop}
             />

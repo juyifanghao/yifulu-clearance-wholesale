@@ -14,6 +14,11 @@ import {
   resolveCatalogFilterFlags,
   type CatalogSellerFilter,
 } from "./catalog/catalogGridModel";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  computeSceneCounts,
+  type StorefrontCapabilities,
+} from "./app/storefrontCatalogRules";
 import { ProductCardGrid } from "./catalog/ProductCardGrid";
 import { CatalogHeroSection } from "./catalog/CatalogHeroSection";
 import { CatalogFilterBar } from "./catalog/CatalogFilterBar";
@@ -25,6 +30,7 @@ export { buildMultiSkuSpuSet, ProductCardGrid };
 /** PC 商城首页目录瘦入口协调组件：装配首屏导览、筛选工具栏与货源结果网格。 */
 export function CatalogGrid({
   user,
+  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   buyerStats,
   categories,
   allItems,
@@ -53,6 +59,7 @@ export function CatalogGrid({
   onRetry,
 }: {
   user: LiveUser | null;
+  capabilities?: StorefrontCapabilities;
   buyerStats: BuyerLiveStats;
   categories: CategoryOption[];
   allItems: CatalogItem[];
@@ -87,6 +94,16 @@ export function CatalogGrid({
     () => buildCatalogSummary(allItems, categories),
     [allItems, categories],
   );
+  const sceneCounts = useMemo(
+    () =>
+      computeSceneCounts(allItems, {
+        selectedCategory,
+        sellerFilter,
+        appliedKeyword: keyword,
+        pickupOnly,
+      }),
+    [allItems, keyword, pickupOnly, selectedCategory, sellerFilter],
+  );
 
   const { heroCollapsed, hasAnyFilter } = resolveCatalogFilterFlags({
     keyword,
@@ -101,14 +118,15 @@ export function CatalogGrid({
       {!heroCollapsed && (
         <CatalogHeroSection
           user={user}
+          capabilities={capabilities}
           buyerStats={buyerStats}
           enabledCategories={summary.enabledCategories}
           countByCategory={summary.countByCategory}
           totalItemCount={allItems.length}
           selectedCategory={selectedCategory}
           pickupOnly={pickupOnly}
-          wholesaleCount={summary.wholesaleCount}
-          clearanceCount={summary.clearanceCount}
+          wholesaleCount={sceneCounts.wholesale}
+          clearanceCount={sceneCounts.clearance}
           wholesaleHighlights={summary.wholesaleHighlights}
           clearanceHighlights={summary.clearanceHighlights}
           onSceneChange={onSceneChange}
@@ -122,11 +140,12 @@ export function CatalogGrid({
       )}
 
       <CatalogFilterBar
+        capabilities={capabilities}
         enabledCategories={summary.enabledCategories}
-        totalItemCount={allItems.length}
+        totalItemCount={sceneCounts.all}
         filteredItemCount={filteredItems.length}
-        wholesaleCount={summary.wholesaleCount}
-        clearanceCount={summary.clearanceCount}
+        wholesaleCount={sceneCounts.wholesale}
+        clearanceCount={sceneCounts.clearance}
         heroCollapsed={heroCollapsed}
         hasAnyFilter={hasAnyFilter}
         scene={scene}

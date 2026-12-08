@@ -8,6 +8,7 @@ import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
@@ -269,6 +270,21 @@ public final class EvidenceCases {
             }
             require(imageIds.contains(evidenceId), CommonErrorCode.NOT_FOUND);
             var evidence = tx.get(Evidence.class, evidenceId);
+            require(evidence.purposeEnum().isProduct(), CommonErrorCode.NOT_FOUND);
+            return evidence;
+        });
+    }
+
+    public Evidence publicShopLogoEvidence(String merchantId) {
+        return runtime.uow().readOnly(tx -> {
+            var merchant = tx.get(Merchant.class, merchantId);
+            require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
+            require(runtime.settings().isSellerTypeAllowed(merchant.sellerType()), CommonErrorCode.NOT_FOUND);
+            var storefront = tx.find(Storefront.class, merchantId)
+                    .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+            require(!storefront.logoRef().isBlank(), CommonErrorCode.NOT_FOUND);
+            var evidence = tx.find(Evidence.class, storefront.logoRef())
+                    .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
             require(evidence.purposeEnum().isProduct(), CommonErrorCode.NOT_FOUND);
             return evidence;
         });

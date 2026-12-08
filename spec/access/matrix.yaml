@@ -2116,6 +2116,16 @@ dedicatedReads:
     statePreconditions: 商家 ACTIVE（非 ACTIVE 返回 404）
     source: market-case/src/main/java/com/yifulu/market/cases/CatalogQueryService.java:178-198
 
+  - id: PUBLIC_SHOP_LOGO
+    method: GET
+    path: /api/shops/{merchantId}/logo
+    authType: PUBLIC
+    allowedScopes: [public]
+    permissions: []
+    resourceOwnership: 仅允许读取 ACTIVE 且卖家类型允许的商家在 Storefront.logoRef 绑定的 PRODUCT 用途店铺 Logo（非商品用途如营业资质返回 404）
+    statePreconditions: 商家 ACTIVE、卖家类型允许、店铺档案存在且 logoRef 指向 PRODUCT 用途凭证（否则返回 404）
+    source: market-case/src/main/java/com/yifulu/market/cases/EvidenceCases.java:278-291
+
   - id: PUBLIC_CATALOG
     method: GET
     path: /api/catalog

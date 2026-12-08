@@ -6,13 +6,18 @@ import {
   matchWholesaleTier,
   snapQuantity,
 } from "../storefrontFormat";
-import { skuLabelOf } from "./productDetailMatrix";
+import { isWholesaleSkuPurchasable, skuLabelOf } from "./productDetailMatrix";
 
 interface ProductSkuMatrixPanelProps {
   activeId: string;
-  detail: Pick<CatalogDetail, "fulfillmentMode" | "deliveryFeeCents">;
+  detail: Pick<
+    CatalogDetail,
+    "fulfillmentMode" | "deliveryFeeCents" | "mixedPolicy"
+  >;
   siblings: SiblingSkuItem[];
   skuDrafts: Record<string, string>;
+  delistedSiblingIds?: ReadonlySet<string>;
+  siblingNotice?: string;
   onSelectActiveSku: (listingId: string) => void;
   onChangeSkuDraft: (listingId: string, value: string) => void;
   onStepSku: (sku: SiblingSkuItem, delta: number) => void;
@@ -24,6 +29,8 @@ export function ProductSkuMatrixPanel({
   detail,
   siblings,
   skuDrafts,
+  delistedSiblingIds,
+  siblingNotice,
   onSelectActiveSku,
   onChangeSkuDraft,
   onStepSku,
@@ -34,6 +41,11 @@ export function ProductSkuMatrixPanel({
       <div className="sf-sku-matrix-head">
         <b>选择规格（{siblings.length} 款）</b>
       </div>
+      {siblingNotice && (
+        <div className="sf-inline-notice" role="status">
+          {siblingNotice}
+        </div>
+      )}
       <div className="sf-sku-matrix-scroll">
         <table className="sf-sku-matrix-table">
           <thead>
@@ -47,11 +59,19 @@ export function ProductSkuMatrixPanel({
           </thead>
           <tbody>
             {siblings.map((sku) => {
-              const rawQty = Math.max(
-                0,
-                Math.floor(Number(skuDrafts[sku.listingId] ?? "0") || 0),
+              const isDelisted = Boolean(delistedSiblingIds?.has(sku.listingId));
+              const purchasable = isWholesaleSkuPurchasable(
+                sku,
+                detail.mixedPolicy,
+                delistedSiblingIds,
               );
-              const soldOut = sku.available <= 0;
+              const soldOut = !purchasable;
+              const rawQty = soldOut
+                ? 0
+                : Math.max(
+                    0,
+                    Math.floor(Number(skuDrafts[sku.listingId] ?? "0") || 0),
+                  );
               const skuTiers = formatTierColumns(
                 sku.tiers,
                 sku.minOrderQty,
@@ -72,6 +92,7 @@ export function ProductSkuMatrixPanel({
                     <button
                       type="button"
                       className="sf-sku-row-name"
+                      disabled={isDelisted}
                       onClick={() => onSelectActiveSku(sku.listingId)}
                     >
                       <b>{skuLabelOf(sku)}</b>
@@ -111,7 +132,7 @@ export function ProductSkuMatrixPanel({
                               className={`sf-sku-tier-chip ${activeTier?.threshold === t.threshold ? "is-hit" : ""}`}
                               onClick={() => {
                                 const snapped = snapQuantity(
-                                  Math.max(sku.minOrderQty || 1, t.threshold),
+                                  Math.max(sku.minOrderQty || 1, t.clickQty),
                                   sku.minOrderQty || 1,
                                   sku.purchaseStep || 1,
                                   sku.available,
@@ -139,8 +160,14 @@ export function ProductSkuMatrixPanel({
                     </span>
                   </td>
                   <td>
-                    {soldOut ? (
+                    {isDelisted ? (
+                      <span className="sf-sku-soldout">已下架</span>
+                    ) : sku.available <= 0 || sku.availability !== "AVAILABLE" ? (
                       <span className="sf-sku-soldout">缺货</span>
+                    ) : soldOut ? (
+                      <span className="sf-sku-soldout">
+                        库存不足（仅剩 {sku.available} {sku.unit}）
+                      </span>
                     ) : (
                       <span className="sf-sku-stock">
                         {sku.available} {sku.unit}
@@ -162,7 +189,7 @@ export function ProductSkuMatrixPanel({
                         min={0}
                         max={sku.available}
                         disabled={soldOut}
-                        value={skuDrafts[sku.listingId] ?? "0"}
+                        value={soldOut ? "0" : (skuDrafts[sku.listingId] ?? "0")}
                         onChange={(e) =>
                           onChangeSkuDraft(sku.listingId, e.target.value)
                         }
