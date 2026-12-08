@@ -1,5 +1,6 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useRef } from "react";
 import type { LiveUser, ToastMessage } from "../types";
+import { useOverlayLayer } from "./Overlays";
 import { Icon } from "./ui";
 
 const MerchantApplyFormCore = lazy(() =>
@@ -23,10 +24,21 @@ export function MerchantResubmitModal({
   onApplied: (updatedUser: LiveUser) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  if (!open || !merchantId) return null;
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const active = Boolean(open && merchantId);
+
+  useOverlayLayer(active, {
+    onEscape: onClose,
+    containerRef: modalRef,
+    trapFocus: true,
+  });
+
+  if (!active) return null;
   return (
     <div className="sf-modal-backdrop" onClick={onClose}>
       <div
+        ref={modalRef}
+        tabIndex={-1}
         className="sf-compact-modal"
         role="dialog"
         aria-modal="true"

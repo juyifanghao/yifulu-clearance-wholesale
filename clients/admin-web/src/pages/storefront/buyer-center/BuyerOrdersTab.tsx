@@ -24,10 +24,15 @@ import type {
   InvoiceModalTarget,
   OrderBucketCounts,
 } from "./buyerCenterModels";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  type StorefrontCapabilities,
+} from "../app/storefrontCatalogRules";
 import { BuyerOrderCard } from "./BuyerOrderCard";
 
 export function BuyerOrdersTab({
   actionGateRef,
+  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   initialOrderBucket,
   orders,
   shipments,
@@ -56,6 +61,7 @@ export function BuyerOrdersTab({
   onNotify,
 }: {
   actionGateRef: MutableRefObject<KeyedActionGate>;
+  capabilities?: StorefrontCapabilities;
   initialOrderBucket: BuyerOrderBucket;
   orders: BuyerOrder[];
   shipments: BuyerShipment[];
@@ -258,7 +264,11 @@ export function BuyerOrdersTab({
           <p>
             {orderSearch.trim()
               ? "请尝试更换关键词或切换到“全部订单”"
-              : "前往源头大市场选购批发好货或企业清仓设备"}
+              : capabilities.wholesaleEnabled && capabilities.clearanceEnabled
+                ? "前往源头大市场选购批发好货或企业清仓设备"
+                : capabilities.clearanceEnabled
+                  ? "前往大市场选购企业清仓好货"
+                  : "前往源头大市场选购批发好货"}
           </p>
           {orderSearch.trim() ? (
             <button

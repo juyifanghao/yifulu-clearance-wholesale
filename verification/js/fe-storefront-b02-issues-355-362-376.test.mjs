@@ -126,6 +126,8 @@ class FakeElement extends FakeNode {
 function createStorage() {
   const map = new Map();
   return {
+    get length() { return map.size; },
+    key(i) { return Array.from(map.keys())[i] ?? null; },
     getItem(k) { return map.has(k) ? map.get(k) : null; },
     setItem(k, v) { map.set(String(k), String(v)); },
     removeItem(k) { map.delete(k); },
@@ -152,6 +154,11 @@ function installFakeDom(t, initialHash = "#market") {
     createComment(text) {
       const n = new FakeNode(8, "#comment");
       n.nodeValue = String(text ?? "");
+      n.ownerDocument = doc;
+      return n;
+    },
+    createDocumentFragment() {
+      const n = new FakeNode(11, "#fragment");
       n.ownerDocument = doc;
       return n;
     },
@@ -228,10 +235,14 @@ function installFakeDom(t, initialHash = "#market") {
     Node: globalThis.Node,
     CustomEvent: globalThis.CustomEvent,
   };
+  const localSt = createStorage();
+  const sessionSt = createStorage();
+  win.localStorage = localSt;
+  win.sessionStorage = sessionSt;
   globalThis.window = win;
   globalThis.document = doc;
-  globalThis.localStorage = createStorage();
-  globalThis.sessionStorage = createStorage();
+  globalThis.localStorage = localSt;
+  globalThis.sessionStorage = sessionSt;
   globalThis.HTMLElement = FakeElement;
   globalThis.Node = FakeNode;
   globalThis.CustomEvent = class CustomEvent {
@@ -308,6 +319,10 @@ describe("B02 Storefront & ShopView fixes (#355, #356, #357, #358, #359, #360, #
     const catalogMod = await runner.import("/src/pages/storefront/CatalogGrid.tsx");
     const shopMod = await runner.import("/src/pages/storefront/ShopView.tsx");
     const appMod = await runner.import("/src/pages/storefront/StorefrontApp.tsx");
+    const mainViewMod = await runner.import("/src/pages/storefront/app/StorefrontMainView.tsx");
+    const cartMod = await runner.import("/src/pages/storefront/CartDrawer.tsx");
+    const buyerCenterMod = await runner.import("/src/pages/storefront/BuyerCenterView.tsx");
+    const sessionGuardMod = await runner.import("/src/services/sessionGuard.ts");
     mods = {
       rules,
       reducer,
@@ -317,6 +332,10 @@ describe("B02 Storefront & ShopView fixes (#355, #356, #357, #358, #359, #360, #
       ProductCardGrid: catalogMod.ProductCardGrid,
       ShopView: shopMod.ShopView,
       StorefrontApp: appMod.StorefrontApp,
+      StorefrontMainView: mainViewMod.StorefrontMainView,
+      CartDrawer: cartMod.CartDrawer,
+      BuyerCenterView: buyerCenterMod.BuyerCenterView,
+      sessionGuardMod,
     };
   });
 
@@ -975,5 +994,240 @@ describe("B02 Storefront & ShopView fixes (#355, #356, #357, #358, #359, #360, #
     );
     assert.match(mainViewSrc, /dispatchFilter\(\{\s*type:\s*"RESET_TO_CATEGORY",\s*category:\s*code\s*\}\)/);
     assert.match(mainViewSrc, /onSelectCategory=\{\(code\)\s*=>\s*\{[\s\S]*?onNavigateToMarket\(\)/);
+  });
+
+  test("#389 (#357 residual): StorefrontApp clears search keyword on logout, user switch, and session expiry while preserving guest-to-login search", async (t) => {
+    const { win, container, createTrackedRoot } = installFakeDom(t, "#market");
+    const items = [
+      {
+        id: "W-1", scene: "WHOLESALE", merchantId: "M-1", merchantName: "自营总仓",
+        sellerType: "SELF_OPERATED", category: "PACKAGING", title: "加厚封箱胶带", priceCents: 1200,
+        available: 100, availability: "AVAILABLE", minOrderQty: 5, deliveryMethods: ["SHIP"],
+      },
+      {
+        id: "W-2", scene: "WHOLESALE", merchantId: "M-1", merchantName: "自营总仓",
+        sellerType: "SELF_OPERATED", category: "TOOLS", title: "工业美工刀", priceCents: 800,
+        available: 80, availability: "AVAILABLE", minOrderQty: 5, deliveryMethods: ["SHIP"],
+      },
+    ];
+    patchObject(t, mods.apiMod.storefrontApi, {
+      hasSessionToken: () => false,
+      fetchStorefrontCapabilities: async () => mods.rules.DEFAULT_STOREFRONT_CAPABILITIES,
+      loadCategories: async () => [],
+      loadCatalog: async () => items,
+      loadCart: async () => ({ items: [], merchantGroups: [] }),
+      loadBuyerOrders: async () => [],
+      loadBuyerQuotes: async () => [],
+      loadBuyerAppointments: async () => [],
+    });
+
+    const userA = { id: "user-a", login: "buyerA", scopes: ["BUYER"], platformRoles: [] };
+    const userB = { id: "user-b", login: "buyerB", scopes: ["BUYER"], platformRoles: [] };
+    let currentUser = userA;
+    const root = createTrackedRoot();
+    const renderApp = async (nextUser, onLogoutImpl = async () => {}) => {
+      currentUser = nextUser;
+      await act(async () => {
+        root.render(
+          createElement(mods.StorefrontApp, {
+            user: currentUser,
+            onUserChange: () => {},
+            onSwitchWorkspace: () => {},
+            onLogout: onLogoutImpl,
+            onNotify: () => {},
+          }),
+        );
+        await flushMicrotasks(12);
+      });
+    };
+
+    // 1. Account A types & submits keyword, then clicks logout -> keywordInput & appliedKeyword clear immediately
+    let logoutTriggered = 0;
+    await renderApp(userA, async () => {
+      logoutTriggered += 1;
+    });
+    const searchInput = () => findAll(container, (el) => el.tagName === "INPUT" && el.getAttribute("aria-label") === "搜索商品关键词")[0];
+    const searchForm = () => findAll(container, (el) => el.tagName === "FORM" && el.className.includes("sf-search-box"))[0];
+    await act(async () => {
+      getReactProps(searchInput()).onFocus();
+      getReactProps(searchInput()).onChange({ target: { value: "胶带" } });
+      await flushMicrotasks(4);
+    });
+    await act(async () => {
+      getReactProps(searchForm()).onSubmit({ preventDefault: () => {} });
+      await flushMicrotasks(6);
+    });
+    assert.equal(searchInput().value, "胶带");
+    assert.equal(findAll(container, (el) => el.className.includes("sf-card-title")).length, 1);
+
+    const logoutBtn = findAll(container, (el) => el.tagName === "BUTTON" && el.className.includes("sf-util-logout"))[0];
+    await act(async () => {
+      getReactProps(logoutBtn).onClick();
+      await flushMicrotasks(6);
+    });
+    assert.equal(logoutTriggered, 1);
+    assert.equal(searchInput().value, "", "onLogout click must clear keywordInput immediately");
+    assert.equal(findAll(container, (el) => el.className.includes("sf-card-title")).length, 2, "onLogout click must clear appliedKeyword immediately");
+    assert.equal(findAll(container, (el) => el.className.includes("sf-search-history-pop")).length, 0);
+    await renderApp(null);
+
+    // 2. Guest search -> login preserves guest search
+    await act(async () => {
+      getReactProps(searchInput()).onChange({ target: { value: "美工刀" } });
+      await flushMicrotasks(4);
+      getReactProps(searchForm()).onSubmit({ preventDefault: () => {} });
+      await flushMicrotasks(6);
+    });
+    assert.equal(searchInput().value, "美工刀");
+    await renderApp(userA);
+    assert.equal(searchInput().value, "美工刀", "guest -> login should preserve guest search keyword");
+
+    // 3. Direct user switch (userA -> userB) clears keyword
+    await renderApp(userB);
+    assert.equal(searchInput().value, "", "switching userA -> userB must clear keywordInput");
+    assert.equal(findAll(container, (el) => el.className.includes("sf-card-title")).length, 2);
+
+    // 4. SESSION_EXPIRED_EVENT clears keyword
+    await act(async () => {
+      getReactProps(searchInput()).onChange({ target: { value: "胶带" } });
+      await flushMicrotasks(4);
+      getReactProps(searchForm()).onSubmit({ preventDefault: () => {} });
+      await flushMicrotasks(6);
+    });
+    assert.equal(findAll(container, (el) => el.className.includes("sf-card-title")).length, 1);
+    await act(async () => {
+      win.dispatchEvent(new CustomEvent(mods.sessionGuardMod.SESSION_EXPIRED_EVENT));
+      await flushMicrotasks(8);
+    });
+    assert.equal(searchInput().value, "", "SESSION_EXPIRED_EVENT must clear keywordInput");
+    assert.equal(findAll(container, (el) => el.className.includes("sf-card-title")).length, 2);
+  });
+
+  test("#389 (#358 residual): Single-scene self-operated mode hides all static clearance & third-party elements", async (t) => {
+    const { resolveStorefrontCapabilities } = mods.rules;
+    const modeACaps = resolveStorefrontCapabilities({
+      enabledScenes: ["WHOLESALE"],
+      allowedSellerTypes: ["SELF_OPERATED"],
+    });
+    const clearanceOnlyCaps = resolveStorefrontCapabilities({
+      enabledScenes: ["CLEARANCE"],
+      allowedSellerTypes: ["SELF_OPERATED"],
+    });
+
+    const { container, createTrackedRoot } = installFakeDom(t, "#market");
+    patchObject(t, mods.apiMod.storefrontApi, {
+      hasSessionToken: () => false,
+      fetchStorefrontCapabilities: async () => modeACaps,
+      loadCategories: async () => [],
+      loadCatalog: async () => [],
+      loadCart: async () => ({ items: [], merchantGroups: [] }),
+      loadBuyerOrders: async () => [],
+      loadBuyerQuotes: async () => [],
+      loadBuyerAppointments: async () => [],
+    });
+
+    const user = { id: "u-389", login: "buyer389", scopes: ["BUYER"], platformRoles: [] };
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(mods.StorefrontApp, {
+          user,
+          onUserChange: () => {},
+          onSwitchWorkspace: () => {},
+          onLogout: async () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(12);
+    });
+
+    const fullText = container.textContent;
+    assert.doesNotMatch(fullText, /议价与看货/);
+    assert.doesNotMatch(fullText, /议价看货/);
+    assert.doesNotMatch(fullText, /企业清仓实拍验货/);
+    assert.doesNotMatch(fullText, /易富路批发清仓网/);
+    assert.doesNotMatch(fullText, /实名核验源头工厂与商行/);
+    assert.doesNotMatch(fullText, /工厂与自营仓直采/);
+    assert.match(fullText, /源头批发阶梯低价/);
+    assert.match(fullText, /平台自营仓直采/);
+    assert.match(fullText, /平台直营主体 · 实名核验直供/);
+    assert.match(fullText, /易富路源头批发网/);
+
+    const kpiGrid = findAll(container, (el) => el.className.includes("sf-user-kpi-grid"))[0];
+    assert.ok(kpiGrid.className.includes("is-three-col"), "KPI grid must use 3-col class when clearance is disabled");
+    assert.equal(findAll(kpiGrid, (el) => el.tagName === "BUTTON").length, 3);
+
+    // Check BuyerCenter login prompt + BuyerCenterView + CartDrawer under single-scene modes
+    await act(async () => {
+      root.render(
+        createElement(mods.StorefrontMainView, {
+          user: null,
+          effectiveSessionChecking: false,
+          capabilities: modeACaps,
+          route: { pageView: "buyer-center", buyerTab: "orders", buyerOrderBucket: "ALL", buyerInquirySubTab: "quotes" },
+          filters: mods.reducer.INITIAL_STOREFRONT_FILTER_STATE,
+          categories: [],
+          allItems: [],
+          filteredItems: [],
+          catalogLoading: false,
+          catalogError: "",
+          buyerStats: { pendingPay: 0, pendingReceive: 0, pendingPickup: 0, activeInquiries: 0 },
+          buyerCenterRefreshKey: 0,
+          cartItemCount: 0,
+          onCloseProductDetail: () => {},
+          onGoHome: () => {},
+          onNavigateToMarket: () => {},
+          onBackToCatalogFromShop: () => {},
+          dispatchFilter: () => {},
+          onOpenShop: () => {},
+          onOpenShopFromCatalog: () => {},
+          onSelectProduct: () => {},
+          onBuyNow: () => {},
+          onAddBatchToCart: async () => {},
+          onActiveListingChange: () => {},
+          onListingUnavailable: () => {},
+          onRequireLogin: () => {},
+          onOpenBuyerCenter: () => {},
+          onBuyerTabChange: () => {},
+          onOpenProductById: () => {},
+          onPayOrder: () => {},
+          onCheckoutWithQuote: () => {},
+          onReorder: async () => {},
+          onBuyerDataChanged: () => {},
+          onOpenAuth: () => {},
+          onOpenShopApply: () => {},
+          onOpenCart: () => {},
+          onQuickAddToCart: async () => {},
+          onRetryCatalog: () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(4);
+    });
+    assert.doesNotMatch(container.textContent, /清仓议价看货/);
+    assert.doesNotMatch(container.textContent, /议价看货/);
+
+    await act(async () => {
+      root.render(
+        createElement(mods.CartDrawer, {
+          open: true,
+          isLoggedIn: true,
+          capabilities: clearanceOnlyCaps,
+          cart: { items: [], merchantGroups: [] },
+          loading: false,
+          onClose: () => {},
+          onCartUpdated: () => {},
+          onReloadCart: async () => {},
+          onOpenShop: () => {},
+          onOpenProductById: () => {},
+          onCheckoutGroup: () => {},
+          onOpenAuth: () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(4);
+    });
+    assert.doesNotMatch(container.textContent, /源头批发/);
+    assert.match(container.textContent, /去逛清仓大市场/);
   });
 });

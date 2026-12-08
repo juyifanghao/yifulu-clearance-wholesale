@@ -27,6 +27,7 @@ import { ProductDetailGallery } from "./product-detail/ProductDetailGallery";
 import { ProductDetailTradePanel } from "./product-detail/ProductDetailTradePanel";
 import { ProductDetailShopPanel } from "./product-detail/ProductDetailShopPanel";
 import { ProductDetailLowerTabs } from "./product-detail/ProductDetailLowerTabs";
+import { useShopLogoRef } from "./product-detail/useShopLogoRef";
 import {
   ProductInquiryDrawer,
   type ProductInquiryDrawerMode,
@@ -248,6 +249,7 @@ export function ProductDetailModal({
     };
   }, [activeId]);
 
+  const shopLogoRef = useShopLogoRef(detail.merchantId);
   const images = useMemo(() => catalogImageIds(detail), [detail]);
   const isClearance = detail.scene === "CLEARANCE";
   const isTakeAll = isClearance && detail.saleMode === "TAKE_ALL";
@@ -392,6 +394,7 @@ export function ProductDetailModal({
 
             <ProductDetailShopPanel
               detail={detail}
+              shopLogoRef={shopLogoRef}
               isClearance={isClearance}
               pickupStores={pickupStores}
               onOpenShop={onOpenShop}

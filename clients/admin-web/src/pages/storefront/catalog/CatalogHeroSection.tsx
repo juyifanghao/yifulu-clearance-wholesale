@@ -118,7 +118,11 @@ export function CatalogHeroSection({
           <div className="sf-channel-banner sf-channel-wholesale">
             <div className="sf-channel-copy">
               <span className="sf-channel-kicker">源头厂货 · 阶梯批价</span>
-              <h2>工厂与自营仓直采</h2>
+              <h2>
+                {capabilities.externalMerchantEntryEnabled
+                  ? "工厂与自营仓直采"
+                  : "平台自营仓直采"}
+              </h2>
               <p>多规格批量采购 · 阶梯批价 · 同店混批</p>
               <button
                 type="button"
@@ -206,12 +210,20 @@ export function CatalogHeroSection({
           </div>
           <div>
             <strong>{user ? `Hi，${user.login}` : "采购中心"}</strong>
-            <small>{capabilities.clearanceEnabled ? "批发 · 清仓 · 自提" : "源头批发 · 自提"}</small>
+            <small>
+              {capabilities.wholesaleEnabled && capabilities.clearanceEnabled
+                ? "批发 · 清仓 · 自提"
+                : capabilities.clearanceEnabled
+                  ? "企业清仓 · 自提"
+                  : "源头批发 · 自提"}
+            </small>
           </div>
         </div>
 
         {user ? (
-          <div className="sf-user-kpi-grid">
+          <div
+            className={`sf-user-kpi-grid${capabilities.clearanceEnabled ? "" : " is-three-col"}`}
+          >
             <button
               type="button"
               onClick={() => onOpenBuyerCenter("orders", "PENDING_PAY")}
@@ -233,22 +245,24 @@ export function CatalogHeroSection({
               <b>{buyerStats.pendingPickup}</b>
               <span>待自提</span>
             </button>
-            <button
-              type="button"
-              onClick={() =>
-                onOpenBuyerCenter(
-                  "quotes",
-                  "ALL",
-                  (buyerStats.pendingQuoteCount ?? 0) === 0 &&
-                    (buyerStats.pendingAppointmentCount ?? 0) > 0
-                    ? "appointments"
-                    : "quotes",
-                )
-              }
-            >
-              <b>{buyerStats.activeInquiries}</b>
-              <span>议价看货</span>
-            </button>
+            {capabilities.clearanceEnabled && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenBuyerCenter(
+                    "quotes",
+                    "ALL",
+                    (buyerStats.pendingQuoteCount ?? 0) === 0 &&
+                      (buyerStats.pendingAppointmentCount ?? 0) > 0
+                      ? "appointments"
+                      : "quotes",
+                  )
+                }
+              >
+                <b>{buyerStats.activeInquiries}</b>
+                <span>议价看货</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="sf-buyer-quick-btns">
@@ -287,7 +301,11 @@ export function CatalogHeroSection({
         <ul className="sf-trust-list">
           <li>
             <SfIcon name="shield" size={14} />
-            <span>实名核验源头工厂与商行</span>
+            <span>
+              {capabilities.externalMerchantEntryEnabled
+                ? "实名核验源头工厂与商行"
+                : "平台直营主体 · 实名核验直供"}
+            </span>
           </li>
           <li>
             <SfIcon name="invoice" size={14} />

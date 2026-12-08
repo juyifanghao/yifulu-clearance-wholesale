@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect } from "react";
 import type { LiveUser, ToastMessage } from "../../../types";
+import type { StorefrontCapabilities } from "./storefrontCatalogRules";
 import type {
   BuyerOrder,
   CartView,
@@ -33,6 +34,7 @@ export interface StorefrontAuthModalState {
 
 export interface StorefrontOverlaysProps {
   user: LiveUser | null;
+  capabilities?: StorefrontCapabilities;
   cartOpen: boolean;
   cart: CartView | null;
   cartLoading: boolean;
@@ -62,6 +64,7 @@ export interface StorefrontOverlaysProps {
 
 export function StorefrontOverlays({
   user,
+  capabilities,
   cartOpen,
   cart,
   cartLoading,
@@ -128,6 +131,7 @@ export function StorefrontOverlays({
           <CartDrawer
             open={cartOpen}
             isLoggedIn={Boolean(user)}
+            capabilities={capabilities}
             cart={cart}
             loading={cartLoading}
             onClose={onCloseCart}

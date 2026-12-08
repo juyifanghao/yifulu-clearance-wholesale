@@ -27,11 +27,19 @@
   overflow: hidden;
 }
 
+.sf-shop-avatar {
+  overflow: hidden;
+}
+
 .sf-shop-logo-img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.sf-user-kpi-grid.is-three-col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .sf-card-soldout-mask.is-insufficient-moq {

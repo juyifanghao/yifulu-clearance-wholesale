@@ -190,6 +190,7 @@ export function StorefrontMainView({
               <BuyerCenterView
                 key={buyerCenterRefreshKey}
                 userId={user.id}
+                capabilities={capabilities}
                 activeTab={route.buyerTab}
                 initialOrderBucket={route.buyerOrderBucket}
                 initialInquirySubTab={route.buyerInquirySubTab}
@@ -209,7 +210,11 @@ export function StorefrontMainView({
             <div className="sf-container sf-cold-loading-wrap">
               <div className="sf-state-box">
                 <h3>请登录后查看买家采购中心</h3>
-                <p>登录后可管理采购订单、清仓议价看货、售后服务、电子发票与收货地址</p>
+                <p>
+                  {capabilities.clearanceEnabled
+                    ? "登录后可管理采购订单、清仓议价看货、售后服务、电子发票与收货地址"
+                    : "登录后可管理采购订单、售后服务、电子发票与收货地址"}
+                </p>
                 <button
                   type="button"
                   className="sf-btn sf-btn-primary"
@@ -282,14 +287,16 @@ export function StorefrontMainView({
           <SfIcon name="truck" size={18} />
           <span>我的订单</span>
         </button>
-        <button
-          type="button"
-          className="sf-float-rail-btn"
-          onClick={() => onOpenBuyerCenter("quotes")}
-        >
-          <SfIcon name="gavel" size={18} />
-          <span>议价看货</span>
-        </button>
+        {capabilities.clearanceEnabled && (
+          <button
+            type="button"
+            className="sf-float-rail-btn"
+            onClick={() => onOpenBuyerCenter("quotes")}
+          >
+            <SfIcon name="gavel" size={18} />
+            <span>议价看货</span>
+          </button>
+        )}
         <button
           type="button"
           className="sf-float-rail-btn"
@@ -303,12 +310,16 @@ export function StorefrontMainView({
       <footer className="sf-footer">
         <div className="sf-container sf-footer-inner">
           <div className="sf-footer-promises">
-            <div>
-              <strong>源头批发阶梯低价</strong>
-            </div>
-            <div>
-              <strong>企业清仓实拍验货</strong>
-            </div>
+            {capabilities.wholesaleEnabled && (
+              <div>
+                <strong>源头批发阶梯低价</strong>
+              </div>
+            )}
+            {capabilities.clearanceEnabled && (
+              <div>
+                <strong>企业清仓实拍验货</strong>
+              </div>
+            )}
             <div>
               <strong>直营门店免邮自提</strong>
             </div>
@@ -317,7 +328,13 @@ export function StorefrontMainView({
             </div>
           </div>
           <div className="sf-footer-copy">
-            <span>易富路批发清仓网</span>
+            <span>
+              {capabilities.wholesaleEnabled && capabilities.clearanceEnabled
+                ? "易富路批发清仓网"
+                : capabilities.clearanceEnabled
+                  ? "易富路企业清仓网"
+                  : "易富路源头批发网"}
+            </span>
           </div>
         </div>
       </footer>

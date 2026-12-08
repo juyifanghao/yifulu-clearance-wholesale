@@ -3,6 +3,7 @@ import { SfIcon } from "../StorefrontIcons";
 
 interface BuyerCenterNavProps {
   activeTab: BuyerCenterTab;
+  clearanceEnabled?: boolean;
   pendingOrdersCount: number;
   pendingInquiriesCount: number;
   onTabChange: (tab: BuyerCenterTab) => void;
@@ -10,6 +11,7 @@ interface BuyerCenterNavProps {
 
 export function BuyerCenterNav({
   activeTab,
+  clearanceEnabled = true,
   pendingOrdersCount,
   pendingInquiriesCount,
   onTabChange,
@@ -26,15 +28,17 @@ export function BuyerCenterNav({
         <span>我的订单</span>
         {pendingOrdersCount > 0 && <em>{pendingOrdersCount}</em>}
       </button>
-      <button
-        type="button"
-        className={activeTab === "quotes" ? "is-active" : ""}
-        onClick={() => onTabChange("quotes")}
-      >
-        <SfIcon name="gavel" size={17} />
-        <span>议价与看货</span>
-        {pendingInquiriesCount > 0 && <em>{pendingInquiriesCount}</em>}
-      </button>
+      {clearanceEnabled && (
+        <button
+          type="button"
+          className={activeTab === "quotes" ? "is-active" : ""}
+          onClick={() => onTabChange("quotes")}
+        >
+          <SfIcon name="gavel" size={17} />
+          <span>议价与看货</span>
+          {pendingInquiriesCount > 0 && <em>{pendingInquiriesCount}</em>}
+        </button>
+      )}
       <button
         type="button"
         className={activeTab === "aftersales" ? "is-active" : ""}

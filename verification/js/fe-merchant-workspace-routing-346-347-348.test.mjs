@@ -125,6 +125,7 @@ class FakeElement extends FakeNode {
     this.value = "";
     this.checked = false;
     this.disabled = false;
+    this.tabIndex = 0;
   }
   get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
   get options() { return findElements(this, (el) => el.tagName === "OPTION"); }
@@ -142,11 +143,15 @@ class FakeElement extends FakeNode {
     const key = String(name).toLowerCase();
     return this._attrs.has(key) ? this._attrs.get(key) : null;
   }
+  hasAttribute(name) {
+    return this._attrs.has(String(name).toLowerCase());
+  }
   removeAttribute(name) {
     const key = String(name).toLowerCase();
     this._attrs.delete(key);
     if (key === "disabled") this.disabled = false;
   }
+  querySelectorAll() { return []; }
   focus() {}
   blur() {}
   scrollIntoView() {}
@@ -875,6 +880,55 @@ describe("P2 B01 Merchant Workspace Routing, Multi-Shop Entry State & Rejected R
     assert.equal(
       findElements(dom.container, (el) => el.tagName === "BUTTON" && el.textContent.includes("修改并重新提交资料")).length,
       0,
+    );
+  });
+
+  test("#389 (#348 residual): MerchantResubmitModal closes on Escape key via useOverlayLayer", async (t) => {
+    const dom = installFakeDom(t, "#merchant");
+    t.mock.method(api, "isLive", () => true);
+    t.mock.method(api, "loadCategories", async () => [{ code: "GENERAL", name: "日用百货" }]);
+    t.mock.method(api, "resource", async () => ({
+      id: "m_esc_348",
+      legalName: "逃逸按键测试厂",
+      categories: ["GENERAL"],
+      qualificationRef: "ev_esc",
+      reason: "测试驳回理由",
+    }));
+
+    await dom.mount(
+      createElement(SupplierShell, {
+        section: "dashboard",
+        merchantName: "逃逸按键测试厂",
+        merchantState: "REJECTED",
+        merchantOwner: true,
+        selectedMerchantId: "m_esc_348",
+        onWorkspaceChange: () => {},
+        onSectionChange: () => {},
+        children: createElement("div", null, "工作台内容"),
+      }),
+    );
+
+    await waitForCondition(() => dom.container.textContent.includes("修改并重新提交资料"));
+    const resubmitBtn = findOne(
+      dom.container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("修改并重新提交资料"),
+      "banner resubmit CTA",
+    );
+    await clickEl(resubmitBtn);
+    await waitForCondition(() => dom.container.textContent.includes("重新提交开店审核"));
+    assert.equal(findElements(dom.container, (el) => el.getAttribute("role") === "dialog").length, 1);
+
+    await act(async () => {
+      const escEvent = new Event("keydown");
+      escEvent.key = "Escape";
+      dom.host.dispatchEvent(escEvent);
+      await flushMicrotasks();
+    });
+
+    assert.equal(
+      findElements(dom.container, (el) => el.getAttribute("role") === "dialog").length,
+      0,
+      "Pressing Escape must close MerchantResubmitModal",
     );
   });
 });
