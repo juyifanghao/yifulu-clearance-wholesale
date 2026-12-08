@@ -29,15 +29,21 @@ import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -60,6 +66,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DashboardProjectionMySqlIT {
     private static final Instant NOW = Instant.parse("2026-06-15T10:00:00Z");
     private static final Pattern JDBC_DB_PATTERN = Pattern.compile("^(jdbc:mysql://[^/]+/)([^?]+)(\\?.*)?$");
+
+    private record CapturedQuery(String sql, List<Object> params) {}
+
+    private record ExplainRow(String table, String accessType, String key, String extra) {}
 
     @FunctionalInterface
     private interface EphemeralDbAction {
@@ -356,6 +366,206 @@ class DashboardProjectionMySqlIT {
         });
     }
 
+    @Test
+    void mysqlAcceptedPaymentsByDayExplainLocksPaymentDrivingTableBeforeAnalyze() throws Exception {
+        withEphemeralV7Database((url, user, password, suffix) -> {
+            var codec = new RecordJsonCodec();
+            var cipher = AggregateEnvelopeCipher.fromDerivedSecret("0123456789abcdef0123456789abcdef", codec, false);
+            String prefix = "exp_" + suffix;
+            String adminId = prefix + "_admin";
+            String m1 = prefix + "_m1";
+            String m2 = prefix + "_m2";
+
+            try (var mysql = new JdbcUnitOfWork(url, user, password, codec, cipher)) {
+                List<Aggregate> fixtures = new ArrayList<>(buildComplexFixtures(prefix, adminId, m1, m2));
+                var line = new OrderLine("line-1", "lst-1", "stk-1", 0L, "五金配件", 1, 10000L, "TIER", "{}", "",
+                        FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
+                var delivery = new Delivery(DeliveryMethod.SHIP, "EXPLAIN验证收货人", "13800000003", "杭州市余杭区", "");
+                for (int i = 0; i < 60; i++) {
+                    String merchant = i < 40 ? m1 : m2;
+                    String payee = i < 40 ? "payee-1" : "payee-2";
+                    Instant created = NOW.minusSeconds((long) (i % 30) * 86400L);
+                    String oid = prefix + "_bulk_o_" + i;
+                    fixtures.add(new TradeOrder(oid, 0, "buyer-1", merchant, "WHOLESALE", List.of(line),
+                            10000L, 0L, 10000L, delivery, payee, "ACTIVE", "PAID", Map.of(), Map.of(),
+                            RefundBudget.empty(), created, created.plusSeconds(3600), SellerType.MERCHANT.name()));
+                    fixtures.add(new PaymentOrder(prefix + "_bulk_p_" + i, 0, "buyer-1", merchant, oid,
+                            "BANK", payee, 10000L, "SUCCEEDED", prefix + "_bulk_ext_" + i, created, 0L));
+                }
+                seedAll(mysql, fixtures);
+            }
+
+            // Verify EXPLAIN immediately after fresh V9 migration + bulk seed, BEFORE any ANALYZE TABLE.
+            verifyAcceptedPaymentsExplainPlans(url, user, password, codec, cipher, NOW, adminId, m1);
+        });
+    }
+
+    static void verifyAcceptedPaymentsExplainPlans(
+            String jdbcUrl,
+            String user,
+            String password,
+            RecordJsonCodec codec,
+            AggregateEnvelopeCipher cipher,
+            Instant now,
+            String adminId,
+            String merchantId)
+            throws Exception {
+        var captured = Collections.synchronizedList(new ArrayList<CapturedQuery>());
+        CapturedQuery platform7d;
+        CapturedQuery platformAll;
+        CapturedQuery merchant7d;
+
+        try (var capturingUow = new JdbcUnitOfWork(
+                () -> captureAcceptedPaymentQueries(DriverManager.getConnection(jdbcUrl, user, password), captured),
+                codec,
+                cipher,
+                null)) {
+            var dash = dashboardService(capturingUow, codec, now);
+
+            captured.clear();
+            var p7d = dash.dashboard(new Actor(adminId), "platform", null, "7d");
+            assertTrue(((Number) p7d.get("paidOrders")).longValue() > 0L, "platform 7d must match paid orders");
+            assertEquals(1, captured.size(), "platform 7d must execute executeAcceptedPaymentsByDay via projection");
+            platform7d = captured.get(0);
+
+            captured.clear();
+            var pAll = dash.dashboard(new Actor(adminId), "platform", null, "all");
+            assertTrue(((Number) pAll.get("paidOrders")).longValue() > 0L, "platform all must match paid orders");
+            assertEquals(1, captured.size(), "platform all must execute executeAcceptedPaymentsByDay via projection");
+            platformAll = captured.get(0);
+
+            captured.clear();
+            var m7d = dash.dashboard(new Actor(adminId), "merchant", merchantId, "7d");
+            assertTrue(((Number) m7d.get("paidOrders")).longValue() > 0L, "merchant 7d must match paid orders");
+            assertEquals(1, captured.size(), "merchant 7d must execute executeAcceptedPaymentsByDay via projection");
+            merchant7d = captured.get(0);
+        }
+
+        try (var conn = DriverManager.getConnection(jdbcUrl, user, password)) {
+            assertExplainDrivesFromPayment(conn, "platform-7d (hinted)", platform7d,
+                    "ix_dash_pay_state_paid_cov", "ix_dash_order_paid_join");
+            assertExplainDrivesFromPayment(conn, "platform-all (hinted)", platformAll,
+                    "ix_dash_pay_state_paid_cov", "ix_dash_order_paid_join");
+            assertExplainDrivesFromPayment(conn, "merchant-7d (hinted)", merchant7d,
+                    "ix_dash_pay_merch_state_paid_cov", "ix_dash_order_paid_join");
+
+            assertExplainDrivesFromPayment(conn, "platform-7d (unhinted fallback)", stripForceIndex(platform7d),
+                    null, null);
+            assertExplainDrivesFromPayment(conn, "platform-all (unhinted fallback)", stripForceIndex(platformAll),
+                    null, null);
+            assertExplainDrivesFromPayment(conn, "merchant-7d (unhinted fallback)", stripForceIndex(merchant7d),
+                    null, null);
+        }
+    }
+
+    private static CapturedQuery stripForceIndex(CapturedQuery query) {
+        return new CapturedQuery(query.sql().replaceAll(" FORCE INDEX \\([^)]+\\)", ""), query.params());
+    }
+
+    private static void assertExplainDrivesFromPayment(
+            Connection conn,
+            String label,
+            CapturedQuery query,
+            String expectedPayKey,
+            String expectedOrderKey)
+            throws SQLException {
+        assertTrue(query.sql().contains("STRAIGHT_JOIN dashboard_order_fact o"),
+                label + " must lock join order via STRAIGHT_JOIN: " + query.sql());
+        assertFalse(query.sql().contains("INNER JOIN"),
+                label + " must not emit INNER JOIN: " + query.sql());
+        List<ExplainRow> plan = explainQuery(conn, query.sql(), query.params());
+        assertEquals(2, plan.size(), label + " expected 2 EXPLAIN rows (p -> o), got: " + plan);
+        ExplainRow first = plan.get(0);
+        ExplainRow second = plan.get(1);
+        assertEquals("p", first.table(),
+                label + " driving table MUST be p (never o), EXPLAIN=" + plan);
+        assertEquals("o", second.table(),
+                label + " joined table MUST be o, EXPLAIN=" + plan);
+        assertTrue("ref".equals(second.accessType()) || "eq_ref".equals(second.accessType()),
+                label + " joined table o must use ref/eq_ref (not ALL/index full scan), EXPLAIN=" + plan);
+        if (expectedPayKey != null) {
+            assertEquals(expectedPayKey, first.key(),
+                    label + " driving table p must use expected covering index, EXPLAIN=" + plan);
+        }
+        if (expectedOrderKey != null) {
+            assertEquals(expectedOrderKey, second.key(),
+                    label + " joined table o must use expected covering join index, EXPLAIN=" + plan);
+        }
+    }
+
+    private static List<ExplainRow> explainQuery(Connection conn, String sql, List<Object> params)
+            throws SQLException {
+        var rows = new ArrayList<ExplainRow>();
+        try (PreparedStatement ps = conn.prepareStatement("EXPLAIN " + sql)) {
+            for (int i = 0; i < params.size(); i++) {
+                Object value = params.get(i);
+                if (value instanceof String s) {
+                    ps.setString(i + 1, s);
+                } else if (value instanceof Long l) {
+                    ps.setLong(i + 1, l);
+                } else {
+                    ps.setObject(i + 1, value);
+                }
+            }
+            try (var rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    rows.add(new ExplainRow(
+                            rs.getString("table"),
+                            rs.getString("type"),
+                            rs.getString("key"),
+                            rs.getString("Extra")));
+                }
+            }
+        }
+        return List.copyOf(rows);
+    }
+
+    private static Connection captureAcceptedPaymentQueries(
+            Connection delegate, List<CapturedQuery> captured) {
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (proxy, method, args) -> {
+                    Object result;
+                    try {
+                        result = method.invoke(delegate, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getTargetException();
+                    }
+                    if ("prepareStatement".equals(method.getName())
+                            && args != null && args.length >= 1
+                            && args[0] instanceof String sql
+                            && sql.startsWith("SELECT p.paid_day,COUNT(*),COALESCE(SUM(p.amount_cents),0)")) {
+                        return capturePreparedStatement((PreparedStatement) result, sql, captured);
+                    }
+                    return result;
+                });
+    }
+
+    private static PreparedStatement capturePreparedStatement(
+            PreparedStatement delegate, String sql, List<CapturedQuery> captured) {
+        var params = new TreeMap<Integer, Object>();
+        return (PreparedStatement) Proxy.newProxyInstance(
+                PreparedStatement.class.getClassLoader(),
+                new Class<?>[]{PreparedStatement.class},
+                (proxy, method, args) -> {
+                    String name = method.getName();
+                    if (("setString".equals(name) || "setLong".equals(name)
+                            || "setInt".equals(name) || "setObject".equals(name))
+                            && args != null && args.length >= 2 && args[0] instanceof Integer idx) {
+                        params.put(idx, args[1]);
+                    } else if ("executeQuery".equals(name)) {
+                        captured.add(new CapturedQuery(
+                                sql, Collections.unmodifiableList(new ArrayList<>(params.values()))));
+                    }
+                    try {
+                        return method.invoke(delegate, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getTargetException();
+                    }
+                });
+    }
+
     private static void insertRawSnapshot(
             Connection conn,
             RecordJsonCodec codec,
@@ -518,11 +728,15 @@ class DashboardProjectionMySqlIT {
     }
 
     private static DashboardQueryService dashboardService(UnitOfWork uow, RecordJsonCodec codec) {
+        return dashboardService(uow, codec, NOW);
+    }
+
+    private static DashboardQueryService dashboardService(UnitOfWork uow, RecordJsonCodec codec, Instant now) {
         var support = new CaseSupport(
                 uow,
                 codec,
                 new SecurityAdapter("0123456789abcdef0123456789abcdef"),
-                Clock.fixed(NOW, ZoneOffset.UTC),
+                Clock.fixed(now, ZoneOffset.UTC),
                 Settings.local());
         return new DashboardQueryService(support);
     }
