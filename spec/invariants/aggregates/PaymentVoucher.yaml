@@ -1,0 +1,81 @@
+code: PaymentVoucher
+context: payment
+sensitive: true
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/PaymentVoucher.java
+state_enum: market-domain/src/main/java/com/yifulu/market/domain/payment/model/valobj/PaymentVoucherState.java
+owner: 提交银行水单的买方用户 ID（UserAccount.id）
+merchant: 收款自营商家 ID（Merchant.id）
+states:
+  - name: SUBMITTED
+    description: 买家已上传银行回单图片等待财务核验（图片上传绝不构成到账事实）
+    source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/valobj/PaymentVoucherState.java:9
+  - name: VERIFIED
+    description: 独立财务核验真实银行流水一致并确认到账（终态）
+    source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/valobj/PaymentVoucherState.java:9
+  - name: REJECTED
+    description: 独立财务核验驳回（如金额不符或未到账；终态，买家在有效期内可重新上传新水单）
+    source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/valobj/PaymentVoucherState.java:9
+  - name: CLOSED
+    description: 随支付单核销或未付关单连带关闭（注：PaymentVoucherState.canReview(true) 仍允许迟到入账核验通过转为 VERIFIED）
+    source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/valobj/PaymentVoucherState.java:9
+terminal:
+  - VERIFIED
+  - REJECTED
+  - CLOSED
+transitions:
+  - from: null
+    to: SUBMITTED
+    trigger_type: command
+    trigger: PAYMENT_VOUCHER
+    guard: 仅自营 BANK 待付支付单、订单在有效支付窗内、1..5 份归属本人且 purpose=PAYMENT 的凭证；首次上传延展核验截止期
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:118-166
+  - from: SUBMITTED
+    to: VERIFIED
+    trigger_type: command
+    trigger: PAYMENT_VERIFY_BANK
+    guard: 独立财务（非买家、非商家成员）approve=true，校验银行流水号唯一认领与金额/收款方/时间一致；同步关闭同支付单其余 SUBMITTED 水单
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:227-282
+  - from: CLOSED
+    to: VERIFIED
+    trigger_type: command
+    trigger: PAYMENT_VERIFY_BANK
+    terminal_exception: true
+    terminal_exception_reason: PaymentVoucherState.canReview(true) 允许已随单关闭的水单在迟到入账核验通过场景下转为 VERIFIED
+    guard: 已随单关闭的水单在迟到入账核验通过时（canReview(true)）仍可推进至 VERIFIED 并触发订单 PAYMENT_EXCEPTION
+    source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/PaymentVoucher.java:40-47
+  - from: SUBMITTED
+    to: REJECTED
+    trigger_type: command
+    trigger: PAYMENT_VERIFY_BANK
+    guard: 独立财务 approve=false 且关联支付单尚未确认实收
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:247-275
+  - from: SUBMITTED
+    to: CLOSED
+    trigger_type: command
+    trigger: PAYMENT_VERIFY_BANK
+    guard: 同支付单另一张水单审核通过时，closeSiblingSubmittedVouchers 自动将本水单置为 CLOSED
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:205-226
+  - from: SUBMITTED
+    to: CLOSED
+    trigger_type: command
+    trigger: PAYMENT_CLOSE_UNPAID
+    guard: 独立财务确认未付款关闭支付单时，批量将关联 SUBMITTED 水单置为 CLOSED
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:465-466
+exits:
+  SUBMITTED:
+    success:
+      status: DEFINED
+      target: VERIFIED
+      mechanism: 独立财务通过 PAYMENT_VERIFY_BANK(approve=true) 核验实收
+    failure:
+      status: DEFINED
+      target: REJECTED
+      mechanism: 独立财务通过 PAYMENT_VERIFY_BANK(approve=false) 驳回水单
+    timeout:
+      status: MISSING_EXIT
+      gap_id: GAP-VOUCHER-01
+      reason: 首次提交水单虽写入 PaymentOrder.verificationDeadlineAt，但 ReliabilityJobs.expire 仅将订单转 CLOSING 而不会自动超时关闭或驳回水单
+    abandon:
+      status: DEFINED
+      target: CLOSED
+      mechanism: 买家取消订单转 CLOSING 后由独立财务调用 PAYMENT_CLOSE_UNPAID 将待审水单批量置为 CLOSED

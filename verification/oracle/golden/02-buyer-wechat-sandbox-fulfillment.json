@@ -1,0 +1,706 @@
+{
+  "scenarioId": "02-buyer-wechat-sandbox-fulfillment",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "actor": "seller",
+      "description": "卖家上传资质图片",
+      "method": "POST",
+      "path": "/api/commands/evidence.upload",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "id": "<FILE_1>",
+          "mediaType": "image/png",
+          "ownerId": "<USR_2>",
+          "purpose": "QUALIFICATION",
+          "sha256": "9b42e674f6ab691b6d821ecabf6e27fdcea46a4ea8054813a6d8ee7c4f496a7f",
+          "sizeBytes": 68,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "upload_qualification"
+    },
+    {
+      "actor": "seller",
+      "description": "卖家上传商品图片",
+      "method": "POST",
+      "path": "/api/commands/evidence.upload",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "id": "<FILE_2>",
+          "mediaType": "image/png",
+          "ownerId": "<USR_2>",
+          "purpose": "PRODUCT",
+          "sha256": "9b42e674f6ab691b6d821ecabf6e27fdcea46a4ea8054813a6d8ee7c4f496a7f",
+          "sizeBytes": 68,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "upload_product_image"
+    },
+    {
+      "actor": "seller",
+      "description": "卖家入驻申请",
+      "method": "POST",
+      "path": "/api/commands/merchant.apply",
+      "response": {
+        "data": {
+          "categories": [
+            "GENERAL"
+          ],
+          "id": "<MER_1>",
+          "legalName": "沙箱微信履约商行",
+          "members": {},
+          "ownerId": "<USR_2>",
+          "payeeRef": "",
+          "qualificationRef": "<FILE_1>",
+          "reason": "",
+          "selfOperated": false,
+          "sellerType": "MERCHANT",
+          "state": "APPLIED",
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "apply_merchant"
+    },
+    {
+      "actor": "reviewer",
+      "description": "平台审核通过商家",
+      "method": "POST",
+      "path": "/api/commands/merchant.review",
+      "response": {
+        "data": {
+          "categories": [
+            "GENERAL"
+          ],
+          "id": "<MER_1>",
+          "legalName": "沙箱微信履约商行",
+          "members": {},
+          "ownerId": "<USR_2>",
+          "payeeRef": "oracle-wx-payee-02",
+          "qualificationRef": "<FILE_1>",
+          "reason": "审核通过",
+          "selfOperated": false,
+          "sellerType": "MERCHANT",
+          "state": "ACTIVE",
+          "version": 1
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "approve_merchant"
+    },
+    {
+      "actor": "seller",
+      "description": "卖家创建批发商品",
+      "method": "POST",
+      "path": "/api/commands/wholesale.create",
+      "response": {
+        "data": {
+          "category": "GENERAL",
+          "deliveryFeeCents": 800,
+          "deliveryMethods": [
+            "SHIP"
+          ],
+          "description": "满20件按1000分计价",
+          "fulfillmentMode": "COMPANY_WAREHOUSE",
+          "id": "<OFF_1>",
+          "images": [
+            "<FILE_2>"
+          ],
+          "merchantId": "<MER_1>",
+          "minOrderQty": 10,
+          "mixedGroupId": "",
+          "purchaseStep": 5,
+          "skuCode": "SKU-WX-02",
+          "specs": {},
+          "spuId": "SPU-WX-02",
+          "supplierCostCents": null,
+          "supplierId": "",
+          "supplierSkuCode": "",
+          "tiers": [
+            {
+              "threshold": 1,
+              "unitPriceCents": 1200
+            },
+            {
+              "threshold": 20,
+              "unitPriceCents": 1000
+            }
+          ],
+          "title": "沙箱微信支付测试耗材",
+          "unit": "件",
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "create_offer"
+    },
+    {
+      "actor": "reviewer",
+      "description": "审核上架批发商品",
+      "method": "POST",
+      "path": "/api/commands/listing.review",
+      "response": {
+        "data": {
+          "contentVersion": 0,
+          "id": "<OFF_1>",
+          "merchantId": "<MER_1>",
+          "publishedAt": "<TIMESTAMP>",
+          "reviewReason": "上架通过",
+          "scene": "WHOLESALE",
+          "state": "PUBLISHED",
+          "stockId": "<OFF_1>",
+          "targetId": "<OFF_1>",
+          "version": 1
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "approve_listing"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家浏览公开批发目录",
+      "method": "GET",
+      "path": "/api/catalog",
+      "query": {
+        "scene": "WHOLESALE"
+      },
+      "response": {
+        "data": {
+          "items": [
+            {
+              "availability": "AVAILABLE",
+              "available": 100,
+              "category": "GENERAL",
+              "contentVersion": 0,
+              "deliveryFeeCents": 800,
+              "deliveryMethods": [
+                "SHIP"
+              ],
+              "description": "满20件按1000分计价",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "id": "<OFF_1>",
+              "images": [
+                "<FILE_2>"
+              ],
+              "listingVersion": 1,
+              "merchantId": "<MER_1>",
+              "merchantName": "沙箱微信履约商行",
+              "minOrderQty": 10,
+              "mixedGroupId": "",
+              "priceCents": 1200,
+              "purchaseStep": 5,
+              "scene": "WHOLESALE",
+              "sellerType": "MERCHANT",
+              "skuCode": "SKU-WX-02",
+              "specs": {},
+              "spuId": "SPU-WX-02",
+              "tiers": [
+                {
+                  "threshold": 1,
+                  "unitPriceCents": 1200
+                },
+                {
+                  "threshold": 20,
+                  "unitPriceCents": 1000
+                }
+              ],
+              "title": "沙箱微信支付测试耗材",
+              "unit": "件"
+            }
+          ],
+          "nextCursor": null
+        },
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 200,
+      "stepId": "browse_catalog_list"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家发起结算预览（20件命中阶梯价1000分+运费800分=20800分）",
+      "method": "POST",
+      "path": "/api/commands/checkout.preview",
+      "response": {
+        "data": {
+          "boundVersions": {
+            "listing:<OFF_1>": 1,
+            "merchant:<MER_1>": 1,
+            "wholesale:<OFF_1>": 0
+          },
+          "delivery": {
+            "address": "浙江省杭州市滨江区网商路699号",
+            "method": "SHIP",
+            "phone": "13800138002",
+            "pickupPointHours": "",
+            "pickupPointId": "",
+            "pickupPointName": "",
+            "pickupPointPhone": "",
+            "receiver": "黄金验收买家"
+          },
+          "expiresAt": "<TIMESTAMP>",
+          "freightCents": 800,
+          "fromCart": false,
+          "goodsCents": 20000,
+          "id": "<CHECKOUT_1>",
+          "lines": [
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":800,\"deliveryMethods\":[\"SHIP\"],\"description\":\"满20件按1000分计价\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_1>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":10,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-WX-02\",\"specs\":{},\"spuId\":\"SPU-WX-02\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1200},{\"threshold\":20,\"unitPriceCents\":1000}],\"title\":\"沙箱微信支付测试耗材\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 20000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "priceBasis": "SKU_TIER_UNIT_1000",
+              "quantity": 20,
+              "quotationId": "",
+              "stockId": "<OFF_1>",
+              "title": "沙箱微信支付测试耗材"
+            }
+          ],
+          "merchantId": "<MER_1>",
+          "ownerId": "<USR_3>",
+          "payeeRef": "oracle-wx-payee-02",
+          "pricingBreakdown": [
+            {
+              "explanation": "命中阶梯 >=20件 单价 1000 分（单SKU起批 10件，步进 5件）",
+              "goodsCents": 20000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "matchedTierThreshold": 20,
+              "minOrderQty": 10,
+              "mixedGroupId": "",
+              "purchaseStep": 5,
+              "quantity": 20,
+              "ruleCode": "TIER_STANDARD",
+              "scene": "WHOLESALE",
+              "unitPriceCents": 1000,
+              "waiveSkuMinimum": false
+            }
+          ],
+          "scene": "WHOLESALE",
+          "totalCents": 20800,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "checkout_preview"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家提交正式交易订单",
+      "method": "POST",
+      "path": "/api/commands/order.place",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "delivery": {
+            "address": "浙江省杭州市滨江区网商路699号",
+            "method": "SHIP",
+            "phone": "13800138002",
+            "pickupPointHours": "",
+            "pickupPointId": "",
+            "pickupPointName": "",
+            "pickupPointPhone": "",
+            "receiver": "黄金验收买家"
+          },
+          "expiresAt": "<TIMESTAMP>",
+          "freightCents": 800,
+          "goodsCents": 20000,
+          "id": "<ORD_1>",
+          "lines": [
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":800,\"deliveryMethods\":[\"SHIP\"],\"description\":\"满20件按1000分计价\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_1>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":10,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-WX-02\",\"specs\":{},\"spuId\":\"SPU-WX-02\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1200},{\"threshold\":20,\"unitPriceCents\":1000}],\"title\":\"沙箱微信支付测试耗材\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 20000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "priceBasis": "SKU_TIER_UNIT_1000",
+              "quantity": 20,
+              "quotationId": "",
+              "stockId": "<OFF_1>",
+              "title": "沙箱微信支付测试耗材"
+            }
+          ],
+          "merchantId": "<MER_1>",
+          "ownerId": "<USR_3>",
+          "payeeRef": "oracle-wx-payee-02",
+          "paymentState": "UNPAID",
+          "received": {},
+          "refundBudget": {
+            "freightHeld": 0,
+            "freightPaid": 0,
+            "frozenByShipment": {},
+            "frozenUnshippedQty": {},
+            "heldCents": {},
+            "heldQty": {},
+            "inTransitRefundedQty": {},
+            "paidCents": {},
+            "paidQty": {},
+            "unshippedRefundedQty": {}
+          },
+          "scene": "WHOLESALE",
+          "sellerType": "MERCHANT",
+          "shipped": {},
+          "state": "PENDING_PAYMENT",
+          "totalCents": 20800,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "place_order"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家创建微信支付意图单",
+      "method": "POST",
+      "path": "/api/commands/payment.create",
+      "response": {
+        "data": {
+          "amountCents": 20800,
+          "channel": "WECHAT",
+          "id": "pay_<ORD_1>",
+          "merchantId": "<MER_1>",
+          "orderId": "<ORD_1>",
+          "ownerId": "<USR_3>",
+          "paidAt": null,
+          "payeeRef": "oracle-wx-payee-02",
+          "prepayRequestedAt": null,
+          "providerTradeNo": null,
+          "refundedCents": 0,
+          "state": "PENDING",
+          "verificationDeadlineAt": null,
+          "version": 0,
+          "voucherDeadlineAt": null
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "create_wechat_payment"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家发起沙箱微信预支付（不直接置订单已付）",
+      "method": "POST",
+      "path": "/api/wechat/prepay",
+      "response": {
+        "data": {
+          "nonceStr": "<NONCE_STR>",
+          "packageValue": "prepay_id=<SIMULATED_OUT_TRADE_1>",
+          "paySign": "SIMULATED-NOT-A-WECHAT-SIGNATURE",
+          "signType": "SIMULATED",
+          "timeStamp": "<EPOCH_SECONDS>"
+        },
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 200,
+      "stepId": "wechat_prepay"
+    },
+    {
+      "actor": "other",
+      "description": "失败分支：无关买家试图触发他人订单的沙箱支付被拒绝",
+      "method": "POST",
+      "path": "/api/wechat/simulator/pay",
+      "response": {
+        "code": "NOT_FOUND",
+        "message": "NOT_FOUND",
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 404,
+      "stepId": "fail_other_buyer_trigger_simulator_pay"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家完成沙箱微信支付成功并经查单事实入账",
+      "method": "POST",
+      "path": "/api/wechat/simulator/pay",
+      "response": {
+        "data": {
+          "amountCents": 20800,
+          "channel": "WECHAT",
+          "id": "pay_<ORD_1>",
+          "merchantId": "<MER_1>",
+          "orderId": "<ORD_1>",
+          "ownerId": "<USR_3>",
+          "paidAt": "<TIMESTAMP>",
+          "payeeRef": "oracle-wx-payee-02",
+          "prepayRequestedAt": "<TIMESTAMP>",
+          "providerTradeNo": "<SIMULATED_TX_1>",
+          "refundedCents": 0,
+          "state": "SUCCEEDED",
+          "verificationDeadlineAt": null,
+          "version": 2,
+          "voucherDeadlineAt": null
+        },
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 200,
+      "stepId": "buyer_trigger_simulator_pay"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家查询订单确认已付款且进入 ACTIVE",
+      "method": "GET",
+      "path": "/api/resources/orders/<ORD_1>",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "delivery": {
+            "address": "浙江省杭州市滨江区网商路699号",
+            "method": "SHIP",
+            "phone": "13800138002",
+            "pickupPointHours": "",
+            "pickupPointId": "",
+            "pickupPointName": "",
+            "pickupPointPhone": "",
+            "receiver": "黄金验收买家"
+          },
+          "expiresAt": "<TIMESTAMP>",
+          "freightCents": 800,
+          "goodsCents": 20000,
+          "id": "<ORD_1>",
+          "lines": [
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":800,\"deliveryMethods\":[\"SHIP\"],\"description\":\"满20件按1000分计价\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_1>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":10,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-WX-02\",\"specs\":{},\"spuId\":\"SPU-WX-02\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1200},{\"threshold\":20,\"unitPriceCents\":1000}],\"title\":\"沙箱微信支付测试耗材\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 20000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "priceBasis": "SKU_TIER_UNIT_1000",
+              "quantity": 20,
+              "quotationId": "",
+              "stockId": "<OFF_1>",
+              "title": "沙箱微信支付测试耗材"
+            }
+          ],
+          "merchantId": "<MER_1>",
+          "ownerId": "<USR_3>",
+          "payeeRef": "oracle-wx-payee-02",
+          "paymentState": "PAID",
+          "received": {},
+          "refundBudget": {
+            "freightHeld": 0,
+            "freightPaid": 0,
+            "frozenByShipment": {},
+            "frozenUnshippedQty": {},
+            "heldCents": {},
+            "heldQty": {},
+            "inTransitRefundedQty": {},
+            "paidCents": {},
+            "paidQty": {},
+            "unshippedRefundedQty": {}
+          },
+          "scene": "WHOLESALE",
+          "sellerType": "MERCHANT",
+          "shipped": {},
+          "state": "ACTIVE",
+          "totalCents": 20800,
+          "version": 1
+        },
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 200,
+      "stepId": "verify_order_paid"
+    },
+    {
+      "actor": "buyer",
+      "description": "失败分支：买家无权替商家创建发货单",
+      "method": "POST",
+      "path": "/api/commands/shipment.create",
+      "response": {
+        "code": "FORBIDDEN",
+        "message": "FORBIDDEN",
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "UNKNOWN"
+      },
+      "status": 403,
+      "stepId": "fail_buyer_cannot_ship"
+    },
+    {
+      "actor": "seller",
+      "description": "商家创建快递发货单",
+      "method": "POST",
+      "path": "/api/commands/shipment.create",
+      "response": {
+        "data": {
+          "carrier": "顺丰速运",
+          "carrierCode": "SF",
+          "dispatchId": "",
+          "externalShipmentNo": "",
+          "fulfillmentMode": "COMPANY_WAREHOUSE",
+          "id": "<SHIP_1>",
+          "inTransitRefunded": {},
+          "merchantId": "<MER_1>",
+          "method": "SHIP",
+          "orderId": "<ORD_1>",
+          "ownerId": "<USR_3>",
+          "pickupExpiresAt": null,
+          "pickupLocation": "",
+          "previousCarrier": "",
+          "previousTrackingNo": "",
+          "quantities": {
+            "<OFF_1>": 20
+          },
+          "received": {},
+          "state": "SHIPPED",
+          "supplierId": "",
+          "trackingCorrectionCount": 0,
+          "trackingNo": "SF-ORACLE-02001",
+          "trackingSource": "OPS_MANUAL",
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "seller_create_shipment"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家确认收货",
+      "method": "POST",
+      "path": "/api/commands/shipment.receive",
+      "response": {
+        "data": {
+          "carrier": "顺丰速运",
+          "carrierCode": "SF",
+          "dispatchId": "",
+          "externalShipmentNo": "",
+          "fulfillmentMode": "COMPANY_WAREHOUSE",
+          "id": "<SHIP_1>",
+          "inTransitRefunded": {},
+          "merchantId": "<MER_1>",
+          "method": "SHIP",
+          "orderId": "<ORD_1>",
+          "ownerId": "<USR_3>",
+          "pickupExpiresAt": null,
+          "pickupLocation": "",
+          "previousCarrier": "",
+          "previousTrackingNo": "",
+          "quantities": {
+            "<OFF_1>": 20
+          },
+          "received": {
+            "<OFF_1>": 20
+          },
+          "state": "RECEIVED",
+          "supplierId": "",
+          "trackingCorrectionCount": 0,
+          "trackingNo": "SF-ORACLE-02001",
+          "trackingSource": "OPS_MANUAL",
+          "version": 1
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "buyer_confirm_receive"
+    },
+    {
+      "actor": "buyer",
+      "description": "查询订单确认最终完结（COMPLETED）",
+      "method": "GET",
+      "path": "/api/resources/orders/<ORD_1>",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "delivery": {
+            "address": "浙江省杭州市滨江区网商路699号",
+            "method": "SHIP",
+            "phone": "13800138002",
+            "pickupPointHours": "",
+            "pickupPointId": "",
+            "pickupPointName": "",
+            "pickupPointPhone": "",
+            "receiver": "黄金验收买家"
+          },
+          "expiresAt": "<TIMESTAMP>",
+          "freightCents": 800,
+          "goodsCents": 20000,
+          "id": "<ORD_1>",
+          "lines": [
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":800,\"deliveryMethods\":[\"SHIP\"],\"description\":\"满20件按1000分计价\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_1>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":10,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-WX-02\",\"specs\":{},\"spuId\":\"SPU-WX-02\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1200},{\"threshold\":20,\"unitPriceCents\":1000}],\"title\":\"沙箱微信支付测试耗材\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 20000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "priceBasis": "SKU_TIER_UNIT_1000",
+              "quantity": 20,
+              "quotationId": "",
+              "stockId": "<OFF_1>",
+              "title": "沙箱微信支付测试耗材"
+            }
+          ],
+          "merchantId": "<MER_1>",
+          "ownerId": "<USR_3>",
+          "payeeRef": "oracle-wx-payee-02",
+          "paymentState": "PAID",
+          "received": {
+            "<OFF_1>": 20
+          },
+          "refundBudget": {
+            "freightHeld": 0,
+            "freightPaid": 0,
+            "frozenByShipment": {},
+            "frozenUnshippedQty": {},
+            "heldCents": {},
+            "heldQty": {},
+            "inTransitRefundedQty": {},
+            "paidCents": {},
+            "paidQty": {},
+            "unshippedRefundedQty": {}
+          },
+          "scene": "WHOLESALE",
+          "sellerType": "MERCHANT",
+          "shipped": {
+            "<OFF_1>": 20
+          },
+          "state": "COMPLETED",
+          "totalCents": 20800,
+          "version": 3
+        },
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 200,
+      "stepId": "verify_order_completed"
+    }
+  ],
+  "title": "买家浏览目录、结算下单、沙箱微信支付、商家发货与确认收货"
+}

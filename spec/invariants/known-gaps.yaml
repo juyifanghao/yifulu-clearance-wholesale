@@ -1,0 +1,332 @@
+# 已识别的状态机缺失出口台账（MISSING_EXIT）
+# 约束：所有聚合规格 YAML 中标记为 status: MISSING_EXIT 的条目必须与本清单严格双向一致。
+# 阶段 0 不修改产品代码；本清单作为阶段 2 后端重建与 TLA+ 模型的必审缺陷基线。
+
+gaps:
+  - id: GAP-TRADE-01
+    aggregate: TradeOrder
+    state: ACTIVE
+    exit: timeout
+    severity: P1
+    summary: 发货后买家长期不确认收货时缺少自动确认收货超时任务，订单永久停留在 ACTIVE
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:148-156
+
+  - id: GAP-TRADE-02
+    aggregate: TradeOrder
+    state: PAYMENT_EXCEPTION
+    exit: timeout
+    severity: P1
+    summary: 迟到/异常付款状态缺少超时告警升级或自动冲正任务，未人工处置将长期滞留并阻塞买家注销
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java:335-370
+
+  - id: GAP-TRADE-03
+    aggregate: TradeOrder
+    state: PAYMENT_EXCEPTION
+    exit: abandon
+    severity: P2
+    summary: 异常付款订单无法主动放弃或关闭，只能由独立财务执行全额异常退款冲正
+    source: market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:231-235
+
+  - id: GAP-AFTERSALES-01
+    aggregate: AfterSalesCase
+    state: APPLIED
+    exit: timeout
+    severity: P0
+    summary: 售后创建时虽写入 reviewDeadline，但 ReliabilityJobs.expire 未扫描 APPLIED 且 windowExpired 未覆盖 APPLIED；商家不审核将永久冻结订单退款预算并阻塞发货/收货/开票/注销
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:153-154
+
+  - id: GAP-AFTERSALES-02
+    aggregate: AfterSalesCase
+    state: DISPUTED
+    exit: timeout
+    severity: P1
+    summary: 平台仲裁阶段缺少超时兜底或自动升级机制，长期不仲裁将持续冻结订单退款预算
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:153-154
+
+  - id: GAP-AFTERSALES-03
+    aggregate: AfterSalesCase
+    state: RETURN_IN_TRANSIT
+    exit: timeout
+    severity: P1
+    summary: 买家寄回退货后若商家长期不验收，无自动确认验收或平台介入超时出口
+    source: market-domain/src/main/java/com/yifulu/market/domain/aftersales/model/aggregate/AfterSalesCase.java:332-341
+
+  - id: GAP-AFTERSALES-04
+    aggregate: AfterSalesCase
+    state: RETURN_IN_TRANSIT
+    exit: abandon
+    severity: P1
+    summary: AfterSalesState.isWithdrawable 排除 RETURN_IN_TRANSIT，买家寄出退货后无法主动撤回，若退货包裹丢失且商家不验收则无退出通道
+    source: market-domain/src/main/java/com/yifulu/market/domain/aftersales/model/valobj/AfterSalesState.java:49-55
+
+  - id: GAP-AFTERSALES-05
+    aggregate: AfterSalesCase
+    state: APPROVED
+    exit: timeout
+    severity: P1
+    summary: 售后审核通过后若商家或财务长期未发起 REFUND_REQUEST，无超时自动建退款单或关闭释放预算出口
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java:286-333
+
+  - id: GAP-AFTERSALES-06
+    aggregate: AfterSalesCase
+    state: REFUNDING
+    exit: timeout
+    severity: P1
+    summary: 进入 REFUNDING 后无独立超时收敛出口，完全依赖关联 RefundOrder 的人工确认/取消或渠道终态
+    source: market-domain/src/main/java/com/yifulu/market/domain/aftersales/model/aggregate/AfterSalesCase.java:314-324
+
+  - id: GAP-REFUND-01
+    aggregate: RefundOrder
+    state: REQUESTED
+    exit: timeout
+    severity: P1
+    summary: 退款申请创建后若财务长期未审批授权，无超时告警升级或自动收敛机制（WechatCompensationJob 刻意跳过 REQUESTED）
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatCompensationJob.java:43-85
+
+  - id: GAP-REFUND-02
+    aggregate: RefundOrder
+    state: UNKNOWN
+    exit: abandon
+    severity: P1
+    summary: 微信退款处于 UNKNOWN 时既禁止 REFUND_CANCEL、禁止 REFUND_CONFIRM，又无法走 WECHAT_REFUND_ABNORMAL_RESOLVE（要求状态为 ABNORMAL）；若渠道配置失效或长期失联，缺少人工核实后转异常的收敛出口
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:440-449
+
+  - id: GAP-REFUND-03
+    aggregate: RefundOrder
+    state: ABNORMAL
+    exit: timeout
+    severity: P1
+    summary: WechatCompensationJob.sweep 仅统计 ABNORMAL 数量并写告警日志，不主动轮询也不超时升级，需人工线下打款收口或取消
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatCompensationJob.java:81-109
+
+  - id: GAP-VOUCHER-01
+    aggregate: PaymentVoucher
+    state: SUBMITTED
+    exit: timeout
+    severity: P1
+    summary: 首次提交水单虽写入 PaymentOrder.verificationDeadlineAt，但 ReliabilityJobs.expire 遇到存在 SUBMITTED 水单的银行支付单仅将订单转 CLOSING，不自动超时驳回或关闭水单
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:148-163
+
+  - id: GAP-SHIPMENT-01
+    aggregate: Shipment
+    state: SHIPPED
+    exit: timeout
+    severity: P1
+    summary: 快递包裹发出后缺少超时自动确认收货机制，买家不手动签收则包裹永久停留 SHIPPED
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:244-296
+
+  - id: GAP-SHIPMENT-02
+    aggregate: Shipment
+    state: PARTIALLY_RECEIVED
+    exit: timeout
+    severity: P1
+    summary: 包裹部分签收后剩余件数缺少超时自动确认收货机制
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:244-296
+
+  - id: GAP-SHIPMENT-03
+    aggregate: Shipment
+    state: READY
+    exit: timeout
+    severity: P1
+    summary: 自提单 pickupExpiresAt 过期后仅在核销/查码时报错 PICKUP_CODE_EXPIRED，无后台任务自动过期关闭，须商家延期或买家走售后退款
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:183-185
+
+  - id: GAP-DISPATCH-01
+    aggregate: FulfillmentDispatch
+    state: PENDING
+    exit: timeout
+    severity: P1
+    summary: 供应商代发派单长期未发货时无超时预警、自动取消或改派供应商机制
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/FulfillmentDispatch.java:118-157
+
+  - id: GAP-DISPATCH-02
+    aggregate: FulfillmentDispatch
+    state: PARTIALLY_SHIPPED
+    exit: timeout
+    severity: P2
+    summary: 供应商部分发货后剩余待发件数缺少超时催发或自动关单出口
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/FulfillmentDispatch.java:118-157
+
+  - id: GAP-QUOTATION-01
+    aggregate: Quotation
+    state: REQUESTED
+    exit: timeout
+    severity: P2
+    summary: 清仓议价单待报价状态无后台超时清理任务，原批次过期后持久化状态仍长期滞留 REQUESTED
+    source: market-domain/src/main/java/com/yifulu/market/domain/quotation/model/aggregate/Quotation.java:57-76
+
+  - id: GAP-QUOTATION-02
+    aggregate: Quotation
+    state: ISSUED
+    exit: timeout
+    severity: P2
+    summary: 已报价议价单超过 expiresAt 后无后台任务持久化推进至终态（QuotationState 无持久化 EXPIRED 常量，仅 validity() 计算只读视图）
+    source: market-domain/src/main/java/com/yifulu/market/domain/quotation/model/aggregate/Quotation.java:57-76
+
+  - id: GAP-QUOTATION-03
+    aggregate: Quotation
+    state: ACCEPTED
+    exit: timeout
+    severity: P2
+    summary: 买家接受报价但未转单超过 expiresAt 后无后台任务持久化关闭
+    source: market-domain/src/main/java/com/yifulu/market/domain/quotation/model/aggregate/Quotation.java:57-76
+
+  - id: GAP-APPOINTMENT-01
+    aggregate: Appointment
+    state: REQUESTED
+    exit: timeout
+    severity: P2
+    summary: 预约看货超过 requestedAt 或清仓批次过期后无后台自动过期关闭任务
+    source: market-case/src/main/java/com/yifulu/market/cases/AppointmentCases.java:100-171
+
+  - id: GAP-APPOINTMENT-02
+    aggregate: Appointment
+    state: ACCEPTED
+    exit: success
+    severity: P2
+    summary: AppointmentState 缺少 COMPLETED/VISITED 终态与到访核销命令，已同意接待的预约单无法正常履约完结
+    source: market-domain/src/main/java/com/yifulu/market/domain/operations/model/valobj/AppointmentState.java:9-10
+
+  - id: GAP-APPOINTMENT-03
+    aggregate: Appointment
+    state: ACCEPTED
+    exit: timeout
+    severity: P2
+    summary: 已同意接待的预约单超过预约时间 requestedAt 后无后台自动归档任务
+    source: market-case/src/main/java/com/yifulu/market/cases/AppointmentCases.java:100-171
+
+  - id: GAP-INVOICE-01
+    aggregate: InvoiceRequest
+    state: REQUESTED
+    exit: timeout
+    severity: P2
+    summary: 财务长期未开具发票时无超时提醒或自动关闭任务，且持续阻塞买家注销账号
+    source: market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:173-206
+
+  - id: GAP-INVOICE-02
+    aggregate: InvoiceRequest
+    state: REQUESTED
+    exit: abandon
+    severity: P2
+    summary: 买家提交开票申请后无主动撤回命令，只能等待财务驳回或订单退款自动退回
+    source: market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:97-143
+
+  - id: GAP-INVOICE-03
+    aggregate: InvoiceRequest
+    state: RED_FLUSH_REQUIRED
+    exit: timeout
+    severity: P1
+    summary: 退款触发待红冲后缺少超时提醒或自动升级机制，长期未红冲将持续阻塞买家注销与重新开票
+    source: market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:228-275
+
+  - id: GAP-INVOICE-04
+    aggregate: InvoiceRequest
+    state: RED_FLUSH_REQUIRED
+    exit: abandon
+    severity: P2
+    summary: 待红冲出于税务合规不允许放弃，且缺少特殊场景作废或人工纠错出口
+    source: market-domain/src/main/java/com/yifulu/market/domain/invoice/model/aggregate/InvoiceRequest.java:242-275
+
+  - id: GAP-INVOICE-05
+    aggregate: InvoiceRequest
+    state: RED_FLUSH_PENDING_VERIFICATION
+    exit: timeout
+    severity: P1
+    summary: 已登记红票但未完成全额红冲金额核验时缺少超时提醒或自动收敛机制
+    source: market-domain/src/main/java/com/yifulu/market/domain/invoice/model/aggregate/InvoiceRequest.java:222-275
+
+  - id: GAP-INVOICE-06
+    aggregate: InvoiceRequest
+    state: RED_FLUSH_PENDING_VERIFICATION
+    exit: abandon
+    severity: P1
+    summary: 首次登记红冲若填错红票号，因 markRedFlushed 强制校验 redFlushInvoiceNo 相等，缺少退回 RED_FLUSH_REQUIRED 更正红票号的出口
+    source: market-domain/src/main/java/com/yifulu/market/domain/invoice/model/aggregate/InvoiceRequest.java:252-258
+
+  - id: GAP-RECEIPT-01
+    aggregate: CommandReceipt
+    state: WaybillPending
+    exit: timeout
+    severity: P1
+    summary: LogisticsQueryCases.issueWaybill 在承运商取号外呼异常/超时后，回执永久滞留 WaybillPending，缺少定时查单补偿或超时回收任务
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:179-210
+
+  - id: GAP-RECEIPT-02
+    aggregate: CommandReceipt
+    state: WaybillPending
+    exit: abandon
+    severity: P1
+    summary: 缺少取消或重置卡死 WaybillPending 回执的命令，同幂等键再次请求永远抛出 WAYBILL_OUTCOME_UNKNOWN
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:166-173
+
+  - id: GAP-MIXED-01
+    aggregate: MixedBatchPolicy
+    state: ACTIVE
+    exit: abandon
+    severity: P2
+    summary: MixedBatchPolicy 领域模型存在 boolean enabled 字段，但全仓无任何停用或修改混批规则的写命令，创建后永远处于启用态
+    source: market-case/src/main/java/com/yifulu/market/cases/WholesaleListingFlow.java:41-73
+
+  - id: GAP-MERCHANT-01
+    aggregate: Merchant
+    state: APPLIED
+    exit: timeout
+    severity: P2
+    summary: 商家准入申请缺少审核超时提醒或自动处理机制
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:112-217
+
+  - id: GAP-MERCHANT-02
+    aggregate: Merchant
+    state: APPLIED
+    exit: abandon
+    severity: P1
+    summary: 商家申请人无法主动撤回待审核入驻申请，且持续占用 merchantOwner 唯一占位并阻塞账号注销
+    source: market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:112-155
+
+  - id: GAP-MERCHANT-03
+    aggregate: Merchant
+    state: SUSPENDED
+    exit: abandon
+    severity: P1
+    summary: 缺少商家永久退店/关店终态，暂停商家永久占用 payeeRef 并阻塞店主注销账号
+    source: market-domain/src/main/java/com/yifulu/market/domain/merchant/model/valobj/MerchantState.java:54-56
+
+  - id: GAP-LISTING-01
+    aggregate: Listing
+    state: PENDING_REVIEW
+    exit: timeout
+    severity: P2
+    summary: 商品待审核挂牌缺少审核超时提醒或自动处理机制
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:70-130
+
+  - id: GAP-LISTING-02
+    aggregate: Listing
+    state: PENDING_REVIEW
+    exit: abandon
+    severity: P2
+    summary: 商家提交商品审核后无法主动撤回待审挂牌（LISTING_SUSPEND 仅允许 PUBLISHED）
+    source: market-domain/src/main/java/com/yifulu/market/domain/catalog/model/aggregate/Listing.java:43-48
+
+  - id: GAP-LISTING-03
+    aggregate: Listing
+    state: PUBLISHED
+    exit: timeout
+    severity: P2
+    summary: 清仓批次超过 expiresAt 过期后缺少后台任务自动将挂牌下架至 SUSPENDED（仅在交易/预约时拦截）
+    source: market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:236-243
+
+  - id: GAP-OUTBOX-01
+    aggregate: OutboxEvent
+    state: DEAD
+    exit: abandon
+    severity: P2
+    summary: OutboxEvent 进入 DEAD 后仍被 ReliabilityJobs.dispatch 按 3600s 周期无限重试，缺少人工归档或丢弃永久毒丸事件的出口
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:86-91
+
+  - id: GAP-WXSHIP-01
+    aggregate: WechatShippingSync
+    state: PENDING
+    exit: timeout
+    severity: P1
+    summary: 当买家 payerOpenId 缺失时 prepareUpload 直接返回 null，既不推进状态也不增加失败计数，同步记录将永久滞留 PENDING
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatShippingSyncCases.java:308-310

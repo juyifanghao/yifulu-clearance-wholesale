@@ -1,0 +1,504 @@
+{
+  "scenarioId": "09-idempotency-replay-and-conflict",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "actor": "seller",
+      "description": "上传资质",
+      "method": "POST",
+      "path": "/api/commands/evidence.upload",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "id": "<FILE_1>",
+          "mediaType": "image/png",
+          "ownerId": "<USR_2>",
+          "purpose": "QUALIFICATION",
+          "sha256": "9b42e674f6ab691b6d821ecabf6e27fdcea46a4ea8054813a6d8ee7c4f496a7f",
+          "sizeBytes": 68,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "upload_qualification"
+    },
+    {
+      "actor": "seller",
+      "description": "上传商品图片",
+      "method": "POST",
+      "path": "/api/commands/evidence.upload",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "id": "<FILE_2>",
+          "mediaType": "image/png",
+          "ownerId": "<USR_2>",
+          "purpose": "PRODUCT",
+          "sha256": "9b42e674f6ab691b6d821ecabf6e27fdcea46a4ea8054813a6d8ee7c4f496a7f",
+          "sizeBytes": 68,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "upload_product_image"
+    },
+    {
+      "actor": "seller",
+      "description": "商家入驻申请",
+      "method": "POST",
+      "path": "/api/commands/merchant.apply",
+      "response": {
+        "data": {
+          "categories": [
+            "GENERAL"
+          ],
+          "id": "<MER_1>",
+          "legalName": "幂等契约验证商行",
+          "members": {},
+          "ownerId": "<USR_2>",
+          "payeeRef": "",
+          "qualificationRef": "<FILE_1>",
+          "reason": "",
+          "selfOperated": false,
+          "sellerType": "MERCHANT",
+          "state": "APPLIED",
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "apply_merchant"
+    },
+    {
+      "actor": "reviewer",
+      "description": "审核通过商家",
+      "method": "POST",
+      "path": "/api/commands/merchant.review",
+      "response": {
+        "data": {
+          "categories": [
+            "GENERAL"
+          ],
+          "id": "<MER_1>",
+          "legalName": "幂等契约验证商行",
+          "members": {},
+          "ownerId": "<USR_2>",
+          "payeeRef": "oracle-idem-payee-09",
+          "qualificationRef": "<FILE_1>",
+          "reason": "核准入驻",
+          "selfOperated": false,
+          "sellerType": "MERCHANT",
+          "state": "ACTIVE",
+          "version": 1
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "approve_merchant"
+    },
+    {
+      "actor": "seller",
+      "description": "创建批发商品",
+      "method": "POST",
+      "path": "/api/commands/wholesale.create",
+      "response": {
+        "data": {
+          "category": "GENERAL",
+          "deliveryFeeCents": 200,
+          "deliveryMethods": [
+            "SHIP"
+          ],
+          "description": "幂等测试商品",
+          "fulfillmentMode": "COMPANY_WAREHOUSE",
+          "id": "<OFF_1>",
+          "images": [
+            "<FILE_2>"
+          ],
+          "merchantId": "<MER_1>",
+          "minOrderQty": 5,
+          "mixedGroupId": "",
+          "purchaseStep": 5,
+          "skuCode": "SKU-IDEM-09",
+          "specs": {},
+          "spuId": "SPU-IDEM-09",
+          "supplierCostCents": null,
+          "supplierId": "",
+          "supplierSkuCode": "",
+          "tiers": [
+            {
+              "threshold": 1,
+              "unitPriceCents": 1000
+            }
+          ],
+          "title": "幂等验证商品",
+          "unit": "件",
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "create_offer"
+    },
+    {
+      "actor": "reviewer",
+      "description": "审核上架商品",
+      "method": "POST",
+      "path": "/api/commands/listing.review",
+      "response": {
+        "data": {
+          "contentVersion": 0,
+          "id": "<OFF_1>",
+          "merchantId": "<MER_1>",
+          "publishedAt": "<TIMESTAMP>",
+          "reviewReason": "上架通过",
+          "scene": "WHOLESALE",
+          "state": "PUBLISHED",
+          "stockId": "<OFF_1>",
+          "targetId": "<OFF_1>",
+          "version": 1
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "approve_listing"
+    },
+    {
+      "actor": "buyer",
+      "description": "生成第 1 张结算报价单（5件）",
+      "method": "POST",
+      "path": "/api/commands/checkout.preview",
+      "response": {
+        "data": {
+          "boundVersions": {
+            "listing:<OFF_1>": 1,
+            "merchant:<MER_1>": 1,
+            "wholesale:<OFF_1>": 0
+          },
+          "delivery": {
+            "address": "杭州市滨江区幂等测试路9号",
+            "method": "SHIP",
+            "phone": "13800138009",
+            "pickupPointHours": "",
+            "pickupPointId": "",
+            "pickupPointName": "",
+            "pickupPointPhone": "",
+            "receiver": "幂等买家"
+          },
+          "expiresAt": "<TIMESTAMP>",
+          "freightCents": 200,
+          "fromCart": false,
+          "goodsCents": 5000,
+          "id": "<CHECKOUT_1>",
+          "lines": [
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":200,\"deliveryMethods\":[\"SHIP\"],\"description\":\"幂等测试商品\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_1>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":5,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-IDEM-09\",\"specs\":{},\"spuId\":\"SPU-IDEM-09\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1000}],\"title\":\"幂等验证商品\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 5000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "priceBasis": "SKU_TIER_UNIT_1000",
+              "quantity": 5,
+              "quotationId": "",
+              "stockId": "<OFF_1>",
+              "title": "幂等验证商品"
+            }
+          ],
+          "merchantId": "<MER_1>",
+          "ownerId": "<USR_3>",
+          "payeeRef": "oracle-idem-payee-09",
+          "pricingBreakdown": [
+            {
+              "explanation": "命中阶梯 >=1件 单价 1000 分（单SKU起批 5件，步进 5件）",
+              "goodsCents": 5000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "matchedTierThreshold": 1,
+              "minOrderQty": 5,
+              "mixedGroupId": "",
+              "purchaseStep": 5,
+              "quantity": 5,
+              "ruleCode": "TIER_STANDARD",
+              "scene": "WHOLESALE",
+              "unitPriceCents": 1000,
+              "waiveSkuMinimum": false
+            }
+          ],
+          "scene": "WHOLESALE",
+          "totalCents": 5200,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "create_quote_1"
+    },
+    {
+      "actor": "buyer",
+      "description": "生成第 2 张结算报价单（10件，用于构造同键异体冲突）",
+      "method": "POST",
+      "path": "/api/commands/checkout.preview",
+      "response": {
+        "data": {
+          "boundVersions": {
+            "listing:<OFF_1>": 1,
+            "merchant:<MER_1>": 1,
+            "wholesale:<OFF_1>": 0
+          },
+          "delivery": {
+            "address": "杭州市滨江区幂等测试路9号",
+            "method": "SHIP",
+            "phone": "13800138009",
+            "pickupPointHours": "",
+            "pickupPointId": "",
+            "pickupPointName": "",
+            "pickupPointPhone": "",
+            "receiver": "幂等买家"
+          },
+          "expiresAt": "<TIMESTAMP>",
+          "freightCents": 200,
+          "fromCart": false,
+          "goodsCents": 10000,
+          "id": "<CHECKOUT_2>",
+          "lines": [
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":200,\"deliveryMethods\":[\"SHIP\"],\"description\":\"幂等测试商品\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_1>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":5,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-IDEM-09\",\"specs\":{},\"spuId\":\"SPU-IDEM-09\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1000}],\"title\":\"幂等验证商品\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 10000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "priceBasis": "SKU_TIER_UNIT_1000",
+              "quantity": 10,
+              "quotationId": "",
+              "stockId": "<OFF_1>",
+              "title": "幂等验证商品"
+            }
+          ],
+          "merchantId": "<MER_1>",
+          "ownerId": "<USR_3>",
+          "payeeRef": "oracle-idem-payee-09",
+          "pricingBreakdown": [
+            {
+              "explanation": "命中阶梯 >=1件 单价 1000 分（单SKU起批 5件，步进 5件）",
+              "goodsCents": 10000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "matchedTierThreshold": 1,
+              "minOrderQty": 5,
+              "mixedGroupId": "",
+              "purchaseStep": 5,
+              "quantity": 10,
+              "ruleCode": "TIER_STANDARD",
+              "scene": "WHOLESALE",
+              "unitPriceCents": 1000,
+              "waiveSkuMinimum": false
+            }
+          ],
+          "scene": "WHOLESALE",
+          "totalCents": 10200,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "create_quote_2"
+    },
+    {
+      "actor": "buyer",
+      "description": "首次使用共享 Idempotency-Key 下单（replayed=false）",
+      "method": "POST",
+      "path": "/api/commands/order.place",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "delivery": {
+            "address": "杭州市滨江区幂等测试路9号",
+            "method": "SHIP",
+            "phone": "13800138009",
+            "pickupPointHours": "",
+            "pickupPointId": "",
+            "pickupPointName": "",
+            "pickupPointPhone": "",
+            "receiver": "幂等买家"
+          },
+          "expiresAt": "<TIMESTAMP>",
+          "freightCents": 200,
+          "goodsCents": 5000,
+          "id": "<ORD_1>",
+          "lines": [
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":200,\"deliveryMethods\":[\"SHIP\"],\"description\":\"幂等测试商品\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_1>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":5,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-IDEM-09\",\"specs\":{},\"spuId\":\"SPU-IDEM-09\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1000}],\"title\":\"幂等验证商品\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 5000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "priceBasis": "SKU_TIER_UNIT_1000",
+              "quantity": 5,
+              "quotationId": "",
+              "stockId": "<OFF_1>",
+              "title": "幂等验证商品"
+            }
+          ],
+          "merchantId": "<MER_1>",
+          "ownerId": "<USR_3>",
+          "payeeRef": "oracle-idem-payee-09",
+          "paymentState": "UNPAID",
+          "received": {},
+          "refundBudget": {
+            "freightHeld": 0,
+            "freightPaid": 0,
+            "frozenByShipment": {},
+            "frozenUnshippedQty": {},
+            "heldCents": {},
+            "heldQty": {},
+            "inTransitRefundedQty": {},
+            "paidCents": {},
+            "paidQty": {},
+            "unshippedRefundedQty": {}
+          },
+          "scene": "WHOLESALE",
+          "sellerType": "MERCHANT",
+          "shipped": {},
+          "state": "PENDING_PAYMENT",
+          "totalCents": 5200,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "place_order_first"
+    },
+    {
+      "actor": "buyer",
+      "description": "相同 Idempotency-Key + 相同请求体重放，返回同一订单且 replayed=true",
+      "method": "POST",
+      "path": "/api/commands/order.place",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "delivery": {
+            "address": "杭州市滨江区幂等测试路9号",
+            "method": "SHIP",
+            "phone": "13800138009",
+            "pickupPointHours": "",
+            "pickupPointId": "",
+            "pickupPointName": "",
+            "pickupPointPhone": "",
+            "receiver": "幂等买家"
+          },
+          "expiresAt": "<TIMESTAMP>",
+          "freightCents": 200,
+          "goodsCents": 5000,
+          "id": "<ORD_1>",
+          "lines": [
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":200,\"deliveryMethods\":[\"SHIP\"],\"description\":\"幂等测试商品\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_1>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":5,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-IDEM-09\",\"specs\":{},\"spuId\":\"SPU-IDEM-09\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1000}],\"title\":\"幂等验证商品\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 5000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "priceBasis": "SKU_TIER_UNIT_1000",
+              "quantity": 5,
+              "quotationId": "",
+              "stockId": "<OFF_1>",
+              "title": "幂等验证商品"
+            }
+          ],
+          "merchantId": "<MER_1>",
+          "ownerId": "<USR_3>",
+          "payeeRef": "oracle-idem-payee-09",
+          "paymentState": "UNPAID",
+          "received": {},
+          "refundBudget": {
+            "freightHeld": 0,
+            "freightPaid": 0,
+            "frozenByShipment": {},
+            "frozenUnshippedQty": {},
+            "heldCents": {},
+            "heldQty": {},
+            "inTransitRefundedQty": {},
+            "paidCents": {},
+            "paidQty": {},
+            "unshippedRefundedQty": {}
+          },
+          "scene": "WHOLESALE",
+          "sellerType": "MERCHANT",
+          "shipped": {},
+          "state": "PENDING_PAYMENT",
+          "totalCents": 5200,
+          "version": 0
+        },
+        "replayed": true,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "place_order_replay_same_body"
+    },
+    {
+      "actor": "buyer",
+      "description": "只读查询命令回执接口确认 COMMITTED 权威结果",
+      "method": "GET",
+      "path": "/api/command-receipts",
+      "query": {
+        "command": "order.place",
+        "key": "oracle-idempotency-shared-key-009",
+        "quoteId": "<CHECKOUT_1>"
+      },
+      "response": {
+        "data": {
+          "command": "order.place",
+          "committedAt": "<TIMESTAMP>",
+          "idempotencyKey": "oracle-idempotency-shared-key-009",
+          "quoteStatus": null,
+          "resultId": "<ORD_1>",
+          "resultState": "PENDING_PAYMENT",
+          "resultType": "TradeOrder",
+          "serverNow": "<TIMESTAMP>",
+          "status": "COMMITTED"
+        },
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 200,
+      "stepId": "query_command_receipt"
+    },
+    {
+      "actor": "buyer",
+      "description": "失败分支：相同 Idempotency-Key 但携带不同请求体（quote2Id）返回 409 冲突",
+      "method": "POST",
+      "path": "/api/commands/order.place",
+      "response": {
+        "code": "IDEMPOTENCY_CONFLICT",
+        "message": "IDEMPOTENCY_CONFLICT",
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "UNKNOWN"
+      },
+      "status": 409,
+      "stepId": "fail_same_key_different_body_conflict"
+    }
+  ],
+  "title": "写命令幂等重放（replayed=true）与同键异体冲突（IDEMPOTENCY_CONFLICT）"
+}

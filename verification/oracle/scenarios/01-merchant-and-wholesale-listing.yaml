@@ -1,0 +1,186 @@
+id: 01-merchant-and-wholesale-listing
+title: 商家入驻申请、平台审核、创建批发商品与审核上架
+description: >
+  覆盖商家准入与批发商品上架完整链路，并包含 3 个失败分支：
+  未过审商家禁止建品、卖家禁止自审准入、过期版本号审核商品被拒绝。
+
+actors:
+  - name: seller
+  - name: reviewer
+    platformRoles: [REVIEWER]
+
+steps:
+  - id: upload_qualification
+    description: 卖家上传营业执照资质图片
+    actor: seller
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: image/png
+      base64: ${fixtures.pngBase64}
+      purpose: QUALIFICATION
+    expectStatus: 200
+    save:
+      qualificationId: data.id
+
+  - id: upload_product_image
+    description: 卖家上传商品展示图片
+    actor: seller
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: image/png
+      base64: ${fixtures.pngBase64}
+      purpose: PRODUCT
+    expectStatus: 200
+    save:
+      productImgId: data.id
+
+  - id: apply_merchant
+    description: 卖家提交商家入驻申请
+    actor: seller
+    method: POST
+    path: /api/commands/merchant.apply
+    body:
+      legalName: 黄金场景批发商行
+      qualificationRef: ${qualificationId}
+      categories: [GENERAL, PACKAGING]
+    expectStatus: 200
+    save:
+      merchantId: data.id
+    assert:
+      - path: data.state
+        equals: APPLIED
+
+  - id: fail_create_wholesale_before_approval
+    description: 失败分支：未过审商家尝试创建批发商品被拒绝
+    actor: seller
+    method: POST
+    path: /api/commands/wholesale.create
+    body:
+      merchantId: ${merchantId}
+      spuId: SPU-UNAPPROVED-01
+      skuCode: SKU-UNAPPROVED-01
+      title: 未过审测试商品
+      category: GENERAL
+      unit: 箱
+      minOrderQty: 10
+      purchaseStep: 5
+      tiers:
+        - threshold: 1
+          unitPriceCents: 2000
+      mixedGroupId: ""
+      deliveryMethods: [SHIP]
+      deliveryFeeCents: 500
+      description: 尚未通过准入的商家不应建品
+      images: ["${productImgId}"]
+      stock: 50
+    expectStatus: 422
+    assert:
+      - path: code
+        equals: MERCHANT_NOT_ACTIVE
+
+  - id: fail_seller_self_review_merchant
+    description: 失败分支：卖家不能自审入驻申请
+    actor: seller
+    method: POST
+    path: /api/commands/merchant.review
+    body:
+      merchantId: ${merchantId}
+      approve: true
+      reason: 卖家违规自审
+      payeeRef: oracle-merchant-payee-01
+    expectStatus: 403
+    assert:
+      - path: code
+        equals: FORBIDDEN
+
+  - id: review_merchant_approve
+    description: 独立审核员审核通过商家准入
+    actor: reviewer
+    method: POST
+    path: /api/commands/merchant.review
+    body:
+      merchantId: ${merchantId}
+      approve: true
+      reason: 资质齐全，核准入驻
+      payeeRef: oracle-merchant-payee-01
+      sellerType: MERCHANT
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: ACTIVE
+      - path: data.sellerType
+        equals: MERCHANT
+
+  - id: create_wholesale_offer
+    description: 商家创建阶梯价批发商品
+    actor: seller
+    method: POST
+    path: /api/commands/wholesale.create
+    body:
+      merchantId: ${merchantId}
+      spuId: SPU-ORACLE-01
+      skuCode: SKU-ORACLE-01
+      title: 黄金场景加厚瓦楞纸箱
+      category: PACKAGING
+      unit: 箱
+      minOrderQty: 10
+      purchaseStep: 5
+      tiers:
+        - threshold: 1
+          unitPriceCents: 1800
+        - threshold: 50
+          unitPriceCents: 1500
+      mixedGroupId: ""
+      deliveryMethods: [SHIP]
+      deliveryFeeCents: 600
+      description: 10箱起订，每步5箱，满50箱享批发阶梯价
+      images: ["${productImgId}"]
+      stock: 200
+    expectStatus: 200
+    save:
+      offerId: data.id
+      offerVersion: data.version
+
+  - id: fail_review_listing_stale_version
+    description: 失败分支：商品审核携带不匹配版本号被拒绝
+    actor: reviewer
+    method: POST
+    path: /api/commands/listing.review
+    body:
+      listingId: ${offerId}
+      expectedContentVersion: 99
+      approve: true
+      reason: 错误版本号审核
+    expectStatus: 409
+    assert:
+      - path: code
+        equals: CONTENT_VERSION_CONFLICT
+
+  - id: review_listing_approve
+    description: 独立审核员按正确版本号审核通过并上架商品
+    actor: reviewer
+    method: POST
+    path: /api/commands/listing.review
+    body:
+      listingId: ${offerId}
+      expectedContentVersion: ${offerVersion}
+      approve: true
+      reason: 商品图文与阶梯价核对通过
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: PUBLISHED
+
+  - id: query_public_catalog_detail
+    description: 公开目录查询已上架批发商品详情
+    actor: anonymous
+    method: GET
+    path: /api/catalog/${offerId}
+    expectStatus: 200
+    assert:
+      - path: data.id
+        equals: ${offerId}
+      - path: data.available
+        equals: 200

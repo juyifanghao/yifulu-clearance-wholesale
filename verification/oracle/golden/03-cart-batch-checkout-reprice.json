@@ -1,0 +1,886 @@
+{
+  "scenarioId": "03-cart-batch-checkout-reprice",
+  "schemaVersion": 1,
+  "steps": [
+    {
+      "actor": "seller",
+      "description": "上传商家资质",
+      "method": "POST",
+      "path": "/api/commands/evidence.upload",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "id": "<FILE_1>",
+          "mediaType": "image/png",
+          "ownerId": "<USR_2>",
+          "purpose": "QUALIFICATION",
+          "sha256": "9b42e674f6ab691b6d821ecabf6e27fdcea46a4ea8054813a6d8ee7c4f496a7f",
+          "sizeBytes": 68,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "upload_qualification"
+    },
+    {
+      "actor": "seller",
+      "description": "上传商品图片",
+      "method": "POST",
+      "path": "/api/commands/evidence.upload",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "id": "<FILE_2>",
+          "mediaType": "image/png",
+          "ownerId": "<USR_2>",
+          "purpose": "PRODUCT",
+          "sha256": "9b42e674f6ab691b6d821ecabf6e27fdcea46a4ea8054813a6d8ee7c4f496a7f",
+          "sizeBytes": 68,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "upload_product_image"
+    },
+    {
+      "actor": "seller",
+      "description": "商家入驻申请",
+      "method": "POST",
+      "path": "/api/commands/merchant.apply",
+      "response": {
+        "data": {
+          "categories": [
+            "GENERAL"
+          ],
+          "id": "<MER_1>",
+          "legalName": "进货车调价批发商",
+          "members": {},
+          "ownerId": "<USR_2>",
+          "payeeRef": "",
+          "qualificationRef": "<FILE_1>",
+          "reason": "",
+          "selfOperated": false,
+          "sellerType": "MERCHANT",
+          "state": "APPLIED",
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "apply_merchant"
+    },
+    {
+      "actor": "reviewer",
+      "description": "审核通过商家",
+      "method": "POST",
+      "path": "/api/commands/merchant.review",
+      "response": {
+        "data": {
+          "categories": [
+            "GENERAL"
+          ],
+          "id": "<MER_1>",
+          "legalName": "进货车调价批发商",
+          "members": {},
+          "ownerId": "<USR_2>",
+          "payeeRef": "oracle-cart-payee-03",
+          "qualificationRef": "<FILE_1>",
+          "reason": "审核通过",
+          "selfOperated": false,
+          "sellerType": "MERCHANT",
+          "state": "ACTIVE",
+          "version": 1
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "approve_merchant"
+    },
+    {
+      "actor": "seller",
+      "description": "创建批发商品 A（10件起，步进5，单价1000分）",
+      "method": "POST",
+      "path": "/api/commands/wholesale.create",
+      "response": {
+        "data": {
+          "category": "GENERAL",
+          "deliveryFeeCents": 500,
+          "deliveryMethods": [
+            "SHIP"
+          ],
+          "description": "规格A",
+          "fulfillmentMode": "COMPANY_WAREHOUSE",
+          "id": "<OFF_1>",
+          "images": [
+            "<FILE_2>"
+          ],
+          "merchantId": "<MER_1>",
+          "minOrderQty": 10,
+          "mixedGroupId": "",
+          "purchaseStep": 5,
+          "skuCode": "SKU-CART-A",
+          "specs": {},
+          "spuId": "SPU-CART-03",
+          "supplierCostCents": null,
+          "supplierId": "",
+          "supplierSkuCode": "",
+          "tiers": [
+            {
+              "threshold": 1,
+              "unitPriceCents": 1000
+            }
+          ],
+          "title": "进货车商品A规格",
+          "unit": "件",
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "create_offer_a"
+    },
+    {
+      "actor": "seller",
+      "description": "创建批发商品 B（5件起，步进5，单价2000分）",
+      "method": "POST",
+      "path": "/api/commands/wholesale.create",
+      "response": {
+        "data": {
+          "category": "GENERAL",
+          "deliveryFeeCents": 500,
+          "deliveryMethods": [
+            "SHIP"
+          ],
+          "description": "规格B",
+          "fulfillmentMode": "COMPANY_WAREHOUSE",
+          "id": "<OFF_2>",
+          "images": [
+            "<FILE_2>"
+          ],
+          "merchantId": "<MER_1>",
+          "minOrderQty": 5,
+          "mixedGroupId": "",
+          "purchaseStep": 5,
+          "skuCode": "SKU-CART-B",
+          "specs": {},
+          "spuId": "SPU-CART-03",
+          "supplierCostCents": null,
+          "supplierId": "",
+          "supplierSkuCode": "",
+          "tiers": [
+            {
+              "threshold": 1,
+              "unitPriceCents": 2000
+            }
+          ],
+          "title": "进货车商品B规格",
+          "unit": "件",
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "create_offer_b"
+    },
+    {
+      "actor": "reviewer",
+      "description": "审核上架商品 A",
+      "method": "POST",
+      "path": "/api/commands/listing.review",
+      "response": {
+        "data": {
+          "contentVersion": 0,
+          "id": "<OFF_1>",
+          "merchantId": "<MER_1>",
+          "publishedAt": "<TIMESTAMP>",
+          "reviewReason": "上架A",
+          "scene": "WHOLESALE",
+          "state": "PUBLISHED",
+          "stockId": "<OFF_1>",
+          "targetId": "<OFF_1>",
+          "version": 1
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "approve_offer_a"
+    },
+    {
+      "actor": "reviewer",
+      "description": "审核上架商品 B",
+      "method": "POST",
+      "path": "/api/commands/listing.review",
+      "response": {
+        "data": {
+          "contentVersion": 0,
+          "id": "<OFF_2>",
+          "merchantId": "<MER_1>",
+          "publishedAt": "<TIMESTAMP>",
+          "reviewReason": "上架B",
+          "scene": "WHOLESALE",
+          "state": "PUBLISHED",
+          "stockId": "<OFF_2>",
+          "targetId": "<OFF_2>",
+          "version": 1
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "approve_offer_b"
+    },
+    {
+      "actor": "buyer",
+      "description": "失败分支：批量加购违反步进规则（13件不满足步进5）原子拒绝",
+      "method": "POST",
+      "path": "/api/commands/cart.batchChange",
+      "response": {
+        "code": "INVALID_PURCHASE_STEP",
+        "message": "INVALID_PURCHASE_STEP",
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "REJECTED"
+      },
+      "status": 422,
+      "stepId": "fail_cart_batch_invalid_step"
+    },
+    {
+      "actor": "buyer",
+      "description": "原子性回读核验：批量加购失败后进货车仍为空，合法项 B 未被部分写入",
+      "method": "GET",
+      "path": "/api/cart",
+      "response": {
+        "data": {
+          "id": "<USR_3>",
+          "items": [],
+          "merchantGroups": [],
+          "ownerId": "<USR_3>",
+          "version": -1
+        },
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 200,
+      "stepId": "verify_cart_empty_after_failed_batch"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家通过 cart.batchChange 原子加购 A(10件) 与 B(5件)",
+      "method": "POST",
+      "path": "/api/commands/cart.batchChange",
+      "response": {
+        "data": {
+          "id": "<USR_3>",
+          "items": [
+            {
+              "listingId": "<OFF_1>",
+              "merchantId": "<MER_1>",
+              "quantity": 10,
+              "seenVersion": 0,
+              "selected": true
+            },
+            {
+              "listingId": "<OFF_2>",
+              "merchantId": "<MER_1>",
+              "quantity": 5,
+              "seenVersion": 0,
+              "selected": true
+            }
+          ],
+          "ownerId": "<USR_3>",
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "cart_batch_add"
+    },
+    {
+      "actor": "buyer",
+      "description": "查询进货车确认明细与版本",
+      "method": "GET",
+      "path": "/api/cart",
+      "response": {
+        "data": {
+          "id": "<USR_3>",
+          "items": [
+            {
+              "listingId": "<OFF_1>",
+              "merchantId": "<MER_1>",
+              "quantity": 10,
+              "seenVersion": 0,
+              "selected": true
+            },
+            {
+              "listingId": "<OFF_2>",
+              "merchantId": "<MER_1>",
+              "quantity": 5,
+              "seenVersion": 0,
+              "selected": true
+            }
+          ],
+          "merchantGroups": [
+            {
+              "canCheckout": true,
+              "lines": [
+                {
+                  "available": 100,
+                  "lineSubtotalCents": 10000,
+                  "listingId": "<OFF_1>",
+                  "matchedTierThreshold": 1,
+                  "merchantId": "<MER_1>",
+                  "minOrderQty": 10,
+                  "mixedGroupId": "",
+                  "purchasable": true,
+                  "purchaseStep": 5,
+                  "quantity": 10,
+                  "seenVersion": 0,
+                  "selected": true,
+                  "skuCode": "SKU-CART-A",
+                  "specs": {},
+                  "spuId": "SPU-CART-03",
+                  "statusCode": "OK",
+                  "title": "进货车商品A规格",
+                  "unit": "件",
+                  "unitPriceCents": 1000,
+                  "versionChanged": false
+                },
+                {
+                  "available": 100,
+                  "lineSubtotalCents": 10000,
+                  "listingId": "<OFF_2>",
+                  "matchedTierThreshold": 1,
+                  "merchantId": "<MER_1>",
+                  "minOrderQty": 5,
+                  "mixedGroupId": "",
+                  "purchasable": true,
+                  "purchaseStep": 5,
+                  "quantity": 5,
+                  "seenVersion": 0,
+                  "selected": true,
+                  "skuCode": "SKU-CART-B",
+                  "specs": {},
+                  "spuId": "SPU-CART-03",
+                  "statusCode": "OK",
+                  "title": "进货车商品B规格",
+                  "unit": "件",
+                  "unitPriceCents": 2000,
+                  "versionChanged": false
+                }
+              ],
+              "merchantActive": true,
+              "merchantId": "<MER_1>",
+              "merchantName": "进货车调价批发商",
+              "mixedProgress": [],
+              "selectedCount": 2,
+              "selectedGoodsCents": 20000,
+              "sellerType": "MERCHANT"
+            }
+          ],
+          "ownerId": "<USR_3>",
+          "version": 0
+        },
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 200,
+      "stepId": "get_cart_before_checkout"
+    },
+    {
+      "actor": "buyer",
+      "description": "从进货车发起首次结算预览（A=10*1000 + B=5*2000 = 20000分 + 运费500分 = 20500分）",
+      "method": "POST",
+      "path": "/api/commands/checkout.preview",
+      "response": {
+        "data": {
+          "boundVersions": {
+            "listing:<OFF_1>": 1,
+            "listing:<OFF_2>": 1,
+            "merchant:<MER_1>": 1,
+            "wholesale:<OFF_1>": 0,
+            "wholesale:<OFF_2>": 0
+          },
+          "delivery": {
+            "address": "浙江省义乌市国际商贸城一区",
+            "method": "SHIP",
+            "phone": "13800138003",
+            "pickupPointHours": "",
+            "pickupPointId": "",
+            "pickupPointName": "",
+            "pickupPointPhone": "",
+            "receiver": "进货车买家"
+          },
+          "expiresAt": "<TIMESTAMP>",
+          "freightCents": 500,
+          "fromCart": true,
+          "goodsCents": 20000,
+          "id": "<CHECKOUT_1>",
+          "lines": [
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":500,\"deliveryMethods\":[\"SHIP\"],\"description\":\"规格A\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_1>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":10,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-CART-A\",\"specs\":{},\"spuId\":\"SPU-CART-03\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1000}],\"title\":\"进货车商品A规格\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 10000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "priceBasis": "SKU_TIER_UNIT_1000",
+              "quantity": 10,
+              "quotationId": "",
+              "stockId": "<OFF_1>",
+              "title": "进货车商品A规格"
+            },
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":500,\"deliveryMethods\":[\"SHIP\"],\"description\":\"规格B\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_2>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":5,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-CART-B\",\"specs\":{},\"spuId\":\"SPU-CART-03\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":2000}],\"title\":\"进货车商品B规格\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 10000,
+              "lineId": "<OFF_2>",
+              "listingId": "<OFF_2>",
+              "priceBasis": "SKU_TIER_UNIT_2000",
+              "quantity": 5,
+              "quotationId": "",
+              "stockId": "<OFF_2>",
+              "title": "进货车商品B规格"
+            }
+          ],
+          "merchantId": "<MER_1>",
+          "ownerId": "<USR_3>",
+          "payeeRef": "oracle-cart-payee-03",
+          "pricingBreakdown": [
+            {
+              "explanation": "命中阶梯 >=1件 单价 1000 分（单SKU起批 10件，步进 5件）",
+              "goodsCents": 10000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "matchedTierThreshold": 1,
+              "minOrderQty": 10,
+              "mixedGroupId": "",
+              "purchaseStep": 5,
+              "quantity": 10,
+              "ruleCode": "TIER_STANDARD",
+              "scene": "WHOLESALE",
+              "unitPriceCents": 1000,
+              "waiveSkuMinimum": false
+            },
+            {
+              "explanation": "命中阶梯 >=1件 单价 2000 分（单SKU起批 5件，步进 5件）",
+              "goodsCents": 10000,
+              "lineId": "<OFF_2>",
+              "listingId": "<OFF_2>",
+              "matchedTierThreshold": 1,
+              "minOrderQty": 5,
+              "mixedGroupId": "",
+              "purchaseStep": 5,
+              "quantity": 5,
+              "ruleCode": "TIER_STANDARD",
+              "scene": "WHOLESALE",
+              "unitPriceCents": 2000,
+              "waiveSkuMinimum": false
+            }
+          ],
+          "scene": "WHOLESALE",
+          "totalCents": 20500,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "preview_from_cart_old_price"
+    },
+    {
+      "actor": "seller",
+      "description": "卖家在买家下单前上调商品 A 单价（1000分 → 1300分）",
+      "method": "POST",
+      "path": "/api/commands/wholesale.reprice",
+      "response": {
+        "data": {
+          "category": "GENERAL",
+          "deliveryFeeCents": 500,
+          "deliveryMethods": [
+            "SHIP"
+          ],
+          "description": "规格A",
+          "fulfillmentMode": "COMPANY_WAREHOUSE",
+          "id": "<OFF_1>",
+          "images": [
+            "<FILE_2>"
+          ],
+          "merchantId": "<MER_1>",
+          "minOrderQty": 10,
+          "mixedGroupId": "",
+          "purchaseStep": 5,
+          "skuCode": "SKU-CART-A",
+          "specs": {},
+          "spuId": "SPU-CART-03",
+          "supplierCostCents": null,
+          "supplierId": "",
+          "supplierSkuCode": "",
+          "tiers": [
+            {
+              "threshold": 1,
+              "unitPriceCents": 1300
+            }
+          ],
+          "title": "进货车商品A规格",
+          "unit": "件",
+          "version": 1
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "seller_reprice_offer_a"
+    },
+    {
+      "actor": "reviewer",
+      "description": "审核员重新审核通过调价后的商品 A（内容版本 1 重新上架）",
+      "method": "POST",
+      "path": "/api/commands/listing.review",
+      "response": {
+        "data": {
+          "contentVersion": 1,
+          "id": "<OFF_1>",
+          "merchantId": "<MER_1>",
+          "publishedAt": "<TIMESTAMP>",
+          "reviewReason": "调价后重新审核上架",
+          "scene": "WHOLESALE",
+          "state": "PUBLISHED",
+          "stockId": "<OFF_1>",
+          "targetId": "<OFF_1>",
+          "version": 3
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "approve_offer_a_after_reprice"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家再次查询进货车，确认服务端返回最新价格与价格变动状态",
+      "method": "GET",
+      "path": "/api/cart",
+      "response": {
+        "data": {
+          "id": "<USR_3>",
+          "items": [
+            {
+              "listingId": "<OFF_1>",
+              "merchantId": "<MER_1>",
+              "quantity": 10,
+              "seenVersion": 0,
+              "selected": true
+            },
+            {
+              "listingId": "<OFF_2>",
+              "merchantId": "<MER_1>",
+              "quantity": 5,
+              "seenVersion": 0,
+              "selected": true
+            }
+          ],
+          "merchantGroups": [
+            {
+              "canCheckout": true,
+              "lines": [
+                {
+                  "available": 100,
+                  "lineSubtotalCents": 13000,
+                  "listingId": "<OFF_1>",
+                  "matchedTierThreshold": 1,
+                  "merchantId": "<MER_1>",
+                  "minOrderQty": 10,
+                  "mixedGroupId": "",
+                  "purchasable": true,
+                  "purchaseStep": 5,
+                  "quantity": 10,
+                  "seenVersion": 0,
+                  "selected": true,
+                  "skuCode": "SKU-CART-A",
+                  "specs": {},
+                  "spuId": "SPU-CART-03",
+                  "statusCode": "OK",
+                  "title": "进货车商品A规格",
+                  "unit": "件",
+                  "unitPriceCents": 1300,
+                  "versionChanged": true
+                },
+                {
+                  "available": 100,
+                  "lineSubtotalCents": 10000,
+                  "listingId": "<OFF_2>",
+                  "matchedTierThreshold": 1,
+                  "merchantId": "<MER_1>",
+                  "minOrderQty": 5,
+                  "mixedGroupId": "",
+                  "purchasable": true,
+                  "purchaseStep": 5,
+                  "quantity": 5,
+                  "seenVersion": 0,
+                  "selected": true,
+                  "skuCode": "SKU-CART-B",
+                  "specs": {},
+                  "spuId": "SPU-CART-03",
+                  "statusCode": "OK",
+                  "title": "进货车商品B规格",
+                  "unit": "件",
+                  "unitPriceCents": 2000,
+                  "versionChanged": false
+                }
+              ],
+              "merchantActive": true,
+              "merchantId": "<MER_1>",
+              "merchantName": "进货车调价批发商",
+              "mixedProgress": [],
+              "selectedCount": 2,
+              "selectedGoodsCents": 23000,
+              "sellerType": "MERCHANT"
+            }
+          ],
+          "ownerId": "<USR_3>",
+          "version": 0
+        },
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 200,
+      "stepId": "get_cart_after_reprice"
+    },
+    {
+      "actor": "buyer",
+      "description": "失败分支：价格变动后使用旧结算单直接下单被拦截，强制二次确认",
+      "method": "POST",
+      "path": "/api/commands/order.place",
+      "response": {
+        "code": "CHECKOUT_CHANGED_REPREVIEW",
+        "message": "CHECKOUT_CHANGED_REPREVIEW",
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "REJECTED"
+      },
+      "status": 409,
+      "stepId": "fail_place_order_after_price_change"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家重新从进货车预览确认新价（A=10*1300 + B=5*2000 = 23000分 + 运费500分 = 23500分）",
+      "method": "POST",
+      "path": "/api/commands/checkout.preview",
+      "response": {
+        "data": {
+          "boundVersions": {
+            "listing:<OFF_1>": 3,
+            "listing:<OFF_2>": 1,
+            "merchant:<MER_1>": 1,
+            "wholesale:<OFF_1>": 1,
+            "wholesale:<OFF_2>": 0
+          },
+          "delivery": {
+            "address": "浙江省义乌市国际商贸城一区",
+            "method": "SHIP",
+            "phone": "13800138003",
+            "pickupPointHours": "",
+            "pickupPointId": "",
+            "pickupPointName": "",
+            "pickupPointPhone": "",
+            "receiver": "进货车买家"
+          },
+          "expiresAt": "<TIMESTAMP>",
+          "freightCents": 500,
+          "fromCart": true,
+          "goodsCents": 23000,
+          "id": "<CHECKOUT_2>",
+          "lines": [
+            {
+              "contentVersion": 1,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":500,\"deliveryMethods\":[\"SHIP\"],\"description\":\"规格A\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_1>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":10,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-CART-A\",\"specs\":{},\"spuId\":\"SPU-CART-03\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1300}],\"title\":\"进货车商品A规格\",\"unit\":\"件\",\"version\":1}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 13000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "priceBasis": "SKU_TIER_UNIT_1300",
+              "quantity": 10,
+              "quotationId": "",
+              "stockId": "<OFF_1>",
+              "title": "进货车商品A规格"
+            },
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":500,\"deliveryMethods\":[\"SHIP\"],\"description\":\"规格B\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_2>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":5,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-CART-B\",\"specs\":{},\"spuId\":\"SPU-CART-03\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":2000}],\"title\":\"进货车商品B规格\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 10000,
+              "lineId": "<OFF_2>",
+              "listingId": "<OFF_2>",
+              "priceBasis": "SKU_TIER_UNIT_2000",
+              "quantity": 5,
+              "quotationId": "",
+              "stockId": "<OFF_2>",
+              "title": "进货车商品B规格"
+            }
+          ],
+          "merchantId": "<MER_1>",
+          "ownerId": "<USR_3>",
+          "payeeRef": "oracle-cart-payee-03",
+          "pricingBreakdown": [
+            {
+              "explanation": "命中阶梯 >=1件 单价 1300 分（单SKU起批 10件，步进 5件）",
+              "goodsCents": 13000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "matchedTierThreshold": 1,
+              "minOrderQty": 10,
+              "mixedGroupId": "",
+              "purchaseStep": 5,
+              "quantity": 10,
+              "ruleCode": "TIER_STANDARD",
+              "scene": "WHOLESALE",
+              "unitPriceCents": 1300,
+              "waiveSkuMinimum": false
+            },
+            {
+              "explanation": "命中阶梯 >=1件 单价 2000 分（单SKU起批 5件，步进 5件）",
+              "goodsCents": 10000,
+              "lineId": "<OFF_2>",
+              "listingId": "<OFF_2>",
+              "matchedTierThreshold": 1,
+              "minOrderQty": 5,
+              "mixedGroupId": "",
+              "purchaseStep": 5,
+              "quantity": 5,
+              "ruleCode": "TIER_STANDARD",
+              "scene": "WHOLESALE",
+              "unitPriceCents": 2000,
+              "waiveSkuMinimum": false
+            }
+          ],
+          "scene": "WHOLESALE",
+          "totalCents": 23500,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "preview_from_cart_new_price"
+    },
+    {
+      "actor": "buyer",
+      "description": "买家使用二次确认后的新报价单下单并原子扣减进货车",
+      "method": "POST",
+      "path": "/api/commands/order.place",
+      "response": {
+        "data": {
+          "createdAt": "<TIMESTAMP>",
+          "delivery": {
+            "address": "浙江省义乌市国际商贸城一区",
+            "method": "SHIP",
+            "phone": "13800138003",
+            "pickupPointHours": "",
+            "pickupPointId": "",
+            "pickupPointName": "",
+            "pickupPointPhone": "",
+            "receiver": "进货车买家"
+          },
+          "expiresAt": "<TIMESTAMP>",
+          "freightCents": 500,
+          "goodsCents": 23000,
+          "id": "<ORD_1>",
+          "lines": [
+            {
+              "contentVersion": 1,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":500,\"deliveryMethods\":[\"SHIP\"],\"description\":\"规格A\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_1>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":10,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-CART-A\",\"specs\":{},\"spuId\":\"SPU-CART-03\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":1300}],\"title\":\"进货车商品A规格\",\"unit\":\"件\",\"version\":1}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 13000,
+              "lineId": "<OFF_1>",
+              "listingId": "<OFF_1>",
+              "priceBasis": "SKU_TIER_UNIT_1300",
+              "quantity": 10,
+              "quotationId": "",
+              "stockId": "<OFF_1>",
+              "title": "进货车商品A规格"
+            },
+            {
+              "contentVersion": 0,
+              "disclosureSnapshot": "{\"category\":\"GENERAL\",\"deliveryFeeCents\":500,\"deliveryMethods\":[\"SHIP\"],\"description\":\"规格B\",\"fulfillmentMode\":\"COMPANY_WAREHOUSE\",\"id\":\"<OFF_2>\",\"images\":[\"<FILE_2>\"],\"merchantId\":\"<MER_1>\",\"minOrderQty\":5,\"mixedGroupId\":\"\",\"purchaseStep\":5,\"skuCode\":\"SKU-CART-B\",\"specs\":{},\"spuId\":\"SPU-CART-03\",\"tiers\":[{\"threshold\":1,\"unitPriceCents\":2000}],\"title\":\"进货车商品B规格\",\"unit\":\"件\",\"version\":0}",
+              "fulfillmentMode": "COMPANY_WAREHOUSE",
+              "goodsCents": 10000,
+              "lineId": "<OFF_2>",
+              "listingId": "<OFF_2>",
+              "priceBasis": "SKU_TIER_UNIT_2000",
+              "quantity": 5,
+              "quotationId": "",
+              "stockId": "<OFF_2>",
+              "title": "进货车商品B规格"
+            }
+          ],
+          "merchantId": "<MER_1>",
+          "ownerId": "<USR_3>",
+          "payeeRef": "oracle-cart-payee-03",
+          "paymentState": "UNPAID",
+          "received": {},
+          "refundBudget": {
+            "freightHeld": 0,
+            "freightPaid": 0,
+            "frozenByShipment": {},
+            "frozenUnshippedQty": {},
+            "heldCents": {},
+            "heldQty": {},
+            "inTransitRefundedQty": {},
+            "paidCents": {},
+            "paidQty": {},
+            "unshippedRefundedQty": {}
+          },
+          "scene": "WHOLESALE",
+          "sellerType": "MERCHANT",
+          "shipped": {},
+          "state": "PENDING_PAYMENT",
+          "totalCents": 23500,
+          "version": 0
+        },
+        "replayed": false,
+        "requestId": "<REQUEST_ID>",
+        "txOutcome": "COMMITTED"
+      },
+      "status": 200,
+      "stepId": "place_order_with_confirmed_new_price"
+    },
+    {
+      "actor": "buyer",
+      "description": "确认下单后进货车已扣减清空",
+      "method": "GET",
+      "path": "/api/cart",
+      "response": {
+        "data": {
+          "id": "<USR_3>",
+          "items": [],
+          "merchantGroups": [],
+          "ownerId": "<USR_3>",
+          "version": 1
+        },
+        "requestId": "<REQUEST_ID>"
+      },
+      "status": 200,
+      "stepId": "get_cart_after_checkout"
+    }
+  ],
+  "title": "进货车批量加购、从进货车结算与价格变动二次确认"
+}

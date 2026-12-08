@@ -1,0 +1,21 @@
+code: Evidence
+context: operations
+sensitive: false
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/operations/model/aggregate/Evidence.java
+state_enum: null
+owner: 上传凭证的用户 ID（UserAccount.id，后续业务命令强制校验引用凭证归属上传人且 purpose 匹配）
+merchant: 空串（凭证按上传用户与受控 purpose 管理；私有文件读取按关联资源鉴权）
+states:
+  - name: STORED
+    description: 不可变受控业务凭证元数据（PNG/JPEG/PDF 魔数校验、<= 2MB、SHA-256 摘要、私有存储键与受控 EvidencePurpose）
+    source: market-domain/src/main/java/com/yifulu/market/domain/operations/model/aggregate/Evidence.java:8-27
+terminal:
+  - STORED
+transitions:
+  - from: null
+    to: STORED
+    trigger_type: command
+    trigger: EVIDENCE_UPLOAD
+    guard: 上传账号启用（INVOICE/WAREHOUSE_RECEIPT 需对应平台权限），校验文件魔数与大小上限，先写私有 Blob 再短事务落库并支持事务回滚清理孤儿文件
+    source: market-case/src/main/java/com/yifulu/market/cases/EvidenceCases.java:50-92
+exits: {}

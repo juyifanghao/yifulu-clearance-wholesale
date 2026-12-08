@@ -1,0 +1,68 @@
+code: Cart
+context: cart
+sensitive: false
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/cart/model/aggregate/Cart.java
+state_enum: null
+owner: 买方用户 ID（强约束 id == ownerId，每人唯一进货车）
+merchant: 空串（进货车允许跨商家存放批发意向，结算时强约束单商家）
+states:
+  - name: ACTIVE
+    description: 批发进货车文档（最多 100 项不重复 listingId，含数量与勾选态；清仓直购不进车）
+    source: market-domain/src/main/java/com/yifulu/market/domain/cart/model/aggregate/Cart.java:12-29
+terminal: []
+transitions:
+  - from: null
+    to: ACTIVE
+    trigger_type: command
+    trigger: CART_CHANGE
+    guard: 买家账号启用，expectedVersion == -1，非清仓商品且批发 Offer 有效（或传入 quantity==0 经 CartCases.java:84-92 removeCartItem 首次创建空进货车），首次落库
+    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:49-72
+  - from: null
+    to: ACTIVE
+    trigger_type: command
+    trigger: CART_BATCH_CHANGE
+    guard: 买家账号启用，批量项数 1..100，首次原子创建进货车
+    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:143-172
+  - from: ACTIVE
+    to: ACTIVE
+    trigger_type: command
+    trigger: CART_CHANGE
+    guard: 乐观锁 expectedVersion 匹配，增删改单品数量或勾选态（quantity==0 移除）
+    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:49-141
+  - from: ACTIVE
+    to: ACTIVE
+    trigger_type: command
+    trigger: CART_BATCH_CHANGE
+    guard: 原子批量变更多个 SKU 数量/增量/勾选态
+    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:143-172
+  - from: ACTIVE
+    to: ACTIVE
+    trigger_type: command
+    trigger: ORDER_PLACE
+    guard: 当 CheckoutQuote.fromCart=true 时，同事务按成交件数原子扣减已勾选进货车条目（保留并发新增差额）
+    source: market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:611-618
+  - from: ACTIVE
+    to: ACTIVE
+    trigger_type: command
+    trigger: IDENTITY_DELETE_ACCOUNT
+    guard: 买家注销账号时清空 items 列表
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:261-265
+exits:
+  ACTIVE:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 经 CHECKOUT_PREVIEW(fromCart=true) 与 ORDER_PLACE 自动扣减已成交条目，继续保留剩余意向
+    failure:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 校验失败或并发版本冲突回滚，不破坏既有进货车条目
+    timeout:
+      status: DEFINED
+      target: ACTIVE
+      stay_mode: no_timeout_semantics
+      mechanism: 进货车条目无自动过期清理；商品变更时由 seenVersion 与服务端实时重算提示
+    abandon:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 买家可经 CART_CHANGE(quantity=0) / CART_BATCH_CHANGE 清空条目，注销账号时自动清空

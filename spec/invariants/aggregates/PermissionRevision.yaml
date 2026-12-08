@@ -1,0 +1,44 @@
+code: PermissionRevision
+context: identity
+sensitive: false
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/identity/model/aggregate/PermissionRevision.java
+state_enum: null
+owner: 空串（按作用域共享的权限版本号计数器，不归属单一用户）
+merchant: 当 scopeType=MERCHANT 时为商家 ID（scopeId），当 scopeType=PLATFORM 时为空串
+states:
+  - name: ACTIVE
+    description: 单调递增修订号记录（revision >= 1），每次权限或账号状态变更递增 1
+    source: market-domain/src/main/java/com/yifulu/market/domain/identity/model/aggregate/PermissionRevision.java:12-27
+terminal: []
+transitions:
+  - from: null
+    to: ACTIVE
+    trigger_type: internal
+    trigger: AccessPolicy.bumpPermissionRevision
+    guard: 首次在 PLATFORM 或具体 MERCHANT 作用域发生角色/绑定/账号状态变更时初始化 revision=1
+    source: market-case/src/main/java/com/yifulu/market/cases/AccessPolicy.java:163-173
+  - from: ACTIVE
+    to: ACTIVE
+    trigger_type: internal
+    trigger: AccessPolicy.bumpPermissionRevision
+    guard: ROLE_CREATE / ROLE_UPDATE / ROLE_BINDING / PLATFORM_ROLES / PLATFORM_USER_STATUS / MERCHANT_MEMBER / IDENTITY_DELETE_ACCOUNT 以及 IdentityCases.bootstrap（IdentityCases.java:86, 93）与 AuthorizationCases.migrateLegacyRoles（AuthorizationCases.java:322, 328）经 replacePresetRoles 事务内锁行递增 revision+1
+    source: market-case/src/main/java/com/yifulu/market/cases/AccessPolicy.java:163-173
+exits:
+  ACTIVE:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 随每次权限变更单调递增 revision，驱动 /api/me 与前端权限缓存失效
+    failure:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 并发修改经行锁与乐观锁 version 串行化，回滚不产生修订号跳变
+    timeout:
+      status: DEFINED
+      target: ACTIVE
+      stay_mode: no_timeout_semantics
+      mechanism: 全局单调修订计数器无过期语义
+    abandon:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 修订计数器永不删除，伴随作用域长期存在

@@ -1,0 +1,157 @@
+code: PaymentOrder
+context: payment
+sensitive: true
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/PaymentOrder.java
+state_enum: market-domain/src/main/java/com/yifulu/market/domain/payment/model/valobj/PaymentOrderState.java
+owner: 下单买方用户 ID（UserAccount.id）
+merchant: 收款卖家商家 ID（Merchant.id；收款主体引用为 payeeRef）
+states:
+  - name: PENDING
+    description: 待支付或待财务核验（一单唯一 pay_<orderId>，渠道一经选择锁定不可随意切换）
+    source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/valobj/PaymentOrderState.java:9
+  - name: SUCCEEDED
+    description: 已确认真实到账终态（绑定唯一 providerTradeNo，允许后续累加 refundedCents <= amountCents）
+    source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/valobj/PaymentOrderState.java:9
+  - name: CLOSED
+    description: 已确认未付关闭（注：acceptsConfirmation() 仍允许承接迟到入账事实转为 SUCCEEDED 并触发订单 PAYMENT_EXCEPTION）
+    source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/valobj/PaymentOrderState.java:9
+terminal:
+  - SUCCEEDED
+  - CLOSED
+transitions:
+  - from: null
+    to: PENDING
+    trigger_type: command
+    trigger: PAYMENT_CREATE
+    guard: 订单处于 PENDING_PAYMENT 且未超期，渠道开关已启用（BANK 限自营），按 pay_<orderId> 幂等创建；WECHAT 占 unique_claim(wxPayment)，BANK 延展水单上传窗口
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:66-117
+  - from: PENDING
+    to: PENDING
+    trigger_type: command
+    trigger: PAYMENT_VOUCHER
+    guard: 首次提交对公银行水单时记录 verificationDeadlineAt 并同步延展订单与预占有效期
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:137-157
+  - from: PENDING
+    to: PENDING
+    trigger_type: endpoint
+    trigger: WechatPaymentCases.prepare
+    guard: 微信渠道待付订单发起预下单前记录 prepayRequestedAt 与 payerOpenId
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:124-149
+  - from: PENDING
+    to: SUCCEEDED
+    trigger_type: command
+    trigger: PAYMENT_VERIFY_BANK
+    guard: 独立财务审核自营银行水单 approve=true，金额/收款方/时间合法，占有 unique_claim(paymentProvider)
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:227-282
+  - from: CLOSED
+    to: SUCCEEDED
+    trigger_type: command
+    trigger: PAYMENT_VERIFY_BANK
+    terminal_exception: true
+    terminal_exception_reason: PaymentOrderState.acceptsConfirmation() 允许已随单关闭的银行支付单承接迟到水单核验通过（CLOSED->VERIFIED）并推进至 SUCCEEDED，触发订单进入 PAYMENT_EXCEPTION
+    guard: 已关闭银行水单经独立财务迟到入账核验 approve=true，同事务调 applyFact 确认实收并触发订单 PAYMENT_EXCEPTION
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:253-264
+  - from: PENDING
+    to: SUCCEEDED
+    trigger_type: command
+    trigger: PAYMENT_CLAIM_BANK
+    guard: 独立财务凭银行流水号直认自营订单入账（存在 SUBMITTED 水单时拒绝直认，须走水单核验）
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:283-358
+  - from: null
+    to: SUCCEEDED
+    trigger_type: command
+    trigger: PAYMENT_CLAIM_BANK
+    guard: 未付或已取消自营订单尚无 PaymentOrder 时，独立财务凭银行流水号同事务补建 BANK 支付单并直接确认入账
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:344-358
+  - from: CLOSED
+    to: SUCCEEDED
+    trigger_type: command
+    trigger: PAYMENT_CLAIM_BANK
+    terminal_exception: true
+    terminal_exception_reason: PaymentOrderState.acceptsConfirmation() 允许已关闭支付单承接迟到银行入账事实并触发订单进入 PAYMENT_EXCEPTION
+    guard: 已关闭支付单承接迟到银行入账事实（非 BANK 渠道已关闭单可切换为 BANK 后入账），订单转 PAYMENT_EXCEPTION
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:328-342
+  - from: PENDING
+    to: SUCCEEDED
+    trigger_type: command
+    trigger: PAYMENT_TEST_CONFIRM
+    guard: 仅非 LIVE_MODE 且开启测试支付通道时，由独立财务确认 TEST 渠道模拟到账
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:359-383
+  - from: CLOSED
+    to: SUCCEEDED
+    trigger_type: command
+    trigger: PAYMENT_TEST_CONFIRM
+    terminal_exception: true
+    terminal_exception_reason: PaymentOrderState.acceptsConfirmation() 未限制仅 PENDING；非 LIVE_MODE 下对已关闭 TEST 支付单执行测试确认会经 applyFact 转为 SUCCEEDED 并触发订单 PAYMENT_EXCEPTION
+    guard: 非 LIVE_MODE 且开启测试支付通道时，独立财务对已关闭 TEST 支付单执行迟到模拟确认，触发订单 PAYMENT_EXCEPTION
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:359-383
+  - from: PENDING
+    to: SUCCEEDED
+    trigger_type: channel
+    trigger: WechatPaymentCases.applyPayment
+    guard: 微信回调、主动查单或补偿 sweep 验签确认 tradeState=SUCCESS，校验金额/CNY/payeeRef/payerOpenId 一致（历史空 payerOpenId 支付单在 WechatPaymentCases.java:224-229 先执行同事务 tx.save(withPayerOpenId) 回填）
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:211-241
+  - from: CLOSED
+    to: SUCCEEDED
+    trigger_type: channel
+    trigger: WechatPaymentCases.applyPayment
+    terminal_exception: true
+    terminal_exception_reason: PaymentOrderState.acceptsConfirmation() 允许已关闭微信支付单承接迟到 SUCCESS 回调/查单并触发订单进入 PAYMENT_EXCEPTION
+    guard: 已关闭微信支付单事后收到微信 SUCCESS 回调或查单事实，按迟到入账落定 SUCCEEDED 并触发订单 PAYMENT_EXCEPTION（历史空 payerOpenId 时 L224-229 同事务先回填落库）
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:211-241
+  - from: SUCCEEDED
+    to: SUCCEEDED
+    trigger_type: channel
+    trigger: WechatPaymentCases.applyPayment
+    guard: 存量历史已支付（SUCCEEDED）微信支付单的 payerOpenId 为空，后续收到微信 SUCCESS 回调或主动 query() 验签通过时，同事务先执行 tx.save(paymentOrder.withPayerOpenId(fact.payerOpenId()), version) 持久化回填（version+1），随后 payments.applyFact 校验 providerTradeNo 一致后幂等返回
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:224-237
+  - from: PENDING
+    to: CLOSED
+    trigger_type: command
+    trigger: PAYMENT_CLOSE_UNPAID
+    guard: 关联订单处于 CLOSING，独立财务确认 BANK/TEST 渠道未付并关闭支付单与全部待审水单
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:450-473
+  - from: PENDING
+    to: CLOSED
+    trigger_type: job
+    trigger: ReliabilityJobs.expire
+    timeout_transition: true
+    guard: 订单超期且为非 live TEST 支付单或无 SUBMITTED 水单的 BANK 支付单，自动关闭并释放库存
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:188-206
+  - from: PENDING
+    to: CLOSED
+    trigger_type: job
+    trigger: WechatPaymentCases.sweep
+    timeout_transition: true
+    guard: 关联订单处于 CLOSING，经 WechatPaymentCases.sweep -> WechatCompensationJob.sweep 向微信查单并关单再二次查单确认 CLOSED（或超 120s 保护窗确认未创建）后关闭
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:274-380
+  - from: PENDING
+    to: CLOSED
+    trigger_type: endpoint
+    trigger: WechatPaymentCases.close
+    guard: 买家或平台财务主动调用微信关单接口，确权微信侧 CLOSED（或超 120s 保护窗未创建）后关闭支付单
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:268-303
+  - from: SUCCEEDED
+    to: SUCCEEDED
+    trigger_type: internal
+    trigger: AfterSalesRefundFlow.applyRefundFact
+    guard: 退款事实确认时累加 refundedCents（<= amountCents），状态维持 SUCCEEDED
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:194-195
+exits:
+  PENDING:
+    success:
+      status: DEFINED
+      target: SUCCEEDED
+      mechanism: 经银行水单核验/直认、微信支付回调查单或非 live 测试确认落定实收事实
+    failure:
+      status: DEFINED
+      target: CLOSED
+      mechanism: 渠道确权未付或关单成功（PAYMENT_CLOSE_UNPAID / WechatPaymentCases.close）转 CLOSED
+    timeout:
+      status: DEFINED
+      target: CLOSED
+      mechanism: ReliabilityJobs.expire（非 live TEST 或无待审水单 BANK）或 WechatCompensationJob.sweep（WECHAT）超时关单；有待审水单 BANK 转订单 CLOSING 待财务人工关闭
+    abandon:
+      status: DEFINED
+      target: CLOSED
+      mechanism: 买家取消订单转 CLOSING 后由财务 PAYMENT_CLOSE_UNPAID 或微信关单收敛至 CLOSED

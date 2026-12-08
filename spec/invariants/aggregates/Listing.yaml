@@ -1,0 +1,229 @@
+code: Listing
+context: catalog
+sensitive: false
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/catalog/model/aggregate/Listing.java
+state_enum: market-domain/src/main/java/com/yifulu/market/domain/catalog/model/valobj/ListingState.java
+owner: 空串（商品挂牌归属商家，不归属个人买家）
+merchant: 所属卖家商家 ID（Merchant.id）
+states:
+  - name: PENDING_REVIEW
+    description: 待平台审核（绑定目标内容 contentVersion，防 TOCTOU 放行旧版）
+    source: market-domain/src/main/java/com/yifulu/market/domain/catalog/model/valobj/ListingState.java:9
+  - name: REJECTED
+    description: 审核被驳回，可由商家修订内容或直接重新送审
+    source: market-domain/src/main/java/com/yifulu/market/domain/catalog/model/valobj/ListingState.java:9
+  - name: PUBLISHED
+    description: 已上架可售（对外目录可见且允许购买/议价/加购）
+    source: market-domain/src/main/java/com/yifulu/market/domain/catalog/model/valobj/ListingState.java:9
+  - name: SUSPENDED
+    description: 已下架（商家/平台主动下架或清仓退货复审成色自动下架），允许修订后重新送审
+    source: market-domain/src/main/java/com/yifulu/market/domain/catalog/model/valobj/ListingState.java:9
+terminal: []
+transitions:
+  - from: null
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: CLEARANCE_CREATE
+    guard: 创建清仓批次时同事务生成初始 PENDING_REVIEW 挂牌并绑定 contentVersion=0
+    source: market-case/src/main/java/com/yifulu/market/cases/ClearanceListingFlow.java:77-78
+  - from: null
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: WHOLESALE_CREATE
+    guard: 创建批发 Offer 时同事务生成初始 PENDING_REVIEW 挂牌并绑定 contentVersion=0
+    source: market-case/src/main/java/com/yifulu/market/cases/WholesaleListingFlow.java:131-132
+  - from: PENDING_REVIEW
+    to: PUBLISHED
+    trigger_type: command
+    trigger: LISTING_REVIEW
+    guard: 平台独立审核员（非商家成员），approve=true，expectedContentVersion 匹配当前内容版本，商家/类目/供应商/有效期有效；同步通过历史待复核成色并写 ReviewRecord
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:70-130
+  - from: PENDING_REVIEW
+    to: REJECTED
+    trigger_type: command
+    trigger: LISTING_REVIEW
+    guard: 平台独立审核员，approve=false 且 expectedContentVersion 匹配当前内容版本，填写驳回理由并写 ReviewRecord
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:70-130
+  - from: PUBLISHED
+    to: SUSPENDED
+    trigger_type: command
+    trigger: LISTING_SUSPEND
+    guard: 商家编辑权限或平台独立商品管理员填写下架理由
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:175-195
+  - from: PUBLISHED
+    to: SUSPENDED
+    trigger_type: internal
+    trigger: AfterSalesReturnFlow.suspendClearanceListingsOnReturn
+    guard: 清仓退货退款确认时自动下架对应 PUBLISHED 清仓挂牌，要求重新核验成色后送审
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:190-205
+  - from: PUBLISHED
+    to: SUSPENDED
+    trigger_type: internal
+    trigger: InventoryCases.restartConditionReview
+    guard: INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT 或 INVENTORY_RECORD_LEGACY_STOCKTAKE 找回清仓实物时自动下架在售挂牌并递增批次内容版本等待重审成色
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:134-146
+  - from: PENDING_REVIEW
+    to: SUSPENDED
+    trigger_type: internal
+    trigger: InventoryCases.restartConditionReview
+    guard: INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT（!listing.isSuspended()）或 INVENTORY_RECORD_LEGACY_STOCKTAKE 找回清仓实物时自动下架待审挂牌至 SUSPENDED 并递增批次内容版本
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:134-146
+  - from: REJECTED
+    to: SUSPENDED
+    trigger_type: internal
+    trigger: InventoryCases.restartConditionReview
+    guard: INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT（!listing.isSuspended()）或 INVENTORY_RECORD_LEGACY_STOCKTAKE 找回清仓实物时将驳回挂牌置为 SUSPENDED 并递增批次内容版本
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:134-146
+  - from: SUSPENDED
+    to: SUSPENDED
+    trigger_type: internal
+    trigger: InventoryCases.restartConditionReview
+    guard: INVENTORY_RECORD_LEGACY_STOCKTAKE 盘点找回清仓实物时无条件调用 restartConditionReview（InventoryCases.java:464），即使已处 SUSPENDED 仍递增 contentVersion 与 version 落库维持 SUSPENDED
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:134-146
+  - from: REJECTED
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: LISTING_RESUBMIT
+    guard: 商家编辑权限，板块/商家/类目/供应商/有效期有效且 TAKE_ALL 未售出，绑定最新内容版本重送审核
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:197-242
+  - from: SUSPENDED
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: LISTING_RESUBMIT
+    guard: 商家编辑权限，校验同上，绑定最新内容版本重送审核
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:197-242
+  - from: PENDING_REVIEW
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: CLEARANCE_REVISE
+    guard: 待审核清仓批次允许在非 PUBLISHED 态下继续修订内容并递增 contentVersion（require(!listing.isPublished())）
+    source: market-case/src/main/java/com/yifulu/market/cases/ClearanceListingFlow.java:84-142
+  - from: REJECTED
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: CLEARANCE_REVISE
+    guard: 修订清仓批次内容后自动重置挂牌至 PENDING_REVIEW 并绑定新版 contentVersion
+    source: market-case/src/main/java/com/yifulu/market/cases/ClearanceListingFlow.java:138-139
+  - from: SUSPENDED
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: CLEARANCE_REVISE
+    guard: 修订清仓批次内容后自动重置挂牌至 PENDING_REVIEW 并绑定新版 contentVersion
+    source: market-case/src/main/java/com/yifulu/market/cases/ClearanceListingFlow.java:138-139
+  - from: PENDING_REVIEW
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: WHOLESALE_REVISE
+    guard: 待审核批发 Offer 允许在非 PUBLISHED 态下继续修订内容并递增 contentVersion（require(!listing.isPublished())）
+    source: market-case/src/main/java/com/yifulu/market/cases/WholesaleListingFlow.java:177-228
+  - from: REJECTED
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: WHOLESALE_REVISE
+    guard: 修订批发 Offer 内容后自动重置挂牌至 PENDING_REVIEW 并绑定新版 contentVersion
+    source: market-case/src/main/java/com/yifulu/market/cases/WholesaleListingFlow.java:224-225
+  - from: SUSPENDED
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: WHOLESALE_REVISE
+    guard: 修订批发 Offer 内容后自动重置挂牌至 PENDING_REVIEW 并绑定新版 contentVersion
+    source: market-case/src/main/java/com/yifulu/market/cases/WholesaleListingFlow.java:224-225
+  - from: PENDING_REVIEW
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: WHOLESALE_REPRICE
+    guard: 待审核批发 Offer 允许调价并递增 contentVersion 重绑审核版本
+    source: market-case/src/main/java/com/yifulu/market/cases/WholesaleListingFlow.java:138-175
+  - from: PUBLISHED
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: WHOLESALE_REPRICE
+    guard: 批发调价（需满足 requireEditableTarget，版本匹配）后重置挂牌至 PENDING_REVIEW 重新审核
+    source: market-case/src/main/java/com/yifulu/market/cases/WholesaleListingFlow.java:138-175
+  - from: REJECTED
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: WHOLESALE_REPRICE
+    guard: 批发调价后重置挂牌至 PENDING_REVIEW 重新审核
+    source: market-case/src/main/java/com/yifulu/market/cases/WholesaleListingFlow.java:138-175
+  - from: SUSPENDED
+    to: PENDING_REVIEW
+    trigger_type: command
+    trigger: WHOLESALE_REPRICE
+    guard: 批发调价后重置挂牌至 PENDING_REVIEW 重新审核
+    source: market-case/src/main/java/com/yifulu/market/cases/WholesaleListingFlow.java:138-175
+exits:
+  PENDING_REVIEW:
+    success:
+      status: DEFINED
+      target: PUBLISHED
+      mechanism: 平台独立审核员调用 LISTING_REVIEW(approve=true) 审核上架
+    failure:
+      status: DEFINED
+      target: REJECTED
+      mechanism: 平台独立审核员调用 LISTING_REVIEW(approve=false) 驳回挂牌
+    timeout:
+      status: MISSING_EXIT
+      gap_id: GAP-LISTING-01
+      reason: 待审核挂牌缺少审核超时提醒或自动驳回机制
+    abandon:
+      status: MISSING_EXIT
+      gap_id: GAP-LISTING-02
+      reason: 送审后商家无法主动撤回待审挂牌（LISTING_SUSPEND 仅允许 PUBLISHED）
+  PUBLISHED:
+    success:
+      status: DEFINED
+      target: PUBLISHED
+      stay_mode: ongoing
+      mechanism: 持续在架接受浏览、加购、议价、预约与下单
+    failure:
+      status: DEFINED
+      target: SUSPENDED
+      mechanism: 违规处置经 LISTING_SUSPEND 下架，或清仓退货验收后自动下架复审成色
+    timeout:
+      status: MISSING_EXIT
+      gap_id: GAP-LISTING-03
+      reason: 清仓批次超过 expiresAt 后无后台任务自动将 PUBLISHED 挂牌转为 SUSPENDED
+    abandon:
+      status: DEFINED
+      target: SUSPENDED
+      mechanism: 商家或平台调用 LISTING_SUSPEND 主动下架
+  REJECTED:
+    success:
+      status: DEFINED
+      target: PENDING_REVIEW
+      mechanism: 商家通过 LISTING_RESUBMIT / CLEARANCE_REVISE / WHOLESALE_REVISE / WHOLESALE_REPRICE 重新送审
+    failure:
+      status: DEFINED
+      target: REJECTED
+      stay_mode: rollback
+      mechanism: 校验未通过时保持 REJECTED
+    timeout:
+      status: DEFINED
+      target: REJECTED
+      stay_mode: no_timeout_semantics
+      mechanism: 驳回态无过期限制，不对外展示
+    abandon:
+      status: DEFINED
+      target: REJECTED
+      stay_mode: quiescent_archive
+      mechanism: 保持 REJECTED 不再送审即可
+  SUSPENDED:
+    success:
+      status: DEFINED
+      target: PENDING_REVIEW
+      mechanism: 商家通过 LISTING_RESUBMIT / CLEARANCE_REVISE / WHOLESALE_REVISE / WHOLESALE_REPRICE 重新送审
+    failure:
+      status: DEFINED
+      target: SUSPENDED
+      stay_mode: rollback
+      mechanism: 校验未通过时保持 SUSPENDED
+    timeout:
+      status: DEFINED
+      target: SUSPENDED
+      stay_mode: no_timeout_semantics
+      mechanism: 下架态无过期限制，不对外售卖
+    abandon:
+      status: DEFINED
+      target: SUSPENDED
+      mechanism: 保持 SUSPENDED 长期停售即可（历史清仓盘点找回实物时可持久化刷新 contentVersion 并维持 SUSPENDED）
