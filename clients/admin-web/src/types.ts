@@ -301,7 +301,6 @@ export interface AfterSalesItem {
   returnCarrier?: string;
   returnTracking?: string;
   evidenceIds?: string[];
-  legacyRestockLines?: { id: string; title: string; quantity: number }[];
   timeline?: AfterSalesTimelineItem[];
 }
 

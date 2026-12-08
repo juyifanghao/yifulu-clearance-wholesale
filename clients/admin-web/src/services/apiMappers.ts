@@ -225,16 +225,6 @@ export const mapAfterSales = (
     status,
     time: raw.createdAt ? formatShanghaiDateTime(text(raw.createdAt)) : "—",
     rawState: state,
-    legacyRestockLines:
-      raw.legacyRestockSource === true && resolvedOrder?.scene === "CLEARANCE"
-        ? lines
-            .filter((line) => Number(raw.allocation?.quantities?.[line.lineId]) > 0)
-            .map((line) => ({
-              id: text(line.lineId),
-              title: text(line.title),
-              quantity: Number(raw.allocation?.quantities?.[line.lineId]),
-            }))
-        : undefined,
     type: text(raw.type),
     merchantId: text(raw.merchantId),
     ownerId,

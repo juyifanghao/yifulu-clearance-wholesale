@@ -4,8 +4,6 @@ import {
   type AccessContext,
   hasAnyPermission,
 } from "../../../domain/accessControl";
-import { LegacyRestockReview } from "../../../components/LegacyRestockReview";
-import { HistoricalRefundAttribution } from "../../../components/HistoricalRefundAttribution";
 import { RefundSourceReview } from "../../../components/RefundSourceReview";
 import { api } from "../../../services/api";
 import type {
@@ -275,18 +273,6 @@ export function AfterSalesDetailDrawer({
             isPlatform &&
             canDecide &&
             !isSelfArbitration(activeCase) &&
-            !!activeCase.legacyRestockLines?.length && (
-              <LegacyRestockReview
-                key={activeCase.id}
-                afterSalesId={activeCase.id}
-                orderId={activeCase.order}
-                lines={activeCase.legacyRestockLines}
-              />
-            )}
-          {api.isLive() &&
-            isPlatform &&
-            canDecide &&
-            !isSelfArbitration(activeCase) &&
             activeCase.type === "REFUND_ONLY" &&
             activeCase.rawState === "REFUNDED" && (
               <div key={activeCase.id}>
@@ -294,10 +280,6 @@ export function AfterSalesDetailDrawer({
                   orderId={activeCase.order}
                   afterSalesId={activeCase.id}
                   evidenceIds={activeCase.evidenceIds ?? []}
-                />
-                <HistoricalRefundAttribution
-                  orderId={activeCase.order}
-                  afterSalesId={activeCase.id}
                 />
               </div>
             )}
