@@ -39,6 +39,7 @@ export async function unwrapJsonResponse<T>(
   options: {
     surface: ErrorSurface;
     onUnauthorized?: () => void;
+    onAccountDisabled?: () => void;
     fallbackRateLimitCode?: boolean;
     strictCommandEnvelope?: boolean;
   },
@@ -69,6 +70,9 @@ export async function unwrapJsonResponse<T>(
   if (!ok) {
     if (status === 401) options.onUnauthorized?.();
     const code = isRecord(body) && typeof body.code === "string" ? body.code.trim() : "";
+    if (status === 403 && code === "ACCOUNT_DISABLED") {
+      options.onAccountDisabled?.();
+    }
     const rawMessage = isRecord(body) && typeof body.message === "string" ? body.message : undefined;
     const message = resolveHttpErrorMessage({
       code,

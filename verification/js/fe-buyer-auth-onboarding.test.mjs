@@ -136,6 +136,8 @@ class FakeElement extends FakeNode {
   }
   focus() {}
   blur() {}
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
 }
 
 function findElements(root, predicate, out = []) {
@@ -278,6 +280,7 @@ describe("Buyer.tsx auth, onboarding, and F-LC-03 merchant resubmit characteriza
   let LiveLogin;
   let LiveOnboarding;
   let BuyerApp;
+  let InvoiceActionDrawer;
   let prevLive;
 
   before(async () => {
@@ -301,6 +304,10 @@ describe("Buyer.tsx auth, onboarding, and F-LC-03 merchant resubmit characteriza
     LiveLogin = buyerMod.LiveLogin;
     LiveOnboarding = buyerMod.LiveOnboarding;
     BuyerApp = buyerMod.BuyerApp;
+    const invoiceDrawerMod = await moduleRunner.import(
+      "/src/pages/finance/invoices/InvoiceActionDrawer.tsx",
+    );
+    InvoiceActionDrawer = invoiceDrawerMod.InvoiceActionDrawer;
   });
 
   after(async () => {
@@ -351,17 +358,36 @@ describe("Buyer.tsx auth, onboarding, and F-LC-03 merchant resubmit characteriza
 
     const inputs = findElements(dom.container, (el) => el.tagName === "INPUT");
     const [loginInput, pwdInput, confirmInput] = inputs;
+    assert.equal(loginInput.getAttribute("maxlength"), "80");
+    assert.equal(pwdInput.getAttribute("maxlength"), "200");
+    assert.equal(confirmInput.getAttribute("maxlength"), "200");
+
     await changeValue(loginInput, "wx_forbidden");
-    await changeValue(pwdInput, "123456789012");
-    await changeValue(confirmInput, "123456789012");
+    await changeValue(pwdInput, "StrongPass_2026!");
+    await changeValue(confirmInput, "StrongPass_2026!");
     const form = findOne(dom.container, (el) => el.tagName === "FORM", "auth form");
     await submitForm(form);
-    assert.match(dom.container.textContent, /账号名请使用 3~80 位字母、数字或下划线/);
+    assert.match(dom.container.textContent, /账号名不能使用系统保留前缀（wx_、deleted_、demo_ 等）或保留名称/);
+
+    // Typing clears stale inline error (#351)
+    await changeValue(loginInput, "_bad_prefix");
+    assert.equal(findElements(dom.container, (el) => el.className.includes("sf-inline-alert")).length, 0);
+    await submitForm(form);
+    assert.match(dom.container.textContent, /账号名请使用 3~80 位字母、数字、下划线、点号或中划线（须以字母或数字开头）/);
 
     await changeValue(loginInput, "Buyer_Alpha");
     await changeValue(pwdInput, "short");
     await submitForm(form);
     assert.match(dom.container.textContent, /密码请至少设置 12 位字符/);
+
+    // Weak passwords rejected client-side before network (#351)
+    for (const weakPwd of ["111111111111", "aaaaaaaaaaaa", "123456789012", "abcdefghijkl"]) {
+      await changeValue(pwdInput, weakPwd);
+      await changeValue(confirmInput, weakPwd);
+      await submitForm(form);
+      assert.match(dom.container.textContent, /密码过于简单，不能使用全相同或连续递增\/递减字符/);
+    }
+    assert.equal(registeredCalls.length, 0);
 
     await changeValue(pwdInput, "StrongPass_2026!");
     await changeValue(confirmInput, "Mismatch_2026!");
@@ -519,5 +545,217 @@ describe("Buyer.tsx auth, onboarding, and F-LC-03 merchant resubmit characteriza
       findOne(dom.container, (el) => el.tagName === "BUTTON" && el.textContent === "切换商家工作台", "switch workspace"),
     );
     assert.deepEqual(switched, ["merchant"]);
+  });
+
+  test("#350 Mode-A standalone LiveLogin hides register tab and shows internal notice", async (t) => {
+    const dom = installFakeDom(t);
+    t.mock.method(api, "health", async () => ({
+      status: "ok",
+      liveMode: true,
+      pcStorefrontEnabled: false,
+    }));
+
+    const root = await dom.mount(
+      createElement(LiveLogin, {
+        onLoggedIn: () => {},
+      }),
+    );
+
+    const tabs = findElements(dom.container, (el) => el.getAttribute("role") === "tab");
+    assert.equal(tabs.length, 1);
+    assert.equal(tabs[0].textContent, "会员登录");
+    assert.doesNotMatch(dom.container.textContent, /免费注册/);
+    assert.match(dom.container.textContent, /当前仅开放内部工作台登录，内部员工账号请联系管理员开通/);
+
+    // StorefrontAuthModal also locks to login when health returns pcStorefrontEnabled: false
+    await act(async () => {
+      root.render(
+        createElement(StorefrontAuthModal, {
+          open: true,
+          initialMode: "register",
+          onClose: () => {},
+          onLoggedIn: () => {},
+        }),
+      );
+      await flushMicrotasks();
+    });
+    assert.doesNotMatch(dom.container.textContent, /免费注册/);
+    assert.doesNotMatch(dom.container.textContent, /确认登录密码/);
+    assert.match(dom.container.textContent, /当前仅开放内部工作台登录，内部员工账号请联系管理员开通/);
+  });
+
+  test("#349 & #351 MerchantApplyFormCore shows image UNSUPPORTED_FILE_TYPE copy, clears stale error/file on >2MB pick, and enforces legalName maxLength", async (t) => {
+    const dom = installFakeDom(t);
+    t.mock.method(api, "loadCategories", async () => [
+      { code: "GENERAL", name: "日用百货" },
+      { code: "PACKAGING", name: "包装耗材" },
+    ]);
+    t.mock.method(api, "uploadEvidence", async () => {
+      const err = new Error("不支持的文件格式，请上传符合要求的文件");
+      err.code = "UNSUPPORTED_FILE_TYPE";
+      err.status = 422;
+      throw err;
+    });
+
+    await dom.mount(
+      createElement(StorefrontOpenShopModal, {
+        open: true,
+        user: {
+          id: "u_buyer_1",
+          login: "buyer_1",
+          platformRoles: [],
+          permissions: [],
+          merchants: [],
+        },
+        onClose: () => {},
+        onApplied: () => {},
+        onNotify: () => {},
+      }),
+    );
+
+    const nameInput = findOne(
+      dom.container,
+      (el) => el.tagName === "INPUT" && (el.type === "text" || el.getAttribute("type") === "text"),
+      "legalName input",
+    );
+    assert.equal(nameInput.getAttribute("maxlength"), "120");
+    await changeValue(nameInput, "金华诚信五金厂");
+
+    const fileInput = findOne(
+      dom.container,
+      (el) => el.tagName === "INPUT" && (el.type === "file" || el.getAttribute("type") === "file"),
+      "license file input",
+    );
+    const fakeJpg = { name: "fake-license.jpg", type: "image/jpeg", size: 120 };
+    await act(async () => {
+      const props = getReactProps(fileInput);
+      props.onChange({ target: { files: [fakeJpg], value: "C:\\fake-license.jpg" } });
+      await flushMicrotasks();
+    });
+    assert.match(dom.container.textContent, /fake-license\.jpg/);
+
+    const form = findOne(dom.container, (el) => el.tagName === "FORM", "apply form");
+    await submitForm(form);
+    assert.match(dom.container.textContent, /仅支持上传真实有效的 JPG 或 PNG 格式图片文件/);
+    assert.doesNotMatch(dom.container.textContent, /发票请上传标准 PDF 文件/);
+
+    // Switch to >2MB image -> clears outer error AND drops previously failed file
+    const fileInputFilled = findOne(
+      dom.container,
+      (el) => el.tagName === "INPUT" && (el.type === "file" || el.getAttribute("type") === "file"),
+      "license file input (filled)",
+    );
+    const bigPng = { name: "oversized.png", type: "image/png", size: 3 * 1024 * 1024 };
+    await act(async () => {
+      const props = getReactProps(fileInputFilled);
+      props.onChange({ target: { files: [bigPng], value: "C:\\oversized.png" } });
+      await flushMicrotasks();
+    });
+    assert.equal(findElements(dom.container, (el) => el.className.includes("sf-inline-alert")).length, 0);
+    assert.doesNotMatch(dom.container.textContent, /fake-license\.jpg/);
+    assert.match(dom.container.textContent, /图片大小超过 2MB，请压缩后重新选择/);
+
+    // Editing legalName clears validation error (#351)
+    await submitForm(form);
+    assert.match(dom.container.textContent, /请上传清晰的营业执照照片/);
+    await changeValue(nameInput, "金华诚信五金厂二店");
+    assert.equal(findElements(dom.container, (el) => el.className.includes("sf-inline-alert")).length, 0);
+  });
+
+  test("#349 InvoiceActionDrawer retains specific PDF message on UNSUPPORTED_FILE_TYPE", async (t) => {
+    const dom = installFakeDom(t);
+    t.mock.method(api, "uploadEvidence", async () => {
+      const err = new Error("不支持的文件格式，请上传符合要求的文件");
+      err.code = "UNSUPPORTED_FILE_TYPE";
+      err.status = 422;
+      throw err;
+    });
+
+    await dom.mount(
+      createElement(InvoiceActionDrawer, {
+        modal: {
+          mode: "issue",
+          defaultNo: "INV-2026-001",
+          item: {
+            id: "inv_1",
+            orderId: "ord_1",
+            state: "REQUESTED",
+            amountCents: 10000,
+            buyerKind: "ENTERPRISE",
+            invoiceType: "NORMAL",
+            title: "测试企业",
+            taxId: "91330100123456789A",
+            email: "fin@example.com",
+            createdAt: "2026-12-01T00:00:00Z",
+          },
+        },
+        isSpecial: false,
+        onClose: () => {},
+        onMutated: async () => {},
+        onNotify: () => {},
+        onOpenEvidencePdf: async () => {},
+      }),
+    );
+
+    const fileInput = findOne(
+      dom.container,
+      (el) => el.tagName === "INPUT" && (el.type === "file" || el.getAttribute("type") === "file"),
+      "invoice pdf input",
+    );
+    await act(async () => {
+      const props = getReactProps(fileInput);
+      props.onChange({
+        target: {
+          files: [{ name: "bad.pdf", type: "application/pdf", size: 128 }],
+          value: "C:\\bad.pdf",
+        },
+      });
+      await flushMicrotasks();
+    });
+    const form = findOne(dom.container, (el) => el.tagName === "FORM", "invoice action form");
+    await submitForm(form);
+    assert.match(dom.container.textContent, /不支持的文件格式，发票请上传标准 PDF 文件/);
+  });
+
+  test("#351 live-mode reserved login prefixes (demo_, buyer_demo_, admin) are blocked client-side", async (t) => {
+    const dom = installFakeDom(t);
+    const registeredCalls = [];
+    t.mock.method(api, "health", async () => ({
+      status: "ok",
+      liveMode: true,
+      pcStorefrontEnabled: true,
+    }));
+    t.mock.method(api, "register", async (login, pwd) => {
+      registeredCalls.push({ login, pwd });
+      return { token: "tok" };
+    });
+
+    await dom.mount(
+      createElement(StorefrontAuthModal, {
+        open: true,
+        initialMode: "register",
+        onClose: () => {},
+        onLoggedIn: () => {},
+      }),
+    );
+
+    const [loginInput, pwdInput, confirmInput] = findElements(
+      dom.container,
+      (el) => el.tagName === "INPUT",
+    );
+    const form = findOne(dom.container, (el) => el.tagName === "FORM", "auth form");
+    await changeValue(pwdInput, "StrongPass_2026!");
+    await changeValue(confirmInput, "StrongPass_2026!");
+
+    for (const reserved of ["deleted_acct", "demo_seller", "buyer_demo_01", "admin", "market_admin"]) {
+      await changeValue(loginInput, reserved);
+      await submitForm(form);
+      assert.match(
+        dom.container.textContent,
+        /账号名不能使用系统保留前缀（wx_、deleted_、demo_ 等）或保留名称/,
+        reserved,
+      );
+    }
+    assert.equal(registeredCalls.length, 0);
   });
 });

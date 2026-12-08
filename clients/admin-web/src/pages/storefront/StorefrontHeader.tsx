@@ -1,4 +1,5 @@
-import { hasMerchantWorkspace, hasSupplierWorkspace, hasPlatformWorkspace } from "../../domain/accessControl";
+import { hasSupplierWorkspace, hasPlatformWorkspace } from "../../domain/accessControl";
+import { resolveMerchantEntry } from "../../domain/merchantEntry";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { LiveUser, Workspace } from "../../types";
 import type {
@@ -98,22 +99,14 @@ export function StorefrontHeader({
   onOpenBuyerCenter: (tab: BuyerCenterTab) => void;
   onOpenAuth: (mode: "login" | "register") => void;
   onOpenShopApply: () => void;
-  onSwitchWorkspace: (workspace: Workspace) => void;
+  onSwitchWorkspace: (workspace: Workspace, userOverride?: LiveUser | null) => void;
   onLogout: () => void;
 }) {
   const [historyItems, setHistoryItems] = useState<string[]>(loadSearchHistory);
   const [historyOpen, setHistoryOpen] = useState(false);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
 
-  const hasMerchant = hasMerchantWorkspace(user);
-  const merchantRejected = Boolean(
-    hasMerchant && user?.merchants[0]?.state === "REJECTED",
-  );
-  const merchantPending = Boolean(
-    hasMerchant &&
-      user?.merchants[0]?.state !== "ACTIVE" &&
-      user?.merchants[0]?.state !== "REJECTED",
-  );
+  const merchantEntry = resolveMerchantEntry(user);
   const hasSupplier = hasSupplierWorkspace(user);
   const hasPlatform = hasPlatformWorkspace(user);
 
@@ -227,7 +220,17 @@ export function StorefrontHeader({
               我的发票
             </button>
             <span className="sf-util-sep">|</span>
-            {merchantRejected ? (
+            {merchantEntry.hasMerchantCenter && (
+              <button
+                type="button"
+                className="sf-workspace-pill sf-workspace-merchant"
+                onClick={() => onSwitchWorkspace("merchant")}
+              >
+                <SfIcon name="shop" size={13} />
+                {merchantEntry.merchantCenterLabel}
+              </button>
+            )}
+            {merchantEntry.ownerRejectedMerchant && (
               <button
                 type="button"
                 className="sf-util-link sf-util-highlight"
@@ -235,24 +238,17 @@ export function StorefrontHeader({
               >
                 入驻已驳回 · 重新提交
               </button>
-            ) : hasMerchant ? (
-              <button
-                type="button"
-                className="sf-workspace-pill sf-workspace-merchant"
-                onClick={() => onSwitchWorkspace("merchant")}
-              >
-                <SfIcon name="shop" size={13} />
-                {merchantPending ? "卖家中心（审核中）" : "卖家中心"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="sf-util-link sf-util-highlight"
-                onClick={onOpenShopApply}
-              >
-                免费开店
-              </button>
             )}
+            {!merchantEntry.hasMerchantCenter &&
+              !merchantEntry.ownerRejectedMerchant && (
+                <button
+                  type="button"
+                  className="sf-util-link sf-util-highlight"
+                  onClick={onOpenShopApply}
+                >
+                  免费开店
+                </button>
+              )}
             {hasSupplier && (
               <button
                 type="button"

@@ -1,0 +1,21 @@
+code: InboxEntry
+context: operations
+sensitive: false
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/operations/model/aggregate/InboxEntry.java
+state_enum: null
+owner: 通知接收用户 ID（买家或商家店主 UserAccount.id）
+merchant: 关联业务事件的商家作用域 ID（平台级事件为空串）
+states:
+  - name: DELIVERED
+    description: 不可变本地异步通知收件箱条目（按 hash(outboxEventId + ':' + userId) 幂等去重）
+    source: market-domain/src/main/java/com/yifulu/market/domain/operations/model/aggregate/InboxEntry.java:7-16
+terminal:
+  - DELIVERED
+transitions:
+  - from: null
+    to: DELIVERED
+    trigger_type: job
+    trigger: ReliabilityJobs.dispatch
+    guard: 消费 OutboxEvent 时按接收人集合（payload.ownerId 与商家 ownerId）幂等写入，已存在则跳过
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:102-115
+exits: {}

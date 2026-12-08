@@ -1,0 +1,60 @@
+code: InvoiceProfile
+context: invoice
+sensitive: true
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/invoice/model/aggregate/InvoiceProfile.java
+state_enum: market-domain/src/main/java/com/yifulu/market/domain/invoice/model/valobj/InvoiceProfileState.java
+owner: 买方用户 ID（UserAccount.id，仅归属买家本人维护与选用）
+merchant: 空串（发票抬头档案为买家私有，不归属特定商家）
+states:
+  - name: ACTIVE
+    description: 有效常用发票抬头档案，可在发起开票申请时引用并固化为抬头快照
+    source: market-domain/src/main/java/com/yifulu/market/domain/invoice/model/valobj/InvoiceProfileState.java:9
+  - name: DELETED
+    description: 已逻辑删除终态（不可再修改或用于新开票，不影响历史已申请开票的抬头快照）
+    source: market-domain/src/main/java/com/yifulu/market/domain/invoice/model/valobj/InvoiceProfileState.java:9
+terminal:
+  - DELETED
+transitions:
+  - from: null
+    to: ACTIVE
+    trigger_type: command
+    trigger: INVOICE_PROFILE_SAVE
+    guard: 买家本人操作，profileId 为空，通过 InvoiceProfile.validateHeader 校验税号/专票四要素（专票禁止个人主体）
+    source: market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:54-69
+  - from: ACTIVE
+    to: ACTIVE
+    trigger_type: command
+    trigger: INVOICE_PROFILE_SAVE
+    guard: 买家本人操作，profileId 非空且当前处于 ACTIVE，通过抬头规则校验并递增版本
+    source: market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:70-80
+  - from: ACTIVE
+    to: DELETED
+    trigger_type: command
+    trigger: INVOICE_PROFILE_DELETE
+    guard: 买家本人操作且当前处于 ACTIVE，执行逻辑删除
+    source: market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:83-95
+  - from: ACTIVE
+    to: DELETED
+    trigger_type: command
+    trigger: IDENTITY_DELETE_ACCOUNT
+    guard: 买家注销账号时批量逻辑删除名下全部 ACTIVE 发票抬头档案
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:441-454
+exits:
+  ACTIVE:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 持续供买家在 INVOICE_REQUEST 时引用，并可随时经 INVOICE_PROFILE_SAVE 更新
+    failure:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 税号或专票字段校验失败回滚事务，保持原版本 ACTIVE
+    timeout:
+      status: DEFINED
+      target: ACTIVE
+      stay_mode: no_timeout_semantics
+      mechanism: 常用抬头档案无自动过期语义
+    abandon:
+      status: DEFINED
+      target: DELETED
+      mechanism: 买家调用 INVOICE_PROFILE_DELETE 或注销账号时转为 DELETED

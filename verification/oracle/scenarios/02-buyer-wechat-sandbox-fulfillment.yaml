@@ -1,0 +1,294 @@
+id: 02-buyer-wechat-sandbox-fulfillment
+title: 买家浏览目录、结算下单、沙箱微信支付、商家发货与确认收货
+description: >
+  覆盖完整买家下单闭环（目录浏览 → checkout.preview → order.place → 沙箱微信支付 →
+  商家发货 → 买家确认收货），并包含非归属买家越权触发支付与买家越权发货两条失败分支。
+
+actors:
+  - name: seller
+  - name: buyer
+  - name: other
+  - name: reviewer
+    platformRoles: [REVIEWER]
+
+steps:
+  - id: upload_qualification
+    description: 卖家上传资质图片
+    actor: seller
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: image/png
+      base64: ${fixtures.pngBase64}
+      purpose: QUALIFICATION
+    expectStatus: 200
+    save:
+      qualificationId: data.id
+
+  - id: upload_product_image
+    description: 卖家上传商品图片
+    actor: seller
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: image/png
+      base64: ${fixtures.pngBase64}
+      purpose: PRODUCT
+    expectStatus: 200
+    save:
+      productImgId: data.id
+
+  - id: apply_merchant
+    description: 卖家入驻申请
+    actor: seller
+    method: POST
+    path: /api/commands/merchant.apply
+    body:
+      legalName: 沙箱微信履约商行
+      qualificationRef: ${qualificationId}
+      categories: [GENERAL]
+    expectStatus: 200
+    save:
+      merchantId: data.id
+
+  - id: approve_merchant
+    description: 平台审核通过商家
+    actor: reviewer
+    method: POST
+    path: /api/commands/merchant.review
+    body:
+      merchantId: ${merchantId}
+      approve: true
+      reason: 审核通过
+      payeeRef: oracle-wx-payee-02
+      sellerType: MERCHANT
+    expectStatus: 200
+
+  - id: create_offer
+    description: 卖家创建批发商品
+    actor: seller
+    method: POST
+    path: /api/commands/wholesale.create
+    body:
+      merchantId: ${merchantId}
+      spuId: SPU-WX-02
+      skuCode: SKU-WX-02
+      title: 沙箱微信支付测试耗材
+      category: GENERAL
+      unit: 件
+      minOrderQty: 10
+      purchaseStep: 5
+      tiers:
+        - threshold: 1
+          unitPriceCents: 1200
+        - threshold: 20
+          unitPriceCents: 1000
+      mixedGroupId: ""
+      deliveryMethods: [SHIP]
+      deliveryFeeCents: 800
+      description: 满20件按1000分计价
+      images: ["${productImgId}"]
+      stock: 100
+    expectStatus: 200
+    save:
+      offerId: data.id
+      offerVersion: data.version
+
+  - id: approve_listing
+    description: 审核上架批发商品
+    actor: reviewer
+    method: POST
+    path: /api/commands/listing.review
+    body:
+      listingId: ${offerId}
+      expectedContentVersion: ${offerVersion}
+      approve: true
+      reason: 上架通过
+    expectStatus: 200
+
+  - id: browse_catalog_list
+    description: 买家浏览公开批发目录
+    actor: buyer
+    method: GET
+    path: /api/catalog
+    query:
+      scene: WHOLESALE
+    expectStatus: 200
+    assert:
+      - path: data.items.length
+        equals: 1
+      - path: data.items[0].id
+        equals: ${offerId}
+
+  - id: checkout_preview
+    description: 买家发起结算预览（20件命中阶梯价1000分+运费800分=20800分）
+    actor: buyer
+    method: POST
+    path: /api/commands/checkout.preview
+    body:
+      selections:
+        - listingId: ${offerId}
+          quantity: 20
+          quotationId: ""
+      delivery:
+        method: SHIP
+        receiver: 黄金验收买家
+        phone: "13800138002"
+        address: 浙江省杭州市滨江区网商路699号
+    expectStatus: 200
+    save:
+      quoteId: data.id
+    assert:
+      - path: data.goodsCents
+        equals: 20000
+      - path: data.freightCents
+        equals: 800
+      - path: data.totalCents
+        equals: 20800
+
+  - id: place_order
+    description: 买家提交正式交易订单
+    actor: buyer
+    method: POST
+    path: /api/commands/order.place
+    body:
+      checkoutQuoteId: ${quoteId}
+    expectStatus: 200
+    save:
+      orderId: data.id
+      lineId: data.lines[0].lineId
+    assert:
+      - path: data.state
+        equals: PENDING_PAYMENT
+      - path: data.paymentState
+        equals: UNPAID
+      - path: data.totalCents
+        equals: 20800
+
+  - id: create_wechat_payment
+    description: 买家创建微信支付意图单
+    actor: buyer
+    method: POST
+    path: /api/commands/payment.create
+    body:
+      orderId: ${orderId}
+      channel: WECHAT
+    expectStatus: 200
+    save:
+      paymentId: data.id
+    assert:
+      - path: data.channel
+        equals: WECHAT
+      - path: data.state
+        equals: PENDING
+
+  - id: wechat_prepay
+    description: 买家发起沙箱微信预支付（不直接置订单已付）
+    actor: buyer
+    method: POST
+    path: /api/wechat/prepay
+    body:
+      paymentId: ${paymentId}
+    expectStatus: 200
+    assert:
+      - path: data.signType
+        equals: SIMULATED
+
+  - id: fail_other_buyer_trigger_simulator_pay
+    description: 失败分支：无关买家试图触发他人订单的沙箱支付被拒绝
+    actor: other
+    method: POST
+    path: /api/wechat/simulator/pay
+    body:
+      paymentId: ${paymentId}
+      outcome: SUCCESS
+    expectStatus: 404
+    assert:
+      - path: code
+        equals: NOT_FOUND
+
+  - id: buyer_trigger_simulator_pay
+    description: 买家完成沙箱微信支付成功并经查单事实入账
+    actor: buyer
+    method: POST
+    path: /api/wechat/simulator/pay
+    body:
+      paymentId: ${paymentId}
+      outcome: SUCCESS
+    expectStatus: 200
+
+  - id: verify_order_paid
+    description: 买家查询订单确认已付款且进入 ACTIVE
+    actor: buyer
+    method: GET
+    path: /api/resources/orders/${orderId}
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: ACTIVE
+      - path: data.paymentState
+        equals: PAID
+
+  - id: fail_buyer_cannot_ship
+    description: 失败分支：买家无权替商家创建发货单
+    actor: buyer
+    method: POST
+    path: /api/commands/shipment.create
+    body:
+      orderId: ${orderId}
+      quantities:
+        "${lineId}": 20
+      carrier: 顺丰速运
+      carrierCode: SF
+      trackingNo: SF-ILLEGAL-001
+      pickupLocation: ""
+      pickupExpiresAt: null
+    expectStatus: 403
+    assert:
+      - path: code
+        equals: FORBIDDEN
+
+  - id: seller_create_shipment
+    description: 商家创建快递发货单
+    actor: seller
+    method: POST
+    path: /api/commands/shipment.create
+    body:
+      orderId: ${orderId}
+      quantities:
+        "${lineId}": 20
+      carrier: 顺丰速运
+      carrierCode: SF
+      trackingNo: SF-ORACLE-02001
+      pickupLocation: ""
+      pickupExpiresAt: null
+    expectStatus: 200
+    save:
+      shipmentId: data.id
+    assert:
+      - path: data.state
+        equals: SHIPPED
+
+  - id: buyer_confirm_receive
+    description: 买家确认收货
+    actor: buyer
+    method: POST
+    path: /api/commands/shipment.receive
+    body:
+      shipmentId: ${shipmentId}
+      cumulative:
+        "${lineId}": 20
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: RECEIVED
+
+  - id: verify_order_completed
+    description: 查询订单确认最终完结（COMPLETED）
+    actor: buyer
+    method: GET
+    path: /api/resources/orders/${orderId}
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: COMPLETED

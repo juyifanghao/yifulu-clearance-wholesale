@@ -141,6 +141,11 @@ export const mapProduct = (
     price: centsToYuan(priceCents),
     stock: stockRestricted ? 0 : Math.max(0, onHand - reserved),
     stockRestricted: stockRestricted || undefined,
+    replenishable: stockRestricted
+      ? undefined
+      : typeof inventory?.replenishable === "boolean"
+        ? inventory.replenishable
+        : mode !== "clearance",
     frozenLegacyRestockQuota: stockRestricted
       ? undefined
       : Number(inventory?.frozenLegacyRestockQuota ?? 0),

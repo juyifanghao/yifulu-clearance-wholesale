@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -87,6 +89,10 @@ class DockerSmokeUnitTests(unittest.TestCase):
             )
             self.assertIn("--read-only", cmd_host)
             self.assertIn("no-new-privileges:true", cmd_host)
+            self.assertIn("--cap-drop", cmd_host)
+            self.assertEqual(cmd_host[cmd_host.index("--cap-drop") + 1], "ALL")
+            self.assertIn("--pids-limit", cmd_host)
+            self.assertEqual(cmd_host[cmd_host.index("--pids-limit") + 1], "256")
             self.assertIn("v1:/app/runtime-data", cmd_host)
             self.assertIn("--network", cmd_host)
             self.assertNotIn("-e", cmd_host)
@@ -153,6 +159,42 @@ class DockerSmokeUnitTests(unittest.TestCase):
         self.assertIn("FROM node:22-alpine AS web", dockerfile)
         self.assertIn('ARG MAVEN_SETTINGS_ARG=""', dockerfile)
         self.assertIn("clean package -DskipTests", dockerfile)
+        self.assertIn('ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError"', dockerfile)
+
+    def test_production_container_hardening_and_security_dependency_pins(self) -> None:
+        def parse_version(raw: str) -> tuple[int, ...]:
+            return tuple(int(part) for part in re.findall(r"\d+", raw))
+
+        compose_prod = (ROOT / "compose.prod.yaml").read_text(encoding="utf-8")
+        self.assertRegex(compose_prod, r"(?m)^\s*cap_drop:\s*(?:\[\s*ALL\s*\]|\r?\n\s*-\s*ALL\b)")
+        self.assertIn("pids_limit: 256", compose_prod)
+        self.assertIn(
+            'JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError}"',
+            compose_prod,
+        )
+
+        ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+        pom = ET.fromstring((ROOT / "pom.xml").read_text(encoding="utf-8"))
+        parent_ver = (pom.findtext("m:parent/m:version", namespaces=ns) or "").strip()
+        jackson_ver = (pom.findtext("m:properties/m:jackson-bom.version", namespaces=ns) or "").strip()
+        tomcat_ver = (pom.findtext("m:properties/m:tomcat.version", namespaces=ns) or "").strip()
+
+        self.assertTrue(parent_ver, "Root pom.xml must declare spring-boot-starter-parent version")
+        if parse_version(parent_ver) <= (3, 5, 16):
+            self.assertTrue(jackson_ver, "Root pom.xml must pin jackson-bom.version when Spring Boot parent <= 3.5.16")
+            self.assertTrue(tomcat_ver, "Root pom.xml must pin tomcat.version when Spring Boot parent <= 3.5.16")
+        if jackson_ver:
+            self.assertGreaterEqual(
+                parse_version(jackson_ver),
+                (2, 21, 7),
+                f"jackson-bom.version must be >= 2.21.7 to remediate CVE-2026-89407/89425 (got {jackson_ver})",
+            )
+        if tomcat_ver:
+            self.assertGreaterEqual(
+                parse_version(tomcat_ver),
+                (10, 1, 59),
+                f"tomcat.version must be >= 10.1.59 to remediate Tomcat CVEs (got {tomcat_ver})",
+            )
 
 
 if __name__ == "__main__":

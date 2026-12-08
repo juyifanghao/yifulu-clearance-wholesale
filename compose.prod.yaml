@@ -30,6 +30,9 @@ services:
     user: "10001:10001"
     read_only: true
     mem_limit: 1536m
+    pids_limit: 256
+    cap_drop:
+      - ALL
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     security_opt:
@@ -40,6 +43,7 @@ services:
         max-size: "50m"
         max-file: "5"
     environment:
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError}"
       LIVE_MODE: "true"
       STORE_BACKEND: "mysql"
       FLYWAY_ENABLED: "${FLYWAY_ENABLED:-true}"

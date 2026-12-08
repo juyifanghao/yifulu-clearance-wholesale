@@ -1,0 +1,113 @@
+code: Session
+context: identity
+sensitive: false
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/identity/model/aggregate/Session.java
+state_enum: null
+owner: 已认证登录用户 ID（UserAccount.id），仅归属本人注销退出
+merchant: 空串（会话全局绑定用户，不绑定单一商家作用域）
+states:
+  - name: ACTIVE
+    description: 有效会话（revoked=false 且 now < expiresAt），用于 Bearer Token 鉴权
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:173-200
+  - name: REVOKED
+    description: 已主动吊销（revoked=true），退出登录、管理员停用账号或注销账号后立即失效
+    source: market-domain/src/main/java/com/yifulu/market/domain/identity/model/aggregate/Session.java:9-11
+  - name: EXPIRED
+    description: 自然过期（revoked=false 且 now >= expiresAt，默认 8 小时 TTL），认证时拒绝
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:177-188
+terminal:
+  - REVOKED
+transitions:
+  - from: null
+    to: ACTIVE
+    trigger_type: endpoint
+    trigger: IdentityCases.login
+    guard: 账号存在、enabled=true 且密码哈希校验通过，落库 SHA-256(token) 会话，有效期 8 小时
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:130-141
+  - from: null
+    to: ACTIVE
+    trigger_type: endpoint
+    trigger: IdentityCases.register
+    guard: 新注册账号创建成功后签发 8 小时会话
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:116-129
+  - from: null
+    to: ACTIVE
+    trigger_type: endpoint
+    trigger: IdentityCases.wechat
+    guard: 微信登录换取 openId 且账号 enabled=true 后签发 8 小时会话
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:142-172
+  - from: ACTIVE
+    to: REVOKED
+    trigger_type: endpoint
+    trigger: IdentityCases.logout
+    guard: 持有有效 Bearer Token 的会话本人主动登出，调用 Session.revoke()
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:201-209
+  - from: ACTIVE
+    to: REVOKED
+    trigger_type: command
+    trigger: IDENTITY_DELETE_ACCOUNT
+    guard: 用户注销账号时批量吊销名下全部未吊销会话
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:474-485
+  - from: EXPIRED
+    to: REVOKED
+    trigger_type: command
+    trigger: IDENTITY_DELETE_ACCOUNT
+    guard: 用户注销账号时 revokeAllUserSessions 扫描该用户全部 !sess.revoked() 会话（不校验 expiresAt），将已自然过期的 EXPIRED 会话一并持久化迁移至 REVOKED（version+1）
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:474-485
+  - from: ACTIVE
+    to: REVOKED
+    trigger_type: command
+    trigger: PLATFORM_USER_STATUS
+    guard: 平台 ADMIN 停用非 ADMIN 账号（enabled=false）时，同事务调用 revokeAllUserSessions 批量吊销名下全部未吊销会话（停用期间持旧令牌认证返回 ACCOUNT_DISABLED，重新启用后仍返回 UNAUTHORIZED 永不复活）
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:474-485
+  - from: EXPIRED
+    to: REVOKED
+    trigger_type: command
+    trigger: PLATFORM_USER_STATUS
+    guard: 平台 ADMIN 停用账号（enabled=false）时 revokeAllUserSessions 扫描该用户全部 !sess.revoked() 会话（不校验 expiresAt），将已自然过期的 EXPIRED 会话一并持久化迁移至 REVOKED（version+1）
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:474-485
+  - from: ACTIVE
+    to: EXPIRED
+    trigger_type: internal
+    trigger: IdentityCases.authenticate
+    timeout_transition: true
+    guard: 读取会话时判定 !now.isBefore(session.expiresAt())，被动失效并拒绝 UNAUTHORIZED
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:183-200
+exits:
+  ACTIVE:
+    success:
+      status: DEFINED
+      target: REVOKED
+      mechanism: 用户调用 IdentityCases.logout 主动退出登录吊销会话
+    failure:
+      status: DEFINED
+      target: REVOKED
+      mechanism: 账号注销（IDENTITY_DELETE_ACCOUNT）、管理员停用账号（PLATFORM_USER_STATUS(enabled=false)）或本人登出（IdentityCases.logout）均持久化吊销会话为 REVOKED（停用期间持已吊销旧令牌认证返回 ACCOUNT_DISABLED，重新启用后旧令牌永久返回 UNAUTHORIZED 不复活）
+    timeout:
+      status: DEFINED
+      target: EXPIRED
+      mechanism: 超过 8 小时 expiresAt 后 authenticate 自动拒绝（被动自然过期）
+    abandon:
+      status: DEFINED
+      target: REVOKED | EXPIRED
+      mechanism: 主动登出吊销（REVOKED）或丢弃令牌等待 8 小时自然过期（EXPIRED）
+  EXPIRED:
+    success:
+      status: DEFINED
+      target: EXPIRED
+      stay_mode: quiescent_archive
+      mechanism: 已自然过期的静态留痕会话，无法再用于鉴权，若用户未注销账号则保持 EXPIRED 归档
+    failure:
+      status: DEFINED
+      target: EXPIRED
+      stay_mode: rollback
+      mechanism: 持过期令牌调用 authenticate 或 logout 直接拒绝 UNAUTHORIZED，不修改会话记录
+    timeout:
+      status: DEFINED
+      target: EXPIRED
+      stay_mode: no_timeout_semantics
+      mechanism: 已超过 8 小时 TTL 的静态过期会话无二次定时清理任务，长期保留作审计留痕
+    abandon:
+      status: DEFINED
+      target: REVOKED
+      mechanism: 用户注销账号（IDENTITY_DELETE_ACCOUNT）或管理员停用账号（PLATFORM_USER_STATUS(enabled=false)）时，revokeAllUserSessions 将名下全部未吊销会话（含已自然过期的 EXPIRED 会话）一并持久化吊销至 REVOKED

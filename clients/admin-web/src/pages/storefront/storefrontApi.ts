@@ -6,7 +6,9 @@ import {
 } from "../../services/apiBoundary";
 import {
   captureSessionSnapshot,
+  handleAccountDisabledForSnapshot,
   handleUnauthorizedForSnapshot,
+  isPublicAuthPath,
 } from "../../services/sessionGuard";
 import {
   configuredApiBase,
@@ -95,6 +97,7 @@ async function rawRequest<T>(
   const snapshot = captureSessionSnapshot();
   const currentToken = readStoredSessionToken();
   const reqEpoch = getSessionEpoch();
+  const allowSessionExpiry = !isPublicAuthPath(path);
   const response = await fetchJsonRequest(path, init, {
     bearerToken: currentToken,
   });
@@ -102,8 +105,29 @@ async function rawRequest<T>(
     surface: "buyer",
     strictCommandEnvelope,
     onUnauthorized: () => {
-      if (!currentToken || getSessionEpoch() !== reqEpoch) return;
+      if (
+        !allowSessionExpiry ||
+        !currentToken ||
+        !snapshot.token ||
+        getSessionEpoch() !== reqEpoch
+      ) {
+        return;
+      }
       handleUnauthorizedForSnapshot(snapshot, () => {
+        pendingStorefrontCommandKeys.clear();
+        api.clearSession();
+      });
+    },
+    onAccountDisabled: () => {
+      if (
+        !allowSessionExpiry ||
+        !currentToken ||
+        !snapshot.token ||
+        getSessionEpoch() !== reqEpoch
+      ) {
+        return;
+      }
+      handleAccountDisabledForSnapshot(snapshot, () => {
         pendingStorefrontCommandKeys.clear();
         api.clearSession();
       });

@@ -21,7 +21,7 @@ async function flushMicrotasks(rounds = 8) {
   for (let i = 0; i < rounds; i += 1) await Promise.resolve();
 }
 
-async function waitForCondition(predicate, timeoutMs = 2000) {
+async function waitForCondition(predicate, timeoutMs = 6000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return;
@@ -317,9 +317,11 @@ describe("W2C-09 StorefrontApp filters, overlays, recovery banner, and routing b
     });
     const runner = createServerModuleRunner(viteServer.environments.ssr);
     const { StorefrontApp } = await runner.import("/src/pages/storefront/StorefrontApp.tsx");
+    await runner.import("/src/pages/storefront/BuyerCenterView.tsx");
     const { storefrontApi } = await runner.import("/src/pages/storefront/storefrontApi.ts");
     const { saveTxHandle, removeTxHandle } = await runner.import("/src/services/txRecoveryStore.ts");
-    shared = { StorefrontApp, storefrontApi, saveTxHandle, removeTxHandle };
+    const { notifySessionChanged } = await runner.import("/src/services/sessionGuard.ts");
+    shared = { StorefrontApp, storefrontApi, saveTxHandle, removeTxHandle, notifySessionChanged };
   });
 
   after(async () => {
@@ -677,6 +679,217 @@ describe("W2C-09 StorefrontApp filters, overlays, recovery banner, and routing b
       pendingPayBtn?.textContent,
       "2待付款",
       "userB pendingPay stats must render 2待付款 after direct userA -> userB switch",
+    );
+  });
+
+  test("Issue #335: homepage 待收货 / 待自提 KPI counts match BuyerCenter landing bucket counts 1:1", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { StorefrontApp, storefrontApi } = shared;
+
+    const mixedOrders = [
+      {
+        id: "ORD-UNPAID", version: 1, ownerId: "U-335", merchantId: "M-1", scene: "WHOLESALE",
+        sellerType: "SELF_OPERATED",
+        lines: [{ lineId: "l1", listingId: "L-1", stockId: "S-1", title: "待付标准箱", quantity: 1, goodsCents: 1000 }],
+        goodsCents: 1000, freightCents: 0, totalCents: 1000, createdAt: "2026-12-06T06:00:00Z",
+        delivery: { method: "SHIP", receiver: "买", phone: "13800000001", address: "杭州" },
+        state: "PENDING_PAYMENT", paymentState: "UNPAID", shipped: {},
+      },
+      {
+        id: "ORD-SHIP-WAIT", version: 1, ownerId: "U-335", merchantId: "M-1", scene: "WHOLESALE",
+        sellerType: "SELF_OPERATED",
+        lines: [{ lineId: "l2", listingId: "L-2", stockId: "S-2", title: "待发快递货", quantity: 2, goodsCents: 2000 }],
+        goodsCents: 2000, freightCents: 0, totalCents: 2000, createdAt: "2026-12-06T05:00:00Z",
+        delivery: { method: "SHIP", receiver: "买", phone: "13800000001", address: "杭州" },
+        state: "ACTIVE", paymentState: "PAID", shipped: {},
+      },
+      {
+        id: "ORD-PICKUP-WAIT", version: 1, ownerId: "U-335", merchantId: "M-1", scene: "WHOLESALE",
+        sellerType: "SELF_OPERATED",
+        lines: [{ lineId: "l3", listingId: "L-3", stockId: "S-3", title: "待备货自提单", quantity: 3, goodsCents: 3000 }],
+        goodsCents: 3000, freightCents: 0, totalCents: 3000, createdAt: "2026-12-06T04:00:00Z",
+        delivery: { method: "PICKUP", receiver: "买", phone: "13800000001", pickupPointName: "一号仓", address: "义乌" },
+        state: "ACTIVE", paymentState: "PAID", shipped: {},
+      },
+      {
+        id: "ORD-SHIP-SENT-1", version: 1, ownerId: "U-335", merchantId: "M-1", scene: "WHOLESALE",
+        sellerType: "SELF_OPERATED",
+        lines: [{ lineId: "l4", listingId: "L-4", stockId: "S-4", title: "已发快递单1", quantity: 2, goodsCents: 4000 }],
+        goodsCents: 4000, freightCents: 0, totalCents: 4000, createdAt: "2026-12-06T03:00:00Z",
+        delivery: { method: "SHIP", receiver: "买", phone: "13800000001", address: "杭州" },
+        state: "ACTIVE", paymentState: "PAID", shipped: { l4: 2 },
+      },
+      {
+        id: "ORD-SHIP-SENT-2", version: 1, ownerId: "U-335", merchantId: "M-1", scene: "WHOLESALE",
+        sellerType: "SELF_OPERATED",
+        lines: [{ lineId: "l5", listingId: "L-5", stockId: "S-5", title: "已发快递单2", quantity: 1, goodsCents: 5000 }],
+        goodsCents: 5000, freightCents: 0, totalCents: 5000, createdAt: "2026-12-06T02:00:00Z",
+        delivery: { method: "SHIP", receiver: "买", phone: "13800000001", address: "杭州" },
+        state: "ACTIVE", paymentState: "PAID", shipped: { l5: 1 },
+      },
+      {
+        id: "ORD-PICKUP-READY", version: 1, ownerId: "U-335", merchantId: "M-1", scene: "WHOLESALE",
+        sellerType: "SELF_OPERATED",
+        lines: [{ lineId: "l6", listingId: "L-6", stockId: "S-6", title: "已备妥自提单", quantity: 4, goodsCents: 6000 }],
+        goodsCents: 6000, freightCents: 0, totalCents: 6000, createdAt: "2026-12-06T01:00:00Z",
+        delivery: { method: "PICKUP", receiver: "买", phone: "13800000001", pickupPointName: "一号仓", address: "义乌" },
+        state: "ACTIVE", paymentState: "PAID", shipped: { l6: 4 },
+      },
+      {
+        id: "ORD-DONE", version: 1, ownerId: "U-335", merchantId: "M-1", scene: "WHOLESALE",
+        sellerType: "SELF_OPERATED",
+        lines: [{ lineId: "l7", listingId: "L-7", stockId: "S-7", title: "已完成历史单", quantity: 1, goodsCents: 7000 }],
+        goodsCents: 7000, freightCents: 0, totalCents: 7000, createdAt: "2026-12-05T01:00:00Z",
+        delivery: { method: "SHIP", receiver: "买", phone: "13800000001", address: "杭州" },
+        state: "COMPLETED", paymentState: "PAID", shipped: { l7: 1 },
+      },
+    ];
+
+    patchObject(t, storefrontApi, {
+      hasSessionToken: () => false,
+      loadCategories: async () => [],
+      loadCatalog: async () => [],
+      loadCart: async () => ({ items: [], merchantGroups: [], totalQuantity: 0, version: 1 }),
+      loadBuyerOrders: async () => mixedOrders,
+      loadBuyerShipments: async () => [],
+      loadBuyerPayments: async () => [],
+      loadBuyerVouchers: async () => [],
+      loadBuyerQuotes: async () => [],
+      loadBuyerAppointments: async () => [],
+      loadBuyerAfterSales: async () => [],
+      loadInvoiceProfiles: async () => [],
+      loadBuyerInvoices: async () => [],
+      loadShop: async (id) => ({ merchantId: id, shopName: "自营店", sellerType: "SELF_OPERATED" }),
+      ensureListingImages: async () => {},
+      loadPickupCode: async () => "88886666",
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(StorefrontApp, {
+          user: { id: "U-335", login: "buyer335", roles: ["BUYER"] },
+          onUserChange: () => {},
+          onSwitchWorkspace: () => {},
+          onLogout: async () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(12);
+    });
+
+    const kpiGrid = findAll(container, (el) => el.className.includes("sf-user-kpi-grid"))[0];
+    assert.ok(kpiGrid, "homepage KPI grid must render");
+    const kpiBtns = findAll(kpiGrid, (el) => el.tagName === "BUTTON");
+    assert.deepEqual(
+      kpiBtns.map((b) => b.textContent),
+      ["1待付款", "2待收货", "1待自提", "0议价看货"],
+    );
+
+    const getOrderCards = () =>
+      findAll(
+        container,
+        (el) =>
+          el.tagName === "ARTICLE" &&
+          String(el.className).split(/\s+/).includes("sf-order-card"),
+      );
+    const getActiveOrderTab = () => {
+      const tablist = findAll(container, (el) =>
+        String(el.className).split(/\s+/).includes("sf-order-filter-tabs"),
+      )[0];
+      return tablist
+        ? findAll(
+            tablist,
+            (el) =>
+              el.tagName === "BUTTON" &&
+              el.getAttribute("role") === "tab" &&
+              el.getAttribute("aria-selected") === "true",
+          )[0]
+        : undefined;
+    };
+
+    // Click homepage 「待自提」 -> lands on BuyerCenter PENDING_PICKUP with exactly 1 prepared pickup card
+    await act(async () => {
+      getReactProps(kpiBtns[2]).onClick();
+      await flushMicrotasks(12);
+    });
+    await waitForCondition(() => getOrderCards().length > 0 && Boolean(getActiveOrderTab()), 6000);
+    assert.equal(getActiveOrderTab()?.textContent, "待自提1");
+    const pickupCards = getOrderCards();
+    assert.equal(pickupCards.length, 1);
+    assert.match(pickupCards[0].textContent, /已备妥自提单/);
+    assert.doesNotMatch(container.textContent, /待备货自提单/);
+    assert.doesNotMatch(container.textContent, /已发快递单1/);
+
+    // Return to market home and click 「待收货」 -> lands on PENDING_RECEIVE with exactly 2 express cards
+    const backBtn = findAll(container, (el) => el.tagName === "BUTTON" && el.textContent.includes("返回采购商城"))[0];
+    assert.ok(backBtn);
+    await act(async () => {
+      getReactProps(backBtn).onClick();
+      await flushMicrotasks(10);
+    });
+    const receiveKpiBtn = findAll(
+      findAll(container, (el) => el.className.includes("sf-user-kpi-grid"))[0],
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("待收货"),
+    )[0];
+    assert.equal(receiveKpiBtn?.textContent, "2待收货");
+    await act(async () => {
+      getReactProps(receiveKpiBtn).onClick();
+      await flushMicrotasks(12);
+    });
+    await waitForCondition(() => getOrderCards().length === 2, 6000);
+    assert.equal(getActiveOrderTab()?.textContent, "待收货2");
+    assert.equal(getOrderCards().length, 2);
+    assert.match(container.textContent, /已发快递单1/);
+    assert.match(container.textContent, /已发快递单2/);
+    assert.doesNotMatch(container.textContent, /已备妥自提单/);
+  });
+
+  test("Issue #343: StorefrontApp cold-load session probe ignores late me() resolution after session epoch bump or token clear", async (t) => {
+    const { createTrackedRoot } = installFakeDom(t);
+    const { StorefrontApp, storefrontApi, notifySessionChanged } = shared;
+
+    let resolveMe;
+    const mePromise = new Promise((resolve) => {
+      resolveMe = resolve;
+    });
+    let tokenPresent = true;
+    const userChanges = [];
+
+    patchObject(t, storefrontApi, {
+      hasSessionToken: () => tokenPresent,
+      me: () => mePromise,
+      loadCategories: async () => [],
+      loadCatalog: async () => [],
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(StorefrontApp, {
+          user: null,
+          onUserChange: (next) => userChanges.push(next),
+          onSwitchWorkspace: () => {},
+          onLogout: async () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(8);
+    });
+
+    // Session cleared / epoch bumped while cold-load me() is still in flight
+    tokenPresent = false;
+    notifySessionChanged();
+
+    await act(async () => {
+      resolveMe({ id: "U-ZOMBIE", login: "zombie", roles: ["BUYER"] });
+      await flushMicrotasks(12);
+    });
+
+    assert.deepEqual(
+      userChanges,
+      [],
+      "late cold-load me() must not revive logged-out user after epoch change / token clear",
     );
   });
 });

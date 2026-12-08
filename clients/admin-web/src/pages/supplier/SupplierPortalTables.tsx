@@ -269,7 +269,7 @@ export function SupplierShipmentsTable({
                 <i className="supplier-source-tag">
                   {trackingSourceText[sh.trackingSource ?? ""] ??
                     sh.trackingSource ??
-                    "门户录单"}
+                    trackingSourceText.SUPPLIER_PORTAL}
                 </i>
               </span>
               <span>

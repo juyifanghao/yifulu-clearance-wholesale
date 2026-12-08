@@ -104,6 +104,10 @@ class DashboardQueryBenchmarkMySqlIT {
                     seedOrdersPaymentsAndInvoices(db, prefix, merchantId, now, sampleOrders, sampleRedFlushes);
                     seedReconciliations(db, prefix, adminId, merchantId, now, sampleReconciliations);
 
+                    // Verify real MySQL EXPLAIN before warm-up and before any ANALYZE TABLE.
+                    DashboardProjectionMySqlIT.verifyAcceptedPaymentsExplainPlans(
+                            ephemeralUrl, user, password, codec, cipher, now, adminId, merchantId);
+
                     var support = new CaseSupport(
                             db,
                             codec,

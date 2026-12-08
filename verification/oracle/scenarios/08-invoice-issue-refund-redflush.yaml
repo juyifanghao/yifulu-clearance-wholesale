@@ -1,0 +1,339 @@
+id: 08-invoice-issue-refund-redflush
+title: 自营开票申请、财务上传 PDF 开具与退款后自动转待红冲
+description: >
+  覆盖自营已付订单保存抬头、买家申请开票、财务上传 PDF 电子发票并开具、买家下载 PDF、
+  售后经沙箱微信原路退款成功后发票自动转为 RED_FLUSH_REQUIRED；
+  并包含伪造非 PDF 文件上传发票被拒与无关用户下载电子发票 404 隔离两条失败分支。
+
+actors:
+  - name: seller
+  - name: buyer
+  - name: other
+  - name: reviewer
+    platformRoles: [REVIEWER]
+  - name: finance
+    platformRoles: [FINANCE]
+
+steps:
+  - id: upload_qualification
+    description: 上传自营资质
+    actor: seller
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: image/png
+      base64: ${fixtures.pngBase64}
+      purpose: QUALIFICATION
+    expectStatus: 200
+    save:
+      qualificationId: data.id
+
+  - id: upload_product_image
+    description: 上传商品图片
+    actor: seller
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: image/png
+      base64: ${fixtures.pngBase64}
+      purpose: PRODUCT
+    expectStatus: 200
+    save:
+      productImgId: data.id
+
+  - id: apply_merchant
+    description: 申请自营商家
+    actor: seller
+    method: POST
+    path: /api/commands/merchant.apply
+    body:
+      legalName: 易富路自营开票主体
+      qualificationRef: ${qualificationId}
+      categories: [GENERAL]
+    expectStatus: 200
+    save:
+      merchantId: data.id
+
+  - id: approve_merchant_self_op
+    description: 审核通过并设置为 SELF_OPERATED
+    actor: reviewer
+    method: POST
+    path: /api/commands/merchant.review
+    body:
+      merchantId: ${merchantId}
+      approve: true
+      reason: 核准自营主体
+      payeeRef: oracle-invoice-selfop-08
+      sellerType: SELF_OPERATED
+    expectStatus: 200
+
+  - id: create_offer
+    description: 创建自营批发商品
+    actor: seller
+    method: POST
+    path: /api/commands/wholesale.create
+    body:
+      merchantId: ${merchantId}
+      spuId: SPU-INV-08
+      skuCode: SKU-INV-08
+      title: 自营可开票办公纸品
+      category: GENERAL
+      unit: 箱
+      minOrderQty: 10
+      purchaseStep: 10
+      tiers:
+        - threshold: 1
+          unitPriceCents: 1000
+      mixedGroupId: ""
+      deliveryMethods: [SHIP]
+      deliveryFeeCents: 0
+      description: 自营商品支持开具电子发票
+      images: ["${productImgId}"]
+      stock: 100
+    expectStatus: 200
+    save:
+      offerId: data.id
+      offerVersion: data.version
+
+  - id: approve_listing
+    description: 审核上架商品
+    actor: reviewer
+    method: POST
+    path: /api/commands/listing.review
+    body:
+      listingId: ${offerId}
+      expectedContentVersion: ${offerVersion}
+      approve: true
+      reason: 上架通过
+    expectStatus: 200
+
+  - id: checkout_preview
+    description: 买家预览下单（10箱 * 1000分 = 10000分）
+    actor: buyer
+    method: POST
+    path: /api/commands/checkout.preview
+    body:
+      selections:
+        - listingId: ${offerId}
+          quantity: 10
+          quotationId: ""
+      delivery:
+        method: SHIP
+        receiver: 开票企业买家
+        phone: "13800138008"
+        address: 杭州市西湖区文三路88号
+    expectStatus: 200
+    save:
+      quoteId: data.id
+
+  - id: place_order
+    description: 提交订单
+    actor: buyer
+    method: POST
+    path: /api/commands/order.place
+    body:
+      checkoutQuoteId: ${quoteId}
+    expectStatus: 200
+    save:
+      orderId: data.id
+      lineId: data.lines[0].lineId
+
+  - id: create_wechat_payment
+    description: 创建沙箱微信支付单
+    actor: buyer
+    method: POST
+    path: /api/commands/payment.create
+    body:
+      orderId: ${orderId}
+      channel: WECHAT
+    expectStatus: 200
+    save:
+      paymentId: data.id
+
+  - id: wechat_prepay
+    description: 沙箱微信预支付
+    actor: buyer
+    method: POST
+    path: /api/wechat/prepay
+    body:
+      paymentId: ${paymentId}
+    expectStatus: 200
+
+  - id: wechat_simulator_pay
+    description: 完成沙箱微信付款
+    actor: buyer
+    method: POST
+    path: /api/wechat/simulator/pay
+    body:
+      paymentId: ${paymentId}
+      outcome: SUCCESS
+    expectStatus: 200
+
+  - id: save_invoice_profile
+    description: 买家保存企业电子发票抬头
+    actor: buyer
+    method: POST
+    path: /api/commands/invoice.profileSave
+    body:
+      invoiceType: NORMAL
+      buyerKind: ENTERPRISE
+      title: 黄金场景采购有限公司
+      taxId: 91330100MA27X88888
+      email: finance@oracle-buyer.test
+    expectStatus: 200
+    save:
+      profileId: data.id
+
+  - id: request_invoice
+    description: 买家对自营已付订单申请开票（金额由服务端自动核算为 10000 分）
+    actor: buyer
+    method: POST
+    path: /api/commands/invoice.request
+    body:
+      orderId: ${orderId}
+      profileId: ${profileId}
+    expectStatus: 200
+    save:
+      invoiceId: data.id
+    assert:
+      - path: data.state
+        equals: REQUESTED
+      - path: data.amountCents
+        equals: 10000
+
+  - id: fail_upload_fake_pdf_invoice
+    description: 失败分支：财务上传 PNG 伪装为 application/pdf 发票文件被内容魔数校验拒绝
+    actor: finance
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: application/pdf
+      base64: ${fixtures.pngBase64}
+      purpose: INVOICE
+    expectStatus: 422
+
+  - id: upload_invoice_pdf
+    description: 财务上传真实 PDF 电子发票文件
+    actor: finance
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: application/pdf
+      base64: ${fixtures.pdfBase64}
+      purpose: INVOICE
+    expectStatus: 200
+    save:
+      invoicePdfId: data.id
+
+  - id: finance_issue_invoice
+    description: 财务开具电子发票（进入 ISSUED）
+    actor: finance
+    method: POST
+    path: /api/commands/invoice.issue
+    body:
+      invoiceId: ${invoiceId}
+      invoiceNo: ORACLE-INV-2026-008
+      evidenceId: ${invoicePdfId}
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: ISSUED
+      - path: data.evidenceId
+        equals: ${invoicePdfId}
+
+  - id: buyer_download_invoice_pdf
+    description: 买家本人下载 PDF 电子发票
+    actor: buyer
+    method: GET
+    path: /api/evidence/${invoicePdfId}
+    binary: true
+    expectStatus: 200
+    assert:
+      - path: magicPrefix
+        startsWith: "%PDF-"
+
+  - id: fail_other_cannot_download_invoice_pdf
+    description: 失败分支：无关用户下载买家 PDF 发票被 404 隔离拒绝
+    actor: other
+    method: GET
+    path: /api/evidence/${invoicePdfId}
+    expectStatus: 404
+    assert:
+      - path: code
+        equals: NOT_FOUND
+
+  - id: upload_aftersales_evidence
+    description: 买家上传售后举证图
+    actor: buyer
+    method: POST
+    path: /api/commands/evidence.upload
+    body:
+      mediaType: image/png
+      base64: ${fixtures.pngBase64}
+      purpose: AFTERSALES
+    expectStatus: 200
+    save:
+      asEvidenceId: data.id
+
+  - id: open_aftersales_for_refund
+    description: 买家申请部分退款（5箱）
+    actor: buyer
+    method: POST
+    path: /api/commands/aftersales.open
+    body:
+      orderId: ${orderId}
+      type: REFUND_ONLY
+      quantities:
+        "${lineId}": 5
+      includeFreight: false
+      reason: 部分取消触发发票红冲
+      evidenceIds: ["${asEvidenceId}"]
+    expectStatus: 200
+    save:
+      asId: data.id
+
+  - id: seller_approve_aftersales
+    description: 商家同意售后申请
+    actor: seller
+    method: POST
+    path: /api/commands/aftersales.review
+    body:
+      afterSalesId: ${asId}
+      approve: true
+      reason: 同意退款
+    expectStatus: 200
+
+  - id: seller_request_refund
+    description: 商家发起退款申请
+    actor: seller
+    method: POST
+    path: /api/commands/refund.request
+    body:
+      afterSalesId: ${asId}
+    expectStatus: 200
+    save:
+      refundId: data.id
+
+  - id: finance_wechat_sandbox_refund
+    description: 财务通过沙箱微信通道执行原路退款成功
+    actor: finance
+    method: POST
+    path: /api/wechat/refund
+    body:
+      refundId: ${refundId}
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: SUCCEEDED
+
+  - id: verify_invoice_red_flush_required
+    description: 退款完成后查询发票状态已自动转为待红冲（RED_FLUSH_REQUIRED）
+    actor: buyer
+    method: GET
+    path: /api/resources/invoices/${invoiceId}
+    expectStatus: 200
+    assert:
+      - path: data.state
+        equals: RED_FLUSH_REQUIRED
+      - path: data.redFlushReason
+        contains: ${refundId}

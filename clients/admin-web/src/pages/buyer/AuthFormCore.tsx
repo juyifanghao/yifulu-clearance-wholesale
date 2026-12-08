@@ -37,14 +37,50 @@ function createDemoBuyerCredentials(): { login: string; password: string } {
   };
 }
 
+const RESERVED_LOGIN_NAMES = new Set([
+  "admin",
+  "market_admin",
+  "root",
+  "system",
+]);
+
+function isCyclicStepOne(value: string, baseCode: number, mod: number): boolean {
+  let asc = true;
+  let desc = true;
+  for (let i = 1; i < value.length; i += 1) {
+    const prev = value.charCodeAt(i - 1) - baseCode;
+    const cur = value.charCodeAt(i) - baseCode;
+    if ((prev + 1) % mod !== cur) asc = false;
+    if ((prev + mod - 1) % mod !== cur) desc = false;
+  }
+  return asc || desc;
+}
+
+export function isWeakPassword(raw: string): boolean {
+  if (!raw || new Set(raw).size <= 1) return true;
+  let asciiAsc = true;
+  let asciiDesc = true;
+  for (let i = 1; i < raw.length; i += 1) {
+    const diff = raw.charCodeAt(i) - raw.charCodeAt(i - 1);
+    if (diff !== 1) asciiAsc = false;
+    if (diff !== -1) asciiDesc = false;
+  }
+  if (asciiAsc || asciiDesc) return true;
+  if (/^[0-9]+$/.test(raw) && isCyclicStepOne(raw, 48, 10)) return true;
+  const lower = raw.toLowerCase();
+  return /^[a-z]+$/.test(lower) && isCyclicStepOne(lower, 97, 26);
+}
+
 export function AuthFormCore({
   initialMode = "login",
   headingContext = "storefront",
+  allowRegister = true,
   onLoggedIn,
   onGoStorefront,
 }: {
   initialMode?: "login" | "register";
   headingContext?: "storefront" | "workspace";
+  allowRegister?: boolean;
   onLoggedIn: (user: LiveUser, registered?: boolean) => void;
   onGoStorefront?: () => void;
 }) {
@@ -69,10 +105,20 @@ export function AuthFormCore({
   const busy = submitMode === "form";
   const instantBusy = submitMode === "instant";
 
+  const storefrontDisabledOnWorkspace =
+    headingContext === "workspace" && !onGoStorefront && api.isLive();
+  const registrationAllowed =
+    allowRegister &&
+    !storefrontDisabledOnWorkspace &&
+    health?.pcStorefrontEnabled !== false;
+  const effectiveMode: "login" | "register" = registrationAllowed
+    ? mode
+    : "login";
+
   useEffect(() => {
-    setMode(initialMode);
+    setMode(registrationAllowed ? initialMode : "login");
     setError("");
-  }, [initialMode]);
+  }, [initialMode, registrationAllowed]);
 
   useEffect(() => {
     if (!api.isLive()) return;
@@ -85,6 +131,7 @@ export function AuthFormCore({
   const isDemoEnv = health?.liveMode === false;
 
   const switchMode = (next: "login" | "register") => {
+    if (next === "register" && !registrationAllowed) return;
     setMode(next);
     setError("");
   };
@@ -106,16 +153,38 @@ export function AuthFormCore({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const normalized = creds.login.trim().toLowerCase();
-    if (mode === "register") {
-      if (
-        !/^[a-z0-9][a-z0-9_.-]{2,79}$/.test(normalized) ||
-        normalized.startsWith("wx_")
-      ) {
-        setError("账号名请使用 3~80 位字母、数字或下划线");
+    if (effectiveMode === "register") {
+      const isAlwaysReserved =
+        normalized.startsWith("wx_") || normalized.startsWith("deleted_");
+      const isLiveReserved =
+        health?.liveMode !== false &&
+        (normalized.startsWith("demo_") ||
+          normalized.startsWith("buyer_demo_") ||
+          RESERVED_LOGIN_NAMES.has(normalized));
+      if (isAlwaysReserved || isLiveReserved) {
+        setError(
+          "账号名不能使用系统保留前缀（wx_、deleted_、demo_ 等）或保留名称，请更换其他账号名",
+        );
+        return;
+      }
+      if (!/^[a-z0-9][a-z0-9_.-]{2,79}$/.test(normalized)) {
+        setError(
+          "账号名请使用 3~80 位字母、数字、下划线、点号或中划线（须以字母或数字开头）",
+        );
         return;
       }
       if (creds.password.length < 12) {
         setError("密码请至少设置 12 位字符");
+        return;
+      }
+      if (creds.password.length > 200) {
+        setError("密码不能为空且长度不能超过 200 位");
+        return;
+      }
+      if (isWeakPassword(creds.password)) {
+        setError(
+          "密码过于简单，不能使用全相同或连续递增/递减字符，请增强密码复杂度",
+        );
         return;
       }
       if (creds.password !== creds.confirmPassword) {
@@ -126,7 +195,7 @@ export function AuthFormCore({
     setError("");
     setSubmitMode("form");
     try {
-      if (mode === "register") {
+      if (effectiveMode === "register") {
         await api.register(normalized, creds.password);
         onLoggedIn(await api.me(), true);
       } else {
@@ -137,7 +206,7 @@ export function AuthFormCore({
       setError(
         translateStorefrontError(
           cause,
-          mode === "register"
+          effectiveMode === "register"
             ? "注册未能完成，请检查账号名称和密码长度"
             : "账号或密码不正确，请重新输入",
         ),
@@ -161,7 +230,7 @@ export function AuthFormCore({
         </div>
       </div>
 
-      {isDemoEnv && headingContext === "storefront" && (
+      {isDemoEnv && registrationAllowed && headingContext === "storefront" && (
         <button
           type="button"
           className="sf-demo-instant-btn"
@@ -175,25 +244,32 @@ export function AuthFormCore({
         </button>
       )}
 
-      <div className="sf-auth-tabs" role="tablist" aria-label="登录与注册切换">
+      <div
+        className="sf-auth-tabs"
+        role="tablist"
+        aria-label={registrationAllowed ? "登录与注册切换" : "会员登录"}
+        style={registrationAllowed ? undefined : { gridTemplateColumns: "1fr" }}
+      >
         <button
           type="button"
           role="tab"
-          aria-selected={mode === "login"}
-          className={mode === "login" ? "is-active" : ""}
+          aria-selected={effectiveMode === "login"}
+          className={effectiveMode === "login" ? "is-active" : ""}
           onClick={() => switchMode("login")}
         >
           会员登录
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "register"}
-          className={mode === "register" ? "is-active" : ""}
-          onClick={() => switchMode("register")}
-        >
-          免费注册
-        </button>
+        {registrationAllowed && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveMode === "register"}
+            className={effectiveMode === "register" ? "is-active" : ""}
+            onClick={() => switchMode("register")}
+          >
+            免费注册
+          </button>
+        )}
       </div>
 
       <form className="sf-auth-form" onSubmit={handleSubmit}>
@@ -202,14 +278,16 @@ export function AuthFormCore({
           <input
             type="text"
             value={creds.login}
-            onChange={(e) =>
-              setCreds((prev) => ({ ...prev, login: e.target.value }))
-            }
+            maxLength={80}
+            onChange={(e) => {
+              setCreds((prev) => ({ ...prev, login: e.target.value }));
+              setError("");
+            }}
             autoComplete="username"
             required
             placeholder={
-              mode === "register"
-                ? "请设置 3 位以上字母或数字账号"
+              effectiveMode === "register"
+                ? "请设置 3~80 位字母、数字、_ . - 账号"
                 : "请输入会员账号"
             }
           />
@@ -217,22 +295,30 @@ export function AuthFormCore({
 
         <label className="sf-auth-field">
           <span>
-            {mode === "register" ? "设置登录密码（12位以上）" : "登录密码"}
+            {effectiveMode === "register"
+              ? "设置登录密码（12位以上）"
+              : "登录密码"}
           </span>
           <div className="sf-pwd-input-wrap">
             <input
               ref={passwordInputRef}
               type={visibility.password ? "text" : "password"}
               value={creds.password}
-              onChange={(e) =>
-                setCreds((prev) => ({ ...prev, password: e.target.value }))
-              }
+              maxLength={200}
+              onChange={(e) => {
+                setCreds((prev) => ({ ...prev, password: e.target.value }));
+                setError("");
+              }}
               autoComplete={
-                mode === "register" ? "new-password" : "current-password"
+                effectiveMode === "register"
+                  ? "new-password"
+                  : "current-password"
               }
               required
               placeholder={
-                mode === "register" ? "请输入至少 12 位密码" : "请输入登录密码"
+                effectiveMode === "register"
+                  ? "请输入至少 12 位密码"
+                  : "请输入登录密码"
               }
             />
             <button
@@ -248,19 +334,21 @@ export function AuthFormCore({
           </div>
         </label>
 
-        {mode === "register" && (
+        {effectiveMode === "register" && (
           <label className="sf-auth-field">
             <span>确认登录密码</span>
             <div className="sf-pwd-input-wrap">
               <input
                 type={visibility.confirm ? "text" : "password"}
                 value={creds.confirmPassword}
-                onChange={(e) =>
+                maxLength={200}
+                onChange={(e) => {
                   setCreds((prev) => ({
                     ...prev,
                     confirmPassword: e.target.value,
-                  }))
-                }
+                  }));
+                  setError("");
+                }}
                 autoComplete="new-password"
                 required
                 placeholder="请再次输入密码"
@@ -290,16 +378,22 @@ export function AuthFormCore({
           disabled={busy || instantBusy}
         >
           {busy
-            ? mode === "register"
+            ? effectiveMode === "register"
               ? "正在注册…"
               : "正在登录…"
-            : mode === "register"
+            : effectiveMode === "register"
               ? "立即免费注册"
               : "立即登录"}
         </button>
       </form>
 
-      {isDemoEnv && mode === "login" && (
+      {!registrationAllowed && (
+        <div className="sf-inline-notice" role="status">
+          当前仅开放内部工作台登录，内部员工账号请联系管理员开通
+        </div>
+      )}
+
+      {isDemoEnv && effectiveMode === "login" && (
         <div className="sf-demo-quick-box">
           <button
             type="button"

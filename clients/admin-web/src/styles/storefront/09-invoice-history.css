@@ -1,0 +1,64 @@
+/* ---------- Buyer Center Invoice Record Card & Invoice History ---------- */
+.sf-inv-record-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.sf-inv-record-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.sf-inv-record-card .sf-inv-record-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sf-inv-record-card .sf-inv-record-actions {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  justify-content: flex-end;
+}
+
+.sf-inv-record-card .sf-inv-record-actions .sf-btn {
+  white-space: nowrap;
+}
+
+.sf-inv-record-card .invoice-history {
+  padding-top: 10px;
+  border-top: 1px dashed #e5e7eb;
+}
+
+.sf-inv-record-card .invoice-history-toggle {
+  border-color: #d1d5db;
+  background: #ffffff;
+  color: var(--sf-ink-secondary);
+}
+
+.sf-inv-record-card .invoice-history-toggle:hover:not(:disabled) {
+  border-color: var(--sf-brand);
+  background: var(--sf-brand-soft);
+  color: var(--sf-brand-deep);
+}
+
+.sf-inv-record-card .invoice-history-pdf-btn {
+  border-color: #fed7aa;
+  background: #fff7ed;
+  color: var(--sf-brand-deep);
+}
+
+.sf-inv-record-card .invoice-history-pdf-btn:hover:not(:disabled) {
+  border-color: var(--sf-brand);
+  background: #ffedd5;
+  color: #9a3412;
+}
+
+@media (max-width: 640px) {
+  .sf-inv-record-top {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}

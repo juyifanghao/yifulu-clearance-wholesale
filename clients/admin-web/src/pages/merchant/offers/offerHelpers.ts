@@ -36,6 +36,7 @@ export interface BatchSkuRow {
   overrideBasePriceYuan: string;
   stock: string;
   supplierSkuCode: string;
+  overrideSupplierCostYuan: string;
   status: "IDLE" | "SUBMITTING" | "SUCCESS" | "FAILED";
   errorMsg: string;
   createdOfferId?: string;
@@ -61,6 +62,7 @@ export interface WholesaleSavedDraft {
     overrideBasePriceYuan: string;
     stock: string;
     supplierSkuCode: string;
+    overrideSupplierCostYuan?: string;
   }>;
   mixedGroupId: string;
   fulfillmentMode: FulfillmentMode;
@@ -297,7 +299,11 @@ export const makeBatchRow = (
   defaults?: Partial<
     Pick<
       BatchSkuRow,
-      "specValues" | "overrideBasePriceYuan" | "stock" | "supplierSkuCode"
+      | "specValues"
+      | "overrideBasePriceYuan"
+      | "stock"
+      | "supplierSkuCode"
+      | "overrideSupplierCostYuan"
     >
   >,
 ): BatchSkuRow => {
@@ -314,6 +320,7 @@ export const makeBatchRow = (
     overrideBasePriceYuan: defaults?.overrideBasePriceYuan ?? "",
     stock: defaults?.stock ?? "200",
     supplierSkuCode: defaults?.supplierSkuCode ?? "",
+    overrideSupplierCostYuan: defaults?.overrideSupplierCostYuan ?? "",
     status: "IDLE",
     errorMsg: "",
   };

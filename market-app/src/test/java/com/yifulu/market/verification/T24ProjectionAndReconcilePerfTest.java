@@ -44,6 +44,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -267,6 +268,16 @@ class T24ProjectionAndReconcilePerfTest {
             assertEquals(0, harness.queryScanCount("TradeOrder"));
             assertEquals(0, harness.queryScanCount("PaymentOrder"));
             assertEquals(0, harness.queryScanCount("RefundOrder"));
+            assertEquals(4, harness.succeededAcceptedPaymentsSqls.size());
+            for (String sql : harness.succeededAcceptedPaymentsSqls) {
+                assertTrue(sql.contains("FORCE INDEX (ix_dash_pay_state_paid_cov)"
+                        + " STRAIGHT_JOIN dashboard_order_fact o FORCE INDEX (ix_dash_order_paid_join)"),
+                        "Platform accepted-payments query must lock p -> o via STRAIGHT_JOIN: " + sql);
+                assertFalse(sql.contains("INNER JOIN"),
+                        "Platform accepted-payments query must not emit INNER JOIN: " + sql);
+                assertFalse(sql.contains("WHERE p.merchant_id=?"),
+                        "Platform accepted-payments query must not filter by merchant_id: " + sql);
+            }
 
             // 2) Permission-scoped platform catalog reviewers (CLEARANCE-only vs WHOLESALE-only)
             harness.resetCounters();
@@ -301,6 +312,16 @@ class T24ProjectionAndReconcilePerfTest {
             assertEquals(0, harness.queryScanCount("Listing"));
             assertEquals(0, harness.queryScanCount("ClearanceLot"));
             assertEquals(0, harness.queryScanCount("InventoryItem"));
+            assertEquals(4, harness.succeededAcceptedPaymentsSqls.size());
+            for (String sql : harness.succeededAcceptedPaymentsSqls) {
+                assertTrue(sql.contains("FORCE INDEX (ix_dash_pay_merch_state_paid_cov)"
+                        + " STRAIGHT_JOIN dashboard_order_fact o FORCE INDEX (ix_dash_order_paid_join)"),
+                        "Merchant accepted-payments query must lock p -> o via STRAIGHT_JOIN: " + sql);
+                assertTrue(sql.contains("WHERE p.merchant_id=?"),
+                        "Merchant accepted-payments query must filter by merchant_id: " + sql);
+                assertFalse(sql.contains("INNER JOIN"),
+                        "Merchant accepted-payments query must not emit INNER JOIN: " + sql);
+            }
 
             // 4) Orphan InventoryItem (stock without Listing) triggers safe fallback ONLY for lowStockItems
             var orphanLowStock = new InventoryItem("stk-orphan-low", 0, "m-1", 2, 0, 0, true);
@@ -369,6 +390,7 @@ class T24ProjectionAndReconcilePerfTest {
             jdbc.prepareCatalog();
 
             // Simulate pre-V9 schema where FORCE INDEX / USE INDEX raises MySQL ER_KEY_DOES_NOT_EXIST (1176)
+            harness.resetCounters();
             harness.rejectIndexHintsWith1176 = true;
 
             var jdbcDash = dashboardService(jdbc, codec);
@@ -379,6 +401,38 @@ class T24ProjectionAndReconcilePerfTest {
             assertEquals(
                     oracleDash.dashboard(new Actor("admin-all"), "merchant", "m-1", "all"),
                     jdbcDash.dashboard(new Actor("admin-all"), "merchant", "m-1", "all"));
+
+            assertEquals(4, harness.attemptedAcceptedPaymentsSqls.size(),
+                    "Expected hinted + fallback accepted-payments SQL attempts for platform and merchant");
+            for (String sql : harness.attemptedAcceptedPaymentsSqls) {
+                assertTrue(sql.contains("STRAIGHT_JOIN dashboard_order_fact o"),
+                        "Both hinted and fallback accepted-payments SQL must use STRAIGHT_JOIN: " + sql);
+                assertFalse(sql.contains("INNER JOIN"),
+                        "Neither hinted nor fallback accepted-payments SQL may emit INNER JOIN: " + sql);
+            }
+            assertTrue(harness.attemptedAcceptedPaymentsSqls.stream()
+                    .anyMatch(sql -> !sql.contains("WHERE p.merchant_id=?")
+                            && sql.contains("FORCE INDEX (ix_dash_pay_state_paid_cov)"
+                                    + " STRAIGHT_JOIN dashboard_order_fact o FORCE INDEX (ix_dash_order_paid_join)")));
+            assertTrue(harness.attemptedAcceptedPaymentsSqls.stream()
+                    .anyMatch(sql -> sql.contains("WHERE p.merchant_id=?")
+                            && sql.contains("FORCE INDEX (ix_dash_pay_merch_state_paid_cov)"
+                                    + " STRAIGHT_JOIN dashboard_order_fact o FORCE INDEX (ix_dash_order_paid_join)")));
+
+            assertEquals(2, harness.succeededAcceptedPaymentsSqls.size(),
+                    "Expected platform and merchant ER 1176 fallback accepted-payments queries to succeed");
+            for (String sql : harness.succeededAcceptedPaymentsSqls) {
+                assertTrue(sql.contains("FROM dashboard_payment_fact p STRAIGHT_JOIN dashboard_order_fact o ON "),
+                        "Fallback accepted-payments SQL must keep STRAIGHT_JOIN without FORCE INDEX: " + sql);
+                assertFalse(sql.contains("FORCE INDEX"),
+                        "Fallback accepted-payments SQL must omit FORCE INDEX: " + sql);
+                assertFalse(sql.contains("INNER JOIN"),
+                        "Fallback accepted-payments SQL must not emit INNER JOIN: " + sql);
+            }
+            assertTrue(harness.succeededAcceptedPaymentsSqls.stream()
+                    .anyMatch(sql -> !sql.contains("WHERE p.merchant_id=?")));
+            assertTrue(harness.succeededAcceptedPaymentsSqls.stream()
+                    .anyMatch(sql -> sql.contains("WHERE p.merchant_id=?")));
 
             var browseQuery = new CatalogQuery(null, null, null, null, null, null, NOW, null, 50);
             var sceneQuery = new CatalogQuery("WHOLESALE", null, null, null, null, null, NOW, null, 50);
@@ -753,6 +807,8 @@ class T24ProjectionAndReconcilePerfTest {
         final Map<String, AtomicInteger> findAllRowsByType = new ConcurrentHashMap<>();
         final AtomicInteger reconciliationRowsScanned = new AtomicInteger();
         final AtomicInteger indexFallback1176Count = new AtomicInteger();
+        final List<String> attemptedAcceptedPaymentsSqls = Collections.synchronizedList(new ArrayList<>());
+        final List<String> succeededAcceptedPaymentsSqls = Collections.synchronizedList(new ArrayList<>());
 
         void resetCounters() {
             queryScansByType.clear();
@@ -760,6 +816,8 @@ class T24ProjectionAndReconcilePerfTest {
             findAllRowsByType.clear();
             reconciliationRowsScanned.set(0);
             indexFallback1176Count.set(0);
+            attemptedAcceptedPaymentsSqls.clear();
+            succeededAcceptedPaymentsSqls.clear();
         }
 
         int queryScanCount(String type) {
@@ -1045,6 +1103,9 @@ class T24ProjectionAndReconcilePerfTest {
         }
 
         private ResultSet executePreparedQuery(String sql, Map<Integer, Object> params) throws SQLException {
+            if (sql.startsWith("SELECT p.paid_day,COUNT(*),COALESCE(SUM(p.amount_cents),0)")) {
+                attemptedAcceptedPaymentsSqls.add(sql);
+            }
             checkIndexHintSimulation(sql);
             if (sql.startsWith("SELECT listing_id FROM catalog_projection WHERE merchant_id=? ORDER BY listing_id")) {
                 String merchant = (String) params.get(1);
@@ -1256,6 +1317,7 @@ class T24ProjectionAndReconcilePerfTest {
                 return resultSet(List.<Object[]>of(new Object[]{BigDecimal.valueOf(sum)}));
             }
             if (sql.startsWith("SELECT p.paid_day,COUNT(*),COALESCE(SUM(p.amount_cents),0)")) {
+                succeededAcceptedPaymentsSqls.add(sql);
                 boolean byMerchant = sql.contains("WHERE p.merchant_id=?");
                 String merchant = byMerchant ? (String) params.get(1) : null;
                 long start = ((Number) params.get(byMerchant ? 2 : 1)).longValue();

@@ -110,12 +110,17 @@ export function MerchantApplyFormCore({
         ? prev.filter((item) => item !== code)
         : [...prev, code],
     );
+    setError("");
   };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!isResubmit && !legalName.trim()) {
       setError("请填写营业执照上的企业或个体工商户名称");
+      return;
+    }
+    if (!isResubmit && legalName.trim().length > 120) {
+      setError("名称不能为空且长度不能超过 120 个字符");
       return;
     }
     if (selectedCategories.length === 0) {
@@ -191,8 +196,12 @@ export function MerchantApplyFormCore({
         <input
           type="text"
           value={legalName}
+          maxLength={120}
           disabled={isResubmit}
-          onChange={(e) => setLegalName(e.target.value)}
+          onChange={(e) => {
+            setLegalName(e.target.value);
+            setError("");
+          }}
           placeholder="例如：金华精工塑料包装制品厂"
           required={!isResubmit}
         />
@@ -241,6 +250,10 @@ export function MerchantApplyFormCore({
           }
           onFileChange={(f) => {
             setQualificationFile(f);
+            setError("");
+          }}
+          onError={() => {
+            setQualificationFile(null);
             setError("");
           }}
         />

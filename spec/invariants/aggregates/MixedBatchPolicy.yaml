@@ -1,0 +1,44 @@
+code: MixedBatchPolicy
+context: wholesale
+sensitive: false
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/wholesale/model/aggregate/MixedBatchPolicy.java
+state_enum: null
+owner: 空串（批发混批规则归属商家，不归属个人买家）
+merchant: 所属卖家商家 ID（Merchant.id）
+states:
+  - name: ACTIVE
+    description: 启用中的同商家显式混批规则（enabled=true；数量门槛按同一计量单位汇总，金额门槛不含运费汇总）
+    source: market-domain/src/main/java/com/yifulu/market/domain/wholesale/model/aggregate/MixedBatchPolicy.java:10-14
+  - name: DISABLED
+    description: 停用态（enabled=false；领域 validate 会拒绝 MIXED_POLICY_DISABLED，但当前无命令可切入此态）
+    source: market-domain/src/main/java/com/yifulu/market/domain/wholesale/model/aggregate/MixedBatchPolicy.java:30-31
+terminal:
+  - DISABLED
+transitions:
+  - from: null
+    to: ACTIVE
+    trigger_type: command
+    trigger: WHOLESALE_MIXED
+    guard: 批发板块启用、商家 ACTIVE 且持有 MERCHANT_WHOLESALE_CREATE 权限，minimum > 0，数量门槛时 quantityUnit 非空，固定以 enabled=true 创建
+    source: market-case/src/main/java/com/yifulu/market/cases/WholesaleListingFlow.java:41-73
+exits:
+  ACTIVE:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      stay_mode: ongoing
+      mechanism: 供同商家批发 Offer 绑定 mixedGroupId，并在进货车与结算预览/下单时参与门槛与豁免单品起订量校验
+    failure:
+      status: DEFINED
+      target: ACTIVE
+      stay_mode: rollback
+      mechanism: 混批校验不满足时拒绝结算（MIXED_THRESHOLD_NOT_MET / MIXED_UNIT_MISMATCH），规则本身不变
+    timeout:
+      status: DEFINED
+      target: ACTIVE
+      stay_mode: no_timeout_semantics
+      mechanism: 混批规则无自动过期语义
+    abandon:
+      status: MISSING_EXIT
+      gap_id: GAP-MIXED-01
+      reason: 领域模型包含 boolean enabled 字段但全仓缺少停用或修改混批规则的写命令，创建后永远处于启用态

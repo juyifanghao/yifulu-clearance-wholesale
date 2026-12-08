@@ -4,10 +4,35 @@ const LEGACY_TOKEN_KEY = "market.console.token";
 export const SESSION_EXPIRED_EVENT = "market-auth-expired";
 export const SESSION_CLEARED_EVENT = "market-auth-cleared";
 
-export type SessionClearedReason = "expired" | "account_deleted";
+export type SessionClearedReason =
+  | "expired"
+  | "account_deleted"
+  | "account_disabled";
 
 export interface SessionClearedEventDetail {
   reason: SessionClearedReason;
+}
+
+const PUBLIC_AUTH_PATHS = new Set([
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/wechat",
+  "/api/auth/logout",
+]);
+
+export function isPublicAuthPath(path: string): boolean {
+  const raw = path.trim();
+  if (!raw) return false;
+  let pathname = raw;
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      pathname = new URL(raw).pathname;
+    } catch {
+      pathname = raw;
+    }
+  }
+  const withoutQuery = pathname.split(/[?#]/, 1)[0].replace(/\/+$/, "");
+  return PUBLIC_AUTH_PATHS.has(withoutQuery);
 }
 
 export interface SessionSnapshot {
@@ -94,6 +119,27 @@ export function handleUnauthorizedForSnapshot(
   return true;
 }
 
+/**
+ * Handles an HTTP 403 ACCOUNT_DISABLED response bound to the session snapshot captured when the request started.
+ * Delayed 403s from a previous account/token are ignored so they cannot log out the active user.
+ */
+export function handleAccountDisabledForSnapshot(
+  snapshot: SessionSnapshot,
+  onReset?: () => void,
+): boolean {
+  if (!snapshot.token) return false;
+  if (!isSessionSnapshotCurrent(snapshot)) return false;
+  const cleared = resetSession(snapshot.token);
+  if (!cleared) return false;
+  try {
+    onReset?.();
+  } catch {
+    // Keep session reset resilient
+  }
+  dispatchSessionCleared("account_disabled");
+  return true;
+}
+
 export function resolveSessionClearedReason(
   event: Event,
   fallback: SessionClearedReason = "expired",
@@ -101,7 +147,11 @@ export function resolveSessionClearedReason(
   const detail = (
     event as CustomEvent<Partial<SessionClearedEventDetail> | null>
   ).detail;
-  if (detail?.reason === "account_deleted" || detail?.reason === "expired") {
+  if (
+    detail?.reason === "account_deleted" ||
+    detail?.reason === "account_disabled" ||
+    detail?.reason === "expired"
+  ) {
     return detail.reason;
   }
   return fallback;

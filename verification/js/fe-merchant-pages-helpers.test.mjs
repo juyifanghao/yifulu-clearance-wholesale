@@ -75,6 +75,8 @@ async function loadManagementPages() {
                   `export { MerchantsPage } from "/@fs/${src}pages/management/MerchantsPage.tsx";`,
                   `export { SettingsPage } from "/@fs/${src}pages/management/SettingsPage.tsx";`,
                   `export { InventoryPage } from "/@fs/${src}pages/management/InventoryPage.tsx";`,
+                  `export { InventoryAdjustModal } from "/@fs/${src}pages/management/inventory/InventoryAdjustModal.tsx";`,
+                  `export { mapProduct } from "/@fs/${src}services/apiProductMapper.ts";`,
                 ].join("\n");
               }
             },
@@ -95,6 +97,8 @@ const {
   MerchantsPage,
   SettingsPage,
   InventoryPage,
+  InventoryAdjustModal,
+  mapProduct,
 } = await loadManagementPages();
 
 test("clearanceHelpers: constants and conditionLabel resolve known codes and fall back for unknown/empty", () => {
@@ -1133,7 +1137,7 @@ test("issue #182 managementHelpers & InventoryPage: partial pagination discloses
   assert.equal(complete.partialNotice, null);
   assert.equal(complete.availableStockNote, null);
   assert.equal(complete.totalSoldNote, null);
-  assert.equal(complete.lowStockNote, "≤ 5 件");
+  assert.equal(complete.lowStockNote, "≤ 5 / 起批量 · 不含整批清仓");
   assert.equal(complete.managedCountNote, "批发 75 · 清仓 25");
 
   // Restricted inventory permission keeps honest restriction notes
@@ -1175,6 +1179,723 @@ test("issue #182 managementHelpers & InventoryPage: partial pagination discloses
   assert.ok(!completeHtml.includes("当前仅统计已加载"));
   assert.ok(!completeHtml.includes("立即加载更多商品"));
   assert.ok(completeHtml.includes("在管商品数"));
+});
+
+test("issue #330 InventoryPage & managementConsole: dropship adjustability, TAKE_ALL exclusion, and minOrderQty warning line", (t) => {
+  t.mock.method(pageTestApi, "isLive", () => true);
+
+  const merchantAccess = {
+    kind: "authenticated",
+    scope: "merchant",
+    userId: "usr_m1",
+    merchantId: "mer_1",
+    merchantState: "ACTIVE",
+    isMerchantOwner: true,
+    merchantRoles: ["OWNER"],
+    permissions: ["merchant.inventory.read", "merchant.inventory.adjust"],
+  };
+
+  const dropshipWholesaleLow = {
+    id: "off_drop_low",
+    stockId: "off_drop_low",
+    title: "代发胶带批发",
+    skuCode: "SKU-TAPE-SELF-DROP",
+    category: "PACKAGING",
+    mode: "wholesale",
+    price: 35,
+    stock: 15,
+    sold: 10,
+    minOrderQty: 20,
+    purchaseStep: 5,
+    unit: "箱",
+    stockSource: "DROPSHIP",
+    fulfillmentMode: "SUPPLIER_DROPSHIP",
+    replenishable: true,
+    refundRestockQuota: 0,
+    status: "PUBLISHED",
+    merchantId: "mer_1",
+    merchantName: "自营商家",
+    cover: "胶",
+    accent: "orange",
+    updatedAt: "2026-12-07",
+  };
+  const dropshipWholesaleOk = {
+    ...dropshipWholesaleLow,
+    id: "off_drop_ok",
+    stockId: "off_drop_ok",
+    title: "代发手套批发",
+    skuCode: "SKU-GLOVE-DROP",
+    minOrderQty: 10,
+    stock: 11,
+    replenishable: undefined,
+  };
+  const wholesaleMin10Low = {
+    ...dropshipWholesaleLow,
+    id: "off_self_low",
+    stockId: "off_self_low",
+    title: "自营阀件起批10",
+    skuCode: "SKU-VALVE-10",
+    stockSource: "SELF",
+    fulfillmentMode: "COMPANY_WAREHOUSE",
+    minOrderQty: 10,
+    stock: 9,
+  };
+  const wholesaleMin1AtBase = {
+    ...wholesaleMin10Low,
+    id: "off_self_min1",
+    stockId: "off_self_min1",
+    title: "自营单件起批",
+    minOrderQty: 1,
+    stock: 5,
+  };
+  const wholesaleMin1AboveBase = {
+    ...wholesaleMin1AtBase,
+    id: "off_self_min1_ok",
+    stockId: "off_self_min1_ok",
+    stock: 6,
+  };
+  const takeAllClearance1 = {
+    id: "lot_take_all_1",
+    stockId: "lot_take_all_1",
+    title: "整批买断撤场货架",
+    category: "FIXTURE",
+    mode: "clearance",
+    saleMode: "TAKE_ALL",
+    price: 8800,
+    stock: 1,
+    sold: 0,
+    replenishable: false,
+    refundRestockQuota: 0,
+    status: "PUBLISHED",
+    merchantId: "mer_1",
+    merchantName: "自营商家",
+    cover: "整",
+    accent: "ice",
+    updatedAt: "2026-12-07",
+  };
+  const takeAllClearanceWithQuota = {
+    ...takeAllClearance1,
+    id: "lot_take_all_quota",
+    stockId: "lot_take_all_quota",
+    title: "整批买断退货返仓批次",
+    stock: 0,
+    sold: 1,
+    refundRestockQuota: 1,
+  };
+  const pieceClearanceLow = {
+    ...takeAllClearance1,
+    id: "lot_piece_low",
+    stockId: "lot_piece_low",
+    title: "按件清仓托盘",
+    saleMode: "PIECE",
+    stock: 5,
+    sold: 3,
+    refundRestockQuota: 2,
+  };
+  const pieceClearanceOk = {
+    ...pieceClearanceLow,
+    id: "lot_piece_ok",
+    stockId: "lot_piece_ok",
+    stock: 6,
+    refundRestockQuota: 0,
+  };
+
+  // 1. Domain adjustability rules: DROPSHIP wholesale is freely adjustable; TAKE_ALL without quota stays disabled
+  assert.equal(
+    managementHelpers.getInventoryAdjustDisableReason(dropshipWholesaleLow, true),
+    undefined,
+  );
+  assert.equal(
+    managementHelpers.getInventoryAdjustDisableReason(dropshipWholesaleOk, true),
+    undefined,
+  );
+  assert.equal(
+    managementHelpers.getInventoryAdjustDisableReason(pieceClearanceOk, true),
+    undefined,
+  );
+  assert.equal(
+    managementHelpers.getInventoryAdjustDisableReason(takeAllClearance1, true),
+    "整批买断清仓批次固定为 1 批，不支持增减件数",
+  );
+  assert.equal(
+    managementHelpers.getInventoryAdjustDisableReason(takeAllClearanceWithQuota, true),
+    undefined,
+  );
+  assert.equal(
+    managementHelpers.getInventoryAdjustDisableReason(dropshipWholesaleLow, false),
+    "当前账号无库存盘点调整权限",
+  );
+  assert.equal(
+    managementHelpers.getInventoryAdjustDisableReason(
+      { ...dropshipWholesaleLow, stockRestricted: true },
+      true,
+    ),
+    "当前账号无库存读取与盘点权限",
+  );
+
+  // 2. Adjustment validation: DROPSHIP wholesale allows add & sub without quota; clearance add is quota-gated
+  assert.equal(managementHelpers.isQuotaOnlyRestock(dropshipWholesaleLow), false);
+  assert.equal(managementHelpers.isQuotaOnlyRestock(dropshipWholesaleOk), false);
+  assert.equal(
+    managementHelpers.isQuotaOnlyRestock({ ...dropshipWholesaleLow, replenishable: false }),
+    true,
+  );
+  assert.equal(managementHelpers.isQuotaOnlyRestock(pieceClearanceLow), true);
+  assert.equal(managementHelpers.canReduceInventoryStock(dropshipWholesaleLow), true);
+  assert.equal(managementHelpers.canReduceInventoryStock(pieceClearanceLow), true);
+  assert.equal(managementHelpers.canReduceInventoryStock(takeAllClearance1), false);
+
+  assert.equal(
+    managementHelpers.validateInventoryAdjustment({
+      product: dropshipWholesaleLow,
+      direction: "add",
+      quantity: 10,
+      reason: "日常入库补货",
+    }),
+    null,
+  );
+  assert.equal(
+    managementHelpers.validateInventoryAdjustment({
+      product: dropshipWholesaleLow,
+      direction: "sub",
+      quantity: 5,
+      reason: "线下出库核减",
+    }),
+    null,
+  );
+  assert.equal(
+    managementHelpers.validateInventoryAdjustment({
+      product: pieceClearanceOk,
+      direction: "add",
+      quantity: 1,
+      reason: "退货验收入库",
+    }),
+    "回补数量超过本商品的退款返仓额度",
+  );
+  assert.equal(
+    managementHelpers.validateInventoryAdjustment({
+      product: pieceClearanceLow,
+      direction: "add",
+      quantity: 2,
+      reason: "退货验收入库",
+    }),
+    null,
+  );
+  assert.equal(
+    managementHelpers.validateInventoryAdjustment({
+      product: pieceClearanceOk,
+      direction: "sub",
+      quantity: 2,
+      reason: "线下出库核减",
+    }),
+    null,
+  );
+  assert.equal(
+    managementHelpers.validateInventoryAdjustment({
+      product: takeAllClearanceWithQuota,
+      direction: "add",
+      quantity: 1,
+      reason: "退货验收入库",
+    }),
+    null,
+  );
+  assert.equal(
+    managementHelpers.validateInventoryAdjustment({
+      product: takeAllClearance1,
+      direction: "sub",
+      quantity: 1,
+      reason: "线下出库核减",
+    }),
+    "整批买断清仓批次固定为 1 批，不支持出库核减",
+  );
+
+  // 3. Per-product warning line & low-stock / sufficient predicates
+  assert.equal(managementHelpers.resolveProductWarningLine(takeAllClearance1, 5), null);
+  assert.equal(managementHelpers.resolveProductWarningLine(dropshipWholesaleLow, 5), 20);
+  assert.equal(managementHelpers.resolveProductWarningLine(wholesaleMin10Low, 5), 10);
+  assert.equal(managementHelpers.resolveProductWarningLine(wholesaleMin1AtBase, 5), 5);
+  assert.equal(managementHelpers.resolveProductWarningLine(pieceClearanceLow, 5), 5);
+
+  assert.equal(managementHelpers.isProductLowStock(takeAllClearance1, 5), false);
+  assert.equal(managementHelpers.isProductStockSufficient(takeAllClearance1, 5), true);
+  assert.equal(managementHelpers.isProductLowStock(takeAllClearanceWithQuota, 5), false);
+  assert.equal(managementHelpers.isProductStockSufficient(takeAllClearanceWithQuota, 5), false);
+
+  assert.equal(managementHelpers.isProductLowStock(dropshipWholesaleLow, 5), true);
+  assert.equal(managementHelpers.isProductStockSufficient(dropshipWholesaleLow, 5), false);
+  assert.equal(managementHelpers.isProductLowStock(dropshipWholesaleOk, 5), false);
+  assert.equal(managementHelpers.isProductStockSufficient(dropshipWholesaleOk, 5), true);
+
+  assert.equal(managementHelpers.isProductLowStock(wholesaleMin10Low, 5), true);
+  assert.equal(
+    managementHelpers.isProductLowStock({ ...wholesaleMin10Low, stock: 10 }, 5),
+    true,
+  );
+  assert.equal(
+    managementHelpers.isProductLowStock({ ...wholesaleMin10Low, stock: 11 }, 5),
+    false,
+  );
+  assert.equal(managementHelpers.isProductLowStock(wholesaleMin1AtBase, 5), true);
+  assert.equal(managementHelpers.isProductLowStock(wholesaleMin1AboveBase, 5), false);
+  assert.equal(managementHelpers.isProductLowStock(pieceClearanceLow, 5), true);
+  assert.equal(managementHelpers.isProductLowStock(pieceClearanceOk, 5), false);
+
+  // 4. KPI summary excludes TAKE_ALL clearance and uses minOrderQty for wholesale
+  const catalog = [
+    dropshipWholesaleLow, // low: 15 <= 20
+    dropshipWholesaleOk, // ok: 11 > 10
+    wholesaleMin10Low, // low: 9 <= 10
+    wholesaleMin1AtBase, // low: 5 <= 5
+    wholesaleMin1AboveBase, // ok: 6 > 5
+    takeAllClearance1, // exempt TAKE_ALL (stock=1)
+    takeAllClearanceWithQuota, // exempt TAKE_ALL (stock=0)
+    pieceClearanceLow, // low: 5 <= 5
+    pieceClearanceOk, // ok: 6 > 5
+  ];
+  const kpiAll = managementHelpers.buildInventoryKpiSummary({
+    products: catalog,
+    modeTab: "all",
+    warningLine: 5,
+    hasMoreProducts: false,
+  });
+  assert.equal(kpiAll.lowStockWarnings, 4);
+  assert.equal(kpiAll.lowStockNote, "≤ 5 / 起批量 · 不含整批清仓");
+
+  const kpiClearance = managementHelpers.buildInventoryKpiSummary({
+    products: [takeAllClearance1, { ...takeAllClearance1, id: "lot_take_all_2" }],
+    modeTab: "clearance",
+    warningLine: 5,
+    hasMoreProducts: false,
+  });
+  assert.equal(kpiClearance.lowStockWarnings, 0);
+
+  // 5. apiProductMapper maps inventory.replenishable accurately for dropship wholesale & clearance
+  const mappedDropship = mapProduct(
+    {
+      id: "lst_drop_1",
+      targetId: "off_drop_1",
+      stockId: "off_drop_1",
+      merchantId: "mer_1",
+      scene: "WHOLESALE",
+      state: "PUBLISHED",
+      version: 1,
+    },
+    {
+      id: "off_drop_1",
+      title: "代发胶带",
+      category: "PACKAGING",
+      minOrderQty: 20,
+      purchaseStep: 5,
+      unit: "箱",
+      skuCode: "SKU-TAPE-SELF-DROP",
+      fulfillmentMode: "SUPPLIER_DROPSHIP",
+      tiers: [{ threshold: 20, unitPriceCents: 3500 }],
+    },
+    {
+      id: "off_drop_1",
+      merchantId: "mer_1",
+      onHand: 30,
+      reserved: 0,
+      sold: 0,
+      replenishable: true,
+      refundRestockQuota: 0,
+      frozenLegacyRestockQuota: 0,
+      version: 2,
+    },
+    "自营商家",
+    0,
+  );
+  assert.equal(mappedDropship.stockSource, "DROPSHIP");
+  assert.equal(mappedDropship.replenishable, true);
+
+  const mappedClearance = mapProduct(
+    {
+      id: "lst_clr_1",
+      targetId: "lot_clr_1",
+      stockId: "lot_clr_1",
+      merchantId: "mer_1",
+      scene: "CLEARANCE",
+      state: "PUBLISHED",
+      version: 1,
+    },
+    {
+      id: "lot_clr_1",
+      title: "整批撤场清仓",
+      category: "FIXTURE",
+      saleMode: "TAKE_ALL",
+      unitOrLotPriceCents: 880000,
+    },
+    {
+      id: "lot_clr_1",
+      merchantId: "mer_1",
+      onHand: 1,
+      reserved: 0,
+      sold: 0,
+      replenishable: false,
+      refundRestockQuota: 0,
+      frozenLegacyRestockQuota: 0,
+      version: 1,
+    },
+    "自营商家",
+    1,
+  );
+  assert.equal(mappedClearance.replenishable, false);
+  assert.equal(mappedClearance.saleMode, "TAKE_ALL");
+
+  // 6. InventoryPage SSR: dropship adjust enabled, TAKE_ALL shows 整批固定 without warning-text, minOrderQty warning line shown
+  const pageHtml = renderToStaticMarkup(
+    React.createElement(InventoryPage, {
+      products: [dropshipWholesaleLow, takeAllClearance1, pieceClearanceOk],
+      access: merchantAccess,
+    }),
+  );
+  assert.ok(!pageHtml.includes("代发商品由合作供应商管理库存"));
+  assert.ok(pageHtml.includes("合作供应商代发"));
+  assert.ok(pageHtml.includes("低库存预警（≤ 预警线）"));
+  assert.ok(pageHtml.includes("整批固定"));
+  assert.ok(pageHtml.includes("按起批量"));
+  assert.ok(pageHtml.includes('<b class="warning-text">15</b>'));
+  assert.ok(!pageHtml.includes('<b class="warning-text">1</b>'));
+  assert.ok(pageHtml.includes('<b class="warn-text">1</b>'));
+  assert.ok(pageHtml.includes("≤ 5 / 起批量 · 不含整批清仓"));
+  // Dropship row has an enabled 调整库存 button (no disabled attribute), while TAKE_ALL row keeps its disabled reason
+  assert.ok(pageHtml.includes('<button type="button" class="link-button">调整库存</button>'));
+  assert.ok(
+    pageHtml.includes(
+      'disabled="" title="整批买断清仓批次固定为 1 批，不支持增减件数">调整库存</button>',
+    ),
+  );
+
+  // 7. InventoryAdjustModal SSR: DROPSHIP wholesale enables both +入库 and -出库; PIECE without quota defaults to -出库; TAKE_ALL disables -出库
+  const dropshipModalHtml = renderToStaticMarkup(
+    React.createElement(InventoryAdjustModal, {
+      target: dropshipWholesaleLow,
+      onClose: () => undefined,
+    }),
+  );
+  assert.ok(dropshipModalHtml.includes("+ 入库增加"));
+  assert.ok(dropshipModalHtml.includes("- 出库核减"));
+  assert.ok(!dropshipModalHtml.includes("disabled=\"\""));
+
+  const pieceNoQuotaModalHtml = renderToStaticMarkup(
+    React.createElement(InventoryAdjustModal, {
+      target: pieceClearanceOk,
+      onClose: () => undefined,
+    }),
+  );
+  assert.ok(pieceNoQuotaModalHtml.includes('class="selected">- 出库核减</button>'));
+  assert.ok(pieceNoQuotaModalHtml.includes('value="线下出库核减"'));
+
+  const takeAllModalHtml = renderToStaticMarkup(
+    React.createElement(InventoryAdjustModal, {
+      target: takeAllClearanceWithQuota,
+      onClose: () => undefined,
+    }),
+  );
+  assert.ok(
+    takeAllModalHtml.includes(
+      'disabled="" title="整批买断清仓批次固定为 1 批，不支持出库核减"',
+    ),
+  );
+});
+
+test("issue #330 InventoryPage interactive: dropship add/sub submit and per-product low-stock filter", async (t) => {
+  t.mock.method(pageTestApi, "isLive", () => true);
+  const adjustCalls = [];
+  t.mock.method(pageTestApi, "adjustInventory", async (product, delta, reason) => {
+    adjustCalls.push({ id: product.id, delta, reason });
+    return { ...product, stock: product.stock + delta };
+  });
+
+  const merchantAccess = {
+    kind: "authenticated",
+    scope: "merchant",
+    userId: "usr_m1",
+    merchantId: "mer_1",
+    merchantState: "ACTIVE",
+    isMerchantOwner: true,
+    merchantRoles: ["OWNER"],
+    permissions: ["merchant.inventory.read", "merchant.inventory.adjust"],
+  };
+  const dropshipWholesaleLow = {
+    id: "off_drop_low",
+    stockId: "off_drop_low",
+    title: "代发胶带批发",
+    skuCode: "SKU-TAPE-SELF-DROP",
+    category: "PACKAGING",
+    mode: "wholesale",
+    price: 35,
+    stock: 15,
+    sold: 10,
+    minOrderQty: 20,
+    purchaseStep: 5,
+    unit: "箱",
+    stockSource: "DROPSHIP",
+    fulfillmentMode: "SUPPLIER_DROPSHIP",
+    replenishable: true,
+    refundRestockQuota: 0,
+    status: "PUBLISHED",
+    merchantId: "mer_1",
+    merchantName: "自营商家",
+    cover: "胶",
+    accent: "orange",
+    updatedAt: "2026-12-07",
+  };
+  const takeAllClearance1 = {
+    id: "lot_take_all_1",
+    stockId: "lot_take_all_1",
+    title: "整批买断撤场货架",
+    category: "FIXTURE",
+    mode: "clearance",
+    saleMode: "TAKE_ALL",
+    price: 8800,
+    stock: 1,
+    sold: 0,
+    replenishable: false,
+    refundRestockQuota: 0,
+    status: "PUBLISHED",
+    merchantId: "mer_1",
+    merchantName: "自营商家",
+    cover: "整",
+    accent: "ice",
+    updatedAt: "2026-12-07",
+  };
+  const pieceClearanceOk = {
+    ...takeAllClearance1,
+    id: "lot_piece_ok",
+    stockId: "lot_piece_ok",
+    title: "按件清仓托盘",
+    saleMode: "PIECE",
+    stock: 6,
+    sold: 3,
+    refundRestockQuota: 0,
+  };
+
+  const { createRoot } = admin("react-dom/client");
+  const { act } = React;
+  class MiniNode extends EventTarget {
+    constructor(nodeType, ownerDocument) {
+      super();
+      this.nodeType = nodeType;
+      this.ownerDocument = ownerDocument;
+      this.parentNode = null;
+      this.childNodes = [];
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    insertBefore(child, ref) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      const idx = ref ? this.childNodes.indexOf(ref) : -1;
+      if (idx >= 0) this.childNodes.splice(idx, 0, child);
+      else this.childNodes.push(child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) {
+        this.childNodes.splice(idx, 1);
+        child.parentNode = null;
+      }
+      return child;
+    }
+    contains(target) {
+      let cur = target;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+  }
+  class MiniText extends MiniNode {
+    constructor(text, doc) {
+      super(3, doc);
+      this.nodeValue = String(text ?? "");
+    }
+    get textContent() {
+      return this.nodeValue;
+    }
+  }
+  class MiniElement extends MiniNode {
+    constructor(tag, doc) {
+      super(1, doc);
+      this.tagName = String(tag).toUpperCase();
+      this.style = {};
+      this.disabled = false;
+      this.value = "";
+      this.attributes = new Map();
+    }
+    setAttribute(k, v) {
+      const key = String(k).toLowerCase();
+      this.attributes.set(key, String(v));
+      if (key === "disabled") this.disabled = true;
+    }
+    removeAttribute(k) {
+      const key = String(k).toLowerCase();
+      this.attributes.delete(key);
+      if (key === "disabled") this.disabled = false;
+    }
+    focus() {}
+    querySelectorAll() {
+      return [];
+    }
+    get options() {
+      return this.childNodes.filter((n) => n.tagName === "OPTION");
+    }
+    get textContent() {
+      return this.childNodes.map((n) => n.textContent ?? "").join("");
+    }
+    set textContent(v) {
+      this.childNodes = v ? [new MiniText(v, this.ownerDocument)] : [];
+    }
+    findAll(predicate) {
+      const out = [];
+      const walk = (node) => {
+        for (const ch of node.childNodes) {
+          if (ch.nodeType === 1) {
+            if (predicate(ch)) out.push(ch);
+            walk(ch);
+          }
+        }
+      };
+      walk(this);
+      return out;
+    }
+  }
+
+  const host = new EventTarget();
+  host.HTMLIFrameElement = class {};
+  const doc = Object.assign(new EventTarget(), {
+    nodeType: 9,
+    defaultView: host,
+    activeElement: null,
+    createElement: (tag) => new MiniElement(tag, doc),
+    createElementNS: (_ns, tag) => new MiniElement(tag, doc),
+    createTextNode: (txt) => new MiniText(txt, doc),
+    createComment: (txt) => new MiniText(txt, doc),
+  });
+  doc.body = new MiniElement("body", doc);
+  const container = new MiniElement("div", doc);
+  doc.body.appendChild(container);
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const prevHtmlEl = globalThis.HTMLElement;
+  globalThis.window = host;
+  globalThis.document = doc;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.HTMLElement = MiniElement;
+  const root = createRoot(container);
+  t.after(() => {
+    act(() => root.unmount());
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevAct === undefined) delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+    else globalThis.IS_REACT_ACT_ENVIRONMENT = prevAct;
+    if (prevHtmlEl === undefined) delete globalThis.HTMLElement;
+    else globalThis.HTMLElement = prevHtmlEl;
+  });
+
+  const updatedProducts = [];
+  const reactProps = (el) => {
+    const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+    return key ? el[key] : undefined;
+  };
+
+  act(() => {
+    root.render(
+      React.createElement(InventoryPage, {
+        products: [dropshipWholesaleLow, takeAllClearance1, pieceClearanceOk],
+        access: merchantAccess,
+        onProductUpdated: (p) => updatedProducts.push(p),
+      }),
+    );
+  });
+
+  // 1. Filter to 库存预警: only dropshipWholesaleLow (15 <= 20) matches; TAKE_ALL (1) and PIECE (6) excluded
+  const [filterSelect] = container.findAll((el) => el.tagName === "SELECT");
+  assert.ok(filterSelect, "expected stock filter select");
+  act(() => {
+    reactProps(filterSelect).onChange({ target: { value: "库存预警" } });
+  });
+  assert.ok(container.textContent.includes("代发胶带批发"));
+  assert.ok(!container.textContent.includes("整批买断撤场货架"));
+  assert.ok(!container.textContent.includes("按件清仓托盘"));
+
+  // 2. Filter to 库存充足: TAKE_ALL (stock=1) and PIECE (stock=6) included; dropship (15 <= 20) excluded
+  act(() => {
+    reactProps(filterSelect).onChange({ target: { value: "库存充足" } });
+  });
+  assert.ok(!container.textContent.includes("代发胶带批发"));
+  assert.ok(container.textContent.includes("整批买断撤场货架"));
+  assert.ok(container.textContent.includes("按件清仓托盘"));
+
+  // 3. Reset to 全部库存, click 调整库存 on DROPSHIP wholesale row, submit +10
+  act(() => {
+    reactProps(filterSelect).onChange({ target: { value: "全部库存" } });
+  });
+  const adjustButtons = container.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "调整库存",
+  );
+  assert.equal(adjustButtons.length, 3);
+  assert.equal(Boolean(reactProps(adjustButtons[0])?.disabled), false);
+  assert.equal(Boolean(reactProps(adjustButtons[1])?.disabled), true);
+
+  act(() => {
+    reactProps(adjustButtons[0]).onClick({ preventDefault() {}, stopPropagation() {} });
+  });
+  assert.ok(container.textContent.includes("调整商品库存 · 代发胶带批发"));
+
+  const [addForm] = container.findAll((el) => el.tagName === "FORM");
+  assert.ok(addForm, "expected adjust modal form");
+  await act(async () => {
+    await reactProps(addForm).onSubmit({ preventDefault() {} });
+  });
+  assert.equal(adjustCalls.length, 1);
+  assert.deepEqual(adjustCalls[0], {
+    id: "off_drop_low",
+    delta: 10,
+    reason: "日常入库补货",
+  });
+  assert.equal(updatedProducts[0].stock, 25);
+
+  // 4. Re-open modal on DROPSHIP wholesale row, switch to - 出库核减, set qty=5, submit -5
+  act(() => {
+    reactProps(adjustButtons[0]).onClick({ preventDefault() {}, stopPropagation() {} });
+  });
+  const [subBtn] = container.findAll(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("出库核减"),
+  );
+  assert.ok(subBtn, "expected - 出库核减 button");
+  assert.equal(Boolean(reactProps(subBtn)?.disabled), false);
+  act(() => {
+    reactProps(subBtn).onClick({ preventDefault() {}, stopPropagation() {} });
+  });
+  const [qtyInput] = container.findAll(
+    (el) => el.tagName === "INPUT" && reactProps(el)?.type === "number",
+  );
+  assert.ok(qtyInput, "expected quantity input");
+  act(() => {
+    reactProps(qtyInput).onChange({ target: { value: "5" } });
+  });
+  const [subForm] = container.findAll((el) => el.tagName === "FORM");
+  await act(async () => {
+    await reactProps(subForm).onSubmit({ preventDefault() {} });
+  });
+  assert.equal(adjustCalls.length, 2);
+  assert.deepEqual(adjustCalls[1], {
+    id: "off_drop_low",
+    delta: -5,
+    reason: "线下出库核减",
+  });
+  assert.equal(updatedProducts[1].stock, 10);
 });
 
 test("issue #299 & #300 merchantStockAlert: spatial pagination states and synchronous summary reconciliation", () => {
@@ -1590,3 +2311,4 @@ test("issue #299 MerchantDashboardPage & App.tsx: >100 products unloaded alert n
 import "./fe-wholesale-create-drawer.test.mjs";
 import "./fe-suppliers-page.test.mjs";
 import "./fe-inquiries-page.test.mjs";
+import "./fe-merchant-live-reset-race.test.mjs";

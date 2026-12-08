@@ -58,6 +58,9 @@ export const maskPhone = (phone?: string | null): string => {
   return trimmed;
 };
 
+const SHORT_CODE_PREFIX_RE =
+  /^(SIMULATED_REFUND_|SIMULATED_TX_|refund_ord_|refund_as_|pay_ord_|late_ord_|inv_ord_|voucher_|checkout_|refund_|quote_|recon_|audit_|late_|disp_|ship_|role_|file_|invp_|unit_|bind_|ord_|pay_|mer_|usr_|lst_|lot_|off_|quo_|sup_|inv_|wxs_|mix_|apt_|as_|rb_|pp_)/i;
+
 export const shortCode = (id?: string | null, len = 8): string => {
   if (!id) return "—";
   const raw = id.trim();
@@ -65,12 +68,12 @@ export const shortCode = (id?: string | null, len = 8): string => {
   if (/^(SKU-|SPU-|INV-|RED-|RECON-|DEMO-|ITEM-)/i.test(raw)) {
     return raw.length > 18 ? `${raw.slice(0, 16)}` : raw;
   }
-  const stripped = raw.replace(
-    /^(pay_ord_|refund_ord_|ord_|pay_|refund_|mer_|usr_|lst_|lot_|off_|quo_|as_|disp_|ship_|sup_|inv_|wxs_|recon_|role_|rb_|file_|SIMULATED_TX_|SIMULATED_REFUND_)/i,
-    "",
-  );
+  const stripped = raw.replace(SHORT_CODE_PREFIX_RE, "");
   const clean = stripped.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
-  if (!clean) return raw.slice(0, len).toUpperCase();
+  if (!clean) {
+    const fallback = raw.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+    return (fallback || raw.toUpperCase()).slice(0, len);
+  }
   return clean.slice(0, len);
 };
 

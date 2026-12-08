@@ -1,0 +1,102 @@
+code: UserAccount
+context: identity
+sensitive: true
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/identity/model/aggregate/UserAccount.java
+state_enum: market-domain/src/main/java/com/yifulu/market/domain/identity/model/valobj/AccountLifecycleState.java
+owner: 账号本人 ID（ownerId() 返回 id 自身），用于本人资料查询、注销与私有资源归属判定
+merchant: 空串（用户账号不隶属单一商家；商家角色通过 RoleBinding 绑定）
+states:
+  - name: ACTIVE
+    description: 正常启用（enabled=true），允许登录与执行已授权操作
+    source: market-domain/src/main/java/com/yifulu/market/domain/identity/model/valobj/AccountLifecycleState.java:10
+  - name: DISABLED
+    description: 已停用（enabled=false）；若 login 以 deleted_ 开头则为不可逆匿名注销墓碑
+    source: market-domain/src/main/java/com/yifulu/market/domain/identity/model/valobj/AccountLifecycleState.java:10
+terminal: []
+transitions:
+  - from: null
+    to: ACTIVE
+    trigger_type: endpoint
+    trigger: IdentityCases.register
+    guard: 登录名格式合法且未占用 login 唯一占位，LIVE_MODE 下非保留登录名
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:116-129
+  - from: null
+    to: ACTIVE
+    trigger_type: endpoint
+    trigger: IdentityCases.wechat
+    guard: 微信 code 换取 openId 成功且 wechatOpenId 唯一占位首次创建
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:142-172
+  - from: null
+    to: ACTIVE
+    trigger_type: internal
+    trigger: IdentityCases.bootstrap
+    guard: 启动引导初始化平台首个 ADMIN 账号
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:69-97
+  - from: ACTIVE
+    to: DISABLED
+    trigger_type: command
+    trigger: PLATFORM_USER_STATUS
+    guard: 平台 ADMIN 操作，禁止停用本人，禁止通过此命令变更其他 ADMIN，且目标账号未匿名注销；停用时同步调用 revokeAllUserSessions 吊销该账号全部既有会话
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:230-250
+  - from: DISABLED
+    to: ACTIVE
+    trigger_type: command
+    trigger: PLATFORM_USER_STATUS
+    guard: 平台 ADMIN 操作，目标账号非匿名注销墓碑（!isAnonymizedDeleted()）
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:230-250
+  - from: ACTIVE
+    to: ACTIVE
+    trigger_type: command
+    trigger: PLATFORM_USER_STATUS
+    guard: 平台 ADMIN 对启用态非 ADMIN 账号重复提交 enabled=true，未做同态短路，无条件 tx.save(setEnabled(true)) 递增 version 与 PermissionRevision 并发射 USER_ENABLED，维持 ACTIVE
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:240-247
+  - from: DISABLED
+    to: DISABLED
+    trigger_type: command
+    trigger: PLATFORM_USER_STATUS
+    guard: 平台 ADMIN 对非注销停用态账号重复提交 enabled=false，未做同态短路，无条件 tx.save(setEnabled(false)) 递增 version 与 PermissionRevision 并发射 USER_DISABLED，维持 DISABLED
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:240-247
+  - from: ACTIVE
+    to: DISABLED
+    trigger_type: command
+    trigger: IDENTITY_DELETE_ACCOUNT
+    guard: 账号本人确认 DELETE，非末位 ADMIN，无在营/待审商家或供应商绑定，无未完结订单/售后/退款/开票/议价/预约义务；同步吊销全部会话与角色绑定并匿名化（不可逆）
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:251-285
+exits:
+  ACTIVE:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 长期保持 ACTIVE 正常登录与交易；角色调整或同态 PLATFORM_USER_STATUS(enabled=true) 均维持 ACTIVE
+    failure:
+      status: DEFINED
+      target: DISABLED
+      mechanism: 平台管理员调用 PLATFORM_USER_STATUS(enabled=false) 停用违规账号
+    timeout:
+      status: DEFINED
+      target: ACTIVE
+      stay_mode: no_timeout_semantics
+      mechanism: 账号无自动过期语义，登录态过期由 Session.expiresAt 独立控制
+    abandon:
+      status: DEFINED
+      target: DISABLED
+      mechanism: 用户本人调用 IDENTITY_DELETE_ACCOUNT 完成不可逆匿名注销
+  DISABLED:
+    success:
+      status: DEFINED
+      target: ACTIVE
+      mechanism: 非注销停用账号可由平台管理员调用 PLATFORM_USER_STATUS(enabled=true) 恢复启用
+    failure:
+      status: DEFINED
+      target: DISABLED
+      stay_mode: rollback
+      mechanism: 停用态所有登录与会话认证均被拒绝（ACCOUNT_DISABLED / INVALID_CREDENTIALS）
+    timeout:
+      status: DEFINED
+      target: DISABLED
+      stay_mode: no_timeout_semantics
+      mechanism: 无自动超时删除，保留审计与历史交易引用完整性
+    abandon:
+      status: DEFINED
+      target: DISABLED
+      mechanism: 匿名注销墓碑（login=deleted_<id>）为最终沉淀态禁止重新启用；非注销停用账号可同态 PLATFORM_USER_STATUS(enabled=false) 保持 DISABLED 留痕

@@ -1,0 +1,4 @@
+{
+  "description": "阶段 0 有状态随机命令序列测试器的已知缺陷精确豁免清单。严禁放宽通用守恒不变量，仅允许按精确 invariantId + actionKind + errorCode/messageContains 豁免已建档的真实系统疑似缺陷。",
+  "knownBugs": []
+}

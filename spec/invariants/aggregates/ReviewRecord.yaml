@@ -1,0 +1,39 @@
+code: ReviewRecord
+context: operations
+sensitive: true
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/operations/model/aggregate/ReviewRecord.java
+state_enum: null
+owner: 审核/仲裁/复核操作人 ID（UserAccount.id）
+merchant: 被审核目标所属商家 ID（Merchant.id）
+states:
+  - name: RECORDED
+    description: 不可变审核快照（持久化 state() 直接返回 decision 字段，后续目标修订绝不覆盖历史审核快照）
+    source: market-domain/src/main/java/com/yifulu/market/domain/operations/model/aggregate/ReviewRecord.java:7-24
+recorded_decisions:
+  - APPROVED
+  - REJECTED
+  - SUSPENDED
+  - RESTORED
+  - SELLER_TYPE_SELF_OPERATED
+  - SELLER_TYPE_FACTORY
+  - SELLER_TYPE_MERCHANT
+  - VOUCHER_VERIFIED
+  - VOUCHER_REJECTED
+  - BANK_CLAIMED
+  - REFUND_CANCELLED
+  - REFUND_SOURCE_ATTRIBUTED
+  - HISTORICAL_REFUND_ATTRIBUTED
+  - LEGACY_RESTOCK_UNIT_VERIFIED
+  - LEGACY_STOCKTAKE_RECORDED
+  - LEGACY_FULFILLMENT_VERIFIED
+  - LEGACY_STOCK_CONDITION_APPROVED
+terminal:
+  - RECORDED
+transitions:
+  - from: null
+    to: RECORDED
+    trigger_type: internal
+    trigger: CaseSupport.recordReview
+    guard: 在商家审核/停用/恢复/改卖家类型、商品审核、水单核验/银行直认、退款取消、历史退款归属、历史盘点/返仓核验等高风险写命令事务内原子追加
+    source: market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:427-431
+exits: {}

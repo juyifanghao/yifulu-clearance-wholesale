@@ -1,3 +1,4 @@
+import { TRACKING_SOURCE_LABEL } from "../../../constants/trackingSources";
 import { formatShanghaiDate } from "../../../domain/dateTime";
 import { centsToYuanInput, formatMoneyFromCents } from "../../../domain/money";
 import type {
@@ -6,8 +7,71 @@ import type {
   SupplierReconciliationReport,
 } from "../../../types";
 import { downloadCsvFile } from "../../../utils/csv";
+import { shortId } from "../../../utils/format";
 
 export type SuppliersTab = "suppliers" | "dispatches" | "reconciliation";
+
+export const TRACKING_SOURCE_LABELS: Readonly<Record<string, string>> =
+  TRACKING_SOURCE_LABEL;
+
+export interface TrackingSummaryEntry {
+  carrier: string;
+  trackingNo: string;
+  sourceCode: string;
+  sourceLabel: string;
+  displayText: string;
+}
+
+export function formatSupplierOperators(
+  memberUserIds?: ReadonlyArray<string> | null,
+): { text: string; title?: string } {
+  const ids = (memberUserIds ?? []).map((id) => id.trim()).filter(Boolean);
+  if (ids.length === 0) {
+    return { text: "暂未绑定门户账号" };
+  }
+  const preview = ids
+    .slice(0, 2)
+    .map((uid) => (/^[a-zA-Z0-9_-]+$/.test(uid) ? shortId(uid) : uid));
+  const extra = ids.length > 2 ? ` +${ids.length - 2}` : "";
+  return {
+    text: `${preview.join("、")}${extra}`,
+    title: ids.join("、"),
+  };
+}
+
+export function parseTrackingSummaryEntries(
+  raw?: string | null,
+): TrackingSummaryEntry[] {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return [];
+  return trimmed
+    .split(/\s*;\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const sourceMatch = part.match(/^(.*)\(([A-Z][A-Z0-9_]+)\)$/);
+      const base = (sourceMatch ? sourceMatch[1] : part).trim();
+      const sourceCode = sourceMatch ? sourceMatch[2] : "";
+      const sourceLabel = sourceCode
+        ? (TRACKING_SOURCE_LABELS[sourceCode] ?? sourceCode)
+        : "";
+      const colonIdx = base.indexOf(":");
+      const carrier = colonIdx > 0 ? base.slice(0, colonIdx).trim() : "";
+      const trackingNo = colonIdx > 0 ? base.slice(colonIdx + 1).trim() : base;
+      const body =
+        carrier && trackingNo
+          ? `${carrier} ${trackingNo}`
+          : carrier || trackingNo || base || part;
+      const displayText = sourceLabel ? `${body}（${sourceLabel}）` : body;
+      return { carrier, trackingNo, sourceCode, sourceLabel, displayText };
+    });
+}
+
+export function formatTrackingSummary(raw?: string | null): string {
+  return parseTrackingSummaryEntries(raw)
+    .map((entry) => entry.displayText)
+    .join("；");
+}
 
 export const dispatchStateText: Record<string, string> = {
   PENDING: "待代发",

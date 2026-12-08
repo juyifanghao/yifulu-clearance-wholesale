@@ -1,0 +1,85 @@
+code: SchedulerLease
+context: operations
+sensitive: false
+aggregate_source: market-domain/src/main/java/com/yifulu/market/domain/operations/model/aggregate/SchedulerLease.java
+state_enum: null
+owner: 空串（多实例后台调度互斥租约，持有者标识记录在 holderId 围栏令牌字段）
+merchant: 空串（平台全局后台任务锁，不绑定单一商家）
+states:
+  - name: IDLE
+    description: 租约空闲（leasedUntil <= updatedAt，已完成早释放等待下次抢占）
+    source: market-domain/src/main/java/com/yifulu/market/domain/operations/model/aggregate/SchedulerLease.java:37-44
+  - name: LEASED
+    description: 租约已分配给 holderId（leasedUntil > updatedAt；若 now >= leasedUntil 则自然过期可被其他实例接管）
+    source: market-domain/src/main/java/com/yifulu/market/domain/operations/model/aggregate/SchedulerLease.java:37-54
+terminal: []
+transitions:
+  - from: null
+    to: LEASED
+    trigger_type: job
+    trigger: JobLeaseCoordinator.tryAcquireInTransaction
+    guard: 首次抢占任务租约时声明 unique_claim(schedulerLease, leaseName) 并写入 leasedUntil = now + ttl
+    source: market-case/src/main/java/com/yifulu/market/cases/JobLeaseCoordinator.java:94-111
+  - from: IDLE
+    to: LEASED
+    trigger_type: job
+    trigger: JobLeaseCoordinator.tryAcquireInTransaction
+    guard: 行锁读取为空闲态，由实例围栏令牌 holderToken 抢占并推进 version+1
+    source: market-case/src/main/java/com/yifulu/market/cases/JobLeaseCoordinator.java:94-111
+  - from: LEASED
+    to: LEASED
+    trigger_type: job
+    trigger: JobLeaseCoordinator.renewIfOwned
+    guard: 长扫描任务每达 TTL/2 经 JobProgress 回调校验 holderId 归属一致后自动续租
+    source: market-case/src/main/java/com/yifulu/market/cases/JobLeaseCoordinator.java:113-125
+  - from: LEASED
+    to: LEASED
+    trigger_type: job
+    trigger: JobLeaseCoordinator.tryAcquireInTransaction
+    timeout_transition: true
+    guard: 原持有者超时未续租（!isHeldByOtherAt(holderToken, now)），新实例以新 holderToken 接管租约
+    source: market-case/src/main/java/com/yifulu/market/cases/JobLeaseCoordinator.java:105-110
+  - from: LEASED
+    to: IDLE
+    trigger_type: job
+    trigger: JobLeaseCoordinator.releaseIfOwned
+    guard: 任务正常结束或异常退出 finally 块内，仅校验 holderId 归属一致才执行 release(now) 将 leasedUntil 置为 now
+    source: market-case/src/main/java/com/yifulu/market/cases/JobLeaseCoordinator.java:127-148
+exits:
+  IDLE:
+    success:
+      status: DEFINED
+      target: LEASED
+      mechanism: 下一次定时调度或微信退款防并发外呼经 JobLeaseCoordinator.tryAcquire 抢占进入 LEASED
+    failure:
+      status: DEFINED
+      target: IDLE
+      stay_mode: rollback
+      mechanism: 并发抢占锁冲突（isLeaseContention）时败者静默跳过，胜者成功持锁
+    timeout:
+      status: DEFINED
+      target: IDLE
+      stay_mode: no_timeout_semantics
+      mechanism: 空闲等待态无超时问题
+    abandon:
+      status: DEFINED
+      target: IDLE
+      stay_mode: quiescent_archive
+      mechanism: 调度租约行按任务名长期复用，不物理删除
+  LEASED:
+    success:
+      status: DEFINED
+      target: IDLE
+      mechanism: 任务完成后 finally 块调用 releaseIfOwned 早释放归还至 IDLE
+    failure:
+      status: DEFINED
+      target: IDLE
+      mechanism: 任务体抛出异常时同样在 finally 块调用 releaseIfOwned 释放；若进程宕机未执行 finally 则靠 TTL 自然过期接管
+    timeout:
+      status: DEFINED
+      target: LEASED
+      mechanism: 超过 leasedUntil（默认 60s）后 isHeldAt(now)=false，任意健康实例可安全接管并覆盖 holderId
+    abandon:
+      status: DEFINED
+      target: IDLE
+      mechanism: 通过 releaseIfOwned(leaseName, holderToken) 主动放弃租约
