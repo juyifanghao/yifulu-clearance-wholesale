@@ -177,7 +177,7 @@ def _resolve_tool(name: str, env: dict[str, str] | None = None) -> str:
         return hit
     if name == "mvn":
         environ = env if env is not None else os.environ
-        candidates = ("mvn.cmd", "mvn.bat", "mvn") if os.name == "nt" else ("mvn",)
+        candidates = ("mvn.cmd", "mvn.bat", "mvn") if os.name == "nt" else ("mvn", "mvn.cmd", "mvn.bat")
         for home_var in ("MAVEN_HOME", "M2_HOME"):
             home = environ.get(home_var)
             if not home:
