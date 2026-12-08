@@ -304,28 +304,28 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
         if (first == '{' || first == '[') {
             return skipJsonContainer(json, pos);
         }
-        int i = pos;
-        while (i < json.length()) {
-            char ch = json.charAt(i);
+        int cursor = pos;
+        while (cursor < json.length()) {
+            char ch = json.charAt(cursor);
             if (ch == ',' || ch == '}' || ch == ']' || Character.isWhitespace(ch)) {
-                return i;
+                return cursor;
             }
-            i++;
+            cursor++;
         }
-        return i;
+        return cursor;
     }
 
     private static int skipJsonContainer(String json, int startPos) {
         int depth = 0;
-        int i = startPos;
-        while (i < json.length()) {
-            char ch = json.charAt(i);
+        int cursor = startPos;
+        while (cursor < json.length()) {
+            char ch = json.charAt(cursor);
             if (ch == '"') {
-                ParsedJsonString ignored = parseJsonStringToken(json, i);
+                ParsedJsonString ignored = parseJsonStringToken(json, cursor);
                 if (ignored == null) {
                     return -1;
                 }
-                i = ignored.nextIndex();
+                cursor = ignored.nextIndex();
                 continue;
             }
             if (ch == '{' || ch == '[') {
@@ -333,20 +333,20 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
             } else if (ch == '}' || ch == ']') {
                 depth--;
                 if (depth == 0) {
-                    return i + 1;
+                    return cursor + 1;
                 }
             }
-            i++;
+            cursor++;
         }
         return -1;
     }
 
     private static int skipWhitespace(String text, int index) {
-        int i = index;
-        while (i < text.length() && Character.isWhitespace(text.charAt(i))) {
-            i++;
+        int cursor = index;
+        while (cursor < text.length() && Character.isWhitespace(text.charAt(cursor))) {
+            cursor++;
         }
-        return i;
+        return cursor;
     }
 
     private static ParsedJsonString parseJsonStringToken(String json, int quoteIndex) {
@@ -354,17 +354,17 @@ public final class AliyunSmsAdapter implements SmsNotificationPort {
             return null;
         }
         StringBuilder sb = new StringBuilder();
-        int i = quoteIndex + 1;
-        while (i < json.length()) {
-            char ch = json.charAt(i);
+        int cursor = quoteIndex + 1;
+        while (cursor < json.length()) {
+            char ch = json.charAt(cursor);
             if (ch == '"') {
-                return new ParsedJsonString(sb.toString(), i + 1);
+                return new ParsedJsonString(sb.toString(), cursor + 1);
             }
-            if (ch == '\\' && i + 1 < json.length()) {
-                i = appendEscapedChar(sb, json, i + 1);
+            if (ch == '\\' && cursor + 1 < json.length()) {
+                cursor = appendEscapedChar(sb, json, cursor + 1);
             } else {
                 sb.append(ch);
-                i++;
+                cursor++;
             }
         }
         return null;
