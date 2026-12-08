@@ -117,8 +117,8 @@ class SuperCiWorkflowGuardTests(unittest.TestCase):
         nightly = (REPO_ROOT / ".github" / "workflows" / "nightly-chaos-and-dr.yml").read_text(encoding="utf-8")
         qg = (REPO_ROOT / ".github" / "workflows" / "quality-gate.yml").read_text(encoding="utf-8")
 
-        self.assertIn("gitleaks/gitleaks-action@v2", sec)
-        self.assertIn("aquasecurity/trivy-action@0.30.0", sec)
+        self.assertIn("ghcr.io/gitleaks/gitleaks", sec)
+        self.assertIn("ghcr.io/aquasecurity/trivy", sec)
         self.assertIn("cyclonedx", sec)
         self.assertNotIn("self-hosted", sec)
 
