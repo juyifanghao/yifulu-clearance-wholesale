@@ -6,8 +6,8 @@
   gap: 12px 16px;
   padding: 14px 16px;
   border-radius: 10px;
-  border: 1px solid #e5ebf3;
-  background: #f8fafc;
+  border: 1px solid var(--palette-blue-e5ebf3);
+  background: var(--color-bg-canvas);
 }
 .detail-kv-grid > div {
   min-width: 0;
@@ -19,13 +19,13 @@
 }
 .detail-kv-grid dt {
   font-size: 11px;
-  color: #64748b;
+  color: var(--color-text-muted);
 }
 .detail-kv-grid dd {
   margin: 0;
   font-size: 12px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--color-text-strong);
   overflow-wrap: anywhere;
 }
 .inline-badge-dd {
@@ -40,7 +40,7 @@
   position: fixed;
   inset: 0;
   z-index: 230;
-  background: rgba(9, 14, 26, 0.88);
+  background: var(--alpha-c090e1a-88);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -59,12 +59,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  color: #f8fafc;
+  color: var(--color-bg-canvas);
 }
 .lightbox-caption {
   font-size: 13px;
   font-weight: 600;
-  color: #e2e8f0;
+  color: var(--color-border-slate);
 }
 .lightbox-actions {
   display: flex;
@@ -75,9 +75,9 @@
   height: 32px;
   padding: 0 12px;
   border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  border: 1px solid var(--alpha-white-18);
+  background: var(--alpha-white-10);
+  color: var(--color-surface);
   font-size: 12px;
   font-weight: 600;
   text-decoration: none;
@@ -86,13 +86,13 @@
   gap: 6px;
 }
 .lightbox-action-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--alpha-white-20);
 }
 .lightbox-canvas {
   display: grid;
   place-items: center;
-  background: rgba(15, 23, 42, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--alpha-slate-55);
+  border: 1px solid var(--alpha-white-12);
   border-radius: 12px;
   padding: 12px;
   max-height: calc(92vh - 52px);
@@ -115,9 +115,9 @@
   }
 }
 .evidence-card {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--color-border-slate);
   border-radius: 10px;
-  background: #fff;
+  background: var(--color-surface);
   padding: 12px;
   display: grid;
   gap: 10px;
@@ -132,12 +132,12 @@
   gap: 8px;
   font-size: 11px;
   font-weight: 650;
-  color: #475569;
+  color: var(--color-text-body);
 }
 .evidence-skeleton {
   height: 180px;
   border-radius: 8px;
-  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+  background: linear-gradient(90deg, var(--color-bg-muted) 25%, var(--color-border-slate) 50%, var(--color-bg-muted) 75%);
   background-size: 200% 100%;
   animation: shimmerSweep 1.4s infinite linear;
 }
@@ -147,9 +147,9 @@
 .evidence-img-trigger {
   position: relative;
   width: 100%;
-  border: 1px solid #eef2f7;
+  border: 1px solid var(--palette-blue-eef2f7);
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--color-bg-canvas);
   padding: 0;
   overflow: hidden;
   display: block;
@@ -171,8 +171,8 @@
   bottom: 10px;
   padding: 4px 9px;
   border-radius: 99px;
-  background: rgba(15, 23, 42, 0.72);
-  color: #fff;
+  background: var(--color-overlay-dark);
+  color: var(--color-surface);
   font-size: 11px;
   font-weight: 600;
   display: inline-flex;
@@ -186,24 +186,24 @@
 .evidence-empty-card {
   min-height: 76px;
   border-radius: 8px;
-  border: 1px dashed #cbd5e1;
-  background: #f8fafc;
+  border: 1px dashed var(--color-border-slate-strong);
+  background: var(--color-bg-canvas);
   padding: 12px 14px;
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 12px;
 }
 .evidence-fallback b {
   display: block;
-  color: #334155;
+  color: var(--color-text-secondary);
   font-size: 12px;
 }
 .evidence-fallback small {
   display: block;
   margin-top: 3px;
-  color: #64748b;
+  color: var(--color-text-muted);
   font-size: 11px;
 }
 .evidence-gallery-grid {
@@ -222,8 +222,8 @@
   bottom: 6px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(15, 23, 42, 0.68);
-  color: #fff;
+  background: var(--alpha-slate-68);
+  color: var(--color-surface);
   font-size: 10px;
   font-weight: 600;
   display: inline-flex;
@@ -243,11 +243,11 @@
 }
 .detail-hero-price strong {
   font-size: 20px;
-  color: #e26c4c;
+  color: var(--palette-red-e26c4c);
 }
 .detail-hero-price small {
   font-size: 11px;
-  color: #64748b;
+  color: var(--color-text-muted);
 }
 
 /* PresetReasonPills, Popconfirm, CopyTextButton & PdfUploadCard */
@@ -258,7 +258,7 @@
 .preset-reason-label {
   font-size: 11px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--color-text-muted);
 }
 .popconfirm-anchor {
   position: relative;
@@ -271,10 +271,10 @@
   top: 50%;
   transform: translateY(-50%);
   width: 264px;
-  background: #fff;
-  border: 1px solid #cbd5e1;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-slate-strong);
   border-radius: 10px;
-  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 14px 36px var(--alpha-slate-16);
   padding: 12px 14px;
   z-index: 95;
   white-space: normal;
@@ -289,26 +289,26 @@
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: #fff7ed;
+  background: var(--color-warning-orange-soft);
   color: var(--orange);
   display: grid;
   place-items: center;
   flex: 0 0 auto;
 }
 .popconfirm-icon.is-danger {
-  background: #fef2f2;
+  background: var(--color-danger-soft);
   color: var(--red);
 }
 .popconfirm-head b {
   display: block;
   font-size: 12px;
-  color: #0f172a;
+  color: var(--color-text-primary);
   white-space: normal !important;
 }
 .popconfirm-head p {
   margin: 4px 0 0;
   font-size: 11px;
-  color: #64748b;
+  color: var(--color-text-muted);
   line-height: 1.45;
 }
 .popconfirm-actions {
@@ -328,19 +328,19 @@
   height: 22px;
   padding: 0 8px;
   border-radius: 5px;
-  border: 1px solid #dbeafe;
-  background: #eff6ff;
+  border: 1px solid var(--color-info-border);
+  background: var(--color-info-soft);
   color: var(--primary);
   font-size: 10px;
   font-weight: 650;
 }
 .copy-text-btn:hover {
-  background: #dbeafe;
+  background: var(--color-info-border);
 }
 .copy-text-btn.is-copied {
-  border-color: #bbf7d0;
-  background: #f0fdf4;
-  color: #15803d;
+  border-color: var(--palette-green-bbf7d0);
+  background: var(--palette-green-50);
+  color: var(--palette-green-15803d);
 }
 .sr-only-input {
   position: absolute;
@@ -351,19 +351,19 @@
 }
 .pdf-upload-card {
   position: relative;
-  border: 1.5px dashed #cbd5e1;
+  border: 1.5px dashed var(--color-border-slate-strong);
   border-radius: 10px;
-  background: #f8fafc;
+  background: var(--color-bg-canvas);
   transition: 0.15s ease;
 }
 .pdf-upload-card.is-dragging {
   border-color: var(--primary);
-  background: #eff6ff;
+  background: var(--color-info-soft);
 }
 .pdf-upload-card.has-file {
   border-style: solid;
-  border-color: #bfdbfe;
-  background: #f8fbff;
+  border-color: var(--palette-blue-200);
+  background: var(--palette-blue-f8fbff);
 }
 .pdf-drop-trigger {
   width: 100%;
@@ -376,13 +376,13 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  color: #475569;
+  color: var(--color-text-body);
 }
 .pdf-upload-icon {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: #e0ecff;
+  background: var(--palette-blue-e0ecff);
   color: var(--primary);
   display: grid;
   place-items: center;
@@ -390,11 +390,11 @@
 }
 .pdf-drop-trigger b {
   font-size: 12px;
-  color: #1e293b;
+  color: var(--color-text-strong);
 }
 .pdf-drop-trigger small {
   font-size: 11px;
-  color: #64748b;
+  color: var(--color-text-muted);
 }
 .pdf-file-summary {
   padding: 12px 14px;
@@ -406,8 +406,8 @@
   width: 38px;
   height: 38px;
   border-radius: 8px;
-  background: #fee2e2;
-  color: #dc2626;
+  background: var(--palette-red-100);
+  color: var(--color-danger);
   font-size: 11px;
   font-weight: 800;
   display: grid;
@@ -422,14 +422,14 @@
 }
 .pdf-file-meta b {
   font-size: 12px;
-  color: #0f172a;
+  color: var(--color-text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .pdf-file-meta small {
   font-size: 11px;
-  color: #64748b;
+  color: var(--color-text-muted);
 }
 
 /* Batch Action Bar & Row Selection */
@@ -441,12 +441,12 @@
   padding: 10px 16px;
   margin-bottom: 12px;
   border-radius: 9px;
-  border: 1px solid #bfdbfe;
-  background: linear-gradient(90deg, #eff6ff, #f8fbff);
+  border: 1px solid var(--palette-blue-200);
+  background: linear-gradient(90deg, var(--color-info-soft), var(--palette-blue-f8fbff));
 }
 .batch-count {
   font-size: 12px;
-  color: #1e3a8a;
+  color: var(--palette-blue-1e3a8a);
 }
 .batch-count b {
   font-weight: 750;
@@ -458,7 +458,7 @@
   gap: 8px;
 }
 .data-tr.is-row-selected {
-  background: #f5f9ff;
+  background: var(--palette-blue-f5f9ff);
 }
 
 /* SellerType Radio Cards & Payee Collapse */
@@ -468,9 +468,9 @@
   gap: 10px;
 }
 .seller-radio-card {
-  border: 1px solid #dce4ef;
+  border: 1px solid var(--palette-blue-dce4ef);
   border-radius: 9px;
-  background: #fff;
+  background: var(--color-surface);
   padding: 11px 12px;
   text-align: left;
   display: grid;
@@ -478,13 +478,13 @@
   transition: 0.15s ease;
 }
 .seller-radio-card:hover {
-  border-color: #93c5fd;
-  background: #f8fbff;
+  border-color: var(--palette-blue-93c5fd);
+  background: var(--palette-blue-f8fbff);
 }
 .seller-radio-card.is-selected {
   border-color: var(--primary);
-  background: #eff6ff;
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+  background: var(--color-info-soft);
+  box-shadow: 0 0 0 2px var(--alpha-blue-12);
 }
 .seller-radio-head {
   display: flex;
@@ -495,7 +495,7 @@
   width: 26px;
   height: 26px;
   border-radius: 7px;
-  background: #e0ecff;
+  background: var(--palette-blue-e0ecff);
   color: var(--primary);
   display: grid;
   place-items: center;
@@ -503,7 +503,7 @@
 }
 .seller-radio-head b {
   font-size: 12px;
-  color: #0f172a;
+  color: var(--color-text-primary);
 }
 .seller-radio-check {
   margin-left: auto;
@@ -513,14 +513,14 @@
 }
 .seller-radio-card small {
   font-size: 10px;
-  color: #64748b;
+  color: var(--color-text-muted);
   line-height: 1.45;
 }
 .payee-collapse-box {
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  border: 1px solid var(--color-border-slate);
+  background: var(--color-bg-canvas);
 }
 .payee-collapse-summary {
   display: flex;
@@ -528,5 +528,5 @@
   justify-content: space-between;
   gap: 10px;
   font-size: 11px;
-  color: #475569;
+  color: var(--color-text-body);
 }
