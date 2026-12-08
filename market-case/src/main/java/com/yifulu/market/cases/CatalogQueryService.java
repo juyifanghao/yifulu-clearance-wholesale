@@ -233,7 +233,6 @@ public final class CatalogQueryService {
             String merchant,
             String initialCursor) {
         var views = new ArrayList<CatalogItemView>(CATALOG_PAGE_LIMIT);
-        var legacyAvailability = new ArrayList<CatalogDetailHydrator.LegacyAvailability>();
         var pageFacts = detailHydrator.newPageFacts(tx);
         String scanCursor = initialCursor;
         String nextCursor = null;
@@ -249,8 +248,7 @@ public final class CatalogQueryService {
                 detailHydrator.prefetchCatalogPage(pageFacts, batchIds);
                 for (int index = 0; index < batchIds.size(); index++) {
                     String id = batchIds.get(index);
-                    var view = detailHydrator.publicView(
-                            pageFacts, pageFacts.get(Listing.class, id), views.size(), legacyAvailability);
+                    var view = detailHydrator.publicView(pageFacts, pageFacts.get(Listing.class, id));
                     if (view == null) {
                         continue;
                     }
@@ -272,7 +270,6 @@ public final class CatalogQueryService {
             }
             scanCursor = batchIds.get(batchIds.size() - 1);
         }
-        detailHydrator.applyLegacyAvailability(tx, views, legacyAvailability);
         return new ReadPage(views, nextCursor);
     }
 

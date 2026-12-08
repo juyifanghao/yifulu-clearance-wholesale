@@ -72,7 +72,7 @@ public final class ResourceQueryService {
             Aggregate target = tx.get(type, id);
             access.authorizeResource(tx, actor, target, kind);
             if (target instanceof InvoiceRequest invoice) {
-                return visible.apply(InvoiceDocumentBindings.withArchivedDocuments(tx, runtime.codec(), invoice));
+                return visible.apply(invoice);
             }
             if (target instanceof TradeOrder order) {
                 return maskingPolicy.projectOrderResource(tx, actor, order, visible, restrictedOrder);
@@ -191,8 +191,7 @@ public final class ResourceQueryService {
             var shipments = !order.shipped().isEmpty() ? OrderShipments.list(tx, order) : List.<Shipment>of();
             var balances = new TreeMap<String, TransitRefundBalance>();
             for (var line : order.lines()) {
-                balances.put(line.lineId(),
-                        OrderShipments.refundBalance(tx, runtime.codec(), order, shipments, line.lineId()));
+                balances.put(line.lineId(), OrderShipments.refundBalance(order, shipments, line.lineId()));
             }
             return RefundTargetPolicy.availability(order, active, balances);
         });

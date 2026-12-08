@@ -27,7 +27,7 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.trade.service.RefundFulfillmentAllocation;
-import com.yifulu.market.domain.trade.service.RefundSourceCapacity;
+import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -119,6 +119,7 @@ final class AfterSalesReturnFlow {
                 });
     }
 
+    /** 已退役的历史退款来源归属核实命令：保留独立仲裁鉴权与入参校验，业务层一律明确拒绝。 */
     AfterSalesCase attributeRefundSource(Actor operator, String key, ScalarRequests.AttributeRefundSource command) {
         return commandKernel.write(operator, CommandId.AFTERSALES_ATTRIBUTE_REFUND_SOURCE, key, command,
                 AfterSalesCase.class,
@@ -130,50 +131,12 @@ final class AfterSalesReturnFlow {
                     authorizeReviewer(tx, operator, after, true);
                     require(after.ownerId().equals(order.ownerId()) && after.merchantId().equals(order.merchantId()),
                             PaymentErrorCode.REFUND_FACT_MISMATCH);
-                    String line = command.lineId();
-                    String source = Checks.text(command.source(), "ATTRIBUTION_SOURCE", 100);
-                    int quantity = Checks.qty(command.quantity());
-                    String reason = Checks.text(command.reason(), "ATTRIBUTION_REASON", 500);
+                    Checks.text(command.source(), "ATTRIBUTION_SOURCE", 100);
+                    Checks.qty(command.quantity());
+                    Checks.text(command.reason(), "ATTRIBUTION_REASON", 500);
                     require(command.evidenceId() != null && after.evidenceIds().contains(command.evidenceId()),
                             OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE);
-                    boolean parcel = !RefundBudget.RECEIVED.equals(source) && !RefundBudget.UNSHIPPED.equals(source);
-                    boolean pickup = parcel && order.delivery().method() == DeliveryMethod.PICKUP;
-                    var shipments = OrderShipments.list(tx, order);
-                    var options = HistoricalRefundAllocation.options(tx, runtime.codec(), order, line, shipments,
-                            AfterSalesCases.listOpenCasesForOrder(tx, order), after);
-                    require(quantity <= options.getOrDefault(source, 0),
-                            TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
-                    var budget = order.refundBudget().attribute(after.id(), line, source, quantity, pickup,
-                            HistoricalRefundAllocation.physical(order, line, shipments).getOrDefault(source, 0));
-                    if (pickup || RefundBudget.UNSHIPPED.equals(source))
-                        recordReturnAllowance(tx, order, Map.of(line, quantity));
-                    if (parcel) {
-                        var shipment = tx.getForUpdate(Shipment.class, source);
-                        require(sameOrder(order, shipment), SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
-                        var revised = pickup
-                                ? shipment.reduceOrCancelReadyPickup(Map.of(line, quantity))
-                                : shipment.refundInTransit(Map.of(line, quantity));
-                        tx.save(revised, shipment.version());
-                        if (revised.isCancelled())
-                            eventJournal.emit(tx, operator, OutboxEventType.PICKUP_CANCELLED, revised);
-                    }
-                    var updated = applyWithRemainingSources(tx, order, budget,
-                            pickup ? Map.of(line, quantity) : Map.of(), Set.of(line));
-                    tx.save(updated, order.version());
-                    syncSupplierDispatchOnRefund(tx, operator, updated);
-                    WechatShippingSyncCases.refreshLastShipmentAfterRefund(tx, order, updated, runtime.now());
-                    var revised = after.attributeRefund(AfterSalesCase.TimelineEntry.of(runtime.now(),
-                            operator.userId(), AfterSalesActorRole.PLATFORM,
-                            AfterSalesTimelineAction.REFUND_SOURCE_ATTRIBUTED,
-                            after.stateEnum(), "已核实履约归属"));
-                    if (parcel && !pickup && after.parcelRefundFact() != null)
-                        revised = revised
-                                .withParcelRefundFact(after.parcelRefundFact().attributed(line, source, quantity));
-                    tx.save(revised, after.version());
-                    eventJournal.recordReview(tx, operator, after.merchantId(), "AfterSalesCase", after.id(),
-                            revised.version(), "REFUND_SOURCE_ATTRIBUTED", reason, command);
-                    eventJournal.emit(tx, operator, OutboxEventType.HISTORICAL_REFUND_SOURCE_ATTRIBUTED, revised);
-                    return revised;
+                    throw new BusinessException(TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
                 }, (tx, saved) -> authorizeReviewer(tx, operator, tx.get(AfterSalesCase.class, saved.id()), true));
     }
 
@@ -206,15 +169,7 @@ final class AfterSalesReturnFlow {
 
     TradeOrder applyWithRemainingSources(ReadRepository tx, TradeOrder order, RefundBudget budget,
             Map<String, Integer> cancelled, Set<String> lines) {
-        var updated = order.applyRefund(budget, cancelled);
-        if (budget.pendingAttribution().isEmpty())
-            return updated;
-        var shipments = OrderShipments.list(tx, order);
-        for (String line : lines) {
-            if (budget.pendingQuantity(line) > 0)
-                budget = budget.limitSources(line, HistoricalRefundAllocation.physical(updated, line, shipments));
-        }
-        return budget == updated.refundBudget() ? updated : order.applyRefund(budget, cancelled);
+        return order.applyRefund(budget, cancelled);
     }
 
     boolean sameOrder(TradeOrder order, Shipment shipment) {
@@ -225,17 +180,9 @@ final class AfterSalesReturnFlow {
     RefundFulfillmentAllocation settleReservedPreReceipt(ReadRepository tx, TradeOrder order, AfterSalesCase after) {
         var reserved = after.refundTarget().unshipped();
         var ready = readyPickupQuantities(tx, order);
-        if (reserved.keySet().stream().noneMatch(line -> order.refundBudget().pendingQuantity(line) > 0)) {
-            var result = RefundFulfillmentAllocation.forRefundOnly(order, reserved, ready);
-            require(result.unshippedByLine().equals(reserved), TradeErrorCode.REFUND_HOLD_MISMATCH);
-            return result;
-        }
-        var shipments = OrderShipments.list(tx, order);
-        var active = AfterSalesCases.listOpenCasesForOrder(tx, order);
-        var capacities = new TreeMap<String, RefundSourceCapacity>();
-        reserved.keySet().forEach(line -> capacities.put(line,
-                HistoricalRefundAllocation.capacity(tx, runtime.codec(), order, line, shipments, active, after.id())));
-        return RefundFulfillmentAllocation.forReservedPreReceipt(order, reserved, ready, capacities);
+        var result = RefundFulfillmentAllocation.forRefundOnly(order, reserved, ready);
+        require(result.unshippedByLine().equals(reserved), TradeErrorCode.REFUND_HOLD_MISMATCH);
+        return result;
     }
 
     void syncSupplierDispatchOnRefund(Repository tx, Actor recordingActor, TradeOrder updatedOrder) {

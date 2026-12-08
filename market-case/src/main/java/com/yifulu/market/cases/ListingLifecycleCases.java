@@ -109,9 +109,6 @@ public final class ListingLifecycleCases {
                 validateApprovedContent(tx, merchant, listing, content);
             }
             var next = listing.review(command.approve(), command.reason(), current, runtime.now());
-            if (command.approve()) {
-                approvePendingLegacyConditionIfNeeded(tx, actor, stock, listing, next, command.reason());
-            }
             tx.save(next, listing.version());
             eventJournal.recordReview(
                     tx,
@@ -157,19 +154,6 @@ public final class ListingLifecycleCases {
             runtime.validation().requireCategory(tx, offer.category(), MarketScene.WHOLESALE.name());
             validateSupplier(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId());
         }
-    }
-
-    private void approvePendingLegacyConditionIfNeeded(
-            Repository tx, Actor actor, InventoryItem stock, Listing listing, Listing reviewed, String reason) {
-        if (!stock.conditionReviewPending()) {
-            return;
-        }
-        var approvedStock = stock.approveRecoveredCondition();
-        tx.save(approvedStock, stock.version());
-        eventJournal.recordReview(tx, actor, stock.merchantId(), "InventoryItem", stock.id(),
-                approvedStock.version(), "LEGACY_STOCK_CONDITION_APPROVED", reason,
-                Map.of("listingId", listing.id(), "listingVersion", reviewed.version(),
-                        "countedIdentities", stock.legacyStocktake().units().identities().shelf()));
     }
 
     public Listing suspendListing(Actor actor, String key, ScalarRequests.ListingSuspend command) {

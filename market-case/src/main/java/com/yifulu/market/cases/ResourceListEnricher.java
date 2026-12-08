@@ -6,11 +6,9 @@ import com.yifulu.market.domain.catalog.model.valobj.ListingState;
 import com.yifulu.market.domain.catalog.model.valobj.ClearanceSaleMode;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
-import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
-import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
@@ -34,9 +32,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.function.Function;
 
 /** 通用资源列表的批量富化与派单视图投影，避免逐行 N+1 查询。 */
@@ -318,40 +314,14 @@ final class ResourceListEnricher {
         }
         var orders = tx.findAll(TradeOrder.class, orderIds);
         var refunds = tx.findAll(RefundOrder.class, refundIds);
-        var shipmentsByOrder = new HashMap<String, List<Shipment>>();
-        var parcelOptionsByOrder = new HashMap<String, Map<String, TransitRefundBalance>>();
-        var openCasesByOrder = new HashMap<String, List<AfterSalesCase>>();
         var canSeeRawOrderByMerchant = new HashMap<String, Boolean>();
-        var stockReviewById = new HashMap<String, Optional<LegacyStockReviewSummary>>();
         var enriched = new ArrayList<Object>(cases.size());
         for (var afterSales : cases) {
             var row = recordToMap(afterSales);
             row.remove("parcelRefundFact");
             row.remove("reviewedParcels");
             var order = orders.get(afterSales.orderId());
-            var options = new TreeMap<String, Map<String, Integer>>();
-            boolean independentReviewer = isIndependentAfterSalesReviewer(tx, actor, platform, afterSales, order);
-            if (independentReviewer && order.refundBudget().pendingAttribution().containsKey(afterSales.id())) {
-                var sourceOrder = order;
-                var shipments = shipmentsByOrder.computeIfAbsent(
-                        order.id(), ignored -> OrderShipments.list(tx, sourceOrder));
-                var active = openCasesByOrder.computeIfAbsent(
-                        order.id(), ignored -> AfterSalesCases.listOpenCasesForOrder(tx, sourceOrder));
-                for (String line : order.refundBudget().pendingAttribution().get(afterSales.id()).keySet()) {
-                    options.put(
-                            line,
-                            HistoricalRefundAllocation.options(
-                                    tx, runtime.codec(), order, line, shipments, active, afterSales));
-                }
-            }
-            row.put("_refundSourceOptions", options);
-            if (independentReviewer && !order.refundBudget().inTransitRefundedQty().isEmpty()) {
-                attachHistoricalShipmentOptions(
-                        tx, afterSales, order, shipmentsByOrder, parcelOptionsByOrder, row);
-            }
-            if (independentReviewer && afterSales.legacyRestockSource() && order.sceneEnum() == MarketScene.CLEARANCE) {
-                row.put("_legacyStockReviews", buildLegacyStockReviews(tx, afterSales, order, stockReviewById));
-            }
+            row.put("_refundSourceOptions", Map.of());
             TradeOrder visibleOrder = order;
             if (order != null) {
                 boolean merchantReader = canSeeRawOrderByMerchant.computeIfAbsent(
@@ -364,91 +334,6 @@ final class ResourceListEnricher {
             enriched.add(row);
         }
         return new ReadPage(enriched, page.nextCursor());
-    }
-
-    private boolean isIndependentAfterSalesReviewer(
-            ReadRepository tx,
-            Actor actor,
-            boolean platform,
-            AfterSalesCase afterSales,
-            TradeOrder order) {
-        return platform
-                && order != null
-                && order.merchantId().equals(afterSales.merchantId())
-                && order.ownerId().equals(afterSales.ownerId())
-                && !afterSales.ownerId().equals(actor.userId())
-                && !authorization.isMerchantMember(tx, actor, afterSales.merchantId())
-                && authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
-    }
-
-    private void attachHistoricalShipmentOptions(
-            ReadRepository tx,
-            AfterSalesCase afterSales,
-            TradeOrder sourceOrder,
-            Map<String, List<Shipment>> shipmentsByOrder,
-            Map<String, Map<String, TransitRefundBalance>> parcelOptionsByOrder,
-            Map<String, Object> row) {
-        var balances = parcelOptionsByOrder.computeIfAbsent(sourceOrder.id(), ignored -> {
-            var shipments = shipmentsByOrder.computeIfAbsent(
-                    sourceOrder.id(), ignoredId -> OrderShipments.list(tx, sourceOrder));
-            var byLine = new TreeMap<String, TransitRefundBalance>();
-            for (String line : sourceOrder.refundBudget().inTransitRefundedQty().keySet()) {
-                byLine.put(
-                        line,
-                        OrderShipments.refundBalance(tx, runtime.codec(), sourceOrder, shipments, line));
-            }
-            return byLine;
-        });
-        var proven = new TreeMap<String, Map<String, Integer>>();
-        var documents = new TreeMap<String, Map<String, Integer>>();
-        balances.forEach((line, balance) -> {
-            if (balance.possible().containsKey(afterSales.id())) {
-                var allowed = balance.proven().getOrDefault(afterSales.id(), Map.of());
-                proven.put(line, allowed);
-                var uncertain = new TreeMap<>(balance.possible().get(afterSales.id()));
-                uncertain.keySet().removeAll(allowed.keySet());
-                if (!uncertain.isEmpty()) {
-                    documents.put(line, uncertain);
-                }
-            } else if (balance.unknown() && afterSales.allocation().quantities().containsKey(line)) {
-                proven.put(line, Map.of());
-            }
-        });
-        row.put("_historicalShipmentOptions", proven);
-        row.put("_historicalShipmentEvidenceOptions", documents);
-    }
-
-    private Map<String, LegacyStockReviewSummary> buildLegacyStockReviews(
-            ReadRepository tx,
-            AfterSalesCase afterSales,
-            TradeOrder order,
-            Map<String, Optional<LegacyStockReviewSummary>> stockReviewById) {
-        var reviews = new TreeMap<String, LegacyStockReviewSummary>();
-        for (String lineId : afterSales.allocation().quantities().keySet()) {
-            var stockId = order.line(lineId).stockId();
-            var review = stockReviewById.computeIfAbsent(stockId, id -> {
-                var stock = tx.get(InventoryItem.class, id);
-                if (!stock.merchantId().equals(afterSales.merchantId())) {
-                    return Optional.empty();
-                }
-                boolean required = LegacyStockReview.legacyStockReviewRequired(tx, stock);
-                var count = stock.legacyStocktake();
-                if (!required && count == null) {
-                    return Optional.empty();
-                }
-                return Optional.of(new LegacyStockReviewSummary(
-                        id,
-                        tx.get(ClearanceLot.class, id).saleMode(),
-                        stock.version(),
-                        required,
-                        stock.onHand(),
-                        stock.reserved(),
-                        count == null ? 0 : Math.min(count.releaseLimit(), stock.frozenLegacyRestockQuota()),
-                        count == null ? List.of() : count.pendingOrders().stream().sorted().toList()));
-            });
-            review.ifPresent(summary -> reviews.put(lineId, summary));
-        }
-        return reviews;
     }
 
     static String resolveMerchantDisplayName(Merchant merchant, Storefront storefront) {

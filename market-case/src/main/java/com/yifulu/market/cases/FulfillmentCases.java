@@ -1,26 +1,17 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
-import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
-import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
-import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
-import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
-import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
-import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
-import com.yifulu.market.domain.operations.model.aggregate.Evidence;
-import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
-import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -34,8 +25,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.function.Function;
 import static com.yifulu.market.types.BusinessException.require;
 
@@ -140,8 +129,6 @@ public final class FulfillmentCases {
             String pickupLocation,
             String pickupCodeHash) {}
 
-    private record ClaimedSupportingEvidence(String refundReceiptEvidenceId, String carrierEvidenceId) {}
-
     Shipment createOrderShipment(
             Repository tx,
             Actor actor,
@@ -158,7 +145,6 @@ public final class FulfillmentCases {
         ShipmentRecordingRepository recording = shipmentRecording.apply(tx);
         TradeOrder order = tx.getForUpdate(TradeOrder.class, orderId);
         TradeOrder shippedOrder = order.ship(quantities);
-        LegacyStockReview.requireFulfillmentAllowed(tx, order, stockIds(order, quantities));
 
         FulfillmentOwner owner = resolveUniformFulfillmentOwner(order, quantities.keySet());
         String dispatchId = owner.mode() == FulfillmentMode.SUPPLIER_DROPSHIP
@@ -177,8 +163,7 @@ public final class FulfillmentCases {
                 quantities, Map.of(), details.carrier(), details.trackingNo(), details.pickupLocation(),
                 pickupExpiresAt, details.pickupCodeHash(), initialState.name(),
                 owner.mode(), owner.supplierId(), dispatchId, trackingSource, details.carrierCode(),
-                externalShipmentNo, 0, "", "", Map.of(),
-                OrderShipments.settledBeforeDispatch(tx, order, quantities.keySet()));
+                externalShipmentNo, 0, "", "", Map.of(), Set.of());
         recording.insertShipment(shipment);
         tx.save(shippedOrder, order.version());
         eventJournal.emit(tx, actor,
@@ -259,29 +244,6 @@ public final class FulfillmentCases {
                     Shipment.Receipt receiptResult = currentShipment.receive(command.cumulative());
                     if (receiptResult.shipment() == currentShipment)
                         return currentShipment;
-                    LegacyStockReview.requireFulfillmentAllowed(tx, order, stockIds(order, receiptResult.delta()));
-                    if (receiptResult.delta().entrySet().stream().anyMatch(entry -> entry.getValue() > 0
-                            && order.refundBudget().inTransitRefundedQty().getOrDefault(entry.getKey(), 0) > 0)) {
-                        var shipments = OrderShipments.list(tx, order);
-                        var attribution = new TreeMap<String, Integer>();
-                        for (var delta : receiptResult.delta().entrySet()) {
-                            if (delta.getValue() <= 0)
-                                continue;
-                            var history = OrderShipments.refundBalance(tx, runtime.codec(), order, shipments,
-                                    delta.getKey());
-                            history.requireIdentifiable(currentShipment.id());
-                            if (history.unassigned() > 0 && currentShipment.id().equals(history.soleShipmentId())) {
-                                attribution.put(delta.getKey(), history.unassigned());
-                                String caseId = history.possible().keySet().iterator().next();
-                                AfterSalesCase afterSalesCase = tx.getForUpdate(AfterSalesCase.class, caseId);
-                                tx.save(afterSalesCase.reviewHistoricalParcel(
-                                        currentShipment.id(), delta.getKey(), history.unassigned()),
-                                        afterSalesCase.version());
-                            }
-                        }
-                        if (!attribution.isEmpty())
-                            receiptResult = currentShipment.refundInTransit(attribution).receive(command.cumulative());
-                    }
                     TradeOrder updatedOrder = order.receiveDelta(
                             receiptResult.delta(),
                             currentShipment.id(),
@@ -295,6 +257,7 @@ public final class FulfillmentCases {
                 });
     }
 
+    /** 已退役的历史多包裹在途退款归属命令：保留独立仲裁鉴权与入参校验，业务层一律明确拒绝。 */
     public Shipment attributeHistoricalRefund(
             Actor operator, String key, ScalarRequests.AttributeHistoricalRefund command) {
         return commandKernel.write(operator, CommandId.SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND, key,
@@ -308,94 +271,11 @@ public final class FulfillmentCases {
                 }, tx -> {
                     Shipment shipmentPeek = tx.get(Shipment.class, command.shipmentId());
                     TradeOrder order = tx.getForUpdate(TradeOrder.class, shipmentPeek.orderId());
-                    Shipment shipment = tx.getForUpdate(Shipment.class, shipmentPeek.id());
-                    OrderLine line = order.line(command.lineId());
-                    int quantity = Checks.qty(command.quantity());
-                    String reason = Checks.text(command.reason(), "ATTRIBUTION_REASON", 500);
-                    var history = OrderShipments.refundBalance(tx, runtime.codec(), order,
-                            OrderShipments.list(tx, order), line.lineId());
-                    String caseId = resolveHistoricalRefundCaseId(command, history, shipment.id(), quantity);
-                    AfterSalesCase afterSalesCase = tx.getForUpdate(AfterSalesCase.class, caseId);
-                    RefundOrder refund = requireMatchingSucceededRefund(tx, order, afterSalesCase);
-                    boolean requiresSupportingDocuments = quantity > history.proven().getOrDefault(caseId, Map.of())
-                            .getOrDefault(shipment.id(), 0)
-                            || command.refundReceiptEvidenceId() != null || command.carrierEvidenceId() != null;
-                    ClaimedSupportingEvidence claimed = requiresSupportingDocuments
-                            ? claimHistoricalAttributionEvidence(tx, operator, command, caseId, shipment.id())
-                            : null;
-                    var audit = new TreeMap<String, Object>();
-                    audit.put("afterSalesId", caseId);
-                    audit.put("refundId", refund.id());
-                    audit.put("providerRefundNo", refund.providerRefundNo());
-                    audit.put("providerRefundedAt", refund.providerRefundedAt());
-                    audit.put("shipmentId", shipment.id());
-                    audit.put("orderId", order.id());
-                    audit.put("lineId", line.lineId());
-                    audit.put("quantity", quantity);
-                    audit.put("remainingUnassigned", history.unassigned() - quantity);
-                    if (claimed != null) {
-                        audit.put("refundReceiptEvidenceId", claimed.refundReceiptEvidenceId());
-                        audit.put("carrierEvidenceId", claimed.carrierEvidenceId());
-                        audit.put("carrier", shipment.carrier());
-                        audit.put("trackingNo", shipment.trackingNo());
-                    }
-                    tx.save(afterSalesCase.reviewHistoricalParcel(shipment.id(), line.lineId(), quantity),
-                            afterSalesCase.version());
-                    Shipment updatedShipment = shipment.refundInTransit(Map.of(line.lineId(), quantity));
-                    tx.save(updatedShipment, shipment.version());
-                    eventJournal.recordReview(tx, operator, order.merchantId(), "Shipment", shipment.id(),
-                            updatedShipment.version(),
-                            "HISTORICAL_REFUND_ATTRIBUTED", reason, audit);
-                    eventJournal.emit(tx, operator, OutboxEventType.HISTORICAL_SHIPMENT_REFUND_ATTRIBUTED,
-                            updatedShipment);
-                    return updatedShipment;
+                    order.line(command.lineId());
+                    Checks.qty(command.quantity());
+                    Checks.text(command.reason(), "ATTRIBUTION_REASON", 500);
+                    throw new BusinessException(TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
                 });
-    }
-
-    private static String resolveHistoricalRefundCaseId(
-            ScalarRequests.AttributeHistoricalRefund command,
-            TransitRefundBalance history,
-            String shipmentId,
-            int quantity) {
-        String caseId = command.afterSalesId();
-        if (caseId == null) {
-            var eligible = history.proven().entrySet().stream()
-                    .filter(entry -> entry.getValue().getOrDefault(shipmentId, 0) >= quantity).toList();
-            require(!eligible.isEmpty(), TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
-            require(eligible.size() == 1, AfterSalesErrorCode.HISTORICAL_REFUND_CASE_REQUIRED);
-            caseId = eligible.get(0).getKey();
-        }
-        require(quantity <= history.possible().getOrDefault(caseId, Map.of()).getOrDefault(shipmentId, 0),
-                TradeErrorCode.HISTORICAL_REFUND_QUANTITY_EXCEEDED);
-        return caseId;
-    }
-
-    private static RefundOrder requireMatchingSucceededRefund(
-            ReadRepository tx, TradeOrder order, AfterSalesCase afterSalesCase) {
-        RefundOrder refund = tx.get(RefundOrder.class, "refund_" + afterSalesCase.id());
-        require(afterSalesCase.id().equals(refund.afterSalesId()) && refund.isSucceeded()
-                && order.id().equals(refund.orderId()) && order.ownerId().equals(refund.ownerId())
-                && order.merchantId().equals(refund.merchantId()), PaymentErrorCode.REFUND_FACT_MISMATCH);
-        return refund;
-    }
-
-    private static ClaimedSupportingEvidence claimHistoricalAttributionEvidence(
-            Repository tx,
-            Actor operator,
-            ScalarRequests.AttributeHistoricalRefund command,
-            String caseId,
-            String shipmentId) {
-        require(command.afterSalesId() != null && command.refundReceiptEvidenceId() != null
-                && command.carrierEvidenceId() != null,
-                AfterSalesErrorCode.HISTORICAL_REFUND_EVIDENCE_REQUIRED);
-        Evidence receiptEvidence = historicalEvidence(tx, operator, command.refundReceiptEvidenceId());
-        Evidence carrierEvidence = historicalEvidence(tx, operator, command.carrierEvidenceId());
-        require(!receiptEvidence.sha256().equals(carrierEvidence.sha256()),
-                OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE);
-        // A channel receipt can cover several parcels; a waybill can support several cases on its parcel.
-        tx.claim("historicalRefundReceipt", receiptEvidence.sha256(), caseId);
-        tx.claim("historicalRefundWaybill", carrierEvidence.sha256(), shipmentId);
-        return new ClaimedSupportingEvidence(receiptEvidence.id(), carrierEvidence.id());
     }
 
     public String pickupCode(Actor buyer, String shipmentId) {
@@ -438,24 +318,5 @@ public final class FulfillmentCases {
 
     public Shipment pickup(Actor pickupOperator, String key, ScalarRequests.Pickup command) {
         return pickupHandoverFlow.pickup(pickupOperator, key, command);
-    }
-
-    static Set<String> stockIds(TradeOrder order, Map<String, Integer> delta) {
-        var stocks = new TreeSet<String>();
-        if (delta == null)
-            return stocks;
-        delta.forEach((line, count) -> {
-            if (count != null && count > 0)
-                stocks.add(order.line(line).stockId());
-        });
-        return stocks;
-    }
-
-    private static Evidence historicalEvidence(ReadRepository tx, Actor reviewer, String id) {
-        var evidence = tx.find(Evidence.class, id)
-                .orElseThrow(() -> new BusinessException(OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE));
-        require(evidence.ownerId().equals(reviewer.userId()) && evidence.purposeEnum() == EvidencePurpose.AFTERSALES,
-                OperationsErrorCode.INVALID_ATTRIBUTION_EVIDENCE);
-        return evidence;
     }
 }

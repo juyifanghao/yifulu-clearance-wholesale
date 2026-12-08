@@ -585,11 +585,11 @@ final class RelationalAggregateRouter {
                 }
             }
             case AFTER_SALES_CASE -> {
-                AfterSalesCase normalized = stripTransitionalAfterSalesFields((AfterSalesCase) aggregate);
+                AfterSalesCase afterSalesCase = (AfterSalesCase) aggregate;
                 if (isInsert) {
-                    afterSalesCases.insert(normalized);
+                    afterSalesCases.insert(afterSalesCase);
                 } else {
-                    afterSalesCases.updateWithOptimisticLock(normalized, expectedVersion);
+                    afterSalesCases.updateWithOptimisticLock(afterSalesCase, expectedVersion);
                 }
             }
             case INVOICE_PROFILE -> {
@@ -834,38 +834,6 @@ final class RelationalAggregateRouter {
                 .min()
                 .orElse(0L);
         return new ListingCatalogIndex(offer.spuId(), offer.category(), offer.title(), minPriceCents);
-    }
-
-    /**
-     * P2-9A 切流过渡兼容：剥离旧用例在内存中写入的过渡性 {@code parcelRefundFact}/{@code reviewedParcels}，
-     * 保留规范化的 {@code refundTarget} 与 {@code settledUnshippedByLine} 落入 V3 关系表。
-     */
-    private static AfterSalesCase stripTransitionalAfterSalesFields(AfterSalesCase source) {
-        if (source.parcelRefundFact() == null && source.reviewedParcels().isEmpty()) {
-            return source;
-        }
-        return new AfterSalesCase(
-                source.id(),
-                source.version(),
-                source.ownerId(),
-                source.merchantId(),
-                source.orderId(),
-                source.type(),
-                source.allocation(),
-                source.reason(),
-                source.evidenceIds(),
-                source.state(),
-                source.decisionReason(),
-                source.returnCarrier(),
-                source.returnTracking(),
-                source.createdAt(),
-                source.reviewDeadline(),
-                source.timeline(),
-                source.refundTarget(),
-                source.legacyRestockSource(),
-                null,
-                Map.of(),
-                source.settledUnshippedByLine());
     }
 
     /**

@@ -193,7 +193,7 @@ public final class InvoiceCases {
                     require(file.purposeEnum() == EvidencePurpose.INVOICE, OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     var issued = current.issue(invoiceNo, file.id(), invoiceIssuer.userId(), runtime.now());
                     InvoiceDocumentBindings.claimNumber(tx, invoiceNo, current);
-                    InvoiceDocumentBindings.bind(tx, runtime.codec(), file, current);
+                    InvoiceDocumentBindings.bind(tx, file, current);
                     tx.save(issued, current.version());
                     eventJournal.emit(tx, invoiceIssuer, OutboxEventType.INVOICE_ISSUED, issued);
                     return issued;
@@ -257,7 +257,7 @@ public final class InvoiceCases {
                     if (current.stateEnum().isRedFlushRequired()) {
                         InvoiceDocumentBindings.claimNumber(tx, redNo, current);
                         if (document != null)
-                            InvoiceDocumentBindings.bind(tx, runtime.codec(), document, current);
+                            InvoiceDocumentBindings.bind(tx, document, current);
                     }
                     tx.save(flushed, current.version());
                     eventJournal.emit(tx, invoiceOperator,
