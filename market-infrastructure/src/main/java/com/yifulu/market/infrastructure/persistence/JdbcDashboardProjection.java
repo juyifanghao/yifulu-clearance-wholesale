@@ -6,6 +6,7 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository.DailyPaidTotal;
 import com.yifulu.market.domain.shared.ReadRepository.TradeDashboardSummary;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -185,7 +186,8 @@ final class JdbcDashboardProjection {
     private static boolean isPendingShipment(TradeOrder order) {
         return "ACTIVE".equals(order.state())
                 && order.refundBudget().held() == 0
-                && order.lines().stream().anyMatch(line -> order.shippableQuantity(line.lineId()) > 0);
+                && order.lines().stream().anyMatch(line -> line.fulfillmentMode() == FulfillmentMode.COMPANY_WAREHOUSE
+                        && order.shippableQuantity(line.lineId()) > 0);
     }
 
     static void upsertPayment(

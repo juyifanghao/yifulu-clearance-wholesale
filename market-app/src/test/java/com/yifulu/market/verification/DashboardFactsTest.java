@@ -1,12 +1,16 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.PaymentCases;
 import com.yifulu.market.cases.WechatPaymentCases;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import java.time.ZoneId;
@@ -33,6 +37,52 @@ class DashboardFactsTest {
             assertEquals(0, frozen.shippableQuantity(line));
             reject("OVERSHIP", () -> f.ship(frozen, 1));
             assertEquals(0L, f.query.dashboard(SELLER, "merchant", frozen.merchantId(), "all").get("pendingShipments"));
+        }
+    }
+
+    @Test
+    void pendingShipmentsExcludesPureSupplierDropshipOrders() {
+        try (var f = new Fixture()) {
+            var supplier = f.suppliers.create(SELLER, f.key(),
+                    new SupplierCreate(f.merchant.id(), "代发测试厂", "", "", ""));
+            String imgId = f.proof(SELLER, "PRODUCT").id();
+            var dropshipOffer = f.listings.wholesale(
+                    SELLER,
+                    f.key(),
+                    new Commands.WholesaleCreate(
+                            f.merchant.id(),
+                            "spu-ds-pending",
+                            "sku-ds-pending",
+                            "纯代发不锈钢柜",
+                            "GENERAL",
+                            "件",
+                            1,
+                            1,
+                            List.of(new WholesaleOffer.Tier(1, 1000)),
+                            "",
+                            Set.of(DeliveryMethod.SHIP),
+                            0,
+                            "desc",
+                            List.of(imgId),
+                            10,
+                            Map.of(),
+                            FulfillmentMode.SUPPLIER_DROPSHIP.name(),
+                            supplier.id(),
+                            "SUP-PENDING-1",
+                            600L));
+            f.listings.reviewListing(
+                    REVIEWER,
+                    f.key(),
+                    new ListingReview(dropshipOffer.id(), 0, true, "ok"));
+
+            var dropshipOrder = f.order(dropshipOffer.id(), 2);
+            f.paid(dropshipOrder);
+            assertEquals("ACTIVE", f.get(TradeOrder.class, dropshipOrder.id()).state());
+            assertEquals(0L, f.query.dashboard(SELLER, "merchant", f.merchant.id(), "all").get("pendingShipments"));
+
+            var warehouseOffer = f.offer(1, 1, 8);
+            f.paid(f.order(warehouseOffer.id(), 2));
+            assertEquals(1L, f.query.dashboard(SELLER, "merchant", f.merchant.id(), "all").get("pendingShipments"));
         }
     }
 

@@ -343,9 +343,22 @@ export function QuoteEditor({
         </div>
 
         {resolveOfferDisplayReason(product) && (
-          <div className="supplier-inline-error">
-            <Icon name="alert" size={15} />
-            审核说明：{resolveOfferDisplayReason(product)}
+          <div
+            className={
+              product.status === "REJECTED" || product.status === "SUSPENDED"
+                ? "supplier-inline-error"
+                : "supplier-readonly-note mb-12"
+            }
+          >
+            <Icon
+              name={
+                product.status === "REJECTED" || product.status === "SUSPENDED"
+                  ? "alert"
+                  : "shield"
+              }
+              size={15}
+            />
+            <span>审核说明：{resolveOfferDisplayReason(product)}</span>
           </div>
         )}
 

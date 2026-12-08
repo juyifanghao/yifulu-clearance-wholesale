@@ -125,13 +125,27 @@ export function useWorkspacePagedResources({
       }
 
       const emptyPage = <T,>() => Promise.resolve({ items: [] as T[], nextCursor: null });
+      const loadOrdersForWorkspace = async () => {
+        const firstPage = await api.loadOrdersPage(scope, merchantId, merchants);
+        if (!isPlatform || !firstPage.nextCursor) return firstPage;
+        // 平台订单红标与「订单监管」计数基于已加载全量订单汇总，初始拉取须沿游标补齐多页（上限 10 页 / 1000 单）
+        let combined = firstPage.items;
+        let cursor: string | null = firstPage.nextCursor ?? null;
+        for (let pageIndex = 1; pageIndex < 10 && cursor && !isStale(); pageIndex += 1) {
+          const nextPage = await api.loadOrdersPage(scope, merchantId, merchants, { cursor });
+          if (isStale()) return { items: combined, nextCursor: null };
+          combined = mergeById(combined, nextPage.items);
+          cursor = nextPage.nextCursor ?? null;
+        }
+        return { items: combined, nextCursor: cursor };
+      };
       const [productsRes, ordersRes, quotesRes, afterSalesRes, dashboardRes, shopRes] =
         await Promise.allSettled([
           perms.canReadProducts
             ? api.loadProductsPage(scope, merchantId, merchants, perms.canReadInventory)
             : emptyPage<Product>(),
           perms.canReadOrders
-            ? api.loadOrdersPage(scope, merchantId, merchants)
+            ? loadOrdersForWorkspace()
             : emptyPage<Order>(),
           perms.canReadQuotes && merchantId
             ? api.loadQuotesPage("merchant", merchantId)

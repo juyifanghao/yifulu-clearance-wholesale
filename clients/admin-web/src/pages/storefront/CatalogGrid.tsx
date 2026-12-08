@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import type { CategoryOption, LiveUser } from "../../types";
 import type {
   BuyerCenterTab,
+  BuyerInquirySubTab,
   BuyerLiveStats,
   BuyerOrderBucket,
   CatalogItem,
@@ -87,6 +88,7 @@ export function CatalogGrid({
   onOpenBuyerCenter: (
     tab: BuyerCenterTab,
     orderBucket?: BuyerOrderBucket,
+    inquirySub?: BuyerInquirySubTab,
   ) => void;
   onRetry: () => void;
 }) {

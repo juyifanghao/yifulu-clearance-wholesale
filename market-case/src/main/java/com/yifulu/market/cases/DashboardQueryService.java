@@ -30,6 +30,7 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
@@ -262,7 +263,9 @@ public final class DashboardQueryService {
         return orders.stream()
                 .filter(order -> order.stateEnum().isActive()
                         && order.refundBudget().held() == 0
-                        && order.lines().stream().anyMatch(line -> order.shippableQuantity(line.lineId()) > 0))
+                        && order.lines().stream()
+                                .anyMatch(line -> line.fulfillmentMode() == FulfillmentMode.COMPANY_WAREHOUSE
+                                        && order.shippableQuantity(line.lineId()) > 0))
                 .count();
     }
 

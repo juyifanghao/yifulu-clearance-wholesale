@@ -1,3 +1,4 @@
+import { resolveQuoteValidity } from "../../../domain/clearanceValidity";
 import { shouldPreferVoucher } from "../../../domain/voucherSelection";
 import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
 import { formatYuan, orderStatusInfo } from "../storefrontFormat";
@@ -158,4 +159,27 @@ export function computeOrderBucketCounts(
     counts[bucket] += 1;
   }
   return counts;
+}
+
+/**
+ * 统一买家首页与买家中心侧栏「议价与看货」待处理计数（Issue #336）：
+ * 计入全部可处理议价单（REQUESTED / ISSUED / ACCEPTED）与待处理预约（REQUESTED / ACCEPTED）。
+ */
+export function summarizeBuyerInquiryStats(
+  quotes: BuyerQuote[],
+  appointments: BuyerAppointment[],
+  nowMs = Date.now(),
+  resolveValidity = resolveQuoteValidity,
+) {
+  const pendingQuoteCount = quotes.filter(
+    (q) => resolveValidity(q, nowMs).countsAsPendingInquiry,
+  ).length;
+  const pendingAppointmentCount = appointments.filter(
+    (a) => a.state === "REQUESTED" || a.state === "ACCEPTED",
+  ).length;
+  return {
+    pendingQuoteCount,
+    pendingAppointmentCount,
+    activeInquiries: pendingQuoteCount + pendingAppointmentCount,
+  };
 }

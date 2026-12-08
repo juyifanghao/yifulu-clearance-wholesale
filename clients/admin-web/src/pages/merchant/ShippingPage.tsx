@@ -44,6 +44,7 @@ import {
   type ShippingWriteGate,
 } from "./shipping/shippingPageModel";
 import { usePickupVerificationStation } from "./shipping/usePickupVerificationStation";
+import { useShippingAutoTab } from "./shipping/useShippingAutoTab";
 
 export function ShippingPage({
   orders,
@@ -197,7 +198,8 @@ export function ShippingPage({
     () => new Set(readyPickupShipments.map((s) => s.orderId)),
     [readyPickupShipments],
   );
-  const counts = computeShippingCounts(mergedOrders, readyPickupShipments.length);
+  const counts = computeShippingCounts(mergedOrders, readyPickupOrderIds);
+  useShippingAutoTab({ loading, loadError: data.loadError, manualTabEpochRef, currentTab: filters.tab, waitCount: counts.WAIT, partialCount: counts.PARTIAL, applyAutoTab });
   const warehouses = useMemo(
     () => Array.from(new Set(mergedOrders.map((o) => o.warehouse).filter(Boolean))) as string[],
     [mergedOrders],

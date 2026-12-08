@@ -2,6 +2,7 @@ import { resolveMerchantEntry } from "../../../domain/merchantEntry";
 import type { CategoryOption, LiveUser } from "../../../types";
 import type {
   BuyerCenterTab,
+  BuyerInquirySubTab,
   BuyerLiveStats,
   BuyerOrderBucket,
   CatalogItem,
@@ -67,6 +68,7 @@ export function CatalogHeroSection({
   onOpenBuyerCenter: (
     tab: BuyerCenterTab,
     orderBucket?: BuyerOrderBucket,
+    inquirySub?: BuyerInquirySubTab,
   ) => void;
 }) {
   const { ownerRejectedMerchant } = resolveMerchantEntry(user);
@@ -233,7 +235,16 @@ export function CatalogHeroSection({
             </button>
             <button
               type="button"
-              onClick={() => onOpenBuyerCenter("quotes")}
+              onClick={() =>
+                onOpenBuyerCenter(
+                  "quotes",
+                  "ALL",
+                  (buyerStats.pendingQuoteCount ?? 0) === 0 &&
+                    (buyerStats.pendingAppointmentCount ?? 0) > 0
+                    ? "appointments"
+                    : "quotes",
+                )
+              }
             >
               <b>{buyerStats.activeInquiries}</b>
               <span>议价看货</span>

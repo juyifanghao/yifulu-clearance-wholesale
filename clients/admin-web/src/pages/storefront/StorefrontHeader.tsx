@@ -8,6 +8,7 @@ import type {
   StorefrontScene,
 } from "./storefrontTypes";
 import { SfIcon } from "./StorefrontIcons";
+import { useStorefrontHeaderHeight } from "./app/useStorefrontHeaderHeight";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
   SEARCH_KEYWORD_MAX_LENGTH,
@@ -82,6 +83,8 @@ export function StorefrontHeader({
   );
   const [historyOpen, setHistoryOpen] = useState(false);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  useStorefrontHeaderHeight(headerRef);
 
   const merchantEntry = resolveMerchantEntry(user);
   const hasSupplier = hasSupplierWorkspace(user);
@@ -129,7 +132,7 @@ export function StorefrontHeader({
   };
 
   return (
-    <header className="sf-header-wrap">
+    <header ref={headerRef} className="sf-header-wrap">
       <div className="sf-util-bar">
         <div className="sf-container sf-util-inner">
           <div className="sf-util-left">

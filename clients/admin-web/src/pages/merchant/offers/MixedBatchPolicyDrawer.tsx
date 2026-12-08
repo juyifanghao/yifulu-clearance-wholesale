@@ -8,7 +8,9 @@ import {
   type MerchantMixedPolicy,
   type MerchantWholesaleDetail,
 } from "../api/merchantWholesaleApi";
+import { UNIT_MAX_LENGTH, saveRecentCustomUnit } from "../../../domain/unitDictionary";
 import { SupplierDrawer } from "../shared";
+import { UnitFieldAssist } from "../shared/UnitFieldAssist";
 import { WHOLESALE_UNIT_PILLS, formatMixedPolicySummary } from "./offerHelpers";
 
 export function MixedBatchPolicyDrawer({
@@ -178,24 +180,27 @@ export function MixedBatchPolicyDrawer({
                   </span>
                   <input
                     value={quantityUnit}
+                    maxLength={UNIT_MAX_LENGTH}
                     onChange={(e) => setQuantityUnit(e.target.value)}
-                    placeholder="如：箱、件、包"
+                    onBlur={() => {
+                      if (quantityUnit.trim()) {
+                        saveRecentCustomUnit(
+                          quantityUnit,
+                          "wholesale",
+                          WHOLESALE_UNIT_PILLS,
+                        );
+                      }
+                    }}
+                    placeholder="点击下方标签或输入（须与关联商品计价单位完全一致）"
                     aria-label="混批计价单位"
                   />
-                  <div className="quick-pill-bar">
-                    {WHOLESALE_UNIT_PILLS.map((pill) => (
-                      <button
-                        type="button"
-                        key={pill}
-                        className={`quick-pill ${
-                          quantityUnit === pill ? "is-active" : ""
-                        }`}
-                        onClick={() => setQuantityUnit(pill)}
-                      >
-                        {pill}
-                      </button>
-                    ))}
-                  </div>
+                  <UnitFieldAssist
+                    value={quantityUnit}
+                    builtInUnits={WHOLESALE_UNIT_PILLS}
+                    storageScope="wholesale"
+                    onSelectUnit={setQuantityUnit}
+                    extraHint="支持任意自定义单位（≤30字符），请确保与参与本混批规则的各商品计价单位写法完全一致（如 kg 与 公斤 不可混用）。"
+                  />
                 </div>
               </>
             ) : (

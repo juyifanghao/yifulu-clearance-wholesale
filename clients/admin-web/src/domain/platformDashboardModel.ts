@@ -6,6 +6,7 @@ import {
 import { resolveClearanceLotState } from "./clearanceValidity";
 import { centsToYuan, formatMoneyYuan } from "./money";
 import { isOrderPendingPayment } from "./orderModel";
+import { buildPlatformFinanceTodoItem } from "./platformFinanceTodo";
 import { formatCategory } from "../utils/format";
 import type {
   AfterSalesItem,
@@ -312,12 +313,6 @@ export function buildPlatformDashboardViewModel({
           (item) => item.status === "平台介入" || item.rawState === "DISPUTED",
         ).length;
 
-  const pendingBankVouchersCount = !canFinance
-    ? null
-    : serverBacked
-      ? readOptionalCount(summary?.pendingBankVouchers)
-      : null;
-
   const pendingPaymentOrdersCount = !canOrderRead
     ? null
     : serverBacked
@@ -511,18 +506,7 @@ export function buildPlatformDashboardViewModel({
     summary.pendingInvoices != null;
 
   if (canFinance && (!serverBacked || hasFinanceSummaryQueue)) {
-    todoItems.push({
-      key: "finance",
-      title: "收款与退款处理",
-      subtitle: "待核验银行转账",
-      countLabel:
-        pendingBankVouchersCount != null
-          ? String(pendingBankVouchersCount)
-          : "—",
-      icon: "coins",
-      tone: "todo-green",
-      targetSection: "finance",
-    });
+    todoItems.push(buildPlatformFinanceTodoItem(summary));
   } else if (
     !canFinance &&
     canOrderRead &&
