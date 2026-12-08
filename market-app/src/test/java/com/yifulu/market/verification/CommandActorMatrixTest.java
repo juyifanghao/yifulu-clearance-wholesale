@@ -1,8 +1,6 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.api.dto.RecordLegacyStocktake;
-import com.yifulu.market.api.dto.VerifyLegacyFulfillment;
 import com.yifulu.market.cases.Commands.*;
 import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.domain.shared.*;
@@ -791,6 +789,30 @@ class CommandActorMatrixTest {
             assertEquals(s.f.s.security.hashBytes(Base64.getDecoder().decode(PNG)), meta.get("sha256"));
             s.fields(BUYER, "evidence.upload", "sha256");
             s.revokeAndCheck();
+        }
+    }
+
+    /** 独立验证非 Legacy 场景下 WAREHOUSE_RECEIPT 凭证上传与下载 ACL（含撤权后失效）。 */
+    @Test
+    void warehouseReceiptEvidenceUploadDownloadAcl() {
+        try (var s = new Scenario()) {
+            var receipt = s.write(SUPPORT, "evidence.upload",
+                    new EvidenceUpload("application/pdf", PDF, "WAREHOUSE_RECEIPT"),
+                    Map.of("ownerId", SUPPORT.userId(), "purpose", "WAREHOUSE_RECEIPT", "mediaType",
+                            "application/pdf"),
+                    "FORBIDDEN");
+            String documentId = (String) receipt.get("id");
+            var download = new Request("GET", "/api/evidence/" + documentId, Map.of(), Map.of(), "", "local");
+            for (var actor : List.of(SUPPORT, REVIEWER)) {
+                var response = s.router.handle(s.as(download, actor));
+                assertEquals(200, response.status());
+                assertArrayEquals(Base64.getDecoder().decode(PDF), response.body());
+            }
+            for (var actor : List.of(BUYER, SELLER, OTHER)) {
+                s.denied(s.as(download, actor), "NOT_FOUND");
+            }
+            s.revokeAndCheck();
+            s.denied(s.as(download, SUPPORT), "NOT_FOUND");
         }
     }
 }

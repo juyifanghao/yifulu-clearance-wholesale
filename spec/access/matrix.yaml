@@ -211,7 +211,7 @@ commands:
     makerChecker: true
     makerCheckerExcludes: [owner, merchant_member]
     resourceOwnership: 需 PLATFORM_AFTERSALES_DECIDE 且非买家本人、非该商家成员（SELF_ARBITRATION_FORBIDDEN）
-    statePreconditions: 存在待归属历史退款数量且 evidenceId 属于售后举证
+    statePreconditions: 已退役命令：鉴权放行后业务层固定返回 HISTORICAL_REFUND_QUANTITY_EXCEEDED
     source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:123-141
     replayGuard: receiptGuard
 
@@ -1218,7 +1218,7 @@ commands:
     makerChecker: true
     makerCheckerExcludes: [owner, merchant_member]
     resourceOwnership: 需 PLATFORM_AFTERSALES_DECIDE 且非发货单买家、非该商家成员（SELF_ARBITRATION_FORBIDDEN）
-    statePreconditions: 存在未归属在途历史退款记录
+    statePreconditions: 已退役命令：鉴权放行后业务层固定返回 HISTORICAL_REFUND_QUANTITY_EXCEEDED
     source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:261-279
     replayGuard: guard
 

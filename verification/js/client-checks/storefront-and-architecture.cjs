@@ -452,6 +452,7 @@ async function registerChecks(ctx) {
         .join("\n");
       const documentedLegacyAliases = new Set([
         "merchant.member",
+        "aftersales.attributeRefundSource",
         "inventory.recordLegacyStocktake",
         "inventory.verifyLegacyFulfillment",
         "inventory.verifyLegacyRestockUnit",

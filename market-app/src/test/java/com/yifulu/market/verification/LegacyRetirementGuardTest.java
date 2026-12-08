@@ -10,6 +10,7 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import static com.yifulu.market.verification.CoreVerification.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -89,6 +90,25 @@ class LegacyRetirementGuardTest {
                     selfBuyerSupport, f.key(),
                     new VerifyLegacyFulfillment(stockBefore.id(), stockBefore.version(), selfOrder.id(), supportPhoto,
                             "自购拦截")));
+
+            // 9. 商家成员兼平台客服双角色自仲守卫验证：对 5 条退役命令均须返回 SELF_ARBITRATION_FORBIDDEN
+            InventoryItem stockBeforeDualChecks = f.get(InventoryItem.class, offer.id());
+            var dualSession = f.identity.register("dual_support_member", "ContractPass#1234");
+            Actor dualMemberSupport = new Actor(dualSession.userId());
+            f.identity.grant(ADMIN, f.key(), new RoleChange(dualMemberSupport.userId(), Set.of("SUPPORT")));
+            f.merchantCases.member(SELLER, f.key(),
+                    new MemberChange(f.merchant.id(), dualMemberSupport.userId(), Set.of("AFTERSALES")));
+            reject("SELF_ARBITRATION_FORBIDDEN",
+                    () -> f.inventory.verifyLegacyRestockUnit(dualMemberSupport, f.key(), restockCmd));
+            reject("SELF_ARBITRATION_FORBIDDEN",
+                    () -> f.inventory.recordLegacyStocktake(dualMemberSupport, f.key(), stocktakeCmd));
+            reject("SELF_ARBITRATION_FORBIDDEN",
+                    () -> f.inventory.verifyLegacyFulfillment(dualMemberSupport, f.key(), fulfillCmd));
+            reject("SELF_ARBITRATION_FORBIDDEN",
+                    () -> f.fulfill.attributeHistoricalRefund(dualMemberSupport, f.key(), parcelCmd));
+            reject("SELF_ARBITRATION_FORBIDDEN",
+                    () -> f.after.attributeRefundSource(dualMemberSupport, f.key(), sourceCmd));
+            assertEquals(stockBeforeDualChecks, f.get(InventoryItem.class, offer.id()));
         }
     }
 }

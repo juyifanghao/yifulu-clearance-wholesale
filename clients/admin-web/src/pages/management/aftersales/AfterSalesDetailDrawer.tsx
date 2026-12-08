@@ -4,7 +4,6 @@ import {
   type AccessContext,
   hasAnyPermission,
 } from "../../../domain/accessControl";
-import { RefundSourceReview } from "../../../components/RefundSourceReview";
 import { api } from "../../../services/api";
 import type {
   AfterSalesItem,
@@ -268,21 +267,6 @@ export function AfterSalesDetailDrawer({
               </div>
             </div>
           )}
-
-          {api.isLive() &&
-            isPlatform &&
-            canDecide &&
-            !isSelfArbitration(activeCase) &&
-            activeCase.type === "REFUND_ONLY" &&
-            activeCase.rawState === "REFUNDED" && (
-              <div key={activeCase.id}>
-                <RefundSourceReview
-                  orderId={activeCase.order}
-                  afterSalesId={activeCase.id}
-                  evidenceIds={activeCase.evidenceIds ?? []}
-                />
-              </div>
-            )}
 
           {isPlatform && activeCase.rawState === "DISPUTED" && (
             <AfterSalesArbitrationForm

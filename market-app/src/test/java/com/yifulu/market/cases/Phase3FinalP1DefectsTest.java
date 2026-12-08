@@ -160,7 +160,7 @@ class Phase3FinalP1DefectsTest {
                     FIXED_NOW.minusSeconds(600),
                     null,
                     List.of(),
-                    null);
+                    new AfterSalesCase.RefundTarget(Map.of("line-ds-1", 4), Map.of(), Map.of(), Map.of()));
 
             uow.transact(tx -> {
                 tx.save(new UserAccount("buyer-ds", 0L, "buyer_ds", "h", "", Set.of(), true), -1L);

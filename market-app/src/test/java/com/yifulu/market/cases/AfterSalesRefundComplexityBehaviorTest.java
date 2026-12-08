@@ -56,8 +56,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Wave 3 W3-03 行为锁定特征测试：
  * 1) AfterSalesCases.review 锁序（驳回先锁订单再锁售后单、同意不锁订单）、终态释放预算与新旧回执重放鉴权；
- * 2) OrderShipments.refundBalance 在 missing=0、现代 fact、遗留混合场景下的精确懒加载仓储查询次数；
- * 3) HistoricalParcelRefunds.balance 异常守卫与锚定/弹性拆解边界。
+ * 2) OrderShipments.refundBalance 纯内存计算已分配与未分配在途退款余额，不触发仓储扫描。
  */
 class AfterSalesRefundComplexityBehaviorTest {
     private static final Instant FIXED_NOW = Instant.parse("2026-10-01T08:00:00Z");
