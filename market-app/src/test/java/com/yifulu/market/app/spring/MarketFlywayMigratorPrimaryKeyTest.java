@@ -32,7 +32,8 @@ class MarketFlywayMigratorPrimaryKeyTest {
                 "V1__identity_and_merchant.sql",
                 "V2__catalog_inventory_and_quote.sql",
                 "V3__trade_payment_fulfillment_aftersales_invoice.sql",
-                "V4__operations_receipt_outbox_audit_claims.sql")) {
+                "V4__operations_receipt_outbox_audit_claims.sql",
+                "V5__query_pushdown_indexes.sql")) {
             URL resource = loader.getResource("db/migration-v2/" + script);
             assertNotNull(resource, "生产主类路径缺少 V2 迁移脚本: " + script);
             assertFalse(
