@@ -173,6 +173,12 @@ public final class AccessPolicy {
     }
 
     public AccessContext accessContext(ReadRepository tx, Actor actor) {
+        if (tx instanceof com.yifulu.market.domain.identity.adapter.repository.AccessContextReadRepository accessRepo) {
+            var pushed = accessRepo.findAccessContext(actor.userId());
+            if (pushed.isPresent()) {
+                return pushed.get();
+            }
+        }
         var user = user(tx, actor);
         var scopes = new LinkedHashMap<String, MerchantScope>();
         String cursor = null;
@@ -241,6 +247,10 @@ public final class AccessPolicy {
 
     public Set<String> activeSupplierIds(ReadRepository tx, Actor actor) {
         user(tx, actor);
+        var pushed = tx.findActiveSupplierIdsByUser(actor.userId());
+        if (pushed.isPresent()) {
+            return pushed.get();
+        }
         var ids = new LinkedHashSet<String>();
         String cursor = null;
         do {

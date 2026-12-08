@@ -95,7 +95,11 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import com.yifulu.market.domain.identity.adapter.repository.RelationalAccessContext;
+import com.yifulu.market.infrastructure.mybatis.merchant.PickupPointEntityRow;
+import com.yifulu.market.infrastructure.mybatis.merchant.PickupPointMapper;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -149,6 +153,7 @@ final class RelationalAggregateRouter {
     private final MyBatisInboxEntryRelationalRepository inboxEntries;
     private final MyBatisAuditLogRelationalRepository auditLogs;
     private final MyBatisSchedulerLeaseRelationalRepository schedulerLeases;
+    private final RelationalBatchHydrator batchHydrator;
 
     RelationalAggregateRouter(
             TransactionBoundSqlSessionFactory boundFactory,
@@ -185,10 +190,39 @@ final class RelationalAggregateRouter {
         this.inboxEntries = new MyBatisInboxEntryRelationalRepository(boundFactory);
         this.auditLogs = new MyBatisAuditLogRelationalRepository(boundFactory);
         this.schedulerLeases = new MyBatisSchedulerLeaseRelationalRepository(boundFactory);
+        this.batchHydrator = new RelationalBatchHydrator(cryptoSupport, this);
     }
 
     MyBatisUniqueClaimRelationalRepository uniqueClaims() {
         return uniqueClaims;
+    }
+
+    <T extends Aggregate> Map<String, T> findAllByIds(
+            SqlSession session, Class<T> type, Collection<String> ids) {
+        return batchHydrator.findAllByIds(session, type, ids);
+    }
+
+    List<Shipment> findDropshipShipmentsByOrderIds(
+            SqlSession session, String merchantId, Collection<String> orderIds) {
+        return batchHydrator.findDropshipShipmentsByOrderIds(session, merchantId, orderIds);
+    }
+
+    Optional<RelationalAccessContext> loadAccessContext(String userId) {
+        return rbac.loadAccessContext(userId);
+    }
+
+    List<PickupPoint> listEnabledPickupPointsPage(
+            SqlSession session, String merchantId, String afterId, int limit) {
+        List<PickupPointEntityRow> rows = session.getMapper(PickupPointMapper.class)
+                .selectEnabledByMerchantKeyset(merchantId, afterId, limit);
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        var result = new ArrayList<PickupPoint>(rows.size());
+        for (PickupPointEntityRow row : rows) {
+            result.add(RelationalBatchConverters.toPickupPoint(cryptoSupport, row));
+        }
+        return List.copyOf(result);
     }
 
     @SuppressWarnings("unchecked")

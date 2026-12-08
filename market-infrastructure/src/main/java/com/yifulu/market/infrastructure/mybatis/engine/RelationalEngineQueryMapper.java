@@ -45,6 +45,67 @@ public interface RelationalEngineQueryMapper {
             @Param("merchantId") String merchantId,
             @Param("state") String state);
 
+    /** 按关联订单 ID 下推筛选并按最新时间戳倒序、主键升序返回游标分页行（命中 order_id 索引）。 */
+    @SelectProvider(type = RelationalEngineSqlProvider.class, method = "selectAggregateNewestKeysByOrderId")
+    List<KeyTimestampRow> selectAggregateNewestKeysByOrderId(
+            @Param("table") RelationalAggregateTable table,
+            @Param("orderId") String orderId,
+            @Param("ownerId") String ownerId,
+            @Param("merchantId") String merchantId,
+            @Param("state") String state,
+            @Param("hasCursor") boolean hasCursor,
+            @Param("cursorTime") LocalDateTime cursorTime,
+            @Param("cursorId") String cursorId,
+            @Param("limit") int limit);
+
+    /** 按主键与关联订单 ID 解析单条聚合的排序时间戳（供裸 ID 游标转换，命中 PRIMARY）。 */
+    @SelectProvider(type = RelationalEngineSqlProvider.class, method = "selectAggregateSortTimeByIdAndOrderId")
+    LocalDateTime selectAggregateSortTimeByIdAndOrderId(
+            @Param("table") RelationalAggregateTable table,
+            @Param("id") String id,
+            @Param("orderId") String orderId,
+            @Param("ownerId") String ownerId,
+            @Param("merchantId") String merchantId,
+            @Param("state") String state);
+
+    /** 按代发供应商集合下推查询代发包裹最新倒序游标分页键（命中 ix_shipment_supplier_mode_*）。 */
+    @SelectProvider(type = RelationalEngineSqlProvider.class, method = "selectSupplierShipmentNewestKeys")
+    List<KeyTimestampRow> selectSupplierShipmentNewestKeys(
+            @Param("supplierIds") List<String> supplierIds,
+            @Param("orderId") String orderId,
+            @Param("state") String state,
+            @Param("hasCursor") boolean hasCursor,
+            @Param("cursorTime") LocalDateTime cursorTime,
+            @Param("cursorId") String cursorId,
+            @Param("limit") int limit);
+
+    /** 按主键解析单条代发包裹的排序时间戳（供裸 ID 游标转换，命中 PRIMARY）。 */
+    @SelectProvider(type = RelationalEngineSqlProvider.class, method = "selectSupplierShipmentSortTimeById")
+    LocalDateTime selectSupplierShipmentSortTimeById(
+            @Param("id") String id,
+            @Param("supplierIds") List<String> supplierIds,
+            @Param("orderId") String orderId,
+            @Param("state") String state);
+
+    /** 按代发供应商集合下推查询代发派单最新倒序游标分页键（命中 ix_dispatch_supplier_*）。 */
+    @SelectProvider(type = RelationalEngineSqlProvider.class, method = "selectSupplierDispatchNewestKeys")
+    List<KeyTimestampRow> selectSupplierDispatchNewestKeys(
+            @Param("supplierIds") List<String> supplierIds,
+            @Param("orderId") String orderId,
+            @Param("state") String state,
+            @Param("hasCursor") boolean hasCursor,
+            @Param("cursorTime") LocalDateTime cursorTime,
+            @Param("cursorId") String cursorId,
+            @Param("limit") int limit);
+
+    /** 按主键解析单条代发派单的排序时间戳（供裸 ID 游标转换，命中 PRIMARY）。 */
+    @SelectProvider(type = RelationalEngineSqlProvider.class, method = "selectSupplierDispatchSortTimeById")
+    LocalDateTime selectSupplierDispatchSortTimeById(
+            @Param("id") String id,
+            @Param("supplierIds") List<String> supplierIds,
+            @Param("orderId") String orderId,
+            @Param("state") String state);
+
     /** 按商家 ID 集合与状态分组统计聚合行数（命中商家维度索引）。 */
     @SelectProvider(type = RelationalEngineSqlProvider.class, method = "countByMerchantFiltered")
     List<MerchantCountRow> countByMerchantFiltered(
@@ -140,35 +201,35 @@ public interface RelationalEngineQueryMapper {
             """)
     List<StateCountRow> countOrdersByStateByMerchant(@Param("merchantId") String merchantId);
 
-    /** 看板平台维度：统计待发货 ACTIVE 订单数（无在途退款冻结且存在待发余量，固定驱动表走索引与订单行主键）。 */
+    /** 看板平台维度：统计待发货 ACTIVE 订单数（全覆盖索引免回表）。 */
     @Select("""
             SELECT COUNT(DISTINCT o.id)
-            FROM trade_order o FORCE INDEX (ix_trade_order_state_created)
-            STRAIGHT_JOIN trade_order_line l ON l.order_id = o.id
+            FROM trade_order o FORCE INDEX (ix_trade_order_state_freight_held)
+            STRAIGHT_JOIN trade_order_line l FORCE INDEX (ix_order_line_pending_ship) ON l.order_id = o.id
             WHERE o.state = 'ACTIVE'
               AND o.freight_held_cents = 0
               AND l.quantity > l.shipped_qty + l.unshipped_refunded_qty
               AND NOT EXISTS (
                   SELECT 1
-                  FROM trade_order_line l2
+                  FROM trade_order_line l2 FORCE INDEX (ix_order_line_pending_ship)
                   WHERE l2.order_id = o.id
                     AND l2.held_cents > 0
               )
             """)
     long countPendingShipmentsPlatform();
 
-    /** 看板商家维度：统计待发货 ACTIVE 订单数（固定驱动表走 ix_trade_order_merchant_state_created 与订单行主键）。 */
+    /** 看板商家维度：统计待发货 ACTIVE 订单数（全覆盖索引免回表）。 */
     @Select("""
             SELECT COUNT(DISTINCT o.id)
-            FROM trade_order o FORCE INDEX (ix_trade_order_merchant_state_created)
-            STRAIGHT_JOIN trade_order_line l ON l.order_id = o.id
+            FROM trade_order o FORCE INDEX (ix_trade_order_merchant_state_freight_held)
+            STRAIGHT_JOIN trade_order_line l FORCE INDEX (ix_order_line_pending_ship) ON l.order_id = o.id
             WHERE o.merchant_id = #{merchantId}
               AND o.state = 'ACTIVE'
               AND o.freight_held_cents = 0
               AND l.quantity > l.shipped_qty + l.unshipped_refunded_qty
               AND NOT EXISTS (
                   SELECT 1
-                  FROM trade_order_line l2
+                  FROM trade_order_line l2 FORCE INDEX (ix_order_line_pending_ship)
                   WHERE l2.order_id = o.id
                     AND l2.held_cents > 0
               )
@@ -199,13 +260,13 @@ public interface RelationalEngineQueryMapper {
             @Param("windowStart") LocalDateTime windowStart,
             @Param("windowEnd") LocalDateTime windowEnd);
 
-    /** 看板平台维度：按北京时间自然日汇总归属已付款订单的支付笔数与 GMV（覆盖索引 + 订单主键）。 */
+    /** 看板平台维度：按北京时间自然日汇总归属已付款订单的支付笔数与 GMV（双覆盖索引免回表）。 */
     @Select("""
             SELECT DATE_FORMAT(DATE_ADD(p.paid_at, INTERVAL 8 HOUR), '%Y-%m-%d') AS paid_day,
                    COUNT(*) AS paid_orders,
                    COALESCE(SUM(p.amount_cents), 0) AS paid_gmv_cents
-            FROM payment_order p FORCE INDEX (ix_payment_order_state_paid)
-            STRAIGHT_JOIN trade_order o
+            FROM payment_order p FORCE INDEX (ix_payment_order_state_paid_cover)
+            STRAIGHT_JOIN trade_order o FORCE INDEX (ix_trade_order_id_merchant_paystate)
                     ON o.id = p.order_id
                    AND o.merchant_id = p.merchant_id
                    AND o.payment_state = 'PAID'
@@ -218,13 +279,13 @@ public interface RelationalEngineQueryMapper {
             @Param("windowStart") LocalDateTime windowStart,
             @Param("windowEnd") LocalDateTime windowEnd);
 
-    /** 看板商家维度：按北京时间自然日汇总归属已付款订单的支付笔数与 GMV。 */
+    /** 看板商家维度：按北京时间自然日汇总归属已付款订单的支付笔数与 GMV（双覆盖索引免回表）。 */
     @Select("""
             SELECT DATE_FORMAT(DATE_ADD(p.paid_at, INTERVAL 8 HOUR), '%Y-%m-%d') AS paid_day,
                    COUNT(*) AS paid_orders,
                    COALESCE(SUM(p.amount_cents), 0) AS paid_gmv_cents
-            FROM payment_order p FORCE INDEX (ix_payment_order_merchant_state_paid)
-            STRAIGHT_JOIN trade_order o
+            FROM payment_order p FORCE INDEX (ix_payment_order_merchant_state_paid_cover)
+            STRAIGHT_JOIN trade_order o FORCE INDEX (ix_trade_order_id_merchant_paystate)
                     ON o.id = p.order_id
                    AND o.merchant_id = p.merchant_id
                    AND o.payment_state = 'PAID'
@@ -239,13 +300,13 @@ public interface RelationalEngineQueryMapper {
             @Param("windowStart") LocalDateTime windowStart,
             @Param("windowEnd") LocalDateTime windowEnd);
 
-    /** 看板平台维度：汇总窗口内成功退款总额与归属已付款订单的净扣减退款额。 */
+    /** 看板平台维度：汇总窗口内成功退款总额与归属已付款订单的净扣减退款额（双覆盖索引免回表）。 */
     @Select("""
             SELECT COALESCE(SUM(r.amount_cents), 0) AS total_refunded_cents,
                    COALESCE(SUM(CASE WHEN o.id IS NOT NULL THEN r.amount_cents ELSE 0 END), 0)
                        AS accepted_refunded_cents
-            FROM refund_order r
-            LEFT JOIN trade_order o
+            FROM refund_order r FORCE INDEX (ix_refund_order_state_eff_cover)
+            LEFT JOIN trade_order o FORCE INDEX (ix_trade_order_id_merchant_paystate)
                    ON o.id = r.order_id
                   AND o.merchant_id = r.merchant_id
                   AND o.payment_state = 'PAID'
@@ -256,13 +317,13 @@ public interface RelationalEngineQueryMapper {
             @Param("windowStart") LocalDateTime windowStart,
             @Param("windowEnd") LocalDateTime windowEnd);
 
-    /** 看板商家维度：汇总窗口内成功退款总额与归属已付款订单的净扣减退款额。 */
+    /** 看板商家维度：汇总窗口内成功退款总额与归属已付款订单的净扣减退款额（双覆盖索引免回表）。 */
     @Select("""
             SELECT COALESCE(SUM(r.amount_cents), 0) AS total_refunded_cents,
                    COALESCE(SUM(CASE WHEN o.id IS NOT NULL THEN r.amount_cents ELSE 0 END), 0)
                        AS accepted_refunded_cents
-            FROM refund_order r
-            LEFT JOIN trade_order o
+            FROM refund_order r FORCE INDEX (ix_refund_order_merchant_state_eff_cover)
+            LEFT JOIN trade_order o FORCE INDEX (ix_trade_order_id_merchant_paystate)
                    ON o.id = r.order_id
                   AND o.merchant_id = r.merchant_id
                   AND o.payment_state = 'PAID'
@@ -284,7 +345,7 @@ public interface RelationalEngineQueryMapper {
                        WHEN l.scene <> 'CLEARANCE' OR (cl.expires_at IS NOT NULL AND cl.expires_at > #{activeAt})
                        THEN 1 ELSE 0 END), 0) AS active_count
             FROM listing l FORCE INDEX (ix_listing_public_browse)
-            LEFT JOIN clearance_lot cl
+            LEFT JOIN clearance_lot cl FORCE INDEX (ix_clearance_lot_id_expires)
                    ON l.scene = 'CLEARANCE'
                   AND cl.id = l.target_id
             WHERE l.state IN ('PENDING_REVIEW', 'PUBLISHED', 'REJECTED', 'SUSPENDED')
@@ -301,7 +362,7 @@ public interface RelationalEngineQueryMapper {
                        WHEN l.scene <> 'CLEARANCE' OR (cl.expires_at IS NOT NULL AND cl.expires_at > #{activeAt})
                        THEN 1 ELSE 0 END), 0) AS active_count
             FROM listing l FORCE INDEX (ix_listing_merchant_state)
-            LEFT JOIN clearance_lot cl
+            LEFT JOIN clearance_lot cl FORCE INDEX (ix_clearance_lot_id_expires)
                    ON l.scene = 'CLEARANCE'
                   AND cl.id = l.target_id
             WHERE l.merchant_id = #{merchantId}
@@ -320,6 +381,25 @@ public interface RelationalEngineQueryMapper {
               AND (on_hand - reserved) <= 5
             """)
     long countMerchantLowStockItems(@Param("merchantId") String merchantId);
+
+    /** 商家经营看板：统计当前仍可响应的待处理清仓议价单数（命中 ix_quotation_merchant_state_lot 与主键）。 */
+    @Select("""
+            SELECT COUNT(*)
+            FROM quotation q FORCE INDEX (ix_quotation_merchant_state_lot)
+            INNER JOIN clearance_lot cl
+                    ON cl.id = q.lot_id
+                   AND cl.version = q.lot_version
+                   AND cl.expires_at > #{activeAt}
+            INNER JOIN listing l
+                    ON l.id = q.lot_id
+                   AND l.state = 'PUBLISHED'
+            WHERE q.merchant_id = #{merchantId}
+              AND q.state = 'REQUESTED'
+              AND (q.expires_at IS NULL OR q.expires_at > #{activeAt})
+            """)
+    long countActionablePendingQuotes(
+            @Param("merchantId") String merchantId,
+            @Param("activeAt") LocalDateTime activeAt);
 
     /** 窗口对账预筛：按商家与支付时间区间返回成功支付单 ID（覆盖索引 ix_payment_order_merchant_state_paid）。 */
     @Select("""

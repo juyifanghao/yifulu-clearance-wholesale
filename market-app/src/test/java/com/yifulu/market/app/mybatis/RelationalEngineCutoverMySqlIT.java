@@ -195,13 +195,13 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(4, migrateResult.migrationsExecuted);
-            assertEquals("4", migrateResult.targetSchemaVersion);
-            // 模拟应用重启：库已处于 V4 时再次执行 Flyway 迁移必须幂等放行（0 新增迁移，不因 targetSchemaVersion=null 误判失败）
+            assertEquals(5, migrateResult.migrationsExecuted);
+            assertEquals("5", migrateResult.targetSchemaVersion);
+            // 模拟应用重启：库已处于 V5 时再次执行 Flyway 迁移必须幂等放行（0 新增迁移，不因 targetSchemaVersion=null 误判失败）
             MigrateResult repeatMigrate = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
             assertNotNull(repeatMigrate);
             assertEquals(0, repeatMigrate.migrationsExecuted);
-            assertEquals("4", repeatMigrate.initialSchemaVersion);
+            assertEquals("5", repeatMigrate.initialSchemaVersion);
             assertZeroLegacySnapshotTables(pool);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, envK1);
@@ -513,7 +513,7 @@ class RelationalEngineCutoverMySqlIT {
                     buyerUserId,
                     LocalDateTime.ofInstant(explainNow.minusSeconds(3600), ZoneOffset.UTC),
                     LocalDateTime.ofInstant(explainNow.plusSeconds(3600), ZoneOffset.UTC));
-            assertEquals(33, explainReport.statements().size(), "全部 33 条引擎新增语句必须逐一通过 EXPLAIN 门禁");
+            assertEquals(67, explainReport.statements().size(), "全部 67 条引擎新增与批量水合/下推语句必须逐一通过 EXPLAIN 门禁");
         }
     }
 
@@ -525,7 +525,7 @@ class RelationalEngineCutoverMySqlIT {
         try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
             MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, baseEnv, SILENT_LOG);
             assertNotNull(migrateResult);
-            assertEquals(4, migrateResult.migrationsExecuted);
+            assertEquals(5, migrateResult.migrationsExecuted);
 
             // 1) MUST-FIX #1A: LIVE_MODE=true 缺 PII_BLIND_INDEX_KEY / 全常量弱密钥 / 与 BACKUP_ENCRYPTION_KEY 重合必须 fail-closed
             Map<String, String> liveMissingBidx = new LinkedHashMap<>(baseEnv);
@@ -733,6 +733,28 @@ class RelationalEngineCutoverMySqlIT {
                 TradeOrder.class, new Repository.Query(null, merchantId, null, page1.nextCursor(), 1)));
         assertEquals(1, page2.entries().size());
         assertFalse(page1.entries().get(0).item().id().equals(page2.entries().get(0).item().id()));
+
+        // 4) PR-8 批量水合保序、空集 0 SQL 与 order_id 索引下推闭环校验
+        String firstOrderId = page1.entries().get(0).item().id();
+        String secondOrderId = page2.entries().get(0).item().id();
+        List<String> requestedOrderIds = List.of(secondOrderId, "nonexistent_order_probe", firstOrderId, secondOrderId);
+        Map<String, TradeOrder> batchLoaded = uow.readOnly(tx -> tx.findAll(TradeOrder.class, requestedOrderIds));
+        assertEquals(List.of(secondOrderId, firstOrderId), List.copyOf(batchLoaded.keySet()),
+                "findAll 必须严格保持输入 ID 顺序并去重忽略不存在记录");
+        assertTrue(uow.readOnly(tx -> tx.findAll(TradeOrder.class, List.of())).isEmpty());
+
+        ReadRepository.NewestPage<com.yifulu.market.domain.payment.model.aggregate.PaymentOrder> paymentsByOrder = uow
+                .readOnly(tx -> tx.queryNewestPageByOrderId(
+                        com.yifulu.market.domain.payment.model.aggregate.PaymentOrder.class,
+                        firstOrderId,
+                        new Repository.Query(null, merchantId, null, null, 20)).orElseThrow());
+        assertFalse(paymentsByOrder.entries().isEmpty(), "按 orderId 下推支付单查询必须命中对应支付记录");
+        assertTrue(paymentsByOrder.items().stream().allMatch(p -> firstOrderId.equals(p.orderId())));
+        assertTrue(uow.readOnly(tx -> tx.queryNewestPageByOrderId(
+                com.yifulu.market.domain.payment.model.aggregate.PaymentOrder.class,
+                "order_does_not_exist",
+                new Repository.Query(null, merchantId, null, null, 20)).orElseThrow()).entries().isEmpty());
+        assertTrue(uow.readOnly(tx -> tx.countActionablePendingQuotes(merchantId, Instant.now())).isPresent());
     }
 
     private static void assertZeroLegacySnapshotTables(HikariDataSource pool) throws SQLException {

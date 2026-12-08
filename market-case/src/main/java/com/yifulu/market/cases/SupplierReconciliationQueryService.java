@@ -38,7 +38,7 @@ public final class SupplierReconciliationQueryService {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
-    private static final int QUERY_PAGE_SIZE = 100;
+    private static final int QUERY_PAGE_SIZE = 500;
     private static final String UNKNOWN_STATE = "UNKNOWN";
     private static final Set<String> MERCHANT_REPORT_PERMISSIONS = Set.of(
             PermissionCatalog.MERCHANT_ORDER_READ, PermissionCatalog.MERCHANT_ORDER_SHIP);
@@ -154,11 +154,23 @@ public final class SupplierReconciliationQueryService {
             Actor actor, String merchantId, String supplierId, Instant from, Instant to) {
         return runtime.readOnly(tx -> {
             ReportFilter filter = authorizeAndResolveFilter(tx, actor, merchantId, supplierId, from, to);
-            Map<String, String> supplierNames = loadSupplierNames(tx, filter.merchantId());
-            Map<String, List<Shipment>> dropshipShipmentsByOrder = loadDropshipShipmentsByOrder(
-                    tx, filter.merchantId());
             List<FulfillmentDispatch> matchedDispatches = loadMatchedDispatches(tx, filter);
-            List<ReconciliationRow> rows = buildRows(tx, matchedDispatches, supplierNames, dropshipShipmentsByOrder);
+            List<ReconciliationRow> rows;
+            if (matchedDispatches.isEmpty()) {
+                rows = List.of();
+            } else {
+                Set<String> supplierIds = matchedDispatches.stream()
+                        .map(FulfillmentDispatch::supplierId)
+                        .collect(Collectors.toSet());
+                Set<String> orderIds = matchedDispatches.stream()
+                        .map(FulfillmentDispatch::orderId)
+                        .collect(Collectors.toSet());
+                Map<String, String> supplierNames = loadSupplierNamesByIds(tx, supplierIds);
+                Map<String, TradeOrder> ordersById = tx.findAll(TradeOrder.class, orderIds);
+                Map<String, List<Shipment>> dropshipShipmentsByOrder = loadDropshipShipmentsByOrder(
+                        tx, filter.merchantId(), orderIds);
+                rows = buildRows(matchedDispatches, supplierNames, ordersById, dropshipShipmentsByOrder);
+            }
             ReconciliationSummary summary = summarizeRows(rows);
             return new ReconciliationReport(
                     filter.displayMerchantId(),
@@ -191,28 +203,32 @@ public final class SupplierReconciliationQueryService {
         return new ReportFilter(resolvedMerchant, resolvedSupplier, from, to);
     }
 
-    private static Map<String, String> loadSupplierNames(ReadRepository tx, String merchantId) {
-        var supplierNames = new HashMap<String, String>();
-        String cursor = null;
-        do {
-            List<Supplier> page = tx.query(
-                    Supplier.class, new Repository.Query(null, merchantId, null, cursor, QUERY_PAGE_SIZE));
-            for (Supplier supplier : page) {
-                supplierNames.put(supplier.id(), supplier.name());
-            }
-            cursor = page.size() == QUERY_PAGE_SIZE ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
+    private static Map<String, String> loadSupplierNamesByIds(ReadRepository tx, Set<String> supplierIds) {
+        var supplierNames = new HashMap<String, String>(supplierIds.size());
+        tx.findAll(Supplier.class, supplierIds)
+                .forEach((id, supplier) -> supplierNames.put(id, supplier.name()));
         return supplierNames;
     }
 
-    private static Map<String, List<Shipment>> loadDropshipShipmentsByOrder(ReadRepository tx, String merchantId) {
+    private static Map<String, List<Shipment>> loadDropshipShipmentsByOrder(
+            ReadRepository tx, String merchantId, Set<String> orderIds) {
         var shipmentsByOrder = new HashMap<String, List<Shipment>>();
+        var pushed = tx.findDropshipByOrderIds(Shipment.class, merchantId, orderIds);
+        if (pushed.isPresent()) {
+            for (Shipment shipment : pushed.get()) {
+                if (shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
+                    shipmentsByOrder.computeIfAbsent(shipment.orderId(), orderId -> new ArrayList<>()).add(shipment);
+                }
+            }
+            return shipmentsByOrder;
+        }
         String cursor = null;
         do {
             List<Shipment> page = tx.query(
                     Shipment.class, new Repository.Query(null, merchantId, null, cursor, QUERY_PAGE_SIZE));
             for (Shipment shipment : page) {
-                if (shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP) {
+                if (shipment.fulfillmentMode() == FulfillmentMode.SUPPLIER_DROPSHIP
+                        && orderIds.contains(shipment.orderId())) {
                     shipmentsByOrder.computeIfAbsent(shipment.orderId(), orderId -> new ArrayList<>()).add(shipment);
                 }
             }
@@ -239,13 +255,14 @@ public final class SupplierReconciliationQueryService {
     }
 
     private static List<ReconciliationRow> buildRows(
-            ReadRepository tx,
             List<FulfillmentDispatch> matchedDispatches,
             Map<String, String> supplierNames,
+            Map<String, TradeOrder> ordersById,
             Map<String, List<Shipment>> dropshipShipmentsByOrder) {
         var rows = new ArrayList<ReconciliationRow>();
         for (FulfillmentDispatch dispatch : matchedDispatches) {
-            DispatchContext context = loadDispatchContext(tx, dispatch, supplierNames, dropshipShipmentsByOrder);
+            DispatchContext context = loadDispatchContext(
+                    dispatch, ordersById.get(dispatch.orderId()), supplierNames, dropshipShipmentsByOrder);
             for (FulfillmentDispatch.DispatchLine line : dispatch.lines()) {
                 rows.add(buildLineRow(dispatch, line, context));
             }
@@ -254,11 +271,10 @@ public final class SupplierReconciliationQueryService {
     }
 
     private static DispatchContext loadDispatchContext(
-            ReadRepository tx,
             FulfillmentDispatch dispatch,
+            TradeOrder order,
             Map<String, String> supplierNames,
             Map<String, List<Shipment>> dropshipShipmentsByOrder) {
-        TradeOrder order = tx.find(TradeOrder.class, dispatch.orderId()).orElse(null);
         String orderState = order == null ? UNKNOWN_STATE : order.state();
         String paymentState = order == null ? UNKNOWN_STATE : order.paymentState();
         Map<String, Integer> orderReceivedQty = order == null ? Map.of() : order.received();

@@ -178,4 +178,51 @@ public interface ReadRepository {
             Set<String> exceptionOrderIds) {
         return Optional.empty();
     }
+
+    /**
+     * 按用户 ID 索引直查活跃（ACTIVE）供应商 ID 集合（无索引实现时返回 empty 回退扫描）。
+     */
+    default Optional<Set<String>> findActiveSupplierIdsByUser(String userId) {
+        return Optional.empty();
+    }
+
+    /**
+     * 按关联订单 ID 下推筛选并按最新时间倒序游标分页（无索引实现时返回 empty 回退通用扫描）。
+     */
+    default <T extends Aggregate> Optional<NewestPage<T>> queryNewestPageByOrderId(
+            Class<T> type,
+            String orderId,
+            Repository.Query query) {
+        return Optional.empty();
+    }
+
+    /**
+     * 按代发供应商集合下推分页查询代发包裹或代发派单（命中供应商索引；无索引实现时返回 empty 回退扫描）。
+     */
+    default <T extends Aggregate> Optional<NewestPage<T>> queryNewestPageBySuppliers(
+            Class<T> type,
+            Set<String> supplierIds,
+            String orderId,
+            String state,
+            String afterId,
+            int limit) {
+        return Optional.empty();
+    }
+
+    /**
+     * 按关联订单 ID 集合批量下推查询代发包裹等关联聚合（按主键升序；无索引实现时返回 empty 回退扫描）。
+     */
+    default <T extends Aggregate> Optional<List<T>> findDropshipByOrderIds(
+            Class<T> type,
+            String merchantId,
+            Collection<String> orderIds) {
+        return Optional.empty();
+    }
+
+    /**
+     * 商家经营看板：统计当前仍可响应的待处理清仓议价单数（无索引实现时返回 empty 回退聚合扫描）。
+     */
+    default Optional<Long> countActionablePendingQuotes(String merchantId, Instant activeAt) {
+        return Optional.empty();
+    }
 }
