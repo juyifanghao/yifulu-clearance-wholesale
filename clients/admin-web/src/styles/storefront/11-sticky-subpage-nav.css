@@ -1,0 +1,15 @@
+/* ---------- Sticky Return & Breadcrumb Bar on Detail / Shop / Buyer Center Pages (#334) ---------- */
+.sf-subpage-nav,
+.sf-detail-page-nav {
+  position: sticky;
+  top: var(--sf-header-height, 112px);
+  z-index: 80;
+  padding: 10px 0;
+  background: var(--alpha-white-95);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--sf-border);
+}
+
+.sf-subpage-nav {
+  margin: 0 0 14px;
+}

@@ -271,22 +271,22 @@ test("Issue #337: Platform orders TO_SHIP tab, finance queue badge & overview to
 });
 
 test("Issue #334, #325, #331: Sticky nav tokens, custom unit dictionary persistence, and non-error approval reason styling", () => {
-  const detailCss = fs.readFileSync(
+  const stickyCss = fs.readFileSync(
     new URL(
-      "../../clients/admin-web/src/styles/storefront/03-detail-and-shop.css",
+      "../../clients/admin-web/src/styles/storefront/11-sticky-subpage-nav.css",
       import.meta.url,
     ),
     "utf8",
   );
-  const u1Css = fs.readFileSync(
+  const storefrontEntryCss = fs.readFileSync(
     new URL(
-      "../../clients/admin-web/src/styles/storefront/06-u1-matrix-and-toolbar.css",
+      "../../clients/admin-web/src/storefront.css",
       import.meta.url,
     ),
     "utf8",
   );
-  assert.match(detailCss, /\.sf-subpage-nav\s*\{[\s\S]*position:\s*sticky;[\s\S]*--sf-header-height/);
-  assert.match(u1Css, /\.sf-detail-page-nav\s*\{[\s\S]*position:\s*sticky;[\s\S]*--sf-header-height/);
+  assert.match(storefrontEntryCss, /11-sticky-subpage-nav\.css/);
+  assert.match(stickyCss, /\.sf-subpage-nav,\s*\.sf-detail-page-nav\s*\{[\s\S]*position:\s*sticky;[\s\S]*--sf-header-height/);
 
   const prevStorage = globalThis.localStorage;
   const mem = new Map();

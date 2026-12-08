@@ -128,12 +128,16 @@ export function buildShipmentsByOrderMap(
 
 export function computeShippingCounts(
   mergedOrders: Order[],
-  readyPickupCount: number,
+  readyPickupOrOrderIds: number | Set<string>,
 ): ShippingCounts {
+  const pickupWaitCount =
+    typeof readyPickupOrOrderIds === "number"
+      ? readyPickupOrOrderIds
+      : mergedOrders.filter((order) => readyPickupOrOrderIds.has(order.id)).length;
   return {
     WAIT: mergedOrders.filter(isOrderToShip).length,
     PARTIAL: mergedOrders.filter(isOrderPartiallyShipped).length,
-    PICKUP_WAIT: readyPickupCount,
+    PICKUP_WAIT: pickupWaitCount,
     SHIPPED: mergedOrders.filter(isOrderShippedOrInTransit).length,
     DONE: mergedOrders.filter(isOrderCompleted).length,
   };

@@ -8,6 +8,7 @@ import type {
   StorefrontScene,
 } from "./storefrontTypes";
 import { SfIcon } from "./StorefrontIcons";
+import { useStorefrontHeaderHeight } from "./app/useStorefrontHeaderHeight";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
   SEARCH_KEYWORD_MAX_LENGTH,
@@ -83,38 +84,7 @@ export function StorefrontHeader({
   const [historyOpen, setHistoryOpen] = useState(false);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const el = headerRef.current;
-    if (!el) return;
-    const syncHeaderHeight = () => {
-      const height = Math.round(el.getBoundingClientRect?.().height ?? 0);
-      const rootStyle = document?.documentElement?.style;
-      if (height > 0 && rootStyle && typeof rootStyle.setProperty === "function") {
-        rootStyle.setProperty("--sf-header-height", `${height}px`);
-      }
-    };
-    syncHeaderHeight();
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver === "function") {
-      ro = new ResizeObserver(syncHeaderHeight);
-      ro.observe(el);
-    }
-    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-      window.addEventListener("resize", syncHeaderHeight);
-    }
-    return () => {
-      ro?.disconnect();
-      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
-        window.removeEventListener("resize", syncHeaderHeight);
-      }
-      const rootStyle = document?.documentElement?.style;
-      if (rootStyle && typeof rootStyle.removeProperty === "function") {
-        rootStyle.removeProperty("--sf-header-height");
-      }
-    };
-  }, []);
+  useStorefrontHeaderHeight(headerRef);
 
   const merchantEntry = resolveMerchantEntry(user);
   const hasSupplier = hasSupplierWorkspace(user);
