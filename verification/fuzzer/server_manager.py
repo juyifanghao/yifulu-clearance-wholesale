@@ -31,11 +31,11 @@ DEFAULT_DATA_ROOT = REPO_ROOT / "runtime-data" / "phase0-stateful-fuzzer"
 
 
 def _collect_java_sources() -> list[Path]:
-    """收集 LocalServer 所需的全部生产 Java 源码（排除 Spring 壳）。"""
+    """收集 LocalServer 所需的全部生产 Java 源码（排除 Spring 壳与需 Maven 依赖的 MyBatis 关系型层）。"""
     sources = [
         p
         for p in sorted(REPO_ROOT.glob("market-*/src/main/java/**/*.java"))
-        if "/app/spring/" not in p.as_posix()
+        if "/app/spring/" not in p.as_posix() and "/infrastructure/mybatis/" not in p.as_posix()
     ]
     return sources
 
