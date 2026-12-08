@@ -151,7 +151,7 @@ class DockerSmokeUnitTests(unittest.TestCase):
         self.assertIn("python tools/docker_smoke.py", qg)
         self.assertIn("uses: actions/upload-artifact@v4", qg)
         self.assertIn("needs: quality-gate", qg)
-        self.assertIn("python -m unittest discover -s verification/python", qg)
+        self.assertIn("python tools/run_python_tests_parallel.py", qg)
         # 本地自托管 Runner 只能经手动触发显式选择；PR / push 默认必须走 GitHub 托管机器。
         self.assertIn(
             "runs-on: ${{ inputs.runner == 'thinkpad' && "

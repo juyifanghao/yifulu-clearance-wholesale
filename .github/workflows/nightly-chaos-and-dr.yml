@@ -1,0 +1,154 @@
+name: Nightly Chaos Fuzzer & DR Verification
+
+"on":
+  schedule:
+    # 每日北京时间 02:00（18:00 UTC）自动执行 1,950 步资金/库存守恒模糊测试 + 真库备份恢复全量回归
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+    inputs:
+      fuzzer_seeds:
+        description: "有状态随机模糊测试种子数量（默认 30 个种子 × 65 步 = 1,950 步）"
+        type: string
+        default: "30"
+      fuzzer_steps:
+        description: "每个种子的随机命令步数（默认 65）"
+        type: string
+        default: "65"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-chaos-dr-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stateful-conservation-fuzzer:
+    name: Stateful Conservation Fuzzer (1,950 steps)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify fuzzer Conservation Oracle self-check
+        run: python -m unittest verification.fuzzer.test_fuzzer_selfcheck -v
+
+      - name: Run multi-role stateful conservation fuzzer
+        run: |
+          SEEDS="${{ inputs.fuzzer_seeds || '30' }}"
+          STEPS="${{ inputs.fuzzer_steps || '65' }}"
+          mkdir -p verification/results
+          python -m verification.fuzzer \
+            --seed 2001 \
+            --seeds "$SEEDS" \
+            --steps "$STEPS" \
+            --check-every 5 \
+            --port 18087 \
+            --output verification/results/nightly-fuzzer-summary.json
+
+      - name: Publish Fuzzer Summary
+        if: always()
+        run: |
+          {
+            echo "### 夜间资金/库存/履约守恒模糊测试战报"
+            echo ""
+            if [ -f verification/results/nightly-fuzzer-summary.json ]; then
+              echo '```json'
+              head -n 60 verification/results/nightly-fuzzer-summary.json
+              echo '```'
+            else
+              echo "未生成摘要文件，请查看运行日志。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload fuzzer report and failure repro bundles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-fuzzer-report-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            verification/results/nightly-fuzzer-summary.json
+            runtime-data/phase0-stateful-fuzzer/repros/
+
+  full-mysql-dr-and-regression:
+    name: Full MySQL 8.4 Regression & Backup/Restore DR Drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: yifulu_market_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: clients/admin-web/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+
+      - name: Install Python gate dependencies
+        run: python -m pip install -r tools/requirements.txt
+
+      - name: Build deployable live console
+        run: python tools/build_console.py
+
+      - name: Initialize isolated MySQL schema
+        env:
+          MYSQL_PWD: root
+        run: |
+          if ! command -v mysql >/dev/null 2>&1 || ! command -v mysqldump >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y default-mysql-client
+          fi
+          mapfile -t migrations < <(find db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
+          for migration in "${migrations[@]}"; do
+            mysql -h 127.0.0.1 -uroot --default-character-set=utf8mb4 yifulu_market_test < "$migration"
+          done
+
+      - name: Run full 38 MySQL ITs including encrypted backup & restore verification drill
+        env:
+          ALLOW_TEST_DATABASE: "true"
+          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+          MYSQL_TEST_USER: root
+          MYSQL_TEST_PASSWORD: root
+        run: mvn -B -ntp -T 1C -Pmysql-it clean verify

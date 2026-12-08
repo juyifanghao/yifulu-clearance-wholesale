@@ -1,0 +1,136 @@
+"""Unit tests for `tools/ci_scope.py`, `tools/run_python_tests_parallel.py`, and Super-CI workflows."""
+from __future__ import annotations
+
+import pathlib
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+if str(REPO_ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "tools"))
+
+import ci_scope  # noqa: E402
+import run_python_tests_parallel as py_par  # noqa: E402
+
+
+class CiScopeClassifierTests(unittest.TestCase):
+    def test_main_push_and_manual_dispatch_always_force_full(self) -> None:
+        d_push = ci_scope.classify_ci_scope(["docs/README.md"], event_name="push", ref="refs/heads/main")
+        self.assertEqual(d_push.mode, "full")
+        self.assertTrue(all([d_push.run_fe_static, d_push.run_e2e_runtime, d_push.run_docker_smoke, d_push.run_spring_browser_e2e, d_push.run_java_mysql]))
+        self.assertFalse(d_push.openapi_changed)
+
+        d_oa = ci_scope.classify_ci_scope(["docs/api/openapi.json"], event_name="push", ref="refs/heads/main")
+        self.assertTrue(d_oa.openapi_changed)
+
+        d_disp = ci_scope.classify_ci_scope(["docs/README.md"], event_name="workflow_dispatch", ref="refs/heads/main")
+        self.assertEqual(d_disp.mode, "full")
+
+    def test_empty_or_unclassified_paths_fail_closed_to_full(self) -> None:
+        self.assertEqual(ci_scope.classify_ci_scope([], event_name="pull_request").mode, "full")
+        self.assertEqual(ci_scope.classify_ci_scope(["some-new-root-module/foo.txt"], event_name="pull_request").mode, "full")
+
+    def test_high_risk_core_files_always_force_full(self) -> None:
+        for path in (
+            "pom.xml",
+            "Dockerfile",
+            ".github/workflows/quality-gate.yml",
+            "db/migration/V9__add_index.sql",
+            "tools/check_delivery.py",
+        ):
+            d = ci_scope.classify_ci_scope([path], event_name="pull_request")
+            self.assertEqual(d.mode, "full", f"Expected full for {path}")
+            self.assertTrue(d.run_java_mysql and d.run_docker_smoke and d.run_spring_browser_e2e)
+
+    def test_docs_only_pr_skips_heavy_runtime_shards(self) -> None:
+        d = ci_scope.classify_ci_scope(["docs/README.md", "AGENTS.md"], event_name="pull_request")
+        self.assertEqual(d.mode, "scoped_pr")
+        self.assertTrue(d.run_fe_static)
+        self.assertFalse(d.run_e2e_runtime)
+        self.assertFalse(d.run_docker_smoke)
+        self.assertFalse(d.run_spring_browser_e2e)
+        self.assertFalse(d.run_java_mysql)
+
+    def test_pure_frontend_pr_runs_fe_and_e2e_but_skips_mysql_and_docker(self) -> None:
+        d = ci_scope.classify_ci_scope(["clients/admin-web/src/pages/Products.tsx"], event_name="pull_request")
+        self.assertEqual(d.mode, "scoped_pr")
+        self.assertTrue(d.run_fe_static)
+        self.assertTrue(d.run_e2e_runtime)
+        self.assertFalse(d.run_docker_smoke)
+        self.assertFalse(d.run_spring_browser_e2e)
+        self.assertFalse(d.run_java_mysql)
+
+    def test_deploy_only_pr_runs_static_and_docker_smoke(self) -> None:
+        d = ci_scope.classify_ci_scope(["deploy/nginx-cdn-oss.conf"], event_name="pull_request")
+        self.assertEqual(d.mode, "scoped_pr")
+        self.assertTrue(d.run_fe_static)
+        self.assertTrue(d.run_docker_smoke)
+        self.assertFalse(d.run_java_mysql)
+        self.assertFalse(d.run_e2e_runtime)
+
+    def test_java_change_forces_full_five_shards(self) -> None:
+        d = ci_scope.classify_ci_scope(["market-case/src/main/java/com/yifulu/market/cases/OrderCases.java"], event_name="pull_request")
+        self.assertEqual(d.mode, "full")
+        self.assertTrue(d.run_java_mysql and d.run_spring_browser_e2e and d.run_docker_smoke)
+
+
+class ParallelPythonTestRunnerTests(unittest.TestCase):
+    def test_discovers_repo_python_tests(self) -> None:
+        found = py_par.discover_test_files(REPO_ROOT)
+        self.assertGreaterEqual(len(found), 10)
+        self.assertIn("verification/python/test_ci_scope_and_parallel.py", found)
+
+    def test_parallel_runner_passes_all_green_and_fails_on_counterexample(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="yifulu-py-par-") as tmp:
+            root = pathlib.Path(tmp)
+            tdir = root / "tests"
+            tdir.mkdir()
+            (tdir / "test_ok_a.py").write_text(
+                "import unittest\nclass A(unittest.TestCase):\n    def test_ok(self): self.assertEqual(1+1, 2)\n",
+                encoding="utf-8",
+            )
+            (tdir / "test_ok_b.py").write_text(
+                "import unittest\nclass B(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n",
+                encoding="utf-8",
+            )
+            rc, results, _ = py_par.run_parallel(["tests/test_ok_a.py", "tests/test_ok_b.py"], root, jobs=2)
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(results), 2)
+
+            (tdir / "test_bad.py").write_text(
+                "import unittest\nclass Bad(unittest.TestCase):\n    def test_fail(self): self.assertEqual(1, 2)\n",
+                encoding="utf-8",
+            )
+            rc_bad, bad_results, _ = py_par.run_parallel(
+                ["tests/test_ok_a.py", "tests/test_bad.py"], root, jobs=2
+            )
+            self.assertNotEqual(rc_bad, 0)
+            codes = {rel: code for rel, code, _, _ in bad_results}
+            self.assertEqual(codes["tests/test_ok_a.py"], 0)
+            self.assertNotEqual(codes["tests/test_bad.py"], 0)
+
+
+class SuperCiWorkflowGuardTests(unittest.TestCase):
+    def test_security_and_nightly_workflows_enforce_guardrails_without_self_hosted(self) -> None:
+        sec = (REPO_ROOT / ".github" / "workflows" / "security-gate.yml").read_text(encoding="utf-8")
+        nightly = (REPO_ROOT / ".github" / "workflows" / "nightly-chaos-and-dr.yml").read_text(encoding="utf-8")
+        qg = (REPO_ROOT / ".github" / "workflows" / "quality-gate.yml").read_text(encoding="utf-8")
+
+        self.assertIn("ghcr.io/gitleaks/gitleaks", sec)
+        self.assertIn("ghcr.io/aquasecurity/trivy", sec)
+        self.assertIn("cyclonedx", sec)
+        self.assertNotIn("self-hosted", sec)
+
+        self.assertIn("cron:", nightly)
+        self.assertIn("verification.fuzzer", nightly)
+        self.assertIn("mvn -B -ntp -T 1C -Pmysql-it clean verify", nightly)
+        self.assertNotIn("self-hosted", nightly)
+
+        self.assertIn("detect-scope:", qg)
+        self.assertIn("tools/ci_scope.py", qg)
+        self.assertIn("Quality Gate Dashboard", qg)
+
+
+if __name__ == "__main__":
+    unittest.main()
