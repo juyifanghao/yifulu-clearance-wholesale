@@ -126,9 +126,10 @@ jobs:
         with:
           name: qg-summary-client-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 1
+          if-no-files-found: error
           path: verification/results/client-summary.json
 
-  # --- 并行分片 2：真实本地 HTTP 宿主验收 + 无头 Chrome 行为级 E2E ---
+  # --- 并行分片 2：核心行为与契约零漂移（单次 verify.py）+ 真实本地 HTTP 宿主验收 + 无头 Chrome E2E ---
   gate-e2e-runtime:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -162,20 +163,36 @@ jobs:
       - name: Build deployable live console
         run: python tools/build_console.py
 
+      - name: Verify core behavior and generated contracts
+        run: python tools/verify.py
+
+      - name: Fail when tracked generated artifacts changed
+        run: |
+          git diff --exit-code -- \
+            docs/api/openapi.json \
+            docs/api/command-registry.json \
+            clients/admin-web/src/generated/contracts.ts \
+            clients/mini-program/generated/commands.js \
+            tools/legacy-operator/contracts.js
+
       - name: Verify real local HTTP host and restart recovery
         run: python tools/http_acceptance.py --spawn
 
       - name: Verify headless Chrome E2E on local file host
         run: node verification/js/live-behavioral-e2e.cjs --spawn
 
-      - name: Upload HTTP and browser E2E summaries for aggregator delivery check
+      - name: Upload core, HTTP, browser E2E summaries and .build for aggregator delivery check
         uses: actions/upload-artifact@v4
         with:
           name: qg-summary-e2e-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 1
+          include-hidden-files: true
+          if-no-files-found: error
           path: |
+            verification/results/core-summary.json
             verification/results/http-summary.json
             verification/results/browser-e2e-summary.json
+            .build/
 
       - name: Upload E2E failure diagnostics
         if: failure()
@@ -187,7 +204,7 @@ jobs:
           path: |
             verification/results/
 
-  # --- 并行分片 3：生产 Docker 镜像构建与容器安全冒烟 ---
+  # --- 并行分片 3：生产 Docker 镜像构建（GHA 层缓存）与容器安全冒烟 ---
   gate-docker-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -215,7 +232,20 @@ jobs:
           cache: pip
           cache-dependency-path: tools/requirements.txt
 
-      - name: Build production Docker image and verify hardened container runtime
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build production Docker image with GHA layer cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: yifulu-clearance-wholesale:ci-smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify hardened container runtime against MySQL 8.4
         env:
           ALLOW_TEST_DATABASE: "true"
           MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
@@ -226,10 +256,95 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y default-mysql-client
           fi
-          docker build -t yifulu-clearance-wholesale:ci-smoke .
           python tools/docker_smoke.py --image yifulu-clearance-wholesale:ci-smoke
 
-  # --- 并行分片 4：核心契约验证 + 真库 MySQL 8.4 Maven 全量验证 + 交付门禁 ---
+  # --- 并行分片 4：Spring Boot fat-jar + MySQL 8.4 + 无头 Chrome 全链路 E2E（独立拆分以缩短关键路径） ---
+  gate-spring-mysql-browser-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: yifulu_market_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: clients/admin-web/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+
+      - name: Build deployable live console
+        run: python tools/build_console.py
+
+      - name: Initialize isolated MySQL schema
+        env:
+          MYSQL_PWD: root
+        run: |
+          if ! command -v mysql >/dev/null 2>&1 || ! command -v mysqldump >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y default-mysql-client
+          fi
+          mapfile -t migrations < <(find db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
+          for migration in "${migrations[@]}"; do
+            echo "Applying $migration"
+            mysql -h 127.0.0.1 -uroot --default-character-set=utf8mb4 yifulu_market_test < "$migration"
+          done
+
+      - name: Verify Spring fat-jar + MySQL 8.4 + headless Chrome full-stack E2E
+        env:
+          ALLOW_TEST_DATABASE: "true"
+          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+          MYSQL_TEST_USER: root
+          MYSQL_TEST_PASSWORD: root
+        run: mvn -B -ntp -T 1C -Pmysql-browser-e2e clean verify
+
+      - name: Upload Spring-MySQL browser E2E summary for aggregator delivery check
+        uses: actions/upload-artifact@v4
+        with:
+          name: qg-summary-spring-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 1
+          if-no-files-found: error
+          path: verification/results/browser-spring-mysql-e2e-summary.json
+
+      - name: Upload Spring-MySQL E2E failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-gate-spring-e2e-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            verification/results/
+            market-app/target/failsafe-reports/
+
+  # --- 并行分片 5：全量 Surefire 单测 + 37 项真库 MySQL 8.4 IT（与分片 4 互补覆盖 100% IT） ---
   gate-java-mysql-it:
     # PR / push 事件没有 inputs，始终走 GitHub 托管机器；
     # 只有手动触发并显式选择 thinkpad 时才派发到本地自托管 Runner。
@@ -279,18 +394,6 @@ jobs:
       - name: Build deployable live console
         run: python tools/build_console.py
 
-      - name: Verify core behavior and generated contracts
-        run: python tools/verify.py
-
-      - name: Fail when tracked generated artifacts changed
-        run: |
-          git diff --exit-code -- \
-            docs/api/openapi.json \
-            docs/api/command-registry.json \
-            clients/admin-web/src/generated/contracts.ts \
-            clients/mini-program/generated/commands.js \
-            tools/legacy-operator/contracts.js
-
       - name: Initialize isolated MySQL schema
         env:
           MYSQL_PWD: root
@@ -305,26 +408,21 @@ jobs:
             mysql -h 127.0.0.1 -uroot --default-character-set=utf8mb4 yifulu_market_test < "$migration"
           done
 
-      - name: Verify Spring application, real MySQL ITs, and full-stack E2E
+      - name: Verify Spring application, all Surefire unit tests, and 37 real MySQL ITs
         env:
           ALLOW_TEST_DATABASE: "true"
           MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
           MYSQL_TEST_USER: root
           MYSQL_TEST_PASSWORD: root
-        run: mvn -B -ntp -Pmysql-it clean verify
+        run: mvn -B -ntp -T 1C -Pmysql-it-core clean verify
 
-      - name: Upload core verification reports and classes for aggregator delivery check
+      - name: Upload Surefire reports for aggregator delivery check
         uses: actions/upload-artifact@v4
         with:
-          name: qg-summary-java-${{ github.run_id }}-${{ github.run_attempt }}
+          name: qg-summary-surefire-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 1
-          include-hidden-files: true
           if-no-files-found: error
-          path: |
-            verification/results/core-summary.json
-            verification/results/browser-spring-mysql-e2e-summary.json
-            market-app/target/surefire-reports/
-            .build/
+          path: market-app/target/surefire-reports/
 
       - name: Upload failure diagnostics and test reports
         if: failure()
@@ -340,7 +438,7 @@ jobs:
 
   # --- 聚合必过门禁（保持分支保护检查名 `quality-gate` 与下游 `sync-apifox` 零改动兼容） ---
   quality-gate:
-    needs: [gate-fe-and-static, gate-e2e-runtime, gate-docker-smoke, gate-java-mysql-it]
+    needs: [gate-fe-and-static, gate-e2e-runtime, gate-docker-smoke, gate-spring-mysql-browser-e2e, gate-java-mysql-it]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -349,13 +447,15 @@ jobs:
     steps:
       - name: Verify all parallel quality-gate shards succeeded
         run: |
-          echo "gate-fe-and-static: ${{ needs.gate-fe-and-static.result }}"
-          echo "gate-e2e-runtime:   ${{ needs.gate-e2e-runtime.result }}"
-          echo "gate-docker-smoke:  ${{ needs.gate-docker-smoke.result }}"
-          echo "gate-java-mysql-it: ${{ needs.gate-java-mysql-it.result }}"
+          echo "gate-fe-and-static:            ${{ needs.gate-fe-and-static.result }}"
+          echo "gate-e2e-runtime:              ${{ needs.gate-e2e-runtime.result }}"
+          echo "gate-docker-smoke:             ${{ needs.gate-docker-smoke.result }}"
+          echo "gate-spring-mysql-browser-e2e: ${{ needs.gate-spring-mysql-browser-e2e.result }}"
+          echo "gate-java-mysql-it:            ${{ needs.gate-java-mysql-it.result }}"
           if [ "${{ needs.gate-fe-and-static.result }}" != "success" ] \
             || [ "${{ needs.gate-e2e-runtime.result }}" != "success" ] \
             || [ "${{ needs.gate-docker-smoke.result }}" != "success" ] \
+            || [ "${{ needs.gate-spring-mysql-browser-e2e.result }}" != "success" ] \
             || [ "${{ needs.gate-java-mysql-it.result }}" != "success" ]; then
             echo "One or more parallel quality-gate shards failed." >&2
             exit 1
@@ -396,17 +496,23 @@ jobs:
           name: qg-summary-client-${{ github.run_id }}-${{ github.run_attempt }}
           path: verification/results
 
-      - name: Download HTTP and browser E2E summaries into verification/results
+      - name: Download Spring-MySQL browser E2E summary into verification/results
+        uses: actions/download-artifact@v4
+        with:
+          name: qg-summary-spring-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: verification/results
+
+      - name: Download core/HTTP/E2E summaries and .build into repository root
         uses: actions/download-artifact@v4
         with:
           name: qg-summary-e2e-${{ github.run_id }}-${{ github.run_attempt }}
-          path: verification/results
+          path: .
 
-      - name: Download Java verification reports and .build into repository root
+      - name: Download Surefire reports into market-app/target/surefire-reports
         uses: actions/download-artifact@v4
         with:
-          name: qg-summary-java-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .
+          name: qg-summary-surefire-${{ github.run_id }}-${{ github.run_attempt }}
+          path: market-app/target/surefire-reports
 
       - name: Check generated delivery artifacts and unified runtime summaries
         run: python tools/check_delivery.py

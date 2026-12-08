@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """离线静态、契约同步与可选运行态结果校验（显式 UTF-8，零并行分支冲突；非 Spring/MySQL/WXML 编译器）。"""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import argparse, ast, datetime, hashlib, json, os, re, shutil, subprocess, sys, xml.etree.ElementTree as ET
 
@@ -628,18 +629,22 @@ def main() -> int:
             continue
         check('XML ' + str(p.relative_to(R)), lambda p=p: ET.fromstring(p.read_text(encoding='utf-8')))
 
-    for p in sorted(files('.js') + files('.cjs')):
-        check(
-            'JS ' + str(p.relative_to(R)),
-            lambda p=p: subprocess.run(
+    js_files = sorted(files('.js') + files('.cjs'))
+    def _check_js_file(p):
+        try:
+            subprocess.run(
                 ['node', '--check', str(p)],
                 check=True,
                 capture_output=True,
                 text=True,
                 encoding='utf-8',
                 errors='replace',
-            ),
-        )
+            )
+            return {'name': 'JS ' + str(p.relative_to(R)), 'result': 'PASS'}
+        except Exception as e:
+            return {'name': 'JS ' + str(p.relative_to(R)), 'result': 'FAIL', 'error': str(e)}
+    with ThreadPoolExecutor(max_workers=min(8, max(1, os.cpu_count() or 4))) as pool:
+        results.extend(pool.map(_check_js_file, js_files))
 
     for p in files('.py'):
         check('Python ' + str(p.relative_to(R)), lambda p=p: ast.parse(p.read_text(encoding='utf-8')))
