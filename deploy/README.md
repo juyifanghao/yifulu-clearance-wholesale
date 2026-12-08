@@ -8,8 +8,8 @@
 
 | 文件 | 用途 | 核心安全基线 |
 | --- | --- | --- |
-| `deploy/Dockerfile` | 多阶段构建（Maven/JDK 17 编译 + JRE 17 运行） | 非 root 用户 `yifulu`、`-XX:MaxRAMPercentage=75.0`、`-Duser.timezone=UTC`、`SIGTERM` 优雅停机、`/api/health` 健康检查 |
-| `deploy/docker-compose.prod.yml` | 双实例 `app-1`/`app-2` + `nginx` 生产编排模板 | 全部密钥与连接串强制 `${VAR:?must be set}` 注入，**零明文默认密码**、只读根文件系统、`no-new-privileges` |
+| `deploy/Dockerfile` | 多阶段构建（Maven/JDK 17 编译 + JRE 17 运行） | 非 root 用户 `yifulu`（UID/GID `10001`）、`JAVA_TOOL_OPTIONS` `-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError`、`-Duser.timezone=UTC`、`SIGTERM` 优雅停机、`/api/health` 健康检查 |
+| `deploy/docker-compose.prod.yml` | 双实例 `app-1`/`app-2` + `nginx` 生产编排模板 | 全部敏感密钥强制 `${VAR:?must be set}` 注入，**零明文默认密码**、`user: "10001:10001"`、`cap_drop: [ALL]`、`pids_limit: 256`、`noexec,nosuid,nodev` tmpfs、只读根文件系统、`no-new-privileges` |
 | `deploy/nginx-cdn-oss.conf` | TLS 终止、严格 CSP、API 反代与 OSS WebP 透传 | TLS 1.2+/1.3、HSTS、零 `'unsafe-inline'` 脚本 CSP、`limit_req_zone`、`/api/` 透传追踪头、公有图 WebP + `Vary: Accept` |
 
 ---
