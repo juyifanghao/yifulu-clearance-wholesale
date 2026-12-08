@@ -195,9 +195,11 @@ class RefactorWavePlanValidationTests(unittest.TestCase):
         qg = (REPO_ROOT / ".github" / "workflows" / "quality-gate.yml").read_text(encoding="utf-8")
         self.assertIn("include-hidden-files: true", qg)
         self.assertIn("path: verification/results", qg)
+        self.assertIn("path: market-app/target/surefire-reports", qg)
+        self.assertIn("docker/build-push-action@v6", qg)
         self.assertIn("if: always() && !cancelled()", qg)
         self.assertGreaterEqual(qg.count("python -m pip install -r tools/requirements.txt"), 3)
-        self.assertGreaterEqual(qg.count("cache: maven"), 2)
+        self.assertGreaterEqual(qg.count("cache: maven"), 3)
 
 
 class RealGitWaveOrchestratorTests(unittest.TestCase):

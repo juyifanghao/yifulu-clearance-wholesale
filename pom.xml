@@ -82,4 +82,26 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!-- Dedicated CI shard profile: Spring Boot + MySQL + Chrome E2E runs in parallel with mysql-it-core
+         so all 7 modules' Surefire unit tests execute exactly once in gate-java-mysql-it without duplication. -->
+    <profile>
+      <id>mysql-browser-e2e</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <excludes>
+                <exclude>**/*.java</exclude>
+              </excludes>
+              <failIfNoTests>false</failIfNoTests>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

@@ -134,8 +134,19 @@ class DockerSmokeUnitTests(unittest.TestCase):
         self.assertIn("cache: maven", qg)
         self.assertIn('node-version: "22"', qg)
         self.assertIn("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}", qg)
-        self.assertEqual(qg.count("mvn -B -ntp"), 1, "Quality Gate must run Maven verify once without duplicate Surefire passes")
-        self.assertIn("mvn -B -ntp -Pmysql-it clean verify", qg)
+        self.assertEqual(
+            qg.count("mvn -B -ntp"),
+            2,
+            "Quality Gate must split Maven verify across exact complementary shards (mysql-it-core + mysql-browser-e2e)",
+        )
+        self.assertIn("mvn -B -ntp -T 1C -Pmysql-it-core clean verify", qg)
+        self.assertIn("mvn -B -ntp -T 1C -Pmysql-browser-e2e clean verify", qg)
+        app_pom = (ROOT / "market-app" / "pom.xml").read_text(encoding="utf-8")
+        self.assertIn("<id>mysql-it</id>", app_pom)
+        self.assertIn("<id>mysql-it-core</id>", app_pom)
+        self.assertIn("<exclude>**/SpringMySqlBrowserE2EIT.java</exclude>", app_pom)
+        self.assertIn("<id>mysql-browser-e2e</id>", app_pom)
+        self.assertIn("<include>**/SpringMySqlBrowserE2EIT.java</include>", app_pom)
         self.assertIn("node verification/js/live-behavioral-e2e.cjs --spawn", qg)
         self.assertIn("python tools/docker_smoke.py", qg)
         self.assertIn("uses: actions/upload-artifact@v4", qg)
