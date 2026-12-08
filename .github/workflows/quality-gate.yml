@@ -21,44 +21,55 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # --- 并行分片 1：前端构建/单测/架构门禁 + Python 治理测试 + 可读性棘轮 + 客户端契约 ---
-  gate-fe-and-static:
+  # --- 前置智能范围探测（~8 秒）：main push / 手动触发 / 高风险改动强制 5 路全跑；纯文档/纯前端 PR 自动跳过无关重分片 ---
+  detect-scope:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     outputs:
-      openapi_changed: ${{ steps.detect-openapi.outputs.changed }}
+      mode: ${{ steps.scope.outputs.mode }}
+      reason: ${{ steps.scope.outputs.reason }}
+      run_fe_static: ${{ steps.scope.outputs.run_fe_static }}
+      run_e2e_runtime: ${{ steps.scope.outputs.run_e2e_runtime }}
+      run_docker_smoke: ${{ steps.scope.outputs.run_docker_smoke }}
+      run_spring_browser_e2e: ${{ steps.scope.outputs.run_spring_browser_e2e }}
+      run_java_mysql: ${{ steps.scope.outputs.run_java_mysql }}
+      openapi_changed: ${{ steps.scope.outputs.openapi_changed }}
+      changed_count: ${{ steps.scope.outputs.changed_count }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Detect docs/api/openapi.json change on main push
-        id: detect-openapi
+      - name: Classify changed files and shard execution plan
+        id: scope
         run: |
-          if [ "${{ github.event_name }}" != "push" ] || [ "${{ github.ref }}" != "refs/heads/main" ]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          BEFORE="${{ github.event.before }}"
-          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 origin "$BEFORE" 2>/dev/null || git fetch --no-tags --unshallow 2>/dev/null || true
-          fi
-          if git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-            if git diff --name-only "$BEFORE" "$GITHUB_SHA" -- docs/api/openapi.json | grep -qx 'docs/api/openapi.json'; then
-              echo "changed=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "changed=false" >> "$GITHUB_OUTPUT"
-            fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+            HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            BASE_SHA="${{ github.event.before }}"
+            HEAD_SHA="${{ github.sha }}"
           else
-            if git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" -- docs/api/openapi.json | grep -qx 'docs/api/openapi.json'; then
-              echo "changed=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "changed=false" >> "$GITHUB_OUTPUT"
-            fi
+            BASE_SHA=""
+            HEAD_SHA="HEAD"
           fi
+          python3 tools/ci_scope.py \
+            --event-name "${{ github.event_name }}" \
+            --ref "${{ github.ref }}" \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+
+  # --- 并行分片 1：前端构建/单测/架构门禁 + 多进程并发 Python 治理测试 + 可读性棘轮 + 客户端契约 ---
+  gate-fe-and-static:
+    needs: [detect-scope]
+    if: needs.detect-scope.outputs.run_fe_static == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Set up Java 17
         uses: actions/setup-java@v5
@@ -89,8 +100,8 @@ jobs:
       - name: Verify frontend architecture, checkJs, and unit gates
         run: npm --prefix clients/admin-web run test:fe-all
 
-      - name: Verify Python collaboration and automation tests
-        run: python -m unittest discover -s verification/python -p "test_*.py" -v
+      - name: Verify Python collaboration and automation tests (multi-process parallel)
+        run: python tools/run_python_tests_parallel.py
 
       - name: Verify readability ratchet gate
         run: |
@@ -131,6 +142,8 @@ jobs:
 
   # --- 并行分片 2：核心行为与契约零漂移（单次 verify.py）+ 真实本地 HTTP 宿主验收 + 无头 Chrome E2E ---
   gate-e2e-runtime:
+    needs: [detect-scope]
+    if: needs.detect-scope.outputs.run_e2e_runtime == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -206,6 +219,8 @@ jobs:
 
   # --- 并行分片 3：生产 Docker 镜像构建（GHA 层缓存）与容器安全冒烟 ---
   gate-docker-smoke:
+    needs: [detect-scope]
+    if: needs.detect-scope.outputs.run_docker_smoke == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -258,8 +273,10 @@ jobs:
           fi
           python tools/docker_smoke.py --image yifulu-clearance-wholesale:ci-smoke
 
-  # --- 并行分片 4：Spring Boot fat-jar + MySQL 8.4 + 无头 Chrome 全链路 E2E（独立拆分以缩短关键路径） ---
+  # --- 并行分片 4：Spring Boot fat-jar + MySQL 8.4 + 无头 Chrome 全链路 E2E ---
   gate-spring-mysql-browser-e2e:
+    needs: [detect-scope]
+    if: needs.detect-scope.outputs.run_spring_browser_e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -346,6 +363,8 @@ jobs:
 
   # --- 并行分片 5：全量 Surefire 单测 + 37 项真库 MySQL 8.4 IT（与分片 4 互补覆盖 100% IT） ---
   gate-java-mysql-it:
+    needs: [detect-scope]
+    if: needs.detect-scope.outputs.run_java_mysql == 'true'
     # PR / push 事件没有 inputs，始终走 GitHub 托管机器；
     # 只有手动触发并显式选择 thinkpad 时才派发到本地自托管 Runner。
     runs-on: ${{ inputs.runner == 'thinkpad' && fromJSON('["self-hosted","linux","x64","thinkpad-e565"]') || 'ubuntu-latest' }}
@@ -436,30 +455,62 @@ jobs:
             market-app/target/surefire-reports/
             market-app/target/failsafe-reports/
 
-  # --- 聚合必过门禁（保持分支保护检查名 `quality-gate` 与下游 `sync-apifox` 零改动兼容） ---
+  # --- 聚合必过门禁（严格 fail-closed 校对每个分片 + 中文战报 + 保持分支保护与 sync-apifox 零改动兼容） ---
   quality-gate:
-    needs: [gate-fe-and-static, gate-e2e-runtime, gate-docker-smoke, gate-spring-mysql-browser-e2e, gate-java-mysql-it]
+    needs: [detect-scope, gate-fe-and-static, gate-e2e-runtime, gate-docker-smoke, gate-spring-mysql-browser-e2e, gate-java-mysql-it]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      openapi_changed: ${{ needs.gate-fe-and-static.outputs.openapi_changed }}
+      openapi_changed: ${{ needs.detect-scope.outputs.openapi_changed }}
     steps:
-      - name: Verify all parallel quality-gate shards succeeded
+      - name: Verify required shards succeeded (fail-closed) and publish Chinese CI dashboard
         run: |
-          echo "gate-fe-and-static:            ${{ needs.gate-fe-and-static.result }}"
-          echo "gate-e2e-runtime:              ${{ needs.gate-e2e-runtime.result }}"
-          echo "gate-docker-smoke:             ${{ needs.gate-docker-smoke.result }}"
-          echo "gate-spring-mysql-browser-e2e: ${{ needs.gate-spring-mysql-browser-e2e.result }}"
-          echo "gate-java-mysql-it:            ${{ needs.gate-java-mysql-it.result }}"
-          if [ "${{ needs.gate-fe-and-static.result }}" != "success" ] \
-            || [ "${{ needs.gate-e2e-runtime.result }}" != "success" ] \
-            || [ "${{ needs.gate-docker-smoke.result }}" != "success" ] \
-            || [ "${{ needs.gate-spring-mysql-browser-e2e.result }}" != "success" ] \
-            || [ "${{ needs.gate-java-mysql-it.result }}" != "success" ]; then
-            echo "One or more parallel quality-gate shards failed." >&2
-            exit 1
+          check_shard() {
+            local name="$1"
+            local required="$2"
+            local actual="$3"
+            if [ "$required" = "true" ]; then
+              if [ "$actual" != "success" ]; then
+                echo "FAIL: required shard $name finished with '$actual'" >&2
+                return 1
+              fi
+            else
+              if [ "$actual" != "skipped" ] && [ "$actual" != "success" ]; then
+                echo "FAIL: skipped-eligible shard $name finished unexpectedly with '$actual'" >&2
+                return 1
+              fi
+            fi
+            return 0
+          }
+
+          STATUS=0
+          if [ "${{ needs.detect-scope.result }}" != "success" ]; then
+            echo "FAIL: detect-scope failed (${{ needs.detect-scope.result }})" >&2
+            STATUS=1
           fi
+          check_shard "gate-fe-and-static"            "${{ needs.detect-scope.outputs.run_fe_static }}"          "${{ needs.gate-fe-and-static.result }}" || STATUS=1
+          check_shard "gate-e2e-runtime"              "${{ needs.detect-scope.outputs.run_e2e_runtime }}"        "${{ needs.gate-e2e-runtime.result }}" || STATUS=1
+          check_shard "gate-docker-smoke"             "${{ needs.detect-scope.outputs.run_docker_smoke }}"       "${{ needs.gate-docker-smoke.result }}" || STATUS=1
+          check_shard "gate-spring-mysql-browser-e2e" "${{ needs.detect-scope.outputs.run_spring_browser_e2e }}" "${{ needs.gate-spring-mysql-browser-e2e.result }}" || STATUS=1
+          check_shard "gate-java-mysql-it"            "${{ needs.detect-scope.outputs.run_java_mysql }}"         "${{ needs.gate-java-mysql-it.result }}" || STATUS=1
+
+          {
+            echo "## 质量门禁战报（Quality Gate Dashboard）"
+            echo ""
+            echo "- **模式**：\`${{ needs.detect-scope.outputs.mode }}\`（改动文件数：${{ needs.detect-scope.outputs.changed_count }}）"
+            echo "- **判定原因**：${{ needs.detect-scope.outputs.reason }}"
+            echo ""
+            echo "| 并行分片 | 本次是否必跑 | 执行结果 |"
+            echo "| :--- | :---: | :---: |"
+            echo "| \`gate-fe-and-static\`（前端/多进程Python/棘轮/契约） | \`${{ needs.detect-scope.outputs.run_fe_static }}\` | \`${{ needs.gate-fe-and-static.result }}\` |"
+            echo "| \`gate-e2e-runtime\`（verify.py + HTTP + Chrome E2E） | \`${{ needs.detect-scope.outputs.run_e2e_runtime }}\` | \`${{ needs.gate-e2e-runtime.result }}\` |"
+            echo "| \`gate-docker-smoke\`（Buildx 缓存镜像 + 安全冒烟） | \`${{ needs.detect-scope.outputs.run_docker_smoke }}\` | \`${{ needs.gate-docker-smoke.result }}\` |"
+            echo "| \`gate-spring-mysql-browser-e2e\`（Spring+MySQL+Chrome） | \`${{ needs.detect-scope.outputs.run_spring_browser_e2e }}\` | \`${{ needs.gate-spring-mysql-browser-e2e.result }}\` |"
+            echo "| \`gate-java-mysql-it\`（134 Surefire + 37 MySQL IT） | \`${{ needs.detect-scope.outputs.run_java_mysql }}\` | \`${{ needs.gate-java-mysql-it.result }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          exit "$STATUS"
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -491,31 +542,40 @@ jobs:
           npm --prefix clients/admin-web ci
 
       - name: Download client verification summary into verification/results
+        if: needs.detect-scope.outputs.run_fe_static == 'true'
         uses: actions/download-artifact@v4
         with:
           name: qg-summary-client-${{ github.run_id }}-${{ github.run_attempt }}
           path: verification/results
 
       - name: Download Spring-MySQL browser E2E summary into verification/results
+        if: needs.detect-scope.outputs.run_spring_browser_e2e == 'true'
         uses: actions/download-artifact@v4
         with:
           name: qg-summary-spring-e2e-${{ github.run_id }}-${{ github.run_attempt }}
           path: verification/results
 
       - name: Download core/HTTP/E2E summaries and .build into repository root
+        if: needs.detect-scope.outputs.run_e2e_runtime == 'true'
         uses: actions/download-artifact@v4
         with:
           name: qg-summary-e2e-${{ github.run_id }}-${{ github.run_attempt }}
           path: .
 
       - name: Download Surefire reports into market-app/target/surefire-reports
+        if: needs.detect-scope.outputs.run_java_mysql == 'true'
         uses: actions/download-artifact@v4
         with:
           name: qg-summary-surefire-${{ github.run_id }}-${{ github.run_attempt }}
           path: market-app/target/surefire-reports
 
       - name: Check generated delivery artifacts and unified runtime summaries
-        run: python tools/check_delivery.py
+        run: |
+          if [ "${{ needs.detect-scope.outputs.mode }}" = "scoped_pr" ]; then
+            python tools/check_delivery.py --scoped-skip-runtime
+          else
+            python tools/check_delivery.py
+          fi
 
   sync-apifox:
     needs: quality-gate

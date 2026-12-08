@@ -86,7 +86,7 @@ def check_contracts_and_sdd():
 
 def check_http_contract_coverage(require_results):
     command = [sys.executable, str(R / 'tools/check_response_coverage.py')]
-    if require_results or os.environ.get('CI', '').lower() == 'true':
+    if require_results:
         reports = str(R / 'market-app/target/surefire-reports')
         subprocess.run(command + ['--reports', reports, '--classes', str(R / '.build')], cwd=R, check=True)
         subprocess.run([sys.executable, str(R / 'tools/check_command_http_matrix.py'), '--reports', reports],
@@ -615,11 +615,16 @@ def main() -> int:
         action='store_true',
         help='允许 summary 来自不同 commit（仅本地调试；CI 不要使用）',
     )
+    parser.add_argument(
+        '--scoped-skip-runtime',
+        action='store_true',
+        help='仅限 CI detect-scope 明确判定为非全量 PR 时跳过未执行分片的运行态 summary 强校验（main push 严禁开启）',
+    )
     args = parser.parse_args()
     is_ci = os.environ.get('CI', '').lower() == 'true'
-    require_results = args.require_results or is_ci
-    require_browser = args.require_browser or is_ci
-    require_spring_mysql_browser = args.require_spring_mysql_browser or is_ci
+    require_results = False if args.scoped_skip_runtime else (args.require_results or is_ci)
+    require_browser = False if args.scoped_skip_runtime else (args.require_browser or is_ci)
+    require_spring_mysql_browser = False if args.scoped_skip_runtime else (args.require_spring_mysql_browser or is_ci)
 
     for p in files('.json'):
         check('JSON ' + str(p.relative_to(R)), lambda p=p: json.loads(p.read_text(encoding='utf-8')))
@@ -669,7 +674,7 @@ def main() -> int:
     check('Mini-program JS contains zero raw UTC timestamp slices', check_mini_program_utc_slice_hygiene)
     check('Verification suites contain unique test IDs', check_unique_verification_test_ids)
     check('Agent instruction size ratchet, phantom symbols, and active doc links', check_agent_doc_hygiene)
-    check('HTTP route, actor and response coverage', lambda: check_http_contract_coverage(args.require_results))
+    check('HTTP route, actor and response coverage', lambda: check_http_contract_coverage(require_results))
     check('OpenAPI commands / paths / SDD registry sync', check_contracts_and_sdd)
     check(
         'Documented baseline counts match contracts and app config',

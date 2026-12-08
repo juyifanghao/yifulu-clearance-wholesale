@@ -1,0 +1,15 @@
+title = "Yifulu B2B Platform Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic test fixtures, example templates, and documentation placeholders only"
+paths = [
+  '''^.*\.example(\..+)?$''',
+  '''^config/.*\.example\.json$''',
+  '''^docs/.*$''',
+  '''^verification/.*$''',
+  '''^market-.*/src/test/.*$''',
+  '''^clients/admin-web/src/mock\.ts$''',
+]

@@ -67,5 +67,6 @@ jobs:
           verification/python/test_git_collaboration.py
           verification/python/test_pre_pr_check.py
           verification/python/test_refactor_wave.py
+          verification/python/test_ci_scope_and_parallel.py
           verification/python/test_readability_ratchet.py
           verification/python/test_sync_apifox.py
