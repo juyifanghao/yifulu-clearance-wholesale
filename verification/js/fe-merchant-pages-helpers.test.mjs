@@ -1590,3 +1590,4 @@ test("issue #299 MerchantDashboardPage & App.tsx: >100 products unloaded alert n
 import "./fe-wholesale-create-drawer.test.mjs";
 import "./fe-suppliers-page.test.mjs";
 import "./fe-inquiries-page.test.mjs";
+import "./fe-merchant-live-reset-race.test.mjs";
