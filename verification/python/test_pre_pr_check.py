@@ -149,6 +149,86 @@ class PrePrCheckTest(unittest.TestCase):
         self.assertIn("readability-ratchet", java_names)
         self.assertIn("readability-ratchet", fe_names)
 
+    def test_l1_tier_targets_touched_maven_modules_fe_fast_checks_and_python_tests(self) -> None:
+        java_scope = pre_pr_check.classify_changes([
+            "market-case/src/main/java/com/yifulu/market/cases/OrderCases.java",
+            "market-domain/src/main/java/com/yifulu/market/domain/order/Order.java",
+        ])
+        self.assertEqual(java_scope.java_modules, ("market-domain", "market-case"))
+        l1_java = pre_pr_check.build_plan(java_scope, tier="l1")
+        names = [s.name for s in l1_java]
+        self.assertEqual(names, ["worktree-overlap", "spotless-l1-check", "maven-l1-compile"])
+        compile_step = next(s for s in l1_java if s.name == "maven-l1-compile")
+        self.assertIn("-pl", compile_step.command)
+        self.assertIn("market-domain,market-case", compile_step.command)
+        self.assertIn("-am", compile_step.command)
+        self.assertIn("test-compile", compile_step.command)
+        self.assertEqual(compile_step.depends_on, ("spotless-l1-check",))
+
+        fe_scope = pre_pr_check.classify_changes(["clients/admin-web/src/pages/Products.tsx"])
+        l1_fe = [s.name for s in pre_pr_check.build_plan(fe_scope, tier="l1")]
+        self.assertEqual(l1_fe, ["worktree-overlap", "fe-l1-lint", "fe-l1-arch", "fe-l1-mp-checkjs"])
+
+        py_scope = pre_pr_check.classify_changes(["tools/pre_pr_check.py"])
+        self.assertEqual(py_scope.python_test_files, ("verification/python/test_pre_pr_check.py",))
+        l1_py = pre_pr_check.build_plan(py_scope, tier="l1")
+        py_step = next(s for s in l1_py if s.name == "python-l1-tests")
+        self.assertIn("verification/python/test_pre_pr_check.py", py_step.command)
+        self.assertNotIn("discover", py_step.command)
+
+    def test_l3_tier_matches_full_and_parallel_dag_respects_dependencies_and_fail_fast(self) -> None:
+        l3_plan = pre_pr_check.build_plan(pre_pr_check.classify_changes([]), tier="l3")
+        by_name = {s.name: s for s in l3_plan}
+        self.assertIn("maven-verify", by_name)
+        self.assertIn("http-acceptance", by_name)
+        self.assertIn("verify-contracts", by_name["generated-zero-drift"].depends_on)
+        self.assertIn("spotless-check", by_name["maven-verify"].depends_on)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            marker = tmp_path / "order.log"
+            steps = [
+                pre_pr_check.GateStep(
+                    name="root-a",
+                    command=(sys.executable, "-c", f"import pathlib; pathlib.Path({str(marker)!r}).open('a').write('A\\n')"),
+                    fix_hint="a",
+                ),
+                pre_pr_check.GateStep(
+                    name="root-b",
+                    command=(sys.executable, "-c", "import time; time.sleep(0.05)"),
+                    fix_hint="b",
+                ),
+                pre_pr_check.GateStep(
+                    name="child-after-a",
+                    command=(sys.executable, "-c", f"import pathlib; pathlib.Path({str(marker)!r}).open('a').write('C\\n')"),
+                    fix_hint="c",
+                    depends_on=("root-a",),
+                ),
+            ]
+            rc, results, _ = pre_pr_check.execute_plan(steps, tmp_path, jobs=3)
+            self.assertEqual(rc, 0)
+            self.assertEqual({r.name for r in results}, {"root-a", "root-b", "child-after-a"})
+            self.assertEqual(marker.read_text(encoding="utf-8").splitlines(), ["A", "C"])
+
+            fail_steps = [
+                pre_pr_check.GateStep(
+                    name="boom",
+                    command=(sys.executable, "-c", "import sys; sys.exit(2)"),
+                    fix_hint="fix boom",
+                ),
+                pre_pr_check.GateStep(
+                    name="dependent-skipped",
+                    command=(sys.executable, "-c", "print('should not run')"),
+                    fix_hint="skip",
+                    depends_on=("boom",),
+                ),
+            ]
+            rc_fail, fail_results, _ = pre_pr_check.execute_plan(fail_steps, tmp_path, jobs=2)
+            self.assertEqual(rc_fail, 2)
+            status_map = {r.name: r.status for r in fail_results}
+            self.assertEqual(status_map["boom"], "FAIL")
+            self.assertEqual(status_map["dependent-skipped"], "SKIP")
+
 
 if __name__ == "__main__":
     unittest.main()

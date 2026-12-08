@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
 """Unified local pre-PR fast gate mirroring GitHub Actions `pr-governance` and `quality-gate`.
 
-Run before `git push` or `gh pr create` to catch formatting, OpenAPI/client generation
-drift, baseline counts, ArchUnit/naming/migration-lock violations, and frontend/backend
-contract parity errors locally instead of waiting for remote CI bounce-backs.
+Supports a 3-tier verification funnel (`--tier l1|l2|l3`) and dependency-aware
+parallel DAG execution (`--jobs N`) so iterative refactoring stays fast without
+weakening any pre-merge quality bar:
+
+- `l1` (dev inner loop, <=15s target): touched-module Maven compile/spotless,
+  frontend lint + architecture/checkJs, and targeted Python unit tests.
+- `l2` (default PR-ready local CI mirror): all diff-scoped CI mirror gates run
+  concurrently respecting dependency edges.
+- `l3` (pre-merge full verification, equivalent to `--full`): all gates plus
+  `mvn clean verify` and `http_acceptance.py --spawn`.
 """
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 import dataclasses
+import json
 import os
 import pathlib
 import shutil
@@ -32,6 +41,32 @@ TRACKED_GENERATED_ARTIFACTS = (
     "tools/legacy-operator/contracts.js",
 )
 
+MAVEN_MODULES = (
+    "market-types",
+    "market-api",
+    "market-domain",
+    "market-case",
+    "market-infrastructure",
+    "market-trigger",
+    "market-app",
+)
+
+TOOL_TO_PYTHON_TESTS: dict[str, tuple[str, ...]] = {
+    "tools/pre_pr_check.py": ("verification/python/test_pre_pr_check.py",),
+    "tools/git_policy.py": ("verification/python/test_git_collaboration.py",),
+    "tools/worktree.py": ("verification/python/test_git_collaboration.py",),
+    "tools/refactor_wave.py": ("verification/python/test_refactor_wave.py",),
+    "tools/docker_smoke.py": ("verification/python/test_docker_smoke.py",),
+    "tools/sync_apifox.py": ("verification/python/test_sync_apifox.py",),
+    "tools/check_readability_ratchet.py": ("verification/python/test_readability_ratchet.py",),
+    "tools/readability_java.py": ("verification/python/test_readability_java.py",),
+    "tools/readability_frontend.py": ("verification/python/test_readability_frontend.py",),
+    "tools/seed_demo.py": ("verification/python/test_seed_demo_idempotency.py",),
+    ".github/workflows/quality-gate.yml": ("verification/python/test_docker_smoke.py",),
+    ".github/workflows/pr-governance.yml": ("verification/python/test_docker_smoke.py",),
+    ".github/workflows/apifox-sync.yml": ("verification/python/test_docker_smoke.py",),
+}
+
 
 @dataclasses.dataclass(frozen=True)
 class ChangeScope:
@@ -40,6 +75,8 @@ class ChangeScope:
     frontend: bool = False
     python_or_git: bool = False
     docs_or_migration: bool = False
+    java_modules: tuple[str, ...] = ()
+    python_test_files: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -48,6 +85,17 @@ class GateStep:
     command: tuple[str, ...]
     fix_hint: str
     advisory: bool = False
+    depends_on: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class StepResult:
+    name: str
+    status: str  # PASS | WARN | FAIL | SKIP
+    elapsed: float
+    returncode: int = 0
+    output: str = ""
+    fix_hint: str = ""
 
 
 def normalize_path(raw: str) -> str:
@@ -63,6 +111,9 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
     frontend = False
     python_or_git = False
     docs_or_migration = False
+    touched_modules: set[str] = set()
+    targeted_py_tests: set[str] = set()
+    broad_python_change = False
 
     for raw in paths:
         p = normalize_path(raw)
@@ -70,6 +121,9 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
             continue
         if p.startswith("market-") or p == "pom.xml" or p.startswith("verification/java/"):
             java = True
+            for mod in MAVEN_MODULES:
+                if p == mod or p.startswith(f"{mod}/"):
+                    touched_modules.add(mod)
         if (
             p.startswith("market-api/")
             or p.startswith("market-trigger/")
@@ -89,8 +143,17 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
             or p == "db/migration.lock.json"
         ):
             python_or_git = True
+            if p.startswith("verification/python/test_") and p.endswith(".py"):
+                targeted_py_tests.add(p)
+            elif p in TOOL_TO_PYTHON_TESTS:
+                targeted_py_tests.update(TOOL_TO_PYTHON_TESTS[p])
+            else:
+                broad_python_change = True
         if p.startswith("docs/") or p == "AGENTS.md" or p.startswith("db/migration/") or p == "db/migration.lock.json":
             docs_or_migration = True
+
+    ordered_modules = tuple(m for m in MAVEN_MODULES if m in touched_modules)
+    ordered_py_tests = () if broad_python_change else tuple(sorted(targeted_py_tests))
 
     return ChangeScope(
         java=java,
@@ -98,6 +161,8 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
         frontend=frontend,
         python_or_git=python_or_git,
         docs_or_migration=docs_or_migration,
+        java_modules=ordered_modules,
+        python_test_files=ordered_py_tests,
     )
 
 
@@ -119,11 +184,112 @@ def _resolve_tool(name: str, env: dict[str, str] | None = None) -> str:
     return name
 
 
+def _build_l1_plan(
+    scope: ChangeScope,
+    *,
+    run_all: bool,
+    skip_maven: bool,
+    has_fe_node_modules: bool,
+    py: str,
+    mvn: str,
+    npm: str,
+) -> list[GateStep]:
+    """Build ultra-fast inner-loop (L1) checks scoped strictly to touched slices."""
+    steps: list[GateStep] = [
+        GateStep(
+            name="worktree-overlap",
+            command=(py, "tools/worktree.py", "overlap"),
+            fix_hint="Resolve overlapping edits across active worktrees before pushing.",
+            advisory=True,
+        )
+    ]
+
+    if (run_all or scope.java) and not skip_maven:
+        pl_args = ("-pl", ",".join(scope.java_modules)) if scope.java_modules else ()
+        steps.append(
+            GateStep(
+                name="spotless-l1-check",
+                command=(mvn, "-B", "-ntp", *pl_args, "spotless:check"),
+                fix_hint="Run `mvn -B -ntp spotless:apply` to fix Java formatting.",
+            )
+        )
+        compile_pl = ("-pl", ",".join(scope.java_modules), "-am") if scope.java_modules else ()
+        steps.append(
+            GateStep(
+                name="maven-l1-compile",
+                command=(mvn, "-B", "-ntp", *compile_pl, "test-compile"),
+                fix_hint="Fix Java compilation errors in touched modules before running L2.",
+                depends_on=("spotless-l1-check",),
+            )
+        )
+
+    if run_all or scope.frontend:
+        fe_deps: tuple[str, ...] = ()
+        if not has_fe_node_modules:
+            steps.append(
+                GateStep(
+                    name="fe-install",
+                    command=(npm, "--prefix", "clients/admin-web", "ci"),
+                    fix_hint="Install admin-web dependencies with `npm --prefix clients/admin-web ci`.",
+                )
+            )
+            fe_deps = ("fe-install",)
+        steps.append(
+            GateStep(
+                name="fe-l1-lint",
+                command=(npm, "--prefix", "clients/admin-web", "run", "lint"),
+                fix_hint="Fix oxlint warnings/errors in `clients/admin-web/src/`.",
+                depends_on=fe_deps,
+            )
+        )
+        steps.append(
+            GateStep(
+                name="fe-l1-arch",
+                command=(npm, "--prefix", "clients/admin-web", "run", "test:arch"),
+                fix_hint="Fix frontend architecture boundary violations.",
+                depends_on=fe_deps,
+            )
+        )
+        steps.append(
+            GateStep(
+                name="fe-l1-mp-checkjs",
+                command=(npm, "--prefix", "clients/admin-web", "run", "test:mp-checkjs"),
+                fix_hint="Fix mini-program JS type check errors.",
+                depends_on=fe_deps,
+            )
+        )
+
+    if run_all or scope.python_or_git:
+        if scope.python_test_files and not run_all:
+            py_cmd = (py, "-m", "unittest", "-v", *scope.python_test_files)
+        else:
+            py_cmd = (py, "-m", "unittest", "discover", "-s", "verification/python", "-p", "test_*.py", "-v")
+        steps.append(
+            GateStep(
+                name="python-l1-tests",
+                command=py_cmd,
+                fix_hint="Fix failing targeted Python governance/tooling unit tests.",
+            )
+        )
+
+    if run_all or scope.docs_or_migration:
+        steps.append(
+            GateStep(
+                name="baseline-counts",
+                command=(py, "tools/generate_baseline.py", "--check"),
+                fix_hint="Run `python tools/generate_baseline.py --write` to update documented baseline counts.",
+            )
+        )
+
+    return steps
+
+
 def build_plan(
     scope: ChangeScope,
     *,
     run_all: bool = False,
     full: bool = False,
+    tier: str = "l2",
     skip_maven: bool = False,
     has_fe_node_modules: bool = True,
     base_ref: str | None = "origin/main",
@@ -138,10 +304,31 @@ def build_plan(
     npm = npm_exe or _resolve_tool("npm")
     node = node_exe or _resolve_tool("node")
 
-    want_all = run_all or full
-    steps: list[GateStep] = []
+    effective_tier = "l3" if full else tier.lower()
+    if effective_tier not in {"l1", "l2", "l3"}:
+        raise ValueError(f"Unsupported verification tier: {tier!r} (expected l1, l2, or l3)")
 
-    steps.append(
+    if effective_tier == "l1":
+        return _build_l1_plan(
+            scope,
+            run_all=run_all,
+            skip_maven=skip_maven,
+            has_fe_node_modules=has_fe_node_modules,
+            py=py,
+            mvn=mvn,
+            npm=npm,
+        )
+
+    is_l3 = effective_tier == "l3"
+    want_all = run_all or is_l3
+    steps: list[GateStep] = []
+    scheduled: set[str] = set()
+
+    def add(step: GateStep) -> None:
+        steps.append(step)
+        scheduled.add(step.name)
+
+    add(
         GateStep(
             name="worktree-overlap",
             command=(py, "tools/worktree.py", "overlap"),
@@ -151,7 +338,7 @@ def build_plan(
     )
 
     if (want_all or scope.java) and not skip_maven:
-        steps.append(
+        add(
             GateStep(
                 name="spotless-check",
                 command=(mvn, "-B", "-ntp", "spotless:check"),
@@ -160,22 +347,23 @@ def build_plan(
         )
 
     if want_all or scope.java or scope.api_or_contract:
-        steps.append(
+        add(
             GateStep(
                 name="verify-contracts",
                 command=(py, "tools/verify.py"),
                 fix_hint="Sync ApiOperationDocs/ApiSchemaDocs and re-run `python tools/verify.py`.",
             )
         )
-        steps.append(
+        add(
             GateStep(
                 name="generated-zero-drift",
                 command=(git_exe, "diff", "--exit-code", "--", *TRACKED_GENERATED_ARTIFACTS),
                 fix_hint="Stage and commit the regenerated contract/OpenAPI artifacts produced by `python tools/verify.py`.",
+                depends_on=("verify-contracts",),
             )
         )
 
-    steps.append(
+    add(
         GateStep(
             name="baseline-counts",
             command=(py, "tools/generate_baseline.py", "--check"),
@@ -185,21 +373,24 @@ def build_plan(
 
     needs_readability_ratchet = want_all or scope.java or scope.frontend or scope.python_or_git
     needs_fe_deps = want_all or scope.frontend or scope.java or scope.python_or_git
+    fe_install_deps: tuple[str, ...] = ()
     if needs_fe_deps and not has_fe_node_modules:
-        steps.append(
+        add(
             GateStep(
                 name="fe-install",
                 command=(npm, "--prefix", "clients/admin-web", "ci"),
                 fix_hint="Install admin-web dependencies with `npm --prefix clients/admin-web ci` in this fresh worktree.",
             )
         )
+        fe_install_deps = ("fe-install",)
 
     if want_all or scope.python_or_git:
-        steps.append(
+        add(
             GateStep(
                 name="python-tests",
                 command=(py, "-m", "unittest", "discover", "-s", "verification/python", "-p", "test_*.py", "-v"),
                 fix_hint="Fix failing Python governance/tooling unit tests under `verification/python/`.",
+                depends_on=fe_install_deps,
             )
         )
 
@@ -207,7 +398,7 @@ def build_plan(
         ratchet_cmd = [py, "tools/check_readability_ratchet.py"]
         if base_ref:
             ratchet_cmd.extend(["--base-ref", base_ref, "--allow-initial-baseline"])
-        steps.append(
+        add(
             GateStep(
                 name="readability-ratchet",
                 command=tuple(ratchet_cmd),
@@ -215,62 +406,75 @@ def build_plan(
                     "Fix readability regressions/new violations or tighten `tools/readability-ratchet.json` "
                     "via `python tools/check_readability_ratchet.py --shrink` (never expand the baseline)."
                 ),
+                depends_on=fe_install_deps,
             )
         )
 
     if want_all or scope.frontend:
-        steps.append(
+        add(
             GateStep(
                 name="fe-build",
                 command=(py, "tools/build_console.py", "--skip-install"),
                 fix_hint="Fix lint/TypeScript/Vite build errors in `clients/admin-web/`.",
+                depends_on=fe_install_deps,
             )
         )
 
     if want_all or scope.frontend or scope.java:
         # Also run on Java-only changes because `fe-backend-contract-parity.test.mjs`
         # verifies 100% of backend BusinessException codes exist in admin-web errorCatalog.ts.
-        steps.append(
+        add(
             GateStep(
                 name="fe-gates-and-parity",
                 command=(npm, "--prefix", "clients/admin-web", "run", "test:fe-all"),
                 fix_hint="Fix frontend AST/checkJs/unit tests or add missing backend error codes to `clients/admin-web/src/domain/errorCatalog.ts`.",
+                depends_on=fe_install_deps,
             )
         )
 
     if want_all or scope.frontend or scope.api_or_contract:
-        steps.append(
+        contract_deps = tuple(d for d in ("verify-contracts", "fe-build") if d in scheduled)
+        add(
             GateStep(
                 name="client-contracts",
                 command=(node, "verification/js/client-verification.cjs"),
                 fix_hint="Align mini-program / admin-web client contracts with OpenAPI and re-run `node verification/js/client-verification.cjs`.",
+                depends_on=contract_deps,
             )
         )
 
     if (want_all or scope.java) and not skip_maven:
-        mvn_goal = ("clean", "verify") if full else ("test",)
-        steps.append(
+        mvn_goal = ("clean", "verify") if is_l3 else ("test",)
+        mvn_deps = tuple(d for d in ("spotless-check", "fe-build") if d in scheduled and (d == "spotless-check" or is_l3))
+        add(
             GateStep(
-                name="maven-verify" if full else "maven-test",
+                name="maven-verify" if is_l3 else "maven-test",
                 command=(mvn, "-B", "-ntp", *mvn_goal),
                 fix_hint="Fix failing Maven compilation, Surefire unit tests, or ArchitectureTest violations.",
+                depends_on=mvn_deps,
             )
         )
 
-    steps.append(
+    delivery_deps = tuple(
+        d for d in ("fe-install", "verify-contracts", "spotless-check", "maven-test", "maven-verify") if d in scheduled
+    )
+    add(
         GateStep(
             name="delivery-and-migration-lock",
             command=(py, "tools/check_delivery.py"),
             fix_hint="Fix failed delivery checks (V1-V5 migration lock, Java naming audit, response coverage, or API docs).",
+            depends_on=delivery_deps,
         )
     )
 
-    if full:
-        steps.append(
+    if is_l3:
+        http_deps = tuple(d for d in ("verify-contracts", "fe-build") if d in scheduled)
+        add(
             GateStep(
                 name="http-acceptance",
                 command=(py, "tools/http_acceptance.py", "--spawn"),
                 fix_hint="Inspect HTTP host acceptance failures in `verification/results/`.",
+                depends_on=http_deps,
             )
         )
 
@@ -308,34 +512,166 @@ def check_githooks_lf(cwd: pathlib.Path) -> tuple[bool, str]:
     return True, "all .githooks files use LF"
 
 
+def _run_one_step(step: GateStep, cwd: pathlib.Path, *, capture: bool) -> StepResult:
+    t0 = time.monotonic()
+    if capture:
+        proc = subprocess.run(
+            list(step.command),
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        output = proc.stdout or ""
+    else:
+        proc = subprocess.run(list(step.command), cwd=cwd)
+        output = ""
+    elapsed = time.monotonic() - t0
+    if proc.returncode != 0:
+        status = "WARN" if step.advisory else "FAIL"
+        return StepResult(
+            name=step.name,
+            status=status,
+            elapsed=elapsed,
+            returncode=proc.returncode,
+            output=output,
+            fix_hint=step.fix_hint,
+        )
+    return StepResult(name=step.name, status="PASS", elapsed=elapsed, returncode=0, output=output, fix_hint=step.fix_hint)
+
+
+def execute_plan(plan: Sequence[GateStep], cwd: pathlib.Path, *, jobs: int = 1) -> tuple[int, list[StepResult], float]:
+    """Execute planned steps serially (`jobs<=1`) or as a dependency-respecting parallel DAG (`jobs>1`)."""
+    t_wall0 = time.monotonic()
+    if jobs <= 1 or len(plan) <= 1:
+        results: list[StepResult] = []
+        for step in plan:
+            print(f"\n[pre-pr RUN ] {step.name} -> {' '.join(step.command)}")
+            res = _run_one_step(step, cwd, capture=False)
+            results.append(res)
+            if res.status == "FAIL":
+                print(f"[pre-pr FAIL] {step.name} exited {res.returncode} ({res.elapsed:.1f}s)", file=sys.stderr)
+                print(f"[pre-pr HINT] {step.fix_hint}", file=sys.stderr)
+                return res.returncode, results, time.monotonic() - t_wall0
+            if res.status == "WARN":
+                print(f"[pre-pr WARN] {step.name} exited {res.returncode} ({res.elapsed:.1f}s) — {step.fix_hint}", file=sys.stderr)
+            else:
+                print(f"[pre-pr PASS] {step.name} ({res.elapsed:.1f}s)")
+        return 0, results, time.monotonic() - t_wall0
+
+    known_names = {s.name for s in plan}
+    pending: dict[str, GateStep] = {s.name: s for s in plan}
+    completed: dict[str, StepResult] = {}
+    ordered_results: list[StepResult] = []
+    running: dict[Future[StepResult], GateStep] = {}
+    first_fail_rc = 0
+
+    with ThreadPoolExecutor(max_workers=min(jobs, len(plan))) as pool:
+        while pending or running:
+            # Schedule all ready steps unless a blocking failure already happened.
+            if first_fail_rc == 0:
+                ready = [
+                    step
+                    for step in plan
+                    if step.name in pending
+                    and all(
+                        (dep not in known_names) or (dep in completed and completed[dep].status in {"PASS", "WARN"})
+                        for dep in step.depends_on
+                    )
+                ]
+                for step in ready:
+                    del pending[step.name]
+                    print(f"[pre-pr RUN ] {step.name} -> {' '.join(step.command)}", flush=True)
+                    running[pool.submit(_run_one_step, step, cwd, capture=True)] = step
+
+            if not running:
+                # Remaining pending steps are blocked by a prior failure (or cyclic dep).
+                for step in plan:
+                    if step.name in pending:
+                        res = StepResult(name=step.name, status="SKIP", elapsed=0.0, returncode=0, fix_hint=step.fix_hint)
+                        completed[step.name] = res
+                        ordered_results.append(res)
+                pending.clear()
+                break
+
+            done, _ = wait(list(running.keys()), return_when=FIRST_COMPLETED)
+            for fut in done:
+                step = running.pop(fut)
+                res = fut.result()
+                completed[step.name] = res
+                ordered_results.append(res)
+                if res.status == "FAIL":
+                    if first_fail_rc == 0:
+                        first_fail_rc = res.returncode or 1
+                    print(f"\n[pre-pr FAIL] {step.name} exited {res.returncode} ({res.elapsed:.1f}s)", file=sys.stderr)
+                    if res.output.strip():
+                        print(res.output.rstrip(), file=sys.stderr)
+                    print(f"[pre-pr HINT] {step.fix_hint}", file=sys.stderr)
+                elif res.status == "WARN":
+                    print(f"[pre-pr WARN] {step.name} exited {res.returncode} ({res.elapsed:.1f}s) — {step.fix_hint}", file=sys.stderr)
+                else:
+                    print(f"[pre-pr PASS] {step.name} ({res.elapsed:.1f}s)", flush=True)
+
+    return first_fail_rc, ordered_results, time.monotonic() - t_wall0
+
+
+def _print_summary(results: Sequence[StepResult], wall_secs: float) -> None:
+    cumulative = sum(r.elapsed for r in results)
+    speedup = (cumulative / wall_secs) if wall_secs > 0.05 else 1.0
+    print("\n=== pre-pr summary ===")
+    for res in results:
+        print(f"  {res.status:4s}  {res.elapsed:6.1f}s  {res.name}")
+    print(f"  TOTAL wall={wall_secs:.1f}s (cumulative={cumulative:.1f}s, speedup={speedup:.2f}x)")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    default_jobs = min(4, max(1, os.cpu_count() or 2))
     parser = argparse.ArgumentParser(description="Run local pre-PR fast gates mirroring GitHub Actions CI.")
     parser.add_argument("--base", default="origin/main", help="Git base ref for changed-file detection (default: origin/main)")
+    parser.add_argument(
+        "--tier",
+        choices=("l1", "l2", "l3"),
+        default="l2",
+        help="Verification funnel tier: l1 (<=15s inner loop), l2 (PR mirror, default), l3 (full pre-merge)",
+    )
     parser.add_argument("--all", action="store_true", dest="run_all", help="Run all fast local CI mirror gates regardless of diff scope")
-    parser.add_argument("--full", action="store_true", help="Run all gates plus `mvn clean verify` and `http_acceptance.py --spawn`")
+    parser.add_argument("--full", action="store_true", help="Alias for `--tier l3` (`mvn clean verify` + `http_acceptance.py --spawn`)")
     parser.add_argument("--skip-maven", action="store_true", help="Skip Maven spotless/test steps")
+    parser.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=default_jobs,
+        help=f"Max concurrent independent gate steps (default: {default_jobs}; use 1 for serial)",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Print detected scope and planned steps without running commands")
+    parser.add_argument("--json-summary", default="", help="Optional path to write machine-readable gate summary JSON")
     parser.add_argument("--cwd", default=str(ROOT), help="Repository/worktree directory (default: script repo root)")
     args = parser.parse_args(argv)
 
     cwd = pathlib.Path(args.cwd).resolve()
     changed = collect_changed_files(cwd, args.base)
     scope = classify_changes(changed)
-    has_fe_node_modules = (cwd / "clients" / "admin-web" / "node_modules").is_dir()
+    has_fe_node_modules = (cwd / "clients" / "admin-web" / "node_modules" / "typescript" / "package.json").is_file()
+    effective_tier = "l3" if args.full else args.tier
     plan = build_plan(
         scope,
         run_all=args.run_all,
         full=args.full,
+        tier=effective_tier,
         skip_maven=args.skip_maven,
         has_fe_node_modules=has_fe_node_modules,
         base_ref=args.base,
     )
 
     print(f"[pre-pr] cwd={cwd}")
-    print(f"[pre-pr] base={args.base} changed_files={len(changed)} scope={scope}")
+    print(f"[pre-pr] tier={effective_tier} jobs={args.jobs} base={args.base} changed_files={len(changed)} scope={scope}")
     if args.dry_run:
         for idx, step in enumerate(plan, 1):
-            print(f"  {idx:2d}. {step.name}: {' '.join(step.command)}")
+            deps = f" [after: {', '.join(step.depends_on)}]" if step.depends_on else ""
+            print(f"  {idx:2d}. {step.name}{deps}: {' '.join(step.command)}")
         return 0
 
     ok_hooks, hook_msg = check_githooks_lf(cwd)
@@ -345,33 +681,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     print(f"[pre-pr PASS] githooks-lf ({hook_msg})")
 
-    summary: list[tuple[str, str, float]] = []
-    for step in plan:
-        print(f"\n[pre-pr RUN ] {step.name} -> {' '.join(step.command)}")
-        t0 = time.monotonic()
-        proc = subprocess.run(list(step.command), cwd=cwd)
-        elapsed = time.monotonic() - t0
-        if proc.returncode != 0:
-            if step.advisory:
-                summary.append((step.name, "WARN", elapsed))
-                print(f"[pre-pr WARN] {step.name} exited {proc.returncode} ({elapsed:.1f}s) — {step.fix_hint}", file=sys.stderr)
-                continue
-            summary.append((step.name, "FAIL", elapsed))
-            print(f"[pre-pr FAIL] {step.name} exited {proc.returncode} ({elapsed:.1f}s)", file=sys.stderr)
-            print(f"[pre-pr HINT] {step.fix_hint}", file=sys.stderr)
-            _print_summary(summary)
-            return proc.returncode
-        summary.append((step.name, "PASS", elapsed))
-        print(f"[pre-pr PASS] {step.name} ({elapsed:.1f}s)")
+    rc, results, wall_secs = execute_plan(plan, cwd, jobs=max(1, args.jobs))
+    _print_summary(results, wall_secs)
 
-    _print_summary(summary)
-    return 0
+    if args.json_summary:
+        out_path = pathlib.Path(args.json_summary)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(
+            json.dumps(
+                {
+                    "ok": rc == 0,
+                    "tier": effective_tier,
+                    "jobs": max(1, args.jobs),
+                    "wall_seconds": round(wall_secs, 3),
+                    "cumulative_seconds": round(sum(r.elapsed for r in results), 3),
+                    "changed_files": changed,
+                    "steps": [
+                        {"name": r.name, "status": r.status, "elapsed_seconds": round(r.elapsed, 3), "returncode": r.returncode}
+                        for r in results
+                    ],
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
 
-
-def _print_summary(summary: Sequence[tuple[str, str, float]]) -> None:
-    print("\n=== pre-pr summary ===")
-    for name, status, secs in summary:
-        print(f"  {status:4s}  {secs:6.1f}s  {name}")
+    return rc
 
 
 if __name__ == "__main__":

@@ -1,0 +1,231 @@
+{
+  "schemaVersion": 1,
+  "project": "yifulu-clearance-wholesale",
+  "description": "面向深水区大重构的波次执行计划：落地范围剪枝、规格前置、隔离并发、测试三漏斗、合并碎 PR 五大提速机制。",
+  "waves": [
+    {
+      "id": "wave-0-legacy-retire-and-docs",
+      "goal": "收官生产封板线：退役 Legacy 历史兼容壳 + 收敛权威文档，合批为一个收官 PR 统一过 L3 终验。",
+      "rollup_branch": "refactor/wave-0-legacy-retire-and-docs-rollup",
+      "rollup_pr_title": "refactor(wave-0): 退役历史兼容壳并完成权威文档收敛收官",
+      "slices": [
+        {
+          "id": "w0-fe-legacy-components",
+          "priority": "P0_MUST",
+          "estimated_hours": 0.6,
+          "branch": "refactor/w0-fe-legacy-components",
+          "summary": "清理前端剩余 2 个 Legacy 组件（HistoricalRefundAttribution / LegacyStocktakeReview），将 useState 棘轮清零",
+          "owner_paths": [
+            "clients/admin-web/src/components/HistoricalRefundAttribution.tsx",
+            "clients/admin-web/src/components/LegacyStocktakeReview.tsx",
+            "clients/admin-web/src/pages/Management.tsx",
+            "tools/readability-ratchet.json"
+          ],
+          "acceptance_specs": [
+            {
+              "id": "fe-arch-and-lint",
+              "tier": "l1",
+              "command": ["npm", "--prefix", "clients/admin-web", "run", "lint"]
+            },
+            {
+              "id": "fe-readability-ratchet",
+              "tier": "l2",
+              "command": ["python", "tools/check_readability_ratchet.py"]
+            }
+          ]
+        },
+        {
+          "id": "w0-be-legacy-shells",
+          "priority": "P0_MUST",
+          "estimated_hours": 0.8,
+          "branch": "refactor/w0-be-legacy-shells",
+          "summary": "退役后端 23+3 个 Legacy/Historical 兼容壳并收敛旧引用",
+          "owner_paths": [
+            "market-case/src/main/java/com/yifulu/market/cases",
+            "market-domain/src/main/java/com/yifulu/market/domain"
+          ],
+          "acceptance_specs": [
+            {
+              "id": "be-arch-and-domain-compile",
+              "tier": "l1",
+              "command": ["mvn", "-B", "-ntp", "-pl", "market-domain,market-case", "-am", "test-compile"]
+            },
+            {
+              "id": "be-core-verify",
+              "tier": "l2",
+              "command": ["python", "tools/verify.py"]
+            }
+          ]
+        },
+        {
+          "id": "w0-docs-convergence",
+          "priority": "P0_MUST",
+          "estimated_hours": 0.5,
+          "branch": "docs/w0-docs-convergence",
+          "summary": "将 100+ 份分散过程文档收敛为权威架构/运维/交接手册并同步基线计数",
+          "owner_paths": [
+            "docs/README.md",
+            "docs/00-交付与验证报告.md",
+            "docs/arch-governance"
+          ],
+          "acceptance_specs": [
+            {
+              "id": "docs-baseline-check",
+              "tier": "l1",
+              "command": ["python", "tools/generate_baseline.py", "--check"]
+            },
+            {
+              "id": "docs-delivery-check",
+              "tier": "l2",
+              "command": ["python", "tools/check_delivery.py"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wave-1-backend-kernel-unification",
+      "goal": "后端深水区内核统一：CommandBus 全命令接管、ApiRouter 迁移至原生 Spring MVC Controller、移除旧 aggregate_snapshot 兼容层。",
+      "rollup_branch": "refactor/wave-1-backend-kernel-rollup",
+      "rollup_pr_title": "refactor(wave-1): 统一后端命令总线与原生 Spring MVC 路由并下线快照兼容层",
+      "slices": [
+        {
+          "id": "w1-spring-mvc-controllers",
+          "priority": "P1_NEXT",
+          "estimated_hours": 3.0,
+          "branch": "refactor/w1-spring-mvc-controllers",
+          "summary": "将 ApiRouter 命令与查询路由拆分为原生 Spring MVC @RestController 并保持 OpenAPI 契约零漂移",
+          "owner_paths": [
+            "market-trigger/src/main/java/com/yifulu/market/trigger",
+            "market-app/src/main/java/com/yifulu/market/app/spring"
+          ],
+          "acceptance_specs": [
+            {
+              "id": "w1-trigger-compile",
+              "tier": "l1",
+              "command": ["mvn", "-B", "-ntp", "-pl", "market-trigger,market-app", "-am", "test-compile"]
+            },
+            {
+              "id": "w1-openapi-and-http-matrix",
+              "tier": "l2",
+              "command": ["python", "tools/verify.py"]
+            }
+          ]
+        },
+        {
+          "id": "w1-retire-snapshot-uow",
+          "priority": "P1_NEXT",
+          "estimated_hours": 2.5,
+          "branch": "refactor/w1-retire-snapshot-uow",
+          "summary": "在 mysql-v2 全面稳定后移除旧 JdbcUnitOfWork 与 aggregate_snapshot 双写过渡开关",
+          "owner_paths": [
+            "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence",
+            "market-app/src/test/java/com/yifulu/market/app/mybatis"
+          ],
+          "acceptance_specs": [
+            {
+              "id": "w1-infra-compile",
+              "tier": "l1",
+              "command": ["mvn", "-B", "-ntp", "-pl", "market-infrastructure", "-am", "test-compile"]
+            },
+            {
+              "id": "w1-mysql-it",
+              "tier": "l3",
+              "command": ["mvn", "-B", "-ntp", "-Pmysql-it", "verify"]
+            }
+          ]
+        },
+        {
+          "id": "w1-k6-chaos-observability",
+          "priority": "DEFERRED",
+          "estimated_hours": 2.0,
+          "branch": "perf/w1-k6-chaos-observability",
+          "summary": "补充 Prometheus/Grafana 看板与 k6 混沌压测脚本（非重构阻塞，按范围剪枝延后至生产监控专项）",
+          "owner_paths": [
+            "deploy/observability",
+            "verification/k6"
+          ],
+          "acceptance_specs": [
+            {
+              "id": "w1-obs-delivery-check",
+              "tier": "l1",
+              "command": ["python", "tools/check_delivery.py"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wave-2-frontend-monorepo-and-mp-ts",
+      "goal": "前端深水区架构演进：共享领域包抽离、pnpm workspace 多端拆包准备与微信小程序 TypeScript 迁移。",
+      "rollup_branch": "refactor/wave-2-frontend-monorepo-rollup",
+      "rollup_pr_title": "refactor(wave-2): 推进前端共享领域包拆分与微信小程序 TypeScript 化",
+      "slices": [
+        {
+          "id": "w2-mini-program-ts",
+          "priority": "P1_NEXT",
+          "estimated_hours": 2.5,
+          "branch": "refactor/w2-mini-program-ts",
+          "summary": "微信小程序核心工具与页面逻辑迁至严格 TypeScript 检查并与 Web 契约对齐",
+          "owner_paths": [
+            "clients/mini-program",
+            "verification/js/fe-miniprogram-b02-b03-parity.test.mjs"
+          ],
+          "acceptance_specs": [
+            {
+              "id": "w2-mp-checkjs",
+              "tier": "l1",
+              "command": ["npm", "--prefix", "clients/admin-web", "run", "test:mp-checkjs"]
+            },
+            {
+              "id": "w2-mp-parity",
+              "tier": "l2",
+              "command": ["npm", "--prefix", "clients/admin-web", "run", "test:miniprogram-b02-b03"]
+            }
+          ]
+        },
+        {
+          "id": "w2-admin-web-shared-extraction",
+          "priority": "P1_NEXT",
+          "estimated_hours": 2.5,
+          "branch": "refactor/w2-admin-web-shared-extraction",
+          "summary": "抽离 clients/admin-web 共享领域与 UI 边界，为切换 pnpm workspace 做好零像素漂移铺垫",
+          "owner_paths": [
+            "clients/admin-web/src/domain",
+            "clients/admin-web/src/components/ui"
+          ],
+          "acceptance_specs": [
+            {
+              "id": "w2-fe-lint-arch",
+              "tier": "l1",
+              "command": ["npm", "--prefix", "clients/admin-web", "run", "test:arch"]
+            },
+            {
+              "id": "w2-fe-all",
+              "tier": "l2",
+              "command": ["npm", "--prefix", "clients/admin-web", "run", "test:fe-all"]
+            }
+          ]
+        },
+        {
+          "id": "w2-radix-tanstack-rewrite",
+          "priority": "DEFERRED",
+          "estimated_hours": 5.0,
+          "branch": "refactor/w2-radix-tanstack-rewrite",
+          "summary": "全量替换 UI 底层为 Radix + TanStack Query（高回归风险且非业务痛点，按范围剪枝默认延后）",
+          "owner_paths": [
+            "clients/admin-web/src/hooks",
+            "clients/admin-web/src/components/overlays"
+          ],
+          "acceptance_specs": [
+            {
+              "id": "w2-fe-build",
+              "tier": "l2",
+              "command": ["python", "tools/build_console.py", "--skip-install"]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

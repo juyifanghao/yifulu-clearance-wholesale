@@ -21,28 +21,12 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  quality-gate:
-    # PR / push 事件没有 inputs，始终走 GitHub 托管机器；
-    # 只有手动触发并显式选择 thinkpad 时才派发到本地自托管 Runner。
-    runs-on: ${{ inputs.runner == 'thinkpad' && fromJSON('["self-hosted","linux","x64","thinkpad-e565"]') || 'ubuntu-latest' }}
-    timeout-minutes: ${{ inputs.runner == 'thinkpad' && 90 || 35 }}
+  # --- 并行分片 1：前端构建/单测/架构门禁 + Python 治理测试 + 可读性棘轮 + 客户端契约 ---
+  gate-fe-and-static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       openapi_changed: ${{ steps.detect-openapi.outputs.changed }}
-
-    services:
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: yifulu_market_test
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=30
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,7 +65,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: maven
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -105,18 +88,6 @@ jobs:
 
       - name: Verify frontend architecture, checkJs, and unit gates
         run: npm --prefix clients/admin-web run test:fe-all
-
-      - name: Verify core behavior and generated contracts
-        run: python tools/verify.py
-
-      - name: Fail when tracked generated artifacts changed
-        run: |
-          git diff --exit-code -- \
-            docs/api/openapi.json \
-            docs/api/command-registry.json \
-            clients/admin-web/src/generated/contracts.ts \
-            clients/mini-program/generated/commands.js \
-            tools/legacy-operator/contracts.js
 
       - name: Verify Python collaboration and automation tests
         run: python -m unittest discover -s verification/python -p "test_*.py" -v
@@ -147,6 +118,172 @@ jobs:
             python tools/check_readability_ratchet.py
           fi
 
+      - name: Verify client contracts
+        run: node verification/js/client-verification.cjs
+
+      - name: Upload client verification summary for aggregator delivery check
+        uses: actions/upload-artifact@v4
+        with:
+          name: qg-summary-client-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 1
+          path: verification/results/client-summary.json
+
+  # --- 并行分片 2：真实本地 HTTP 宿主验收 + 无头 Chrome 行为级 E2E ---
+  gate-e2e-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: clients/admin-web/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+
+      - name: Build deployable live console
+        run: python tools/build_console.py
+
+      - name: Verify real local HTTP host and restart recovery
+        run: python tools/http_acceptance.py --spawn
+
+      - name: Verify headless Chrome E2E on local file host
+        run: node verification/js/live-behavioral-e2e.cjs --spawn
+
+      - name: Upload HTTP and browser E2E summaries for aggregator delivery check
+        uses: actions/upload-artifact@v4
+        with:
+          name: qg-summary-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 1
+          path: |
+            verification/results/http-summary.json
+            verification/results/browser-e2e-summary.json
+
+      - name: Upload E2E failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-gate-e2e-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            verification/results/
+
+  # --- 并行分片 3：生产 Docker 镜像构建与容器安全冒烟 ---
+  gate-docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: yifulu_market_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+
+      - name: Build production Docker image and verify hardened container runtime
+        env:
+          ALLOW_TEST_DATABASE: "true"
+          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+          MYSQL_TEST_USER: root
+          MYSQL_TEST_PASSWORD: root
+        run: |
+          docker build -t yifulu-clearance-wholesale:ci-smoke .
+          python tools/docker_smoke.py --image yifulu-clearance-wholesale:ci-smoke
+
+  # --- 并行分片 4：核心契约验证 + 真库 MySQL 8.4 Maven 全量验证 + 交付门禁 ---
+  gate-java-mysql-it:
+    # PR / push 事件没有 inputs，始终走 GitHub 托管机器；
+    # 只有手动触发并显式选择 thinkpad 时才派发到本地自托管 Runner。
+    runs-on: ${{ inputs.runner == 'thinkpad' && fromJSON('["self-hosted","linux","x64","thinkpad-e565"]') || 'ubuntu-latest' }}
+    timeout-minutes: ${{ inputs.runner == 'thinkpad' && 90 || 30 }}
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: yifulu_market_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: clients/admin-web/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+
+      - name: Install Python gate dependencies
+        run: python -m pip install -r tools/requirements.txt
+
+      - name: Build deployable live console
+        run: python tools/build_console.py
+
+      - name: Verify core behavior and generated contracts
+        run: python tools/verify.py
+
+      - name: Fail when tracked generated artifacts changed
+        run: |
+          git diff --exit-code -- \
+            docs/api/openapi.json \
+            docs/api/command-registry.json \
+            clients/admin-web/src/generated/contracts.ts \
+            clients/mini-program/generated/commands.js \
+            tools/legacy-operator/contracts.js
+
       - name: Initialize isolated MySQL schema
         env:
           MYSQL_PWD: root
@@ -169,27 +306,17 @@ jobs:
           MYSQL_TEST_PASSWORD: root
         run: mvn -B -ntp -Pmysql-it clean verify
 
-      - name: Verify client contracts
-        run: node verification/js/client-verification.cjs
-
-      - name: Verify real local HTTP host and restart recovery
-        run: python tools/http_acceptance.py --spawn
-
-      - name: Verify headless Chrome E2E on local file host
-        run: node verification/js/live-behavioral-e2e.cjs --spawn
-
-      - name: Check generated delivery artifacts and summaries
-        run: python tools/check_delivery.py
-
-      - name: Build production Docker image and verify hardened container runtime
-        env:
-          ALLOW_TEST_DATABASE: "true"
-          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-          MYSQL_TEST_USER: root
-          MYSQL_TEST_PASSWORD: root
-        run: |
-          docker build -t yifulu-clearance-wholesale:ci-smoke .
-          python tools/docker_smoke.py --image yifulu-clearance-wholesale:ci-smoke
+      - name: Upload core verification reports and classes for aggregator delivery check
+        uses: actions/upload-artifact@v4
+        with:
+          name: qg-summary-java-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 1
+          if-no-files-found: ignore
+          path: |
+            verification/results/core-summary.json
+            verification/results/browser-spring-mysql-e2e-summary.json
+            market-app/target/surefire-reports/
+            .build/
 
       - name: Upload failure diagnostics and test reports
         if: failure()
@@ -202,6 +329,66 @@ jobs:
             verification/results/
             market-app/target/surefire-reports/
             market-app/target/failsafe-reports/
+
+  # --- 聚合必过门禁（保持分支保护检查名 `quality-gate` 与下游 `sync-apifox` 零改动兼容） ---
+  quality-gate:
+    needs: [gate-fe-and-static, gate-e2e-runtime, gate-docker-smoke, gate-java-mysql-it]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      openapi_changed: ${{ needs.gate-fe-and-static.outputs.openapi_changed }}
+    steps:
+      - name: Verify all parallel quality-gate shards succeeded
+        run: |
+          echo "gate-fe-and-static: ${{ needs.gate-fe-and-static.result }}"
+          echo "gate-e2e-runtime:   ${{ needs.gate-e2e-runtime.result }}"
+          echo "gate-docker-smoke:  ${{ needs.gate-docker-smoke.result }}"
+          echo "gate-java-mysql-it: ${{ needs.gate-java-mysql-it.result }}"
+          if [ "${{ needs.gate-fe-and-static.result }}" != "success" ] \
+            || [ "${{ needs.gate-e2e-runtime.result }}" != "success" ] \
+            || [ "${{ needs.gate-docker-smoke.result }}" != "success" ] \
+            || [ "${{ needs.gate-java-mysql-it.result }}" != "success" ]; then
+            echo "One or more parallel quality-gate shards failed." >&2
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: clients/admin-web/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+
+      - name: Install Python gate dependencies and admin-web devDependencies
+        run: |
+          python -m pip install -r tools/requirements.txt
+          npm --prefix clients/admin-web ci
+
+      - name: Download parallel shard verification summaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: qg-summary-*-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+
+      - name: Check generated delivery artifacts and unified runtime summaries
+        run: python tools/check_delivery.py
 
   sync-apifox:
     needs: quality-gate

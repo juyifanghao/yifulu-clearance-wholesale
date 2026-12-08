@@ -384,7 +384,7 @@ def _resolve_status_classpath(root: Path = ROOT) -> str:
     sources = [
         str(p)
         for p in sorted(root.glob("market-*/src/main/java/**/*.java"))
-        if "/app/spring/" not in p.as_posix()
+        if "/app/spring/" not in p.as_posix() and "/infrastructure/mybatis/" not in p.as_posix()
     ] + [str(p) for p in sorted((root / "verification/java").rglob("*.java"))]
     arg_file = tmp_dir / "sources.txt"
     arg_file.write_text("\n".join('"' + s.replace("\\", "/") + '"' for s in sources), encoding="utf-8")
