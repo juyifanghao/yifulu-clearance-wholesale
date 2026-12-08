@@ -76,17 +76,17 @@
           <include>V*.sql</include>
         </includes>
       </resource>
-    </resources>
-    <testResources>
-      <testResource>
-        <directory>src/test/resources</directory>
-      </testResource>
-      <testResource>
+      <resource>
         <directory>${project.basedir}/../db/migration-v2</directory>
         <targetPath>db/migration-v2</targetPath>
         <includes>
           <include>V*.sql</include>
         </includes>
+      </resource>
+    </resources>
+    <testResources>
+      <testResource>
+        <directory>src/test/resources</directory>
       </testResource>
     </testResources>
 

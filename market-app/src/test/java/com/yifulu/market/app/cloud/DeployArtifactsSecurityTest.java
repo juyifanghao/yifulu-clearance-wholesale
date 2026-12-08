@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -19,7 +20,8 @@ import org.junit.jupiter.api.Test;
  * <ul>
  *   <li>零明文密码、零阿里云 AK/SK、零敏感变量默认回退值；</li>
  *   <li>全部敏感环境变量均强制使用 {@code ${VAR:?must be set}} 注入；</li>
- *   <li>Dockerfile 满足多阶段构建、非 root {@code USER}、{@code -Duser.timezone=UTC}、内存上限、{@code SIGTERM} 与 {@code /api/health} 探针；</li>
+ *   <li>Dockerfile 满足多阶段构建、非 root {@code USER}、{@code JAVA_TOOL_OPTIONS}（70% 内存上限 + OOM 快速退出 + UTC 时区）、{@code SIGTERM} 与 {@code /api/health} 探针；</li>
+ *   <li>生产 Compose 模板满足 {@code cap_drop: [ALL]}、{@code pids_limit: 256}、{@code noexec,nosuid,nodev} tmpfs 与显式 {@code user: "10001:10001"} 容器加固；</li>
  *   <li>Nginx 强制 TLS 1.2+/1.3、HSTS、零 {@code 'unsafe-inline'} 脚本 CSP、{@code limit_req_zone}、API 反代与 OSS WebP 透传。</li>
  * </ul>
  */
@@ -55,7 +57,10 @@ class DeployArtifactsSecurityTest {
             "WECHAT_CERT_HOST_DIR");
 
     private static final Pattern ALIYUN_AK_LITERAL = Pattern.compile("LTAI[A-Za-z0-9]{12,}");
-    private static final Pattern FALLBACK_ENV_DEFAULT = Pattern.compile("\\$\\{[A-Z0-9_]+:-[^}]+\\}");
+    private static final Pattern FALLBACK_ENV_DEFAULT = Pattern.compile("\\$\\{([A-Z0-9_]+):-[^}]+\\}");
+    private static final Set<String> ALLOWED_NON_SECRET_FALLBACK_VARS = Set.of("JAVA_TOOL_OPTIONS");
+    private static final Set<String> ALLOWED_NGINX_CAP_ADD = Set.of(
+            "NET_BIND_SERVICE", "CHOWN", "SETGID", "SETUID");
     private static final Pattern CSP_HEADER_PATTERN = Pattern.compile("Content-Security-Policy\\s+\"([^\"]+)\"");
 
     @Test
@@ -75,9 +80,13 @@ class DeployArtifactsSecurityTest {
         }
 
         String compose = Files.readString(repoRoot.resolve("deploy/docker-compose.prod.yml"), StandardCharsets.UTF_8);
-        assertFalse(
-                FALLBACK_ENV_DEFAULT.matcher(compose).find(),
-                "docker-compose.prod.yml 严禁对敏感变量使用 ${VAR:-default} 明文回退值");
+        Matcher fallbackMatcher = FALLBACK_ENV_DEFAULT.matcher(compose);
+        while (fallbackMatcher.find()) {
+            String varName = fallbackMatcher.group(1);
+            assertTrue(
+                    ALLOWED_NON_SECRET_FALLBACK_VARS.contains(varName),
+                    "docker-compose.prod.yml 严禁对敏感变量使用 ${VAR:-default} 明文回退值: " + varName);
+        }
         for (String varName : MANDATORY_COMPOSE_SECRET_VARS) {
             assertTrue(
                     compose.contains("${" + varName + ":?"),
@@ -96,15 +105,54 @@ class DeployArtifactsSecurityTest {
         assertTrue(dockerfile.contains("AS builder"), "Dockerfile 必须使用多阶段构建");
         assertTrue(dockerfile.contains("AS runtime"), "Dockerfile 必须分离精简运行镜像阶段");
         assertTrue(dockerfile.contains("USER yifulu"), "Dockerfile 必须以非 root 用户 yifulu 运行");
-        assertTrue(dockerfile.contains("-XX:MaxRAMPercentage=75.0"), "Dockerfile 必须配置容器内存 75% 上限");
+        assertTrue(dockerfile.contains("JAVA_TOOL_OPTIONS="), "Dockerfile 必须使用标准 JAVA_TOOL_OPTIONS 对齐根镜像");
+        assertTrue(dockerfile.contains("-XX:MaxRAMPercentage=70.0"), "Dockerfile 必须配置容器内存 70% 上限");
+        assertTrue(dockerfile.contains("-XX:+ExitOnOutOfMemoryError"), "Dockerfile 必须配置 OOM 快速退出");
+        assertFalse(dockerfile.contains("JAVA_OPTS"), "Dockerfile 不得继续使用非标准 JAVA_OPTS 包装");
+        assertFalse(dockerfile.contains("MaxRAMPercentage=75.0"), "Dockerfile 不得保留旧 75.0 内存上限");
         assertTrue(dockerfile.contains("-Duser.timezone=UTC"), "Dockerfile 必须强制 JVM UTC 时区");
         assertTrue(dockerfile.contains("SIGTERM"), "Dockerfile 必须声明 SIGTERM 优雅停机信号");
         assertTrue(dockerfile.contains("HEALTHCHECK"), "Dockerfile 必须配置 HEALTHCHECK");
         assertTrue(dockerfile.contains("/api/health"), "Dockerfile HEALTHCHECK 必须探测 /api/health");
         assertFalse(dockerfile.contains("-DskipTests"), "Dockerfile 严禁跳过测试");
+    }
 
+    @Test
+    void composeProdEnforcesContainerSecurityHardeningParity() throws IOException {
+        Path repoRoot = resolveRepoRoot();
         String compose = Files.readString(repoRoot.resolve("deploy/docker-compose.prod.yml"), StandardCharsets.UTF_8);
-        assertTrue(compose.contains("/run:size=16m"), "只读 Nginx 容器必须挂载 /run tmpfs 以支持 /run/nginx.pid");
+
+        String envBlock = extractYamlSection(compose, "x-yifulu-app-env:", 0);
+        assertTrue(
+                envBlock.contains("JAVA_TOOL_OPTIONS:")
+                        && envBlock.contains("${JAVA_TOOL_OPTIONS:-")
+                        && envBlock.contains("-XX:MaxRAMPercentage=70.0")
+                        && envBlock.contains("-XX:+ExitOnOutOfMemoryError"),
+                "x-yifulu-app-env 必须通过可覆盖的 JAVA_TOOL_OPTIONS 对齐 70% 内存上限与 OOM 快速退出");
+
+        String appCommonBlock = extractYamlSection(compose, "x-yifulu-app-common:", 0);
+        assertHasCapDropAll(appCommonBlock, "x-yifulu-app-common (app-1/app-2)");
+        assertTrue(appCommonBlock.contains("pids_limit: 256"), "app-1/app-2 公共模板必须限制 pids_limit: 256");
+        assertTrue(appCommonBlock.contains("user: \"10001:10001\""), "app-1/app-2 公共模板必须显式声明非特权 user: \"10001:10001\"");
+        assertTmpfsHardened(appCommonBlock, "x-yifulu-app-common", List.of("/tmp"));
+
+        for (String serviceName : List.of("app-1", "app-2")) {
+            String serviceBlock = extractYamlSection(compose, "  " + serviceName + ":", 2);
+            assertTrue(
+                    serviceBlock.contains("<<: *yifulu-app-common"),
+                    serviceName + " 必须继承 x-yifulu-app-common 安全基线");
+            assertTrue(
+                    serviceBlock.contains("user: \"10001:10001\""),
+                    serviceName + " 必须显式声明非特权 user: \"10001:10001\"");
+        }
+
+        String nginxBlock = extractYamlSection(compose, "  nginx:", 2);
+        assertHasCapDropAll(nginxBlock, "nginx");
+        assertTrue(nginxBlock.contains("pids_limit: 256"), "nginx 容器必须限制 pids_limit: 256");
+        assertTmpfsHardened(nginxBlock, "nginx", List.of("/var/cache/nginx", "/var/run", "/run", "/tmp"));
+        assertTrue(nginxBlock.contains("/run:rw,noexec,nosuid,nodev,size=16m"),
+                "只读 Nginx 容器必须挂载加固 /run tmpfs 以支持 /run/nginx.pid");
+        assertNginxCapAddMinimal(nginxBlock);
     }
 
     @Test
@@ -180,6 +228,108 @@ class DeployArtifactsSecurityTest {
             }
         }
         throw new IllegalStateException("配置块花括号未闭合: " + blockHeader);
+    }
+
+    private static void assertHasCapDropAll(String yamlBlock, String label) {
+        List<String> items = extractYamlListItems(yamlBlock, "cap_drop:");
+        assertTrue(items.contains("ALL"), label + " 必须配置 cap_drop: [ALL]");
+    }
+
+    private static void assertNginxCapAddMinimal(String nginxBlock) {
+        List<String> added = extractYamlListItems(nginxBlock, "cap_add:");
+        for (String cap : added) {
+            assertTrue(
+                    ALLOWED_NGINX_CAP_ADD.contains(cap),
+                    "nginx cap_add 仅允许绑定 80/443 与降权所需的最小能力集合，禁止授予多余权限: " + cap);
+        }
+    }
+
+    private static void assertTmpfsHardened(String yamlBlock, String label, List<String> requiredMounts) {
+        List<String> mounts = extractYamlListItems(yamlBlock, "tmpfs:");
+        assertFalse(mounts.isEmpty(), label + " 必须声明 tmpfs 挂载项");
+        for (String mount : mounts) {
+            for (String requiredOption : List.of("noexec", "nosuid", "nodev")) {
+                assertTrue(
+                        mount.contains(requiredOption),
+                        label + " 的 tmpfs 挂载缺少 " + requiredOption + " 加固选项: " + mount);
+            }
+        }
+        for (String requiredMount : requiredMounts) {
+            assertTrue(
+                    mounts.stream().anyMatch(entry -> entry.startsWith(requiredMount + ":")),
+                    label + " 缺少必需的加固 tmpfs 挂载: " + requiredMount);
+        }
+    }
+
+    private static List<String> extractYamlListItems(String yamlBlock, String keyHeader) {
+        String[] lines = yamlBlock.split("\\R");
+        int keyLineIdx = -1;
+        int keyIndent = -1;
+        for (int i = 0; i < lines.length; i++) {
+            String trimmed = lines[i].stripLeading();
+            if (trimmed.equals(keyHeader) || trimmed.startsWith(keyHeader + " ")) {
+                keyLineIdx = i;
+                keyIndent = lines[i].length() - trimmed.length();
+                break;
+            }
+        }
+        if (keyLineIdx < 0) {
+            return List.of();
+        }
+        // 兼容行内流式数组语法，例如 cap_drop: [ALL]
+        String remainder = lines[keyLineIdx].stripLeading().substring(keyHeader.length()).trim();
+        if (remainder.startsWith("[") && remainder.endsWith("]")) {
+            String inner = remainder.substring(1, remainder.length() - 1).trim();
+            if (inner.isEmpty()) {
+                return List.of();
+            }
+            return java.util.Arrays.stream(inner.split(","))
+                    .map(s -> s.trim().replace("\"", "").replace("'", ""))
+                    .filter(s -> !s.isEmpty())
+                    .toList();
+        }
+        var items = new java.util.ArrayList<String>();
+        for (int i = keyLineIdx + 1; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.strip();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            int indent = line.length() - line.stripLeading().length();
+            if (indent <= keyIndent) {
+                break;
+            }
+            if (trimmed.startsWith("- ")) {
+                items.add(trimmed.substring(2).trim().replace("\"", "").replace("'", ""));
+            }
+        }
+        return items;
+    }
+
+    private static String extractYamlSection(String yaml, String headerPrefix, int expectedIndent) {
+        String[] lines = yaml.split("\\R");
+        int startIdx = -1;
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i].startsWith(headerPrefix)) {
+                startIdx = i;
+                break;
+            }
+        }
+        assertTrue(startIdx >= 0, "未找到 YAML 配置段: " + headerPrefix);
+        var section = new StringBuilder();
+        section.append(lines[startIdx]).append('\n');
+        for (int i = startIdx + 1; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.strip();
+            if (!trimmed.isEmpty() && !trimmed.startsWith("#")) {
+                int indent = line.length() - line.stripLeading().length();
+                if (indent <= expectedIndent) {
+                    break;
+                }
+            }
+            section.append(line).append('\n');
+        }
+        return section.toString();
     }
 
     private static Path resolveRepoRoot() {

@@ -197,6 +197,11 @@ class RelationalEngineCutoverMySqlIT {
             assertNotNull(migrateResult);
             assertEquals(4, migrateResult.migrationsExecuted);
             assertEquals("4", migrateResult.targetSchemaVersion);
+            // 模拟应用重启：库已处于 V4 时再次执行 Flyway 迁移必须幂等放行（0 新增迁移，不因 targetSchemaVersion=null 误判失败）
+            MigrateResult repeatMigrate = MarketFlywayMigrator.migrateIfEnabled(pool, envK1, SILENT_LOG);
+            assertNotNull(repeatMigrate);
+            assertEquals(0, repeatMigrate.migrationsExecuted);
+            assertEquals("4", repeatMigrate.initialSchemaVersion);
             assertZeroLegacySnapshotTables(pool);
 
             MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, envK1);
@@ -609,22 +614,35 @@ class RelationalEngineCutoverMySqlIT {
             }
         }
 
-        // 3) MUST-FIX #2B: 大写 'V1:...' 明文在 PII_ALLOW_PLAINTEXT_READ=false 下必须计入 unencryptedCount 并触发启动门禁阻断
-        try (HikariDataSource poolPlaintext = createPool(jdbcUrl, user, password)) {
-            try (Connection conn = poolPlaintext.getConnection();
-                    PreparedStatement ps = conn.prepareStatement(
-                            "UPDATE user_account SET login_enc = 'V1:PlaintextLoginName' WHERE id = ?")) {
-                ps.setString(1, probeUserId);
-                assertEquals(1, ps.executeUpdate());
+        // 3) MUST-FIX #2B & Round-2 SHOULD-FIX #1: 大写单冒号 'V1:...' 与命中活跃密钥的双冒号 'V1:k_2:...' 伪密文，
+        // 在 PII_ALLOW_PLAINTEXT_READ=false 下均必须计入 unencryptedCount 并触发启动门禁阻断，
+        // 防止缺失 COLLATE utf8mb4_bin 时大小写不敏感 LIKE 将 'V1:k_2:...' 误判为已加密活跃密文而漏过门禁。
+        for (String fakeUppercasePlaintext : List.of(
+                "V1:PlaintextLoginName",
+                "V1:k_2:PlaintextLoginName")) {
+            try (HikariDataSource poolPlaintext = createPool(jdbcUrl, user, password)) {
+                try (Connection conn = poolPlaintext.getConnection();
+                        PreparedStatement ps = conn.prepareStatement(
+                                "UPDATE user_account SET login_enc = ? WHERE id = ?")) {
+                    ps.setString(1, fakeUppercasePlaintext);
+                    ps.setString(2, probeUserId);
+                    assertEquals(1, ps.executeUpdate());
+                }
+                MyBatisRelationalUnitOfWork uowPlaintextCheck = RelationalEngineFactory.createUnitOfWork(poolPlaintext,
+                        retiredK12Env);
+                PiiEncryptionStatus statusWithUppercaseV1 = uowPlaintextCheck.piiEncryptionStatus();
+                assertEquals(1L, statusWithUppercaseV1.unencryptedCount(),
+                        "大写伪密文 " + fakeUppercasePlaintext + " 必须计入 unencryptedCount");
+                assertEquals(0L, statusWithUppercaseV1.staleKeyCount(),
+                        "大写伪密文 " + fakeUppercasePlaintext + " 不得误计入 staleKeyCount");
+                assertFalse(statusWithUppercaseV1.fullyEncrypted(),
+                        "存在大写伪密文 " + fakeUppercasePlaintext + " 时 fullyEncrypted 必须为 false");
+                IllegalStateException gateBlocked = assertThrows(
+                        IllegalStateException.class,
+                        () -> new RuntimeWiring(retiredK12Env, poolPlaintext, null, SILENT_LOG, uowPlaintextCheck,
+                                null));
+                assertEquals(AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE, gateBlocked.getMessage());
             }
-            MyBatisRelationalUnitOfWork uowPlaintextCheck = RelationalEngineFactory.createUnitOfWork(poolPlaintext,
-                    retiredK12Env);
-            PiiEncryptionStatus statusWithUppercaseV1 = uowPlaintextCheck.piiEncryptionStatus();
-            assertEquals(1L, statusWithUppercaseV1.unencryptedCount(), "大写 'V1:...' 明文必须计入 unencryptedCount");
-            IllegalStateException gateBlocked = assertThrows(
-                    IllegalStateException.class,
-                    () -> new RuntimeWiring(retiredK12Env, poolPlaintext, null, SILENT_LOG, uowPlaintextCheck, null));
-            assertEquals(AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE, gateBlocked.getMessage());
         }
     }
 

@@ -157,6 +157,7 @@ def run_generator(
     pickup_secret: str,
     bench_password: str,
     manifest_path: pathlib.Path,
+    store_backend: str = "mysql",
     base_time_utc: str = "today-utc",
     gen_xmx: str = "1536m",
 ) -> dict[str, Any]:
@@ -179,6 +180,8 @@ def run_generator(
         str(PROFILES_PATH),
         "--profile",
         profile,
+        "--store-backend",
+        store_backend,
         "--manifest",
         str(manifest_path),
         "--base-time-utc",
@@ -188,6 +191,34 @@ def run_generator(
     if proc.returncode != 0:
         raise RuntimeError(f"VolumeDataGenerator 失败 (rc={proc.returncode})")
     return json.loads(manifest_path.read_text(encoding="utf-8"))
+
+
+def verify_v2_schema(
+    mysql_exe: str, host: str, port: int, user: str, password: str, db_name: str
+) -> dict[str, Any]:
+    """核验 mysql-v2 隔离库严格满足 61 张关系表且零 aggregate_snapshot。"""
+    validate_safe_db_name(db_name)
+    out = run_mysql_admin(
+        mysql_exe,
+        host,
+        port,
+        user,
+        password,
+        f"SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{db_name}' "
+        "AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME;",
+    )
+    tables = [line.strip() for line in out.splitlines()[1:] if line.strip()]
+    has_aggregate_snapshot = "aggregate_snapshot" in tables
+    business_tables = [t for t in tables if t != "flyway_schema_history"]
+    if has_aggregate_snapshot:
+        raise RuntimeError(f"mysql-v2 隔离库 {db_name} 违规存在 aggregate_snapshot 表")
+    if len(business_tables) != 61:
+        raise RuntimeError(f"mysql-v2 隔离库 {db_name} 业务表数量异常: expected=61, actual={len(business_tables)}")
+    return {
+        "totalTables": len(tables),
+        "businessTableCount": len(business_tables),
+        "hasAggregateSnapshot": has_aggregate_snapshot,
+    }
 
 
 def capture_watermark_explain(
@@ -236,6 +267,7 @@ class SpringAppProcess:
         admin_login: str,
         admin_password: str,
         data_dir: pathlib.Path,
+        store_backend: str = "mysql",
         app_xmx: str = "1g",
     ) -> None:
         self.port = port
@@ -247,6 +279,7 @@ class SpringAppProcess:
         self.admin_login = admin_login
         self.admin_password = admin_password
         self.data_dir = data_dir
+        self.store_backend = store_backend
         self.app_xmx = app_xmx
         self.log_path = data_dir / "spring-volume.log"
         self.proc: subprocess.Popen[str] | None = None
@@ -257,7 +290,7 @@ class SpringAppProcess:
         env = {
             **os.environ,
             "PORT": str(self.port),
-            "STORE_BACKEND": "mysql",
+            "STORE_BACKEND": self.store_backend,
             "JDBC_URL": self.jdbc_url,
             "DB_USER": self.db_user,
             "DB_PASSWORD": self.db_password,
@@ -423,6 +456,7 @@ def measure_read_path(
         "dbTimerMsP50": percentile([s.db_timer_ms for s in samples], 0.50),
         "latencyMsP50": percentile(latencies, 0.50),
         "latencyMsP95": percentile(latencies, 0.95),
+        "latencyMsP99": percentile(latencies, 0.99),
         "latencyMsMin": round(min(latencies), 2),
         "latencyMsMax": round(max(latencies), 2),
         "responseBytes": resp_bytes_list[-1],
@@ -560,6 +594,7 @@ def measure_write_pair(
             "dbTimerMsP50": percentile([s.db_timer_ms for s in samps], 0.50),
             "latencyMsP50": percentile(lats, 0.50),
             "latencyMsP95": percentile(lats, 0.95),
+            "latencyMsP99": percentile(lats, 0.99),
             "latencyMsMin": round(min(lats), 2),
             "latencyMsMax": round(max(lats), 2),
             "responseBytes": bts[-1],
@@ -579,6 +614,7 @@ def measure_write_pair(
 def run_benchmark_suite(
     *,
     profile: str,
+    store_backend: str = "mysql",
     db_name: str,
     port: int,
     mysql_host: str,
@@ -600,8 +636,9 @@ def run_benchmark_suite(
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     profiles_doc = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
     profile_cfg = profiles_doc["profiles"][profile]
+    backend_suffix = "" if store_backend == "mysql" else f"-{store_backend}"
 
-    secret_file = RUNTIME_DIR / f"secret-{profile}.json"
+    secret_file = RUNTIME_DIR / f"secret-{profile}{backend_suffix}.json"
     if reuse_db and secret_file.is_file():
         sec_data = json.loads(secret_file.read_text(encoding="utf-8"))
         pickup_secret = sec_data["pickupSecret"]
@@ -618,10 +655,10 @@ def run_benchmark_suite(
         f"jdbc:mysql://{mysql_host}:{mysql_port}/{db_name}"
         "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&rewriteBatchedStatements=true"
     )
-    manifest_path = RUNTIME_DIR / f"seed-manifest-{profile}.json"
+    manifest_path = RUNTIME_DIR / f"seed-manifest-{profile}{backend_suffix}.json"
 
     if not reuse_db:
-        print(f"[runner] 重建隔离库 {db_name} 并编译生成器...")
+        print(f"[runner] 重建隔离库 {db_name} (backend={store_backend}) 并编译生成器...")
         _, classpath = prepare_generator_classpath()
         recreate_isolated_db(mysql_exe, mysql_host, mysql_port, db_user, db_password, db_name)
         manifest = run_generator(
@@ -633,11 +670,16 @@ def run_benchmark_suite(
             pickup_secret=pickup_secret,
             bench_password=bench_password,
             manifest_path=manifest_path,
+            store_backend=store_backend,
             base_time_utc=base_time_utc,
             gen_xmx=gen_xmx,
         )
     else:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    v2_schema_check: dict[str, Any] | None = None
+    if store_backend == "mysql-v2":
+        v2_schema_check = verify_v2_schema(mysql_exe, mysql_host, mysql_port, db_user, db_password, db_name)
 
     app = SpringAppProcess(
         port=port,
@@ -647,7 +689,8 @@ def run_benchmark_suite(
         pickup_secret=pickup_secret,
         admin_login=manifest["actors"]["admin"]["login"],
         admin_password=bench_password,
-        data_dir=RUNTIME_DIR / f"spring-{profile}",
+        data_dir=RUNTIME_DIR / f"spring-{profile}{backend_suffix}",
+        store_backend=store_backend,
         app_xmx=app_xmx,
     )
     probe = MySqlDigestProbe(
@@ -937,12 +980,15 @@ def run_benchmark_suite(
             )
             measurements.extend(write_results)
 
-        explain_watermark = capture_watermark_explain(
-            mysql_exe, mysql_host, mysql_port, db_user, db_password, db_name
+        explain_watermark = (
+            []
+            if store_backend == "mysql-v2"
+            else capture_watermark_explain(mysql_exe, mysql_host, mysql_port, db_user, db_password, db_name)
         )
 
         report = {
             "profile": profile,
+            "storeBackend": store_backend,
             "measuredAtUtc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "baseTimeUtc": manifest.get("baseTimeUtc", ""),
             "dbName": db_name,
@@ -956,6 +1002,7 @@ def run_benchmark_suite(
                 **manifest["storageStats"],
                 "totalMiB": round(manifest["storageStats"].get("totalBytes", 0) / (1024.0 * 1024.0), 2),
             },
+            "v2SchemaCheck": v2_schema_check,
             "explainWatermark": explain_watermark,
             "measurements": measurements,
         }
@@ -971,8 +1018,9 @@ def run_benchmark_suite(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="运行阶段 0 生产规模数据量与 SQL 成本基线测量")
+    parser = argparse.ArgumentParser(description="运行生产规模数据量与 SQL 成本基线测量（支持 mysql 与 mysql-v2）")
     parser.add_argument("--profile", required=True, choices=["smoke", "10k", "100k", "1m"])
+    parser.add_argument("--store-backend", default="mysql", choices=["mysql", "mysql-v2"], help="存储引擎模式（默认 mysql，V2 关系型请传 mysql-v2）")
     parser.add_argument("--db-name", default="yifulu_phase0_volume_main_test")
     parser.add_argument("--port", type=int, default=18086)
     parser.add_argument("--mysql-host", default="127.0.0.1")
@@ -986,20 +1034,22 @@ def main() -> None:
     parser.add_argument("--base-time-utc", default="today-utc", help="数据时间锚点：today-utc（默认，当日 00:00:00Z）、profile 或 ISO-8601 时间戳")
     parser.add_argument("--app-xmx", default="1g", help="Spring Boot 宿主 JVM 最大堆内存（默认 1g）")
     parser.add_argument("--gen-xmx", default="1536m", help="数据生成器 JVM 最大堆内存（默认 1536m）")
-    parser.add_argument("--output", default="", help="输出 JSON 文件路径（默认 verification/volume/results-<profile>.json）")
+    parser.add_argument("--output", default="", help="输出 JSON 文件路径（默认 results-<profile>.json 或 results-v2-<profile>.json）")
     args = parser.parse_args()
 
     db_password = os.environ.get("MYSQL_PWD") or os.environ.get("DB_PASSWORD") or os.environ.get("MYSQL_TEST_PASSWORD")
     if not db_password:
         raise SystemExit("缺少数据库密码环境变量：请设置 MYSQL_PWD 或 DB_PASSWORD")
 
-    output_path = (
-        pathlib.Path(args.output)
-        if args.output
-        else VOLUME_DIR / f"results-{args.profile}.json"
+    default_name = (
+        f"results-v2-{args.profile}.json"
+        if args.store_backend == "mysql-v2"
+        else f"results-{args.profile}.json"
     )
+    output_path = pathlib.Path(args.output) if args.output else VOLUME_DIR / default_name
     run_benchmark_suite(
         profile=args.profile,
+        store_backend=args.store_backend,
         db_name=args.db_name,
         port=args.port,
         mysql_host=args.mysql_host,

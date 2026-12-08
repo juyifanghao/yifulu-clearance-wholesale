@@ -2,7 +2,7 @@
 # 约束：
 # 1. 构建阶段使用 JDK 17 + Maven，严格保持与项目 <java.version>17</java.version> 一致；
 # 2. 运行阶段使用精简 JRE 17 镜像并以非 root 用户 yifulu 运行；
-# 3. 强制 UTC 时区与容器内存自适应（-XX:MaxRAMPercentage=75.0），通过 exec 转发 SIGTERM 实现优雅停机；
+# 3. 强制 UTC 时区与容器内存自适应（JAVA_TOOL_OPTIONS -XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError，与根目录 Dockerfile 对齐），通过 exec 形式以 PID 1 直接接收 SIGTERM 实现优雅停机；
 # 4. 严禁在镜像层中内置任何密钥、证书或明文密码（全部由运行时环境变量或只读密钥卷挂载注入）。
 
 FROM maven:3.9.9-eclipse-temurin-17 AS builder
@@ -53,13 +53,13 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=builder --chown=yifulu:yifulu /workspace/app.jar /app/app.jar
 
-# 生产 JVM 基线：容器内存 75% 上限、G1GC、OOM 快速退出、强制 UTC 时区与 UTF-8 编码
+# 生产 JVM 基线：与根目录 Dockerfile 对齐，使用标准 JAVA_TOOL_OPTIONS 配置容器内存 70% 上限、OOM 快速退出、强制 UTC 时区与 UTF-8 编码
 ENV PORT=8080 \
     TZ=UTC \
     APP_PROFILE=prod \
     SPRING_PROFILES_ACTIVE=prod \
     SHUTDOWN_TIMEOUT=30s \
-    JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Dfile.encoding=UTF-8 -Djava.security.egd=file:/dev/./urandom"
+    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Dfile.encoding=UTF-8 -Djava.security.egd=file:/dev/./urandom"
 
 USER yifulu:yifulu
 
@@ -71,5 +71,5 @@ STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
     CMD curl -fsS "http://127.0.0.1:${PORT}/api/health" || exit 1
 
-# 使用 exec 让 java 进程以 PID 1 直接接收 SIGTERM 信号，避免 sh 吞掉停机信号
-ENTRYPOINT ["sh", "-c", "exec java ${JAVA_OPTS} -jar /app/app.jar"]
+# 使用 exec 数组形式让 java 进程直接作为 PID 1 接收 SIGTERM，并自动读取 JAVA_TOOL_OPTIONS
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]

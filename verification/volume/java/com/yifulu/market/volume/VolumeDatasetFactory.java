@@ -25,6 +25,7 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceBuyerKind;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceType;
+import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
@@ -631,6 +632,21 @@ final class VolumeDatasetFactory {
             String evidenceId,
             boolean tracksDocumentsFromCreation,
             Instant createdAt) {
+        return invoiceRequest(
+                id, buyerId, merchantId, orderId, amountCents, evidenceId,
+                tracksDocumentsFromCreation, List.of(), createdAt);
+    }
+
+    static InvoiceRequest invoiceRequest(
+            String id,
+            String buyerId,
+            String merchantId,
+            String orderId,
+            long amountCents,
+            String evidenceId,
+            boolean tracksDocumentsFromCreation,
+            List<TaxInvoiceDocument> history,
+            Instant createdAt) {
         return new InvoiceRequest(
                 id,
                 0,
@@ -660,8 +676,22 @@ final class VolumeDatasetFactory {
                 null,
                 createdAt,
                 createdAt,
-                List.of(),
+                history,
                 tracksDocumentsFromCreation);
+    }
+
+    static TaxInvoiceDocument invoiceDocument(
+            String invoiceId, String evidenceId, long amountCents, Instant issuedAt) {
+        String invoiceNo = "INVNO-" + invoiceId;
+        return new TaxInvoiceDocument(
+                invoiceNo,
+                invoiceNo,
+                evidenceId,
+                amountCents,
+                ADMIN_USER_ID,
+                issuedAt,
+                ADMIN_USER_ID,
+                issuedAt);
     }
 
     static CommandReceipt commandReceipt(

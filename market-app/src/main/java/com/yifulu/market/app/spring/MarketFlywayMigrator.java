@@ -102,7 +102,7 @@ public final class MarketFlywayMigrator {
                 () -> migrate(dataSource, log, resolvedLocations));
     }
 
-    private static String resolveDefaultV2Location() {
+    static String resolveDefaultV2Location() {
         if (MarketFlywayMigrator.class.getClassLoader()
                 .getResource("db/migration-v2/V1__identity_and_merchant.sql") != null) {
             return V2_DEFAULT_LOCATION;
@@ -125,14 +125,17 @@ public final class MarketFlywayMigrator {
                 .baselineOnMigrate(false)
                 .load()
                 .migrate();
-        if (result.targetSchemaVersion == null) {
+        String effectiveVersion = result.targetSchemaVersion != null
+                ? result.targetSchemaVersion
+                : result.initialSchemaVersion;
+        if (effectiveVersion == null || effectiveVersion.isBlank()) {
             throw new FlywayException("mysql-v2 未发现任何有效 V2 迁移脚本，locations=" + Arrays.toString(locations));
         }
         var fields = new LinkedHashMap<String, Object>();
         fields.put("mode", RelationalEngineFactory.STORE_BACKEND_MYSQL_V2);
         fields.put("migrationsExecuted", result.migrationsExecuted);
         fields.put("initialSchemaVersion", result.initialSchemaVersion == null ? "EMPTY" : result.initialSchemaVersion);
-        fields.put("targetSchemaVersion", result.targetSchemaVersion);
+        fields.put("targetSchemaVersion", effectiveVersion);
         log.info("db.flyway.migrated", fields);
         return result;
     }
