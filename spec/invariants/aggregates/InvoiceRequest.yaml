@@ -68,7 +68,7 @@ transitions:
     trigger_type: internal
     trigger: AfterSalesRefundFlow.reconcileInvoiceOnRefund
     guard: 待开票订单在退款事实验收落账同一事务内自动退回原开票申请，避免按旧金额错开
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:400-404
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:371-375
   - from: ISSUED
     to: RED_FLUSH_REQUIRED
     trigger_type: internal
@@ -76,7 +76,7 @@ transitions:
     terminal_exception: true
     terminal_exception_reason: 已开蓝票订单发生退款确认时，税务合规要求同事务自动转入待红冲流程
     guard: 已开蓝票订单在退款事实验收落账同一事务内自动标记 RED_FLUSH_REQUIRED
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:395-399
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:366-370
   - from: RED_FLUSH_REQUIRED
     to: RED_FLUSH_REQUIRED
     trigger_type: internal

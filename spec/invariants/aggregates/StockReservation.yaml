@@ -86,7 +86,7 @@ transitions:
     trigger_type: internal
     trigger: AfterSalesRefundFlow.settleLateExceptionRefund
     guard: 迟到付款异常退款确认兜底释放残留 RESERVED 预占
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:383-387
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:354-358
 exits:
   RESERVED:
     success:

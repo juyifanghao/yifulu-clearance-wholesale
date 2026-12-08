@@ -122,9 +122,9 @@ rules:
     sources:
       - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:111-113
       - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:394-405
-      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:228-246
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:226-244
       - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:397-501
-      - market-case/src/main/java/com/yifulu/market/cases/InvoiceDocumentBindings.java:26-50
+      - market-case/src/main/java/com/yifulu/market/cases/InvoiceDocumentBindings.java:14-35
       - market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcRepository.java:78-106
 
   - id: CONS-MONEY-07
@@ -144,8 +144,8 @@ rules:
       - Merchant.payeeRef
     sources:
       - market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:182-198
-      - market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:421-422
-      - market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:606-608
+      - market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:420-421
+      - market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:604-606
       - market-case/src/main/java/com/yifulu/market/cases/MerchantPayeeBindings.java:50-59
 
   - id: CONS-MONEY-08
@@ -167,7 +167,7 @@ rules:
     sources:
       - market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:105-116
       - market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:184-187
-      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:391-406
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:362-377
       - market-domain/src/main/java/com/yifulu/market/domain/invoice/model/aggregate/InvoiceRequest.java:90-95
       - market-domain/src/main/java/com/yifulu/market/domain/invoice/model/aggregate/InvoiceRequest.java:198-213
       - market-domain/src/main/java/com/yifulu/market/domain/invoice/model/aggregate/InvoiceRequest.java:259-260
@@ -241,7 +241,7 @@ rules:
     sources:
       - market-case/src/main/java/com/yifulu/market/cases/ClearanceListingFlow.java:159-167
       - market-domain/src/main/java/com/yifulu/market/domain/inventory/model/aggregate/InventoryItem.java:182-197
-      - market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:536-541
+      - market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:133-138
 
   - id: CONS-INV-05
     category: inventory
@@ -262,8 +262,8 @@ rules:
     sources:
       - market-domain/src/main/java/com/yifulu/market/domain/inventory/model/aggregate/InventoryItem.java:98-100
       - market-domain/src/main/java/com/yifulu/market/domain/inventory/model/aggregate/InventoryItem.java:174-181
-      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:263-269
-      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:180-205
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:258-266
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:143-168
 
   - id: CONS-AUTH-01
     category: permission
@@ -334,8 +334,8 @@ rules:
       - market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/RefundOrder.java:29-33
       - market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/RefundOrder.java:92-128
       - market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/PaymentVoucher.java:40-54
-      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:114-116
-      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:151-170
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:112-114
+      - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:149-168
       - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:442-448
       - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:470-475
       - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:244-246
@@ -382,7 +382,7 @@ rules:
       - market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:45-54
       - market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:143-156
       - market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:179-201
-      - market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:330-334
+      - market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:326-330
 
   - id: CONS-FUL-02
     category: fulfillment
@@ -400,7 +400,7 @@ rules:
     sources:
       - market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:82-84
       - market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:144-170
-      - market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:190-205
+      - market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:175-190
 
   - id: CONS-FUL-03
     category: fulfillment

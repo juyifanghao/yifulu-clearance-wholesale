@@ -28,7 +28,7 @@ transitions:
     trigger_type: command
     trigger: ORDER_PLACE
     guard: 按 stockId 升序悲观锁，available() >= qty，执行 reserve(qty) 增加 reserved（不减 onHand）
-    source: market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:553-563
+    source: market-case/src/main/java/com/yifulu/market/cases/CheckoutCases.java:552-562
   - from: ACTIVE
     to: ACTIVE
     trigger_type: internal
@@ -39,50 +39,38 @@ transitions:
     to: ACTIVE
     trigger_type: internal
     trigger: TransactionalPaymentReservationRepository.release
-    guard: 取消订单/支付超时/迟到异常释放预占时，执行 release(qty)：reserved -= qty（若存在无需复盘的历史盘点 legacyStocktake 且含匿名预占 anonymousReserved，InventoryItem.java:154-161 同步扣减 onHand -= withheld）
+    guard: 取消订单/支付超时/迟到异常释放预占时，执行 release(qty)：reserved -= qty
     source: market-infrastructure/src/main/java/com/yifulu/market/infrastructure/adapter/repository/TransactionalPaymentReservationRepository.java:28-31
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command
     trigger: INVENTORY_ADJUST
     guard: 商家 ACTIVE 且有调库存权限，expectedVersion 一致，delta != 0；非补货清仓正向调增不可超 refundRestockQuota，TAKE_ALL 禁止负向调减，调减后 onHand >= reserved
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:513-547
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:110-144
   - from: ACTIVE
     to: ACTIVE
     trigger_type: internal
     trigger: AfterSalesReturnFlow.recordReturnAllowance
-    guard: 退货退款、未出库/未核销自提仅退款确认或历史退款归属（AFTERSALES_ATTRIBUTE_REFUND_SOURCE）时，累加 refundRestockQuota（且总配额 <= sold），不自动增加 onHand
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:180-188
-  - from: ACTIVE
-    to: ACTIVE
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员将历史无目标仅退款归属至 UNSHIPPED 或自提单时，经 recordReturnAllowance 累加 refundRestockQuota（不自动增加 onHand）
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:148-149
+    guard: 退货退款、未出库/未核销自提仅退款确认时，累加 refundRestockQuota（且总配额 <= sold），不自动增加 onHand
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:143-151
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command
     trigger: INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT
-    guard: 平台独立仲裁员逐件核验历史清仓返仓实物凭证后，将 frozenLegacyRestockQuota 扣 1 转为 refundRestockQuota 加 1
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:71-132
+    guard: 已退役的历史清仓逐件返仓核实命令：保留独立仲裁鉴权与自仲拦截，业务层固定返回 NOT_LEGACY_RESTOCK_SOURCE
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:48-59
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command
     trigger: INVENTORY_RECORD_LEGACY_STOCKTAKE
-    guard: 平台独立仲裁员录入历史清仓盘点清册，修正 onHand 与盘点身份账本
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:439-479
+    guard: 已退役的历史清仓实物盘点命令：保留独立盘点人鉴权与自仲拦截，业务层固定返回 NO_LEGACY_STOCK_REVIEW
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:62-73
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command
     trigger: INVENTORY_VERIFY_LEGACY_FULFILLMENT
-    guard: 平台独立仲裁员核验历史遗留订单仓配履约并扣减 pendingOrders 需求
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:481-511
-  - from: ACTIVE
-    to: ACTIVE
-    trigger_type: command
-    trigger: LISTING_REVIEW
-    guard: 平台独立审核员审核通过清仓挂牌（approve=true）且 stock.conditionReviewPending() 为真时，调用 approveRecoveredCondition() 解除成色待审冻结并恢复 available() = onHand - reserved
-    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:162-173
+    guard: 已退役的历史清仓履约核实命令：保留独立仲裁鉴权与订单归属校验，业务层固定返回 NO_PENDING_LEGACY_FULFILLMENT
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:76-88
 exits:
   ACTIVE:
     success:

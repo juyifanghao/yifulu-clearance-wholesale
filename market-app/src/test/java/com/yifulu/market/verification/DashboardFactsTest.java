@@ -21,22 +21,34 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class DashboardFactsTest {
     @Test
-    void pendingShipmentsCountsTheOrderUntilItsLastUnfrozenUnitShips() {
+    void pendingShipmentsCountsTheOrderUntilItsLastShippableUnitShips() {
         try (var f = new Fixture()) {
-            var history = HistoricalRefundSourceTest.prepare(f, 6, 3);
-            var order = history.order();
-            String line = history.line();
-            assertEquals(1, order.shippableQuantity(line));
-            assertEquals(1L, f.query.dashboard(SELLER, "merchant", order.merchantId(), "all").get("pendingShipments"));
-
+            var offer = f.offer(1, 1, 10);
+            var order = f.order(offer.id(), 4);
+            f.paid(order);
+            String line = order.lines().get(0).lineId();
             f.ship(order, 1);
-            var frozen = f.get(TradeOrder.class, order.id());
-            assertEquals("ACTIVE", frozen.state());
-            assertEquals(0L, frozen.refundBudget().held());
-            assertEquals(2, frozen.refundBudget().pendingQuantity(line));
-            assertEquals(0, frozen.shippableQuantity(line));
-            reject("OVERSHIP", () -> f.ship(frozen, 1));
-            assertEquals(0L, f.query.dashboard(SELLER, "merchant", frozen.merchantId(), "all").get("pendingShipments"));
+            var proof = f.proof(BUYER, "AFTERSALES").id();
+            var claim = f.after.open(BUYER, f.key(), new AfterSalesOpen(
+                    order.id(), "REFUND_ONLY", Map.of(line, 2), false, "未发部分退款", List.of(proof),
+                    "PRE_RECEIPT", null));
+            f.after.review(SELLER, f.key(), new AfterSalesReview(claim.id(), true, "同意"));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(claim.id()));
+            f.after.confirmRefund(FINANCE, f.key(), new RefundConfirm(refund.id(), "REF-DASH-1", refund.amountCents()));
+
+            var afterRefund = f.get(TradeOrder.class, order.id());
+            assertEquals(1, afterRefund.shippableQuantity(line));
+            assertEquals(1L,
+                    f.query.dashboard(SELLER, "merchant", afterRefund.merchantId(), "all").get("pendingShipments"));
+
+            f.ship(afterRefund, 1);
+            var shippedOut = f.get(TradeOrder.class, order.id());
+            assertEquals("ACTIVE", shippedOut.state());
+            assertEquals(0L, shippedOut.refundBudget().held());
+            assertEquals(0, shippedOut.shippableQuantity(line));
+            reject("OVERSHIP", () -> f.ship(shippedOut, 1));
+            assertEquals(0L,
+                    f.query.dashboard(SELLER, "merchant", shippedOut.merchantId(), "all").get("pendingShipments"));
         }
     }
 

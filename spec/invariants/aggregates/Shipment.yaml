@@ -34,13 +34,13 @@ transitions:
     trigger_type: command
     trigger: SHIPMENT_CREATE
     guard: 订单 ACTIVE 且已付款无在途售后冻结，method=SHIP，禁止跨履约主体混装
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:73-81
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:62-70
   - from: null
     to: READY
     trigger_type: command
     trigger: SHIPMENT_CREATE
     guard: 订单 ACTIVE 且已付款无在途售后冻结，method=PICKUP（禁止代发自提），生成 8 位提货码哈希与 pickupExpiresAt > now
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:170-188
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:155-173
   - from: null
     to: SHIPPED
     trigger_type: command
@@ -58,19 +58,19 @@ transitions:
     trigger_type: command
     trigger: SHIPMENT_CORRECT_TRACKING
     guard: 买家签收前（state==SHIPPED）允许商家发货员或对应代发供应商最多更正 1 次承运商/单号，并联动重排 WechatShippingSync
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:101-132
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:90-121
   - from: SHIPPED
     to: PARTIALLY_RECEIVED
     trigger_type: command
     trigger: SHIPMENT_RECEIVE
     guard: 买家按单调不减累计值部分签收快递包裹（received + inTransitRefunded < quantities）
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:244-296
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-258
   - from: SHIPPED
     to: RECEIVED
     trigger_type: command
     trigger: SHIPMENT_RECEIVE
     guard: 买家一次性签收全部剩余可签收件数（received + inTransitRefunded == quantities）
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:244-296
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-258
   - from: PARTIALLY_RECEIVED
     to: PARTIALLY_RECEIVED
     trigger_type: command
@@ -82,7 +82,7 @@ transitions:
     trigger_type: command
     trigger: SHIPMENT_RECEIVE
     guard: 买家补齐剩余件数签收
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:244-296
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-258
   - from: SHIPPED
     to: SHIPPED
     trigger_type: internal
@@ -94,7 +94,7 @@ transitions:
     trigger_type: internal
     trigger: AfterSalesRefundFlow.applyShipmentRefundSettlement
     guard: 退款事实验收结算时零签收包裹的全部件数经在途仅退款确认结清（refundInTransit）
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:354-364
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:325-335
   - from: PARTIALLY_RECEIVED
     to: PARTIALLY_RECEIVED
     trigger_type: internal
@@ -106,91 +106,31 @@ transitions:
     trigger_type: internal
     trigger: AfterSalesRefundFlow.applyShipmentRefundSettlement
     guard: 退款事实验收结算时已部分签收包裹的剩余在途件数全部经在途仅退款确认结清，收敛为 RECEIVED
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:354-364
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:325-335
   - from: SHIPPED
     to: SHIPPED
     trigger_type: command
     trigger: SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND
-    guard: 平台独立仲裁员补录历史已退在途包裹归属但未结清该零签收包裹全部件数，维持 SHIPPED
-    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:179-189
-  - from: SHIPPED
-    to: REFUNDED
-    trigger_type: command
-    trigger: SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND
-    guard: 平台独立仲裁员补录历史已退在途包裹归属，直接调用 shipment.refundInTransit 结清零签收包裹全部件数
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:298-353
-  - from: PARTIALLY_RECEIVED
-    to: PARTIALLY_RECEIVED
-    trigger_type: command
-    trigger: SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND
-    guard: 平台独立仲裁员补录历史已退在途包裹归属但未结清部分签收包裹剩余件数，维持 PARTIALLY_RECEIVED
-    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:179-189
-  - from: PARTIALLY_RECEIVED
-    to: RECEIVED
-    trigger_type: command
-    trigger: SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND
-    guard: 平台独立仲裁员补录历史已退在途包裹归属，直接调用 shipment.refundInTransit 结清部分签收包裹剩余件数
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:298-353
-  - from: SHIPPED
-    to: SHIPPED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史退款归属至零签收包裹但未结清全部件数，维持 SHIPPED
-    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:179-189
-  - from: SHIPPED
-    to: REFUNDED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史无目标仅退款归属至指定快递包裹，直接调用 shipment.refundInTransit 结清零签收包裹全部件数
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:150-159
-  - from: PARTIALLY_RECEIVED
-    to: PARTIALLY_RECEIVED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史退款归属至部分签收包裹但未结清剩余件数，维持 PARTIALLY_RECEIVED
-    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:179-189
-  - from: PARTIALLY_RECEIVED
-    to: RECEIVED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史无目标仅退款归属至指定快递包裹，直接调用 shipment.refundInTransit 结清部分签收包裹剩余件数
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:150-159
-  - from: READY
-    to: READY
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史退款归属至自提包裹并部分扣减未提件数（!nextQty.equals(received)），维持 READY
-    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:260-265
-  - from: READY
-    to: CANCELLED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史无目标仅退款归属至零核销自提包裹，直接调用 shipment.reduceOrCancelReadyPickup 取消自提单
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:150-159
-  - from: READY
-    to: RECEIVED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史无目标仅退款归属至已部分核销自提包裹并扣清剩余件数，收敛为 RECEIVED
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:150-159
+    guard: 已退役的历史多包裹在途退款归属命令：保留独立仲裁鉴权与入参校验，业务层固定返回 HISTORICAL_REFUND_QUANTITY_EXCEEDED（不改变包裹状态）
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:261-279
   - from: READY
     to: READY
     trigger_type: command
     trigger: SHIPMENT_EXTEND_PICKUP
     guard: 商家发货员填写理由并将 pickupExpiresAt 向后顺延（> now && > 原截止期）
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:79-95
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:78-92
   - from: READY
     to: READY
     trigger_type: command
     trigger: SHIPMENT_PICKUP
     guard: 门店核销员在有效期内校验 8 位提货码完成部分核销（尚余未提件数）
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:205-253
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:202-249
   - from: READY
     to: RECEIVED
     trigger_type: command
     trigger: SHIPMENT_PICKUP
     guard: 门店核销员在有效期内校验 8 位提货码完成全量交接（next.equals(quantities)）
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:205-253
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:202-249
   - from: READY
     to: READY
     trigger_type: internal

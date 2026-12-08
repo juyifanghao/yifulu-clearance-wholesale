@@ -482,29 +482,28 @@ final class ApiOperationDocs {
                         "INVALID_REQUEST"),
                 "返回调整后的库存聚合快照（`InventoryItem`），并同步更新目录检索可售库存投影。");
 
-        cmd("inventory.recordLegacyStocktake", "登记历史遗留清仓实物盘点结果", F07 + "/历史库存与返仓核实",
-                "平台独立售后仲裁人员针对存在冻结历史返仓额度的清仓库存，上传仓内实盘照片凭证并登记实盘在库件数及可选单件/找回件溯源明细。",
+        cmd("inventory.recordLegacyStocktake", "登记历史遗留清仓实物盘点结果（已退役）", F07 + "/历史库存与返仓核实",
+                "历史清仓实物盘点兼容流程已随 V2 关系型底座退役；本命令仅保留路由与独立仲裁鉴权，放行后在业务层一律明确拒绝。",
                 "需要平台售后裁决权限（且与原订单买卖双方利益独立）", List.of("platform.aftersales.decide"),
-                List.of("必须引用由当前仲裁员上传的有效盘点凭证（`AFTERSALES` 用途），找回件另须核验仓库入库单凭证（`WAREHOUSE_RECEIPT`）。",
-                        "若登记存在来源未明的找回件，系统将自动推进挂牌内容版本并要求成色复审后方可恢复销售。"),
-                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "INVALID_REQUEST"),
-                "返回更新冻结额度与实盘状态后的库存聚合快照。");
+                List.of("无历史遗留清仓库存需要盘点核实，授权调用固定返回 `422 NO_LEGACY_STOCK_REVIEW`。"),
+                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "NO_LEGACY_STOCK_REVIEW",
+                        "INVALID_REQUEST"),
+                "已退役命令不产生写入，授权调用返回明确业务拒绝。");
 
-        cmd("inventory.verifyLegacyFulfillment", "核实历史清仓关联订单实物履约", F07 + "/历史库存与返仓核实",
-                "在完成仓内实盘后，平台独立仲裁员逐笔核实关联历史订单的实物去向，凭现场证据解除待核订单阻塞。",
+        cmd("inventory.verifyLegacyFulfillment", "核实历史清仓关联订单实物履约（已退役）", F07 + "/历史库存与返仓核实",
+                "历史清仓关联订单实物履约核实兼容流程已退役；本命令仅保留路由与独立仲裁鉴权，放行后在业务层一律明确拒绝。",
                 "需要平台售后裁决权限", List.of("platform.aftersales.decide"),
-                List.of("须在完成对应库存实盘登记且版本号一致的前提下执行。"),
-                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT",
-                        "NO_PENDING_LEGACY_FULFILLMENT"),
-                "返回核实后的库存聚合快照。");
+                List.of("无待核实的历史清仓履约阻塞记录，授权调用固定返回 `422 NO_PENDING_LEGACY_FULFILLMENT`。"),
+                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "NO_PENDING_LEGACY_FULFILLMENT"),
+                "已退役命令不产生写入，授权调用返回明确业务拒绝。");
 
-        cmd("inventory.verifyLegacyRestockUnit", "按单件实物核销历史售后返仓额度", F07 + "/历史库存与返仓核实",
-                "针对仍有冻结历史返仓额度的售后商品行，平台独立仲裁员按行内件序号与唯一定位实物标签逐件核准释放可售库存。",
+        cmd("inventory.verifyLegacyRestockUnit", "按单件实物核销历史售后返仓额度（已退役）", F07 + "/历史库存与返仓核实",
+                "历史清仓逐件返仓额度核销兼容流程已退役；本命令仅保留路由与独立仲裁鉴权，放行后在业务层一律明确拒绝。",
                 "需要平台售后裁决权限", List.of("platform.aftersales.decide"),
-                List.of("同一实物标签或同一售后行件序号严禁重复释放返仓额度，保障库存守恒。"),
-                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "UNIQUE_CLAIM_CONFLICT",
-                        "VERSION_CONFLICT", "INVALID_REQUEST"),
-                "返回释放对应返仓件数后的库存聚合快照。");
+                List.of("无冻结的历史返仓来源售后单，授权调用固定返回 `422 NOT_LEGACY_RESTOCK_SOURCE`。"),
+                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "NOT_LEGACY_RESTOCK_SOURCE",
+                        "INVALID_REQUEST"),
+                "已退役命令不产生写入，授权调用返回明确业务拒绝。");
     }
 
     // ==================== 08 购物车与结算 ====================
@@ -855,12 +854,13 @@ final class ApiOperationDocs {
                 List.of("FORBIDDEN", "NOT_FOUND", "WECHAT_SHIPPING_NOT_RETRYABLE"),
                 "返回更新重试状态后的微信发货同步记录（`WechatShippingSync`）。");
 
-        cmd("shipment.attributeHistoricalRefund", "核定历史多包裹订单在途退款包裹归属", F11 + "/历史履约归属治理",
-                "针对早期未显式绑定包裹 ID 的多包裹历史退款记录，由平台独立仲裁员依据退款回单与承运商凭证将已退件数精确归属到具体包裹，恢复收货与供应商对账准确性。",
+        cmd("shipment.attributeHistoricalRefund", "核定历史多包裹订单在途退款包裹归属（已退役）", F11 + "/历史履约归属治理",
+                "早期未显式绑定包裹 ID 的历史多包裹在途退款归属兼容流程已退役；本命令仅保留路由与独立仲裁鉴权，放行后在业务层一律明确拒绝。",
                 "需要平台售后裁决权限（独立于买卖双方）", List.of("platform.aftersales.decide"),
-                List.of("缺少时间先后确定性时必须同时提供原退款回单凭证与承运商物流凭证。"),
-                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "INVALID_REQUEST"),
-                "返回更新在途退款归属后的包裹投影。");
+                List.of("无待归属的历史在途退款记录，授权调用固定返回 `422 HISTORICAL_REFUND_QUANTITY_EXCEEDED`。"),
+                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND",
+                        "HISTORICAL_REFUND_QUANTITY_EXCEEDED", "INVALID_REQUEST"),
+                "已退役命令不产生写入，授权调用返回明确业务拒绝。");
     }
 
     // ==================== 12 售后与争议 ====================
@@ -925,12 +925,13 @@ final class ApiOperationDocs {
                 List.of("FORBIDDEN", "NOT_FOUND", "AFTERSALES_CANNOT_WITHDRAW"),
                 "返回已关闭（`CLOSED`）状态的售后单。");
 
-        cmd("aftersales.attributeRefundSource", "平台核定历史售后退款库存来源池", F12 + "/历史售后归属治理",
-                "针对早期未记录退款池来源的历史清仓售后记录，由平台独立仲裁员凭履约或仓管凭证核定其属于未发货退回（`UNSHIPPED`）、已签收实物退货（`RECEIVED`）或在途包裹退回（`shipmentId`），确保返仓库存守恒。",
+        cmd("aftersales.attributeRefundSource", "平台核定历史售后退款库存来源池（已退役）", F12 + "/历史售后归属治理",
+                "早期未记录退款池来源的历史售后归属兼容流程已退役；本命令仅保留路由与独立仲裁鉴权，放行后在业务层一律明确拒绝。",
                 "需要平台售后裁决权限", List.of("platform.aftersales.decide"),
-                List.of("核定过程必须附带售后单内已上传的举证凭证 ID 与原因。"),
-                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND", "VERSION_CONFLICT", "INVALID_REQUEST"),
-                "返回更新历史返仓来源标记后的售后单。");
+                List.of("现代售后均在申请阶段绑定明确退款目标池，无待归属历史记录，授权调用固定返回 `422 HISTORICAL_REFUND_QUANTITY_EXCEEDED`。"),
+                List.of("FORBIDDEN", "SELF_ARBITRATION_FORBIDDEN", "NOT_FOUND",
+                        "HISTORICAL_REFUND_QUANTITY_EXCEEDED", "INVALID_REQUEST"),
+                "已退役命令不产生写入，授权调用返回明确业务拒绝。");
     }
 
     // ==================== 13 财务与发票 ====================

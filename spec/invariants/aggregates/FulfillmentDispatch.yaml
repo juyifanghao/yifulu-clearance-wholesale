@@ -57,13 +57,13 @@ transitions:
     trigger_type: command
     trigger: SHIPMENT_CREATE
     guard: 商家发货员代录代发行部分发货单号
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:163-167
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:149-154
   - from: PENDING
     to: SHIPPED
     trigger_type: command
     trigger: SHIPMENT_CREATE
     guard: 商家发货员代录代发行全量发货单号
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:163-167
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:149-154
   - from: PARTIALLY_SHIPPED
     to: PARTIALLY_SHIPPED
     trigger_type: command
@@ -93,13 +93,13 @@ transitions:
     trigger_type: command
     trigger: SHIPMENT_CREATE
     guard: 商家发货员再次代录代发行部分发货且尚未发齐（!done），递增已发数量维持 PARTIALLY_SHIPPED
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:163-167
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:149-154
   - from: PARTIALLY_SHIPPED
     to: SHIPPED
     trigger_type: command
     trigger: SHIPMENT_CREATE
     guard: 商家发货员补齐剩余待发数量
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:163-167
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:149-154
   - from: PENDING
     to: PENDING
     trigger_type: internal
@@ -124,30 +124,6 @@ transitions:
     trigger: SupplierDispatchSettlement.onRefund
     guard: 订单剩余未发件数退款确认使 shipped + refunded >= quantity 且已有部分发货记录
     source: market-case/src/main/java/com/yifulu/market/cases/SupplierDispatchSettlement.java:55-75
-  - from: PENDING
-    to: PENDING
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史未发退款归属触发 syncSupplierDispatchOnRefund，扣减部分待发但尚余未发件数，发射 FULFILLMENT_DISPATCH_ADJUSTED 维持 PENDING
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:163-164
-  - from: PENDING
-    to: CANCELLED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史未发退款归属后调用 syncSupplierDispatchOnRefund，零发货派单剩余待发归零转 CANCELLED
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:163-164
-  - from: PARTIALLY_SHIPPED
-    to: PARTIALLY_SHIPPED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史未发退款归属触发 syncSupplierDispatchOnRefund，已部分发货派单尚余待发件数，发射 FULFILLMENT_DISPATCH_ADJUSTED 维持 PARTIALLY_SHIPPED
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:163-164
-  - from: PARTIALLY_SHIPPED
-    to: SHIPPED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史未发退款归属后调用 syncSupplierDispatchOnRefund，已部分发货派单剩余待发归零收敛至 SHIPPED
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:163-164
 exits:
   PENDING:
     success:

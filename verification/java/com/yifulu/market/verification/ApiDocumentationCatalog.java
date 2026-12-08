@@ -671,8 +671,14 @@ public final class ApiDocumentationCatalog {
         err("INVALID_LISTING_STATE", 422, "商品挂牌当前状态不允许执行重提、审核或下架操作", "刷新挂牌详情确认当前所处审核生命周期状态");
         err("INVALID_QUOTE_STATE", 422, "清仓议价单当前状态不允许执行报价、接受或撤回操作", "刷新议价单详情确认最新状态");
         err("INVALID_APPOINTMENT_STATE", 422, "现场看货预约单当前状态不允许执行回复或取消操作", "刷新看货预约详情确认最新状态");
-        err("NO_PENDING_LEGACY_FULFILLMENT", 422, "该库存项不存在待核实的历史清仓履约阻塞订单，或尚未完成实盘前置步骤",
-                "先核查库存实盘状态与待核订单列表");
+        err("NO_PENDING_LEGACY_FULFILLMENT", 422, "该库存项不存在待核实的历史清仓履约阻塞订单（历史盘点兼容层已退役）",
+                "无需再执行历史清仓履约核实操作");
+        err("NO_LEGACY_STOCK_REVIEW", 422, "该库存项不存在待盘点的历史遗留清仓记录（历史盘点兼容层已退役）",
+                "无需再执行历史清仓盘点登记操作");
+        err("NOT_LEGACY_RESTOCK_SOURCE", 422, "目标售后单不属于历史返仓兼容来源（历史返仓兼容层已退役）",
+                "无需再执行历史清仓返仓逐件核实操作");
+        err("HISTORICAL_REFUND_QUANTITY_EXCEEDED", 422, "不存在可分配的历史未归属退款件数（历史归属兼容层已退役）",
+                "现代售后单均在发起时明确绑定来源池与包裹，无需补录历史归属");
         err("ORDER_NOT_CANCELLABLE", 422, "订单已付款、已进入关单核实或已终结，不允许直接取消放库存",
                 "若在途渠道待核实请走关单核查，若已实付请走售后退款流程");
         err("ORDER_NOT_PAYABLE", 422, "订单当前非待支付未收款状态，不允许发起或确认支付", "刷新订单状态避免重复支付");

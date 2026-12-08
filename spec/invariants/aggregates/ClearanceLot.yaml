@@ -23,12 +23,6 @@ transitions:
     trigger: CLEARANCE_REVISE
     guard: 挂牌已下架/非 PUBLISHED、库存 reserved==0、TAKE_ALL 批次未售出、expectedVersion 一致；递增内容版本并重置 Listing 为 PENDING_REVIEW
     source: market-case/src/main/java/com/yifulu/market/cases/ClearanceListingFlow.java:84-142
-  - from: ACTIVE
-    to: ACTIVE
-    trigger_type: internal
-    trigger: InventoryCases.restartConditionReview
-    guard: 历史返仓清仓实物找回或核验时递增内容版本（forConditionReview）并将 Listing 下架至 SUSPENDED 重审成色
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:134-146
 exits:
   ACTIVE:
     success:
