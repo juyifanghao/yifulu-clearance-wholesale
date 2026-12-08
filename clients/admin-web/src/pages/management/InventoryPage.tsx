@@ -1,10 +1,8 @@
 import { type AccessContext, ANONYMOUS_ACCESS, hasPermission } from "../../domain/accessControl";
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { api } from "../../services/api";
 import type { Product, ToastMessage } from "../../types";
-import { ModalDialog, PresetReasonPills } from "../../components/Overlays";
 import {
-  CopyId,
   EmptyState,
   Icon,
   PageTitle,
@@ -14,14 +12,14 @@ import {
   money,
 } from "../../components/ui";
 import { ProductThumb } from "../../components/ProductThumb";
-import { buildInventoryKpiSummary } from "../../domain/managementConsole";
-
-const STOCK_REASON_PRESETS = [
-  "日常入库补货",
-  "线下出库核减",
-  "盘点损溢校准",
-  "退货验收入库",
-];
+import {
+  buildInventoryKpiSummary,
+  getInventoryAdjustDisableReason,
+  isProductLowStock,
+  isProductStockSufficient,
+  resolveProductWarningLine,
+} from "../../domain/managementConsole";
+import { InventoryAdjustModal } from "./inventory/InventoryAdjustModal";
 
 export function InventoryPage({
   products,
@@ -48,11 +46,6 @@ export function InventoryPage({
   const [stockFilter, setStockFilter] = useState("全部库存");
 
   const [adjustTarget, setAdjustTarget] = useState<Product | null>(null);
-  const [adjustDir, setAdjustDir] = useState<"add" | "sub">("add");
-  const [adjustQty, setAdjustQty] = useState("10");
-  const [adjustReason, setAdjustReason] = useState(STOCK_REASON_PRESETS[0]);
-  const [adjustBusy, setAdjustBusy] = useState(false);
-  const [adjustError, setAdjustError] = useState("");
 
   const canAdjust =
     hasPermission(access, "merchant.inventory.adjust");
@@ -70,16 +63,10 @@ export function InventoryPage({
     ) {
       return false;
     }
-    if (
-      stockFilter === "库存预警" &&
-      (product.stockRestricted || product.stock > warningLine)
-    ) {
+    if (stockFilter === "库存预警" && !isProductLowStock(product, warningLine)) {
       return false;
     }
-    if (
-      stockFilter === "库存充足" &&
-      (product.stockRestricted || product.stock <= warningLine)
-    ) {
+    if (stockFilter === "库存充足" && !isProductStockSufficient(product, warningLine)) {
       return false;
     }
     return true;
@@ -91,63 +78,6 @@ export function InventoryPage({
     warningLine,
     hasMoreProducts,
   });
-
-  const openAdjustModal = (product: Product) => {
-    setAdjustError("");
-    setAdjustDir("add");
-    setAdjustQty(product.mode === "clearance" ? "1" : "10");
-    setAdjustReason(STOCK_REASON_PRESETS[0]);
-    setAdjustTarget(product);
-  };
-
-  const parsedQty = Math.max(0, Math.floor(Number(adjustQty) || 0));
-  const signedDelta = adjustDir === "add" ? parsedQty : -parsedQty;
-  const previewStock = adjustTarget
-    ? Math.max(0, adjustTarget.stock + signedDelta)
-    : 0;
-
-  const submitAdjustInventory = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!adjustTarget) return;
-    if (!Number.isInteger(parsedQty) || parsedQty <= 0) {
-      setAdjustError("请输入大于 0 的整数调整数量");
-      return;
-    }
-    if (adjustDir === "sub" && parsedQty > adjustTarget.stock) {
-      setAdjustError(`核减数量不能超过当前可售库存（${adjustTarget.stock}）`);
-      return;
-    }
-    const quotaOnly = adjustTarget.mode === "clearance" || adjustTarget.stockSource === "DROPSHIP";
-    if (adjustDir === "add" && quotaOnly && parsedQty > (adjustTarget.refundRestockQuota ?? 0)) {
-      setAdjustError("回补数量超过本商品的退款返仓额度");
-      return;
-    }
-    if (!adjustReason.trim()) {
-      setAdjustError("请填写库存盘点或调整原因");
-      return;
-    }
-    setAdjustBusy(true);
-    setAdjustError("");
-    try {
-      const updated = await api.adjustInventory(
-        adjustTarget,
-        signedDelta,
-        adjustReason,
-      );
-      onProductUpdated?.(updated);
-      onNotify?.(
-        `「${updated.title}」库存已${adjustDir === "add" ? `增加 ${parsedQty}` : `核减 ${parsedQty}`}，当前可售 ${updated.stock}`,
-        "success",
-      );
-      setAdjustTarget(null);
-    } catch (cause) {
-      setAdjustError(
-        cause instanceof Error ? cause.message : "库存调整失败，请重试",
-      );
-    } finally {
-      setAdjustBusy(false);
-    }
-  };
 
   return (
     <div className="list-page">
@@ -258,7 +188,7 @@ export function InventoryPage({
             aria-label="按库存水位筛选"
           >
             <option value="全部库存">全部库存水位</option>
-            <option value="库存预警">低库存预警（≤{warningLine}）</option>
+            <option value="库存预警">低库存预警（≤ 预警线）</option>
             <option value="库存充足">库存充足</option>
           </select>
         </div>
@@ -275,17 +205,9 @@ export function InventoryPage({
           </div>
           {visible.map((product) => {
             const isDropship = product.stockSource === "DROPSHIP";
-            const isTakeAll =
-              product.mode === "clearance" && product.saleMode === "TAKE_ALL";
-            const disableReason = product.stockRestricted
-              ? "当前账号无库存读取与盘点权限"
-              : !canAdjust
-                ? "当前账号无库存盘点调整权限"
-                : isDropship && !product.refundRestockQuota
-                  ? "代发商品由合作供应商管理库存"
-                  : isTakeAll && !product.refundRestockQuota
-                    ? "整批买断清仓批次固定为 1 批，不支持增减件数"
-                    : undefined;
+            const disableReason = getInventoryAdjustDisableReason(product, canAdjust);
+            const productWarningLine = resolveProductWarningLine(product, warningLine);
+            const isLowStock = isProductLowStock(product, warningLine);
             return (
               <div className="data-tr" key={product.id}>
                 <span className="product-info-cell">
@@ -323,11 +245,7 @@ export function InventoryPage({
                     </>
                   ) : (
                     <>
-                      <b
-                        className={
-                          product.stock <= warningLine ? "warning-text" : ""
-                        }
-                      >
+                      <b className={isLowStock ? "warning-text" : ""}>
                         {product.stock.toLocaleString()}
                       </b>
                       <small>已售 {product.sold.toLocaleString()} · 可返仓 {product.refundRestockQuota ?? 0}</small>
@@ -335,7 +253,19 @@ export function InventoryPage({
                     </>
                   )}
                 </span>
-                <span>{warningLine}</span>
+                <span>
+                  {productWarningLine === null ? (
+                    <>
+                      <b className="muted-text">—</b>
+                      <small>整批固定</small>
+                    </>
+                  ) : (
+                    <>
+                      <b>{productWarningLine}</b>
+                      <small>{productWarningLine > warningLine ? "按起批量" : "基准线"}</small>
+                    </>
+                  )}
+                </span>
                 <span>
                   <StatusBadge status={product.status} />
                 </span>
@@ -345,7 +275,7 @@ export function InventoryPage({
                     className="link-button"
                     disabled={Boolean(disableReason)}
                     title={disableReason}
-                    onClick={() => openAdjustModal(product)}
+                    onClick={() => setAdjustTarget(product)}
                   >
                     调整库存
                   </button>
@@ -381,128 +311,12 @@ export function InventoryPage({
         )}
       </div>
 
-      <ModalDialog
-        open={Boolean(adjustTarget)}
-        dirty={Boolean(
-          adjustTarget &&
-            (adjustQty !== (adjustTarget.mode === "clearance" ? "1" : "10") ||
-              adjustReason.trim() !== STOCK_REASON_PRESETS[0]),
-        )}
-        busy={adjustBusy}
-        title={
-          adjustTarget ? `调整商品库存 · ${adjustTarget.title}` : "调整库存"
-        }
-        subtitle={
-          adjustTarget ? (
-            <span>
-              库存编号 <CopyId id={adjustTarget.stockId ?? adjustTarget.id} /> ·
-              当前可售 <b>{adjustTarget.stock}</b> {adjustTarget.unit ?? "件"}
-            </span>
-          ) : undefined
-        }
-        onClose={() => !adjustBusy && setAdjustTarget(null)}
-      >
-        {adjustTarget && (
-          <form onSubmit={submitAdjustInventory}>
-            <div className="segmented modal-segmented">
-              <button
-                type="button"
-                className={adjustDir === "add" ? "selected" : ""}
-                onClick={() => {
-                  setAdjustDir("add");
-                  if (adjustReason === "线下出库核减") {
-                    setAdjustReason("日常入库补货");
-                  }
-                }}
-              >
-                + 入库增加
-              </button>
-              <button
-                type="button"
-                disabled={adjustTarget.stockSource === "DROPSHIP" || adjustTarget.saleMode === "TAKE_ALL"}
-                className={adjustDir === "sub" ? "selected" : ""}
-                onClick={() => {
-                  setAdjustDir("sub");
-                  if (adjustReason === "日常入库补货") {
-                    setAdjustReason("线下出库核减");
-                  }
-                }}
-              >
-                - 出库核减
-              </button>
-            </div>
-
-            <div className="form-grid mt-14">
-              <label className="form-field">
-                <span>
-                  {adjustDir === "add" ? "入库增加数量" : "出库核减数量"}{" "}
-                  <em>*</em>
-                </span>
-                <input
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={adjustQty}
-                  onChange={(e) => setAdjustQty(e.target.value)}
-                />
-              </label>
-              <div className="form-field">
-                <span>调整后预计可售库存</span>
-                <div className="stock-preview-pill">
-                  <span>{adjustTarget.stock}</span>
-                  <Icon name="arrow" size={14} />
-                  <strong>{previewStock}</strong>
-                  <small>{adjustTarget.unit ?? "件"}</small>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-14">
-              <PresetReasonPills
-                options={STOCK_REASON_PRESETS}
-                value={adjustReason}
-                onSelect={setAdjustReason}
-                label="盘点事由："
-              />
-              <label className="form-field mt-10">
-                <span>
-                  调整原因说明 <em>*</em>
-                </span>
-                <input
-                  value={adjustReason}
-                  onChange={(e) => setAdjustReason(e.target.value)}
-                  placeholder="例如：日常到货入库补货"
-                />
-              </label>
-            </div>
-
-            {adjustError && (
-              <div className="form-error">
-                <Icon name="alert" size={15} />
-                <span>{adjustError}</span>
-              </div>
-            )}
-
-            <div className="modal-form-actions">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={adjustBusy}
-                onClick={() => setAdjustTarget(null)}
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={adjustBusy}
-              >
-                {adjustBusy ? "提交保存中…" : "确认更新库存"}
-              </button>
-            </div>
-          </form>
-        )}
-      </ModalDialog>
+      <InventoryAdjustModal
+        target={adjustTarget}
+        onClose={() => setAdjustTarget(null)}
+        onProductUpdated={onProductUpdated}
+        onNotify={onNotify}
+      />
     </div>
   );
 }
