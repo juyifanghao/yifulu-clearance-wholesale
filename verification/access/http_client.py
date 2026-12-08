@@ -185,7 +185,7 @@ def ensure_backend_compiled() -> None:
     source_paths = sorted(
         p
         for p in ROOT.glob("market-*/src/main/java/**/*.java")
-        if "/app/spring/" not in p.as_posix()
+        if "/app/spring/" not in p.as_posix() and "/infrastructure/mybatis/" not in p.as_posix()
     )
     if entry_class.is_file() and source_paths:
         built_mtime = entry_class.stat().st_mtime

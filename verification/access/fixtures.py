@@ -1058,6 +1058,27 @@ def build_fixtures(
         ),
         "tmp_mer3_approve",
     )
+    # 独立已通过且从未配置 Logo 的 ACTIVE 商家，专供 PUBLIC_SHOP_LOGO:missing_logo 断言 404，避免与 seed_demo / merchant.storefront 写入冲突
+    tmp_m4_login, tmp_m4_uid, tmp_m4_tok = _register(client, "p0_tmp_mer_nologo")
+    tmp_qual4 = _upload_evidence(client, tmp_m4_tok, "QUALIFICATION")
+    tmp_mer_no_logo = _must_ok(
+        client.command("merchant.apply", {"legalName": "阶段0无Logo公开店铺商家", "qualificationRef": tmp_qual4, "categories": ["GENERAL"]}, tmp_m4_tok),
+        "tmp_mer_no_logo_apply",
+    )
+    _must_ok(
+        client.command(
+            "merchant.review",
+            {"merchantId": tmp_mer_no_logo["id"], "approve": True, "reason": "通过", "payeeRef": f"p0-payee-{uuid.uuid4().hex[:8]}", "sellerType": "MERCHANT"},
+            reviewer.token,
+        ),
+        "tmp_mer_no_logo_approve",
+    )
+    tmp_no_logo_shop = _must_ok(
+        client.request("GET", f"/api/shops/{tmp_mer_no_logo['id']}"),
+        "tmp_mer_no_logo_public_shop",
+    )
+    if tmp_no_logo_shop.get("logoRef"):
+        raise RuntimeError(f"夹具构造失败：无 Logo 商家 {tmp_mer_no_logo['id']} 意外包含 logoRef={tmp_no_logo_shop.get('logoRef')!r}")
 
     ids = {
         "merchant_x_id": merchant_x_id,
@@ -1065,6 +1086,7 @@ def build_fixtures(
         "merchant_rejected_id": tmp_mer["id"],
         "merchant_applied_id": tmp_mer_applied["id"],
         "merchant_suspend_target_id": tmp_mer_active["id"],
+        "merchant_no_logo_id": tmp_mer_no_logo["id"],
         "storefront_x_id": merchant_x_id,
         "pickup_point_x_id": pickup_point_x_id,
         "supplier_x_id": supplier_x_id,
@@ -1245,6 +1267,8 @@ def build_fixtures(
     fixtures.register_owner("shipments", ids["ship_pickup_seeded_id"], owner_user_id=buyer_a.user_id, merchant_id=merchant_x_id)
     fixtures.register_owner("shipments", ids["ship_drop_a_id"], owner_user_id=buyer_a.user_id, merchant_id=merchant_x_id, supplier_id=supplier_x_id)
     fixtures.register_owner("merchants", merchant_y_id, owner_user_id=seller_y.user_id, merchant_id=merchant_y_id)
+    fixtures.register_owner("merchants", ids["merchant_no_logo_id"], owner_user_id=tmp_m4_uid, merchant_id=ids["merchant_no_logo_id"])
+    fixtures.register_owner("storefronts", ids["merchant_no_logo_id"], owner_user_id=tmp_m4_uid, merchant_id=ids["merchant_no_logo_id"])
     fixtures.register_owner("dispatches", ids["dispatch_a_id"], merchant_id=merchant_x_id, supplier_id=supplier_x_id)
     fixtures.register_owner("wechatShipping", ids["wx_ship_sync_id"], owner_user_id=buyer_a.user_id, merchant_id=merchant_x_id)
     fixtures.register_owner("aftersales", ids["as_applied_review_id"], owner_user_id=buyer_a.user_id, merchant_id=merchant_x_id)
