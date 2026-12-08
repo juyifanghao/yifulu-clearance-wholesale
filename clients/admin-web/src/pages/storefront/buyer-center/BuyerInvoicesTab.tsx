@@ -184,44 +184,90 @@ export function BuyerInvoicesTab({
                 inv.state === "ISSUED" ? inv.evidenceId : undefined;
 
               return (
-                <div key={inv.id} className="sf-profile-card">
-                  <div className="sf-inv-record-main">
-                    <b>
-                      {inv.title} · ¥{formatYuan(inv.amountCents)}
-                    </b>
-                    <p>
-                      关联订单 {shortDocNo(inv.orderId)} · {stateText}
-                      {docSummary.currentBlueInvoiceNo
-                        ? ` · ${docSummary.currentBlueLabel} ${docSummary.currentBlueInvoiceNo}`
-                        : ""}
-                      {!docSummary.isHistoricalRedFlush &&
-                      docSummary.buyerRedFlushSummary
-                        ? ` · ${docSummary.buyerRedFlushSummary}`
-                        : ""}
-                    </p>
-                    {docSummary.isHistoricalRedFlush &&
-                      docSummary.buyerRedFlushSummary && (
-                        <small className="sf-inv-history-note">
-                          {docSummary.buyerRedFlushSummary}
+                <div key={inv.id} className="sf-profile-card sf-inv-record-card">
+                  <div className="sf-inv-record-top">
+                    <div className="sf-inv-record-main">
+                      <b>
+                        {inv.title} · ¥{formatYuan(inv.amountCents)}
+                      </b>
+                      <p>
+                        关联订单 {shortDocNo(inv.orderId)} · {stateText}
+                        {docSummary.currentBlueInvoiceNo
+                          ? ` · ${docSummary.currentBlueLabel} ${docSummary.currentBlueInvoiceNo}`
+                          : ""}
+                        {!docSummary.isHistoricalRedFlush &&
+                        docSummary.buyerRedFlushSummary
+                          ? ` · ${docSummary.buyerRedFlushSummary}`
+                          : ""}
+                      </p>
+                      {docSummary.isHistoricalRedFlush &&
+                        docSummary.buyerRedFlushSummary && (
+                          <small className="sf-inv-history-note">
+                            {docSummary.buyerRedFlushSummary}
+                          </small>
+                        )}
+                      {buyerRejectReason && (
+                        <small className="sf-cart-line-warn">
+                          驳回说明：{buyerRejectReason}
                         </small>
                       )}
-                    {buyerRejectReason && (
-                      <small className="sf-cart-line-warn">
-                        驳回说明：{buyerRejectReason}
-                      </small>
-                    )}
-                    {docSummary.buyerRedFlushReason && (
-                      <small
-                        className={
-                          docSummary.isHistoricalRedFlush
-                            ? "sf-inv-history-note"
-                            : "sf-inv-redflush-note"
-                        }
-                      >
-                        {docSummary.redFlushReasonLabel}：
-                        {docSummary.buyerRedFlushReason}
-                      </small>
-                    )}
+                      {docSummary.buyerRedFlushReason && (
+                        <small
+                          className={
+                            docSummary.isHistoricalRedFlush
+                              ? "sf-inv-history-note"
+                              : "sf-inv-redflush-note"
+                          }
+                        >
+                          {docSummary.redFlushReasonLabel}：
+                          {docSummary.buyerRedFlushReason}
+                        </small>
+                      )}
+                    </div>
+                    <div className="sf-inv-record-actions">
+                      {issuedEvidenceId && (
+                        <button
+                          type="button"
+                          className="sf-btn sf-btn-outline sf-btn-sm"
+                          onClick={() =>
+                            void storefrontApi.downloadEvidenceFile(
+                              issuedEvidenceId,
+                              `电子发票-${inv.invoiceNo || shortDocNo(inv.orderId)}.pdf`,
+                            )
+                          }
+                        >
+                          下载发票 PDF
+                        </button>
+                      )}
+                      {canResubmitRedFlushed && linkedOrder && (
+                        <button
+                          type="button"
+                          className="sf-btn sf-btn-primary sf-btn-sm"
+                          onClick={() =>
+                            onOpenInvoiceModal({
+                              order: linkedOrder,
+                              existingInvoice: inv,
+                            })
+                          }
+                        >
+                          重新开票
+                        </button>
+                      )}
+                      {inv.state === "REJECTED" && linkedOrder && (
+                        <button
+                          type="button"
+                          className="sf-btn sf-btn-outline sf-btn-sm"
+                          onClick={() =>
+                            onOpenInvoiceModal({
+                              order: linkedOrder,
+                              existingInvoice: inv,
+                            })
+                          }
+                        >
+                          重新申请开票
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {(inv.invoiceNo ||
                     inv.redFlushInvoiceNo ||
@@ -236,50 +282,6 @@ export function BuyerInvoicesTab({
                       currentInvoiceNo={inv.invoiceNo}
                     />
                   )}
-                  <div className="sf-inv-record-actions">
-                    {issuedEvidenceId && (
-                      <button
-                        type="button"
-                        className="sf-btn sf-btn-outline sf-btn-sm"
-                        onClick={() =>
-                          void storefrontApi.downloadEvidenceFile(
-                            issuedEvidenceId,
-                            `电子发票-${inv.invoiceNo || shortDocNo(inv.orderId)}.pdf`,
-                          )
-                        }
-                      >
-                        下载发票 PDF
-                      </button>
-                    )}
-                    {canResubmitRedFlushed && linkedOrder && (
-                      <button
-                        type="button"
-                        className="sf-btn sf-btn-primary sf-btn-sm"
-                        onClick={() =>
-                          onOpenInvoiceModal({
-                            order: linkedOrder,
-                            existingInvoice: inv,
-                          })
-                        }
-                      >
-                        重新开票
-                      </button>
-                    )}
-                    {inv.state === "REJECTED" && linkedOrder && (
-                      <button
-                        type="button"
-                        className="sf-btn sf-btn-outline sf-btn-sm"
-                        onClick={() =>
-                          onOpenInvoiceModal({
-                            order: linkedOrder,
-                            existingInvoice: inv,
-                          })
-                        }
-                      >
-                        重新申请开票
-                      </button>
-                    )}
-                  </div>
                 </div>
               );
             })}

@@ -1,3 +1,4 @@
+import { TRACKING_SOURCE_LABEL } from "../../constants/trackingSources";
 import { formatShanghaiDate, formatShanghaiDateTime } from "../../domain/dateTime";
 import { formatBuyerContact } from "../../components/ui";
 import type {
@@ -190,11 +191,8 @@ export const dispatchTone = (state: string) => {
   return "gray";
 };
 
-export const trackingSourceText: Record<string, string> = {
-  SUPPLIER_PORTAL: "门户录单",
-  SUPPLIER_API: "ERP 自动回传",
-  OPS_MANUAL: "运营补录",
-};
+export const trackingSourceText: Readonly<Record<string, string>> =
+  TRACKING_SOURCE_LABEL;
 
 export const CARRIER_PRESETS = EXPRESS_CARRIER_OPTIONS.map((item) => item.name);
 

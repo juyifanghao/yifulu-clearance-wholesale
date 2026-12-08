@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
@@ -38,6 +40,10 @@ async function loadSuppliersModules() {
                 return [
                   `export { api } from "/@fs/${srcRoot}services/api.ts";`,
                   `export { SuppliersPage } from "/@fs/${srcRoot}pages/merchant/SuppliersPage.tsx";`,
+                  `export { SupplierDirectoryTab } from "/@fs/${srcRoot}pages/merchant/suppliers/SupplierDirectoryTab.tsx";`,
+                  `export { SupplierReconciliationTab } from "/@fs/${srcRoot}pages/merchant/suppliers/SupplierFulfillmentTabs.tsx";`,
+                  `export * as supplierHelpers from "/@fs/${srcRoot}pages/merchant/suppliers/supplierHelpers.ts";`,
+                  `export * as supplierPortalModel from "/@fs/${srcRoot}pages/supplier/supplierPortalModel.ts";`,
                 ].join("\n");
               }
             },
@@ -51,7 +57,14 @@ async function loadSuppliersModules() {
   }
 }
 
-const { api, SuppliersPage } = await loadSuppliersModules();
+const {
+  api,
+  SuppliersPage,
+  SupplierDirectoryTab,
+  SupplierReconciliationTab,
+  supplierHelpers,
+  supplierPortalModel,
+} = await loadSuppliersModules();
 
 function makeAccess(permissions) {
   return {
@@ -972,4 +985,173 @@ test("W2C-04-fix GREEN: rotate key preserves mutex across tab switches and still
     notifications.some((m) => m.includes("已签发新的打单回调密钥")),
     `expected success toast after slow reload skeleton, got: ${JSON.stringify(notifications)}`,
   );
+});
+
+test("Issues #319/#321 Part 2: formatTrackingSummary and SupplierReconciliationTab localize tracking source enums without leaking SUPPLIER_PORTAL", () => {
+  assert.equal(
+    supplierHelpers.formatTrackingSummary("顺丰速运:SF9988776655(SUPPLIER_PORTAL)"),
+    "顺丰速运 SF9988776655（代发门户）",
+  );
+  assert.equal(
+    supplierHelpers.formatTrackingSummary("圆通速递:YT100200300(SUPPLIER_API)"),
+    "圆通速递 YT100200300（API 回传）",
+  );
+  assert.equal(
+    supplierHelpers.formatTrackingSummary("中通快递:ZTO888(OPS_MANUAL)"),
+    "中通快递 ZTO888（运营补录）",
+  );
+  assert.equal(
+    supplierHelpers.formatTrackingSummary("极兔速递:JT555(E_WAYBILL)"),
+    "极兔速递 JT555（电子面单）",
+  );
+  assert.equal(
+    supplierHelpers.formatTrackingSummary(
+      "顺丰速运:SF111(SUPPLIER_PORTAL); 圆通速递:YT222(E_WAYBILL)",
+    ),
+    "顺丰速运 SF111（代发门户）；圆通速递 YT222（电子面单）",
+  );
+  assert.equal(supplierHelpers.formatTrackingSummary("SF123456"), "SF123456");
+  assert.equal(
+    supplierHelpers.formatTrackingSummary("韵达快递:YD001(CUSTOM_FEED)"),
+    "韵达快递 YD001（CUSTOM_FEED）",
+  );
+  assert.equal(supplierHelpers.formatTrackingSummary(""), "");
+  assert.equal(supplierHelpers.formatTrackingSummary(null), "");
+  assert.strictEqual(
+    supplierHelpers.TRACKING_SOURCE_LABELS,
+    supplierPortalModel.trackingSourceText,
+    "merchant reconciliation and supplier portal must share a single TRACKING_SOURCE_LABEL source of truth",
+  );
+  assert.deepEqual(supplierPortalModel.trackingSourceText, {
+    SUPPLIER_PORTAL: "代发门户",
+    SUPPLIER_API: "API 回传",
+    OPS_MANUAL: "运营补录",
+    E_WAYBILL: "电子面单",
+  });
+  const helpersSrc = fs.readFileSync(
+    path.join(srcRoot, "pages/merchant/suppliers/supplierHelpers.ts"),
+    "utf8",
+  );
+  assert.ok(
+    helpersSrc.includes('row.trackingSummary ?? "",'),
+    "exportOfflineReconciliationCsv must preserve raw trackingSummary parity with backend live CSV",
+  );
+
+  const html = renderToStaticMarkup(
+    React.createElement(SupplierReconciliationTab, {
+      report: {
+        summary: {
+          estimatedShippedCostCents: 10000,
+          estimatedReceivedCostCents: 10000,
+          shippedQty: 10,
+          refundedOrderCount: 0,
+        },
+        rows: [
+          {
+            orderId: "ord_recon_1",
+            dispatchId: "disp_recon_1",
+            lineId: "l1",
+            supplierName: "义乌直发一厂",
+            title: "五层纸箱",
+            supplierSkuCode: "FAC-BOX-1",
+            orderedQty: 10,
+            shippedQty: 10,
+            receivedQty: 10,
+            pendingAttributionQty: 0,
+            pendingUnshippedQty: 0,
+            shippableQty: 0,
+            dispatchState: "SHIPPED",
+            shippedCostCents: 10000,
+            receivedCostCents: 10000,
+            trackingSummary:
+              "顺丰速运:SF9988776655(SUPPLIER_PORTAL); 圆通速递:YT100200300(SUPPLIER_API); 极兔速递:JT555(E_WAYBILL)",
+            refundedQty: 0,
+          },
+        ],
+      },
+    }),
+  );
+  assert.ok(html.includes("顺丰速运 SF9988776655"));
+  assert.ok(html.includes("代发门户"));
+  assert.ok(html.includes("API 回传"));
+  assert.ok(html.includes("电子面单"));
+  assert.ok(!html.includes("SUPPLIER_PORTAL"), "must not leak raw SUPPLIER_PORTAL enum");
+  assert.ok(!html.includes("SUPPLIER_API"), "must not leak raw SUPPLIER_API enum");
+  assert.ok(!html.includes("E_WAYBILL"), "must not leak raw E_WAYBILL enum");
+});
+
+test("Issue #319 Part 1: SupplierDirectoryTab formats 36-char usr_* operators into short IDs with +N overflow and full title", () => {
+  const rawUid1 = "usr_ec4f724d11223344556677889900aabb";
+  const rawUid2 = "usr_91ab3322445566778899aabbccddeeff";
+  const rawUid3 = "usr_7766554433221100ffeeddccbbaa9988";
+
+  const formatted = supplierHelpers.formatSupplierOperators([rawUid1, rawUid2, rawUid3]);
+  assert.equal(formatted.text, "#EC4F724D、#91AB3322 +1");
+  assert.equal(formatted.title, `${rawUid1}、${rawUid2}、${rawUid3}`);
+  assert.deepEqual(supplierHelpers.formatSupplierOperators([]), { text: "暂未绑定门户账号" });
+
+  const html = renderToStaticMarkup(
+    React.createElement(SupplierDirectoryTab, {
+      effectiveMerchantId: "mer_1",
+      keyOpBusy: false,
+      keyOpBusyRef: { current: false },
+      onKeyOpBusyChange: () => {},
+      isPageActive: () => true,
+      suppliers: [
+        {
+          ...SAMPLE_SUPPLIERS[0],
+          memberUserIds: [rawUid1, rawUid2, rawUid3],
+        },
+      ],
+      canManageSuppliers: true,
+      onEdit: () => {},
+      onManageMembers: () => {},
+      onToggleState: () => {},
+      onKeyIssued: () => {},
+      onLiveMutated: async () => {},
+      onMockMutated: () => {},
+      onNotify: () => {},
+    }),
+  );
+  assert.ok(html.includes("3 个操作员"));
+  assert.ok(html.includes("#EC4F724D、#91AB3322 +1"));
+  assert.ok(html.includes(`title="${rawUid1}、${rawUid2}、${rawUid3}"`));
+  const textOnly = html.replace(/<[^>]+>/g, " ");
+  assert.ok(!textOnly.includes(rawUid1), "must not render raw 36-char usr_* ID directly in table cell text");
+});
+
+test("Issues #322/#319/#321 CSS regression: sidebar switcher uses high-contrast light surface and supplier tables enforce containment & wrapping", () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const switcherCss = fs.readFileSync(
+    path.join(repoRoot, "clients/admin-web/src/styles/merchant/07-responsive-and-f2.css"),
+    "utf8",
+  );
+  const switcherSectionStart = switcherCss.indexOf("/* Sidebar Multi-Merchant Shop Switcher */");
+  const switcherSectionEnd = switcherCss.indexOf("/* Dirty-Form Guard", switcherSectionStart);
+  assert.ok(switcherSectionStart >= 0 && switcherSectionEnd > switcherSectionStart);
+  const switcherBlock = switcherCss.slice(switcherSectionStart, switcherSectionEnd);
+
+  assert.ok(switcherBlock.includes("background: #f8fafc;"));
+  assert.ok(switcherBlock.includes("border: 1px solid #cbd5e1;"));
+  assert.ok(switcherBlock.includes("color: #0f172a;"));
+  assert.ok(switcherBlock.includes(".supplier-shop-switcher-box:focus-within"));
+  assert.ok(!switcherBlock.includes("rgba(255, 255, 255, 0.08)"));
+  assert.ok(!switcherBlock.includes("rgba(255, 255, 255, 0.14)"));
+  assert.ok(!/color:\s*#ffffff/i.test(switcherBlock), "switcher must not use white text on light sidebar");
+  assert.ok(!/color:\s*#f8fafc/i.test(switcherBlock), "switcher must not use #f8fafc text on light sidebar");
+
+  const merchantEntry = fs.readFileSync(
+    path.join(repoRoot, "clients/admin-web/src/merchant.css"),
+    "utf8",
+  );
+  assert.ok(merchantEntry.includes("08-ui-polish.css"));
+
+  const polishCss = fs.readFileSync(
+    path.join(repoRoot, "clients/admin-web/src/styles/merchant/08-ui-polish.css"),
+    "utf8",
+  );
+  assert.ok(polishCss.includes(".suppliers-manage-table .supplier-table-row > span:not(.offer-actions)"));
+  assert.ok(polishCss.includes("text-overflow: ellipsis"));
+  assert.ok(polishCss.includes(".suppliers-recon-table .recon-tracking-no"));
+  assert.ok(polishCss.includes("overflow-wrap: anywhere"));
 });

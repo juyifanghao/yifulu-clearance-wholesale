@@ -4,6 +4,7 @@ import { api } from "../../../services/api";
 import type { SupplierItem, ToastMessage } from "../../../types";
 import { formatMerchantError } from "../merchantApi";
 import type { IssuedSupplierKeyInfo } from "./SupplierApiKeyModal";
+import { formatSupplierOperators } from "./supplierHelpers";
 
 export interface SupplierDirectoryTabProps {
   effectiveMerchantId: string;
@@ -135,26 +136,25 @@ export function SupplierDirectoryTab({
         <span>合作状态</span>
         <span>操作</span>
       </div>
-      {suppliers.map((item) => (
-        <div className="supplier-table-row" key={item.id}>
-          <span>
-            <b>{item.name}</b>
-            <small className="offer-meta-line">
-              <CopyId id={item.id} />
-              {item.note && <span>· {item.note}</span>}
-            </small>
-          </span>
-          <span>
-            <b>{item.contactName || "未填联系人"}</b>
-            <small>{item.contactPhone || "未留电话"}</small>
-          </span>
-          <span>
-            <b>{item.memberUserIds?.length ?? 0} 个操作员</b>
-            <small>
-              {(item.memberUserIds ?? []).slice(0, 2).join("、") ||
-                "暂未绑定门户账号"}
-            </small>
-          </span>
+      {suppliers.map((item) => {
+        const operators = formatSupplierOperators(item.memberUserIds);
+        return (
+          <div className="supplier-table-row" key={item.id}>
+            <span>
+              <b>{item.name}</b>
+              <small className="offer-meta-line">
+                <CopyId id={item.id} />
+                {item.note && <span>· {item.note}</span>}
+              </small>
+            </span>
+            <span>
+              <b>{item.contactName || "未填联系人"}</b>
+              <small>{item.contactPhone || "未留电话"}</small>
+            </span>
+            <span>
+              <b>{item.memberUserIds?.length ?? 0} 个操作员</b>
+              <small title={operators.title}>{operators.text}</small>
+            </span>
           <span>
             <b>{item.apiKeyPrefix ? `${item.apiKeyPrefix}••••` : "未签发"}</b>
           </span>
@@ -226,8 +226,9 @@ export function SupplierDirectoryTab({
               {item.state === "ACTIVE" ? "停用" : "启用"}
             </button>
           </span>
-        </div>
-      ))}
+          </div>
+        );
+      })}
       {suppliers.length === 0 && (
         <EmptyState
           title="暂无代发供应商"

@@ -189,7 +189,7 @@
 .finance-payments-table .data-tr small,
 .finance-refunds-table .data-tr > span:not(.row-actions),
 .finance-refunds-table .data-tr b,
-.finance-refunds-table .data-tr small,
+.finance-refunds-table .data-tr > span:not(.row-actions) small,
 .finance-recon-table .data-tr > span,
 .finance-recon-table .data-tr b,
 .finance-recon-table .data-tr small,
