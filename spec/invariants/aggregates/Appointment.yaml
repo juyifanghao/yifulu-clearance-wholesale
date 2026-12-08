@@ -57,13 +57,13 @@ transitions:
     trigger_type: command
     trigger: IDENTITY_DELETE_ACCOUNT
     guard: 买家注销账号时批量取消已过期/失活的遗留预约单
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:418-429
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:428-439
   - from: ACCEPTED
     to: CANCELLED
     trigger_type: command
     trigger: IDENTITY_DELETE_ACCOUNT
     guard: 买家注销账号时批量取消已过期/失活的遗留预约单
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:418-429
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:428-439
 exits:
   REQUESTED:
     success:

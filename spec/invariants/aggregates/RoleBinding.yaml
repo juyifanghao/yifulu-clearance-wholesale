@@ -85,7 +85,7 @@ transitions:
     trigger_type: command
     trigger: PLATFORM_ROLES
     guard: 平台 ADMIN 批量替换非 ADMIN 用户的预设平台角色时，停用不在目标集合内的旧绑定
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:203-222
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:210-229
   - from: null
     to: ACTIVE
     trigger_type: command
@@ -109,7 +109,7 @@ transitions:
     trigger_type: command
     trigger: IDENTITY_DELETE_ACCOUNT
     guard: 账号注销时停用该用户全部有效 RoleBinding 并递增受影响作用域的 PermissionRevision
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:445-463
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:455-473
 exits:
   ACTIVE:
     success:

@@ -38,7 +38,7 @@ transitions:
     trigger_type: command
     trigger: IDENTITY_DELETE_ACCOUNT
     guard: 买家注销账号时批量逻辑删除名下全部 ACTIVE 发票抬头档案
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:431-444
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:441-454
 exits:
   ACTIVE:
     success:

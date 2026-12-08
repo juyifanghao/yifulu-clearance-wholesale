@@ -284,7 +284,7 @@ rules:
     sources:
       - market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java:226-237
       - market-trigger/src/main/java/com/yifulu/market/trigger/ApiRouter.java:354-356
-      - market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:183-193
+      - market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:183-200
       - market-case/src/main/java/com/yifulu/market/cases/AccessPolicy.java:42-53
       - market-case/src/main/java/com/yifulu/market/cases/SupplierDropshipFlow.java:110-118
 
@@ -361,7 +361,7 @@ rules:
       - market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:54-69
       - market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java:204-218
       - market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java:535-556
-      - market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:247-251
+      - market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:257-261
 
   - id: CONS-FUL-01
     category: fulfillment

@@ -78,19 +78,19 @@ transitions:
     trigger_type: command
     trigger: IDENTITY_DELETE_ACCOUNT
     guard: 买家注销账号时批量关闭已失活/过期但仍处于可撤回态的遗留议价单
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:403-416
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:413-426
   - from: ISSUED
     to: WITHDRAWN
     trigger_type: command
     trigger: IDENTITY_DELETE_ACCOUNT
     guard: 买家注销账号时批量关闭已失活/过期的遗留议价单
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:403-416
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:413-426
   - from: ACCEPTED
     to: WITHDRAWN
     trigger_type: command
     trigger: IDENTITY_DELETE_ACCOUNT
     guard: 买家注销账号时批量关闭已失活/过期的遗留议价单
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:403-416
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:413-426
 exits:
   REQUESTED:
     success:

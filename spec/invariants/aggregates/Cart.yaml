@@ -46,7 +46,7 @@ transitions:
     trigger_type: command
     trigger: IDENTITY_DELETE_ACCOUNT
     guard: 买家注销账号时清空 items 列表
-    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:261-265
+    source: market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java:271-275
 exits:
   ACTIVE:
     success:
