@@ -5,7 +5,7 @@ const { api, run, money, state } = ui;
 const STATUS_TABS = [
   { code: "", name: "全部" },
   { code: "PENDING_PAYMENT", name: "待付款" },
-  { code: "ACTIVE", name: "待收货" },
+  { code: "ACTIVE", name: "进行中" },
   { code: "COMPLETED", name: "已完成" },
   { code: "CANCELLED", name: "已取消" },
 ];
@@ -100,6 +100,7 @@ Page({
     tabs: STATUS_TABS,
     tabCounts: {},
     quoteBadge: 0,
+    quoteTargetUrl: "/pages/quotes/index",
     aftersalesBadge: 0,
     stateFilter: "",
     items: [],
@@ -147,21 +148,33 @@ Page({
         .then(() => api.all("quotes", { enrich: "true" }))
         .catch(() => []),
       Promise.resolve()
+        .then(() => api.all("appointments"))
+        .catch(() => []),
+      Promise.resolve()
         .then(() => api.all("aftersales"))
         .catch(() => []),
-    ]).then(([quotes, aftersales]) => {
+    ]).then(([quotes, appointments, aftersales]) => {
       const nowMs = Date.now();
-      const quoteBadge = (quotes || []).filter(
-        (q) => q && resolveQuoteValidity(q, nowMs).canOrder,
+      const pendingQuotes = (quotes || []).filter(
+        (q) => q && resolveQuoteValidity(q, nowMs).countsAsPendingInquiry,
       ).length;
+      const pendingAppointments = (appointments || []).filter(
+        (a) => a && (a.state === "REQUESTED" || a.state === "ACCEPTED"),
+      ).length;
+      const quoteBadge = pendingQuotes + pendingAppointments;
+      const quoteTargetUrl =
+        pendingQuotes === 0 && pendingAppointments > 0
+          ? "/pages/quotes/index?tab=appointments"
+          : "/pages/quotes/index";
       const aftersalesBadge = (aftersales || []).filter(
         (a) =>
           a &&
           a.state !== "REFUNDED" &&
           a.state !== "CLOSED" &&
-          a.state !== "WITHDRAWN",
+          a.state !== "WITHDRAWN" &&
+          a.state !== "REJECTED",
       ).length;
-      this.setData({ quoteBadge, aftersalesBadge });
+      this.setData({ quoteBadge, quoteTargetUrl, aftersalesBadge });
     });
   },
   onPullDownRefresh() {
@@ -208,9 +221,31 @@ Page({
           PENDING_PAYMENT: 0,
           ACTIVE: 0,
         };
-        for (const o of nextItems) {
-          if (o.state === "PENDING_PAYMENT") counts.PENDING_PAYMENT += 1;
-          else if (o.state === "ACTIVE") counts.ACTIVE += 1;
+        const tallyPage = (list) => {
+          for (const o of list || []) {
+            if (o && o.state === "PENDING_PAYMENT") counts.PENDING_PAYMENT += 1;
+            else if (o && o.state === "ACTIVE") counts.ACTIVE += 1;
+          }
+        };
+        tallyPage(rawList);
+        let cursor = p.nextCursor || "";
+        for (let page = 0; page < 15 && cursor; page += 1) {
+          try {
+            const extraPage = await api.request(
+              "/api/query?" +
+                ui.query({
+                  view: "orders",
+                  scope: "buyer",
+                  state: "",
+                  cursor,
+                }),
+            );
+            const extraList = (extraPage && extraPage.items) || [];
+            tallyPage(extraList);
+            cursor = (extraPage && extraPage.nextCursor) || "";
+          } catch (_e) {
+            break;
+          }
         }
         patch.tabCounts = counts;
       }

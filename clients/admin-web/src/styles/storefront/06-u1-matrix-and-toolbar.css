@@ -368,10 +368,17 @@
 }
 
 .sf-detail-page-nav {
+  position: sticky;
+  top: var(--sf-header-height, 112px);
+  z-index: 80;
   display: flex;
   align-items: center;
   gap: 16px;
   flex-wrap: wrap;
+  padding: 10px 0;
+  background: var(--alpha-white-95);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--sf-border);
 }
 
 .sf-crumb-current {

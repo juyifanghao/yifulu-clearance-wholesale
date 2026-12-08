@@ -22,6 +22,8 @@ export interface BuyerLiveStats {
   pendingReceive: number;
   pendingPickup: number;
   activeInquiries: number;
+  pendingQuoteCount?: number;
+  pendingAppointmentCount?: number;
 }
 
 export interface SavedBuyerAddress {

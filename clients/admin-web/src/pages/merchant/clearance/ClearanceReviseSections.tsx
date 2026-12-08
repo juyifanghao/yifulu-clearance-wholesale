@@ -139,9 +139,22 @@ export function ClearanceReviseSummarySection({
         </div>
       )}
       {lot.reviewReason && (
-        <div className="supplier-inline-error">
-          <Icon name="alert" size={15} />
-          审核说明：{lot.reviewReason}
+        <div
+          className={
+            lot.listingState === "REJECTED" || lot.listingState === "SUSPENDED"
+              ? "supplier-inline-error"
+              : "supplier-readonly-note mb-12"
+          }
+        >
+          <Icon
+            name={
+              lot.listingState === "REJECTED" || lot.listingState === "SUSPENDED"
+                ? "alert"
+                : "shield"
+            }
+            size={15}
+          />
+          <span>审核说明：{lot.reviewReason}</span>
         </div>
       )}
     </>

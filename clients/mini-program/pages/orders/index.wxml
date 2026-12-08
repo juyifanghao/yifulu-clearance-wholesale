@@ -11,7 +11,7 @@
     </view>
 
     <view class="service-grid">
-      <navigator class="service-cell" url="/pages/quotes/index">
+      <navigator class="service-cell" url="{{quoteTargetUrl}}">
         <view class="service-cell-icon-box"><view class="css-icon-quote"></view></view>
         <view class="service-cell-label">议价/看货</view>
         <view wx:if="{{quoteBadge > 0}}" class="service-badge">{{quoteBadge}}</view>

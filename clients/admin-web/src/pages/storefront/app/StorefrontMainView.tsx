@@ -254,8 +254,8 @@ export function StorefrontMainView({
             onOpenShop={onOpenShopFromCatalog}
             onOpenAuth={(mode) => onOpenAuth(mode)}
             onOpenShopApply={onOpenShopApply}
-            onOpenBuyerCenter={(tab, bucket) =>
-              onOpenBuyerCenter(tab, bucket ?? "ALL")
+            onOpenBuyerCenter={(tab, bucket, inquirySub) =>
+              onOpenBuyerCenter(tab, bucket ?? "ALL", inquirySub)
             }
             onRetry={onRetryCatalog}
           />

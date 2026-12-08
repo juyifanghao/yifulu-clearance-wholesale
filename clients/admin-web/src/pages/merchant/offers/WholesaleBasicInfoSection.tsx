@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Icon, formatCategory } from "../../../components/ui";
 import type { CategoryOption } from "../../../types";
+import { UNIT_MAX_LENGTH, saveRecentCustomUnit } from "../../../domain/unitDictionary";
+import { UnitFieldAssist } from "../shared/UnitFieldAssist";
 import { WHOLESALE_UNIT_PILLS } from "./offerHelpers";
 import type {
   WholesaleCreateFormState,
@@ -103,24 +105,25 @@ export function WholesaleBasicInfoSection({
         </span>
         <input
           value={unit}
+          maxLength={UNIT_MAX_LENGTH}
           readOnly={unitLocked}
           onChange={(e) => onFieldChange("unit", e.target.value)}
-          placeholder="如：箱、件、包"
+          onBlur={() => {
+            if (!unitLocked && unit.trim()) {
+              saveRecentCustomUnit(unit, "wholesale", WHOLESALE_UNIT_PILLS);
+            }
+          }}
+          placeholder="点击下方标签或直接输入自定义单位（如：箱、公斤、米、托）"
           aria-label="计价单位"
         />
-        <div className="quick-pill-bar">
-          {WHOLESALE_UNIT_PILLS.map((pill) => (
-            <button
-              type="button"
-              key={pill}
-              disabled={unitLocked && lockedQuantityUnit !== pill}
-              className={`quick-pill ${unit === pill ? "is-active" : ""}`}
-              onClick={() => onFieldChange("unit", pill)}
-            >
-              {pill}
-            </button>
-          ))}
-        </div>
+        <UnitFieldAssist
+          value={unit}
+          builtInUnits={WHOLESALE_UNIT_PILLS}
+          storageScope="wholesale"
+          disabled={unitLocked}
+          lockedValue={lockedQuantityUnit}
+          onSelectUnit={(next) => onFieldChange("unit", next)}
+        />
       </div>
       <label className="supplier-form-field">
         <span>

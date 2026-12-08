@@ -579,7 +579,10 @@ test("domain model unit checks: chart layout geometry for 7/8/30/31 days, naviga
   assert.equal(verifyOnlyVm.statCards.length, 0);
   assert.equal(verifyOnlyVm.todoItems.length, 1);
   assert.equal(verifyOnlyVm.todoItems[0].key, "finance");
-  assert.equal(verifyOnlyVm.todoItems[0].countLabel, "3");
+  // Issue #337: overview finance todo count aligns with sidebar finance queue
+  // (`pendingPayments + pendingRefunds + pendingInvoices = 4 + 1 + 2 = 7`)
+  assert.equal(verifyOnlyVm.todoItems[0].countLabel, "7");
+  assert.equal(verifyOnlyVm.todoItems[0].subtitle, "水单 3 · 退款 1 · 开票 2");
   assert.equal(verifyOnlyVm.todoHeaderAction?.section, "finance");
 });
 

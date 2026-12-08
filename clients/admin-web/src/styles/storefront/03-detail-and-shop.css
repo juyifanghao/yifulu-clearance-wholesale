@@ -677,10 +677,17 @@
 
 /* ---------- Shop View ---------- */
 .sf-subpage-nav {
+  position: sticky;
+  top: var(--sf-header-height, 112px);
+  z-index: 80;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14px;
+  padding: 10px 0;
+  margin: 0 0 14px;
+  background: var(--alpha-white-95);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--sf-border);
 }
 
 .sf-back-btn {

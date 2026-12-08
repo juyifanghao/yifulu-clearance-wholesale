@@ -33,6 +33,7 @@ import {
   buildLatestVoucherByOrderMap,
   buildPaymentByOrderMap,
   computeOrderBucketCounts,
+  summarizeBuyerInquiryStats,
   INITIAL_DATASETS,
   INITIAL_QUERY_ERRORS,
   type BuyerCenterDatasets,
@@ -279,13 +280,11 @@ export function BuyerCenterView({
     return () => window.clearTimeout(timer);
   }, [quotes, shipments, quoteNowMs]);
 
-  const issuedQuoteCount = quotes.filter((q) => {
-    const v = resolveQuoteValidity(q, quoteNowMs);
-    return v.actionable && v.effectiveState === "ISSUED";
-  }).length;
-  const acceptedAptCount = appointments.filter(
-    (a) => a.state === "ACCEPTED",
-  ).length;
+  const { activeInquiries: pendingInquiriesCount } = summarizeBuyerInquiryStats(
+    quotes,
+    appointments,
+    quoteNowMs,
+  );
   const tabInstanceKey = userId ?? "buyer-center";
 
   return (
@@ -315,9 +314,10 @@ export function BuyerCenterView({
           pendingOrdersCount={
             bucketCounts.PENDING_PAY +
             bucketCounts.PENDING_RECEIVE +
-            bucketCounts.PENDING_PICKUP
+            bucketCounts.PENDING_PICKUP +
+            bucketCounts.EXCEPTION
           }
-          pendingInquiriesCount={issuedQuoteCount + acceptedAptCount}
+          pendingInquiriesCount={pendingInquiriesCount}
           onTabChange={onTabChange}
         />
 

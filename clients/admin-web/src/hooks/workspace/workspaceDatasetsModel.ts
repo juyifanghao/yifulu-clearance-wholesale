@@ -1,5 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { canReadWorkspaceResource, type AccessContext } from "../../domain/accessControl";
+import { resolvePlatformFinanceQueueCount } from "../../domain/platformFinanceTodo";
 import type {
   AfterSalesItem,
   DashboardSummary,
@@ -188,10 +189,6 @@ export function computePlatformPendingCounts({
       dashboardSummary?.disputedAfterSales != null
         ? Number(dashboardSummary.disputedAfterSales)
         : afterSalesList.filter((a) => a.status === "平台介入" || a.rawState === "DISPUTED").length,
-    finance: isLive
-      ? (dashboardSummary?.pendingPayments ?? 0) +
-        (dashboardSummary?.pendingRefunds ?? 0) +
-        (dashboardSummary?.pendingInvoices ?? 0)
-      : 2,
+    finance: isLive ? (resolvePlatformFinanceQueueCount(dashboardSummary) ?? 0) : 2,
   };
 }

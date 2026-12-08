@@ -15,6 +15,7 @@ import type {
 import { summarizeBuyerOrderStats } from "../../../domain/buyerOrderView";
 import { resolveQuoteValidity } from "../../../domain/clearanceValidity";
 import { isListingUnavailableError } from "../../../domain/listingAvailability";
+import { summarizeBuyerInquiryStats } from "../buyer-center/buyerCenterModels";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import { itemUnitLabel } from "../storefrontFormat";
 import {
@@ -193,17 +194,15 @@ export function useStorefrontCatalogAndBuyerData({
       const apts = aptRes.status === "fulfilled" ? aptRes.value : [];
       const { pendingPay, pendingReceive, pendingPickup } =
         summarizeBuyerOrderStats(ords);
-      const nowMs = Date.now();
-      const activeInquiries =
-        quos.filter((q) => resolveQuoteValidity(q, nowMs).countsAsPendingInquiry)
-          .length +
-        apts.filter((a) => a.state === "REQUESTED" || a.state === "ACCEPTED")
-          .length;
+      const { pendingQuoteCount, pendingAppointmentCount, activeInquiries } =
+        summarizeBuyerInquiryStats(quos, apts, Date.now(), resolveQuoteValidity);
       setBuyerStats({
         pendingPay,
         pendingReceive,
         pendingPickup,
         activeInquiries,
+        pendingQuoteCount,
+        pendingAppointmentCount,
       });
     } catch {
       // Keep existing stats

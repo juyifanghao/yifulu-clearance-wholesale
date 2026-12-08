@@ -197,7 +197,23 @@ export function ShippingPage({
     () => new Set(readyPickupShipments.map((s) => s.orderId)),
     [readyPickupShipments],
   );
-  const counts = computeShippingCounts(mergedOrders, readyPickupShipments.length);
+  const readyPickupOrderCount = useMemo(
+    () => mergedOrders.filter((order) => readyPickupOrderIds.has(order.id)).length,
+    [mergedOrders, readyPickupOrderIds],
+  );
+  const counts = computeShippingCounts(mergedOrders, readyPickupOrderCount);
+  useEffect(() => {
+    if (
+      !loading &&
+      !data.loadError &&
+      manualTabEpochRef.current === 0 &&
+      filters.tab === "WAIT" &&
+      counts.WAIT === 0 &&
+      counts.PARTIAL > 0
+    ) {
+      applyAutoTab("PARTIAL");
+    }
+  }, [applyAutoTab, counts.PARTIAL, counts.WAIT, data.loadError, filters.tab, loading]);
   const warehouses = useMemo(
     () => Array.from(new Set(mergedOrders.map((o) => o.warehouse).filter(Boolean))) as string[],
     [mergedOrders],

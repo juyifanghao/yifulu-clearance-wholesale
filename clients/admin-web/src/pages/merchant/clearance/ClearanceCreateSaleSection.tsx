@@ -1,6 +1,8 @@
 import type { Dispatch } from "react";
 import { Icon, formatCategory } from "../../../components/ui";
 import type { CategoryOption } from "../../../types";
+import { UNIT_MAX_LENGTH, saveRecentCustomUnit } from "../../../domain/unitDictionary";
+import { UnitFieldAssist } from "../shared/UnitFieldAssist";
 import { CLEARANCE_UNIT_PILLS } from "./clearanceHelpers";
 import type {
   ClearanceCreateFormAction,
@@ -136,34 +138,36 @@ export function ClearanceCreateSaleSection({
                 </span>
                 <input
                   value={form.pieceUnit}
+                  maxLength={UNIT_MAX_LENGTH}
                   onChange={(e) =>
                     dispatch({
                       type: "SET_FIELD",
                       patch: { pieceUnit: e.target.value },
                     })
                   }
-                  placeholder="台 / 件 / 组"
+                  onBlur={() => {
+                    if (form.pieceUnit.trim()) {
+                      saveRecentCustomUnit(
+                        form.pieceUnit,
+                        "clearance",
+                        CLEARANCE_UNIT_PILLS,
+                      );
+                    }
+                  }}
+                  placeholder="点击下方标签或直接输入自定义单位（如：台、件、组、公斤）"
                   aria-label="按件资产单位"
                 />
-                <div className="quick-pill-bar">
-                  {CLEARANCE_UNIT_PILLS.map((pill) => (
-                    <button
-                      type="button"
-                      key={pill}
-                      className={`quick-pill ${
-                        form.pieceUnit === pill ? "is-active" : ""
-                      }`}
-                      onClick={() =>
-                        dispatch({
-                          type: "SET_FIELD",
-                          patch: { pieceUnit: pill },
-                        })
-                      }
-                    >
-                      {pill}
-                    </button>
-                  ))}
-                </div>
+                <UnitFieldAssist
+                  value={form.pieceUnit}
+                  builtInUnits={CLEARANCE_UNIT_PILLS}
+                  storageScope="clearance"
+                  onSelectUnit={(next) =>
+                    dispatch({
+                      type: "SET_FIELD",
+                      patch: { pieceUnit: next },
+                    })
+                  }
+                />
               </div>
             </>
           )}

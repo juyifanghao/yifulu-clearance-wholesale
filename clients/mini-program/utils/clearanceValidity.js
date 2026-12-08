@@ -64,6 +64,11 @@ function buildQuoteValidity(effectiveState, expired, invalidReason, actionable) 
   const canWithdraw =
     actionable &&
     (effectiveState === "REQUESTED" || effectiveState === "ISSUED");
+  const countsAsPendingInquiry =
+    actionable &&
+    (effectiveState === "REQUESTED" ||
+      effectiveState === "ISSUED" ||
+      effectiveState === "ACCEPTED");
 
   let stateText = "处理中";
   let stateTone = "muted";
@@ -108,6 +113,7 @@ function buildQuoteValidity(effectiveState, expired, invalidReason, actionable) 
     actionable,
     canOrder,
     canWithdraw,
+    countsAsPendingInquiry,
     canAcceptAndBuy: actionable && effectiveState === "ISSUED",
     canBuy: actionable && effectiveState === "ACCEPTED",
     stateText,

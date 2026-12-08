@@ -59,7 +59,7 @@ export function AfterSalesHeaderAndKpis({
             onClick: () => onSelectTab("PENDING"),
           },
           {
-            label: "退货待验货",
+            label: "退货处理中",
             value: loadError ? "—" : counts.RETURN,
             dot: "blue",
             active: tab === "RETURN",

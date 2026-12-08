@@ -485,7 +485,7 @@ test("issue #320 MerchantAfterSalesPage live mode: write + fallbackItems refresh
   assert.equal(reviewCalls.length, 1);
   assert.equal(dom.hasSkeleton(), false, "write + fallbackItems refresh must NOT hang on skeleton");
   assert.equal(dom.kpiValue("全部售后单"), "1", "KPIs must NOT drop to 0");
-  assert.equal(dom.kpiValue("退货待验货"), "1");
+  assert.equal(dom.kpiValue("退货处理中"), "1");
   assert.ok(dom.container.textContent.includes("已加载 1 条售后工单"));
   assert.ok(dom.container.textContent.includes("待买家寄回退货"), "drawer must stay open with updated state");
   assert.ok(dom.container.textContent.includes("赣南源头仓 · 400-111-2222 · 赣州市章贡区退货仓8号"), "storefront must NOT be wiped");
