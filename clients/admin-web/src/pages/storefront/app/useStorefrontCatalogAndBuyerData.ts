@@ -16,6 +16,12 @@ import { summarizeBuyerOrderStats } from "../../../domain/buyerOrderView";
 import { resolveQuoteValidity } from "../../../domain/clearanceValidity";
 import { isListingUnavailableError } from "../../../domain/listingAvailability";
 import { storefrontApi, translateStorefrontError } from "../storefrontApi";
+import { itemUnitLabel } from "../storefrontFormat";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  resolveCatalogItemSellability,
+  type StorefrontCapabilities,
+} from "./storefrontCatalogRules";
 import { useRequestEpoch } from "../../../utils/useRequestEpoch";
 
 export const EMPTY_BUYER_STATS: BuyerLiveStats = {
@@ -67,6 +73,9 @@ export function useStorefrontCatalogAndBuyerData({
   });
   const [buyerStats, setBuyerStats] =
     useState<BuyerLiveStats>(EMPTY_BUYER_STATS);
+  const [capabilities, setCapabilities] = useState<StorefrontCapabilities>(
+    DEFAULT_STOREFRONT_CAPABILITIES,
+  );
   const [buyerCenterRefreshKey, setBuyerCenterRefreshKey] = useState(0);
 
   const prevDataUserIdRef = useRef<string | null>(user?.id ?? null);
@@ -135,6 +144,16 @@ export function useStorefrontCatalogAndBuyerData({
   useEffect(() => {
     void refreshCatalog(true);
   }, [refreshCatalog]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void storefrontApi.fetchStorefrontCapabilities().then((caps) => {
+      if (!cancelled) setCapabilities(caps);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const refreshCart = useCallback(async () => {
     const { epoch } = cartEpoch.nextEpoch();
@@ -249,8 +268,18 @@ export function useStorefrontCatalogAndBuyerData({
 
   const handleQuickAddToCart = useCallback(
     async (item: CatalogItem) => {
-      const qty = Math.max(1, item.minOrderQty || 1);
-      const unit = item.unit || "件";
+      const sellability = resolveCatalogItemSellability(item);
+      const unit = itemUnitLabel(item);
+      const qty = sellability.effectiveMinQty;
+      if (sellability.unpurchasable || qty > item.available) {
+        onNotify(
+          sellability.insufficientForMoq
+            ? `库存不足起批（仅剩 ${item.available}${unit}，起批 ${sellability.effectiveMinQty}${unit}）`
+            : "该商品当前已售罄或暂不可采购",
+          "warning",
+        );
+        return;
+      }
       const runAdd = async (actorId: string) => {
         try {
           const updated = await storefrontApi.addItemsToCart([
@@ -305,6 +334,7 @@ export function useStorefrontCatalogAndBuyerData({
     cartLoading: cartState.loading,
     cartItemCount,
     buyerStats,
+    capabilities,
     buyerCenterRefreshKey,
     resetBuyerData,
     bumpBuyerCenterRefresh,

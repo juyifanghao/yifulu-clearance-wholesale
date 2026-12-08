@@ -101,6 +101,7 @@ Page({
         { confirmation: "DELETE" },
         "identity.deleteAccount",
       );
+      ui.clearSearchHistory();
       api.clearSession();
       ui.refreshCartBadge();
       this.setData({

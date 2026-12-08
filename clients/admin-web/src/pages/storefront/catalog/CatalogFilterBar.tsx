@@ -3,13 +3,18 @@ import type { StorefrontScene, StorefrontSort } from "../storefrontTypes";
 import { categoryNameOf, sellerBadgeInfo } from "../storefrontFormat";
 import { SfIcon } from "../StorefrontIcons";
 import {
-  SELLER_FILTER_OPTIONS,
   SORT_FILTER_OPTIONS,
   type CatalogSellerFilter,
 } from "./catalogGridModel";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  resolveVisibleSellerFilterOptions,
+  type StorefrontCapabilities,
+} from "../app/storefrontCatalogRules";
 
 /** 商品筛选与排序工具栏：包含已选筛选面包屑、类目/卖家筛选行、频道切换标签、排序与自提开关。 */
 export function CatalogFilterBar({
+  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   enabledCategories,
   totalItemCount,
   filteredItemCount,
@@ -31,6 +36,7 @@ export function CatalogFilterBar({
   onClearKeyword,
   onResetFilters,
 }: {
+  capabilities?: StorefrontCapabilities;
   enabledCategories: CategoryOption[];
   totalItemCount: number;
   filteredItemCount: number;
@@ -53,6 +59,7 @@ export function CatalogFilterBar({
   onResetFilters: () => void;
 }) {
   const trimmedKeyword = keyword.trim();
+  const visibleSellerOptions = resolveVisibleSellerFilterOptions(capabilities);
 
   return (
     <section
@@ -166,21 +173,30 @@ export function CatalogFilterBar({
         </div>
       </div>
 
-      <div className="sf-filter-row">
-        <span className="sf-filter-label">卖家类型：</span>
-        <div className="sf-filter-pills">
-          {SELLER_FILTER_OPTIONS.map(([code, text]) => (
+      {visibleSellerOptions.length > 1 && (
+        <div className="sf-filter-row">
+          <span className="sf-filter-label">卖家类型：</span>
+          <div className="sf-filter-pills">
             <button
-              key={code}
               type="button"
-              className={sellerFilter === code ? "is-active" : ""}
-              onClick={() => onSellerFilterChange(code)}
+              className={sellerFilter === "ALL" ? "is-active" : ""}
+              onClick={() => onSellerFilterChange("ALL")}
             >
-              {text}
+              全部
             </button>
-          ))}
+            {visibleSellerOptions.map(([code, text]) => (
+              <button
+                key={code}
+                type="button"
+                className={sellerFilter === code ? "is-active" : ""}
+                onClick={() => onSellerFilterChange(code)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="sf-filter-tabs-row sf-sort-row-bottom">
         <div className="sf-channel-tabs" role="tablist">
@@ -193,24 +209,28 @@ export function CatalogFilterBar({
           >
             全部 <em>{totalItemCount}</em>
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={scene === "WHOLESALE"}
-            className={scene === "WHOLESALE" ? "is-active" : ""}
-            onClick={() => onSceneChange("WHOLESALE")}
-          >
-            源头批发 <em>{wholesaleCount}</em>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={scene === "CLEARANCE"}
-            className={scene === "CLEARANCE" ? "is-active" : ""}
-            onClick={() => onSceneChange("CLEARANCE")}
-          >
-            企业清仓 <em>{clearanceCount}</em>
-          </button>
+          {capabilities.wholesaleEnabled && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scene === "WHOLESALE"}
+              className={scene === "WHOLESALE" ? "is-active" : ""}
+              onClick={() => onSceneChange("WHOLESALE")}
+            >
+              源头批发 <em>{wholesaleCount}</em>
+            </button>
+          )}
+          {capabilities.clearanceEnabled && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scene === "CLEARANCE"}
+              className={scene === "CLEARANCE" ? "is-active" : ""}
+              onClick={() => onSceneChange("CLEARANCE")}
+            >
+              企业清仓 <em>{clearanceCount}</em>
+            </button>
+          )}
         </div>
 
         <div className="sf-sort-group">

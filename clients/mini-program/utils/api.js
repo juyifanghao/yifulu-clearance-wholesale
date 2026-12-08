@@ -56,6 +56,7 @@ function clearSession() {
     "market.checkout.selections",
     "market.checkout.fromCart",
     "market.search.history",
+    "market.search.history.guest",
   ]) {
     try {
       wx.removeStorageSync(key);

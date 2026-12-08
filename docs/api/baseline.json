@@ -1,8 +1,8 @@
 {
   "commands": 80,
   "commandPaths": 80,
-  "nonCommandPaths": 36,
-  "paths": 116,
+  "nonCommandPaths": 37,
+  "paths": 117,
   "schemas": 170,
   "migrations": [
     "V1",

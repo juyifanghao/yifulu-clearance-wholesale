@@ -12,7 +12,7 @@
       </view>
     </view>
     <view class="search-bar">
-      <input value="{{q}}" placeholder="{{clearanceEnabled ? '搜批发商品、清仓设备、耗材' : '搜批发商品、耗材、规格'}}" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
+      <input value="{{q}}" maxlength="80" placeholder="{{clearanceEnabled ? '搜批发商品、清仓设备、耗材' : '搜批发商品、耗材、规格'}}" confirm-type="search" bindfocus="onSearchFocus" bindblur="onSearchBlur" bindinput="input" bindconfirm="search"/>
       <view wx:if="{{q}}" class="search-clear" bindtap="clearSearch">清空</view>
       <view class="search-btn" bindtap="search">搜索</view>
     </view>

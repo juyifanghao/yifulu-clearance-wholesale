@@ -15,6 +15,10 @@ import type {
   StorefrontFilterAction,
   StorefrontFilterState,
 } from "./storefrontFilterReducer";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  type StorefrontCapabilities,
+} from "./storefrontCatalogRules";
 import type { StorefrontRouteState } from "./storefrontRouteReducer";
 
 const ProductDetailModal = lazy(() =>
@@ -43,6 +47,7 @@ function StorefrontRouteFallback() {
 export interface StorefrontMainViewProps {
   user: LiveUser | null;
   effectiveSessionChecking: boolean;
+  capabilities?: StorefrontCapabilities;
   route: StorefrontRouteState;
   filters: StorefrontFilterState;
   categories: CategoryOption[];
@@ -55,6 +60,8 @@ export interface StorefrontMainViewProps {
   cartItemCount: number;
   onCloseProductDetail: () => void;
   onGoHome: () => void;
+  onNavigateToMarket: () => void;
+  onBackToCatalogFromShop: () => void;
   dispatchFilter: Dispatch<StorefrontFilterAction>;
   onOpenShop: (merchantId: string) => void;
   onOpenShopFromCatalog: (merchantId: string) => void;
@@ -89,6 +96,7 @@ export interface StorefrontMainViewProps {
 export function StorefrontMainView({
   user,
   effectiveSessionChecking,
+  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   route,
   filters,
   categories,
@@ -101,6 +109,8 @@ export function StorefrontMainView({
   cartItemCount,
   onCloseProductDetail,
   onGoHome,
+  onNavigateToMarket,
+  onBackToCatalogFromShop,
   dispatchFilter,
   onOpenShop,
   onOpenShopFromCatalog,
@@ -138,8 +148,8 @@ export function StorefrontMainView({
                 onClose={onCloseProductDetail}
                 onGoHome={onGoHome}
                 onSelectCategory={(code) => {
-                  dispatchFilter({ type: "SET_CATEGORY", category: code });
-                  onGoHome();
+                  dispatchFilter({ type: "RESET_TO_CATEGORY", category: code });
+                  onNavigateToMarket();
                 }}
                 onOpenShop={onOpenShop}
                 onBuyNow={onBuyNow}
@@ -166,7 +176,8 @@ export function StorefrontMainView({
             <ShopView
               merchantId={route.activeShopId}
               categories={categories}
-              onBackToMarket={onGoHome}
+              capabilities={capabilities}
+              onBackToMarket={onBackToCatalogFromShop}
               onSelectProduct={onSelectProduct}
               onQuickAddToCart={onQuickAddToCart}
             />
@@ -214,6 +225,7 @@ export function StorefrontMainView({
         ) : (
           <CatalogGrid
             user={user}
+            capabilities={capabilities}
             buyerStats={buyerStats}
             categories={categories}
             allItems={allItems}

@@ -321,7 +321,7 @@ final class CatalogDetailHydrator {
         if (listing.sceneEnum() == MarketScene.CLEARANCE) {
             return hydrateClearanceView(tx, listing, merchant, stock, base, rowIndex, legacyAvailability);
         }
-        return hydrateWholesaleView(tx, listing, merchant, base);
+        return hydrateWholesaleView(tx, listing, merchant, stock, base);
     }
 
     void applyLegacyAvailability(
@@ -417,7 +417,7 @@ final class CatalogDetailHydrator {
     }
 
     private CatalogItemView.WholesaleView hydrateWholesaleView(
-            ReadRepository tx, Listing listing, Merchant merchant, BaseCatalogFields base) {
+            ReadRepository tx, Listing listing, Merchant merchant, InventoryItem stock, BaseCatalogFields base) {
         var offer = tx.get(WholesaleOffer.class, listing.targetId());
         if (listing.contentVersion() != offer.version()
                 || !merchant.categories().contains(offer.category())
@@ -425,6 +425,10 @@ final class CatalogDetailHydrator {
                 || !dropshipSupplierActive(tx, listing.merchantId(), offer.fulfillmentMode(), offer.supplierId())) {
             return null;
         }
+        MixedBatchPolicy mixedPolicy = offer.mixedGroupId().isBlank()
+                ? null
+                : tx.get(MixedBatchPolicy.class, offer.mixedGroupId());
+        String availability = wholesaleAvailabilityState(stock, offer, mixedPolicy);
         var deliveryMethods = offer.deliveryMethods().stream().map(Enum::name).sorted().toList();
         long basePriceCents = offer.tiers().get(0).unitPriceCents();
         var summary = new CatalogItemView.WholesaleSummaryView(
@@ -435,7 +439,7 @@ final class CatalogDetailHydrator {
                 base.sellerType(),
                 base.listingVersion(),
                 base.available(),
-                base.availability(),
+                availability,
                 offer.title(),
                 offer.category(),
                 offer.spuId(),
@@ -453,10 +457,10 @@ final class CatalogDetailHydrator {
                 offer.deliveryFeeCents(),
                 offer.fulfillmentMode().name(),
                 offer.version());
-        if (offer.mixedGroupId().isBlank()) {
+        if (mixedPolicy == null) {
             return summary;
         }
-        return summary.withMixedPolicy(tx.get(MixedBatchPolicy.class, offer.mixedGroupId()));
+        return summary.withMixedPolicy(mixedPolicy);
     }
 
     private List<CatalogItemView.SiblingSkuView> hydrateSiblingSkus(
@@ -467,19 +471,32 @@ final class CatalogDetailHydrator {
         var stockIds = siblingListings.values().stream().map(Listing::stockId).toList();
         var offers = tx.findAll(WholesaleOffer.class, targetIds);
         var stocks = tx.findAll(InventoryItem.class, stockIds);
+        var mixedGroupIds = offers.values().stream()
+                .map(WholesaleOffer::mixedGroupId)
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        Map<String, MixedBatchPolicy> mixedPolicies = mixedGroupIds.isEmpty()
+                ? Map.of()
+                : tx.findAll(MixedBatchPolicy.class, mixedGroupIds);
         var siblings = new ArrayList<CatalogItemView.SiblingSkuView>();
         for (String siblingId : siblingIds) {
             var siblingListing = siblingListings.get(siblingId);
             if (siblingListing == null) {
                 continue;
             }
+            var offer = offers.get(siblingListing.targetId());
+            MixedBatchPolicy mixedPolicy = offer == null || offer.mixedGroupId().isBlank()
+                    ? null
+                    : mixedPolicies.get(offer.mixedGroupId());
             var sibling = buildSiblingSkuView(
                     tx,
                     listing.merchantId(),
                     merchant,
                     siblingListing,
-                    offers.get(siblingListing.targetId()),
-                    stocks.get(siblingListing.stockId()));
+                    offer,
+                    stocks.get(siblingListing.stockId()),
+                    mixedPolicy);
             if (sibling != null) {
                 siblings.add(sibling);
             }
@@ -519,7 +536,8 @@ final class CatalogDetailHydrator {
             Merchant merchant,
             Listing siblingListing,
             WholesaleOffer offer,
-            InventoryItem stock) {
+            InventoryItem stock,
+            MixedBatchPolicy mixedPolicy) {
         if (offer == null
                 || stock == null
                 || siblingListing.stateEnum() != ListingState.PUBLISHED
@@ -546,7 +564,25 @@ final class CatalogDetailHydrator {
                 offer.fulfillmentMode().name(),
                 offer.deliveryFeeCents(),
                 stock.available(),
-                availabilityState(stock));
+                wholesaleAvailabilityState(stock, offer, mixedPolicy));
+    }
+
+    private static String wholesaleAvailabilityState(
+            InventoryItem stock, WholesaleOffer offer, MixedBatchPolicy policy) {
+        boolean waiveMinimum = !offer.mixedGroupId().isBlank()
+                && policy != null
+                && policy.enabled()
+                && policy.merchantId().equals(offer.merchantId())
+                && policy.waiveSkuMinimum()
+                && (!policy.thresholdTypeEnum().isQuantity()
+                        || policy.quantityUnit().equals(offer.unit()));
+        int effectiveMinQty = waiveMinimum
+                ? Math.max(1, offer.purchaseStep())
+                : Math.max(1, offer.minOrderQty());
+        if (stock.available() >= effectiveMinQty) {
+            return AVAILABILITY_AVAILABLE;
+        }
+        return stock.reserved() > 0 ? AVAILABILITY_RESERVED : AVAILABILITY_SOLD_OUT;
     }
 
     private static String availabilityState(InventoryItem stock) {

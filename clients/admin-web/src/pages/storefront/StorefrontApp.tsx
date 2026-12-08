@@ -12,6 +12,7 @@ import {
   filterAndSortCatalogItems,
   storefrontFilterReducer,
 } from "./app/storefrontFilterReducer";
+import { isSceneEnabled } from "./app/storefrontCatalogRules";
 import { useStorefrontCatalogAndBuyerData } from "./app/useStorefrontCatalogAndBuyerData";
 import { useStorefrontNavigation } from "./app/useStorefrontNavigation";
 import { StorefrontRecoveryBanner } from "./app/StorefrontRecoveryBanner";
@@ -37,41 +38,21 @@ export function StorefrontApp({
   onLogout: () => Promise<void>;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  const [filters, dispatchFilter] = useReducer(
-    storefrontFilterReducer,
-    INITIAL_STOREFRONT_FILTER_STATE,
-  );
-  const [localSessionChecking, setLocalSessionChecking] = useState<boolean>(
-    () => Boolean(!user && storefrontApi.hasSessionToken()),
-  );
+  const [filters, dispatchFilter] = useReducer(storefrontFilterReducer, INITIAL_STOREFRONT_FILTER_STATE);
+  const [localSessionChecking, setLocalSessionChecking] = useState<boolean>(() => Boolean(!user && storefrontApi.hasSessionToken()));
   const [sessionResetEpoch, setSessionResetEpoch] = useState(0);
   const [cartOpen, setCartOpen] = useState(false);
-  const [checkoutState, setCheckoutState] =
-    useState<StorefrontCheckoutState | null>(null);
-  const [authModal, setAuthModal] = useState<StorefrontAuthModalState>({
-    open: false,
-    mode: "login",
-    prompt: "",
-  });
+  const [checkoutState, setCheckoutState] = useState<StorefrontCheckoutState | null>(null);
+  const [authModal, setAuthModal] = useState<StorefrontAuthModalState>({ open: false, mode: "login", prompt: "" });
   const [openShopModal, setOpenShopModal] = useState(false);
 
-  const initialRawHashRef = useRef(
-    typeof window !== "undefined" ? window.location.hash : "#market",
-  );
-  const suppressMountResetRef = useRef(
-    typeof window !== "undefined" &&
-      window.location.hash.startsWith("#market/"),
-  );
+  const initialRawHashRef = useRef(typeof window !== "undefined" ? window.location.hash : "#market");
+  const suppressMountResetRef = useRef(typeof window !== "undefined" && window.location.hash.startsWith("#market/"));
   const prevUserIdRef = useRef<string | null>(user?.id ?? null);
   const activeUserIdRef = useRef<string | null>(user?.id ?? null);
-  const pendingAfterLoginRef = useRef<((loggedUser: LiveUser) => void) | null>(
-    null,
-  );
+  const pendingAfterLoginRef = useRef<((loggedUser: LiveUser) => void) | null>(null);
   const pendingBuyerRouteAuthRef = useRef(false);
-
-  const effectiveSessionChecking = Boolean(
-    sessionChecking || (!user && localSessionChecking),
-  );
+  const effectiveSessionChecking = Boolean(sessionChecking || (!user && localSessionChecking));
 
   const requireLogin = useCallback(
     (
@@ -243,6 +224,15 @@ export function StorefrontApp({
     return () => window.clearTimeout(timer);
   }, [filters.keywordInput]);
 
+  useEffect(() => {
+    if (filters.scene !== "ALL" && !isSceneEnabled(filters.scene, data.capabilities)) {
+      dispatchFilter({ type: "SET_SCENE", scene: "ALL" });
+    }
+    if (filters.sellerFilter !== "ALL" && !data.capabilities.allowedSellerTypes.includes(filters.sellerFilter)) {
+      dispatchFilter({ type: "SET_SELLER_FILTER", sellerFilter: "ALL" });
+    }
+  }, [data.capabilities, filters.scene, filters.sellerFilter]);
+
   const filteredItems = useMemo(
     () => filterAndSortCatalogItems(data.allItems, filters),
     [data.allItems, filters],
@@ -285,10 +275,17 @@ export function StorefrontApp({
     if (user) void data.refreshCart();
   };
 
+  const handleGoHome = useCallback(() => {
+    dispatchFilter({ type: "RESET_ALL" });
+    nav.navigateToMarketHome();
+  }, [nav]);
+
   return (
     <div className="sf-root">
       <StorefrontHeader
         user={user}
+        userId={user?.id ?? null}
+        capabilities={data.capabilities}
         pageView={nav.route.pageView}
         scene={filters.scene}
         keyword={filters.keywordInput}
@@ -297,10 +294,7 @@ export function StorefrontApp({
           dispatchFilter({ type: "SET_SCENE", scene: next });
           if (nav.route.pageView !== "market") nav.navigateToMarketHome();
         }}
-        onKeywordChange={(next) => {
-          dispatchFilter({ type: "SET_KEYWORD_INPUT", value: next });
-          if (nav.route.pageView !== "market") nav.navigateToMarketHome();
-        }}
+        onKeywordChange={(next) => dispatchFilter({ type: "SET_KEYWORD_INPUT", value: next })}
         onClearKeyword={() => dispatchFilter({ type: "CLEAR_KEYWORD" })}
         onSearchSubmit={() => {
           dispatchFilter({ type: "SUBMIT_KEYWORD" });
@@ -310,7 +304,7 @@ export function StorefrontApp({
           dispatchFilter({ type: "SET_HOT_KEYWORD", value: kw });
           if (nav.route.pageView !== "market") nav.navigateToMarketHome();
         }}
-        onGoHome={nav.navigateToMarketHome}
+        onGoHome={handleGoHome}
         onOpenCart={openCartAndRefresh}
         onOpenBuyerCenter={(tab) => nav.handleOpenBuyerCenter(tab)}
         onOpenAuth={(mode) => {
@@ -334,6 +328,7 @@ export function StorefrontApp({
       <StorefrontMainView
         user={user}
         effectiveSessionChecking={effectiveSessionChecking}
+        capabilities={data.capabilities}
         route={nav.route}
         filters={filters}
         categories={data.categories}
@@ -345,7 +340,9 @@ export function StorefrontApp({
         buyerCenterRefreshKey={data.buyerCenterRefreshKey}
         cartItemCount={data.cartItemCount}
         onCloseProductDetail={nav.handleCloseProductDetail}
-        onGoHome={nav.navigateToMarketHome}
+        onGoHome={handleGoHome}
+        onNavigateToMarket={nav.navigateToMarketHome}
+        onBackToCatalogFromShop={nav.backToCatalogFromShop}
         dispatchFilter={dispatchFilter}
         onOpenShop={nav.openShopPage}
         onOpenShopFromCatalog={nav.openShopFromCatalog}

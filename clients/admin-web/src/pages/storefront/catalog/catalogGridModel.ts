@@ -11,6 +11,7 @@ import {
   itemUnitLabel,
   supportsPickup,
 } from "../storefrontFormat";
+import { resolveCatalogItemSellability } from "../app/storefrontCatalogRules";
 
 /** 商城目录支持的卖家身份筛选维度。 */
 export type CatalogSellerFilter = "ALL" | "SELF_OPERATED" | "FACTORY" | "MERCHANT";
@@ -61,6 +62,8 @@ export interface ProductCardDisplayState {
   displayTiers: Array<{ rangeLabel: string; priceCents: number; threshold: number }>;
   hasPickup: boolean;
   soldOut: boolean;
+  insufficientForMoq: boolean;
+  badgeLabel: string;
   isMultiSku: boolean;
 }
 
@@ -166,7 +169,8 @@ export function buildProductCardDisplayState(
       ? formatTierColumns(item.tiers, item.minOrderQty, unit)
       : [];
   const hasPickup = supportsPickup(item);
-  const soldOut = item.availability !== "AVAILABLE" || item.available <= 0;
+  const sellability = resolveCatalogItemSellability(item);
+  const soldOut = sellability.unpurchasable;
   const isMultiSku =
     !isClearance &&
     Boolean(
@@ -183,6 +187,8 @@ export function buildProductCardDisplayState(
     displayTiers,
     hasPickup,
     soldOut,
+    insufficientForMoq: sellability.insufficientForMoq,
+    badgeLabel: sellability.badgeLabel,
     isMultiSku,
   };
 }

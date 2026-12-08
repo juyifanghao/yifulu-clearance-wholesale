@@ -1205,6 +1205,15 @@ final class ApiOperationDocs {
                 "返回公开店铺主页与自提点摘要。",
                 null, null);
 
+        route("GET", "/api/shops/{merchantId}/logo", "shop_public_logo", "读取正常经营商家的公开店铺 Logo 图片", F17 + "/公开商城与店铺",
+                "供商城与小程序免登录加载正常经营商家店铺档案中绑定的店铺 Logo 图片（`PRODUCT` 用途）。严禁通过本公开路由借壳读取非公开商家或非商品用途凭证。",
+                "公开接口（免 Bearer 令牌，校验商家正常经营状态、卖家类型允许与店铺 Logo 引用关系）", List.of(),
+                "只读图片读取接口，响应头附带 `X-Content-Type-Options: nosniff` 与 `Cache-Control: no-store`。",
+                List.of("未通过准入审核、已暂停经营、未设置 Logo 或引用非商品用途凭证的商家一律返回 `404 NOT_FOUND`。"),
+                List.of("NOT_FOUND"),
+                "直接返回 `image/jpeg` 或 `image/png` 二进制图片流。",
+                null, null);
+
         route("GET", "/api/cart", "cart_read", "读取当前买家批发进货车与按店结算分组视图", F17 + "/进货车与看板",
                 "读取当前登录买家的批发进货车，并由服务端实时关联最新商品状态、匹配当前阶梯单价、计算各店铺混批门槛达成进度（`mixedProgress`）及标记版本变动提醒。",
                 "需要有效 Bearer 会话令牌（仅读取本人进货车）", List.of(),

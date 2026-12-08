@@ -2,16 +2,22 @@ import type { CatalogDetail, PickupPointItem } from "../storefrontTypes";
 import { SellerBadge, SfIcon } from "../StorefrontIcons";
 
 interface ProductDetailShopPanelProps {
-  detail: Pick<CatalogDetail, "merchantId" | "merchantName" | "sellerType">;
+  detail: Pick<
+    CatalogDetail,
+    "merchantId" | "merchantName" | "sellerType" | "scene"
+  >;
+  isClearance?: boolean;
   pickupStores: PickupPointItem[];
   onOpenShop: (merchantId: string) => void;
 }
 
 export function ProductDetailShopPanel({
   detail,
+  isClearance,
   pickupStores,
   onOpenShop,
 }: ProductDetailShopPanelProps) {
+  const clearanceMode = isClearance ?? detail.scene === "CLEARANCE";
   return (
     <aside className="sf-detail-shop-panel">
       <div className="sf-shop-card-head">
@@ -61,7 +67,9 @@ export function ProductDetailShopPanel({
         </div>
         <div>
           <SfIcon name="check" size={14} />
-          <span>阶梯批价 · 下单锁库</span>
+          <span>
+            {clearanceMode ? "实拍验货 · 资质核验" : "阶梯批价 · 下单锁库"}
+          </span>
         </div>
       </div>
     </aside>

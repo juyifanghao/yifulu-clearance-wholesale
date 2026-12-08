@@ -2,7 +2,7 @@
 
 # API 契约
 
-`openapi.json`：OpenAPI 3.0.3（当前 **116 条路径 / 170 个 Schema**，全量具备中文接口名、`01`～`17` 业务多级目录 `x-apifox-folder`、鉴权与幂等说明、错误码矩阵及全量模型字段中文语义）；`command-registry.json`：当前 **80 个已注册写命令**的 Java 类型与 schema。完整治理规范与 Apifox 自动同步指南见 [API 契约与接口文档治理规范](apifox-governance.md)。
+`openapi.json`：OpenAPI 3.0.3（当前 **117 条路径 / 170 个 Schema**，全量具备中文接口名、`01`～`17` 业务多级目录 `x-apifox-folder`、鉴权与幂等说明、错误码矩阵及全量模型字段中文语义）；`command-registry.json`：当前 **80 个已注册写命令**的 Java 类型与 schema。完整治理规范与 Apifox 自动同步指南见 [API 契约与接口文档治理规范](apifox-governance.md)。
 
 生成与契约同步：直接运行 `python tools/verify.py`（自动编译、调用 `ApiSchemaExporter` + `ApiDocumentationCatalog` 导出本目录 JSON，并调用 `tools/generate_client_contracts.py` 同步 TS/JS 客户端生成物），再由 `python tools/check_api_docs.py` 执行覆盖率与反敷衍质量门禁。生成器属于验证工具，不增加生产权限。路径 schema 从真实路由/record 反射，业务不变量仍见 SDD 与 domain。
 

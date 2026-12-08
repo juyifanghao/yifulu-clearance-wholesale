@@ -7,6 +7,8 @@ const {
   APPOINT_NOTE_PILLS,
   tomorrowDate,
   pillsForMode,
+  isSingleSkuMixedWaived,
+  clearanceUnavailableToast,
   computeQuantityState,
   buildDetailViewState,
   markSiblingSoldOut,
@@ -26,9 +28,12 @@ Page({
     categoryNames: null,
     qty: "1",
     qtyHint: "",
+    cartHint: "",
     canMinus: false,
     canPlus: false,
     canSubmit: false,
+    canAddToCart: false,
+    clearanceActionDisabled: false,
     activeUnitPriceText: "",
     estSubtotalText: "",
     unitText: "件",
@@ -167,6 +172,14 @@ Page({
     this.setData({ sheetOpen: false });
   },
   openClearanceSheet(mode) {
+    const blockedMsg = clearanceUnavailableToast(this.data.item);
+    if (blockedMsg) {
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: blockedMsg, icon: "none" });
+      }
+      this.setData({ error: blockedMsg, errorRef: "" });
+      return;
+    }
     this.setData({
       clearanceSheetOpen: true,
       clearanceMode: mode,
@@ -202,10 +215,13 @@ Page({
   stepBy(delta) {
     const x = this.data.item;
     if (!x || (x.scene === "CLEARANCE" && x.saleMode === "TAKE_ALL")) return;
+    const minForStep = isSingleSkuMixedWaived(x)
+      ? Math.max(1, Number(x.purchaseStep) || 1)
+      : Math.max(1, Number(x.minOrderQty) || 1);
     const next = ui.stepQuantity(
       this.data.qty,
       delta,
-      x.minOrderQty || 1,
+      minForStep,
       x.purchaseStep || 1,
       x.available,
     );
@@ -274,6 +290,13 @@ Page({
       });
       return false;
     }
+    if (opts && opts.requireCartable && !this.data.canAddToCart) {
+      this.setData({
+        error: this.data.cartHint || this.data.qtyHint || opts.fallbackError,
+        errorRef: "",
+      });
+      return false;
+    }
     return true;
   },
   runAvailabilityGuarded(work) {
@@ -335,7 +358,7 @@ Page({
   add() {
     if (
       !this.ensureActionReady({
-        requireSubmittable: true,
+        requireCartable: true,
         fallbackError: "请调整为符合起批规则的数量",
       })
     ) {
@@ -359,6 +382,18 @@ Page({
     });
   },
   inquire() {
+    const blockedMsg = clearanceUnavailableToast(this.data.item);
+    if (blockedMsg) {
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: blockedMsg, icon: "none" });
+      }
+      this.setData({
+        clearanceSheetOpen: false,
+        error: blockedMsg,
+        errorRef: "",
+      });
+      return Promise.resolve();
+    }
     if (
       !this.ensureActionReady({
         requireSubmittable: true,
@@ -378,6 +413,18 @@ Page({
     });
   },
   appointment() {
+    const blockedMsg = clearanceUnavailableToast(this.data.item);
+    if (blockedMsg) {
+      if (typeof wx.showToast === "function") {
+        wx.showToast({ title: blockedMsg, icon: "none" });
+      }
+      this.setData({
+        clearanceSheetOpen: false,
+        error: blockedMsg,
+        errorRef: "",
+      });
+      return Promise.resolve();
+    }
     if (!this.ensureActionReady()) return Promise.resolve();
     return this.runAvailabilityGuarded(async () => {
       const requestedAt = resolveAppointmentIso(

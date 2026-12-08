@@ -465,6 +465,7 @@ public final class ApiSchemaExporter {
                 paths.put(path, new LinkedHashMap<>(Map.of("get", op)));
             }
             for (String path : List.of("/api/catalog/{listingId}", "/api/shops/{merchantId}",
+                    "/api/shops/{merchantId}/logo",
                     "/api/resources/{view}/{id}", "/api/evidence/{id}", "/api/pickup-code/{shipmentId}",
                     "/api/orders/{orderId}/aftersales-pools",
                     "/api/shipments/{shipmentId}/tracking", "/api/media/{listingId}/{evidenceId}",
@@ -485,6 +486,9 @@ public final class ApiSchemaExporter {
                         op.put("x-access", "evidence purpose, ownership or authorized associated resource");
                     case "/api/media/{listingId}/{evidenceId}" ->
                         op.put("x-access", "public catalog eligibility and image referenced by listing");
+                    case "/api/shops/{merchantId}/logo" ->
+                        op.put("x-access",
+                                "public active shop eligibility and product-purpose logoRef referenced by storefront");
                     case "/api/order-media/{orderId}/{evidenceId}" -> op.put("x-access",
                             "order owner, merchant.order.read, merchant.order.ship, merchant.pickup.verify, merchant.aftersales.read or merchant.aftersales.review or platform.order.read/aftersales.decide; image linked by order snapshot");
                 }
@@ -500,13 +504,14 @@ public final class ApiSchemaExporter {
                                     "default", Map.of("description", "未认证（401）、无权限（403）或资源不存在/跨租户隔离（404）",
                                             "content", Map.of("application/json",
                                                     Map.of("schema", ApiDocumentationCatalog.errorEnvelopeSchema())))));
-                else if (path.startsWith("/api/media/") || path.startsWith("/api/order-media/"))
+                else if (path.startsWith("/api/media/") || path.startsWith("/api/order-media/")
+                        || path.endsWith("/logo"))
                     op.put("responses",
-                            Map.of("200", Map.of("description", "授权商品图片二进制流（JPEG/PNG），非 JSON envelope", "content",
+                            Map.of("200", Map.of("description", "授权商品或店铺图片二进制流（JPEG/PNG），非 JSON envelope", "content",
                                     Map.of("image/jpeg", Map.of("schema", Map.of("type", "string", "format", "binary")),
                                             "image/png",
                                             Map.of("schema", Map.of("type", "string", "format", "binary")))),
-                                    "default", Map.of("description", "挂牌未公开或无订单访问权限返回 401/404",
+                                    "default", Map.of("description", "挂牌/店铺未公开或无访问权限返回 401/404",
                                             "content", Map.of("application/json",
                                                     Map.of("schema", ApiDocumentationCatalog.errorEnvelopeSchema())))));
                 paths.put(path, new LinkedHashMap<>(Map.of("get", op)));

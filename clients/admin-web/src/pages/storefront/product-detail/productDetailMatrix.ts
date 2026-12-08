@@ -1,7 +1,5 @@
-import { formatShanghaiDate } from "../../../domain/dateTime";
 import type {
   CatalogDetail,
-  CatalogItem,
   CheckoutSelection,
   MixedPolicyView,
   SiblingSkuItem,
@@ -71,24 +69,25 @@ export function isSkuMinWaived(
   );
 }
 
-export function defaultVisitDate(): string {
-  return formatShanghaiDate(Date.now() + 24 * 3600 * 1000);
-}
-
-export function defaultInitialQty(
-  item: Pick<CatalogItem, "scene" | "saleMode" | "minOrderQty">,
-): number {
-  return item.scene === "CLEARANCE" && item.saleMode === "TAKE_ALL"
-    ? 1
-    : Math.max(1, item.minOrderQty || 1);
-}
-
-export function skuLabelOf(sku: SiblingSkuItem): string {
-  const specStr = Object.values(sku.specs ?? {})
-    .filter(Boolean)
-    .join(" · ");
-  return specStr || sku.title || sku.skuCode;
-}
+export {
+  defaultInitialQty,
+  defaultVisitDate,
+  evaluateSingleSkuQty,
+  initialSkuDraftsForItem,
+  isWholesaleSkuPurchasable,
+  resolveClearanceUnavailableMessage,
+  resolveSkuEffectiveMinQty,
+  sanitizeSkuDrafts,
+  skuLabelOf,
+  snapSingleSkuQty,
+  type SingleSkuQtyEvaluation,
+} from "./productDetailQtyRules";
+import {
+  isWholesaleSkuPurchasable,
+  resolveClearanceUnavailableMessage,
+  skuLabelOf,
+  snapSingleSkuQty,
+} from "./productDetailQtyRules";
 
 export function computeProductDetailMatrix({
   isMultiSku,
@@ -96,12 +95,14 @@ export function computeProductDetailMatrix({
   skuDrafts,
   mixedPolicy,
   unit,
+  delistedSiblingIds,
 }: {
   isMultiSku: boolean;
   siblings: SiblingSkuItem[];
   skuDrafts: Record<string, string>;
   mixedPolicy?: MixedPolicyView;
   unit: string;
+  delistedSiblingIds?: ReadonlySet<string>;
 }): ProductDetailMatrixSummary {
   if (!isMultiSku) {
     return {
@@ -123,6 +124,9 @@ export function computeProductDetailMatrix({
 
   const entries: ProductDetailMatrixEntry[] = [];
   for (const sku of siblings) {
+    if (!isWholesaleSkuPurchasable(sku, mixedPolicy, delistedSiblingIds)) {
+      continue;
+    }
     const raw = Number(skuDrafts[sku.listingId] ?? "0");
     const qty = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
     if (qty > 0) {
@@ -255,7 +259,7 @@ export function computeSteppedMatrixQty(
   delta: number,
   waiveMin: boolean,
 ): number | null {
-  if (sku.available <= 0) return null;
+  if (sku.available <= 0 || sku.availability !== "AVAILABLE") return null;
   const step = Math.max(1, sku.purchaseStep || 1);
   const min = waiveMin ? step : Math.max(1, sku.minOrderQty || 1);
   const current = Math.max(0, Math.floor(Number(currentDraft ?? "0") || 0));
@@ -273,7 +277,12 @@ export function computeSnappedMatrixQty(
   waiveMin: boolean,
 ): number {
   const raw = Number(currentDraft ?? "0");
-  if (!Number.isFinite(raw) || raw <= 0 || sku.available <= 0) {
+  if (
+    !Number.isFinite(raw) ||
+    raw <= 0 ||
+    sku.available <= 0 ||
+    sku.availability !== "AVAILABLE"
+  ) {
     return 0;
   }
   const step = Math.max(1, sku.purchaseStep || 1);
@@ -290,15 +299,17 @@ export function resolveBuyNowSelections({
   stepQty,
   unit,
   matrixSummary,
+  singleWaiveMin = false,
 }: {
   isMultiSku: boolean;
   isTakeAll: boolean;
-  detail: Pick<CatalogDetail, "id" | "available">;
+  detail: Pick<CatalogDetail, "id" | "available" | "availability">;
   parsedQty: number;
   minQty: number;
   stepQty: number;
   unit: string;
   matrixSummary: ProductDetailMatrixSummary;
+  singleWaiveMin?: boolean;
 }):
   | { ok: true; selections: CheckoutSelection[] }
   | { ok: false; error: string } {
@@ -316,13 +327,20 @@ export function resolveBuyNowSelections({
     };
   }
 
+  if (singleWaiveMin && Number.isInteger(parsedQty) && parsedQty > 0 && parsedQty < minQty) {
+    return {
+      ok: false,
+      error: `当前低于单款起批量（${minQty}${unit}），可先加入进货单与同店其他商品凑满混批门槛后结算`,
+    };
+  }
+
   const finalQty = isTakeAll
     ? 1
     : snapQuantity(parsedQty || minQty, minQty, stepQty, detail.available);
   const err = isTakeAll
     ? detail.available > 0
       ? ""
-      : "该批次已售罄"
+      : resolveClearanceUnavailableMessage(detail.availability, true)
     : validateQuantity(finalQty, minQty, stepQty, detail.available, unit);
   if (err) {
     return { ok: false, error: err };
@@ -341,6 +359,8 @@ export function resolveAddCartEntries({
   stepQty,
   unit,
   matrixSummary,
+  singleWaiveMin = false,
+  cartMinQty,
 }: {
   isMultiSku: boolean;
   detail: Pick<CatalogDetail, "id" | "available">;
@@ -349,6 +369,8 @@ export function resolveAddCartEntries({
   stepQty: number;
   unit: string;
   matrixSummary: ProductDetailMatrixSummary;
+  singleWaiveMin?: boolean;
+  cartMinQty?: number;
 }):
   | {
       ok: true;
@@ -366,19 +388,27 @@ export function resolveAddCartEntries({
       quantity: e.qty,
     }));
   } else {
-    const finalQty = snapQuantity(
-      parsedQty || minQty,
+    const effectiveCartMin = singleWaiveMin
+      ? Math.max(1, cartMinQty ?? stepQty ?? 1)
+      : minQty;
+    const finalQty = snapSingleSkuQty(
+      parsedQty,
+      effectiveCartMin,
       minQty,
       stepQty,
       detail.available,
+      singleWaiveMin,
     );
-    const err = validateQuantity(
-      finalQty,
-      minQty,
-      stepQty,
-      detail.available,
-      unit,
-    );
+    const err =
+      singleWaiveMin && finalQty < minQty
+        ? validateQuantity(
+            finalQty,
+            effectiveCartMin,
+            stepQty,
+            detail.available,
+            unit,
+          )
+        : validateQuantity(finalQty, minQty, stepQty, detail.available, unit);
     if (err) {
       return { ok: false, error: err };
     }

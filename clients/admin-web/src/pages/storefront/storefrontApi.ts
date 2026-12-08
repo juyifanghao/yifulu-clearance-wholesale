@@ -47,6 +47,11 @@ import {
   rememberCatalogItems,
 } from "./storefrontCatalogCache";
 import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  resolveStorefrontCapabilities,
+  type StorefrontCapabilities,
+} from "./app/storefrontCatalogRules";
+import {
   MAX_STOREFRONT_CURSOR_PAGES,
   type NormalizedPage,
   collectCursorPages,
@@ -80,6 +85,19 @@ function readStoredSessionToken(): string {
 
 export function mediaUrlOf(listingId: string, imageId: string): string {
   return `${configuredBase}/api/media/${encodeURIComponent(listingId)}/${encodeURIComponent(imageId)}`;
+}
+
+export function shopLogoUrl(merchantId: string): string {
+  return `${configuredBase}/api/shops/${encodeURIComponent(merchantId)}/logo`;
+}
+
+export async function fetchStorefrontCapabilities(): Promise<StorefrontCapabilities> {
+  if (!api.isLive()) return DEFAULT_STOREFRONT_CAPABILITIES;
+  try {
+    return resolveStorefrontCapabilities(await storefrontApi.health());
+  } catch {
+    return DEFAULT_STOREFRONT_CAPABILITIES;
+  }
 }
 
 export function translateStorefrontError(
@@ -207,6 +225,7 @@ export const storefrontApi = {
   logout: () => api.logout(),
   me: () => api.me(),
   health: (): Promise<HealthStatus> => api.health(),
+  fetchStorefrontCapabilities,
   loadCategories: (scene?: string): Promise<CategoryOption[]> => api.loadCategories(scene),
 
   async loadCatalogPage(params: CatalogQueryParams = {}): Promise<NormalizedPage<CatalogItem>> {

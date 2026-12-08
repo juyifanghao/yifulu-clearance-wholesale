@@ -20,6 +20,7 @@ const { images, label, money, priceParts } = require("./format");
  * @property {{threshold: number, unitPriceCents: number}[]} [tiers]
  * @property {{condition?: string, publicLocation?: string, images?: string[]}} [disclosure]
  * @property {string[]} [deliveryMethods]
+ * @property {{id?: string, enabled?: boolean, thresholdType?: string, minimum?: number, waiveSkuMinimum?: boolean, quantityUnit?: string}} [mixedPolicy]
  */
 function specText(specs) {
   const keys = Object.keys(specs || {});
@@ -32,9 +33,55 @@ function matchedTier(tiers, qty) {
   }
   return hit || (tiers || [])[0] || null;
 }
+/**
+ * @param {CatalogListing} x
+ */
+function computeAvailabilityMeta(x) {
+  const available = Math.max(0, Number(x && x.available) || 0);
+  const waiveMinimum = Boolean(
+    x && x.mixedPolicy && x.mixedPolicy.enabled && x.mixedPolicy.waiveSkuMinimum,
+  );
+  const effectiveMinQty = waiveMinimum
+    ? Math.max(1, Number(x && x.purchaseStep) || 1)
+    : Math.max(1, Number(x && x.minOrderQty) || 1);
+  const insufficientForMoq =
+    Boolean(x && x.scene === "WHOLESALE") &&
+    available > 0 &&
+    available < effectiveMinQty;
+  const soldOut =
+    !x ||
+    x.availability !== "AVAILABLE" ||
+    available <= 0 ||
+    insufficientForMoq;
+  let availabilityText = label("availability", x && x.availability);
+  if (x && x.availability === "RESERVED") {
+    availabilityText = "已被预订";
+  } else if (x && x.availability === "PAUSED") {
+    availabilityText = "暂停售卖";
+  } else if ((x && x.availability === "SOLD_OUT") || available <= 0) {
+    availabilityText = "已售罄";
+  } else if (insufficientForMoq) {
+    availabilityText = "库存不足起批";
+  }
+  return {
+    available,
+    waiveMinimum,
+    effectiveMinQty,
+    insufficientForMoq,
+    soldOut,
+    availabilityText,
+  };
+}
 function stockText(x) {
+  const meta = computeAvailabilityMeta(x);
   if (x.availability !== "AVAILABLE") {
-    return label("availability", x.availability);
+    return meta.availabilityText;
+  }
+  if (meta.available <= 0) {
+    return "已售罄";
+  }
+  if (meta.insufficientForMoq) {
+    return "库存不足起批（剩 " + meta.available + (x.unit || "件") + "）";
   }
   if (x.scene === "WHOLESALE") {
     return "现货 " + x.available + (x.unit || "件");
@@ -51,6 +98,7 @@ function decorateListing(x, categoryMap) {
   const tiers = x.tiers || [];
   const lowest = tiers.length > 1 ? tiers[tiers.length - 1] : null;
   const imgs = images(x);
+  const meta = computeAvailabilityMeta(x);
   const unitText =
     x.scene === "CLEARANCE"
       ? x.saleMode === "TAKE_ALL"
@@ -75,9 +123,10 @@ function decorateListing(x, categoryMap) {
     specBadge: specValues.join(" / "),
     thumb: imgs[0] || "",
     sceneText: label("sceneShort", x.scene),
-    availabilityText: label("availability", x.availability),
+    availabilityText: meta.availabilityText,
     stockText: stockText(x),
-    soldOut: x.availability !== "AVAILABLE",
+    insufficientForMoq: meta.insufficientForMoq,
+    soldOut: meta.soldOut,
     categoryText: (categoryMap && categoryMap[x.category]) || x.category || "",
     saleModeText: x.saleMode ? label("saleMode", x.saleMode) : "",
     conditionText:

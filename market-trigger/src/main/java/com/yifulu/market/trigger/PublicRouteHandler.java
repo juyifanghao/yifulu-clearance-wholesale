@@ -93,8 +93,7 @@ final class PublicRouteHandler {
                     queries.categories(request.query().get("scene")), requestId));
         }
         if ("GET".equals(method) && path.startsWith("/api/shops/")) {
-            return DispatchResult.withAccessLog(HttpStatusMapper.ok(runtime.codec(), SpecialContract.SHOP,
-                    queries.shop(path.substring("/api/shops/".length())), requestId));
+            return DispatchResult.withAccessLog(handleShopRoute(path, requestId));
         }
         if ("GET".equals(method) && "/api/catalog".equals(path)) {
             var catalogPage = queries.catalog(
@@ -127,6 +126,20 @@ final class PublicRouteHandler {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         return null;
+    }
+
+    private Response handleShopRoute(String path, String requestId) {
+        String rest = path.substring("/api/shops/".length());
+        if (rest.endsWith("/logo")) {
+            String merchantId = rest.substring(0, rest.length() - "/logo".length());
+            if (merchantId.isBlank() || merchantId.contains("/")) {
+                throw new BusinessException(CommonErrorCode.NOT_FOUND);
+            }
+            var evidence = evidenceCases.publicShopLogoEvidence(merchantId);
+            return new Response(200, evidence.mediaType(), evidenceCases.readBlob(evidence),
+                    Map.of("Cache-Control", "no-store", "X-Content-Type-Options", "nosniff"));
+        }
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.SHOP, queries.shop(rest), requestId);
     }
 
     private Response handleWechatNotify(Request request) {

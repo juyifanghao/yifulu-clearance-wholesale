@@ -58,6 +58,11 @@ Page({
         const h = await Promise.resolve()
           .then(() => api.request("/api/health"))
           .catch(() => null);
+        if (h && Array.isArray(h.enabledScenes)) {
+          try {
+            wx.setStorageSync("market.enabledScenes", h.enabledScenes);
+          } catch (ignored) {}
+        }
         const clearanceEnabled =
           !h ||
           !Array.isArray(h.enabledScenes) ||

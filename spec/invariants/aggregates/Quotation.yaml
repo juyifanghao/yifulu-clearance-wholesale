@@ -29,26 +29,26 @@ transitions:
     to: REQUESTED
     trigger_type: command
     trigger: QUOTATION_REQUEST
-    guard: 清仓板块启用、批次可售且 negotiable=true、未过期、数量符合销售模式（TAKE_ALL 必须为 1）
-    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:45-88
+    guard: 清仓板块启用、批次可售且 negotiable=true、实时可售库存满足请求数量、未过期、数量符合销售模式（TAKE_ALL 必须为 1）
+    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:49-94
   - from: REQUESTED
     to: ISSUED
     trigger_type: command
     trigger: QUOTATION_ISSUE
-    guard: 商家报价员（非买家本人），批次仍上架未过期且 lotVersion 未变，总价 >= quantity，expiresAt 在 (now, now+7d] 内
-    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:90-138
+    guard: 商家报价员（非买家本人），批次仍上架未过期且实时可售库存充足且 lotVersion 未变，总价 >= quantity，expiresAt 在 (now, now+7d] 内
+    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:96-146
   - from: ISSUED
     to: ISSUED
     trigger_type: command
     trigger: QUOTATION_ISSUE
     guard: 商家在买家接受前可重新报价更新 goodsTotalCents 与 expiresAt
-    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:90-138
+    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:96-146
   - from: ISSUED
     to: ACCEPTED
     trigger_type: command
     trigger: QUOTATION_ACCEPT
-    guard: 买家本人操作，now < expiresAt，批次仍上架未过期且 lotVersion 未变
-    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:140-173
+    guard: 买家本人操作，now < expiresAt，批次仍上架未过期且实时可售库存充足且 lotVersion 未变
+    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:148-183
   - from: ACCEPTED
     to: CONSUMED
     trigger_type: command
@@ -60,19 +60,19 @@ transitions:
     trigger_type: command
     trigger: QUOTATION_WITHDRAW
     guard: 买家本人或商家报价员主动撤回
-    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:175-202
+    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:185-212
   - from: ISSUED
     to: WITHDRAWN
     trigger_type: command
     trigger: QUOTATION_WITHDRAW
     guard: 买家本人或商家报价员主动撤回
-    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:175-202
+    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:185-212
   - from: ACCEPTED
     to: WITHDRAWN
     trigger_type: command
     trigger: QUOTATION_WITHDRAW
     guard: 买家本人或商家报价员在未转单前撤回
-    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:175-202
+    source: market-case/src/main/java/com/yifulu/market/cases/QuotationCases.java:185-212
   - from: REQUESTED
     to: WITHDRAWN
     trigger_type: command

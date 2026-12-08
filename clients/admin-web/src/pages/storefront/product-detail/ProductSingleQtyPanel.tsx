@@ -12,6 +12,7 @@ interface ProductSingleQtyPanelProps {
   qtyText: string;
   safeQty: number;
   minQty: number;
+  inputMinQty?: number;
   stepQty: number;
   unit: string;
   nextTierHint: ReturnType<typeof computeNextTierHint>;
@@ -27,6 +28,7 @@ export function ProductSingleQtyPanel({
   qtyText,
   safeQty,
   minQty,
+  inputMinQty,
   stepQty,
   unit,
   nextTierHint,
@@ -34,6 +36,7 @@ export function ProductSingleQtyPanel({
   onStepQty,
   onBlurQty,
 }: ProductSingleQtyPanelProps) {
+  const effectiveInputMin = inputMinQty ?? minQty;
   return (
     <>
       {!isClearance && formatSpecSummary(detail.specs) && (
@@ -59,7 +62,7 @@ export function ProductSingleQtyPanel({
                 <div className="sf-stepper">
                   <button
                     type="button"
-                    disabled={safeQty <= minQty}
+                    disabled={safeQty <= effectiveInputMin}
                     onClick={() => onStepQty(-1)}
                     aria-label="减少数量"
                   >
@@ -68,7 +71,7 @@ export function ProductSingleQtyPanel({
                   <input
                     type="number"
                     value={qtyText}
-                    min={minQty}
+                    min={effectiveInputMin}
                     step={stepQty}
                     onChange={(e) => onChangeQtyText(e.target.value)}
                     onBlur={onBlurQty}

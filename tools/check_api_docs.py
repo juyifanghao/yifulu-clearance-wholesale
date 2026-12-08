@@ -866,6 +866,10 @@ def collect_operation_error_codes(root: Path = ROOT) -> dict[str, set[str]]:
         "GET /api/catalog": (http_transport_codes, [("QueryFacade", "catalog")]),
         "GET /api/catalog/{listingId}": (http_transport_codes | {"NOT_FOUND"}, [("QueryFacade", "detail")]),
         "GET /api/shops/{merchantId}": (http_transport_codes | {"NOT_FOUND"}, [("QueryFacade", "shop")]),
+        "GET /api/shops/{merchantId}/logo": (
+            http_transport_codes | {"NOT_FOUND"},
+            [("EvidenceCases", "publicShopLogoEvidence"), ("EvidenceCases", "readBlob")],
+        ),
         "GET /api/media/{listingId}/{evidenceId}": (
             http_transport_codes | {"NOT_FOUND"},
             [("EvidenceCases", "publicProductEvidence"), ("EvidenceCases", "readBlob")],

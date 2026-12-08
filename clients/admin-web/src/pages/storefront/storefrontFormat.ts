@@ -281,30 +281,23 @@ export function itemUnitLabel(item: CatalogItem): string {
   return item.unit || "件";
 }
 
+export interface WholesaleTierColumn { rangeLabel: string; priceCents: number; threshold: number; clickQty: number; }
+
 export function formatTierColumns(
   tiers: WholesaleTierItem[] | undefined,
   minOrderQty: number | undefined,
   unit: string,
-): Array<{ rangeLabel: string; priceCents: number; threshold: number }> {
+): WholesaleTierColumn[] {
   const sorted = [...(tiers ?? [])].sort((a, b) => a.threshold - b.threshold);
   if (sorted.length === 0) return [];
   const moq = Math.max(1, minOrderQty || 1);
   return sorted.map((tier, idx) => {
     const start = idx === 0 ? Math.max(moq, tier.threshold) : tier.threshold;
     const next = sorted[idx + 1];
-    let rangeLabel: string;
-    if (!next) {
-      rangeLabel = sorted.length === 1 ? `${start}${unit}起批` : `≥${start}${unit}`;
-    } else if (next.threshold - 1 <= start) {
-      rangeLabel = `${start}${unit}`;
-    } else {
-      rangeLabel = `${start}~${next.threshold - 1}${unit}`;
-    }
-    return {
-      rangeLabel,
-      priceCents: tier.unitPriceCents,
-      threshold: start,
-    };
+    const rangeLabel = !next
+      ? sorted.length === 1 ? `${start}${unit}起批` : `≥${start}${unit}`
+      : next.threshold - 1 <= start ? `${start}${unit}` : `${start}~${next.threshold - 1}${unit}`;
+    return { rangeLabel, priceCents: tier.unitPriceCents, threshold: tier.threshold, clickQty: Math.max(moq, tier.threshold) };
   });
 }
 

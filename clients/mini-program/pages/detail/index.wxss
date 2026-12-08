@@ -106,6 +106,10 @@
   padding: 4rpx 0;
 }
 
+.bar-icon-disabled {
+  opacity: 0.45;
+}
+
 .bar-actions {
   flex: 1;
   display: flex;

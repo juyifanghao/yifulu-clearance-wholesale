@@ -15,26 +15,26 @@ transitions:
     to: ACTIVE
     trigger_type: command
     trigger: CART_CHANGE
-    guard: 买家账号启用，expectedVersion == -1，非清仓商品且批发 Offer 有效（或传入 quantity==0 经 CartCases.java:84-92 removeCartItem 首次创建空进货车），首次落库
-    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:49-72
+    guard: 买家账号启用，expectedVersion == -1，非清仓商品且批发 Offer 有效（或传入 quantity==0 经 CartCases.java:86-94 removeCartItem 首次创建空进货车），首次落库
+    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:51-74
   - from: null
     to: ACTIVE
     trigger_type: command
     trigger: CART_BATCH_CHANGE
     guard: 买家账号启用，批量项数 1..100，首次原子创建进货车
-    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:143-172
+    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:145-174
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command
     trigger: CART_CHANGE
     guard: 乐观锁 expectedVersion 匹配，增删改单品数量或勾选态（quantity==0 移除）
-    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:49-141
+    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:51-143
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command
     trigger: CART_BATCH_CHANGE
     guard: 原子批量变更多个 SKU 数量/增量/勾选态
-    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:143-172
+    source: market-case/src/main/java/com/yifulu/market/cases/CartCases.java:145-174
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command

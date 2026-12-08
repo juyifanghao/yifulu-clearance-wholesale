@@ -495,6 +495,10 @@ def _build_dedicated_read_cases(matrix: dict[str, Any], catalog: dict[str, str],
             {"suffix": "active", "path": f"/api/shops/{mx}", "ctx": ResourceContext(), "candidates": ["anonymous"]},
             {"suffix": "rejected_merchant", "path": f"/api/shops/{ids['merchant_rejected_id']}", "ctx": ResourceContext(), "candidates": ["anonymous"], "force_deny_pattern": "forbidden_scope"},
         ],
+        "PUBLIC_SHOP_LOGO": [
+            {"suffix": "missing_logo", "path": f"/api/shops/{mx}/logo", "ctx": ResourceContext(), "candidates": ["anonymous"], "force_deny_pattern": "forbidden_scope", "allowed_deny_statuses": (404,), "expected_error_code": "NOT_FOUND"},
+            {"suffix": "rejected_merchant", "path": f"/api/shops/{ids['merchant_rejected_id']}/logo", "ctx": ResourceContext(), "candidates": ["anonymous"], "force_deny_pattern": "forbidden_scope", "allowed_deny_statuses": (404,), "expected_error_code": "NOT_FOUND"},
+        ],
         "PUBLIC_CATALOG": [
             {"suffix": "main", "path": "/api/catalog?scene=WHOLESALE", "ctx": ResourceContext(), "candidates": ["anonymous"]},
         ],

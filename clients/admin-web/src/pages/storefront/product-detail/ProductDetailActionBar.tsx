@@ -4,7 +4,10 @@ import { PriceDisplay, SfIcon } from "../StorefrontIcons";
 import type { ProductDetailMatrixSummary } from "./productDetailMatrix";
 
 interface ProductDetailActionBarProps {
-  detail: Pick<CatalogDetail, "available" | "mixedPolicy" | "negotiable">;
+  detail: Pick<
+    CatalogDetail,
+    "available" | "availability" | "mixedPolicy" | "negotiable"
+  >;
   isClearance: boolean;
   isMultiSku: boolean;
   unit: string;
@@ -13,6 +16,9 @@ interface ProductDetailActionBarProps {
   matrixSummary: ProductDetailMatrixSummary;
   inlineError: string;
   qtyValidationMsg: string;
+  waiveCartHint?: string;
+  canBuyNowSingle?: boolean;
+  canAddCartSingle?: boolean;
   cartBusy: boolean;
   onBuyNow: () => void;
   onAddCart: () => void;
@@ -30,12 +36,31 @@ export function ProductDetailActionBar({
   matrixSummary,
   inlineError,
   qtyValidationMsg,
+  waiveCartHint,
+  canBuyNowSingle,
+  canAddCartSingle,
   cartBusy,
   onBuyNow,
   onAddCart,
   onOpenBid,
   onOpenVisit,
 }: ProductDetailActionBarProps) {
+  const clearanceUnavailable = isClearance && detail.available <= 0;
+  const clearanceUnavailableTitle = clearanceUnavailable
+    ? detail.availability === "RESERVED"
+      ? "该批次已被预订，暂不可议价或预约看货"
+      : "该清仓货源已售罄，暂不可议价或预约看货"
+    : undefined;
+  const buyNowDisabled = isMultiSku
+    ? matrixSummary.selectedSkuCount === 0
+    : !(canBuyNowSingle ?? (detail.available > 0 && !qtyValidationMsg));
+  const addCartDisabled =
+    cartBusy ||
+    (isMultiSku
+      ? matrixSummary.selectedSkuCount === 0
+      : !(canAddCartSingle ?? (detail.available > 0 && !qtyValidationMsg)));
+  const alertMessage = inlineError || qtyValidationMsg;
+
   return (
     <>
       {isMultiSku ? (
@@ -80,19 +105,11 @@ export function ProductDetailActionBar({
         </div>
       )}
 
-      {(inlineError || qtyValidationMsg) && (
-        <div className="sf-inline-alert">{inlineError || qtyValidationMsg}</div>
-      )}
-
       <div className="sf-detail-cta-row">
         <button
           type="button"
           className="sf-btn sf-btn-buy-now"
-          disabled={
-            isMultiSku
-              ? matrixSummary.selectedSkuCount === 0
-              : detail.available <= 0 || Boolean(qtyValidationMsg)
-          }
+          disabled={buyNowDisabled}
           onClick={onBuyNow}
         >
           立即订购
@@ -102,12 +119,7 @@ export function ProductDetailActionBar({
           <button
             type="button"
             className="sf-btn sf-btn-add-cart"
-            disabled={
-              cartBusy ||
-              (isMultiSku
-                ? matrixSummary.selectedSkuCount === 0
-                : detail.available <= 0 || Boolean(qtyValidationMsg))
-            }
+            disabled={addCartDisabled}
             onClick={onAddCart}
           >
             <SfIcon name="cart" size={18} />
@@ -119,6 +131,8 @@ export function ProductDetailActionBar({
           <button
             type="button"
             className="sf-btn sf-btn-add-cart"
+            disabled={clearanceUnavailable}
+            title={clearanceUnavailableTitle}
             onClick={onOpenBid}
           >
             <SfIcon name="gavel" size={17} />
@@ -130,6 +144,8 @@ export function ProductDetailActionBar({
           <button
             type="button"
             className="sf-btn sf-btn-outline"
+            disabled={clearanceUnavailable}
+            title={clearanceUnavailableTitle}
             onClick={onOpenVisit}
           >
             <SfIcon name="calendar" size={17} />
@@ -137,6 +153,16 @@ export function ProductDetailActionBar({
           </button>
         )}
       </div>
+
+      {alertMessage ? (
+        <div className="sf-inline-alert" role="alert">
+          {alertMessage}
+        </div>
+      ) : waiveCartHint ? (
+        <div className="sf-inline-notice" role="status">
+          {waiveCartHint}
+        </div>
+      ) : null}
     </>
   );
 }
