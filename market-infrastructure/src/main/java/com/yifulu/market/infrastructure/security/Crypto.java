@@ -8,6 +8,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Locale;
 import javax.crypto.Mac;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -39,9 +40,52 @@ public final class Crypto {
     public static String password(String raw) {
         Checks.text(raw, "PASSWORD", 200);
         BusinessException.require(raw.length() >= 12, GatewayErrorCode.PASSWORD_TOO_SHORT);
+        BusinessException.require(!isWeakPassword(raw), GatewayErrorCode.PASSWORD_TOO_WEAK);
         byte[] salt = new byte[16];
         RANDOM.nextBytes(salt);
         return "pbkdf2-sha256$210000$" + Base64.getEncoder().encodeToString(salt) + "$" + derive(raw, salt, 210000);
+    }
+    public static boolean isWeakPassword(String raw) {
+        if (raw == null || raw.isEmpty() || raw.chars().distinct().count() <= 1) {
+            return true;
+        }
+        boolean asciiAscending = true;
+        boolean asciiDescending = true;
+        boolean digitsOnly = true;
+        boolean lettersOnly = true;
+        for (int index = 0; index < raw.length(); index++) {
+            char currentChar = raw.charAt(index);
+            if (currentChar < '0' || currentChar > '9') {
+                digitsOnly = false;
+            }
+            char lowerChar = Character.toLowerCase(currentChar);
+            if (lowerChar < 'a' || lowerChar > 'z') {
+                lettersOnly = false;
+            }
+            if (index > 0) {
+                int charDelta = currentChar - raw.charAt(index - 1);
+                asciiAscending = asciiAscending && charDelta == 1;
+                asciiDescending = asciiDescending && charDelta == -1;
+            }
+        }
+        if (asciiAscending || asciiDescending) {
+            return true;
+        }
+        if (digitsOnly && isCyclicStepOne(raw, '0', 10)) {
+            return true;
+        }
+        return lettersOnly && isCyclicStepOne(raw.toLowerCase(Locale.ROOT), 'a', 26);
+    }
+    private static boolean isCyclicStepOne(String value, char baseChar, int modulus) {
+        boolean ascending = true;
+        boolean descending = true;
+        for (int index = 1; index < value.length(); index++) {
+            int previousOffset = value.charAt(index - 1) - baseChar;
+            int currentOffset = value.charAt(index) - baseChar;
+            ascending = ascending && (previousOffset + 1) % modulus == currentOffset;
+            descending = descending && (previousOffset + modulus - 1) % modulus == currentOffset;
+        }
+        return ascending || descending;
     }
     private static String derive(String raw, byte[] salt, int rounds) {
         var spec = new PBEKeySpec(raw.toCharArray(), salt, rounds, 256);

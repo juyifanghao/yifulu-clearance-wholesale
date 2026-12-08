@@ -8,6 +8,7 @@ import { Icon, StatusBadge } from "../../../components/ui";
 import { INVOICE_STATE_LABEL } from "../../../constants/domainLabels";
 import { formatMoneyFromCents } from "../../../domain/money";
 import { api } from "../../../services/api";
+import type { ApiClientError } from "../../../services/apiBoundary";
 import type { PlatformInvoiceItem, ToastMessage } from "../../../types";
 import { useFinanceWriteGuard } from "../../../utils/useFinanceWriteGuard";
 import { InvoiceSummaryCards } from "./InvoiceSummaryCards";
@@ -138,10 +139,16 @@ export function InvoiceActionDrawer({
         await onMutated();
         if (stillMounted()) onClose();
       },
-      (cause) =>
+      (cause) => {
+        const err = cause as ApiClientError | undefined;
+        if (err?.code === "UNSUPPORTED_FILE_TYPE") {
+          setModalError("不支持的文件格式，发票请上传标准 PDF 文件");
+          return;
+        }
         setModalError(
           cause instanceof Error ? cause.message : "开票处理失败，请重试",
-        ),
+        );
+      },
     );
   };
 
