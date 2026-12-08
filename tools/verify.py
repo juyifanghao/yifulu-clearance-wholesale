@@ -11,7 +11,7 @@ def _git(*args):
 started_at=datetime.datetime.now(datetime.timezone.utc).isoformat()
 BUILD=ROOT/'.build'; BUILD.mkdir(exist_ok=True)
 LOG=ROOT/'verification/results';LOG.mkdir(parents=True,exist_ok=True)
-sources=sorted(str(p) for p in ROOT.glob('market-*/src/main/java/**/*.java') if '/app/spring/' not in p.as_posix())
+sources=sorted(str(p) for p in ROOT.glob('market-*/src/main/java/**/*.java') if '/app/spring/' not in p.as_posix() and '/infrastructure/mybatis/' not in p.as_posix())
 tests=sorted(str(p) for p in (ROOT/'verification/java').rglob('*.java'))
 arg=BUILD/'sources.txt';arg.write_text('\n'.join('"'+p.replace('\\','/')+'"' for p in sources+tests),encoding='utf-8')
 start=time.time()

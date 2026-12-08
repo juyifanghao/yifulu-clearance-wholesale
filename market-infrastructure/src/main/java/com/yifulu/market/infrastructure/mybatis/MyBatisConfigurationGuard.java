@@ -1,0 +1,145 @@
+package com.yifulu.market.infrastructure.mybatis;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import javax.sql.DataSource;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.LocalCacheScope;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+
+/**
+ * 受控 MyBatis 配置守卫（落实总方案 §2.0 约束）。
+ *
+ * <p>核心防线：
+ * <ul>
+ *   <li>强制关闭激进二级缓存（{@code cacheEnabled = false}）；</li>
+ *   <li>强制锁死一级缓存为语句级（{@code localCacheScope = LocalCacheScope.STATEMENT}），杜绝同会话重读陈旧快照或并发撕裂读；</li>
+ *   <li>强制开启下划线到驼峰映射（{@code mapUnderscoreToCamelCase = true}）；</li>
+ *   <li>严禁挂载隐式多租户插件、全局逻辑删除插件、自动分页 {@code COUNT(*)} 改写插件及任何未在白名单登记的拦截器，
+ *       发现即在启动期 fail-fast 抛 {@link MyBatisGuardException}。</li>
+ * </ul>
+ */
+public final class MyBatisConfigurationGuard {
+    private static final List<String> FORBIDDEN_INTERCEPTOR_KEYWORDS = List.of(
+            "tenant",
+            "multitenant",
+            "logicdelete",
+            "softdelete",
+            "pagination",
+            "pagehelper",
+            "pageinterceptor",
+            "mybatisplus",
+            "blockattack");
+
+    private MyBatisConfigurationGuard() {
+    }
+
+    /** 将受控默认参数写入 MyBatis Configuration（支持 Java record 按参数名构造映射）。 */
+    public static void enforceDefaults(Configuration configuration) {
+        Objects.requireNonNull(configuration, "configuration");
+        configuration.setCacheEnabled(false);
+        configuration.setLocalCacheScope(LocalCacheScope.STATEMENT);
+        configuration.setMapUnderscoreToCamelCase(true);
+        configuration.setArgNameBasedConstructorAutoMapping(true);
+        configuration.setUseGeneratedKeys(false);
+    }
+
+    /** 校验 SqlSessionFactory（默认拦截器白名单为空：不允许挂载任何隐式插件）。 */
+    public static void verify(SqlSessionFactory sessionFactory) {
+        Objects.requireNonNull(sessionFactory, "sessionFactory");
+        verify(sessionFactory.getConfiguration(), Set.of());
+    }
+
+    /** 校验 Configuration（默认不允许挂载任何拦截器）。 */
+    public static void verify(Configuration configuration) {
+        verify(configuration, Set.of());
+    }
+
+    /** 校验 Configuration 配置项与拦截器列表，任何黑名单或未知拦截器均立即失败。 */
+    public static void verify(
+            Configuration configuration,
+            Set<Class<? extends Interceptor>> allowedInterceptors) {
+        Objects.requireNonNull(configuration, "configuration");
+        Set<Class<? extends Interceptor>> allowlist = allowedInterceptors == null ? Set.of() : allowedInterceptors;
+        var violations = new ArrayList<String>();
+        if (configuration.isCacheEnabled()) {
+            violations.add("禁止开启 MyBatis 二级缓存（cacheEnabled 必须为 false）");
+        }
+        if (configuration.getLocalCacheScope() != LocalCacheScope.STATEMENT) {
+            violations.add("必须锁死 MyBatis 一级缓存为语句级（localCacheScope 必须为 LocalCacheScope.STATEMENT）");
+        }
+        if (!configuration.isMapUnderscoreToCamelCase()) {
+            violations.add("必须开启下划线转驼峰映射（mapUnderscoreToCamelCase 必须为 true）");
+        }
+        for (Interceptor interceptor : configuration.getInterceptors()) {
+            inspectInterceptor(interceptor, allowlist, violations);
+        }
+        if (!violations.isEmpty()) {
+            throw new MyBatisGuardException(
+                    "MyBatis 安全配置守卫校验失败: " + String.join("; ", violations),
+                    violations);
+        }
+    }
+
+    /** 构建并校验受控原生 MyBatis SqlSessionFactory（默认零插件）。 */
+    public static SqlSessionFactory buildGuardedSessionFactory(
+            DataSource dataSource,
+            Collection<Class<?>> mapperInterfaces) {
+        return buildGuardedSessionFactory(dataSource, mapperInterfaces, List.of());
+    }
+
+    /** 构建并校验受控原生 MyBatis SqlSessionFactory，仅允许显式登记且非黑名单的拦截器。 */
+    public static SqlSessionFactory buildGuardedSessionFactory(
+            DataSource dataSource,
+            Collection<Class<?>> mapperInterfaces,
+            Collection<Interceptor> explicitInterceptors) {
+        Objects.requireNonNull(dataSource, "dataSource");
+        Environment environment = new Environment("v2-relational", new JdbcTransactionFactory(), dataSource);
+        Configuration configuration = new Configuration(environment);
+        enforceDefaults(configuration);
+        if (mapperInterfaces != null) {
+            for (Class<?> mapperInterface : mapperInterfaces) {
+                configuration.addMapper(mapperInterface);
+            }
+        }
+        var allowedClasses = new java.util.HashSet<Class<? extends Interceptor>>();
+        if (explicitInterceptors != null) {
+            for (Interceptor interceptor : explicitInterceptors) {
+                Objects.requireNonNull(interceptor, "interceptor");
+                configuration.addInterceptor(interceptor);
+                allowedClasses.add(interceptor.getClass());
+            }
+        }
+        verify(configuration, allowedClasses);
+        return new SqlSessionFactoryBuilder().build(configuration);
+    }
+
+    private static void inspectInterceptor(
+            Interceptor interceptor,
+            Set<Class<? extends Interceptor>> allowlist,
+            List<String> violations) {
+        if (interceptor == null) {
+            violations.add("检测到空的 MyBatis Interceptor 实例");
+            return;
+        }
+        String className = interceptor.getClass().getName();
+        String lowerName = className.toLowerCase(Locale.ROOT);
+        for (String keyword : FORBIDDEN_INTERCEPTOR_KEYWORDS) {
+            if (lowerName.contains(keyword)) {
+                violations.add("禁止挂载黑名单隐式插件 [" + keyword + "]: " + className);
+                return;
+            }
+        }
+        if (!allowlist.contains(interceptor.getClass())) {
+            violations.add("检测到未在白名单登记的未知 MyBatis 插件: " + className);
+        }
+    }
+}
