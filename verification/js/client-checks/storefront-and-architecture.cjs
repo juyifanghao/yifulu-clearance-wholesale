@@ -138,11 +138,10 @@ async function registerChecks(ctx) {
         assertWebErrorMapping(sfApiSrc, "buyer", negCode);
       }
 
-      // 4. 严格 CSP 门禁：所有新增商城文件与 Buyer.tsx 严禁任何内联 style={{}} / style={}
-      for (const file of requiredFiles) {
-        const src = fs.readFileSync(path.join(sfDir, file), "utf8");
-        assert(!src.includes("style={{"), `${file} must not use inline style={{}}`);
-        assert(!/\bstyle=\{/.test(src), `${file} must not use inline style={}`);
+      // 4. 严格 CSP 门禁：递归扫描商城目录（含子模块）全部源码与 Buyer.tsx，严禁任何内联 style={{}} / style={}
+      for (const [relPath, src] of listWebDirFiles("pages/storefront")) {
+        assert(!src.includes("style={{"), `${relPath} must not use inline style={{}}`);
+        assert(!/\bstyle=\{/.test(src), `${relPath} must not use inline style={}`);
       }
       assert(!buyerSrc.includes("style={{"), "Buyer.tsx must not use inline style={{}}");
       assert(!/\bstyle=\{/.test(buyerSrc), "Buyer.tsx must not use inline style={}");
