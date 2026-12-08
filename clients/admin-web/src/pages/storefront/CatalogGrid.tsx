@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { resolveMerchantEntry } from "../../domain/merchantEntry";
 import type { CategoryOption, LiveUser } from "../../types";
 import type {
   BuyerCenterTab,
@@ -341,6 +342,7 @@ export function CatalogGrid({
   ) => void;
   onRetry: () => void;
 }) {
+  const { ownerRejectedMerchant } = resolveMerchantEntry(user);
   const enabledCategories = useMemo(
     () => categories.filter((c) => c.enabled !== false),
     [categories],
@@ -524,7 +526,7 @@ export function CatalogGrid({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onOpenBuyerCenter("orders", "PENDING_RECEIVE")}
+                  onClick={() => onOpenBuyerCenter("orders", "PENDING_PICKUP")}
                 >
                   <b>{buyerStats.pendingPickup}</b>
                   <span>待自提</span>
@@ -582,16 +584,11 @@ export function CatalogGrid({
               </li>
             </ul>
 
-            {(!user?.merchants?.length ||
-              user.merchants[0]?.state === "REJECTED") && (
-              <button
-                type="button"
-                className="sf-open-shop-banner"
-                onClick={onOpenShopApply}
-              >
+            {(ownerRejectedMerchant || !user?.merchants?.length) && (
+              <button type="button" className="sf-open-shop-banner" onClick={onOpenShopApply}>
                 <SfIcon name="shop" size={15} />
                 <span>
-                  {user?.merchants?.[0]?.state === "REJECTED"
+                  {ownerRejectedMerchant
                     ? "入驻申请已驳回 · 点击整改重提 >"
                     : "工厂/批发商免费入驻 >"}
                 </span>

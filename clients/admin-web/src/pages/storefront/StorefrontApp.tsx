@@ -1,18 +1,9 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { LiveUser, ToastMessage, Workspace } from "../../types";
 import type { CheckoutSelection } from "./storefrontTypes";
 import { storefrontApi } from "./storefrontApi";
-import {
-  SESSION_CLEARED_EVENT,
-  SESSION_EXPIRED_EVENT,
-} from "../../services/sessionGuard";
+import { SESSION_CLEARED_EVENT, SESSION_EXPIRED_EVENT, getSessionEpoch } from "../../services/sessionGuard";
+import { resolveMerchantEntry } from "../../domain/merchantEntry";
 import { StorefrontHeader } from "./StorefrontHeader";
 import { replaceStorefrontHash } from "./storefrontRouting";
 import { useStorefrontLocationSync } from "./useStorefrontLocationSync";
@@ -42,7 +33,7 @@ export function StorefrontApp({
   user: LiveUser | null;
   sessionChecking?: boolean;
   onUserChange: (next: LiveUser | null) => void;
-  onSwitchWorkspace: (workspace: Workspace) => void;
+  onSwitchWorkspace: (workspace: Workspace, userOverride?: LiveUser | null) => void;
   onLogout: () => Promise<void>;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
@@ -124,11 +115,14 @@ export function StorefrontApp({
       return;
     }
     let cancelled = false;
+    const probeEpoch = getSessionEpoch();
     setLocalSessionChecking(true);
     storefrontApi
       .me()
       .then((loadedUser) => {
-        if (!cancelled) onUserChange(loadedUser);
+        if (!cancelled && getSessionEpoch() === probeEpoch && storefrontApi.hasSessionToken()) {
+          onUserChange(loadedUser);
+        }
       })
       .catch(() => undefined)
       .finally(() => {
@@ -277,9 +271,9 @@ export function StorefrontApp({
 
   const handleOpenShopApply = () => {
     requireLogin((loggedUser) => {
-      const firstMerchant = loggedUser.merchants?.[0];
-      if (firstMerchant && firstMerchant.state !== "REJECTED") {
-        onSwitchWorkspace("merchant");
+      const entry = resolveMerchantEntry(loggedUser);
+      if (!entry.ownerRejectedMerchant && entry.hasMerchantCenter) {
+        onSwitchWorkspace("merchant", loggedUser);
         return;
       }
       setOpenShopModal(true);
@@ -440,7 +434,9 @@ export function StorefrontApp({
         onShopApplied={(updatedUser) => {
           setOpenShopModal(false);
           onUserChange(updatedUser);
-          if ((updatedUser.merchants?.length ?? 0) > 0) onSwitchWorkspace("merchant");
+          if ((updatedUser.merchants?.length ?? 0) > 0) {
+            onSwitchWorkspace("merchant", updatedUser);
+          }
         }}
         onNotify={onNotify}
       />

@@ -5,3 +5,6 @@
 @import "./styles/merchant/05-dashboard.css";
 @import "./styles/merchant/06-settings-suppliers-portal.css";
 @import "./styles/merchant/07-responsive-and-f2.css";
+@import "./styles/merchant/08-ui-polish.css";
+@import "./styles/merchant/08-responsive-layout-guard.css";
+@import "./styles/merchant/08-state-banner.css";

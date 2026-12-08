@@ -30,7 +30,7 @@ export function WholesalePricingSpecsSection({
           </b>
           <small>
             {publishMode === "BATCH"
-              ? "各规格默认继承此阶梯价，也可在下表中单独覆盖首档价"
+              ? "各规格默认继承此阶梯价；填写独立首档价时，后续档位将按此折扣比例自动换算"
               : "设置多档批发折扣，鼓励采购商整箱大批量拿货"}
           </small>
         </div>

@@ -5,7 +5,11 @@ import type {
   SupplierReconciliationReport,
 } from "../../../types";
 import { dispatchQuantity } from "../api/merchantSupplierApi";
-import { dispatchStateText, dispatchTone } from "./supplierHelpers";
+import {
+  dispatchStateText,
+  dispatchTone,
+  parseTrackingSummaryEntries,
+} from "./supplierHelpers";
 
 export interface SupplierDispatchesTabProps {
   dispatches: FulfillmentDispatchItem[];
@@ -132,54 +136,81 @@ export function SupplierReconciliationTab({
         <span>签收参考成本</span>
         <span>物流单号与退款标注</span>
       </div>
-      {(report?.rows ?? []).map((row) => (
-        <div
-          className="supplier-table-row"
-          key={`${row.dispatchId}-${row.lineId}`}
-        >
-          <span>
-            <CopyId id={row.orderId} />
-            <small>
-              派单 <CopyId id={row.dispatchId} />
-            </small>
-          </span>
-          <span>
-            <b>{row.supplierName || "合作供应商"}</b>
-            <small>
-              {row.title}
-              {row.supplierSkuCode ? ` (${row.supplierSkuCode})` : ""}
-            </small>
-          </span>
-          <span>
-            <b>
-              {row.orderedQty} / {row.shippedQty} / {row.receivedQty} ·
-              已付待核实 {row.pendingAttributionQty} · 安全可发{" "}
-              {row.shippableQty}
-            </b>
-            <small>
-              {dispatchStateText[row.dispatchState] ?? row.dispatchState}
-            </small>
-          </span>
-          <span>
-            <b>
-              {row.shippedCostCents != null
-                ? formatMoneyFromCents(row.shippedCostCents)
-                : "未设底价"}
-            </b>
-          </span>
-          <span>
-            <b>
-              {row.receivedCostCents != null
-                ? formatMoneyFromCents(row.receivedCostCents)
-                : "未设底价"}
-            </b>
-          </span>
-          <span>
-            <b>{row.trackingSummary || "待回传单号"}</b>
-            {row.refundedQty > 0 && <small>本行已退 {row.refundedQty} 件</small>}
-          </span>
-        </div>
-      ))}
+      {(report?.rows ?? []).map((row) => {
+        const trackingEntries = parseTrackingSummaryEntries(row.trackingSummary);
+        return (
+          <div
+            className="supplier-table-row"
+            key={`${row.dispatchId}-${row.lineId}`}
+          >
+            <span>
+              <CopyId id={row.orderId} />
+              <small>
+                派单 <CopyId id={row.dispatchId} />
+              </small>
+            </span>
+            <span>
+              <b>{row.supplierName || "合作供应商"}</b>
+              <small>
+                {row.title}
+                {row.supplierSkuCode ? ` (${row.supplierSkuCode})` : ""}
+              </small>
+            </span>
+            <span>
+              <b>
+                {row.orderedQty} / {row.shippedQty} / {row.receivedQty} ·
+                已付待核实 {row.pendingAttributionQty} · 安全可发{" "}
+                {row.shippableQty}
+              </b>
+              <small>
+                {dispatchStateText[row.dispatchState] ?? row.dispatchState}
+              </small>
+            </span>
+            <span>
+              <b>
+                {row.shippedCostCents != null
+                  ? formatMoneyFromCents(row.shippedCostCents)
+                  : "未设底价"}
+              </b>
+            </span>
+            <span>
+              <b>
+                {row.receivedCostCents != null
+                  ? formatMoneyFromCents(row.receivedCostCents)
+                  : "未设底价"}
+              </b>
+            </span>
+            <span className="recon-tracking-cell">
+              {trackingEntries.length > 0 ? (
+                <div className="recon-tracking-list">
+                  {trackingEntries.map((entry, idx) => (
+                    <div
+                      className="recon-tracking-entry"
+                      key={`${entry.trackingNo}-${idx}`}
+                    >
+                      <b className="recon-tracking-no">
+                        {entry.carrier && entry.trackingNo
+                          ? `${entry.carrier} ${entry.trackingNo}`
+                          : entry.carrier || entry.trackingNo || entry.displayText}
+                      </b>
+                      {entry.sourceLabel && (
+                        <em className="recon-tracking-source">
+                          {entry.sourceLabel}
+                        </em>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <b>待回传单号</b>
+              )}
+              {row.refundedQty > 0 && (
+                <small>本行已退 {row.refundedQty} 件</small>
+              )}
+            </span>
+          </div>
+        );
+      })}
       {(report?.rows.length ?? 0) === 0 && (
         <EmptyState
           title="暂无代发结算对账明细"

@@ -27,11 +27,7 @@ export type Section =
 export type PlatformSection = Section | "finance";
 
 export type ProductMode = "clearance" | "wholesale";
-export type ProductStatus =
-  | "PUBLISHED"
-  | "PENDING_REVIEW"
-  | "REJECTED"
-  | "SUSPENDED";
+export type ProductStatus = "PUBLISHED" | "PENDING_REVIEW" | "REJECTED" | "SUSPENDED";
 
 export interface PriceTier {
   threshold: number;
@@ -66,6 +62,7 @@ export interface Product {
   stock: number;
   /** True when current actor lacks inventory read permission for this listing. */
   stockRestricted?: boolean;
+  replenishable?: boolean;
   refundRestockQuota?: number;
   frozenLegacyRestockQuota?: number;
   sold: number;

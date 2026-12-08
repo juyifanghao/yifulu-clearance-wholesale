@@ -31,7 +31,7 @@ export function StockAdjustDrawer({
     reserved: 0,
     sold: product.sold ?? 0,
     refundRestockQuota: product.refundRestockQuota ?? 0,
-    replenishable: true,
+    replenishable: product.replenishable ?? product.mode !== "clearance",
   }));
   const [loadingSnap, setLoadingSnap] = useState(() => api.isLive());
   const [direction, setDirection] = useState<"ADD" | "SUB">("ADD");

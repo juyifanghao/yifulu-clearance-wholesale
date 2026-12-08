@@ -134,7 +134,7 @@ export function SupplierMembersDrawer({
             <div className="member-tag-list">
               {memberTags.map((uid) => (
                 <span className="member-tag-chip" key={uid}>
-                  <b>{uid}</b>
+                  <b title={uid}>{uid}</b>
                   <button
                     type="button"
                     onClick={() =>

@@ -54,16 +54,18 @@ test("batch rows have independent keys, sequenced codes and editable defaults", 
   assert.deepEqual(row, {
     rowId: row.rowId, idempotencyKey: row.idempotencyKey, specValues: { size: "", color: "" },
     skuCode: "SKU-01", overrideBasePriceYuan: "", stock: "200", supplierSkuCode: "",
-    status: "IDLE", errorMsg: "",
+    overrideSupplierCostYuan: "", status: "IDLE", errorMsg: "",
   });
   const next = helpers.makeBatchRow("SKU", 10, ["size", "color"], {
-    specValues: { size: "L", old: "discard" }, overrideBasePriceYuan: "2.50", stock: "0", supplierSkuCode: "S",
+    specValues: { size: "L", old: "discard" }, overrideBasePriceYuan: "2.50", stock: "0",
+    supplierSkuCode: "S", overrideSupplierCostYuan: "12.80",
   });
   assert.notEqual(next.idempotencyKey, row.idempotencyKey);
   assert.notEqual(next.rowId, row.rowId);
   assert.deepEqual(next, {
     ...row, rowId: next.rowId, idempotencyKey: next.idempotencyKey, skuCode: "SKU-11",
-    specValues: { size: "L", color: "" }, overrideBasePriceYuan: "2.50", stock: "0", supplierSkuCode: "S",
+    specValues: { size: "L", color: "" }, overrideBasePriceYuan: "2.50", stock: "0",
+    supplierSkuCode: "S", overrideSupplierCostYuan: "12.80",
   });
 });
 

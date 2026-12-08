@@ -1,7 +1,10 @@
 import { SUPPLIER_NAV_GROUPS as navGroups, getSupplierPageMeta } from "../domain/navigation";
 import { type AccessContext, ANONYMOUS_ACCESS } from "../domain/accessControl";
-import { useState, type ReactNode } from "react";
-import type { Order, Product, Section, Workspace } from "../types";
+import { pickPreferredMerchant } from "../domain/merchantEntry";
+import { useEffect, useState, type ReactNode } from "react";
+import { api } from "../services/api";
+import type { LiveUser, Order, Product, Section, ToastMessage, Workspace } from "../types";
+import { MerchantResubmitModal } from "./MerchantResubmitModal";
 import { Avatar, Icon, QuickSearchBar, canSeeSection } from "./ui";
 
 const sellerTypeBadgeLabel: Record<string, { label: string; tone: string }> = {
@@ -44,10 +47,13 @@ export function SupplierShell({
   access = ANONYMOUS_ACCESS,
   merchantName = "商家工作台",
   merchantState,
+  merchantOwner = false,
   sellerType,
   merchants,
   selectedMerchantId,
   onSelectMerchant,
+  onMerchantResubmitted,
+  onNotify,
   userName = "商家账号",
   userRoleLabel = "商家成员",
   pendingOrderCount,
@@ -63,10 +69,13 @@ export function SupplierShell({
   access?: AccessContext;
   merchantName?: string;
   merchantState?: string;
+  merchantOwner?: boolean;
   sellerType?: string;
   merchants?: Array<{ id: string; name: string; state?: string }>;
   selectedMerchantId?: string;
   onSelectMerchant?: (merchantId: string) => void;
+  onMerchantResubmitted?: (updatedUser: LiveUser) => void;
+  onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
   userName?: string;
   userRoleLabel?: string;
   pendingOrderCount?: number;
@@ -79,8 +88,11 @@ export function SupplierShell({
   children: ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [resubmitOpen, setResubmitOpen] = useState(false);
+  const [rejectionReason, setRejectionReason] = useState("");
   const meta = getSupplierPageMeta(section);
   const sellerBadge = sellerType ? sellerTypeBadgeLabel[sellerType] : undefined;
+  const isRejected = merchantState === "REJECTED";
   const stateNotice =
     merchantState && merchantState !== "ACTIVE"
       ? (merchantStateText[merchantState] ?? "当前店铺状态待核实")
@@ -88,7 +100,30 @@ export function SupplierShell({
   const showMerchantSwitcher =
     Boolean(merchants && merchants.length > 1 && onSelectMerchant);
   const activeMerchantValue =
-    selectedMerchantId ?? merchants?.[0]?.id ?? "";
+    selectedMerchantId ?? pickPreferredMerchant(merchants)?.id ?? "";
+
+  useEffect(() => {
+    setResubmitOpen(false);
+    if (!isRejected || !selectedMerchantId || !api.isLive()) {
+      setRejectionReason("");
+      return;
+    }
+    let cancelled = false;
+    setRejectionReason("");
+    api
+      .resource<{ reason?: string }>("merchants", selectedMerchantId)
+      .then((raw) => {
+        if (cancelled) return;
+        const text = typeof raw?.reason === "string" ? raw.reason.trim() : "";
+        setRejectionReason(text);
+      })
+      .catch(() => {
+        if (!cancelled) setRejectionReason("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isRejected, selectedMerchantId]);
 
   return (
     <div className={`supplier-shell ${mobileOpen ? "is-mobile-open" : ""}`}>
@@ -244,14 +279,50 @@ export function SupplierShell({
         </header>
         <main className="supplier-main">
           {stateNotice && (
-            <div className="supplier-api-gap-banner supplier-state-banner">
+            <div
+              className={`supplier-api-gap-banner supplier-state-banner${isRejected ? " is-rejected" : ""}`}
+            >
               <Icon name="alert" size={16} />
-              <span>{stateNotice}</span>
+              <div className="supplier-state-banner-body">
+                <span>{stateNotice}</span>
+                {isRejected && rejectionReason && (
+                  <p className="supplier-state-banner-reason">
+                    审核意见：{rejectionReason}
+                  </p>
+                )}
+                {isRejected && !merchantOwner && (
+                  <p className="supplier-state-banner-hint">
+                    请联系店铺主账号修改并重新提交资料
+                  </p>
+                )}
+              </div>
+              {isRejected && merchantOwner && selectedMerchantId && api.isLive() && (
+                <button
+                  type="button"
+                  className="supplier-outline-button supplier-state-banner-cta"
+                  onClick={() => setResubmitOpen(true)}
+                >
+                  修改并重新提交资料
+                </button>
+              )}
             </div>
           )}
           {children}
         </main>
       </div>
+      {isRejected && merchantOwner && selectedMerchantId && (
+        <MerchantResubmitModal
+          open={resubmitOpen}
+          merchantId={selectedMerchantId}
+          merchantName={merchantName}
+          onClose={() => setResubmitOpen(false)}
+          onApplied={(updatedUser) => {
+            setResubmitOpen(false);
+            onMerchantResubmitted?.(updatedUser);
+          }}
+          onNotify={onNotify ?? (() => undefined)}
+        />
+      )}
       {mobileOpen && (
         <button
           type="button"

@@ -5,7 +5,9 @@ import {
 } from "./apiBoundary";
 import {
   captureSessionSnapshot,
+  handleAccountDisabledForSnapshot,
   handleUnauthorizedForSnapshot,
+  isPublicAuthPath,
   notifySessionChanged,
   readActiveSessionToken,
   type SessionSnapshot,
@@ -134,23 +136,28 @@ export const unwrap = async <T>(
   reqEpoch = sessionEpoch,
   snapshot: SessionSnapshot = captureSessionSnapshot(),
   strictCommandEnvelope = false,
+  allowSessionExpiry = true,
 ): Promise<T> => {
   return unwrapJsonResponse<T>(response, {
     surface: "platform",
     strictCommandEnvelope,
     onUnauthorized: () => {
-      if (sessionEpoch !== reqEpoch) return;
-      if (snapshot.token) {
-        handleUnauthorizedForSnapshot(snapshot, () => {
-          token = "";
-          clearSessionCaches();
-        });
-      } else {
-        clearSession();
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new CustomEvent("market-auth-expired"));
-        }
+      if (!allowSessionExpiry || sessionEpoch !== reqEpoch || !snapshot.token) {
+        return;
       }
+      handleUnauthorizedForSnapshot(snapshot, () => {
+        token = "";
+        clearSessionCaches();
+      });
+    },
+    onAccountDisabled: () => {
+      if (!allowSessionExpiry || sessionEpoch !== reqEpoch || !snapshot.token) {
+        return;
+      }
+      handleAccountDisabledForSnapshot(snapshot, () => {
+        token = "";
+        clearSessionCaches();
+      });
     },
   });
 };
@@ -163,10 +170,17 @@ export const request = async <T>(
   const snapshot = captureSessionSnapshot();
   const activeToken = token || snapshot.token || readActiveSessionToken();
   const reqEpoch = sessionEpoch;
+  const allowSessionExpiry = !isPublicAuthPath(path);
   const response = await fetchJsonRequest(path, init, {
     bearerToken: activeToken,
   });
-  return unwrap<T>(response, reqEpoch, snapshot, strictCommandEnvelope);
+  return unwrap<T>(
+    response,
+    reqEpoch,
+    snapshot,
+    strictCommandEnvelope,
+    allowSessionExpiry,
+  );
 };
 
 export const postIdempotent = async <T>(
@@ -250,11 +264,15 @@ export const apiCoreMethods = {
     );
   },
   async logout(this: { clearSession: () => void }) {
-    if (token)
-      await request("/api/auth/logout", { method: "POST", body: "{}" }).catch(
-        () => undefined,
-      );
+    const revokeToken = token || readActiveSessionToken();
     this.clearSession();
+    if (revokeToken) {
+      await fetchJsonRequest(
+        "/api/auth/logout",
+        { method: "POST", body: "{}" },
+        { bearerToken: revokeToken },
+      ).catch(() => undefined);
+    }
   },
   async deleteAccount(
     this: { clearSession: () => void },

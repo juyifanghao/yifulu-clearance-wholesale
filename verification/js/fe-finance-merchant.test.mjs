@@ -305,3 +305,107 @@ test("services/api.ts modular split preserves health 503 decode, finance enrich 
     reason: "资质齐全",
   });
 });
+
+test("Issue #321 Part 1a: RefundsSection renders dual-review warning on full wrapped row in both actionable and abnormal branches", () => {
+  const paymentById = new Map([
+    [
+      "pay_ord_dual_1",
+      {
+        id: "pay_ord_dual_1",
+        version: 1,
+        ownerId: "u_buyer_1",
+        merchantId: "m_self_001",
+        _merchantName: "易富路自营供应链中心",
+        orderId: "ord_dual_1",
+        channel: "BANK",
+        payeeRef: "self-acct",
+        amountCents: 12000,
+        state: "SUCCEEDED",
+        refundedCents: 0,
+      },
+    ],
+    [
+      "pay_ord_dual_2",
+      {
+        id: "pay_ord_dual_2",
+        version: 1,
+        ownerId: "u_buyer_2",
+        merchantId: "m_self_001",
+        _merchantName: "易富路自营供应链中心",
+        orderId: "ord_dual_2",
+        channel: "WECHAT",
+        payeeRef: "wx-acct",
+        amountCents: 22000,
+        state: "SUCCEEDED",
+        refundedCents: 0,
+      },
+    ],
+  ]);
+  const refunds = [
+    {
+      id: "late_ord_dual1234",
+      version: 0,
+      ownerId: "u_buyer_1",
+      merchantId: "m_self_001",
+      _merchantName: "易富路自营供应链中心",
+      orderId: "ord_dual_1",
+      paymentId: "pay_ord_dual_1",
+      amountCents: 12000,
+      state: "REQUESTED",
+      requestedBy: "usr_fin_self_01",
+    },
+    {
+      id: "refund_as_abn5678",
+      version: 0,
+      ownerId: "u_buyer_2",
+      merchantId: "m_self_001",
+      _merchantName: "易富路自营供应链中心",
+      orderId: "ord_dual_2",
+      paymentId: "pay_ord_dual_2",
+      amountCents: 22000,
+      state: "ABNORMAL",
+      providerStatus: "CLOSED",
+      requestedBy: "usr_fin_self_01",
+    },
+  ];
+  const merchantNames = buildFinanceMerchantNameMap([], [...paymentById.values()], refunds);
+  const html = renderToStaticMarkup(
+    React.createElement(RefundsSection, {
+      visibleRefunds: refunds,
+      paymentById,
+      merchantNames,
+      health: { wechatPayments: true, wechatPaySimulator: true },
+      canVerify: true,
+      currentUserId: "usr_fin_self_01",
+      isMakerCheckerBlocked: () => false,
+      onMutated: async () => {},
+      onDemoRefundConfirmed: () => {},
+      onNotify: () => {},
+    }),
+  );
+
+  // Both REQUESTED (actionable) and ABNORMAL (isAbnormal) rows emit wrapped review hint class + full text
+  const hintMatches = html.match(/class="warning-text finance-refund-review-hint">本人发起的退款需另一位财务复核<\/small>/g) ?? [];
+  assert.equal(hintMatches.length, 2, "both actionable and abnormal branches must render finance-refund-review-hint");
+  assert.ok(html.includes("#DUAL1234"), "late_ord_* refund ID must display distinguishing suffix instead of #LATEORD");
+  assert.ok(html.includes("#ABN5678"), "refund_as_* refund ID must display distinguishing suffix");
+
+  const govCss = fs.readFileSync(
+    path.join(repoRoot, "clients/admin-web/src/styles/02-governance-suppliers.css"),
+    "utf8",
+  );
+  assert.ok(
+    govCss.includes(".finance-refunds-table .data-tr > span:not(.row-actions) small,"),
+    "02-governance-suppliers.css must not ellipsis-truncate small inside .row-actions",
+  );
+  const polishCss = fs.readFileSync(
+    path.join(repoRoot, "clients/admin-web/src/styles/06-ui-polish.css"),
+    "utf8",
+  );
+  assert.ok(polishCss.includes(".finance-refunds-table .data-tr > .row-actions"));
+  assert.ok(polishCss.includes("flex-wrap: wrap"));
+  assert.ok(polishCss.includes("flex: 1 0 100%"));
+  assert.ok(polishCss.includes("overflow: visible"));
+  assert.ok(polishCss.includes("text-overflow: clip"));
+  assert.ok(polishCss.includes("white-space: normal"));
+});

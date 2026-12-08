@@ -313,7 +313,9 @@ export function BuyerCenterView({
         <BuyerCenterNav
           activeTab={activeTab}
           pendingOrdersCount={
-            bucketCounts.PENDING_PAY + bucketCounts.PENDING_RECEIVE
+            bucketCounts.PENDING_PAY +
+            bucketCounts.PENDING_RECEIVE +
+            bucketCounts.PENDING_PICKUP
           }
           pendingInquiriesCount={issuedQuoteCount + acceptedAptCount}
           onTabChange={onTabChange}

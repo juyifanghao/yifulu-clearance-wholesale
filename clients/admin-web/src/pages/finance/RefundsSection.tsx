@@ -201,7 +201,7 @@ export function RefundsSection({
                   tone={isAbnormal ? "red" : undefined}
                 />
               </span>
-              <span className="row-actions">
+              <span className="row-actions finance-refund-actions">
                 {isAbnormal ? (
                   <>
                     <button
@@ -224,7 +224,7 @@ export function RefundsSection({
                       </button>
                     )}
                     {selfRequestedBlocked && (
-                      <small className="warning-text">
+                      <small className="warning-text finance-refund-review-hint">
                         本人发起的退款需另一位财务复核
                       </small>
                     )}
@@ -255,7 +255,7 @@ export function RefundsSection({
                       </button>
                     )}
                     {selfRequestedBlocked && (
-                      <small className="warning-text">
+                      <small className="warning-text finance-refund-review-hint">
                         本人发起的退款需另一位财务复核
                       </small>
                     )}

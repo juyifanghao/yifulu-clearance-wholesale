@@ -38,6 +38,7 @@ async function loadWholesaleModules() {
                 return [
                   `export { api } from "/@fs/${srcRoot}services/api.ts";`,
                   `export { WholesaleCreateDrawer } from "/@fs/${srcRoot}pages/merchant/offers/WholesaleCreateDrawer.tsx";`,
+                  `export { WholesaleVariantEditor } from "/@fs/${srcRoot}pages/merchant/offers/WholesaleVariantEditor.tsx";`,
                   `export * as createModel from "/@fs/${srcRoot}pages/merchant/offers/wholesaleCreateModel.ts";`,
                   `export * as formReducer from "/@fs/${srcRoot}pages/merchant/offers/wholesaleCreateFormReducer.ts";`,
                   `export * as payloadBuilder from "/@fs/${srcRoot}pages/merchant/offers/wholesaleCreateSubmit.ts";`,
@@ -58,6 +59,7 @@ async function loadWholesaleModules() {
 const {
   api,
   WholesaleCreateDrawer,
+  WholesaleVariantEditor,
   createModel,
   formReducer,
   payloadBuilder,
@@ -1534,4 +1536,405 @@ test("W2C-05-fix RED/GREEN (#308-3): unmounting during multi-file upload stops s
 
   assert.equal(uploadCalls, 1, "must NOT send evidence.upload for file 2 after unmount");
   assert.deepEqual(dom.createdUrls, [], "must NOT allocate new blob URL after unmount");
+});
+
+test("Issue #329: resolveBatchRowTiers scales subsequent tiers proportionally and preserves monotonicity and 1-cent floor", () => {
+  const shared = [
+    { threshold: 1, unitPriceCents: 10000, unitPrice: 100 },
+    { threshold: 50, unitPriceCents: 9000, unitPrice: 90 },
+    { threshold: 100, unitPriceCents: 8000, unitPrice: 80 },
+  ];
+
+  // Scaling UP: ¥200 preserves 9折 (¥180) and 8折 (¥160) instead of collapsing to ¥90 / ¥80
+  assert.deepEqual(createModel.resolveBatchRowTiers(shared, 20000), [
+    { threshold: 1, unitPriceCents: 20000, unitPrice: 200 },
+    { threshold: 50, unitPriceCents: 18000, unitPrice: 180 },
+    { threshold: 100, unitPriceCents: 16000, unitPrice: 160 },
+  ]);
+
+  // Scaling DOWN: ¥60 preserves 9折 (¥54) and 8折 (¥48) instead of flat ¥60 / ¥60 / ¥60
+  assert.deepEqual(createModel.resolveBatchRowTiers(shared, 6000), [
+    { threshold: 1, unitPriceCents: 6000, unitPrice: 60 },
+    { threshold: 50, unitPriceCents: 5400, unitPrice: 54 },
+    { threshold: 100, unitPriceCents: 4800, unitPrice: 48 },
+  ]);
+
+  // Tiny price floor: ¥0.01 stays >= 1 cent and non-increasing
+  const tiny = createModel.resolveBatchRowTiers(shared, 1);
+  assert.deepEqual(tiny, [
+    { threshold: 1, unitPriceCents: 1, unitPrice: 0.01 },
+    { threshold: 50, unitPriceCents: 1, unitPrice: 0.01 },
+    { threshold: 100, unitPriceCents: 1, unitPrice: 0.01 },
+  ]);
+
+  // Small price with fractional rounding remains strictly positive and monotonic
+  const smallCurve = [
+    { threshold: 1, unitPriceCents: 10000, unitPrice: 100 },
+    { threshold: 10, unitPriceCents: 5000, unitPrice: 50 },
+    { threshold: 50, unitPriceCents: 2500, unitPrice: 25 },
+  ];
+  assert.deepEqual(
+    createModel.resolveBatchRowTiers(smallCurve, 3).map((t) => t.unitPriceCents),
+    [3, 2, 1],
+  );
+
+  // Non-round ratio rounds to nearest cent
+  const oddCurve = [
+    { threshold: 1, unitPriceCents: 3200, unitPrice: 32 },
+    { threshold: 50, unitPriceCents: 2850, unitPrice: 28.5 },
+  ];
+  assert.deepEqual(createModel.resolveBatchRowTiers(oddCurve, 5000), [
+    { threshold: 1, unitPriceCents: 5000, unitPrice: 50 },
+    { threshold: 50, unitPriceCents: 4453, unitPrice: 44.53 },
+  ]);
+
+  // Single tier override
+  assert.deepEqual(
+    createModel.resolveBatchRowTiers(
+      [{ threshold: 1, unitPriceCents: 10000, unitPrice: 100 }],
+      20000,
+    ),
+    [{ threshold: 1, unitPriceCents: 20000, unitPrice: 200 }],
+  );
+
+  // Exact identity when override equals shared base price
+  assert.deepEqual(createModel.resolveBatchRowTiers(shared, 10000), shared);
+
+  // Undefined override returns a copy of shared tiers
+  const copy = createModel.resolveBatchRowTiers(shared, undefined);
+  assert.deepEqual(copy, shared);
+  assert.notEqual(copy, shared);
+});
+
+test("Issue #329: WholesaleVariantEditor renders real-time proportional tier preview and per-row dropship cost input", () => {
+  const sharedDraftTiers = [
+    { threshold: "1", unitPrice: "100" },
+    { threshold: "50", unitPrice: "90" },
+    { threshold: "100", unitPrice: "80" },
+  ];
+  const parsedShared = createModel.parsePreviewWholesaleTiers(sharedDraftTiers);
+  assert.equal(createModel.buildBatchRowTierPreview(parsedShared, ""), null);
+  assert.deepEqual(createModel.buildBatchRowTierPreview(parsedShared, "200"), {
+    kind: "preview",
+    summary: "1+ ¥200 · 50+ ¥180 (9折) · 100+ ¥160 (8折)",
+    isMultiTier: true,
+  });
+  assert.deepEqual(createModel.buildBatchRowTierPreview(parsedShared, "60"), {
+    kind: "preview",
+    summary: "1+ ¥60 · 50+ ¥54 (9折) · 100+ ¥48 (8折)",
+    isMultiTier: true,
+  });
+  assert.deepEqual(createModel.buildBatchRowTierPreview(parsedShared, "0"), {
+    kind: "invalid",
+    summary: "独立首档价必须大于 0 元",
+    isMultiTier: false,
+  });
+
+  const rows = [
+    offerHelpers.makeBatchRow("SKU-329", 0, ["规格"], {
+      specValues: { 规格: "小号经济款" },
+      overrideBasePriceYuan: "60",
+      overrideSupplierCostYuan: "30",
+    }),
+    offerHelpers.makeBatchRow("SKU-329", 1, ["规格"], {
+      specValues: { 规格: "大号加厚款" },
+      overrideBasePriceYuan: "200",
+      overrideSupplierCostYuan: "",
+    }),
+  ];
+
+  const dropshipHtml = renderToStaticMarkup(
+    React.createElement(WholesaleVariantEditor, {
+      form: {
+        batchSpecKeys: ["规格"],
+        batchRows: rows,
+        tiers: sharedDraftTiers,
+        unit: "箱",
+        fulfillmentMode: "SUPPLIER_DROPSHIP",
+        supplierSkuCode: "FAC-BASE",
+        supplierCostYuan: "55",
+      },
+      baseSkuPrefix: "SKU-329",
+      submitting: false,
+      succeededBatchCount: 0,
+      failedBatchCount: 0,
+      dispatch: () => {},
+      onError: () => {},
+    }),
+  );
+
+  assert.ok(dropshipHtml.includes("按默认折扣等比换算："));
+  assert.ok(dropshipHtml.includes("1+ ¥60 · 50+ ¥54 (9折) · 100+ ¥48 (8折)"));
+  assert.ok(dropshipHtml.includes("1+ ¥200 · 50+ ¥180 (9折) · 100+ ¥160 (8折)"));
+  assert.ok(dropshipHtml.includes("代发结算底价（选填）"));
+  assert.ok(dropshipHtml.includes('aria-label="第1行代发结算底价"'));
+  assert.ok(dropshipHtml.includes('aria-label="第2行代发结算底价"'));
+  assert.ok(dropshipHtml.includes('placeholder="默认 55"'));
+  assert.ok(dropshipHtml.includes('value="30"'));
+
+  const warehouseHtml = renderToStaticMarkup(
+    React.createElement(WholesaleVariantEditor, {
+      form: {
+        batchSpecKeys: ["规格"],
+        batchRows: rows,
+        tiers: sharedDraftTiers,
+        unit: "箱",
+        fulfillmentMode: "COMPANY_WAREHOUSE",
+        supplierSkuCode: "",
+        supplierCostYuan: "55",
+      },
+      baseSkuPrefix: "SKU-329",
+      submitting: false,
+      succeededBatchCount: 0,
+      failedBatchCount: 0,
+      dispatch: () => {},
+      onError: () => {},
+    }),
+  );
+  assert.ok(!warehouseHtml.includes("代发结算底价（选填）"));
+});
+
+test("Issue #329: batch dropship validation, fallback, duplicateBatchRow, draft hydration and submission carry per-row scaled tiers and cost", async () => {
+  const init = formReducer.createInitialWholesaleFormState({
+    initialMode: "BATCH",
+    baseCodeSeed: "DS329",
+    defaultMixedGroupId: "",
+    selectableCategories: BASE_CATEGORIES,
+    suppliers: BASE_SUPPLIERS,
+    mixedPolicies: BASE_POLICIES,
+  });
+  let form = formReducer.wholesaleCreateFormReducer(init, {
+    type: "SET_FULFILLMENT_MODE",
+    mode: "SUPPLIER_DROPSHIP",
+    firstActiveSupplierId: "sup_active",
+  });
+  form = formReducer.wholesaleCreateFormReducer(form, {
+    type: "PATCH_FIELDS",
+    patch: {
+      title: "商用打包纸箱",
+      supplierCostYuan: "55",
+      supplierSkuCode: "FAC-SHARED",
+    },
+  });
+  form = formReducer.wholesaleCreateFormReducer(form, {
+    type: "APPEND_IMAGES",
+    items: [{ id: "ev_ds_1", name: "box.png" }],
+  });
+  // Shared 3-tier curve: 1+ ¥100, 50+ ¥90, 100+ ¥80
+  form = {
+    ...form,
+    tiers: [
+      { threshold: "1", unitPrice: "100" },
+      { threshold: "50", unitPrice: "90" },
+      { threshold: "100", unitPrice: "80" },
+    ],
+  };
+
+  // Row 1: small economy SKU (¥60 override + ¥32.50 custom dropship cost)
+  form = formReducer.wholesaleCreateFormReducer(form, {
+    type: "UPDATE_BATCH_ROW",
+    rowId: form.batchRows[0].rowId,
+    updater: () => ({
+      specValues: { 规格: "小号经济款" },
+      overrideBasePriceYuan: "60",
+      overrideSupplierCostYuan: "32.50",
+    }),
+  });
+  // Row 2: large heavy SKU (¥200 override + blank row cost -> falls back to shared ¥55)
+  form = formReducer.wholesaleCreateFormReducer(form, {
+    type: "UPDATE_BATCH_ROW",
+    rowId: form.batchRows[1].rowId,
+    updater: () => ({
+      specValues: { 规格: "大号加厚款" },
+      overrideBasePriceYuan: "200",
+      overrideSupplierCostYuan: "",
+    }),
+  });
+
+  // duplicateBatchRow preserves overrideSupplierCostYuan
+  const duplicated = createModel.duplicateBatchRow(
+    form.batchRows,
+    "SKU-DS329",
+    form.batchSpecKeys,
+    0,
+  );
+  assert.equal(duplicated.length, 3);
+  assert.equal(duplicated[2].overrideSupplierCostYuan, "32.50");
+  assert.equal(duplicated[2].overrideBasePriceYuan, "60");
+
+  // Add Row 3 with explicit 0 yuan cost override and no price override
+  form = formReducer.wholesaleCreateFormReducer(form, {
+    type: "ADD_EMPTY_BATCH_ROW",
+    baseSkuPrefix: "SKU-DS329",
+  });
+  form = formReducer.wholesaleCreateFormReducer(form, {
+    type: "UPDATE_BATCH_ROW",
+    rowId: form.batchRows[2].rowId,
+    updater: () => ({
+      specValues: { 规格: "赠品试样款" },
+      overrideBasePriceYuan: "",
+      overrideSupplierCostYuan: "0",
+    }),
+  });
+
+  // Draft serialization + hydration preserves overrideSupplierCostYuan AND handles legacy drafts without it
+  const snapshot = createModel.buildWholesaleDraftSnapshot({
+    savedAt: "2026-12-07T08:30:00Z",
+    ...form,
+  });
+  assert.equal(snapshot.batchRows[0].overrideSupplierCostYuan, "32.50");
+  assert.equal(snapshot.batchRows[1].overrideSupplierCostYuan, "");
+  assert.equal(snapshot.batchRows[2].overrideSupplierCostYuan, "0");
+
+  const restoredNew = createModel.restoreBatchRowsFromDraft(
+    snapshot.batchRows,
+    form.batchSpecKeys,
+    "SKU-DS329",
+  );
+  assert.equal(restoredNew[0].overrideSupplierCostYuan, "32.50");
+  assert.equal(restoredNew[2].overrideSupplierCostYuan, "0");
+
+  const restoredLegacy = createModel.restoreBatchRowsFromDraft(
+    [
+      {
+        specValues: { 规格: "老草稿规格" },
+        skuCode: "SKU-LEGACY-01",
+        overrideBasePriceYuan: "120",
+        stock: "80",
+        supplierSkuCode: "FAC-OLD",
+      },
+    ],
+    ["规格"],
+    "SKU-DS329",
+  );
+  assert.equal(restoredLegacy[0].overrideSupplierCostYuan, "");
+
+  // Validation rejects invalid negative/non-numeric per-row dropship cost
+  const sharedRes = createModel.validateSharedWholesaleFields({
+    canCreate: true,
+    selectedMixedPolicy: null,
+    imageCount: form.images.length,
+    ...form,
+  });
+  assert.equal(sharedRes.ok, true);
+
+  const badRows = form.batchRows.map((row, idx) =>
+    idx === 1 ? { ...row, overrideSupplierCostYuan: "-12" } : row,
+  );
+  const badPlan = createModel.validateAndBuildBatchRowPlans({
+    batchRows: badRows,
+    batchSpecKeys: form.batchSpecKeys,
+    title: form.title,
+    appendSpecToTitle: form.appendSpecToTitle,
+    description: form.description,
+    unit: form.unit,
+    fulfillmentMode: "SUPPLIER_DROPSHIP",
+    supplierSkuCode: form.supplierSkuCode,
+    shared: sharedRes.value,
+  });
+  assert.equal(badPlan.ok, false);
+  assert.match(badPlan.error, /第 2 行规格：请填写有效的代发结算底价/);
+
+  // Warehouse mode ignores stale per-row dropship cost and strips cost to null
+  const whPlan = createModel.validateAndBuildBatchRowPlans({
+    batchRows: badRows,
+    batchSpecKeys: form.batchSpecKeys,
+    title: form.title,
+    appendSpecToTitle: form.appendSpecToTitle,
+    description: form.description,
+    unit: form.unit,
+    fulfillmentMode: "COMPANY_WAREHOUSE",
+    supplierSkuCode: form.supplierSkuCode,
+    shared: { ...sharedRes.value, resolvedCostCents: null },
+  });
+  assert.equal(whPlan.ok, true);
+  assert.deepEqual(
+    whPlan.value.map((p) => p.effectiveSupplierCostCents),
+    [null, null, null],
+  );
+  const strippedPayload = payloadBuilder.buildWholesaleCreateCommandPayload({
+    merchantId: "m_ws_1",
+    spuId: form.spuId,
+    skuCode: "SKU-WH",
+    title: "仓发款",
+    category: form.category,
+    unit: form.unit,
+    mixedGroupId: "",
+    specs: {},
+    stock: 100,
+    description: "仓发",
+    images: form.images,
+    fulfillmentMode: "COMPANY_WAREHOUSE",
+    supplierId: "sup_active",
+    supplierSkuCode: "FAC-X",
+    supplierCostCents: 9999,
+    tiers: sharedRes.value.parsedTiers,
+    shared: sharedRes.value,
+  });
+  assert.equal(strippedPayload.supplierCostCents, null);
+
+  // Full live batch submission verifies both command payloads and local created details
+  const submittedPayloads = [];
+  const createdDetails = [];
+  let completedArgs = null;
+
+  await payloadBuilder.submitBatchWholesaleOffers({
+    form,
+    merchantId: "m_ws_1",
+    merchantName: "测试商行",
+    shared: sharedRes.value,
+    isLive: true,
+    createOfferWithKey: async (payload) => {
+      submittedPayloads.push(payload);
+      return { id: `off_329_${submittedPayloads.length}` };
+    },
+    formatError: (_cause, fallback) => fallback,
+    clearDraft: () => {},
+    setSubmitting: () => {},
+    setError: (msg) => {
+      if (msg) throw new Error(`Unexpected submit error: ${msg}`);
+    },
+    onRowSubmitting: () => {},
+    onRowSucceeded: () => {},
+    onRowFailed: (_id, msg) => {
+      throw new Error(`Unexpected row failure: ${msg}`);
+    },
+    onItemCreated: (_product, detail) => createdDetails.push(detail),
+    onCompleted: (count, usedBatch) => {
+      completedArgs = [count, usedBatch];
+    },
+  });
+
+  assert.deepEqual(completedArgs, [3, true]);
+  assert.equal(submittedPayloads.length, 3);
+  assert.equal(createdDetails.length, 3);
+
+  // Row 1: scaled down to 60/54/48 + explicit cost 3250
+  assert.deepEqual(submittedPayloads[0].tiers, [
+    { threshold: 1, unitPriceCents: 6000 },
+    { threshold: 50, unitPriceCents: 5400 },
+    { threshold: 100, unitPriceCents: 4800 },
+  ]);
+  assert.equal(submittedPayloads[0].supplierCostCents, 3250);
+  assert.equal(createdDetails[0].supplierCostCents, 3250);
+  assert.deepEqual(createdDetails[0].tiers, submittedPayloads[0].tiers);
+
+  // Row 2: scaled up to 200/180/160 + fallback to shared cost 5500
+  assert.deepEqual(submittedPayloads[1].tiers, [
+    { threshold: 1, unitPriceCents: 20000 },
+    { threshold: 50, unitPriceCents: 18000 },
+    { threshold: 100, unitPriceCents: 16000 },
+  ]);
+  assert.equal(submittedPayloads[1].supplierCostCents, 5500);
+  assert.equal(createdDetails[1].supplierCostCents, 5500);
+  assert.deepEqual(createdDetails[1].tiers, submittedPayloads[1].tiers);
+
+  // Row 3: inherited 100/90/80 + explicit 0-cent cost override (not replaced by 5500)
+  assert.deepEqual(submittedPayloads[2].tiers, [
+    { threshold: 1, unitPriceCents: 10000 },
+    { threshold: 50, unitPriceCents: 9000 },
+    { threshold: 100, unitPriceCents: 8000 },
+  ]);
+  assert.equal(submittedPayloads[2].supplierCostCents, 0);
+  assert.equal(createdDetails[2].supplierCostCents, 0);
 });

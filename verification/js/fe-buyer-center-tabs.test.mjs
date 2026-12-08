@@ -188,6 +188,7 @@ async function loadModules() {
                 return [
                   `export { BuyerCenterView } from "/@fs/${srcRoot}pages/storefront/BuyerCenterView.tsx";`,
                   `export { storefrontApi } from "/@fs/${srcRoot}pages/storefront/storefrontApi.ts";`,
+                  `export { summarizeBuyerOrderStats } from "/@fs/${srcRoot}domain/buyerOrderView.ts";`,
                 ].join("\n");
               }
             },
@@ -201,7 +202,7 @@ async function loadModules() {
   }
 }
 
-const { BuyerCenterView, storefrontApi } = await loadModules();
+const { BuyerCenterView, storefrontApi, summarizeBuyerOrderStats } = await loadModules();
 
 function mountBuyerCenter(t, props) {
   const { host, doc, container } = createFakeDom();
@@ -832,4 +833,228 @@ test("W2C-08b regression: shared actionGate blocks duplicate cancelOrder across 
     await cancelPromise;
     await flushMicrotasks();
   });
+});
+
+test("Issue #335: BuyerOrdersTab splits 待收货 and 待自提 with 待发货·待备货 and matches homepage KPI counts 1:1", async (t) => {
+  stubFullFixtures(t);
+  const fullOrderMatrix = [
+    {
+      id: "ord_unpaid",
+      scene: "WHOLESALE",
+      merchantId: "m_self",
+      sellerType: "SELF_OPERATED",
+      state: "PENDING_PAYMENT",
+      paymentState: "UNPAID",
+      totalCents: 10000,
+      freightCents: 0,
+      createdAt: "2026-12-06T06:00:00Z",
+      delivery: { method: "SHIP", receiver: "王采购", phone: "13800001234", address: "浙江杭州" },
+      lines: [{ lineId: "l_1", listingId: "lst_1", stockId: "stk_1", title: "待付款标准箱", quantity: 5, goodsCents: 10000 }],
+      shipped: {},
+    },
+    {
+      id: "ord_ship_wait",
+      scene: "WHOLESALE",
+      merchantId: "m_self",
+      sellerType: "SELF_OPERATED",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 12000,
+      freightCents: 0,
+      createdAt: "2026-12-06T05:00:00Z",
+      delivery: { method: "SHIP", receiver: "王采购", phone: "13800001234", address: "浙江杭州" },
+      lines: [{ lineId: "l_2", listingId: "lst_2", stockId: "stk_2", title: "待卖家发货快递胶带", quantity: 10, goodsCents: 12000 }],
+      shipped: {},
+    },
+    {
+      id: "ord_pickup_wait",
+      scene: "WHOLESALE",
+      merchantId: "m_self",
+      sellerType: "SELF_OPERATED",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 14000,
+      freightCents: 0,
+      createdAt: "2026-12-06T04:00:00Z",
+      delivery: { method: "PICKUP", receiver: "王采购", phone: "13800001234", pickupPointName: "义乌一号仓", address: "稠州北路 88 号" },
+      lines: [{ lineId: "l_3", listingId: "lst_3", stockId: "stk_3", title: "待门店备货未备妥自提货", quantity: 8, goodsCents: 14000 }],
+      shipped: {},
+    },
+    {
+      id: "ord_ship_sent_a",
+      scene: "WHOLESALE",
+      merchantId: "m_self",
+      sellerType: "SELF_OPERATED",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 18000,
+      freightCents: 0,
+      createdAt: "2026-12-06T03:00:00Z",
+      delivery: { method: "SHIP", receiver: "王采购", phone: "13800001234", address: "浙江杭州" },
+      lines: [{ lineId: "l_4", listingId: "lst_4", stockId: "stk_4", title: "在途快递包裹甲", quantity: 6, goodsCents: 18000 }],
+      shipped: { l_4: 6 },
+    },
+    {
+      id: "ord_ship_sent_b",
+      scene: "WHOLESALE",
+      merchantId: "m_self",
+      sellerType: "SELF_OPERATED",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 19000,
+      freightCents: 0,
+      createdAt: "2026-12-06T02:00:00Z",
+      delivery: { method: "SHIP", receiver: "王采购", phone: "13800001234", address: "浙江杭州" },
+      lines: [{ lineId: "l_5", listingId: "lst_5", stockId: "stk_5", title: "在途快递包裹乙", quantity: 4, goodsCents: 19000 }],
+      shipped: { l_5: 4 },
+    },
+    {
+      id: "ord_pickup_ready",
+      scene: "WHOLESALE",
+      merchantId: "m_self",
+      sellerType: "SELF_OPERATED",
+      state: "ACTIVE",
+      paymentState: "PAID",
+      totalCents: 22000,
+      freightCents: 0,
+      createdAt: "2026-12-06T01:00:00Z",
+      delivery: { method: "PICKUP", receiver: "王采购", phone: "13800001234", pickupPointName: "义乌总仓自提点", address: "稠州北路 88 号" },
+      lines: [{ lineId: "l_6", listingId: "lst_6", stockId: "stk_6", title: "已备妥门店自提货", quantity: 3, goodsCents: 22000 }],
+      shipped: { l_6: 3 },
+    },
+    {
+      id: "ord_done",
+      scene: "WHOLESALE",
+      merchantId: "m_self",
+      sellerType: "SELF_OPERATED",
+      state: "COMPLETED",
+      paymentState: "PAID",
+      totalCents: 30000,
+      freightCents: 0,
+      createdAt: "2026-12-05T12:00:00Z",
+      delivery: { method: "SHIP", receiver: "王采购", phone: "13800001234", address: "浙江杭州" },
+      lines: [{ lineId: "l_7", listingId: "lst_7", stockId: "stk_7", title: "已完成历史订单", quantity: 2, goodsCents: 30000 }],
+      shipped: { l_7: 2 },
+    },
+  ];
+  t.mock.method(storefrontApi, "loadBuyerOrders", async () => fullOrderMatrix);
+  t.mock.method(storefrontApi, "loadBuyerShipments", async () => [
+    {
+      id: "sh_ready_pickup",
+      orderId: "ord_pickup_ready",
+      method: "PICKUP",
+      state: "READY",
+      pickupLocation: "义乌总仓自提点",
+      pickupExpiresAt: "2099-12-31T10:00:00Z",
+      quantities: { l_6: 3 },
+      received: {},
+    },
+  ]);
+
+  const kpi = summarizeBuyerOrderStats(fullOrderMatrix);
+  assert.deepEqual(kpi, { pendingPay: 1, pendingReceive: 2, pendingPickup: 1 });
+
+  const view = mountBuyerCenter(t, {
+    ...baseProps("orders"),
+    initialOrderBucket: "PENDING_PICKUP",
+  });
+  await view.render({});
+
+  const tabButtons = walkElements(view.container).filter(
+    (el) => el.tagName === "BUTTON" && el.getAttribute("role") === "tab",
+  );
+  const tabLabels = tabButtons.map((el) => el.textContent);
+  assert.deepEqual(tabLabels, [
+    "全部订单7",
+    "待付款1",
+    "待发货·待备货2",
+    "待收货2",
+    "待自提1",
+    "已完成1",
+  ]);
+  assert.equal(tabLabels.some((tLabel) => tLabel.includes("待收货·待自提")), false);
+
+  // Sidebar badge MUST include PENDING_PAY + PENDING_RECEIVE + PENDING_PICKUP (= 4)
+  const navOrdersBtn = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("我的订单"),
+  );
+  assert.equal(navOrdersBtn?.textContent, "我的订单4");
+
+  const getOrderCards = () =>
+    walkElements(view.container).filter(
+      (el) =>
+        el.tagName === "ARTICLE" &&
+        String(el.className).split(/\s+/).includes("sf-order-card"),
+    );
+
+  // 1. Landing on PENDING_PICKUP shows ONLY the prepared pickup order (matches kpi.pendingPickup = 1)
+  const pickupTab = tabButtons.find((el) => el.textContent.startsWith("待自提"));
+  assert.equal(pickupTab?.getAttribute("aria-selected"), "true");
+  const pickupCards = getOrderCards();
+  assert.equal(pickupCards.length, kpi.pendingPickup);
+  assert.match(pickupCards[0].textContent, /已备妥门店自提货/);
+  assert.doesNotMatch(view.container.textContent, /待门店备货未备妥自提货/);
+  assert.doesNotMatch(view.container.textContent, /在途快递包裹甲/);
+
+  // 2. Switching to PENDING_RECEIVE shows ONLY the 2 shipped express orders (matches kpi.pendingReceive = 2)
+  const receiveTab = tabButtons.find((el) => el.textContent.startsWith("待收货"));
+  await act(async () => {
+    getReactProps(receiveTab).onClick();
+    await flushMicrotasks();
+  });
+  const receiveCards = getOrderCards();
+  assert.equal(receiveCards.length, kpi.pendingReceive);
+  assert.match(view.container.textContent, /在途快递包裹甲/);
+  assert.match(view.container.textContent, /在途快递包裹乙/);
+  assert.doesNotMatch(view.container.textContent, /已备妥门店自提货/);
+  assert.doesNotMatch(view.container.textContent, /待门店备货未备妥自提货/);
+
+  // 3. Switching to PENDING_SHIP (待发货·待备货) shows BOTH express waiting-ship AND pickup waiting-prep
+  const shipTab = tabButtons.find((el) => el.textContent.startsWith("待发货·待备货"));
+  await act(async () => {
+    getReactProps(shipTab).onClick();
+    await flushMicrotasks();
+  });
+  const shipCards = getOrderCards();
+  assert.equal(shipCards.length, 2);
+  assert.match(view.container.textContent, /待卖家发货快递胶带/);
+  assert.match(view.container.textContent, /待门店备货未备妥自提货/);
+  assert.doesNotMatch(view.container.textContent, /已备妥门店自提货/);
+});
+
+test("Issue #332: cancelling an unpaid order emits concise buyer toast '订单已取消' without internal stock jargon", async (t) => {
+  stubFullFixtures(t);
+  t.mock.method(storefrontApi, "cancelOrder", async () => ({}));
+  const notifications = [];
+
+  const view = mountBuyerCenter(t, {
+    ...baseProps("orders"),
+    onNotify: (text, tone) => {
+      notifications.push({ text, tone });
+    },
+  });
+  await view.render({});
+
+  const cancelBtn = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("取消订单"),
+  );
+  assert.ok(cancelBtn, "cancel order button must render");
+  await act(async () => {
+    getReactProps(cancelBtn).onClick();
+    await flushMicrotasks();
+  });
+  const confirmBtn = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "确定",
+  );
+  assert.ok(confirmBtn, "confirm cancel button must render");
+  await act(async () => {
+    await getReactProps(confirmBtn).onClick();
+    await flushMicrotasks();
+  });
+
+  assert.deepEqual(notifications, [{ text: "订单已取消", tone: "info" }]);
+  assert.equal(
+    notifications.some((n) => n.text.includes("预占库存")),
+    false,
+  );
 });

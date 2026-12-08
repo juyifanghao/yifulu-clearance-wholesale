@@ -1,6 +1,5 @@
 export type ErrorSurface = "platform" | "merchant" | "buyer";
-export type ApiErrorCategory =
-  | "AUTH" | "FORBIDDEN" | "VALIDATION" | "CONFLICT" | "RATE_LIMIT"
+export type ApiErrorCategory = "AUTH" | "FORBIDDEN" | "VALIDATION" | "CONFLICT" | "RATE_LIMIT"
   | "UNKNOWN_OUTCOME" | "NOT_FOUND" | "UNAVAILABLE" | "NETWORK" | "SERVER";
 
 type Dictionary = Readonly<Record<string, string>>;
@@ -113,17 +112,19 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   INVALID_INVOICE_VERIFICATION: "发票核验人及核验时间信息不完整",
   INVALID_LEGACY_RESTOCK_SOURCE: "历史清仓返仓来源类型无效，请重新选择",
   INVALID_LISTING_STATE: "当前商品审核状态已变更，请刷新后重试",
-  INVALID_LOGIN: "登录名需为 3-80 位字母、数字或 _.-，且不能以 wx_ 开头",
+  INVALID_LOGIN: "登录名需为 3-80 位字母、数字、下划线、点号或中划线（须以字母或数字开头），且不能使用 wx_、deleted_ 等系统保留前缀",
   INVALID_MERCHANT_ROLE: "所选店铺岗位角色无效",
   INVALID_MERCHANT_STATE: "当前商家状态不允许执行该操作，请刷新后核实最新状态",
   INVALID_MIXED_MINIMUM: "混批最低门槛必须大于 0",
   INVALID_MIXED_THRESHOLD: "请选择有效的混批门槛类型（按件数或按金额）",
+  INVALID_NAME: "名称不能为空且长度不能超过 120 个字符",
   INVALID_OFFLINE_REFUND_REF: "请填写有效的线下打款银行流水或转账凭证编号（1-160 位字符）",
   INVALID_ORDER_ID: "请填写有效的关联订单编号",
   INVALID_ORDER_LINE: "订单中未找到对应的商品明细行，请刷新后重试",
   INVALID_ORDER_LINES: "订单商品明细不能为空且单笔最多 50 项",
   INVALID_ORDER_STATE: "当前订单状态无效，请刷新页面后重试",
   INVALID_PARENT_CATEGORY: "上级类目编码格式无效且不能指向自身",
+  INVALID_PASSWORD: "密码不能为空且长度不能超过 200 位",
   INVALID_PAYMENT_CHANNEL: "对账渠道无效，仅支持微信支付、银行转账或测试通道",
   INVALID_PAYMENT_STATE: "当前订单支付状态无效，请刷新页面后重试",
   INVALID_PERMISSION_REVISION: "权限版本信息无效，请刷新页面后重试",
@@ -238,6 +239,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   OVER_RECEIPT: "本次确认收货数量超出包裹剩余待签收数量，请刷新后核对",
   PARENT_CATEGORY_NOT_FOUND: "所填上级类目不存在或尚未启用",
   PASSWORD_TOO_SHORT: "密码长度至少需要 12 位字符",
+  PASSWORD_TOO_WEAK: "密码过于简单，不能使用全相同或连续递增/递减字符，请增强密码复杂度",
   PAYMENT_ALREADY_CONFIRMED: "该收款单已确认到账，不可再驳回凭证或重复确认",
   PAYMENT_AMOUNT_INVALID: "收款金额或已退金额超出有效范围",
   PAYMENT_CHANNEL_ALREADY_SELECTED: "该订单已选择其他付款通道，请按原通道完成支付或刷新查看",
@@ -292,8 +294,8 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   REFUND_REFERENCE_MISMATCH: "退款流水号与原已确认退款记录不一致，请核对后重试",
   REFUND_SHIPMENT_REQUIRED: "请选择本次退款对应的在途包裹",
   RESERVATION_MISMATCH: "库存预占记录与订单明细不一致，请刷新后核实",
-  RESERVATION_NOT_ACTIVE: "订单库存锁定已释放或已变更，请刷新后核实",
-  RESERVED_LOGIN: "该账号名为系统保留名称，请更换其他用户名注册",
+  RESERVATION_NOT_ACTIVE: "订单状态已更新或已失效，请刷新后查看",
+  RESERVED_LOGIN: "该账号名或前缀（如 demo_、buyer_demo_、admin）为系统保留名称，请更换其他账号名注册",
   RESERVED_LOT_CANNOT_CHANGE: "当前清仓批次存在买家待发锁定库存，暂不可修改",
   RETURN_QUANTITY_EXCEEDS_RECEIPT: "申请退货数量不能超过已签收商品的剩余可退数量（已扣除进行中售后与已退款件数）",
   RETURN_SHIPMENT_WINDOW_EXPIRED: "退货重寄期限已过，无法继续登记运单，请刷新查看当前售后状态",
@@ -340,7 +342,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   UNAUTHORIZED: "登录会话已失效，请重新登录后继续操作",
   UNIQUE_CLAIM_CONFLICT: "当前账号已提交过商家入驻申请，不可重复申请",
   UNKNOWN_PERMISSION_CODE: "包含未识别的系统权限编码，请刷新后重试",
-  UNSUPPORTED_FILE_TYPE: "不支持的文件格式，发票请上传标准 PDF 文件",
+  UNSUPPORTED_FILE_TYPE: "不支持的文件格式，请上传符合要求的文件",
   VERSION_CONFLICT: "商品或单据刚刚已更新，请刷新列表后重新提交",
   VOUCHER_ALREADY_REVIEWED: "该银行转账凭证已核验，请刷新查看最新状态",
   VOUCHER_REVIEW_REQUIRED: "买家已提交银行转账水单凭证，请直接点击「核验水单」审核处理",
@@ -458,7 +460,7 @@ export const SURFACE_ERROR_OVERRIDES: Readonly<Record<ErrorSurface, Dictionary>>
     INVALID_APPOINTMENT_TIME: "预约看货时间需晚于当前时间且在清仓截止日期之前",
     INVALID_CONFIRMATION: "请在确认框中输入大写 DELETE 后再确认注销账号",
     INVALID_DELIVERY: "请完善收货或门店自提信息",
-    INVALID_LOGIN: "用户名需为 3~80 位字母、数字或下划线",
+    INVALID_LOGIN: "账号名需为 3~80 位字母、数字、下划线、点号或中划线（须以字母或数字开头），且不能使用 wx_、deleted_ 等系统保留前缀",
     INVOICE_ALREADY_EXISTS: "该订单已存在有效开票记录，请刷新查看最新状态",
     INVOICE_AMOUNT_INVALID: "当前订单无可开票金额",
     INVOICE_SELF_OPERATED_ONLY: "仅易富路自营订单支持在线申请电子发票，商家订单请联系店铺开具",
@@ -477,6 +479,7 @@ export const SURFACE_ERROR_OVERRIDES: Readonly<Record<ErrorSurface, Dictionary>>
     SUPPLIER_DISABLED: "该商品供货渠道暂停服务，暂不可购买",
     UNAUTHORIZED: "请先登录账号后再继续操作",
     UNIQUE_CLAIM_CONFLICT: "您已提交过相关申请，请勿重复提交",
+    UNSUPPORTED_FILE_TYPE: "仅支持上传真实有效的 JPG 或 PNG 格式图片文件",
     VERSION_CONFLICT: "数据刚刚更新，已自动同步最新状态，请重试",
     WECHAT_PAY_NOT_CONFIGURED: "当前环境尚未开启微信支付收款通道",
     WRONG_EVIDENCE_PURPOSE: "上传凭证用途不匹配，请重新选择图片上传",
@@ -607,10 +610,7 @@ export function classifyErrorCode(code?: string, status?: number): ApiErrorCateg
   }
 }
 
-interface FormatOptions {
-  rejectRawUpperCode?: boolean;
-  rateLimitFallback?: boolean;
-}
+interface FormatOptions { rejectRawUpperCode?: boolean; rateLimitFallback?: boolean; }
 
 function friendlyMessage(code: string | undefined, status: number | undefined, surface: ErrorSurface,
   rateLimitFallback = surface === "merchant"): string | undefined {
@@ -619,15 +619,11 @@ function friendlyMessage(code: string | undefined, status: number | undefined, s
 }
 
 export function resolveHttpErrorMessage({
-  code, status, rawMessage, surface, rejectRawUpperCode = surface === "buyer",
-  rateLimitFallback, defaultMessage,
-}: FormatOptions & {
-  code?: string; status: number; rawMessage?: string; surface: ErrorSurface; defaultMessage?: string;
-}): string {
+  code, status, rawMessage, surface, rejectRawUpperCode = surface === "buyer", rateLimitFallback, defaultMessage,
+}: FormatOptions & { code?: string; status: number; rawMessage?: string; surface: ErrorSurface; defaultMessage?: string; }): string {
   const trimmedCode = typeof code === "string" ? code.trim() : "";
   const trimmedRaw = typeof rawMessage === "string" ? rawMessage.trim() : "";
-  const friendly = friendlyMessage(trimmedCode, status, surface, rateLimitFallback)
-    ?? resolveErrorMessage(trimmedRaw, surface);
+  const friendly = friendlyMessage(trimmedCode, status, surface, rateLimitFallback) ?? resolveErrorMessage(trimmedRaw, surface);
   if (friendly) return friendly;
   if (trimmedRaw && !(rejectRawUpperCode && /^[A-Z0-9_]+$/.test(trimmedRaw))) return trimmedRaw;
   if (!rejectRawUpperCode && trimmedCode) return trimmedCode;
