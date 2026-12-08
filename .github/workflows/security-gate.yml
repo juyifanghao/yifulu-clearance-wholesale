@@ -28,9 +28,10 @@ jobs:
       - name: Scan working tree for leaked credentials or private keys (open-source Gitleaks CLI)
         run: |
           docker run --rm \
+            -w /repo \
             -v "${{ github.workspace }}:/repo:ro" \
             ghcr.io/gitleaks/gitleaks:latest \
-            dir /repo --config /repo/.gitleaks.toml --redact --verbose
+            dir . --config .gitleaks.toml --redact --verbose
 
   supply-chain-scan:
     name: CVE, IaC Misconfig & SBOM (Trivy)
@@ -40,14 +41,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Scan dependencies, secrets, and container/deploy configs (open-source Trivy CLI)
+      - name: Set up Java 17 (reuse cached ~/.m2 for offline Maven POM resolution)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Scan dependencies and container/deploy configs (open-source Trivy CLI)
         run: |
-          mkdir -p "${{ github.workspace }}/.trivy-cache"
+          mkdir -p "${{ github.workspace }}/.trivy-cache" "$HOME/.m2"
           docker run --rm \
             -v "${{ github.workspace }}:/repo" \
             -v "${{ github.workspace }}/.trivy-cache:/root/.cache/trivy" \
+            -v "$HOME/.m2:/root/.m2:ro" \
             ghcr.io/aquasecurity/trivy:latest \
             fs /repo \
+            --offline-scan \
             --scanners vuln,misconfig \
             --severity CRITICAL,HIGH \
             --ignore-unfixed \
@@ -70,8 +80,10 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/repo" \
             -v "${{ github.workspace }}/.trivy-cache:/root/.cache/trivy" \
+            -v "$HOME/.m2:/root/.m2:ro" \
             ghcr.io/aquasecurity/trivy:latest \
             fs /repo \
+            --offline-scan \
             --format cyclonedx \
             --output /repo/sbom.cdx.json \
             --exit-code 0
