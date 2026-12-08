@@ -395,6 +395,10 @@ export function CheckoutPaymentStep({
                       setVoucherFile(f);
                       setError("");
                     }}
+                    onError={() => {
+                      setVoucherFile(null);
+                      setError("");
+                    }}
                   />
                 </div>
                 <label className="sf-block-field">

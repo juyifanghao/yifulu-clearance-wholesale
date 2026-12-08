@@ -14,6 +14,7 @@ const MESSAGES = Object.freeze(Object.assign(Object.create(null), {
   LOGIN_REQUIRED: "请先登录后再操作",
   INVALID_CREDENTIALS: "账号或密码错误",
   PASSWORD_TOO_SHORT: "密码长度至少需 12 位",
+  PASSWORD_TOO_WEAK: "密码过于简单，不能使用全相同或连续递增/递减字符，请增强密码复杂度",
   ACCOUNT_DISABLED: "当前账号已停用，请联系平台客服",
   INVALID_CONFIRMATION: "请在确认框中输入大写 DELETE 后再提交注销",
   ACCOUNT_HAS_ACTIVE_OBLIGATIONS: "当前账号存在未完结的订单、售后退款或开票申请，请全部完结后再申请注销",
