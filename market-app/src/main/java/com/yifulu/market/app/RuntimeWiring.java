@@ -7,16 +7,12 @@ import com.yifulu.market.infrastructure.gateway.wechat.WechatV3Gateway;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
-import com.yifulu.market.cases.ActorAuthorization;
 import com.yifulu.market.cases.AfterSalesCases;
 import com.yifulu.market.cases.AppointmentCases;
 import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.CartCases;
-import com.yifulu.market.cases.CaseRuntime;
 import com.yifulu.market.cases.CaseSupport;
 import com.yifulu.market.cases.CheckoutCases;
-import com.yifulu.market.cases.CommandKernel;
-import com.yifulu.market.cases.EventJournal;
 import com.yifulu.market.cases.EvidenceCases;
 import com.yifulu.market.cases.FulfillmentCases;
 import com.yifulu.market.cases.IdentityCases;
@@ -29,7 +25,6 @@ import com.yifulu.market.cases.PaymentCases;
 import com.yifulu.market.cases.PlatformMaintenanceCases;
 import com.yifulu.market.cases.QueryFacade;
 import com.yifulu.market.cases.QuotationCases;
-import com.yifulu.market.cases.ReadOnlyCaseRuntime;
 import com.yifulu.market.cases.ReconciliationCases;
 import com.yifulu.market.cases.ReliabilityJobs;
 import com.yifulu.market.cases.Settings;
@@ -92,10 +87,14 @@ public final class RuntimeWiring implements AutoCloseable {
     }
     public RuntimeWiring(Map<String, String> env, DataSource mysqlPool, WechatShippingPort shippingPortOverride,
             DiagnosticLogPort logOverride) {
+        this(env, mysqlPool, shippingPortOverride, logOverride, null, null);
+    }
+    public RuntimeWiring(Map<String, String> env, DataSource mysqlPool, WechatShippingPort shippingPortOverride,
+            DiagnosticLogPort logOverride, CatalogUnitOfWork uowOverride, BlobPort blobStoreOverride) {
         boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
         String backend = env.getOrDefault("STORE_BACKEND", "file");
         boolean wechatSimulator = wechatPaySimulatorEnabled(env, live);
-        if (live && !backend.equals("mysql"))
+        if (live && !backend.equals("mysql") && !backend.equals("mysql-v2"))
             throw new IllegalArgumentException("Production requires MySQL, not local snapshot storage");
         String secret = env.get("PICKUP_SECRET");
         if (secret == null || secret.length() < 32)
@@ -106,139 +105,45 @@ public final class RuntimeWiring implements AutoCloseable {
         var codec = new RecordJsonCodec();
         var security = new SecurityAdapter(secret);
         var envelopeCipher = AggregateEnvelopeCipher.fromEnvironment(env, live, secret, codec);
-        this.activePiiKeyId = envelopeCipher.activeKeyId();
         Path dataDir = Path.of(env.getOrDefault("DATA_DIR", "./runtime-data"));
-        if (backend.equals("mysql")) {
-            uow = mysqlPool != null
-                    ? new JdbcUnitOfWork(mysqlPool, codec, envelopeCipher)
-                    : new JdbcUnitOfWork(required(env, "JDBC_URL"), required(env, "DB_USER"),
-                            required(env, "DB_PASSWORD"), codec, envelopeCipher);
-        } else if (backend.equals("file")) {
-            uow = new FileUnitOfWork(dataDir.resolve("local-database.json"), codec, envelopeCipher);
-        } else
-            throw new IllegalArgumentException("Unknown STORE_BACKEND");
+        uow = resolveUnitOfWork(backend, env, mysqlPool, dataDir, codec, envelopeCipher, uowOverride);
+        this.activePiiKeyId = uowOverride != null ? uow.activeEncryptionKeyId() : envelopeCipher.activeKeyId();
         try {
-            if (!envelopeCipher.allowPlaintextRead()) {
-                var piiStatus = uow.piiEncryptionStatus();
-                if (piiStatus.unencryptedCount() > 0) {
-                    this.log.warn("security.pii.plaintext_cutover_blocked", Map.of(
-                            "unencryptedCount", piiStatus.unencryptedCount(),
-                            "staleKeyCount", piiStatus.staleKeyCount(),
-                            "activeKeyId", piiStatus.activeKeyId()));
-                    throw new IllegalStateException(AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE);
-                }
-            }
+            verifyPiiPlaintextGate(envelopeCipher);
             if (uow instanceof JdbcUnitOfWork jdbc)
                 jdbc.prepareCatalog();
-            var categories = new HashSet<>(
-                    Arrays.asList(env.getOrDefault("ALLOWED_CATEGORIES", "GENERAL,EQUIPMENT,PACKAGING").split(",")));
-            var enabledScenes = Settings.parseScenes(env.getOrDefault("ENABLED_SCENES", "CLEARANCE,WHOLESALE"));
-            var allowedSellerTypes = Settings.parseSellerTypes(
-                    env.getOrDefault("ALLOWED_SELLER_TYPES", "SELF_OPERATED,FACTORY,MERCHANT"));
-            boolean pcStorefrontEnabled = Boolean.parseBoolean(env.getOrDefault("PC_STOREFRONT_ENABLED", "true"));
-            var settings = new Settings(live, categories,
-                    Boolean.parseBoolean(env.getOrDefault("BANK_TRANSFER_ENABLED", "false")),
-                    Boolean.parseBoolean(env.getOrDefault("TEST_PAYMENTS_ENABLED", live ? "false" : "true")),
-                    env.get("FUNDS_APPROVAL_REF"), env.get("CATEGORY_APPROVAL_REF"),
-                    Duration.ofMinutes(Long.parseLong(env.getOrDefault("RESERVATION_MINUTES", "30"))),
-                    Duration.ofMinutes(5), Duration.ofDays(7),
-                    Duration.ofMinutes(Long.parseLong(env.getOrDefault("BANK_RESERVATION_TTL_MINUTES", "4320"))),
-                    Duration.ofMinutes(Long.parseLong(env.getOrDefault("BANK_VOUCHER_UPLOAD_TTL_MINUTES", "1440"))),
-                    enabledScenes, allowedSellerTypes, pcStorefrontEnabled,
-                    env.get("BANK_ACCOUNT_NAME"), env.get("BANK_OPEN_BRANCH"), env.get("BANK_ACCOUNT_NO"));
+            var settings = buildSettings(env, live);
             support = new CaseSupport(uow, codec, security, clock, settings, this.log);
-            CommandKernel commandKernel = support;
-            ActorAuthorization actorAuth = support;
-            EventJournal eventJournal = support;
-            CaseRuntime caseRuntime = support;
-            ReadOnlyCaseRuntime readRuntime = support;
-            var authorization = new AuthorizationCases(commandKernel, actorAuth, eventJournal, caseRuntime);
-            identity = new IdentityCases(
-                    commandKernel,
-                    actorAuth,
-                    eventJournal,
-                    caseRuntime,
-                    new WechatIdentityAdapter(env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec),
-                    authorization);
-            String bootstrapLogin = env.get("BOOTSTRAP_ADMIN_LOGIN");
-            if (bootstrapLogin != null && !bootstrapLogin.isBlank())
-                identity.bootstrap(bootstrapLogin, required(env, "BOOTSTRAP_ADMIN_PASSWORD"));
-            authorization.migrateLegacyRoles();
+            var authorization = new AuthorizationCases(support, support, support, support);
+            identity = createAndBootstrapIdentity(env, codec, authorization);
             com.yifulu.market.domain.payment.adapter.port.WechatPayPort gateway = wechatSimulator
                     ? new WechatPaySimulator(dataDir.resolve("wechat-pay-simulator.json"), codec, clock)
                     : WechatV3Gateway.fromEnvironment(env, codec, clock);
-            long minDiskBytes = Long.parseLong(
-                    env.getOrDefault("DISK_MIN_FREE_BYTES", String.valueOf(LocalBlobStore.DEFAULT_MIN_FREE_BYTES)));
-            blobStore = new LocalBlobStore(dataDir.resolve("private-evidence"), minDiskBytes);
-            var merchant = new MerchantOnboardingCases(commandKernel, actorAuth, eventJournal, caseRuntime,
-                    authorization);
-            merchant.backfillLegacyPayeeClaims();
-            var listing = new ListingLifecycleCases(commandKernel, actorAuth, eventJournal, caseRuntime);
-            var inventory = new InventoryCases(commandKernel, actorAuth, eventJournal, caseRuntime);
-            var cart = new CartCases(commandKernel, actorAuth, eventJournal, caseRuntime);
-            var quotations = new QuotationCases(commandKernel, actorAuth, eventJournal, caseRuntime);
-            var appointments = new AppointmentCases(commandKernel, actorAuth, eventJournal, caseRuntime);
-            var checkout = new CheckoutCases(commandKernel, actorAuth, eventJournal, caseRuntime,
-                    TransactionalCheckoutStockRepository::new);
-            var payments = new PaymentCases(commandKernel, actorAuth, eventJournal, caseRuntime, gateway,
-                    TransactionalPaymentReservationRepository::new);
-            var suppliers = new SupplierCases(commandKernel, actorAuth, eventJournal, caseRuntime);
-            var fulfillment = new FulfillmentCases(commandKernel, actorAuth, eventJournal, caseRuntime,
-                    TransactionalShipmentRecordingRepository::new);
-            var afterSales = new AfterSalesCases(commandKernel, actorAuth, eventJournal, caseRuntime,
-                    TransactionalPaymentReservationRepository::new);
-            var evidence = new EvidenceCases(commandKernel, actorAuth, caseRuntime, blobStore);
-            var reconciliation = new ReconciliationCases(commandKernel, actorAuth, eventJournal, caseRuntime);
-            var maintenance = new PlatformMaintenanceCases(actorAuth, caseRuntime);
-            var invoices = new InvoiceCases(commandKernel, actorAuth, eventJournal, caseRuntime);
-            var queries = new QueryFacade(actorAuth, readRuntime, uow);
+            blobStore = resolveBlobStore(env, dataDir, blobStoreOverride);
             wechatShipping = new WechatShippingSyncCases(
-                    commandKernel,
-                    actorAuth,
-                    eventJournal,
-                    caseRuntime,
+                    support,
+                    support,
+                    support,
+                    support,
                     shippingPortOverride != null
                             ? shippingPortOverride
                             : WechatShippingAdapter.fromEnvironment(env, live, codec, clock));
             logistics = new LogisticsQueryCases(
-                    commandKernel,
-                    actorAuth,
-                    caseRuntime,
+                    support,
+                    support,
+                    support,
                     LogisticsAdapterFactory.trackingFromEnvironment(env, live, codec, clock, null),
                     LogisticsAdapterFactory.waybillFromEnvironment(env, live, codec, null));
-            jobs = new ReliabilityJobs(eventJournal, caseRuntime, payments);
+            var payments = new PaymentCases(support, support, support, support, gateway,
+                    TransactionalPaymentReservationRepository::new);
+            var afterSales = new AfterSalesCases(support, support, support, support,
+                    TransactionalPaymentReservationRepository::new);
+            jobs = new ReliabilityJobs(support, support, payments);
             jobs.attachWechatShipping(wechatShipping);
             wechat = wechatSimulator || Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED", "false"))
-                    ? new WechatPaymentCases(commandKernel, actorAuth, eventJournal, caseRuntime, payments, afterSales,
-                            gateway)
+                    ? new WechatPaymentCases(support, support, support, support, payments, afterSales, gateway)
                     : null;
-            var commandCatalog = CommandCatalog.standard(actorAuth, readRuntime, merchant, listing, inventory, cart,
-                    quotations,
-                    appointments,
-                    checkout, payments, fulfillment, afterSales, evidence, reconciliation, identity, authorization,
-                    suppliers,
-                    invoices, wechatShipping);
-            router = new ApiRouter(actorAuth, readRuntime, maintenance, reconciliation, identity, fulfillment,
-                    suppliers, evidence, queries, jobs,
-                    commandCatalog);
-            router.enableHealthProbe(new ApiRouter.HealthProbe() {
-                @Override
-                public boolean storageHealthy() {
-                    return RuntimeWiring.this.storageHealthy();
-                }
-                @Override
-                public boolean diskHealthy() {
-                    return RuntimeWiring.this.diskHealthy();
-                }
-                @Override
-                public boolean schedulerHealthy() {
-                    return RuntimeWiring.this.schedulerHealthy();
-                }
-            });
-            if (wechat != null)
-                router.enableWechat(wechat);
-            router.enableWechatShipping(wechatShipping);
-            router.enableLogistics(logistics);
+            router = buildApiRouter(authorization, payments, afterSales);
         } catch (RuntimeException | Error ex) {
             try {
                 uow.close();
@@ -247,6 +152,113 @@ public final class RuntimeWiring implements AutoCloseable {
             }
             throw ex;
         }
+    }
+
+    private void verifyPiiPlaintextGate(AggregateEnvelopeCipher envelopeCipher) {
+        if (!envelopeCipher.allowPlaintextRead()) {
+            var piiStatus = uow.piiEncryptionStatus();
+            if (piiStatus.unencryptedCount() > 0) {
+                this.log.warn("security.pii.plaintext_cutover_blocked", Map.of(
+                        "unencryptedCount", piiStatus.unencryptedCount(),
+                        "staleKeyCount", piiStatus.staleKeyCount(),
+                        "activeKeyId", piiStatus.activeKeyId()));
+                throw new IllegalStateException(AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE);
+            }
+        }
+    }
+
+    private static Settings buildSettings(Map<String, String> env, boolean live) {
+        var categories = new HashSet<>(
+                Arrays.asList(env.getOrDefault("ALLOWED_CATEGORIES", "GENERAL,EQUIPMENT,PACKAGING").split(",")));
+        var enabledScenes = Settings.parseScenes(env.getOrDefault("ENABLED_SCENES", "CLEARANCE,WHOLESALE"));
+        var allowedSellerTypes = Settings.parseSellerTypes(
+                env.getOrDefault("ALLOWED_SELLER_TYPES", "SELF_OPERATED,FACTORY,MERCHANT"));
+        boolean pcStorefrontEnabled = Boolean.parseBoolean(env.getOrDefault("PC_STOREFRONT_ENABLED", "true"));
+        return new Settings(live, categories,
+                Boolean.parseBoolean(env.getOrDefault("BANK_TRANSFER_ENABLED", "false")),
+                Boolean.parseBoolean(env.getOrDefault("TEST_PAYMENTS_ENABLED", live ? "false" : "true")),
+                env.get("FUNDS_APPROVAL_REF"), env.get("CATEGORY_APPROVAL_REF"),
+                Duration.ofMinutes(Long.parseLong(env.getOrDefault("RESERVATION_MINUTES", "30"))),
+                Duration.ofMinutes(5), Duration.ofDays(7),
+                Duration.ofMinutes(Long.parseLong(env.getOrDefault("BANK_RESERVATION_TTL_MINUTES", "4320"))),
+                Duration.ofMinutes(Long.parseLong(env.getOrDefault("BANK_VOUCHER_UPLOAD_TTL_MINUTES", "1440"))),
+                enabledScenes, allowedSellerTypes, pcStorefrontEnabled,
+                env.get("BANK_ACCOUNT_NAME"), env.get("BANK_OPEN_BRANCH"), env.get("BANK_ACCOUNT_NO"));
+    }
+
+    private IdentityCases createAndBootstrapIdentity(
+            Map<String, String> env, RecordJsonCodec codec, AuthorizationCases authorization) {
+        var identityCases = new IdentityCases(
+                support,
+                support,
+                support,
+                support,
+                new WechatIdentityAdapter(env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec),
+                authorization);
+        String bootstrapLogin = env.get("BOOTSTRAP_ADMIN_LOGIN");
+        if (bootstrapLogin != null && !bootstrapLogin.isBlank()) {
+            identityCases.bootstrap(bootstrapLogin, required(env, "BOOTSTRAP_ADMIN_PASSWORD"));
+        }
+        authorization.migrateLegacyRoles();
+        return identityCases;
+    }
+
+    private static BlobPort resolveBlobStore(Map<String, String> env, Path dataDir, BlobPort blobStoreOverride) {
+        if (blobStoreOverride != null) {
+            return blobStoreOverride;
+        }
+        long minDiskBytes = Long.parseLong(
+                env.getOrDefault("DISK_MIN_FREE_BYTES", String.valueOf(LocalBlobStore.DEFAULT_MIN_FREE_BYTES)));
+        return new LocalBlobStore(dataDir.resolve("private-evidence"), minDiskBytes);
+    }
+
+    private ApiRouter buildApiRouter(
+            AuthorizationCases authorization, PaymentCases payments, AfterSalesCases afterSales) {
+        var merchant = new MerchantOnboardingCases(support, support, support, support, authorization);
+        merchant.backfillLegacyPayeeClaims();
+        var listing = new ListingLifecycleCases(support, support, support, support);
+        var inventory = new InventoryCases(support, support, support, support);
+        var cart = new CartCases(support, support, support, support);
+        var quotations = new QuotationCases(support, support, support, support);
+        var appointments = new AppointmentCases(support, support, support, support);
+        var checkout = new CheckoutCases(support, support, support, support, TransactionalCheckoutStockRepository::new);
+        var suppliers = new SupplierCases(support, support, support, support);
+        var fulfillment = new FulfillmentCases(
+                support, support, support, support, TransactionalShipmentRecordingRepository::new);
+        var evidence = new EvidenceCases(support, support, support, blobStore);
+        var reconciliation = new ReconciliationCases(support, support, support, support);
+        var maintenance = new PlatformMaintenanceCases(support, support);
+        var invoices = new InvoiceCases(support, support, support, support);
+        var queries = new QueryFacade(support, support, uow);
+        var commandCatalog = CommandCatalog.standard(
+                support, support, merchant, listing, inventory, cart, quotations, appointments,
+                checkout, payments, fulfillment, afterSales, evidence, reconciliation, identity, authorization,
+                suppliers, invoices, wechatShipping);
+        var apiRouter = new ApiRouter(
+                support, support, maintenance, reconciliation, identity, fulfillment,
+                suppliers, evidence, queries, jobs, commandCatalog);
+        apiRouter.enableHealthProbe(new ApiRouter.HealthProbe() {
+            @Override
+            public boolean storageHealthy() {
+                return RuntimeWiring.this.storageHealthy();
+            }
+
+            @Override
+            public boolean diskHealthy() {
+                return RuntimeWiring.this.diskHealthy();
+            }
+
+            @Override
+            public boolean schedulerHealthy() {
+                return RuntimeWiring.this.schedulerHealthy();
+            }
+        });
+        if (wechat != null) {
+            apiRouter.enableWechat(wechat);
+        }
+        apiRouter.enableWechatShipping(wechatShipping);
+        apiRouter.enableLogistics(logistics);
+        return apiRouter;
     }
     public boolean storageHealthy() {
         if (closed)
@@ -288,6 +300,23 @@ public final class RuntimeWiring implements AutoCloseable {
     }
     public UnitOfWork.PiiEncryptionStatus piiEncryptionStatus() {
         return uow.piiEncryptionStatus();
+    }
+    private static CatalogUnitOfWork resolveUnitOfWork(String backend, Map<String, String> env, DataSource mysqlPool,
+            Path dataDir, RecordJsonCodec codec, AggregateEnvelopeCipher envelopeCipher,
+            CatalogUnitOfWork uowOverride) {
+        if (uowOverride != null) {
+            return uowOverride;
+        }
+        if (backend.equals("mysql")) {
+            return mysqlPool != null
+                    ? new JdbcUnitOfWork(mysqlPool, codec, envelopeCipher)
+                    : new JdbcUnitOfWork(required(env, "JDBC_URL"), required(env, "DB_USER"),
+                            required(env, "DB_PASSWORD"), codec, envelopeCipher);
+        }
+        if (backend.equals("file")) {
+            return new FileUnitOfWork(dataDir.resolve("local-database.json"), codec, envelopeCipher);
+        }
+        throw new IllegalArgumentException("Unknown STORE_BACKEND");
     }
     private static String required(Map<String, String> env, String key) {
         String v = env.get(key);
