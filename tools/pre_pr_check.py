@@ -59,9 +59,13 @@ TOOL_TO_PYTHON_TESTS: dict[str, tuple[str, ...]] = {
     "tools/docker_smoke.py": ("verification/python/test_docker_smoke.py",),
     "tools/sync_apifox.py": ("verification/python/test_sync_apifox.py",),
     "tools/check_readability_ratchet.py": ("verification/python/test_readability_ratchet.py",),
-    "tools/readability_java.py": ("verification/python/test_readability_java.py",),
-    "tools/readability_frontend.py": ("verification/python/test_readability_frontend.py",),
+    "tools/readability_java.py": ("verification/python/test_readability_java.py", "verification/python/test_readability_ratchet.py"),
+    "tools/readability_frontend.py": ("verification/python/test_readability_frontend.py", "verification/python/test_readability_ratchet.py"),
     "tools/seed_demo.py": ("verification/python/test_seed_demo_idempotency.py",),
+    "tools/check_api_docs.py": ("verification/python/test_error_code_gates.py",),
+    "tools/naming/audit.py": ("verification/python/test_code_hygiene_gates.py",),
+    "tools/build_console.py": ("verification/python/test_pre_pr_check.py",),
+    "docs/engineering/refactor-wave-plan.json": ("verification/python/test_refactor_wave.py",),
     ".github/workflows/quality-gate.yml": ("verification/python/test_docker_smoke.py",),
     ".github/workflows/pr-governance.yml": ("verification/python/test_docker_smoke.py",),
     ".github/workflows/apifox-sync.yml": ("verification/python/test_docker_smoke.py",),
@@ -134,7 +138,10 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
             api_or_contract = True
         if p.startswith("clients/") or p.startswith("verification/js/") or p.startswith("docs/api/"):
             frontend = True
-        if (
+        if p in TOOL_TO_PYTHON_TESTS:
+            python_or_git = True
+            targeted_py_tests.update(TOOL_TO_PYTHON_TESTS[p])
+        elif (
             p.startswith("tools/")
             or p.startswith(".githooks/")
             or p.startswith(".github/")
@@ -145,8 +152,6 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
             python_or_git = True
             if p.startswith("verification/python/test_") and p.endswith(".py"):
                 targeted_py_tests.add(p)
-            elif p in TOOL_TO_PYTHON_TESTS:
-                targeted_py_tests.update(TOOL_TO_PYTHON_TESTS[p])
             else:
                 broad_python_change = True
         if p.startswith("docs/") or p == "AGENTS.md" or p.startswith("db/migration/") or p == "db/migration.lock.json":
@@ -172,12 +177,13 @@ def _resolve_tool(name: str, env: dict[str, str] | None = None) -> str:
         return hit
     if name == "mvn":
         environ = env if env is not None else os.environ
+        candidates = ("mvn.cmd", "mvn.bat", "mvn") if os.name == "nt" else ("mvn",)
         for home_var in ("MAVEN_HOME", "M2_HOME"):
             home = environ.get(home_var)
             if not home:
                 continue
             bin_dir = pathlib.Path(home) / "bin"
-            for candidate in ("mvn.cmd", "mvn.bat", "mvn"):
+            for candidate in candidates:
                 exe = bin_dir / candidate
                 if exe.is_file():
                     return str(exe)
@@ -363,11 +369,13 @@ def build_plan(
             )
         )
 
+    baseline_deps = ("verify-contracts",) if "verify-contracts" in scheduled else ()
     add(
         GateStep(
             name="baseline-counts",
             command=(py, "tools/generate_baseline.py", "--check"),
             fix_hint="Run `python tools/generate_baseline.py --write` to update documented baseline counts.",
+            depends_on=baseline_deps,
         )
     )
 
@@ -411,24 +419,26 @@ def build_plan(
         )
 
     if want_all or scope.frontend:
+        fe_build_deps = tuple(d for d in ("fe-install", "verify-contracts") if d in scheduled)
         add(
             GateStep(
                 name="fe-build",
                 command=(py, "tools/build_console.py", "--skip-install"),
                 fix_hint="Fix lint/TypeScript/Vite build errors in `clients/admin-web/`.",
-                depends_on=fe_install_deps,
+                depends_on=fe_build_deps,
             )
         )
 
     if want_all or scope.frontend or scope.java:
         # Also run on Java-only changes because `fe-backend-contract-parity.test.mjs`
         # verifies 100% of backend BusinessException codes exist in admin-web errorCatalog.ts.
+        fe_gates_deps = tuple(d for d in ("fe-install", "verify-contracts") if d in scheduled)
         add(
             GateStep(
                 name="fe-gates-and-parity",
                 command=(npm, "--prefix", "clients/admin-web", "run", "test:fe-all"),
                 fix_hint="Fix frontend AST/checkJs/unit tests or add missing backend error codes to `clients/admin-web/src/domain/errorCatalog.ts`.",
-                depends_on=fe_install_deps,
+                depends_on=fe_gates_deps,
             )
         )
 
@@ -445,7 +455,7 @@ def build_plan(
 
     if (want_all or scope.java) and not skip_maven:
         mvn_goal = ("clean", "verify") if is_l3 else ("test",)
-        mvn_deps = tuple(d for d in ("spotless-check", "fe-build") if d in scheduled and (d == "spotless-check" or is_l3))
+        mvn_deps = tuple(d for d in ("spotless-check", "fe-build") if d in scheduled)
         add(
             GateStep(
                 name="maven-verify" if is_l3 else "maven-test",
@@ -454,18 +464,6 @@ def build_plan(
                 depends_on=mvn_deps,
             )
         )
-
-    delivery_deps = tuple(
-        d for d in ("fe-install", "verify-contracts", "spotless-check", "maven-test", "maven-verify") if d in scheduled
-    )
-    add(
-        GateStep(
-            name="delivery-and-migration-lock",
-            command=(py, "tools/check_delivery.py"),
-            fix_hint="Fix failed delivery checks (V1-V5 migration lock, Java naming audit, response coverage, or API docs).",
-            depends_on=delivery_deps,
-        )
-    )
 
     if is_l3:
         http_deps = tuple(d for d in ("verify-contracts", "fe-build") if d in scheduled)
@@ -478,16 +476,39 @@ def build_plan(
             )
         )
 
+    delivery_deps = tuple(
+        d
+        for d in (
+            "fe-install",
+            "verify-contracts",
+            "fe-build",
+            "client-contracts",
+            "spotless-check",
+            "maven-test",
+            "maven-verify",
+            "http-acceptance",
+        )
+        if d in scheduled
+    )
+    add(
+        GateStep(
+            name="delivery-and-migration-lock",
+            command=(py, "tools/check_delivery.py"),
+            fix_hint="Fix failed delivery checks (V1-V5 migration lock, Java naming audit, response coverage, or API docs).",
+            depends_on=delivery_deps,
+        )
+    )
+
     return steps
 
 
 def collect_changed_files(cwd: pathlib.Path, base_ref: str) -> list[str]:
     found: set[str] = set()
     commands = [
-        ["git", "diff", "--name-only", f"{base_ref}...HEAD"],
-        ["git", "diff", "--name-only"],
-        ["git", "diff", "--cached", "--name-only"],
-        ["git", "ls-files", "--others", "--exclude-standard"],
+        ["git", "-c", "core.quotepath=false", "diff", "--name-only", f"{base_ref}...HEAD"],
+        ["git", "-c", "core.quotepath=false", "diff", "--name-only"],
+        ["git", "-c", "core.quotepath=false", "diff", "--cached", "--name-only"],
+        ["git", "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"],
     ]
     for cmd in commands:
         proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -514,28 +535,33 @@ def check_githooks_lf(cwd: pathlib.Path) -> tuple[bool, str]:
 
 def _run_one_step(step: GateStep, cwd: pathlib.Path, *, capture: bool) -> StepResult:
     t0 = time.monotonic()
-    if capture:
-        proc = subprocess.run(
-            list(step.command),
-            cwd=cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        output = proc.stdout or ""
-    else:
-        proc = subprocess.run(list(step.command), cwd=cwd)
-        output = ""
+    try:
+        if capture:
+            proc = subprocess.run(
+                list(step.command),
+                cwd=cwd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            output = proc.stdout or ""
+        else:
+            proc = subprocess.run(list(step.command), cwd=cwd)
+            output = ""
+        rc = proc.returncode
+    except OSError as exc:
+        output = f"Failed to launch `{step.command[0]}`: {exc}"
+        rc = 127
     elapsed = time.monotonic() - t0
-    if proc.returncode != 0:
+    if rc != 0:
         status = "WARN" if step.advisory else "FAIL"
         return StepResult(
             name=step.name,
             status=status,
             elapsed=elapsed,
-            returncode=proc.returncode,
+            returncode=rc,
             output=output,
             fix_hint=step.fix_hint,
         )
@@ -587,7 +613,14 @@ def execute_plan(plan: Sequence[GateStep], cwd: pathlib.Path, *, jobs: int = 1) 
                     running[pool.submit(_run_one_step, step, cwd, capture=True)] = step
 
             if not running:
-                # Remaining pending steps are blocked by a prior failure (or cyclic dep).
+                # Remaining pending steps are blocked either by a prior failure or a dependency cycle.
+                blocked_names = [step.name for step in plan if step.name in pending]
+                if first_fail_rc == 0 and blocked_names:
+                    first_fail_rc = 1
+                    print(
+                        f"[pre-pr FAIL] unresolvable/cyclic step dependencies blocked execution: {', '.join(blocked_names)}",
+                        file=sys.stderr,
+                    )
                 for step in plan:
                     if step.name in pending:
                         res = StepResult(name=step.name, status="SKIP", elapsed=0.0, returncode=0, fix_hint=step.fix_hint)

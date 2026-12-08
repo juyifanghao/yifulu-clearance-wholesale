@@ -742,50 +742,81 @@ def collect_operation_error_codes(root: Path = ROOT) -> dict[str, set[str]]:
     checks_codes = _extract_error_codes_from_java(classes["Checks"][1], classes["Checks"][0], True, enum_map)
     support_codes = _extract_error_codes_from_java(classes["CaseSupport"][1], classes["CaseSupport"][0], True, enum_map)
 
+    # Pre-compute per-class type tables and per-method edges/codes once so BFS is pure O(V+E)
+    # instead of re-scanning entire class sources on every visited method.
+    class_vtypes: dict[str, dict[str, str]] = {}
+    class_used_targets: dict[str, list[str]] = {}
+    for cname, (_rel, cls_clean, _has_bex) in classes.items():
+        vtypes = {v: t for t, v in re.findall(r"\b([A-Z][A-Za-z0-9_]*)\s+([a-z][A-Za-z0-9_]*)\b", cls_clean)}
+        for port_t, port_v in re.findall(
+            r"Function\s*<\s*Repository\s*,\s*([A-Z][A-Za-z0-9_]*)\s*>\s+([a-z][A-Za-z0-9_]*)",
+            cls_clean,
+        ):
+            vtypes[port_v] = port_t
+        class_vtypes[cname] = vtypes
+        used_targets: list[str] = []
+        seen_ut: set[str] = set()
+        for ut in set(re.findall(r"\b([A-Z][A-Za-z0-9_]*)\b", cls_clean)):
+            for target_ut in (ut, *iface_impls.get(ut, ())):
+                if target_ut not in seen_ut and target_ut in class_methods:
+                    seen_ut.add(target_ut)
+                    used_targets.append(target_ut)
+        class_used_targets[cname] = used_targets
+
+    method_analysis_cache: dict[tuple[str, str], tuple[set[str], list[tuple[str, str]]]] = {}
+
+    def analyze_method(target_cls: str, meth: str) -> tuple[set[str], list[tuple[str, str]]]:
+        key = (target_cls, meth)
+        cached = method_analysis_cache.get(key)
+        if cached is not None:
+            return cached
+        direct_codes: set[str] = set()
+        edges: list[tuple[str, str]] = []
+        bodies = class_methods.get(target_cls, {}).get(meth, [])
+        own_methods = class_methods.get(target_cls, {})
+        base_vtypes = class_vtypes.get(target_cls)
+        used_targets = class_used_targets.get(target_cls, ())
+        for b in bodies:
+            direct_codes |= _extract_error_codes_from_java(b, allow_require=True, enum_map=enum_map)
+            for hm in re.findall(r"(?<!\.)\b([a-z][A-Za-z0-9_]*)\s*\(", b):
+                if hm in own_methods:
+                    edges.append((target_cls, hm))
+            if base_vtypes is not None:
+                local_vtypes = dict(base_vtypes)
+                for local_v, port_v in re.findall(r"\bvar\s+([a-z][A-Za-z0-9_]*)\s*=\s*([a-z][A-Za-z0-9_]*)\.apply\(", b):
+                    if port_v in local_vtypes:
+                        local_vtypes[local_v] = local_vtypes[port_v]
+                for obj, hm in re.findall(r"\b([a-z][A-Za-z0-9_]*)\s*(?:\.|::)\s*([a-z][A-Za-z0-9_]*)\b", b):
+                    if obj in local_vtypes:
+                        edges.append((local_vtypes[obj], hm))
+                called_methods = set(re.findall(r"(?:\.|::)\s*([a-z][A-Za-z0-9_]*)\b", b))
+                for target_ut in used_targets:
+                    ut_methods = class_methods[target_ut]
+                    for cm in called_methods:
+                        if cm in ut_methods:
+                            edges.append((target_ut, cm))
+        result = (direct_codes, edges)
+        method_analysis_cache[key] = result
+        return result
+
     def reachable_from(seeds: list[tuple[str, str]], extra_snippets: list[str] | None = None) -> set[str]:
         visited: set[tuple[str, str]] = set()
         queue = list(seeds)
-        snippets = list(extra_snippets or [])
+        out: set[str] = set()
+        for sn in extra_snippets or ():
+            out |= _extract_error_codes_from_java(sn, allow_require=True, enum_map=enum_map)
         while queue:
             cls, meth = queue.pop()
-            for target_cls in {cls, *iface_impls.get(cls, set())}:
-                if (target_cls, meth) in visited:
+            for target_cls in (cls, *iface_impls.get(cls, ())):
+                node = (target_cls, meth)
+                if node in visited:
                     continue
-                visited.add((target_cls, meth))
-                bodies = class_methods.get(target_cls, {}).get(meth, [])
-                for b in bodies:
-                    snippets.append(b)
-                    for hm in re.findall(r"(?<!\.)\b([a-z][A-Za-z0-9_]*)\s*\(", b):
-                        if hm in class_methods.get(target_cls, {}) and (target_cls, hm) not in visited:
-                            queue.append((target_cls, hm))
-                    if target_cls in classes:
-                        cls_clean = classes[target_cls][1]
-                        vtypes = {
-                            v: t for t, v in re.findall(r"\b([A-Z][A-Za-z0-9_]*)\s+([a-z][A-Za-z0-9_]*)\b", cls_clean)
-                        }
-                        # Function<Repository, FooRepository> ports
-                        for port_t, port_v in re.findall(
-                            r"Function\s*<\s*Repository\s*,\s*([A-Z][A-Za-z0-9_]*)\s*>\s+([a-z][A-Za-z0-9_]*)",
-                            cls_clean,
-                        ):
-                            vtypes[port_v] = port_t
-                        for local_v, port_v in re.findall(r"\bvar\s+([a-z][A-Za-z0-9_]*)\s*=\s*([a-z][A-Za-z0-9_]*)\.apply\(", b):
-                            if port_v in vtypes:
-                                vtypes[local_v] = vtypes[port_v]
-                        for obj, hm in re.findall(r"\b([a-z][A-Za-z0-9_]*)\s*(?:\.|::)\s*([a-z][A-Za-z0-9_]*)\b", b):
-                            if obj in vtypes:
-                                queue.append((vtypes[obj], hm))
-                        used_types = set(re.findall(r"\b([A-Z][A-Za-z0-9_]*)\b", cls_clean))
-                        called_methods = set(re.findall(r"(?:\.|::)\s*([a-z][A-Za-z0-9_]*)\b", b))
-                        for ut in used_types:
-                            for target_ut in {ut, *iface_impls.get(ut, set())}:
-                                ut_methods = class_methods.get(target_ut, {})
-                                for cm in called_methods:
-                                    if cm in ut_methods and (target_ut, cm) not in visited:
-                                        queue.append((target_ut, cm))
-        out: set[str] = set()
-        for sn in snippets:
-            out |= _extract_error_codes_from_java(sn, allow_require=True, enum_map=enum_map)
+                visited.add(node)
+                direct_codes, edges = analyze_method(target_cls, meth)
+                out |= direct_codes
+                for nxt in edges:
+                    if nxt not in visited:
+                        queue.append(nxt)
         return out
 
     op_codes: dict[str, set[str]] = {}

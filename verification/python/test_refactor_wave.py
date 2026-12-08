@@ -154,6 +154,51 @@ class RefactorWavePlanValidationTests(unittest.TestCase):
             self.assertEqual(state, "skipped-incomplete-source")
             self.assertFalse((target / "clients" / "admin-web" / "node_modules").exists())
 
+    def test_directory_contained_hotspot_collision_is_caught(self) -> None:
+        plan = {
+            "waves": [
+                {
+                    "id": "w-dir-hot",
+                    "rollup_branch": "refactor/w-dir-hot-rollup",
+                    "rollup_pr_title": "refactor(wave): 测试目录热点冲突检测",
+                    "slices": [
+                        {
+                            "id": "s-dir",
+                            "priority": "P0_MUST",
+                            "estimated_hours": 1.0,
+                            "branch": "refactor/s-dir",
+                            "owner_paths": ["clients/admin-web/src/domain"],
+                            "acceptance_specs": [{"id": "a", "tier": "l1", "command": ["python", "-c", "pass"]}],
+                        },
+                        {
+                            "id": "s-other",
+                            "priority": "P0_MUST",
+                            "estimated_hours": 1.0,
+                            "branch": "refactor/s-other",
+                            "owner_paths": ["clients/mini-program"],
+                            "allowed_hotspots": ["clients/admin-web/src/domain/errorCatalog.ts"],
+                            "acceptance_specs": [{"id": "b", "tier": "l1", "command": ["python", "-c", "pass"]}],
+                        },
+                    ],
+                }
+            ]
+        }
+        report = refactor_wave.validate_plan(plan)
+        self.assertFalse(report.ok)
+        self.assertTrue(any("hotspot collision" in e and "errorCatalog.ts" in e for e in report.errors), report.errors)
+
+    def test_resolve_spec_command_uses_current_python_and_resolved_tools(self) -> None:
+        self.assertEqual(refactor_wave.resolve_spec_command(["python", "-V"]), [sys.executable, "-V"])
+        self.assertEqual(refactor_wave.resolve_spec_command(["python3", "-V"]), [sys.executable, "-V"])
+
+    def test_quality_gate_parallel_artifacts_preserve_paths_and_hidden_build_dir(self) -> None:
+        qg = (REPO_ROOT / ".github" / "workflows" / "quality-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("include-hidden-files: true", qg)
+        self.assertIn("path: verification/results", qg)
+        self.assertIn("if: always() && !cancelled()", qg)
+        self.assertGreaterEqual(qg.count("python -m pip install -r tools/requirements.txt"), 3)
+        self.assertGreaterEqual(qg.count("cache: maven"), 2)
+
 
 class RealGitWaveOrchestratorTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -169,7 +214,7 @@ class RealGitWaveOrchestratorTests(unittest.TestCase):
         _run(["git", "config", "user.email", "wave@example.com"], self.repo)
 
         (self.repo / "tools").mkdir()
-        for tool_name in ("git_policy.py", "worktree.py", "refactor_wave.py"):
+        for tool_name in ("git_policy.py", "worktree.py", "pre_pr_check.py", "refactor_wave.py"):
             shutil.copy2(REPO_ROOT / "tools" / tool_name, self.repo / "tools" / tool_name)
         (self.repo / ".githooks").mkdir()
         for hook_name in ("pre-commit", "commit-msg", "pre-push"):
@@ -259,7 +304,39 @@ class RealGitWaveOrchestratorTests(unittest.TestCase):
         _run(["git", "add", "module-b/b.txt"], wt_b)
         _run(["git", "commit", "-m", "refactor(module-b): update slice b implementation"], wt_b)
 
-        # Roll up both slices into 1 wave PR worktree + Chinese PR body
+        # Verify Chinese filename inside owner_paths passes --enforce-scope (core.quotepath=false)
+        (wt_a / "module-a" / "中文文档.md").write_text("ok\n", encoding="utf-8")
+        _run(["git", "add", "module-a/中文文档.md"], wt_a)
+        _run(["git", "commit", "-m", "refactor(module-a): add Chinese doc inside owner path"], wt_a)
+
+        touched_a, errs_a = refactor_wave._collect_touched_files_strict(wt_a, "origin/main")
+        self.assertEqual(errs_a, [])
+        self.assertIn("module-a/中文文档.md", touched_a)
+        self.assertTrue(refactor_wave.file_matches_owner_paths("module-a/中文文档.md", ["module-a"]))
+
+        # Verify L2 tier runs BOTH l1 and l2 specs (not silently skipped)
+        marker_file = self.root / "l2-ran.txt"
+        sl_l2 = {
+            "id": "slice-a",
+            "owner_paths": ["module-a"],
+            "allowed_hotspots": ["tools/pre_pr_check.py"],
+            "acceptance_specs": [
+                {"id": "s-l1", "tier": "l1", "command": ["python", "-c", "print('l1')"]},
+                {
+                    "id": "s-l2",
+                    "tier": "l2",
+                    "command": ["python", "-c", f"import pathlib; pathlib.Path({str(marker_file)!r}).write_text('ran')"],
+                },
+            ],
+        }
+        # Stub out pre_pr_check in the temp worktree so we verify spec execution cleanly without repo-wide gates
+        (wt_a / "tools" / "pre_pr_check.py").write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+        res_l2 = refactor_wave._run_slice_verify(sl_l2, wt_a, tier="l2", base_ref="origin/main", enforce_scope=True, jobs=1)
+        self.assertTrue(res_l2["ok"], res_l2)
+        self.assertEqual(marker_file.read_text(encoding="utf-8"), "ran")
+        _run(["git", "checkout", "--", "tools/pre_pr_check.py"], wt_a)
+
+        # Roll up both slices into 1 wave PR worktree + Chinese PR body (with long realistic wave id!)
         pr_body_path = self.root / "wave-pr.md"
         rc_rollup = refactor_wave.main([
             "--cwd",

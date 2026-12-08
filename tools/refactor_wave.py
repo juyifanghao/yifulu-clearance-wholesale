@@ -32,10 +32,12 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import git_policy  # noqa: E402
+import pre_pr_check  # noqa: E402
 import worktree  # noqa: E402
 
 VALID_PRIORITIES = frozenset({"P0_MUST", "P1_NEXT", "DEFERRED"})
 VALID_TIERS = frozenset({"l1", "l2", "l3"})
+TIER_ORDER = {"l1": 1, "l2": 2, "l3": 3}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -186,26 +188,25 @@ def validate_plan(plan: dict[str, Any], *, include_deferred: bool = False) -> Va
                 errors.append(f"slice `{sid}` must declare non-empty string list `owner_paths`")
 
         # Pairwise conflict check inside the same concurrent wave.
+        def _slice_hotspots(sl_obj: dict[str, Any]) -> set[str]:
+            owned = [_norm_prefix(p) for p in sl_obj.get("owner_paths", []) if isinstance(p, str)]
+            allowed = [_norm_prefix(p) for p in sl_obj.get("allowed_hotspots", []) if isinstance(p, str)]
+            matched: set[str] = set()
+            for hs in git_policy.SHARED_HOTSPOT_FILES:
+                if any(paths_overlap(p, hs) for p in owned) or any(paths_overlap(p, hs) for p in allowed):
+                    matched.add(hs)
+            return matched
+
         for i in range(len(wave_active)):
             left = wave_active[i]
             left_id = str(left.get("id", ""))
             left_paths = [_norm_prefix(p) for p in left.get("owner_paths", []) if isinstance(p, str)]
-            left_hotspots = {p for p in left_paths if p in git_policy.SHARED_HOTSPOT_FILES}
-            left_hotspots.update(
-                _norm_prefix(p)
-                for p in left.get("allowed_hotspots", [])
-                if isinstance(p, str) and _norm_prefix(p) in git_policy.SHARED_HOTSPOT_FILES
-            )
+            left_hotspots = _slice_hotspots(left)
             for j in range(i + 1, len(wave_active)):
                 right = wave_active[j]
                 right_id = str(right.get("id", ""))
                 right_paths = [_norm_prefix(p) for p in right.get("owner_paths", []) if isinstance(p, str)]
-                right_hotspots = {p for p in right_paths if p in git_policy.SHARED_HOTSPOT_FILES}
-                right_hotspots.update(
-                    _norm_prefix(p)
-                    for p in right.get("allowed_hotspots", [])
-                    if isinstance(p, str) and _norm_prefix(p) in git_policy.SHARED_HOTSPOT_FILES
-                )
+                right_hotspots = _slice_hotspots(right)
 
                 for lp in left_paths:
                     for rp in right_paths:
@@ -247,6 +248,13 @@ def _file_sha256(path: pathlib.Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _has_complete_admin_web_node_modules(nm: pathlib.Path) -> bool:
+    if not (nm / "typescript" / "package.json").is_file():
+        return False
+    bin_suffix = ".cmd" if os.name == "nt" else ""
+    return all((nm / ".bin" / f"{tool}{bin_suffix}").is_file() for tool in ("oxlint", "tsc", "vite"))
+
+
 def maybe_link_admin_web_node_modules(primary: pathlib.Path, target: pathlib.Path) -> str:
     """Safely link primary's verified admin-web node_modules into a fresh worktree when lockfiles match."""
     src_lock = primary / "clients" / "admin-web" / "package-lock.json"
@@ -254,17 +262,19 @@ def maybe_link_admin_web_node_modules(primary: pathlib.Path, target: pathlib.Pat
     src_nm = primary / "clients" / "admin-web" / "node_modules"
     dst_nm = target / "clients" / "admin-web" / "node_modules"
 
-    if (dst_nm / "typescript" / "package.json").is_file():
+    if _has_complete_admin_web_node_modules(dst_nm):
         return "already-present"
-    if dst_nm.exists():
+    if dst_nm.exists() or dst_nm.is_symlink():
         return "skipped-incomplete-target"
-    if not (src_nm / "typescript" / "package.json").is_file() or not src_lock.is_file() or not dst_lock.is_file():
+    if not _has_complete_admin_web_node_modules(src_nm) or not src_lock.is_file() or not dst_lock.is_file():
         return "skipped-incomplete-source"
     if _file_sha256(src_lock) != _file_sha256(dst_lock):
         return "skipped-lockfile-mismatch"
 
     try:
         if os.name == "nt":
+            if any(ch in str(dst_nm) + str(src_nm) for ch in ('&', '|', '^', '<', '>', '"')):
+                return "skipped-unsafe-path"
             proc = subprocess.run(
                 ["cmd", "/c", "mklink", "/J", str(dst_nm), str(src_nm)],
                 capture_output=True,
@@ -272,11 +282,17 @@ def maybe_link_admin_web_node_modules(primary: pathlib.Path, target: pathlib.Pat
                 encoding="utf-8",
                 errors="replace",
             )
-            if proc.returncode == 0:
-                return "linked-junction"
-            return f"skipped-junction-error({proc.returncode})"
-        os.symlink(str(src_nm), str(dst_nm), target_is_directory=True)
-        return "linked-symlink"
+            if proc.returncode != 0:
+                return f"skipped-junction-error({proc.returncode})"
+            status = "linked-junction"
+        else:
+            os.symlink(str(src_nm), str(dst_nm), target_is_directory=True)
+            status = "linked-symlink"
+        # Align package-lock.json mtime with primary so `build_console.py --skip-install`
+        # never mistakes fresh checkout mtime for a stale lockfile and runs `npm ci` on the shared link.
+        src_stat = src_lock.stat()
+        os.utime(dst_lock, (src_stat.st_atime, src_stat.st_mtime))
+        return status
     except OSError as exc:
         return f"skipped-os-error({exc.errno})"
 
@@ -345,6 +361,9 @@ def cmd_spawn(args: argparse.Namespace) -> int:
         if target.exists():
             if args.resume:
                 print(f"[refactor-wave REUSE] {sid} -> {branch} @ {target}")
+                if args.share_node_modules and not args.dry_run:
+                    link_state = maybe_link_admin_web_node_modules(primary, target)
+                    print(f"  node_modules bootstrap ({sid}): {link_state}")
                 continue
             print(f"[refactor-wave ERROR] target worktree already exists for `{sid}`: {target} (pass --resume to reuse)", file=sys.stderr)
             return 1
@@ -361,6 +380,58 @@ def cmd_spawn(args: argparse.Namespace) -> int:
             print(f"  node_modules bootstrap ({sid}): {link_state}")
 
     return 0
+
+
+def resolve_spec_command(raw_cmd: Sequence[str]) -> list[str]:
+    """Resolve portable tool executables (`python`/`npm`/`mvn`/`node`/`git`) across Windows & POSIX."""
+    if not raw_cmd:
+        return []
+    head = raw_cmd[0]
+    rest = list(raw_cmd[1:])
+    if head in {"python", "python3"}:
+        return [sys.executable, *rest]
+    if head in {"npm", "npx", "mvn", "node", "git"}:
+        return [pre_pr_check._resolve_tool(head), *rest]
+    return [head, *rest]
+
+
+def _collect_touched_files_strict(wt_path: pathlib.Path, base_ref: str) -> tuple[set[str], list[str]]:
+    """Return (touched_repo_paths, errors) with UTF-8 unquoted git output and rename handling."""
+    touched: set[str] = set()
+    errors: list[str] = []
+
+    diff_proc = git_policy.run_git(
+        ["-c", "core.quotepath=false", "diff", "--name-only", f"{base_ref}...HEAD"],
+        cwd=wt_path,
+        check=False,
+    )
+    if diff_proc.returncode != 0:
+        errors.append(f"git diff against `{base_ref}` failed: {diff_proc.stderr.strip()}")
+        return touched, errors
+    for ln in diff_proc.stdout.splitlines():
+        if ln.strip():
+            touched.add(git_policy.normalize_repo_path(ln))
+
+    status_proc = git_policy.run_git(
+        ["-c", "core.quotepath=false", "status", "--porcelain"],
+        cwd=wt_path,
+        check=False,
+    )
+    if status_proc.returncode != 0:
+        errors.append(f"git status failed: {status_proc.stderr.strip()}")
+        return touched, errors
+    for row in status_proc.stdout.splitlines():
+        if len(row) <= 3:
+            continue
+        payload = row[3:].strip()
+        if " -> " in payload:
+            old_p, new_p = payload.split(" -> ", 1)
+            touched.add(git_policy.normalize_repo_path(old_p))
+            touched.add(git_policy.normalize_repo_path(new_p))
+        else:
+            touched.add(git_policy.normalize_repo_path(payload))
+
+    return {p for p in touched if p}, errors
 
 
 def _run_slice_verify(
@@ -380,32 +451,36 @@ def _run_slice_verify(
         return {"id": sid, "ok": False, "elapsed": 0.0, "errors": [f"worktree missing: {wt_path}"]}
 
     if enforce_scope:
-        changed_proc = git_policy.run_git(["diff", "--name-only", f"{base_ref}...HEAD"], cwd=wt_path, check=False)
-        dirty_proc = git_policy.run_git(["status", "--porcelain"], cwd=wt_path, check=False)
-        touched: set[str] = set()
-        if changed_proc.returncode == 0:
-            touched.update(git_policy.normalize_repo_path(x) for x in changed_proc.stdout.splitlines() if x.strip())
-        if dirty_proc.returncode == 0:
-            for row in dirty_proc.stdout.splitlines():
-                if len(row) > 3:
-                    touched.add(git_policy.normalize_repo_path(row[3:]))
-        owners = list(sl.get("owner_paths", []))
-        out_of_scope = sorted(f for f in touched if f and not file_matches_owner_paths(f, owners))
-        if out_of_scope:
-            errors.append(
-                f"out-of-scope edits outside owner_paths ({owners}): " + ", ".join(out_of_scope[:10])
-            )
+        touched, git_errs = _collect_touched_files_strict(wt_path, base_ref)
+        if git_errs:
+            errors.extend(git_errs)
+        else:
+            allowed_paths = list(sl.get("owner_paths", [])) + list(sl.get("allowed_hotspots", []))
+            out_of_scope = sorted(f for f in touched if not file_matches_owner_paths(f, allowed_paths))
+            if out_of_scope:
+                errors.append(
+                    f"out-of-scope edits outside allowed paths ({allowed_paths}): " + ", ".join(out_of_scope[:10])
+                )
 
     if not errors:
-        if tier == "l1":
-            specs = [sp for sp in sl.get("acceptance_specs", []) if str(sp.get("tier", "l1")).lower() == "l1"]
-            for sp in specs:
-                cmd = list(sp["command"])
+        max_tier_rank = TIER_ORDER[tier]
+        specs = [
+            sp
+            for sp in sl.get("acceptance_specs", [])
+            if TIER_ORDER.get(str(sp.get("tier", "l1")).lower(), 1) <= max_tier_rank
+        ]
+        for sp in specs:
+            cmd = resolve_spec_command(sp["command"])
+            try:
                 proc = subprocess.run(cmd, cwd=wt_path, capture_output=True, text=True, encoding="utf-8", errors="replace")
-                if proc.returncode != 0:
-                    tail = (proc.stdout + "\n" + proc.stderr).strip()[-1200:]
-                    errors.append(f"spec `{sp['id']}` failed ({proc.returncode}): {tail}")
-                    break
+            except OSError as exc:
+                errors.append(f"spec `{sp['id']}` failed to launch `{cmd[0]}`: {exc}")
+                break
+            if proc.returncode != 0:
+                tail = (proc.stdout + "\n" + proc.stderr).strip()[-1200:]
+                errors.append(f"spec `{sp['id']}` failed ({proc.returncode}): {tail}")
+                break
+
         if not errors:
             cmd = [
                 sys.executable,
@@ -419,10 +494,14 @@ def _run_slice_verify(
                 "--jobs",
                 str(jobs),
             ]
-            proc = subprocess.run(cmd, cwd=wt_path, capture_output=True, text=True, encoding="utf-8", errors="replace")
-            if proc.returncode != 0:
-                tail = (proc.stdout + "\n" + proc.stderr).strip()[-1500:]
-                errors.append(f"pre_pr_check --tier {tier} failed ({proc.returncode}): {tail}")
+            try:
+                proc = subprocess.run(cmd, cwd=wt_path, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            except OSError as exc:
+                errors.append(f"pre_pr_check --tier {tier} failed to launch: {exc}")
+            else:
+                if proc.returncode != 0:
+                    tail = (proc.stdout + "\n" + proc.stderr).strip()[-1500:]
+                    errors.append(f"pre_pr_check --tier {tier} failed ({proc.returncode}): {tail}")
 
     return {"id": sid, "ok": not errors, "elapsed": round(time.monotonic() - t0, 2), "errors": errors}
 
@@ -537,7 +616,9 @@ def cmd_rollup(args: argparse.Namespace) -> int:
 
         diff_files = {
             git_policy.normalize_repo_path(ln)
-            for ln in git_policy.run_git(["diff", "--name-only", f"{base_ref}...{branch}"], cwd=primary).stdout.splitlines()
+            for ln in git_policy.run_git(
+                ["-c", "core.quotepath=false", "diff", "--name-only", f"{base_ref}...{branch}"], cwd=primary
+            ).stdout.splitlines()
             if ln.strip()
         }
         if not diff_files and not args.allow_empty_slice:
@@ -591,8 +672,16 @@ def cmd_rollup(args: argparse.Namespace) -> int:
         return rc
 
     for sid, br in slice_branches:
-        merge_msg = f"refactor({args.wave}): merge slice {sid} ({br})"
-        git_policy.run_git(["merge", "--no-ff", "-m", merge_msg, br], cwd=rollup_wt)
+        merge_msg = f"Merge branch '{br}' into {rollup_branch}"
+        proc = git_policy.run_git(["merge", "--no-ff", "-m", merge_msg, br], cwd=rollup_wt, check=False)
+        if proc.returncode != 0:
+            git_policy.run_git(["merge", "--abort"], cwd=rollup_wt, check=False)
+            print(
+                f"[refactor-wave ERROR] merge conflict merging `{sid}` (`{br}`) into `{rollup_branch}`; aborted cleanly:\n"
+                f"{proc.stderr.strip() or proc.stdout.strip()}",
+                file=sys.stderr,
+            )
+            return 1
         print(f"[refactor-wave MERGED] {sid} ({br}) -> {rollup_branch}")
 
     if args.pr_body_out:

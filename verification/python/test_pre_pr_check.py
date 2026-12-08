@@ -229,6 +229,44 @@ class PrePrCheckTest(unittest.TestCase):
             self.assertEqual(status_map["boom"], "FAIL")
             self.assertEqual(status_map["dependent-skipped"], "SKIP")
 
+            # Cyclic dependencies must fail closed (never rc=0)
+            cycle_steps = [
+                pre_pr_check.GateStep(name="cyc-a", command=(sys.executable, "-c", "pass"), fix_hint="a", depends_on=("cyc-b",)),
+                pre_pr_check.GateStep(name="cyc-b", command=(sys.executable, "-c", "pass"), fix_hint="b", depends_on=("cyc-a",)),
+            ]
+            rc_cycle, cycle_results, _ = pre_pr_check.execute_plan(cycle_steps, tmp_path, jobs=2)
+            self.assertNotEqual(rc_cycle, 0)
+            self.assertEqual({r.status for r in cycle_results}, {"SKIP"})
+
+    def test_l2_and_l3_dag_edges_prevent_contract_and_console_races(self) -> None:
+        both_scope = pre_pr_check.classify_changes([
+            "market-api/src/main/java/com/yifulu/market/api/dto/Foo.java",
+            "clients/admin-web/src/pages/Products.tsx",
+        ])
+        l2_by_name = {s.name: s for s in pre_pr_check.build_plan(both_scope, tier="l2")}
+        self.assertIn("verify-contracts", l2_by_name["baseline-counts"].depends_on)
+        self.assertIn("verify-contracts", l2_by_name["fe-build"].depends_on)
+        self.assertIn("verify-contracts", l2_by_name["fe-gates-and-parity"].depends_on)
+        self.assertIn("fe-build", l2_by_name["maven-test"].depends_on)
+        self.assertIn("client-contracts", l2_by_name["delivery-and-migration-lock"].depends_on)
+        self.assertIn("fe-build", l2_by_name["delivery-and-migration-lock"].depends_on)
+
+        l3_by_name = {s.name: s for s in pre_pr_check.build_plan(both_scope, tier="l3")}
+        self.assertIn("http-acceptance", l3_by_name["delivery-and-migration-lock"].depends_on)
+
+    def test_missing_executable_returns_127_without_crashing_worker_pool(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            steps = [
+                pre_pr_check.GateStep(
+                    name="missing-bin",
+                    command=("__nonexistent_binary_xyz_12345__", "--version"),
+                    fix_hint="install tool",
+                )
+            ]
+            rc, results, _ = pre_pr_check.execute_plan(steps, pathlib.Path(tmp), jobs=2)
+            self.assertEqual(rc, 127)
+            self.assertEqual(results[0].status, "FAIL")
+
 
 if __name__ == "__main__":
     unittest.main()

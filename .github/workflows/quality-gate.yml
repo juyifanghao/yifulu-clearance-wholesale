@@ -156,6 +156,9 @@ jobs:
           cache: pip
           cache-dependency-path: tools/requirements.txt
 
+      - name: Install Python gate dependencies
+        run: python -m pip install -r tools/requirements.txt
+
       - name: Build deployable live console
         run: python tools/build_console.py
 
@@ -219,6 +222,10 @@ jobs:
           MYSQL_TEST_USER: root
           MYSQL_TEST_PASSWORD: root
         run: |
+          if ! command -v mysql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y default-mysql-client
+          fi
           docker build -t yifulu-clearance-wholesale:ci-smoke .
           python tools/docker_smoke.py --image yifulu-clearance-wholesale:ci-smoke
 
@@ -311,7 +318,8 @@ jobs:
         with:
           name: qg-summary-java-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 1
-          if-no-files-found: ignore
+          include-hidden-files: true
+          if-no-files-found: error
           path: |
             verification/results/core-summary.json
             verification/results/browser-spring-mysql-e2e-summary.json
@@ -333,7 +341,7 @@ jobs:
   # --- 聚合必过门禁（保持分支保护检查名 `quality-gate` 与下游 `sync-apifox` 零改动兼容） ---
   quality-gate:
     needs: [gate-fe-and-static, gate-e2e-runtime, gate-docker-smoke, gate-java-mysql-it]
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -361,6 +369,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: maven
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -381,11 +390,23 @@ jobs:
           python -m pip install -r tools/requirements.txt
           npm --prefix clients/admin-web ci
 
-      - name: Download parallel shard verification summaries
+      - name: Download client verification summary into verification/results
         uses: actions/download-artifact@v4
         with:
-          pattern: qg-summary-*-${{ github.run_id }}-${{ github.run_attempt }}
-          merge-multiple: true
+          name: qg-summary-client-${{ github.run_id }}-${{ github.run_attempt }}
+          path: verification/results
+
+      - name: Download HTTP and browser E2E summaries into verification/results
+        uses: actions/download-artifact@v4
+        with:
+          name: qg-summary-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: verification/results
+
+      - name: Download Java verification reports and .build into repository root
+        uses: actions/download-artifact@v4
+        with:
+          name: qg-summary-java-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .
 
       - name: Check generated delivery artifacts and unified runtime summaries
         run: python tools/check_delivery.py

@@ -351,6 +351,20 @@ def cmd_overlap(args: argparse.Namespace) -> int:
     return 0
 
 
+def _unlink_linked_node_modules(wt_path: pathlib.Path) -> None:
+    """Safely detach any symlinked/junctioned admin-web node_modules before removing a worktree."""
+    nm = wt_path / "clients" / "admin-web" / "node_modules"
+    try:
+        st = nm.lstat()
+    except OSError:
+        return
+    is_junction = bool(getattr(st, "st_reparse_tag", 0))
+    if nm.is_symlink():
+        nm.unlink()
+    elif is_junction:
+        nm.rmdir()
+
+
 def cmd_clean(args: argparse.Namespace) -> int:
     cwd = pathlib.Path(args.cwd).resolve()
     _, primary = resolve_repo_paths(cwd)
@@ -385,6 +399,8 @@ def cmd_clean(args: argparse.Namespace) -> int:
         label = w.branch or "(detached)"
         print(f"  - [{'REMOVE' if args.apply else 'WOULD REMOVE'}] {label} [{w.category}] @ {w.path}")
         if args.apply:
+            # Detach shared node_modules junction/symlink first so Windows never follows or errors.
+            _unlink_linked_node_modules(w.path)
             # Never pass --force: Git itself provides a second safety net if anything became dirty.
             git_policy.run_git(["worktree", "remove", str(w.path)], cwd=primary)
             if args.prune_branches and w.branch and w.branch != "main":

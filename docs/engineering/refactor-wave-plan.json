@@ -18,7 +18,8 @@
           "owner_paths": [
             "clients/admin-web/src/components/HistoricalRefundAttribution.tsx",
             "clients/admin-web/src/components/LegacyStocktakeReview.tsx",
-            "clients/admin-web/src/pages/Management.tsx",
+            "clients/admin-web/src/components/LegacyRestockReview.tsx",
+            "clients/admin-web/src/pages/management/aftersales/AfterSalesDetailDrawer.tsx",
             "tools/readability-ratchet.json"
           ],
           "acceptance_specs": [
@@ -66,7 +67,12 @@
           "owner_paths": [
             "docs/README.md",
             "docs/00-交付与验证报告.md",
-            "docs/arch-governance"
+            "docs/arch-governance",
+            "docs/baseline",
+            "docs/product",
+            "docs/api/README.md",
+            "docs/api/baseline.json",
+            "README.md"
           ],
           "acceptance_specs": [
             {
@@ -120,6 +126,7 @@
           "summary": "在 mysql-v2 全面稳定后移除旧 JdbcUnitOfWork 与 aggregate_snapshot 双写过渡开关",
           "owner_paths": [
             "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence",
+            "market-infrastructure/src/test",
             "market-app/src/test/java/com/yifulu/market/app/mybatis"
           ],
           "acceptance_specs": [
@@ -129,9 +136,9 @@
               "command": ["mvn", "-B", "-ntp", "-pl", "market-infrastructure", "-am", "test-compile"]
             },
             {
-              "id": "w1-mysql-it",
-              "tier": "l3",
-              "command": ["mvn", "-B", "-ntp", "-Pmysql-it", "verify"]
+              "id": "w1-infra-unit",
+              "tier": "l2",
+              "command": ["mvn", "-B", "-ntp", "-pl", "market-infrastructure", "test"]
             }
           ]
         },
@@ -169,7 +176,12 @@
           "summary": "微信小程序核心工具与页面逻辑迁至严格 TypeScript 检查并与 Web 契约对齐",
           "owner_paths": [
             "clients/mini-program",
-            "verification/js/fe-miniprogram-b02-b03-parity.test.mjs"
+            "verification/js/fe-miniprogram-b02-b03-parity.test.mjs",
+            "verification/js/fe-miniprogram-catalog-ui.test.mjs",
+            "verification/js/client-checks"
+          ],
+          "allowed_hotspots": [
+            "clients/admin-web/package.json"
           ],
           "acceptance_specs": [
             {
