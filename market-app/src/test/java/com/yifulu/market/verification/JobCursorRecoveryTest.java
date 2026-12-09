@@ -20,15 +20,15 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 
 public class JobCursorRecoveryTest {
-    static OutboxEvent event(Fixture f, String id, Instant due) {
+    static OutboxEvent event(MarketTestWorld f, String id, Instant due) {
         return new OutboxEvent(id, 0, "", "OrderPaid", "TradeOrder", "order-1", 1, "seller", f.time.instant(),
                 Map.of("ownerId", "buyer"), "NEW", due.isAfter(f.time.instant()) ? 7 : 0, due);
     }
     static void outbox() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             while (f.jobs.dispatch() > 0) {
             }
             f.db.transact(tx -> {
@@ -41,7 +41,7 @@ public class JobCursorRecoveryTest {
             eq(new ReliabilityJobs(f.s, f.pay).dispatch(), 1);
             eq(f.get(OutboxEvent.class, "evt_2tail").state(), "SENT");
         }
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             f.db.transact(tx -> {
                 tx.save(event(f, "evt_dead", f.time.instant()), -1);
                 return null;
@@ -64,7 +64,7 @@ public class JobCursorRecoveryTest {
         }
     }
     static void abnormal() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             f.db.transact(tx -> {
                 for (int i = 0; i < 21; i++) {
                     String o = "ab_" + i, p = "pay_" + o;
@@ -84,7 +84,7 @@ public class JobCursorRecoveryTest {
                     .println("ABNORMAL 21 persisted WECHAT exceptions; reported in two sweeps=" + first + "," + second);
         }
     }
-    static void seedShipping(Fixture f, int count) {
+    static void seedShipping(MarketTestWorld f, int count) {
         var order = f.order(f.offer(1, 1, 10).id(), count);
         var p = f.db.transact(tx -> {
             var cur = tx.get(com.yifulu.market.domain.trade.model.aggregate.TradeOrder.class, order.id());
@@ -107,7 +107,7 @@ public class JobCursorRecoveryTest {
             });
         }
     }
-    static void duplicate(Fixture f) throws Exception {
+    static void duplicate(MarketTestWorld f) throws Exception {
         seedShipping(f, 1);
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
@@ -150,7 +150,7 @@ public class JobCursorRecoveryTest {
         }
     }
 
-    static void unknown(Fixture f) {
+    static void unknown(MarketTestWorld f) {
         seedShipping(f, 1);
         var calls = new AtomicInteger();
         var port = new WechatShippingPort() {
@@ -189,7 +189,7 @@ public class JobCursorRecoveryTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void onlyAChangedWireReportCanSupersedeAnOutstandingUpload(boolean changedTracking) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             seedShipping(f, 1);
             var sync = f.db.readOnly(tx -> tx.query(WechatShippingSync.class,
                     com.yifulu.market.domain.shared.Repository.Query.all())).get(0);
@@ -234,7 +234,7 @@ public class JobCursorRecoveryTest {
 
     @Test
     void restartingPaymentSweeperContinuesAfterFullPageOfOtherChannels() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 5).id(), 1);
             f.db.transact(tx -> {
                 for (int i = 0; i < 20; i++)
@@ -288,7 +288,7 @@ public class JobCursorRecoveryTest {
                 new MemoryUnitOfWork(), null)) {
             var uow = RuntimeWiring.class.getDeclaredField("uow");
             uow.setAccessible(true);
-            var f = new Fixture((CatalogUnitOfWork) uow.get(rt));
+            var f = new MarketTestWorld((CatalogUnitOfWork) uow.get(rt));
             seedShipping(f, 2);
             var factory = MarketConfiguration.class.getDeclaredMethod("reliabilityJob", RuntimeWiring.class,
                     long.class);
@@ -329,13 +329,13 @@ public class JobCursorRecoveryTest {
     }
     @Test
     void oneUploadAcrossConcurrentWorkers() throws Exception {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             duplicate(f);
         }
     }
     @Test
     void uncertainReplyAndExpiredReservationNeedManualReview() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             unknown(f);
         }
     }

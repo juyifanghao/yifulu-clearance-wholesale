@@ -20,7 +20,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Phase2Pr01IdentityRbacConcurrencyTest {
@@ -32,7 +32,7 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
 
     @Test
     void quotationIssueBlocksSelfApproval() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var staffReg = f.identity.register("pr01_quote_staff", "SafePass_123456!");
             Actor staff = new Actor(staffReg.userId());
             f.merchantCases.member(SELLER, f.key(),
@@ -49,7 +49,7 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
 
     @Test
     void receiptReplayRevalidatesMakerCheckerSubsetGrantAndModeA() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             f.makeSelfOperated();
             var offer = f.offer(1, 1, 20);
 
@@ -178,7 +178,7 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
                     "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
                     Duration.ofDays(7), Duration.ofHours(72),
                     Set.of(MarketScene.WHOLESALE), Set.of(SellerType.SELF_OPERATED), false);
-            var modeAFixture = new Fixture(f.db, wholesaleOnly);
+            var modeAFixture = new MarketTestWorld(f.db, wholesaleOnly);
             assertBizError("SCENE_NOT_ENABLED",
                     () -> modeAFixture.listings.clearance(SELLER, createLotKey, createLotCmd));
             assertBizError("SCENE_NOT_ENABLED",
@@ -212,7 +212,7 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
 
     @Test
     void checkoutEnforcesCategoryActiveSupplierBindingAndStorefrontPickupAuthority() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             // 1. Category disabled between preview and place
             var offer = f.offer(1, 1, 20);
             var catQuote = f.checkout.preview(BUYER, f.key(),
@@ -275,7 +275,7 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
 
     @Test
     void suspendedMerchantAllowsStaffAndSupplierUnbindThenDeleteAndBlocksStockOrAcceptingAppointments() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var staffReg = f.identity.register("pr01_susp_staff", "SafePass_123456!");
             var supMemberReg = f.identity.register("pr01_sup_member", "SafePass_123456!");
             Actor staffActor = new Actor(staffReg.userId());
@@ -328,7 +328,7 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
 
     @Test
     void wechatConcurrentFirstLoginRecoversFromUniqueClaimConflict() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var firstCalled = new java.util.concurrent.atomic.AtomicBoolean(false);
             var raceUow = new com.yifulu.market.domain.shared.UnitOfWork() {
                 @Override

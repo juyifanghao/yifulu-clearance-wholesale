@@ -21,7 +21,7 @@ import java.time.Duration;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Phase2Pr02CatalogCartSnapshotTest {
@@ -33,7 +33,7 @@ class Phase2Pr02CatalogCartSnapshotTest {
 
     @Test
     void quotationIssueRejectsSubCentUnitPrice() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var lot = f.lot("PIECE", 10);
             var quoteReq = f.quotations.requestQuote(BUYER, f.key(),
                     new QuoteRequest(lot.id(), 10, "bulk clearance negotiation"));
@@ -49,7 +49,7 @@ class Phase2Pr02CatalogCartSnapshotTest {
     @Test
     @SuppressWarnings("unchecked")
     void mixedBatchCartAllowsSingleSkuMoqExposesWaivedFlagAndCapsCheckoutAtFifty() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var mix = f.listings.mixed(SELLER, f.key(),
                     new MixedCreate(f.merchant.id(), "QUANTITY", 6, true, "件"));
             var skuOdd = f.offer(5, 2, 100, mix.id(), "件");
@@ -113,7 +113,7 @@ class Phase2Pr02CatalogCartSnapshotTest {
 
     @Test
     void warehouseModeClearsDropshipResidualsAndHistoricalNullCostOrderIsIsolated() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             f.makeSelfOperated();
             var sup = f.suppliers.create(SELLER, f.key(),
                     new SupplierCreate(f.merchant.id(), "华东代发厂", "李厂长", "13811112222", ""));
@@ -163,7 +163,7 @@ class Phase2Pr02CatalogCartSnapshotTest {
 
     @Test
     void tradeOrderSnapshotsSellerTypeForInvoiceIsolationAndUpcastsLegacySnapshots() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 20);
 
             // 1. Placed under MERCHANT (3P), paid, then merchant converted to SELF_OPERATED -> still 3P for invoice!
@@ -207,7 +207,7 @@ class Phase2Pr02CatalogCartSnapshotTest {
     @Test
     @SuppressWarnings("unchecked")
     void disabledCategoryCycleAndDisabledSupplierEnforcedAcrossFullLifecycle() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             // 1. Category cycle detection and disabling child of disabled parent
             f.merchantCases.saveCategory(ADMIN, f.key(),
                     new CategorySave("CAT_ROOT", "根类目", "", Set.of(MarketScene.CLEARANCE, MarketScene.WHOLESALE), 10,
@@ -284,7 +284,7 @@ class Phase2Pr02CatalogCartSnapshotTest {
 
     @Test
     void assetAndSkuCaseInsensitiveUniquenessTakeAllNegativeStockAndNumericGuards() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             // 1. Intra-lot AssetLine case/whitespace duplicate rejected
             var template = f.lot("PIECE", 2);
             assertBizError("DUPLICATE_ASSET", () -> f.listings.clearance(SELLER, f.key(),

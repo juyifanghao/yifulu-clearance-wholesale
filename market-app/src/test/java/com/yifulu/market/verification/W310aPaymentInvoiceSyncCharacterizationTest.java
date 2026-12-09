@@ -46,14 +46,13 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.FINANCE;
-import static com.yifulu.market.verification.CoreVerification.FINANCE_CHECKER;
-import static com.yifulu.market.verification.CoreVerification.Fixture;
-import static com.yifulu.market.verification.CoreVerification.PDF;
-import static com.yifulu.market.verification.CoreVerification.PNG;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
-import static com.yifulu.market.verification.CoreVerification.SUPPORT;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.FINANCE;
+import static com.yifulu.market.verification.MarketTestWorld.FINANCE_CHECKER;
+import static com.yifulu.market.verification.MarketTestWorld.PDF;
+import static com.yifulu.market.verification.MarketTestWorld.PNG;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.SUPPORT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -68,7 +67,7 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
 
     @Test
     void invoiceRequestLocksProfileAndDirectHeaderSnapshotAndResubmit() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             f.makeSelfOperated();
             var offer = f.offer(1, 1, 10);
             var order = f.order(offer.id(), 2);
@@ -113,7 +112,7 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
 
     @Test
     void bankClaimMaterializesMissingPaymentAndSwitchesClosedNonBankPayment() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             f.makeSelfOperated();
             var offer = f.offer(1, 1, 10);
 
@@ -144,7 +143,7 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
 
     @Test
     void wechatCloseVerifiedGuardsInflightPrepay404AndClosesNotPay() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             f.db.transact(tx -> {
                 var u = tx.get(UserAccount.class, BUYER.userId());
                 tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(),
@@ -240,7 +239,7 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
 
     @Test
     void evidenceUploadValidatesFormatsAndReplaysIdempotently() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             BusinessException badBase64 = assertThrows(BusinessException.class,
                     () -> f.evidenceCases.upload(BUYER, f.key(),
                             new EvidenceUpload("image/png", "%%%not-base64%%%", "PRODUCT")));
@@ -270,7 +269,7 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
 
     @Test
     void wechatShippingEnqueueSkipsNonWechatAndUpdatesCorrectedTracking() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 10);
             var order = f.order(offer.id(), 1);
             f.paid(order);
@@ -311,7 +310,7 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
 
     @Test
     void resolveAbnormalRefundMatchesLegacyLinkedHashMapIdempotencyFingerprint() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var wxCases = new WechatPaymentCases(f.s, f.pay, f.after, null);
             var committed = new RefundOrder("ref_abn_1", 2, BUYER.userId(), f.merchant.id(),
                     "ord_abn_1", "pay_ord_abn_1", "as_abn_1", 100L, RefundOrderState.SUCCEEDED.name(),

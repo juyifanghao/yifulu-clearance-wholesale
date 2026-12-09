@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WechatShippingAcknowledgementTest {
@@ -41,7 +41,7 @@ class WechatShippingAcknowledgementTest {
     }
 
     // Seed only the WeChat queue entry. Shipment, tracking correction, refund and sweep use real cases.
-    static WechatShippingSync entry(Fixture f, Shipment parcel) {
+    static WechatShippingSync entry(MarketTestWorld f, Shipment parcel) {
         boolean pickup = parcel.method() == DeliveryMethod.PICKUP;
         return new WechatShippingSync(WechatShippingSync.idForShipment(parcel.id()), 0, parcel.ownerId(),
                 parcel.merchantId(), parcel.orderId(), parcel.id(), "pay_" + parcel.orderId(), "test-transaction",
@@ -49,14 +49,14 @@ class WechatShippingAcknowledgementTest {
                 f.time.instant(), null, f.time.instant(), "test-payer");
     }
 
-    static void insert(Fixture f, WechatShippingSync sync) {
+    static void insert(MarketTestWorld f, WechatShippingSync sync) {
         f.db.transact(tx -> {
             tx.save(sync, -1);
             return null;
         });
     }
 
-    static void refundOne(Fixture f, TradeOrder order) {
+    static void refundOne(MarketTestWorld f, TradeOrder order) {
         var after = f.after.open(BUYER, f.key(), new AfterSalesOpen(order.id(), "REFUND_ONLY",
                 Map.of(order.lines().get(0).lineId(), 1), false, "退未交付余量",
                 List.of(f.proof(BUYER, "AFTERSALES").id()), "PRE_RECEIPT", null));
@@ -68,7 +68,7 @@ class WechatShippingAcknowledgementTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void oldPartialReplyArrivesAfterCorrectedFinalReply(boolean oldAccepted) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 5).id(), 2);
             f.paid(order);
             var parcel = f.ship(order, 1);
@@ -107,7 +107,7 @@ class WechatShippingAcknowledgementTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void lostOldReplyAfterNewerAcceptanceRepairsOnlyChangedReport(boolean correctTracking) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 8).id(), 2);
             f.paid(order);
             var parcel = f.ship(order, 1);
@@ -181,7 +181,7 @@ class WechatShippingAcknowledgementTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void expiredReservationsAcceptAChangedTrackingNumber(boolean legacy) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 5).id(), 2);
             f.paid(order);
             var parcel = f.ship(order, 1);
@@ -233,7 +233,7 @@ class WechatShippingAcknowledgementTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void lateOldAcceptanceDuringCorrectedUploadRequiresExactlyOneRepair(boolean manualRetry) throws Exception {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 5).id(), 2);
             f.paid(order);
             var parcel = f.ship(order, 1);
@@ -310,12 +310,12 @@ class WechatShippingAcknowledgementTest {
     @CsvSource({"DISPLAY,ACCEPT", "DISPLAY,LOST", "COURIER,ACCEPT", "COURIER,REJECT", "TRACKING,ACCEPT",
             "TRACKING,LOST", "FINAL,ACCEPT", "FINAL,LOST", "FINAL,REJECT"})
     void correctionAfterTimeoutUsesTheActualChannelFields(String change, String oldReply) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             verifyCorrectionAfterTimeout(f, change, oldReply);
         }
     }
 
-    static void verifyCorrectionAfterTimeout(Fixture f, String change, String oldReply) {
+    static void verifyCorrectionAfterTimeout(MarketTestWorld f, String change, String oldReply) {
         var order = f.order(f.offer(1, 1, 5).id(), 2);
         f.paid(order);
         var parcel = f.ship(order, 1);
@@ -375,7 +375,7 @@ class WechatShippingAcknowledgementTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void legacyUnknownNeedsProofOfPartialDeliveryBeforeSendingTheFinalReport(boolean completingRefund) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 8).id(), completingRefund ? 3 : 2);
             f.paid(order);
             var legacyParcel = entry(f, f.ship(order, 1));
@@ -419,7 +419,7 @@ class WechatShippingAcknowledgementTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void siblingAcknowledgementReopensOnlyAPreviouslyPartialUnknown(boolean previouslyFinal) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 5).id(), 2);
             f.paid(order);
             var first = entry(f, f.ship(order, 1));
@@ -466,7 +466,7 @@ class WechatShippingAcknowledgementTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void finalReportSurvivesSiblingAcceptanceJustBeforeTheOldResultBecomesUnknown(boolean timeout) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 5).id(), 2);
             f.paid(order);
             var first = entry(f, f.ship(order, 1));
@@ -504,7 +504,7 @@ class WechatShippingAcknowledgementTest {
 
     @Test
     void refundKeepsTheOutstandingPartialReportWhenASiblingHasNoAcknowledgement() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 8).id(), 3);
             f.paid(order);
             var parcels = new ArrayList<>(List.of(f.ship(order, 1), f.ship(order, 1)));
@@ -541,7 +541,7 @@ class WechatShippingAcknowledgementTest {
 
     @Test
     void carrierDisplayCorrectionPreservesAlreadyAcknowledgedWireReport() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 5).id(), 1);
             f.paid(order);
             var parcel = f.ship(order, 1);
@@ -566,7 +566,7 @@ class WechatShippingAcknowledgementTest {
 
     @Test
     void pendingSiblingAcknowledgedWhileFailedParcelUploadIsInFlightProducesOneFinalReport() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 8).id(), 4);
             f.paid(order);
             var first = entry(f, f.ship(order, 2));
@@ -600,7 +600,7 @@ class WechatShippingAcknowledgementTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void legacyExpressSnapshotUsesPriorAcceptanceWhenRefundCompletesDelivery(boolean previouslyAccepted) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 5).id(), 2);
             f.paid(order);
             var sync = entry(f, f.ship(order, 1));
@@ -631,7 +631,7 @@ class WechatShippingAcknowledgementTest {
 
     @Test
     void refundCancellingRemainingReadyPickupFinalizesHandedOverParcelOnly() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var quote = f.previewPickup(f.offer(1, 1, 5).id(), 2);
             var order = f.checkout.place(BUYER, f.key(), new PlaceOrder(quote.id()));
             f.paid(order);

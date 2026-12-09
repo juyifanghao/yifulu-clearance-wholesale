@@ -21,10 +21,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.FINANCE;
-import static com.yifulu.market.verification.CoreVerification.FINANCE_CHECKER;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.FINANCE;
+import static com.yifulu.market.verification.MarketTestWorld.FINANCE_CHECKER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -34,7 +34,7 @@ class ReconciliationCasesComplexityBehaviorTest {
 
     @Test
     void ledgerEntryTypesCrossPeriodParentLookupAndBoundaryGuardsMatchBaseline() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             Instant period1Start = f.time.instant();
             Instant period1End = period1Start.plusSeconds(3600);
             Instant period2Start = period1End;
@@ -116,7 +116,7 @@ class ReconciliationCasesComplexityBehaviorTest {
 
     @Test
     void latePaymentReversalStrictlyBeforePeriodEndResolvesExceptionWhileAtExactBoundaryDoesNot() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             Instant start = f.time.instant();
             Instant end = start.plusSeconds(7200);
 
@@ -174,7 +174,7 @@ class ReconciliationCasesComplexityBehaviorTest {
 
     @Test
     void ledgerReconciliationPreservesExactRepositoryQueryCountAndBatchLookups() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             Instant period1Start = f.time.instant();
             Instant period1End = period1Start.plusSeconds(3600);
             Instant period2Start = period1End;

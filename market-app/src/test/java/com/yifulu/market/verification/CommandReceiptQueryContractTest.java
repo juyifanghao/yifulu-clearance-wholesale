@@ -16,7 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import org.junit.jupiter.api.*;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -25,12 +25,12 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class CommandReceiptQueryContractTest {
     private static final String PASSWORD = "ReceiptPass#1234";
-    private Fixture f;
+    private MarketTestWorld f;
     private ApiRouter router;
 
     @BeforeEach
     void setUp() {
-        f = new Fixture();
+        f = new MarketTestWorld();
         router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
     }
 
@@ -123,7 +123,7 @@ class CommandReceiptQueryContractTest {
                 "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
                 Duration.ofDays(7), Duration.ofHours(72),
                 Set.of(MarketScene.CLEARANCE), Set.of(SellerType.SELF_OPERATED), true);
-        var disabledFixture = new Fixture(f.db, disabledSceneSettings);
+        var disabledFixture = new MarketTestWorld(f.db, disabledSceneSettings);
         var disabledRouter = new ApiRouter(disabledFixture.s, disabledFixture.identity, disabledFixture.fulfill,
                 disabledFixture.suppliers, disabledFixture.evidenceCases, disabledFixture.query,
                 disabledFixture.jobs, disabledFixture.commands);

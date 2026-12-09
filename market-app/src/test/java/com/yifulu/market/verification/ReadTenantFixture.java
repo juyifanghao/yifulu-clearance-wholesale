@@ -12,7 +12,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import java.util.*;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 
 /** Expected identities come from writes and their committed events, independently of either HTTP read path. */
 final class ReadTenantFixture {
@@ -25,7 +25,7 @@ final class ReadTenantFixture {
     final String readerRole;
     final String supplier;
 
-    ReadTenantFixture(Fixture f, String label, Actor seller, String merchant) {
+    ReadTenantFixture(MarketTestWorld f, String label, Actor seller, String merchant) {
         this.seller = seller;
         this.merchant = merchant;
         buyer = f.identity.register(label + "_buyer", "ContractPass#1234");

@@ -20,9 +20,9 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.OTHER;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.OTHER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -37,14 +37,14 @@ class CheckoutSharedStockIdReservationTest {
 
     @Test
     void sharedStockIdCancelReleasesFullSummedReservationWithoutLeak() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             SharedStockFixture shared = setupSharedStockListings(f, "stk_shared_cancel", 10);
 
             CheckoutQuote quote = f.checkout.preview(BUYER, f.key(), new Commands.Preview(
                     List.of(
                             new Commands.Selection(shared.listingA(), 2, ""),
                             new Commands.Selection(shared.listingB(), 3, "")),
-                    CoreVerification.delivery("SHIP"), null, false));
+                    MarketTestWorld.delivery("SHIP"), null, false));
             TradeOrder order = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
 
             StockReservation hold = f.get(StockReservation.class, order.id());
@@ -64,14 +64,14 @@ class CheckoutSharedStockIdReservationTest {
 
     @Test
     void sharedStockIdPaymentConfirmDeductsFullSummedReservationWithoutLeak() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             SharedStockFixture shared = setupSharedStockListings(f, "stk_shared_paid", 10);
 
             CheckoutQuote quote = f.checkout.preview(BUYER, f.key(), new Commands.Preview(
                     List.of(
                             new Commands.Selection(shared.listingA(), 2, ""),
                             new Commands.Selection(shared.listingB(), 3, "")),
-                    CoreVerification.delivery("SHIP"), null, false));
+                    MarketTestWorld.delivery("SHIP"), null, false));
             TradeOrder order = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
             f.paid(order);
 
@@ -85,7 +85,7 @@ class CheckoutSharedStockIdReservationTest {
 
     @Test
     void sharedStockIdPreviewRejectsWhenSummedQuantityExceedsAvailable() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             SharedStockFixture shared = setupSharedStockListings(f, "stk_shared_preview", 8);
 
             // 单行 6 <= 8 均满足，但共享同一 stockId 汇总 6 + 6 = 12 > 8，preview 必须拒绝 OUT_OF_STOCK
@@ -94,14 +94,14 @@ class CheckoutSharedStockIdReservationTest {
                             List.of(
                                     new Commands.Selection(shared.listingA(), 6, ""),
                                     new Commands.Selection(shared.listingB(), 6, "")),
-                            CoreVerification.delivery("SHIP"), null, false)));
+                            MarketTestWorld.delivery("SHIP"), null, false)));
             assertEquals("OUT_OF_STOCK", ex.code());
         }
     }
 
     @Test
     void sharedStockIdPlaceRejectsAtomicallyWhenRemainingAvailableIsBelowSum() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             SharedStockFixture shared = setupSharedStockListings(f, "stk_shared_race", 10);
 
             // 买家 A 预览 2 + 3 = 5（当前可用 10，成功）
@@ -109,12 +109,12 @@ class CheckoutSharedStockIdReservationTest {
                     List.of(
                             new Commands.Selection(shared.listingA(), 2, ""),
                             new Commands.Selection(shared.listingB(), 3, "")),
-                    CoreVerification.delivery("SHIP"), null, false));
+                    MarketTestWorld.delivery("SHIP"), null, false));
 
             // 并发买家 B 抢先占用 7 件，剩余可用 3（每单行 2<=3、3<=3 仍成立，但合计 5>3）
             CheckoutQuote buyerBQuote = f.checkout.preview(OTHER, f.key(), new Commands.Preview(
                     List.of(new Commands.Selection(shared.listingA(), 7, "")),
-                    CoreVerification.delivery("SHIP"), null, false));
+                    MarketTestWorld.delivery("SHIP"), null, false));
             f.checkout.place(OTHER, f.key(), new ScalarRequests.PlaceOrder(buyerBQuote.id()));
 
             BusinessException ex = assertThrows(BusinessException.class,
@@ -128,7 +128,7 @@ class CheckoutSharedStockIdReservationTest {
 
     @Test
     void sharedStockIdPlaceLocksDistinctStocksOnceInAscendingOrder() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             SharedStockFixture shared = setupSharedStockListings(f, "stk_m_shared", 10);
             String lowListingId = "lst_d_low";
             String highListingId = "lst_b_high";
@@ -161,7 +161,7 @@ class CheckoutSharedStockIdReservationTest {
                             new Commands.Selection(shared.listingA(), 2, ""),
                             new Commands.Selection(lowListingId, 4, ""),
                             new Commands.Selection(shared.listingB(), 3, "")),
-                    CoreVerification.delivery("SHIP"), null, false));
+                    MarketTestWorld.delivery("SHIP"), null, false));
 
             TradeOrder order = instrumented.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote.id()));
             assertEquals(List.of(lowStockId, shared.stockId(), highStockId), lockedOrder);
@@ -175,7 +175,7 @@ class CheckoutSharedStockIdReservationTest {
     private record SharedStockFixture(String stockId, String listingA, String listingB) {}
 
     private static SharedStockFixture setupSharedStockListings(
-            CoreVerification.Fixture f, String stockId, int onHand) {
+            MarketTestWorld f, String stockId, int onHand) {
         String img = f.proof(SELLER, "PRODUCT").id();
         var offerA = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
                 f.merchant.id(), "spu-sh-a-" + stockId, "SKU-SH-A", "共享库存商品A", "GENERAL", "件",

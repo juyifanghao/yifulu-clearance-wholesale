@@ -12,9 +12,9 @@ public class StableReceiptTypeTest {
 
     @Test
     void auditEventAndReceiptKeepTheirHistoricalIdentityWhenTheClassNameChanges() {
-        try (var fixture = new CoreVerification.Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             var support = fixture.s;
-            var actor = CoreVerification.BUYER;
+            var actor = MarketTestWorld.BUYER;
             var payload = Map.of("quantity", 2);
             var result = support.write(actor, "FrozenCommand", "receipt-1", payload, RenamedFact.class, tx -> {
             }, tx -> {

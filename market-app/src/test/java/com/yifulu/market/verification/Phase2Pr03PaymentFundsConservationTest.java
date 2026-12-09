@@ -29,7 +29,7 @@ import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Phase2Pr03PaymentFundsConservationTest {
@@ -39,7 +39,7 @@ class Phase2Pr03PaymentFundsConservationTest {
         assertEquals(expectedCode, ex.code());
     }
 
-    private static Actor createWechatBuyer(Fixture f, String suffix) {
+    private static Actor createWechatBuyer(MarketTestWorld f, String suffix) {
         var reg = f.identity.register("pr03_buyer_" + suffix, "Pr03#StrongBuyerPass_2026!");
         String openId = "wx_open_" + suffix;
         f.db.transact(tx -> {
@@ -108,7 +108,7 @@ class Phase2Pr03PaymentFundsConservationTest {
 
     @Test
     void thirdPartyOrderRejectsBankChannelAndDuplicatePayeeOrWechatReceiverRejected() throws Exception {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 10);
             var ord3p = f.order(offer.id(), 1);
             assertBizError("BANK_SELF_OPERATED_ONLY",
@@ -174,7 +174,7 @@ class Phase2Pr03PaymentFundsConservationTest {
 
     @Test
     void abnormalWechatRefundOfflineBankResolutionPreventsDoubleUseAndReconcilesByEffectiveChannel() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             f.makeSelfOperated();
             var port = new StubWechatPort();
             var payCases = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
@@ -260,7 +260,7 @@ class Phase2Pr03PaymentFundsConservationTest {
 
     @Test
     void wechatCallbackRejectsBlankOrMismatchedOpenIdSurvivesDeletedBuyerAndValidatesRefundTimestamps() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var port = new StubWechatPort();
             var payCases = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wxCases = new WechatPaymentCases(f.s, payCases, f.after, port);
@@ -310,7 +310,7 @@ class Phase2Pr03PaymentFundsConservationTest {
 
     @Test
     void merchantRequestedAbnormalRefundRequiresTwoFinanceOfficersAndUnknownRefundQueriesBeforeSend() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var port = new StubWechatPort();
             var payCases = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wxCases = new WechatPaymentCases(f.s, payCases, f.after, port);
@@ -370,7 +370,7 @@ class Phase2Pr03PaymentFundsConservationTest {
 
     @Test
     void paymentExceptionReleasesStockImmediatelyBoundaryAtExpiresAtHoldsAndVouchersConverge() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             f.makeSelfOperated();
             var offer = f.offer(1, 1, 5);
 
@@ -427,7 +427,7 @@ class Phase2Pr03PaymentFundsConservationTest {
 
     @Test
     void zeroPayoutRequestedAndWechatClosedRefundsCancelAndReleaseBudgetWhileUncertainRefundsBlocked() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             f.makeSelfOperated();
             var port = new StubWechatPort();
             var payCases = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);

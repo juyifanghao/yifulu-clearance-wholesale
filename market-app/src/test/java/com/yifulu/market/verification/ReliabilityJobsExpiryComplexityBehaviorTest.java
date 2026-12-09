@@ -40,7 +40,7 @@ class ReliabilityJobsExpiryComplexityBehaviorTest {
         var memory = new MemoryUnitOfWork();
         CatalogUnitOfWork uow = instrument(memory, lockLog, failOrderId);
 
-        try (var f = new CoreVerification.Fixture(uow, Settings.local())) {
+        try (var f = new MarketTestWorld(uow, Settings.local())) {
             f.makeSelfOperated();
             var offer = f.offer(1, 1, 20);
             String stockId = f.get(Listing.class, offer.id()).stockId();
@@ -51,17 +51,17 @@ class ReliabilityJobsExpiryComplexityBehaviorTest {
             TradeOrder bankWithVoucherOrder = f.order(offer.id(), 2);
             TradeOrder wechatOrder = f.order(offer.id(), 2);
 
-            f.pay.create(CoreVerification.BUYER, f.key(),
+            f.pay.create(MarketTestWorld.BUYER, f.key(),
                     new ScalarRequests.PaymentCreate(testPayOrder.id(), "TEST"));
-            f.pay.create(CoreVerification.BUYER, f.key(),
+            f.pay.create(MarketTestWorld.BUYER, f.key(),
                     new ScalarRequests.PaymentCreate(bankNoVoucherOrder.id(), "BANK"));
-            PaymentOrder bankPayWithVoucher = f.pay.create(CoreVerification.BUYER, f.key(),
+            PaymentOrder bankPayWithVoucher = f.pay.create(MarketTestWorld.BUYER, f.key(),
                     new ScalarRequests.PaymentCreate(bankWithVoucherOrder.id(), "BANK"));
-            var voucherProof = f.proof(CoreVerification.BUYER, "PAYMENT");
-            f.pay.voucher(CoreVerification.BUYER, f.key(),
+            var voucherProof = f.proof(MarketTestWorld.BUYER, "PAYMENT");
+            f.pay.voucher(MarketTestWorld.BUYER, f.key(),
                     new ScalarRequests.VoucherSubmit(bankPayWithVoucher.id(), List.of(voucherProof.id()), "已转账回单"));
             f.db.transact(tx -> {
-                tx.save(new PaymentOrder("pay_" + wechatOrder.id(), 0, CoreVerification.BUYER.userId(),
+                tx.save(new PaymentOrder("pay_" + wechatOrder.id(), 0, MarketTestWorld.BUYER.userId(),
                         wechatOrder.merchantId(), wechatOrder.id(), "WECHAT", wechatOrder.payeeRef(),
                         wechatOrder.totalCents(), "PENDING", null, null, 0), -1);
                 return null;
@@ -126,7 +126,7 @@ class ReliabilityJobsExpiryComplexityBehaviorTest {
         var memory = new MemoryUnitOfWork();
         CatalogUnitOfWork uow = instrument(memory, lockLog, failOrderId);
 
-        try (var f = new CoreVerification.Fixture(uow, Settings.local())) {
+        try (var f = new MarketTestWorld(uow, Settings.local())) {
             var offer = f.offer(1, 1, 10);
             String stockId = f.get(Listing.class, offer.id()).stockId();
 

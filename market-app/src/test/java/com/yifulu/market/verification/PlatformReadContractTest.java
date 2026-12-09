@@ -7,7 +7,7 @@ import com.yifulu.market.trigger.ApiRouter;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlatformReadContractTest {
@@ -23,7 +23,7 @@ class PlatformReadContractTest {
 
     @Test
     void auditAndReconciliationRecheckTheCurrentRoleForListAndDetail() {
-        try (var fixture = new Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             var router = router(fixture);
             var reviewer = fixture.identity.register("ledger_reader", "LedgerReader#12345");
             var other = fixture.identity.register("ledger_buyer", "LedgerBuyer#12345");
@@ -54,7 +54,7 @@ class PlatformReadContractTest {
 
     @Test
     void outboxListAndDetailExposeOnlyTheAuthorizedEventShape() {
-        try (var fixture = new Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             var router = router(fixture);
             fixture.identity.bootstrap("outbox_admin", "OutboxAdmin#12345");
             var admin = fixture.identity.login("outbox_admin", "OutboxAdmin#12345");
@@ -73,7 +73,7 @@ class PlatformReadContractTest {
 
     @Test
     void allReadViewsRejectARevokedSessionBeforeReturningData() {
-        try (var fixture = new Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             var router = router(fixture);
             var buyer = fixture.identity.register("revoked_reader", "RevokedReader#12345");
             fixture.identity.logout(buyer.token());
@@ -84,7 +84,7 @@ class PlatformReadContractTest {
         }
     }
 
-    private static ApiRouter router(Fixture fixture) {
+    private static ApiRouter router(MarketTestWorld fixture) {
         return new ApiRouter(fixture.s, fixture.identity, fixture.fulfill, fixture.suppliers, fixture.evidenceCases,
                 fixture.query, fixture.jobs, fixture.commands);
     }
@@ -96,7 +96,7 @@ class PlatformReadContractTest {
         return new Request("GET", "/api/resources/" + view + "/" + id, Map.of(),
                 Map.of("authorization", "Bearer " + token), "", "local");
     }
-    private static Map<?, ?> firstRow(Fixture fixture, ApiRouter router, String token, String view,
+    private static Map<?, ?> firstRow(MarketTestWorld fixture, ApiRouter router, String token, String view,
             Set<String> fields) {
         var result = ok(fixture, router, page(token, view));
         var items = assertInstanceOf(List.class, result.get("items"));
@@ -105,15 +105,15 @@ class PlatformReadContractTest {
             assertEquals(fields, assertInstanceOf(Map.class, item).keySet(), view);
         return (Map<?, ?>) items.get(0);
     }
-    private static Map<?, ?> ok(Fixture fixture, ApiRouter router, Request request) {
+    private static Map<?, ?> ok(MarketTestWorld fixture, ApiRouter router, Request request) {
         return assertInstanceOf(Map.class, envelope(fixture, router, request, 200).get("data"));
     }
-    private static void denied(Fixture fixture, ApiRouter router, Request request, int status, String code) {
+    private static void denied(MarketTestWorld fixture, ApiRouter router, Request request, int status, String code) {
         var response = envelope(fixture, router, request, status);
         assertEquals(code, response.get("code"), request.path());
         assertFalse(response.containsKey("data"), request.path());
     }
-    private static Map<?, ?> envelope(Fixture fixture, ApiRouter router, Request request, int status) {
+    private static Map<?, ?> envelope(MarketTestWorld fixture, ApiRouter router, Request request, int status) {
         var response = router.handle(request);
         assertEquals(status, response.status(), request.path() + " " + request.query());
         return assertInstanceOf(Map.class, fixture.json.parse(new String(response.body(), StandardCharsets.UTF_8)));

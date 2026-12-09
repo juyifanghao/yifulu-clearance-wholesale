@@ -15,7 +15,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.*;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -27,7 +27,7 @@ class ReadViewIdentityContractTest {
     private static final List<String> PLATFORM_VIEWS = List.of("merchants", "categories", "vouchers", "reconciliation",
             "audit");
     private static final List<String> OWNER_VIEWS = List.of("invoiceProfiles", "inbox");
-    private final Fixture f = new Fixture();
+    private final MarketTestWorld f = new MarketTestWorld();
     private final ApiRouter router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases,
             f.query, f.jobs, f.commands);
     private ReadTenantFixture a, b;

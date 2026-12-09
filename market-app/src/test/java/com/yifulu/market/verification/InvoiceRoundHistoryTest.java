@@ -6,13 +6,13 @@ import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class InvoiceRoundHistoryTest {
     @Test
     void legacyRedRegistrationBlocksAccountDeletionUntilActualAmountIsVerified() {
-        try (var fixture = new Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             var now = fixture.time.instant();
             var requested = InvoiceRequest.create("old-invoice", BUYER.userId(), fixture.merchant.id(),
                     "old-order", 2100L, "NORMAL", "PERSONAL", "Buyer", "", "", "", "", "", "", now);
@@ -39,14 +39,14 @@ class InvoiceRoundHistoryTest {
         }
     }
 
-    private static String document(Fixture fixture, String number) {
+    private static String document(MarketTestWorld fixture, String number) {
         String body = new String(Base64.getDecoder().decode(PDF), StandardCharsets.US_ASCII)
                 .replace("%%EOF", "% " + number + "\n%%EOF");
         return fixture.evidenceCases.upload(FINANCE, fixture.key(), new EvidenceUpload("application/pdf",
                 Base64.getEncoder().encodeToString(body.getBytes(StandardCharsets.US_ASCII)), "INVOICE")).id();
     }
 
-    private static long refundOne(Fixture fixture, TradeOrder order, String channelReference) {
+    private static long refundOne(MarketTestWorld fixture, TradeOrder order, String channelReference) {
         var application = fixture.refund(order, 1);
         fixture.after.review(SELLER, fixture.key(), new AfterSalesReview(application.id(), true, "确认退一件"));
         var refund = fixture.after.requestRefund(SELLER, fixture.key(), new AfterSalesId(application.id()));
@@ -57,7 +57,7 @@ class InvoiceRoundHistoryTest {
 
     @Test
     void buyerCanReadBothBlueAndRedDocumentsFromEachCompletedRound() {
-        try (var fixture = new Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             fixture.makeSelfOperated();
             var order = fixture.order(fixture.offer(1, 1, 10).id(), 3);
             fixture.paid(order);

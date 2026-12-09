@@ -36,7 +36,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -51,7 +51,7 @@ class StateMachineTimeoutGapsTest {
 
     @Test
     void appliedAfterSalesEscalatesToDisputedAtReviewDeadlineAndIsIdempotent() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 20);
             var order = f.order(offer.id(), 2);
             f.paid(order);
@@ -105,7 +105,7 @@ class StateMachineTimeoutGapsTest {
 
     @Test
     void staleUnknownWechatRefundCanBeResolvedOfflineWithMakerCheckerWhileFreshUnknownIsRejected() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var port = new FailingWechatRefundPort();
             var payCases = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wxCases = new WechatPaymentCases(f.s, payCases, f.after, port);
@@ -185,7 +185,7 @@ class StateMachineTimeoutGapsTest {
 
     @Test
     void expressShipmentsAutoConfirmAndCompleteOrderUnlessBlockedByActiveAfterSales() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 30);
 
             // Scenario A: SHIPPED auto-confirms at 15 days and completes order; not triggered before 15 days
@@ -265,7 +265,7 @@ class StateMachineTimeoutGapsTest {
 
     @Test
     void readyPickupShipmentsAutoExpirePastPickupExpiresAtAndReleaseUnpickedOrderQuota() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var pickupOffer = f.listings.wholesale(SELLER, f.key(), new WholesaleCreate(
                     f.merchant.id(), "spu-pk-exp", "sku-pk-exp", "门店自提测试货", "GENERAL", "件", 1, 1,
                     List.of(new WholesaleOffer.Tier(1, 1000)), "", Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP),
@@ -367,13 +367,13 @@ class StateMachineTimeoutGapsTest {
         }
     }
 
-    private static long countEvents(Fixture f, OutboxEventType type, String aggregateId) {
+    private static long countEvents(MarketTestWorld f, OutboxEventType type, String aggregateId) {
         return f.db.readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all()).stream()
                 .filter(evt -> type.eventCode().equals(evt.eventType()) && aggregateId.equals(evt.aggregateId()))
                 .count());
     }
 
-    private static Actor createWechatBuyer(Fixture f, String suffix) {
+    private static Actor createWechatBuyer(MarketTestWorld f, String suffix) {
         var reg = f.identity.register("gap_buyer_" + suffix, "Gap#StrongBuyerPass_2026!");
         String openId = "wx_open_" + suffix;
         f.db.transact(tx -> {

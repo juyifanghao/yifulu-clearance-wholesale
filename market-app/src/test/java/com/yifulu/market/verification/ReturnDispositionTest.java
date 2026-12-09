@@ -6,14 +6,14 @@ import java.time.Duration;
 import java.util.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ReturnDispositionTest {
     @ParameterizedTest
     @ValueSource(strings = {"ACCEPT_RETURN", "REQUIRE_RESHIP"})
     void arbitratesRejectedInspectionAndReauthorizesReceipt(String disposition) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 2).id(), 1);
             f.paid(order);
             var shipment = f.ship(order, 1);

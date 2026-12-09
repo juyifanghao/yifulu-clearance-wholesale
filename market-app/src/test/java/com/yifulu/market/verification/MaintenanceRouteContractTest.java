@@ -7,12 +7,11 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
-import static com.yifulu.market.verification.CoreVerification.Fixture;
 
 class MaintenanceRouteContractTest {
     @Test
     void adminRoutesConstrainFieldsAndRejectOrdinaryAndRevokedSessions() {
-        try (var fixture = new Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             var router = new ApiRouter(fixture.s, fixture.identity, fixture.fulfill, fixture.suppliers,
                     fixture.evidenceCases, fixture.query, fixture.jobs, fixture.commands);
             fixture.identity.bootstrap("contract_admin", "ContractAdmin#12345");
@@ -44,7 +43,7 @@ class MaintenanceRouteContractTest {
         }
     }
 
-    private static Map<?, ?> invoke(Fixture fixture, ApiRouter router, String route, String token, int status) {
+    private static Map<?, ?> invoke(MarketTestWorld fixture, ApiRouter router, String route, String token, int status) {
         String method = route.equals("pii-encryption-status") ? "GET" : "POST";
         var request = new Request(method, "/api/admin/" + route, Map.of(), Map.of("authorization", "Bearer " + token),
                 "", "local");

@@ -13,7 +13,7 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AppointmentReplyContractTest {
@@ -34,7 +34,7 @@ class AppointmentReplyContractTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void historicalRequestedRowKeepsItsReplyAndReceiptContract(boolean accept) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var fields = Map.of("id", "apt-history", "version", 0, "ownerId", BUYER.userId(),
                     "merchantId", f.merchant.id(), "lotId", "lot-history", "requestedAt", "2026-04-01T09:00:00Z",
                     "message", "original request", "state", "REQUESTED", "reply", "");

@@ -28,10 +28,9 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.Fixture;
-import static com.yifulu.market.verification.CoreVerification.REVIEWER;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.REVIEWER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -48,7 +47,7 @@ class W310bListingAndCartCharacterizationTest {
 
     @Test
     void reviewListingLocksClearanceAndWholesaleApproveRejectAndVersionGuard() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var img = f.proof(SELLER, "PRODUCT");
             var disclosure = new Disclosure("USED_EQUIPMENT", "轻微划痕", 2021, "上海", List.of(img.id()),
                     "买家自提装卸", "标准售后", "policy-1");
@@ -81,7 +80,7 @@ class W310bListingAndCartCharacterizationTest {
 
     @Test
     void clearanceCreateAndRevisePreservesAssetClaimsAndFulfillmentBinding() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var img = f.proof(SELLER, "PRODUCT");
             var disclosure = new Disclosure("USED_EQUIPMENT", "原披露", 2022, "苏州", List.of(img.id()),
                     "物流送货", "标准售后", "policy-2");
@@ -148,7 +147,7 @@ class W310bListingAndCartCharacterizationTest {
 
     @Test
     void wholesaleCreateAndRevisePreservesMixedPolicySkuClaimAndDropshipGuard() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var img = f.proof(SELLER, "PRODUCT");
             var qtyPolicy = f.listings.mixed(SELLER, f.key(),
                     new MixedCreate(f.merchant.id(), "QUANTITY", 10L, true, "箱"));
@@ -195,7 +194,7 @@ class W310bListingAndCartCharacterizationTest {
 
     @Test
     void cartChangeLocksDeselectBypassClearanceRejectionAndRemoval() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var lot = f.lot("PIECE", 5);
             var offer = f.offer(2, 1, 20);
 

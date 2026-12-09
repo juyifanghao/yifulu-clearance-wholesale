@@ -16,13 +16,13 @@ import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentR
 import java.time.ZoneId;
 import java.util.*;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DashboardFactsTest {
     @Test
     void pendingShipmentsCountsTheOrderUntilItsLastShippableUnitShips() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 10);
             var order = f.order(offer.id(), 4);
             f.paid(order);
@@ -54,7 +54,7 @@ class DashboardFactsTest {
 
     @Test
     void pendingShipmentsExcludesPureSupplierDropshipOrders() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var supplier = f.suppliers.create(SELLER, f.key(),
                     new SupplierCreate(f.merchant.id(), "代发测试厂", "", "", ""));
             String imgId = f.proof(SELLER, "PRODUCT").id();
@@ -100,7 +100,7 @@ class DashboardFactsTest {
 
     @Test
     void onlyAcceptedOrdersContributeToGmvBeforeAndAfterLatePaymentReversal() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 8);
             var normal = f.paid(f.order(offer.id(), 1));
             var expired = f.order(offer.id(), 1);
@@ -144,7 +144,7 @@ class DashboardFactsTest {
 
     @Test
     void financeOverviewUsesEveryPageAndKeepsUnverifiedRedDocumentsInQueue() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var now = f.time.instant();
             String shop = f.merchant.id();
             String buyer = BUYER.userId();
@@ -196,7 +196,7 @@ class DashboardFactsTest {
 
     @Test
     void mismatchAlertTracksLatestResultForEachStatementScopeAndWindow() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             String shop = f.merchant.id();
             var end = f.time.instant();
             var start = end.minusSeconds(3600);
@@ -226,7 +226,7 @@ class DashboardFactsTest {
 
     @Test
     void refundWindowUsesExternalFactEvenWhenConfirmationArrivesTomorrow() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 8).id(), 1);
             f.paid(order);
             var claim = f.refund(order, 1);
@@ -245,7 +245,7 @@ class DashboardFactsTest {
 
     @Test
     void lowStockUsesUnreservedUnitsAndFinanceFieldsAreAbsentForInventoryOnlyStaff() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var staff = new Actor(f.identity.register("inventory_reader", "Inventory#12345").userId());
             var shop = f.merchant.id();
             var role = f.authorization.create(SELLER, f.key(), new RoleCreate("MERCHANT", shop, "STOCK_READ",
@@ -267,14 +267,14 @@ class DashboardFactsTest {
 
     @Test
     void approvedAfterSalesAndExecutingWechatRefundStayInTheirWorkQueues() {
-        try (var f = new Fixture()) {
-            WechatVerification.wechatUser(f);
+        try (var f = new MarketTestWorld()) {
+            f.bindBuyerWechatOpenId();
             var port = new WechatVerification.FakePort();
             var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var order = f.order(f.offer(1, 1, 3).id(), 1);
             var payment = pay.create(BUYER, f.key(), new PaymentCreate(order.id(), "WECHAT"));
-            port.fact = WechatVerification.fact(f, payment);
+            port.fact = f.wechatPaymentFact(payment);
             wx.query(BUYER, payment.id());
             var claim = f.refund(order, 1);
             f.after.review(SELLER, f.key(), new AfterSalesReview(claim.id(), true, "approved"));

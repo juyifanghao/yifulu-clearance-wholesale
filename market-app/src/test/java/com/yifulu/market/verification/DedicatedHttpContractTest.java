@@ -24,7 +24,7 @@ class DedicatedHttpContractTest {
 
     @Test
     void publishedCatalogAndOwnWorkspaceKeepTheirNestedFields() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             var user = f.identity.register("dedicated_contract", "ContractPass#1234");
@@ -43,18 +43,18 @@ class DedicatedHttpContractTest {
 
     @Test
     void multiWorkspaceIdentityMePreservesNestedMerchantAndSupplierJsonContract() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             var user = f.identity.register("dedicated_multi_ws", "ContractPass#1234");
             var actor = new Actor(user.userId());
-            f.identity.grant(CoreVerification.ADMIN, f.key(),
+            f.identity.grant(MarketTestWorld.ADMIN, f.key(),
                     new ScalarRequests.RoleChange(user.userId(), Set.of("SUPPORT")));
-            f.merchantCases.member(CoreVerification.SELLER, f.key(),
+            f.merchantCases.member(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.MemberChange(f.merchant.id(), user.userId(), Set.of("CATALOG")));
-            var supplier = f.suppliers.create(CoreVerification.SELLER, f.key(),
+            var supplier = f.suppliers.create(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.SupplierCreate(f.merchant.id(), "契约代发厂", "赵", "13900001234", ""));
-            f.suppliers.setMembers(CoreVerification.SELLER, f.key(),
+            f.suppliers.setMembers(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.SupplierMembersSet(supplier.id(), Set.of(user.userId())));
 
             var view = f.query.me(actor);
@@ -77,7 +77,7 @@ class DedicatedHttpContractTest {
         }
     }
 
-    private static void assertSameJson(CoreVerification.Fixture f, ApiRouter router, String path, String token,
+    private static void assertSameJson(MarketTestWorld f, ApiRouter router, String path, String token,
             Object published) {
         var response = router.handle(new Request("GET", path, Map.of(), Map.of("authorization", "Bearer " + token),
                 "", "local"));

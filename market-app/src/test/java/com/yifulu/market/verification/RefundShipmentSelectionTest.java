@@ -7,13 +7,13 @@ import com.yifulu.market.types.BusinessException;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RefundShipmentSelectionTest {
     @Test
     void twoParcelsRequireSelectionAndOnlySelectedParcelLosesReceivableQuantity() {
-        try (var fixture = new Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             var offer = fixture.offer(1, 1, 20);
             var order = fixture.order(offer.id(), 4);
             fixture.paid(order);

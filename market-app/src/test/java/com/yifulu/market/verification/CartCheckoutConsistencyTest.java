@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -29,14 +29,14 @@ import static org.junit.jupiter.api.Assertions.*;
 class CartCheckoutConsistencyTest {
 
     private static final class Scenario {
-        final Fixture f;
+        final MarketTestWorld f;
         final ApiRouter router;
         final String buyerToken;
         final Listing mainSku;
         final Listing secondSameShopSku;
         final Listing otherShopSku;
 
-        Scenario(Fixture f) {
+        Scenario(MarketTestWorld f) {
             this.f = f;
             this.router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
                     f.evidenceCases, f.query, f.jobs, f.commands);
@@ -107,7 +107,7 @@ class CartCheckoutConsistencyTest {
     @Test
     @SuppressWarnings("unchecked")
     void cartReductionBlocksStalePlaceWithoutReservingAndAllowsReconfirmedOrder() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var s = new Scenario(f);
             s.postCommand("cart.batchChange", Map.of("items", List.of(
                     Map.of("listingId", s.mainSku.id(), "quantity", 10, "selected", true),
@@ -174,7 +174,7 @@ class CartCheckoutConsistencyTest {
     @Test
     @SuppressWarnings("unchecked")
     void cartRemovalAndUnselectionBlockStalePlaceAndPreserveUnselectedItem() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var s = new Scenario(f);
             s.postCommand("cart.batchChange", Map.of("items", List.of(
                     Map.of("listingId", s.mainSku.id(), "quantity", 10, "selected", true),
@@ -225,7 +225,7 @@ class CartCheckoutConsistencyTest {
     @Test
     @SuppressWarnings("unchecked")
     void partialMultiLineRemovalBlocksAllReservationsWhileOtherShopIncreaseAndDirectBuyRemainAllowed() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var s = new Scenario(f);
             s.postCommand("cart.batchChange", Map.of("items", List.of(
                     Map.of("listingId", s.mainSku.id(), "quantity", 10, "selected", true),

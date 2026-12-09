@@ -19,7 +19,7 @@ import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -33,7 +33,7 @@ class FulfillmentNullMapGuardTest {
         assertEquals(expectedCode, ex.code());
     }
 
-    private static String issueToken(Fixture f, Actor actor) {
+    private static String issueToken(MarketTestWorld f, Actor actor) {
         String token = f.s.security.token();
         f.db.transact(tx -> {
             tx.save(new Session(f.s.security.hash(token), 0, actor.userId(),
@@ -43,7 +43,7 @@ class FulfillmentNullMapGuardTest {
         return token;
     }
 
-    private static Map<?, ?> parseJson(Fixture f, Response response) {
+    private static Map<?, ?> parseJson(MarketTestWorld f, Response response) {
         return (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
     }
 
@@ -54,7 +54,7 @@ class FulfillmentNullMapGuardTest {
         return router.handle(new Request("POST", "/api/commands/" + command, Map.of(), headers, rawJson, "local"));
     }
 
-    private static void assertRejected422(Fixture f, Response response, String expectedCode) {
+    private static void assertRejected422(MarketTestWorld f, Response response, String expectedCode) {
         String bodyText = new String(response.body(), StandardCharsets.UTF_8);
         assertEquals(422, response.status(), () -> "Expected 422 " + expectedCode + ", got: " + bodyText);
         var envelope = parseJson(f, response);
@@ -62,7 +62,7 @@ class FulfillmentNullMapGuardTest {
         assertEquals("REJECTED", envelope.get("txOutcome"), () -> "Expected txOutcome=REJECTED in: " + bodyText);
     }
 
-    private static void assertNoReceipt(Fixture f, ApiRouter router, String token, String command, String key) {
+    private static void assertNoReceipt(MarketTestWorld f, ApiRouter router, String token, String command, String key) {
         var receiptResp = router.handle(new Request("GET", "/api/command-receipts",
                 Map.of("command", command, "key", key),
                 Map.of("authorization", "Bearer " + token), "", "local"));
@@ -85,7 +85,7 @@ class FulfillmentNullMapGuardTest {
 
     @Test
     void domainAggregatesRejectNullEmptyAndNullEntryMapsWithoutNpe() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 20);
             var order = f.order(offer.id(), 4);
             f.paid(order);
@@ -155,7 +155,7 @@ class FulfillmentNullMapGuardTest {
 
     @Test
     void httpShipmentReceiveRejectsOmittedNullEmptyAndNullValueMapsWith422AndRejectedOutcome() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             String buyerToken = issueToken(f, BUYER);
@@ -223,7 +223,7 @@ class FulfillmentNullMapGuardTest {
 
     @Test
     void httpShipmentCreateRejectsOmittedNullEmptyAndNullValueMapsWith422AndRejectedOutcome() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             String sellerToken = issueToken(f, SELLER);
@@ -307,7 +307,7 @@ class FulfillmentNullMapGuardTest {
 
     @Test
     void siblingDropshipAndAfterSalesCommandsRejectNullEmptyAndNullValueMapsCleanly() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             String buyerToken = issueToken(f, BUYER);

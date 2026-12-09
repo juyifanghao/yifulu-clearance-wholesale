@@ -13,13 +13,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class CheckoutHttpContractTest {
     @Test
     void successfulPreviewAndPlaceDeliverTheirPublishedContractOnReplay() {
-        try (var fixture = new CoreVerification.Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             var buyer = fixture.identity.register("dto_contract_buyer", "ContractPass#1234");
             var offer = fixture.offer(1, 1, 5);
             var router = new ApiRouter(fixture.s, fixture.identity, fixture.fulfill, fixture.suppliers,
                     fixture.evidenceCases, fixture.query, fixture.jobs, fixture.commands);
             var preview = new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")),
-                    CoreVerification.delivery("SHIP"));
+                    MarketTestWorld.delivery("SHIP"));
             var quote = executeTwice(fixture, router, buyer.token(), "checkout.preview", preview);
             var order = executeTwice(fixture, router, buyer.token(), "order.place",
                     new ScalarRequests.PlaceOrder((String) quote.get("id")));
@@ -30,7 +30,7 @@ class CheckoutHttpContractTest {
 
     @Test
     void bothCurrentCheckoutProducersKeepEveryPublishedDisclosureFieldOnReplay() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var buyer = f.identity.register("snapshot_contract", "ContractPass#1234");
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
@@ -40,14 +40,14 @@ class CheckoutHttpContractTest {
             snapshots.forEach((id, published) -> {
                 var preview = executeTwice(f, router, buyer.token(), "checkout.preview",
                         new Commands.Preview(List.of(new Commands.Selection(id, 1, "")),
-                                CoreVerification.delivery("SHIP")));
+                                MarketTestWorld.delivery("SHIP")));
                 var line = (Map<?, ?>) ((List<?>) preview.get("lines")).get(0);
                 assertEquals(f.json.encode(published), assertInstanceOf(String.class, line.get("disclosureSnapshot")));
             });
         }
     }
 
-    private static Map<?, ?> executeTwice(CoreVerification.Fixture fixture, ApiRouter router,
+    private static Map<?, ?> executeTwice(MarketTestWorld fixture, ApiRouter router,
             String token, String command, Object payload) {
         var request = new Request("POST", "/api/commands/" + command, Map.of(),
                 Map.of("authorization", "Bearer " + token, "idempotency-key", fixture.key()),

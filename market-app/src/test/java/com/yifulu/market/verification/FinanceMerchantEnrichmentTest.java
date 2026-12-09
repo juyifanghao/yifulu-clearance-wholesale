@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -78,7 +78,7 @@ class FinanceMerchantEnrichmentTest {
             }
         };
 
-        try (var f = new Fixture(countingDb)) {
+        try (var f = new MarketTestWorld(countingDb)) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases,
                     f.query, f.jobs, f.commands);
 
@@ -249,7 +249,7 @@ class FinanceMerchantEnrichmentTest {
     }
 
     private static MerchantSeed createFinanceRecords(
-            Fixture f, Actor seller, String merchantId, String label, boolean createInvoice,
+            MarketTestWorld f, Actor seller, String merchantId, String label, boolean createInvoice,
             String expectedName, String expectedSellerType) {
         var buyerLogin = f.identity.register("buyer_136_" + label, "BuyerPass#1234");
         var buyer = new Actor(buyerLogin.userId());
@@ -294,7 +294,8 @@ class FinanceMerchantEnrichmentTest {
                 paid.id(), voucherId, refund.id(), recon.id(), invoiceId);
     }
 
-    private static Map<?, ?> okData(Fixture f, ApiRouter router, String token, String path, Map<String, String> query) {
+    private static Map<?, ?> okData(MarketTestWorld f, ApiRouter router, String token, String path,
+            Map<String, String> query) {
         var headers = token == null ? Map.<String, String>of() : Map.of("authorization", "Bearer " + token);
         var response = router.handle(new Request("GET", path, query, headers, "", "local"));
         assertEquals(200, response.status(), path + " " + query);
@@ -303,7 +304,7 @@ class FinanceMerchantEnrichmentTest {
         return assertInstanceOf(Map.class, body.get("data"));
     }
 
-    private static void assertDenied(Fixture f, ApiRouter router, String token, String path,
+    private static void assertDenied(MarketTestWorld f, ApiRouter router, String token, String path,
             Map<String, String> query, int expectedStatus, String expectedCode) {
         var headers = token == null ? Map.<String, String>of() : Map.of("authorization", "Bearer " + token);
         var response = router.handle(new Request("GET", path, query, headers, "", "local"));
