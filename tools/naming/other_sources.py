@@ -172,6 +172,6 @@ def inventory(root, out, files):
                 symbols.writerow([file, line, kind, name])
                 recovery += kind == "parse-recovery"
                 if len(name) == 1 and name.isidentifier():
-                    generated = "/generated/" in file or file == "tools/legacy-operator/contracts.js"
+                    generated = "/generated/" in file
                     names.writerow(["generated" if generated else "review", file, line, kind, name])
             manifest.writerow([file, language, recovery])

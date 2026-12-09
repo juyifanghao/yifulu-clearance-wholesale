@@ -22,10 +22,10 @@
 ### 2.1 标准发布步骤
 
 1. **发版前门禁**：确认 CI `Quality Gate` 全绿（含契约零漂移、ArchUnit、真实 MySQL 8 集成测试、前端 653 项单测与静态安全检查）。
-2. **环境配置预检**：在目标部署机执行 `python tools/check_prod_env.py --app-env /etc/yifulu/app.env`（如需同步核验独立备份环境可追加 `--backup-env /etc/yifulu/backup.env`；宿主机/裸机回环反代场景显式追加 `--allow-loopback-proxy`）与 `docker compose -f deploy/docker-compose.prod.yml config > /dev/null`，确认零缺失必填密钥且配置合法。
-3. **滚动发布双实例**：
-   - 先停 `app-1`（`docker compose -f deploy/docker-compose.prod.yml stop app-1`），确认 30 秒内平滑排空在途请求、无 `502` 抖动；
-   - 启动新版 `app-1` 并等待 `/api/health` 连续通过后，再滚动更新 `app-2`。
+2. **环境配置预检**：在目标部署机执行 `python tools/check_prod_env.py --app-env /etc/yifulu/app.env`（如需同步核验独立备份环境可追加 `--backup-env /etc/yifulu/backup.env`；宿主机/裸机回环反代场景显式追加 `--allow-loopback-proxy`）与 `docker compose -f compose.prod.yaml --env-file /etc/yifulu/app.env config > /dev/null`，确认零缺失必填密钥且配置合法。
+3. **发布与滚动重启**：
+   - 先停旧实例（`docker compose -f compose.prod.yaml --env-file /etc/yifulu/app.env stop app`），确认 30 秒内平滑排空在途请求、无 `502` 抖动；
+   - 启动新版实例并等待 `/api/health` 与 `/actuator/health/readiness` 连续通过。
 4. **数据库迁移红线**：Flyway 仅执行前向增量迁移（`db/migration-v2/V*`），**绝不手工改写已应用脚本或使用 `flyway repair` 掩盖校验和漂移**。
 
 ### 2.2 应急回滚原则

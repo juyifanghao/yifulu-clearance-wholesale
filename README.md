@@ -36,7 +36,6 @@ GitHub 仓库：[juyifanghao/yifulu-clearance-wholesale](https://github.com/juyi
 | `verification/results/` | 本轮实际运行日志与机器可读结果（本地生成，不提交 Git） |
 | `clients/mini-program/` | 新独立原生微信小程序，**15 个页面**（5 个 tabBar + 10 个子页） |
 | `clients/admin-web/` | 统一的四角色 Web SPA 源码（`/` PC 商城、`#merchant`、`#supplier`、`#platform`） |
-| `tools/legacy-operator/` | 历史排障操作台，不随应用发布 |
 
 ## 2. 工程结构
 
@@ -103,7 +102,7 @@ python tools/run_local.py
 
 浏览器打开`http://127.0.0.1:8080/console/`。平台和商家通过同一登录入口切换工作空间。公开注册只生成普通账号；初始管理员向不同账号授REVIEWER、FINANCE、SUPPORT，再分别操作。商家审核不能由该商家本人完成；核款职责也要分离。
 
-`python tools/build_console.py` 会构建 `clients/admin-web` 并同步到 `market-app/src/main/resources/static/console/`。构建产物不提交 Git；Docker 会在镜像构建阶段自动完成同一步骤。旧的 `merchant.html`、`platform.html` 已移至 `tools/legacy-operator/`，不作为应用入口发布。
+`python tools/build_console.py` 会构建 `clients/admin-web` 并同步到 `market-app/src/main/resources/static/console/`。构建产物不提交 Git；Docker 会在镜像构建阶段自动完成同一步骤。
 
 `.env`由Compose读取，**Python/JDK/Maven不会自动读取它**。密码不写进命令历史更安全；Read-Host并非密钥管理服务，仅用于本地测试。清理PowerShell环境变量或关闭测试窗口。请勿把File宿主开放公网。
 

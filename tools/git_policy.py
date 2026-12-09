@@ -131,7 +131,6 @@ GENERATED_OR_EXCLUDED_BUDGET_PREFIXES = (
     "docs/api/command-registry.json",
     "clients/admin-web/src/generated/",
     "clients/mini-program/generated/",
-    "tools/legacy-operator/contracts.js",
     "db/migration/",
     "clients/admin-web/package-lock.json",
 )

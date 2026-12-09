@@ -15,7 +15,6 @@
 /docs/api/baseline.json @ProfessorZJH
 /clients/admin-web/src/generated/ @ProfessorZJH
 /clients/mini-program/generated/ @ProfessorZJH
-/tools/legacy-operator/contracts.js @ProfessorZJH
 /db/migration/ @ProfessorZJH
 /market-app/src/main/flyway/ @ProfessorZJH
 /verification/java/com/yifulu/market/verification/CoreVerification.java @ProfessorZJH

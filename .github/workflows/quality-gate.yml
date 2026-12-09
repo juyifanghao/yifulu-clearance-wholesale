@@ -185,8 +185,7 @@ jobs:
             docs/api/openapi.json \
             docs/api/command-registry.json \
             clients/admin-web/src/generated/contracts.ts \
-            clients/mini-program/generated/commands.js \
-            tools/legacy-operator/contracts.js
+            clients/mini-program/generated/commands.js
 
       - name: Verify real local HTTP host and restart recovery
         run: python tools/http_acceptance.py --spawn

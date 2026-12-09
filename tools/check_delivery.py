@@ -195,7 +195,7 @@ def check_prod_compose_hygiene():
     prod_text = prod_compose_path.read_text(encoding='utf-8')
     required_literals = [
         'LIVE_MODE: "true"',
-        'STORE_BACKEND: "mysql"',
+        'STORE_BACKEND: "mysql-v2"',
         'TEST_PAYMENTS_ENABLED: "false"',
         'WECHAT_PAY_SIMULATOR_ENABLED: "false"',
         'WECHAT_SHIPPING_SIMULATOR_ENABLED: "false"',
@@ -239,6 +239,7 @@ def check_prod_compose_hygiene():
         'PICKUP_SECRET',
         'PII_KEYS',
         'PII_ACTIVE_KEY_ID',
+        'PII_BLIND_INDEX_KEY',
         'TRUSTED_PROXY_CIDRS',
         'FUNDS_APPROVAL_REF',
         'CATEGORY_APPROVAL_REF',
