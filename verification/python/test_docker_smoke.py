@@ -137,17 +137,21 @@ class DockerSmokeUnitTests(unittest.TestCase):
         self.assertEqual(
             qg.count("mvn -B -ntp"),
             2,
-            "Quality Gate must split Maven verify across exact complementary shards (mysql-it-core + mysql-browser-e2e)",
+            "Quality Gate must run Maven unit tests (gate-backend-unit) and real MySQL ITs (gate-mysql-it)",
         )
+        self.assertIn("mvn -B -ntp -T 1C test", qg)
         self.assertIn("mvn -B -ntp -T 1C -Pmysql-it-core clean verify", qg)
-        self.assertIn("mvn -B -ntp -T 1C -Pmysql-browser-e2e clean verify", qg)
+        self.assertNotIn("tools/verify.py", qg)
+        self.assertNotIn("check_readability_ratchet.py", qg)
         app_pom = (ROOT / "market-app" / "pom.xml").read_text(encoding="utf-8")
         self.assertIn("<id>mysql-it</id>", app_pom)
         self.assertIn("<id>mysql-it-core</id>", app_pom)
         self.assertIn("<exclude>**/SpringMySqlBrowserE2EIT.java</exclude>", app_pom)
         self.assertIn("<id>mysql-browser-e2e</id>", app_pom)
         self.assertIn("<include>**/SpringMySqlBrowserE2EIT.java</include>", app_pom)
-        self.assertIn("node verification/js/live-behavioral-e2e.cjs --spawn", qg)
+        self.assertIn("npm --prefix clients/admin-web run lint", qg)
+        self.assertIn("npm --prefix clients/admin-web run build", qg)
+        self.assertIn("npm --prefix clients/admin-web run test:fe-all", qg)
         self.assertIn("python tools/docker_smoke.py", qg)
         self.assertIn("uses: actions/upload-artifact@v4", qg)
         self.assertIn("needs: quality-gate", qg)

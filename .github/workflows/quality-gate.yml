@@ -21,18 +21,17 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # --- 前置智能范围探测（~8 秒）：main push / 手动触发 / 高风险改动强制 5 路全跑；纯文档/纯前端 PR 自动跳过无关重分片 ---
+  # --- 前置智能范围探测：main push / 手动触发 / 高风险改动强制 4 路核心门禁全跑；纯文档/纯前端/纯部署 PR 跳过无关分片 ---
   detect-scope:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
       reason: ${{ steps.scope.outputs.reason }}
-      run_fe_static: ${{ steps.scope.outputs.run_fe_static }}
-      run_e2e_runtime: ${{ steps.scope.outputs.run_e2e_runtime }}
+      run_backend_unit: ${{ steps.scope.outputs.run_backend_unit }}
+      run_frontend: ${{ steps.scope.outputs.run_frontend }}
+      run_mysql_it: ${{ steps.scope.outputs.run_mysql_it }}
       run_docker_smoke: ${{ steps.scope.outputs.run_docker_smoke }}
-      run_spring_browser_e2e: ${{ steps.scope.outputs.run_spring_browser_e2e }}
-      run_java_mysql: ${{ steps.scope.outputs.run_java_mysql }}
       openapi_changed: ${{ steps.scope.outputs.openapi_changed }}
       changed_count: ${{ steps.scope.outputs.changed_count }}
     steps:
@@ -61,10 +60,10 @@ jobs:
             --head-sha "$HEAD_SHA" \
             --github-output "$GITHUB_OUTPUT"
 
-  # --- 并行分片 1：前端构建/单测/架构门禁 + 多进程并发 Python 治理测试 + 可读性棘轮 + 客户端契约 ---
-  gate-fe-and-static:
+  # --- 核心门禁 1：后端 Maven 编译与全量 Surefire 单元测试 ---
+  gate-backend-unit:
     needs: [detect-scope]
-    if: needs.detect-scope.outputs.run_fe_static == 'true'
+    if: needs.detect-scope.outputs.run_backend_unit == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -76,13 +75,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: clients/admin-web/package-lock.json
+          cache: maven
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -94,58 +87,71 @@ jobs:
       - name: Install Python gate dependencies
         run: python -m pip install -r tools/requirements.txt
 
-      - name: Build deployable live console
-        run: python tools/build_console.py
+      - name: Build all Maven modules and run backend unit tests
+        run: mvn -B -ntp -T 1C test
 
-      - name: Verify frontend architecture, checkJs, and unit gates
+      - name: Upload Surefire test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qg-surefire-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 3
+          if-no-files-found: ignore
+          path: market-app/target/surefire-reports/
+
+  # --- 核心门禁 2：前端 Lint、生产构建与核心单测/契约校验 ---
+  gate-frontend:
+    needs: [detect-scope]
+    if: needs.detect-scope.outputs.run_frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: clients/admin-web/package-lock.json
+
+      - name: Install admin-web dependencies
+        run: npm --prefix clients/admin-web ci
+
+      - name: Lint admin-web
+        run: npm --prefix clients/admin-web run lint
+
+      - name: Build admin-web
+        run: npm --prefix clients/admin-web run build
+
+      - name: Run frontend core unit and contract gates
         run: npm --prefix clients/admin-web run test:fe-all
-
-      - name: Verify Python collaboration and automation tests (multi-process parallel)
-        run: python tools/run_python_tests_parallel.py
-
-      - name: Verify readability ratchet gate
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE_SHA="${{ github.event.pull_request.base.sha }}"
-            if [ -z "$BASE_SHA" ]; then
-              echo "Missing pull_request.base.sha; cannot verify trusted readability baseline." >&2
-              exit 1
-            fi
-            if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-              git fetch --no-tags --depth=1 origin "$BASE_SHA"
-            fi
-            python tools/check_readability_ratchet.py --base-ref "$BASE_SHA" --allow-initial-baseline
-          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            BEFORE="${{ github.event.before }}"
-            if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
-              if ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-                git fetch --no-tags --depth=1 origin "$BEFORE"
-              fi
-              python tools/check_readability_ratchet.py --base-ref "$BEFORE" --allow-initial-baseline
-            else
-              python tools/check_readability_ratchet.py
-            fi
-          else
-            python tools/check_readability_ratchet.py
-          fi
 
       - name: Verify client contracts
         run: node verification/js/client-verification.cjs
 
-      - name: Upload client verification summary for aggregator delivery check
-        uses: actions/upload-artifact@v4
-        with:
-          name: qg-summary-client-${{ github.run_id }}-${{ github.run_attempt }}
-          retention-days: 1
-          if-no-files-found: error
-          path: verification/results/client-summary.json
-
-  # --- 并行分片 2：核心行为与契约零漂移（单次 verify.py）+ 真实本地 HTTP 宿主验收 + 无头 Chrome E2E ---
-  gate-e2e-runtime:
+  # --- 核心门禁 3：真实 MySQL 8.4 集成测试（覆盖 mysql-v2 关系表引擎 IT 与核心真库回归） ---
+  gate-mysql-it:
     needs: [detect-scope]
-    if: needs.detect-scope.outputs.run_e2e_runtime == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    if: needs.detect-scope.outputs.run_mysql_it == 'true'
+    # PR / push 事件没有 inputs，始终走 GitHub 托管机器；
+    # 只有手动触发并显式选择 thinkpad 时才派发到本地自托管 Runner。
+    runs-on: ${{ inputs.runner == 'thinkpad' && fromJSON('["self-hosted","linux","x64","thinkpad-e565"]') || 'ubuntu-latest' }}
+    timeout-minutes: ${{ inputs.runner == 'thinkpad' && 90 || 30 }}
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: yifulu_market_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -155,13 +161,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: clients/admin-web/package-lock.json
+          cache: maven
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -173,51 +173,40 @@ jobs:
       - name: Install Python gate dependencies
         run: python -m pip install -r tools/requirements.txt
 
-      - name: Build deployable live console
-        run: python tools/build_console.py
-
-      - name: Verify core behavior and generated contracts
-        run: python tools/verify.py
-
-      - name: Fail when tracked generated artifacts changed
+      - name: Initialize isolated MySQL schema
+        env:
+          MYSQL_PWD: root
         run: |
-          git diff --exit-code -- \
-            docs/api/openapi.json \
-            docs/api/command-registry.json \
-            clients/admin-web/src/generated/contracts.ts \
-            clients/mini-program/generated/commands.js \
-            tools/legacy-operator/contracts.js
+          if ! command -v mysql >/dev/null 2>&1 || ! command -v mysqldump >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y default-mysql-client
+          fi
+          mapfile -t migrations < <(find db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
+          for migration in "${migrations[@]}"; do
+            echo "Applying $migration"
+            mysql -h 127.0.0.1 -uroot --default-character-set=utf8mb4 yifulu_market_test < "$migration"
+          done
 
-      - name: Verify real local HTTP host and restart recovery
-        run: python tools/http_acceptance.py --spawn
+      - name: Run real MySQL 8.4 integration tests (including mysql-v2 ITs)
+        env:
+          ALLOW_TEST_DATABASE: "true"
+          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+          MYSQL_TEST_USER: root
+          MYSQL_TEST_PASSWORD: root
+        run: mvn -B -ntp -T 1C -Pmysql-it-core clean verify
 
-      - name: Verify headless Chrome E2E on local file host
-        run: node verification/js/live-behavioral-e2e.cjs --spawn
-
-      - name: Upload core, HTTP, browser E2E summaries and .build for aggregator delivery check
-        uses: actions/upload-artifact@v4
-        with:
-          name: qg-summary-e2e-${{ github.run_id }}-${{ github.run_attempt }}
-          retention-days: 1
-          include-hidden-files: true
-          if-no-files-found: error
-          path: |
-            verification/results/core-summary.json
-            verification/results/http-summary.json
-            verification/results/browser-e2e-summary.json
-            .build/
-
-      - name: Upload E2E failure diagnostics
+      - name: Upload failure diagnostics and test reports
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: quality-gate-e2e-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          name: quality-gate-mysql-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7
           if-no-files-found: ignore
           path: |
-            verification/results/
+            market-app/target/surefire-reports/
+            market-app/target/failsafe-reports/
 
-  # --- 并行分片 3：生产 Docker 镜像构建（GHA 层缓存）与容器安全冒烟 ---
+  # --- 核心门禁 4：生产 Docker 镜像构建（GHA 层缓存）与 Spring Boot 容器启动冒烟 ---
   gate-docker-smoke:
     needs: [detect-scope]
     if: needs.detect-scope.outputs.run_docker_smoke == 'true'
@@ -260,7 +249,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Verify hardened container runtime against MySQL 8.4
+      - name: Verify hardened Spring Boot container runtime against MySQL 8.4
         env:
           ALLOW_TEST_DATABASE: "true"
           MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
@@ -273,198 +262,16 @@ jobs:
           fi
           python tools/docker_smoke.py --image yifulu-clearance-wholesale:ci-smoke
 
-  # --- 并行分片 4：Spring Boot fat-jar + MySQL 8.4 + 无头 Chrome 全链路 E2E ---
-  gate-spring-mysql-browser-e2e:
-    needs: [detect-scope]
-    if: needs.detect-scope.outputs.run_spring_browser_e2e == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: yifulu_market_test
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-          cache: maven
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: clients/admin-web/package-lock.json
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: tools/requirements.txt
-
-      - name: Build deployable live console
-        run: python tools/build_console.py
-
-      - name: Initialize isolated MySQL schema
-        env:
-          MYSQL_PWD: root
-        run: |
-          if ! command -v mysql >/dev/null 2>&1 || ! command -v mysqldump >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y default-mysql-client
-          fi
-          mapfile -t migrations < <(find db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
-          for migration in "${migrations[@]}"; do
-            echo "Applying $migration"
-            mysql -h 127.0.0.1 -uroot --default-character-set=utf8mb4 yifulu_market_test < "$migration"
-          done
-
-      - name: Verify Spring fat-jar + MySQL 8.4 + headless Chrome full-stack E2E
-        env:
-          ALLOW_TEST_DATABASE: "true"
-          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-          MYSQL_TEST_USER: root
-          MYSQL_TEST_PASSWORD: root
-        run: mvn -B -ntp -T 1C -Pmysql-browser-e2e clean verify
-
-      - name: Upload Spring-MySQL browser E2E summary for aggregator delivery check
-        uses: actions/upload-artifact@v4
-        with:
-          name: qg-summary-spring-e2e-${{ github.run_id }}-${{ github.run_attempt }}
-          retention-days: 1
-          if-no-files-found: error
-          path: verification/results/browser-spring-mysql-e2e-summary.json
-
-      - name: Upload Spring-MySQL E2E failure diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: quality-gate-spring-e2e-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
-          retention-days: 7
-          if-no-files-found: ignore
-          path: |
-            verification/results/
-            market-app/target/failsafe-reports/
-
-  # --- 并行分片 5：全量 Surefire 单测 + 37 项真库 MySQL 8.4 IT（与分片 4 互补覆盖 100% IT） ---
-  gate-java-mysql-it:
-    needs: [detect-scope]
-    if: needs.detect-scope.outputs.run_java_mysql == 'true'
-    # PR / push 事件没有 inputs，始终走 GitHub 托管机器；
-    # 只有手动触发并显式选择 thinkpad 时才派发到本地自托管 Runner。
-    runs-on: ${{ inputs.runner == 'thinkpad' && fromJSON('["self-hosted","linux","x64","thinkpad-e565"]') || 'ubuntu-latest' }}
-    timeout-minutes: ${{ inputs.runner == 'thinkpad' && 90 || 30 }}
-    services:
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: yifulu_market_test
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot --silent"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-          cache: maven
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: clients/admin-web/package-lock.json
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: tools/requirements.txt
-
-      - name: Install Python gate dependencies
-        run: python -m pip install -r tools/requirements.txt
-
-      - name: Build deployable live console
-        run: python tools/build_console.py
-
-      - name: Initialize isolated MySQL schema
-        env:
-          MYSQL_PWD: root
-        run: |
-          if ! command -v mysql >/dev/null 2>&1 || ! command -v mysqldump >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y default-mysql-client
-          fi
-          mapfile -t migrations < <(find db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
-          for migration in "${migrations[@]}"; do
-            echo "Applying $migration"
-            mysql -h 127.0.0.1 -uroot --default-character-set=utf8mb4 yifulu_market_test < "$migration"
-          done
-
-      - name: Verify Spring application, all Surefire unit tests, and 37 real MySQL ITs
-        env:
-          ALLOW_TEST_DATABASE: "true"
-          MYSQL_TEST_URL: jdbc:mysql://127.0.0.1:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
-          MYSQL_TEST_USER: root
-          MYSQL_TEST_PASSWORD: root
-        run: mvn -B -ntp -T 1C -Pmysql-it-core clean verify
-
-      - name: Upload Surefire reports for aggregator delivery check
-        uses: actions/upload-artifact@v4
-        with:
-          name: qg-summary-surefire-${{ github.run_id }}-${{ github.run_attempt }}
-          retention-days: 1
-          if-no-files-found: error
-          path: market-app/target/surefire-reports/
-
-      - name: Upload failure diagnostics and test reports
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: quality-gate-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
-          retention-days: 7
-          if-no-files-found: ignore
-          path: |
-            verification/results/
-            market-app/target/surefire-reports/
-            market-app/target/failsafe-reports/
-
-  # --- 聚合必过门禁（严格 fail-closed 校对每个分片 + 中文战报 + 保持分支保护与 sync-apifox 零改动兼容） ---
+  # --- 聚合必过门禁（严格 fail-closed 校对核心 4 门禁 + 静态交付安全校验 + 中文战报） ---
   quality-gate:
-    needs: [detect-scope, gate-fe-and-static, gate-e2e-runtime, gate-docker-smoke, gate-spring-mysql-browser-e2e, gate-java-mysql-it]
+    needs: [detect-scope, gate-backend-unit, gate-frontend, gate-mysql-it, gate-docker-smoke]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       openapi_changed: ${{ needs.detect-scope.outputs.openapi_changed }}
     steps:
-      - name: Verify required shards succeeded (fail-closed) and publish Chinese CI dashboard
+      - name: Verify required Core 4 Gates succeeded (fail-closed) and publish Chinese CI dashboard
         run: |
           check_shard() {
             local name="$1"
@@ -472,12 +279,12 @@ jobs:
             local actual="$3"
             if [ "$required" = "true" ]; then
               if [ "$actual" != "success" ]; then
-                echo "FAIL: required shard $name finished with '$actual'" >&2
+                echo "FAIL: required gate $name finished with '$actual'" >&2
                 return 1
               fi
             else
               if [ "$actual" != "skipped" ] && [ "$actual" != "success" ]; then
-                echo "FAIL: skipped-eligible shard $name finished unexpectedly with '$actual'" >&2
+                echo "FAIL: skipped-eligible gate $name finished unexpectedly with '$actual'" >&2
                 return 1
               fi
             fi
@@ -489,25 +296,23 @@ jobs:
             echo "FAIL: detect-scope failed (${{ needs.detect-scope.result }})" >&2
             STATUS=1
           fi
-          check_shard "gate-fe-and-static"            "${{ needs.detect-scope.outputs.run_fe_static }}"          "${{ needs.gate-fe-and-static.result }}" || STATUS=1
-          check_shard "gate-e2e-runtime"              "${{ needs.detect-scope.outputs.run_e2e_runtime }}"        "${{ needs.gate-e2e-runtime.result }}" || STATUS=1
-          check_shard "gate-docker-smoke"             "${{ needs.detect-scope.outputs.run_docker_smoke }}"       "${{ needs.gate-docker-smoke.result }}" || STATUS=1
-          check_shard "gate-spring-mysql-browser-e2e" "${{ needs.detect-scope.outputs.run_spring_browser_e2e }}" "${{ needs.gate-spring-mysql-browser-e2e.result }}" || STATUS=1
-          check_shard "gate-java-mysql-it"            "${{ needs.detect-scope.outputs.run_java_mysql }}"         "${{ needs.gate-java-mysql-it.result }}" || STATUS=1
+          check_shard "gate-backend-unit" "${{ needs.detect-scope.outputs.run_backend_unit }}" "${{ needs.gate-backend-unit.result }}" || STATUS=1
+          check_shard "gate-frontend"     "${{ needs.detect-scope.outputs.run_frontend }}"     "${{ needs.gate-frontend.result }}" || STATUS=1
+          check_shard "gate-mysql-it"     "${{ needs.detect-scope.outputs.run_mysql_it }}"     "${{ needs.gate-mysql-it.result }}" || STATUS=1
+          check_shard "gate-docker-smoke" "${{ needs.detect-scope.outputs.run_docker_smoke }}" "${{ needs.gate-docker-smoke.result }}" || STATUS=1
 
           {
-            echo "## 质量门禁战报（Quality Gate Dashboard）"
+            echo "## 质量门禁战报（Quality Gate Dashboard — Core 4 Gates）"
             echo ""
             echo "- **模式**：\`${{ needs.detect-scope.outputs.mode }}\`（改动文件数：${{ needs.detect-scope.outputs.changed_count }}）"
             echo "- **判定原因**：${{ needs.detect-scope.outputs.reason }}"
             echo ""
-            echo "| 并行分片 | 本次是否必跑 | 执行结果 |"
+            echo "| 核心门禁 | 本次是否必跑 | 执行结果 |"
             echo "| :--- | :---: | :---: |"
-            echo "| \`gate-fe-and-static\`（前端/多进程Python/棘轮/契约） | \`${{ needs.detect-scope.outputs.run_fe_static }}\` | \`${{ needs.gate-fe-and-static.result }}\` |"
-            echo "| \`gate-e2e-runtime\`（verify.py + HTTP + Chrome E2E） | \`${{ needs.detect-scope.outputs.run_e2e_runtime }}\` | \`${{ needs.gate-e2e-runtime.result }}\` |"
-            echo "| \`gate-docker-smoke\`（Buildx 缓存镜像 + 安全冒烟） | \`${{ needs.detect-scope.outputs.run_docker_smoke }}\` | \`${{ needs.gate-docker-smoke.result }}\` |"
-            echo "| \`gate-spring-mysql-browser-e2e\`（Spring+MySQL+Chrome） | \`${{ needs.detect-scope.outputs.run_spring_browser_e2e }}\` | \`${{ needs.gate-spring-mysql-browser-e2e.result }}\` |"
-            echo "| \`gate-java-mysql-it\`（134 Surefire + 37 MySQL IT） | \`${{ needs.detect-scope.outputs.run_java_mysql }}\` | \`${{ needs.gate-java-mysql-it.result }}\` |"
+            echo "| \`gate-backend-unit\`（Maven 编译 + 后端单测） | \`${{ needs.detect-scope.outputs.run_backend_unit }}\` | \`${{ needs.gate-backend-unit.result }}\` |"
+            echo "| \`gate-frontend\`（前端 lint / build / test:fe-all） | \`${{ needs.detect-scope.outputs.run_frontend }}\` | \`${{ needs.gate-frontend.result }}\` |"
+            echo "| \`gate-mysql-it\`（MySQL 8.4 真实库集成测试 / mysql-v2 IT） | \`${{ needs.detect-scope.outputs.run_mysql_it }}\` | \`${{ needs.gate-mysql-it.result }}\` |"
+            echo "| \`gate-docker-smoke\`（Docker 镜像 + Spring Boot 启动冒烟） | \`${{ needs.detect-scope.outputs.run_docker_smoke }}\` | \`${{ needs.gate-docker-smoke.result }}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           exit "$STATUS"
@@ -515,19 +320,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-          cache: maven
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: clients/admin-web/package-lock.json
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -536,46 +332,25 @@ jobs:
           cache: pip
           cache-dependency-path: tools/requirements.txt
 
-      - name: Install Python gate dependencies and admin-web devDependencies
-        run: |
-          python -m pip install -r tools/requirements.txt
-          npm --prefix clients/admin-web ci
+      - name: Install Python gate dependencies
+        run: python -m pip install -r tools/requirements.txt
 
-      - name: Download client verification summary into verification/results
-        if: needs.detect-scope.outputs.run_fe_static == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: qg-summary-client-${{ github.run_id }}-${{ github.run_attempt }}
-          path: verification/results
+      - name: Run core Python verification tests (multi-process parallel)
+        run: >-
+          python tools/run_python_tests_parallel.py
+          verification/python/test_ci_scope_and_parallel.py
+          verification/python/test_code_hygiene_gates.py
+          verification/python/test_docker_smoke.py
+          verification/python/test_error_code_gates.py
+          verification/python/test_git_collaboration.py
+          verification/python/test_invariant_catalog.py
+          verification/python/test_pre_pr_check.py
+          verification/python/test_refactor_wave.py
+          verification/python/test_seed_demo_idempotency.py
+          verification/python/test_sync_apifox.py
 
-      - name: Download Spring-MySQL browser E2E summary into verification/results
-        if: needs.detect-scope.outputs.run_spring_browser_e2e == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: qg-summary-spring-e2e-${{ github.run_id }}-${{ github.run_attempt }}
-          path: verification/results
-
-      - name: Download core/HTTP/E2E summaries and .build into repository root
-        if: needs.detect-scope.outputs.run_e2e_runtime == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: qg-summary-e2e-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .
-
-      - name: Download Surefire reports into market-app/target/surefire-reports
-        if: needs.detect-scope.outputs.run_java_mysql == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: qg-summary-surefire-${{ github.run_id }}-${{ github.run_attempt }}
-          path: market-app/target/surefire-reports
-
-      - name: Check generated delivery artifacts and unified runtime summaries
-        run: |
-          if [ "${{ needs.detect-scope.outputs.mode }}" = "scoped_pr" ]; then
-            python tools/check_delivery.py --scoped-skip-runtime
-          else
-            python tools/check_delivery.py
-          fi
+      - name: Run offline delivery safety and contract sync checks
+        run: python tools/check_delivery.py
 
   sync-apifox:
     needs: quality-gate

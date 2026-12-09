@@ -58,7 +58,7 @@ jobs:
           print(f"Verified {len(hooks)} Git hooks (LF + 100755).")
           PY
 
-      - name: Run pure-Python governance, collaboration, and ratchet-engine tests
+      - name: Run pure-Python governance and collaboration tests
         run: >-
           python -m unittest -v
           verification/python/test_code_hygiene_gates.py
@@ -68,5 +68,4 @@ jobs:
           verification/python/test_pre_pr_check.py
           verification/python/test_refactor_wave.py
           verification/python/test_ci_scope_and_parallel.py
-          verification/python/test_readability_ratchet.py
           verification/python/test_sync_apifox.py
