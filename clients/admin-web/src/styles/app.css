@@ -1,0 +1,115 @@
+/* ==========================================================================
+   易富路 B2B 前端现代样式底座（Tailwind CSS v4 无 Preflight 平滑桥接模式）
+   设计原则：
+     1. 本波（Wave F1）仅加载 theme 与 utilities 层，严禁开启全局 preflight 重置，
+        确保尚未迁移的存量页面（styles.css / merchant.css / storefront.css）零崩塌。
+     2. 100% 保留三端角色视觉识别与品牌色资产（提炼自 00-design-tokens.css）：
+        - 平台管理端：飞书蓝（#2563eb）
+        - 商家与代发供应商工作台：千牛橙（#ff5000）
+        - PC 买家批发商城：1688 橙红（#ff5000）
+   ========================================================================== */
+
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme" layer(theme);
+@import "tailwindcss/utilities" layer(utilities);
+
+@theme {
+  /* 字体栈（对齐后台与商城中文 B2B 高密度排版） */
+  --font-sans: Inter, "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* 平台管理端品牌色系（飞书蓝） */
+  --color-brand-platform: #2563eb;
+  --color-brand-platform-hover: #3b82f6;
+  --color-brand-platform-active: #1d4ed8;
+  --color-brand-platform-soft: #eff6ff;
+  --color-brand-platform-border: #dbeafe;
+
+  /* 商家与代发工作台品牌色系（千牛橙） */
+  --color-brand-merchant: #ff5000;
+  --color-brand-merchant-hover: #e64500;
+  --color-brand-merchant-active: #e04600;
+  --color-brand-merchant-deep: #d93800;
+  --color-brand-merchant-soft: #fff4ed;
+  --color-brand-merchant-border: #ffc2a3;
+
+  /* PC 买家批发商城品牌色系（1688 橙红） */
+  --color-brand-storefront: #ff5000;
+  --color-brand-storefront-hover: #e64500;
+  --color-brand-storefront-deep: #d93800;
+  --color-brand-storefront-soft: #fff4ee;
+  --color-brand-storefront-border: #ffc7ad;
+
+  /* 背景与卡片表面层级 */
+  --color-surface: #ffffff;
+  --color-canvas: #f8fafc;
+  --color-canvas-console: #f6f8fb;
+  --color-canvas-storefront: #f3f4f6;
+  --color-canvas-subtle: #f9fafb;
+  --color-canvas-muted: #f1f5f9;
+
+  /* 文字颜色层级 */
+  --color-ink-primary: #0f172a;
+  --color-ink-storefront: #111827;
+  --color-ink-strong: #1e293b;
+  --color-ink-secondary: #334155;
+  --color-ink-body: #475569;
+  --color-ink-neutral: #4b5563;
+  --color-ink-muted: #64748b;
+  --color-ink-subtle: #6b7280;
+  --color-ink-placeholder: #94a3b8;
+
+  /* 边框分割层级 */
+  --color-line: #e5e7eb;
+  --color-line-slate: #e2e8f0;
+  --color-line-strong: #d1d5db;
+  --color-line-slate-strong: #cbd5e1;
+
+  /* 语义状态与业务场景色（成功 / 警告 / 危险 / 信息 / 微信支付 / 清仓玫红 / 紫靛） */
+  --color-status-success: #16a34a;
+  --color-status-success-emerald: #059669;
+  --color-status-success-soft: #ecfdf5;
+  --color-status-success-ink: #065f46;
+
+  --color-status-warning: #d97706;
+  --color-status-warning-orange: #ea580c;
+  --color-status-warning-soft: #fffbeb;
+  --color-status-warning-ink: #92400e;
+
+  --color-status-danger: #dc2626;
+  --color-status-danger-soft: #fef2f2;
+
+  --color-status-crimson: #e11d48;
+  --color-status-crimson-soft: #fff1f3;
+
+  --color-status-info: #0284c7;
+  --color-status-info-soft: #eff8ff;
+
+  --color-status-purple: #7c3aed;
+
+  --color-wechat: #07c160;
+  --color-wechat-hover: #06ad56;
+
+  /* B2B 高密度字号阶梯 */
+  --text-2xs: 10px;
+  --text-2xs--line-height: 14px;
+  --text-caption: 11px;
+  --text-caption--line-height: 16px;
+  --text-dense: 12px;
+  --text-dense--line-height: 18px;
+  --text-console: 13px;
+  --text-console--line-height: 20px;
+  --text-title: 26px;
+  --text-title--line-height: 32px;
+
+  /* 圆角体系（与 00-design-tokens.css 一致） */
+  --radius-control: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+
+  /* 阴影层级 */
+  --shadow-panel: 0 4px 16px rgba(15, 23, 42, 0.04);
+  --shadow-card: 0 2px 10px rgba(17, 24, 39, 0.04);
+  --shadow-brand-hover: 0 12px 28px rgba(255, 80, 0, 0.12);
+  --shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.24);
+}

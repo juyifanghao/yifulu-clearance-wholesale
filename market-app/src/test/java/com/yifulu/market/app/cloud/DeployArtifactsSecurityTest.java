@@ -1,13 +1,21 @@
 package com.yifulu.market.app.cloud;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.yifulu.market.app.spring.BrowserSecurityFilter;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -185,12 +193,85 @@ class DeployArtifactsSecurityTest {
 
         Matcher cspMatcher = CSP_HEADER_PATTERN.matcher(nginx);
         assertTrue(cspMatcher.find(), "Nginx 必须配置严格 Content-Security-Policy");
+        int cspHeaderCount = 0;
         do {
-            String cspValue = cspMatcher.group(1);
-            assertTrue(cspValue.contains("script-src 'self'"), "CSP 必须限制 script-src 'self'");
-            assertFalse(cspValue.contains("unsafe-inline"), "严格 CSP 严禁包含 unsafe-inline");
-            assertFalse(cspValue.contains("unsafe-eval"), "严格 CSP 严禁包含 unsafe-eval");
+            cspHeaderCount++;
+            assertStrictCspDirectives(cspMatcher.group(1));
         } while (cspMatcher.find());
+        assertEquals(4, cspHeaderCount, "Nginx server 与各覆写 add_header 的 location 均须完整保留 CSP");
+    }
+
+    @Test
+    void browserSecurityFilterMatchesStrictCspAndParserRejectsScriptUnsafeInline() {
+        assertStrictCspDirectives(BrowserSecurityFilter.CONTENT_SECURITY_POLICY);
+
+        assertThrows(
+                AssertionError.class,
+                () -> assertStrictCspDirectives(
+                        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                                + "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"),
+                "script-src 出现 unsafe-inline 时必须立即阻断");
+        assertThrows(
+                AssertionError.class,
+                () -> assertStrictCspDirectives(
+                        "default-src 'self' 'unsafe-inline'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                + "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"),
+                "default-src 出现 unsafe-inline 时必须立即阻断");
+        assertThrows(
+                AssertionError.class,
+                () -> assertStrictCspDirectives(
+                        "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; "
+                                + "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"),
+                "任何指令出现 unsafe-eval 时必须立即阻断");
+    }
+
+    private static void assertStrictCspDirectives(String cspValue) {
+        assertFalse(cspValue.contains("unsafe-eval"), "严格 CSP 任何指令均严禁包含 unsafe-eval");
+        Map<String, String> directives = parseCspDirectives(cspValue);
+
+        String defaultSrc = directives.get("default-src");
+        assertNotNull(defaultSrc, "CSP 必须声明 default-src");
+        assertEquals("'self'", defaultSrc, "CSP default-src 必须严格锁定为 'self'");
+        assertFalse(defaultSrc.contains("unsafe-inline"), "CSP default-src 严禁包含 unsafe-inline");
+        assertFalse(defaultSrc.contains("unsafe-eval"), "CSP default-src 严禁包含 unsafe-eval");
+
+        String scriptSrc = directives.get("script-src");
+        assertNotNull(scriptSrc, "CSP 必须声明 script-src");
+        assertEquals("'self'", scriptSrc, "CSP script-src 必须严格锁定为 'self'");
+        assertFalse(scriptSrc.contains("unsafe-inline"), "CSP script-src 严禁包含 unsafe-inline");
+        assertFalse(scriptSrc.contains("unsafe-eval"), "CSP script-src 严禁包含 unsafe-eval");
+
+        assertEquals("'none'", directives.get("object-src"), "CSP 必须锁定 object-src 'none'");
+        assertEquals("'self'", directives.get("base-uri"), "CSP 必须锁定 base-uri 'self'");
+        assertEquals("'none'", directives.get("frame-ancestors"), "CSP 必须锁定 frame-ancestors 'none'");
+        assertEquals(
+                "'self' 'unsafe-inline'",
+                directives.get("style-src"),
+                "CSP style-src 必须显式收敛为 'self' 'unsafe-inline'");
+
+        for (Map.Entry<String, String> entry : directives.entrySet()) {
+            if (!"style-src".equals(entry.getKey())) {
+                assertFalse(
+                        entry.getValue().contains("unsafe-inline"),
+                        "CSP 除 style-src 外严禁任何指令包含 unsafe-inline: " + entry.getKey());
+            }
+        }
+    }
+
+    private static Map<String, String> parseCspDirectives(String cspValue) {
+        Map<String, String> directives = new LinkedHashMap<>();
+        for (String segment : cspValue.split(";")) {
+            String trimmed = segment.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            String[] parts = trimmed.split("\\s+", 2);
+            String directive = parts[0].toLowerCase(Locale.ROOT);
+            String value = parts.length > 1 ? parts[1].trim() : "";
+            assertFalse(directives.containsKey(directive), "CSP 不得重复声明同名指令: " + directive);
+            directives.put(directive, value);
+        }
+        return directives;
     }
 
     private static void assertLocationContainsAllHeaders(String nginx, String blockHeader) {

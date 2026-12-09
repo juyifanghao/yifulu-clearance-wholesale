@@ -1,0 +1,351 @@
+import { formatSurfaceError, type ErrorSurface } from "../domain/errorCatalog";
+import type { CommandName, CommandPayloads } from "../generated/contracts";
+import {
+  classifyCommandOutcome,
+  normalizePageResponse,
+  unwrapJsonResponse,
+  type ApiClientError,
+} from "./apiBoundary";
+import { clearSession, registerSessionResetListener } from "./apiCore";
+import {
+  captureSessionSnapshot,
+  getSessionEpoch,
+  handleAccountDisabledForSnapshot,
+  handleUnauthorizedForSnapshot,
+  isPublicAuthPath,
+} from "./sessionGuard";
+import {
+  generateTxKey,
+  reconcilePendingCheckoutHandle,
+  removeTxHandle,
+  saveTxHandle,
+  type CommandReceiptResult,
+  type ReconcileCheckoutOutcome,
+  type SaveTxHandleInput,
+  type TxRecoveryHandle,
+} from "./txRecoveryStore";
+import {
+  createBoundedIdempotencyPool,
+  fetchJsonRequest,
+  generateIdemKey,
+  type BoundedIdempotencyPool,
+} from "./webTransport";
+
+export type ClientSurface = "buyer" | "merchant" | "platform" | "supplier";
+
+export interface PagedResponse<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface HttpRequestOptions {
+  surface?: ClientSurface;
+  strictCommandEnvelope?: boolean;
+  bearerToken?: string;
+  baseUrl?: string;
+}
+
+export interface ExecuteCommandOptions {
+  surface?: ClientSurface;
+  idempotencyKey?: string;
+  signal?: AbortSignal;
+  baseUrl?: string;
+  /**
+   * 针对 `order.place` 等高价值写命令提供本地持久化恢复句柄（复用 txRecoveryStore.ts）。
+   * 请求发出前落盘；仅在服务端明确返回 COMMITTED 或 REJECTED 时清除，网络超时/UNKNOWN 时保留供掉线对账。
+   */
+  txRecovery?: Omit<SaveTxHandleInput, "command" | "key">;
+}
+
+export interface UnifiedQueryPageParams {
+  view: string;
+  scope?: ClientSurface;
+  surface?: ClientSurface;
+  merchantId?: string;
+  supplierId?: string;
+  state?: string;
+  orderId?: string;
+  cursor?: string | null;
+  enrich?: boolean;
+  extraParams?: Readonly<
+    Record<string, string | number | boolean | null | undefined>
+  >;
+  signal?: AbortSignal;
+  baseUrl?: string;
+}
+
+const MAX_PENDING_HTTP_COMMAND_KEYS = 200;
+
+export function resolveErrorSurface(surface: ClientSurface): ErrorSurface {
+  return surface === "supplier" ? "merchant" : surface;
+}
+
+export function formatClientError(
+  cause: unknown,
+  surface: ClientSurface,
+  fallback?: string,
+): string {
+  const errorSurface = resolveErrorSurface(surface);
+  const defaultFallback =
+    surface === "buyer"
+      ? "操作未能完成，请稍后重试"
+      : "提交未成功，请核对信息后重试";
+  return formatSurfaceError(cause, errorSurface, fallback ?? defaultFallback, {
+    rateLimitFallback: surface === "merchant" || surface === "supplier",
+  });
+}
+
+export interface UnifiedHttpClient {
+  readonly idempotencyPool: BoundedIdempotencyPool;
+  request: <T>(
+    path: string,
+    init?: RequestInit,
+    options?: HttpRequestOptions,
+  ) => Promise<T>;
+  queryPage: <T = unknown>(
+    params: UnifiedQueryPageParams,
+  ) => Promise<PagedResponse<T>>;
+  command: <N extends CommandName, T = unknown>(
+    name: N,
+    payload: CommandPayloads[N],
+    options?: ExecuteCommandOptions,
+  ) => Promise<T>;
+  queryCommandReceipt: (
+    commandName: string,
+    idempotencyKey: string,
+    options?: {
+      quoteId?: string;
+      surface?: ClientSurface;
+      signal?: AbortSignal;
+      baseUrl?: string;
+    },
+  ) => Promise<CommandReceiptResult>;
+  reconcileCheckoutHandle: <TOrder>(
+    userId: string,
+    handle: TxRecoveryHandle,
+    loadOrderDetail: (orderId: string) => Promise<TOrder | null>,
+    surface?: ClientSurface,
+  ) => Promise<ReconcileCheckoutOutcome<TOrder>>;
+}
+
+export interface CreateHttpClientDeps {
+  onSessionExpiredReset?: () => void;
+  maxIdempotencyEntries?: number;
+  keyGenerator?: () => string;
+}
+
+export function createUnifiedHttpClient(
+  deps: CreateHttpClientDeps = {},
+): UnifiedHttpClient {
+  const idempotencyPool = createBoundedIdempotencyPool(
+    deps.maxIdempotencyEntries ?? MAX_PENDING_HTTP_COMMAND_KEYS,
+    deps.keyGenerator ?? generateIdemKey,
+  );
+  const resetCallback = deps.onSessionExpiredReset ?? clearSession;
+
+  const handleSessionTeardown = () => {
+    idempotencyPool.clear();
+    resetCallback();
+  };
+
+  async function request<T>(
+    path: string,
+    init: RequestInit = {},
+    options: HttpRequestOptions = {},
+  ): Promise<T> {
+    const surface = options.surface ?? "platform";
+    const errorSurface = resolveErrorSurface(surface);
+    const snapshot = captureSessionSnapshot();
+    const reqEpoch = getSessionEpoch();
+    const activeToken =
+      options.bearerToken !== undefined ? options.bearerToken : snapshot.token;
+    const allowSessionExpiry = !isPublicAuthPath(path);
+
+    const response = await fetchJsonRequest(path, init, {
+      bearerToken: activeToken,
+      baseUrl: options.baseUrl,
+    });
+
+    return unwrapJsonResponse<T>(response, {
+      surface: errorSurface,
+      strictCommandEnvelope: options.strictCommandEnvelope ?? false,
+      fallbackRateLimitCode: surface === "merchant" || surface === "supplier",
+      onUnauthorized: () => {
+        if (
+          !allowSessionExpiry ||
+          !snapshot.token ||
+          getSessionEpoch() !== reqEpoch
+        ) {
+          return;
+        }
+        handleUnauthorizedForSnapshot(snapshot, handleSessionTeardown);
+      },
+      onAccountDisabled: () => {
+        if (
+          !allowSessionExpiry ||
+          !snapshot.token ||
+          getSessionEpoch() !== reqEpoch
+        ) {
+          return;
+        }
+        handleAccountDisabledForSnapshot(snapshot, handleSessionTeardown);
+      },
+    });
+  }
+
+  async function queryPage<T = unknown>(
+    params: UnifiedQueryPageParams,
+  ): Promise<PagedResponse<T>> {
+    const scope = params.scope ?? params.surface ?? "platform";
+    const surface = params.surface ?? scope;
+    const qs = new URLSearchParams({
+      view: params.view,
+      scope,
+    });
+    if (params.merchantId) qs.set("merchantId", params.merchantId);
+    if (params.supplierId) qs.set("supplierId", params.supplierId);
+    if (params.state) qs.set("state", params.state);
+    if (params.orderId) qs.set("orderId", params.orderId);
+    if (params.cursor) qs.set("cursor", params.cursor);
+    if (params.enrich) qs.set("enrich", "true");
+    if (params.extraParams) {
+      for (const [key, rawValue] of Object.entries(params.extraParams)) {
+        if (rawValue !== undefined && rawValue !== null && rawValue !== "") {
+          qs.set(key, String(rawValue));
+        }
+      }
+    }
+    const raw = await request<unknown>(
+      `/api/query?${qs.toString()}`,
+      { signal: params.signal },
+      { surface, baseUrl: params.baseUrl },
+    );
+    return normalizePageResponse<T>(raw);
+  }
+
+  async function command<N extends CommandName, T = unknown>(
+    name: N,
+    payload: CommandPayloads[N],
+    options: ExecuteCommandOptions = {},
+  ): Promise<T> {
+    const surface = options.surface ?? "platform";
+    const serialized = JSON.stringify(payload);
+    const fingerprint = `${surface}:${name}:${serialized}`;
+
+    const explicitOrRecoveryKey =
+      options.idempotencyKey?.trim() ||
+      (options.txRecovery ? generateTxKey() : undefined);
+
+    const { key: idempotencyKey, managed } = idempotencyPool.resolve(
+      fingerprint,
+      explicitOrRecoveryKey,
+    );
+
+    if (options.txRecovery) {
+      saveTxHandle({
+        ...options.txRecovery,
+        command: name,
+        key: idempotencyKey,
+      });
+    }
+
+    try {
+      const result = await request<T>(
+        `/api/commands/${name}`,
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": idempotencyKey },
+          body: serialized,
+          signal: options.signal,
+        },
+        {
+          surface,
+          strictCommandEnvelope: true,
+          baseUrl: options.baseUrl,
+        },
+      );
+      if (managed) {
+        idempotencyPool.drop(fingerprint, idempotencyKey);
+      }
+      if (options.txRecovery) {
+        removeTxHandle(options.txRecovery.userId, idempotencyKey);
+      }
+      return result;
+    } catch (cause) {
+      const outcome = classifyCommandOutcome(cause);
+      if (outcome === "REJECTED") {
+        if (managed) {
+          idempotencyPool.drop(fingerprint, idempotencyKey);
+        }
+        if (options.txRecovery) {
+          removeTxHandle(options.txRecovery.userId, idempotencyKey);
+        }
+      }
+      if (surface === "buyer") {
+        const original = cause as ApiClientError | undefined;
+        const translated: ApiClientError = new Error(
+          formatClientError(cause, "buyer"),
+        );
+        translated.code = original?.code;
+        translated.status = original?.status;
+        translated.txOutcome = original?.txOutcome ?? "UNKNOWN";
+        translated.replayed = original?.replayed;
+        translated.requestId = original?.requestId;
+        throw translated;
+      }
+      throw cause;
+    }
+  }
+
+  function queryCommandReceipt(
+    commandName: string,
+    idempotencyKey: string,
+    options: {
+      quoteId?: string;
+      surface?: ClientSurface;
+      signal?: AbortSignal;
+      baseUrl?: string;
+    } = {},
+  ): Promise<CommandReceiptResult> {
+    const qs = new URLSearchParams({
+      command: commandName,
+      key: idempotencyKey,
+    });
+    if (options.quoteId) {
+      qs.set("quoteId", options.quoteId);
+    }
+    return request<CommandReceiptResult>(
+      `/api/command-receipts?${qs.toString()}`,
+      { signal: options.signal },
+      { surface: options.surface ?? "buyer", baseUrl: options.baseUrl },
+    );
+  }
+
+  function reconcileCheckoutHandle<TOrder>(
+    userId: string,
+    handle: TxRecoveryHandle,
+    loadOrderDetail: (orderId: string) => Promise<TOrder | null>,
+    surface: ClientSurface = "buyer",
+  ): Promise<ReconcileCheckoutOutcome<TOrder>> {
+    return reconcilePendingCheckoutHandle<TOrder>(userId, handle, {
+      queryCommandReceipt: (cmd, key, quoteId) =>
+        queryCommandReceipt(cmd, key, { quoteId, surface }),
+      loadOrderDetail,
+    });
+  }
+
+  return {
+    idempotencyPool,
+    request,
+    queryPage,
+    command,
+    queryCommandReceipt,
+    reconcileCheckoutHandle,
+  };
+}
+
+export const httpClient: UnifiedHttpClient = createUnifiedHttpClient();
+
+registerSessionResetListener(() => {
+  httpClient.idempotencyPool.clear();
+});

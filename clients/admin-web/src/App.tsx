@@ -18,6 +18,7 @@ import { MerchantWorkspaceContent } from "./app/MerchantWorkspaceContent";
 import { PlatformWorkspaceContent } from "./app/PlatformWorkspaceContent";
 import { useRuntimeHealth } from "./app/useRuntimeHealth";
 import {
+  ConsoleThemeProvider,
   MerchantDashboardPage,
   SupplierPortalPage,
   WorkspaceLoadingFallback,
@@ -245,11 +246,19 @@ function AppConsoleShell() {
   const pendingOrderCount = resolvePendingOrderCount({ isPlatform, orderList, dashboardSummary });
   const liveLogout = () => void handleLogout();
 
+  const consoleThemeSurface =
+    workspace === "platform"
+      ? "platform"
+      : workspace === "supplier"
+        ? "supplier"
+        : "merchant";
+
   return (
     <>
       <div className="app-root" key={workspaceScopeKey}>
         <Suspense fallback={<WorkspaceLoadingFallback />}>
-          <Routes>
+          <ConsoleThemeProvider surface={consoleThemeSurface}>
+            <Routes>
             <Route
               path="/supplier/*"
               element={(
@@ -319,8 +328,9 @@ function AppConsoleShell() {
                 />
               )}
             />
-            <Route path="*" element={<WorkspaceLoadingFallback />} />
-          </Routes>
+              <Route path="*" element={<WorkspaceLoadingFallback />} />
+            </Routes>
+          </ConsoleThemeProvider>
         </Suspense>
       </div>
       <Toasts messages={toastMessages} />

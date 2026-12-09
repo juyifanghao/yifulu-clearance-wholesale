@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [tailwindcss(), react()],
   base: "./",
   build: {
     rolldownOptions: {
@@ -16,6 +17,10 @@ export default defineConfig({
             {
               name: "vendor-router-query",
               test: /node_modules[\\/](react-router|react-router-dom|@tanstack)[\\/]/,
+            },
+            {
+              name: "vendor-antd",
+              test: /node_modules[\\/](antd|@ant-design|@rc-component|rc-[^\\/]+|@ctrl[\\/]tinycolor|scroll-into-view-if-needed|compute-scroll-into-view|throttle-debounce|clsx|classnames)[\\/]/,
             },
             {
               name: "error-catalog",
