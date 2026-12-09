@@ -45,7 +45,7 @@ public final class RecordJsonCodec implements Codec {
 
     @Override
     public <T> T decodeReceipt(String json, Class<T> type) {
-        return convertSnapshot(SnapshotUpcasters.historicalReceipt(type, parse(json)), type);
+        return convertSnapshot(parse(json), type);
     }
 
     @Override

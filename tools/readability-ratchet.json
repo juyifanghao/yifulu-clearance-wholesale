@@ -12,13 +12,13 @@
   "metrics": {
     "frontend_file_lines": {
       "clients/admin-web/src/constants/domainLabels.ts": 503,
-      "clients/admin-web/src/domain/errorCatalog.ts": 643,
-      "clients/admin-web/src/domain/platformDashboardModel.ts": 658,
+      "clients/admin-web/src/domain/errorCatalog.ts": 641,
+      "clients/admin-web/src/domain/platformDashboardModel.ts": 642,
       "clients/admin-web/src/mock.ts": 703,
       "clients/admin-web/src/pages/merchant/offers/wholesaleCreateModel.ts": 749,
       "clients/admin-web/src/pages/storefront/StorefrontIcons.tsx": 463,
       "clients/admin-web/src/pages/storefront/checkout/useCheckoutQuotePreview.ts": 579,
-      "clients/admin-web/src/pages/storefront/storefrontFormat.ts": 542,
+      "clients/admin-web/src/pages/storefront/storefrontFormat.ts": 535,
       "clients/admin-web/src/pages/storefront/storefrontTypes.ts": 515,
       "clients/admin-web/src/styles/02-governance-suppliers.css": 538,
       "clients/admin-web/src/styles/03-primitives-overlays.css": 676,
@@ -31,7 +31,7 @@
       "clients/admin-web/src/styles/merchant/05-dashboard.css": 598,
       "clients/admin-web/src/styles/merchant/06-settings-suppliers-portal.css": 859,
       "clients/admin-web/src/styles/merchant/07-responsive-and-f2.css": 747,
-      "clients/admin-web/src/styles/storefront/01-base-header-hero.css": 864,
+      "clients/admin-web/src/styles/storefront/01-base-header-hero.css": 863,
       "clients/admin-web/src/styles/storefront/02-cards-and-controls.css": 550,
       "clients/admin-web/src/styles/storefront/03-detail-and-shop.css": 855,
       "clients/admin-web/src/styles/storefront/04-cart-and-checkout.css": 686,
@@ -39,28 +39,22 @@
       "clients/admin-web/src/styles/storefront/06-u1-matrix-and-toolbar.css": 739,
       "clients/admin-web/src/styles/storefront/07-u1-cart-checkout-buyer.css": 466,
       "clients/admin-web/src/styles/storefront/08-u1-disclosures-responsive.css": 860,
-      "clients/admin-web/src/types.ts": 682
+      "clients/admin-web/src/types.ts": 681
     },
-    "frontend_component_use_state": {
-      "clients/admin-web/src/components/HistoricalRefundAttribution.tsx#HistoricalRefundAttribution": 9,
-      "clients/admin-web/src/components/LegacyStocktakeReview.tsx#LegacyStocktakeReview": 9
-    },
+    "frontend_component_use_state": {},
     "mini_app_wxss_lines": {},
     "java_method_lines": {
       "market-app/src/main/java/com/yifulu/market/app/LocalServer.java#LocalServer.main(String[])": 166,
-      "market-app/src/main/java/com/yifulu/market/app/RuntimeWiring.java#RuntimeWiring.<init>(Map<String,String>,DataSource,WechatShippingPort,DiagnosticLogPort)": 158,
       "market-case/src/main/java/com/yifulu/market/cases/ReadAccessPolicy.java#ReadAccessPolicy.buildMatrix()": 99,
       "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/RecordJsonCodec.java#RecordJsonCodec.Parser.value(int)": 77,
       "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/RecordJsonCodec.java#RecordJsonCodec.convertType(Object,Type,boolean)": 134,
-      "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/RecordJsonCodec.java#RecordJsonCodec.write(Object,StringBuilder,int)": 76,
-      "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/SnapshotUpcasters.java#SnapshotUpcasters.defaults()": 74
+      "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/json/RecordJsonCodec.java#RecordJsonCodec.write(Object,StringBuilder,int)": 76
     },
     "java_control_depth": {},
     "java_business_map": {
       "market-case/src/main/java/com/yifulu/market/cases/DashboardQueryService.java": 3,
-      "market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java": 1,
       "market-case/src/main/java/com/yifulu/market/cases/QueryFacade.java": 1,
-      "market-case/src/main/java/com/yifulu/market/cases/ResourceListEnricher.java": 3,
+      "market-case/src/main/java/com/yifulu/market/cases/ResourceListEnricher.java": 2,
       "market-trigger/src/main/java/com/yifulu/market/trigger/PublicRouteHandler.java": 1
     },
     "java_magic_string": {}

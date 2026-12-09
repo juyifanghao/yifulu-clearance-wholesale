@@ -220,7 +220,7 @@ public final class EvidenceCases {
                 }
             }
             if (!allowed && purpose.isInvoice()) {
-                allowed = InvoiceDocumentBindings.deliveredInvoice(tx, runtime.codec(), evidence)
+                allowed = InvoiceDocumentBindings.deliveredInvoice(tx, evidence)
                         .filter(invoice -> invoice.ownerId().equals(actor.userId()) || authorization.hasMerchantAny(tx,
                                 actor, invoice.merchantId(), Set.of(PermissionCatalog.MERCHANT_ORDER_READ)))
                         .isPresent();

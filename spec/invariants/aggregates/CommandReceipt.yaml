@@ -11,10 +11,10 @@ states:
     source: market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:392-418
   - name: WaybillPending
     description: 电子面单取号两阶段协议中间态（resultType=WaybillPending），先落意图再事务外调用承运商取号
-    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:179-182
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:176-179
   - name: WaybillResult
     description: 电子面单取号两阶段协议终态（resultType=WaybillResult），固化承运商返回面单结果供幂等重放
-    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:204-210
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:201-207
 terminal:
   - COMMITTED
   - WaybillResult
@@ -30,13 +30,13 @@ transitions:
     trigger_type: command
     trigger: ISSUE_WAYBILL
     guard: 订单已付可发货、无售后冻结、未存在同键回执；第一阶段短事务先落 WaybillPending 意图
-    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:155-183
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:155-180
   - from: WaybillPending
     to: WaybillResult
     trigger_type: command
     trigger: ISSUE_WAYBILL
     guard: 事务外调用 WaybillPort.create 成功返回后，第二阶段短事务 CAS 升级为 WaybillResult
-    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:204-210
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:201-207
 exits:
   WaybillPending:
     success:

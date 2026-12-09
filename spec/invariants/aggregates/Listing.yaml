@@ -36,62 +36,38 @@ transitions:
     to: PUBLISHED
     trigger_type: command
     trigger: LISTING_REVIEW
-    guard: 平台独立审核员（非商家成员），approve=true，expectedContentVersion 匹配当前内容版本，商家/类目/供应商/有效期有效；同步通过历史待复核成色并写 ReviewRecord
-    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:70-130
+    guard: 平台独立审核员（非商家成员），approve=true，expectedContentVersion 匹配当前内容版本，商家/类目/供应商/有效期有效，写 ReviewRecord
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:70-127
   - from: PENDING_REVIEW
     to: REJECTED
     trigger_type: command
     trigger: LISTING_REVIEW
     guard: 平台独立审核员，approve=false 且 expectedContentVersion 匹配当前内容版本，填写驳回理由并写 ReviewRecord
-    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:70-130
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:70-127
   - from: PUBLISHED
     to: SUSPENDED
     trigger_type: command
     trigger: LISTING_SUSPEND
     guard: 商家编辑权限或平台独立商品管理员填写下架理由
-    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:175-195
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:159-179
   - from: PUBLISHED
     to: SUSPENDED
     trigger_type: internal
     trigger: AfterSalesReturnFlow.suspendClearanceListingsOnReturn
     guard: 清仓退货退款确认时自动下架对应 PUBLISHED 清仓挂牌，要求重新核验成色后送审
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:190-205
-  - from: PUBLISHED
-    to: SUSPENDED
-    trigger_type: internal
-    trigger: InventoryCases.restartConditionReview
-    guard: INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT 或 INVENTORY_RECORD_LEGACY_STOCKTAKE 找回清仓实物时自动下架在售挂牌并递增批次内容版本等待重审成色
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:134-146
-  - from: PENDING_REVIEW
-    to: SUSPENDED
-    trigger_type: internal
-    trigger: InventoryCases.restartConditionReview
-    guard: INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT（!listing.isSuspended()）或 INVENTORY_RECORD_LEGACY_STOCKTAKE 找回清仓实物时自动下架待审挂牌至 SUSPENDED 并递增批次内容版本
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:134-146
-  - from: REJECTED
-    to: SUSPENDED
-    trigger_type: internal
-    trigger: InventoryCases.restartConditionReview
-    guard: INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT（!listing.isSuspended()）或 INVENTORY_RECORD_LEGACY_STOCKTAKE 找回清仓实物时将驳回挂牌置为 SUSPENDED 并递增批次内容版本
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:134-146
-  - from: SUSPENDED
-    to: SUSPENDED
-    trigger_type: internal
-    trigger: InventoryCases.restartConditionReview
-    guard: INVENTORY_RECORD_LEGACY_STOCKTAKE 盘点找回清仓实物时无条件调用 restartConditionReview（InventoryCases.java:464），即使已处 SUSPENDED 仍递增 contentVersion 与 version 落库维持 SUSPENDED
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:134-146
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:153-168
   - from: REJECTED
     to: PENDING_REVIEW
     trigger_type: command
     trigger: LISTING_RESUBMIT
     guard: 商家编辑权限，板块/商家/类目/供应商/有效期有效且 TAKE_ALL 未售出，绑定最新内容版本重送审核
-    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:197-242
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:181-226
   - from: SUSPENDED
     to: PENDING_REVIEW
     trigger_type: command
     trigger: LISTING_RESUBMIT
     guard: 商家编辑权限，校验同上，绑定最新内容版本重送审核
-    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:197-242
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:181-226
   - from: PENDING_REVIEW
     to: PENDING_REVIEW
     trigger_type: command
@@ -226,4 +202,5 @@ exits:
     abandon:
       status: DEFINED
       target: SUSPENDED
-      mechanism: 保持 SUSPENDED 长期停售即可（历史清仓盘点找回实物时可持久化刷新 contentVersion 并维持 SUSPENDED）
+      stay_mode: quiescent_archive
+      mechanism: 保持 SUSPENDED 长期停售即可

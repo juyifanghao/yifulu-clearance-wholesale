@@ -234,7 +234,6 @@ public final class CheckoutCases {
         Instant expiry = initialExpiry;
         Merchant merchant = scope.merchant();
         Listing listing = scope.listings().get(0);
-        LegacyStockReview.requireSaleAllowed(tx, tx.get(InventoryItem.class, listing.stockId()));
         ClearanceLot lot = tx.get(ClearanceLot.class, listing.targetId());
         merchant.sell(lot.category());
         CommandValidation validation = runtime.validation();
@@ -551,7 +550,6 @@ public final class CheckoutCases {
             Map<String, Set<String>> stocktakeCandidates,
             Map<String, Integer> reservedQuantityByStockId) {
         InventoryItem item = inventory.lockForReservation(stockId);
-        LegacyStockReview.requireSaleAllowed(tx, item);
         var listings = new ArrayList<Listing>(stockLines.size());
         long totalQuantity = 0L;
         for (OrderLine line : stockLines) {

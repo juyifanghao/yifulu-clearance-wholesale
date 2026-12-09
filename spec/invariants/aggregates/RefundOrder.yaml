@@ -45,7 +45,7 @@ transitions:
     trigger_type: command
     trigger: REFUND_CONFIRM
     guard: 仅限 BANK 或非 live TEST 渠道，独立财务双人复核（!= ownerId, != merchantMember, != requestedBy），金额精确匹配并声明 unique_claim(refundProvider)
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:66-103
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:64-101
   - from: REQUESTED
     to: EXECUTING
     trigger_type: endpoint
@@ -139,7 +139,7 @@ transitions:
     trigger_type: command
     trigger: REFUND_CANCEL
     guard: 独立财务取消尚未发往渠道的退款申请，释放订单退款预算并关闭关联售后单
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:105-149
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:103-147
   - from: ABNORMAL
     to: CANCELLED
     trigger_type: command

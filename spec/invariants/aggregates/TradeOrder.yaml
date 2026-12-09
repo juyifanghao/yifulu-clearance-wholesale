@@ -147,7 +147,7 @@ transitions:
     trigger_type: command
     trigger: SHIPMENT_CREATE
     guard: 商家发货或准备门店自提时调用 order.ship(quantities) 累加 shipped 数量并落库，维持 ACTIVE
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:159-183
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:145-169
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command
@@ -165,7 +165,7 @@ transitions:
     trigger_type: command
     trigger: SHIPMENT_RECEIVE
     guard: 买家部分确认收货调用 order.receiveDelta(...) 累加 received 后尚未全行对齐（!complete），落库维持 ACTIVE
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:285-291
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:247-253
   - from: ACTIVE
     to: COMPLETED
     trigger_type: command
@@ -177,13 +177,13 @@ transitions:
     trigger_type: command
     trigger: SHIPMENT_PICKUP
     guard: 门店自提部分核销调用 order.receiveDelta(...) 累加 received 后尚未全行对齐（!complete），落库维持 ACTIVE
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:233-236
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:230-233
   - from: ACTIVE
     to: COMPLETED
     trigger_type: command
     trigger: SHIPMENT_PICKUP
     guard: 门店自提核销完成后满足整单完结条件
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:233-236
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:230-233
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command
@@ -228,38 +228,6 @@ transitions:
     trigger: AfterSalesRefundFlow.applyRefundFact
     guard: 签收完成后部分售后退款确认（refunded < totalCents 或尚存待归属历史退款 pendingAttribution），AfterSalesRefundFlow.settleAfterSalesRefund 无条件 tx.save 更新 refundBudget 并维持 COMPLETED
     source: market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:222-229
-  - from: ACTIVE
-    to: COMPLETED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员解除历史退款 pendingAttribution 后，全行已收货与已退数量对齐且未全额退款，驱动订单收敛至 COMPLETED
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:160-162
-  - from: ACTIVE
-    to: CLOSED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员解除最后一笔 pendingAttribution 且累计已退等于 totalCents，驱动订单收敛至 CLOSED
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:160-162
-  - from: COMPLETED
-    to: CLOSED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    terminal_exception: true
-    terminal_exception_reason: 解除历史已付退款 pendingAttribution 且累计已退等于 totalCents 时，将已完成订单收敛至全额退款终态 CLOSED
-    guard: 平台独立仲裁员解除最后一笔 pendingAttribution 且累计已退等于 totalCents，由 COMPLETED 收口至 CLOSED
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:160-162
-  - from: ACTIVE
-    to: ACTIVE
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员核实历史退款归属后仍存在未对齐件数或剩余待归属，更新 refundBudget 并维持 ACTIVE
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:160-162
-  - from: COMPLETED
-    to: COMPLETED
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员对已完成订单补录历史部分退款归属且累计已退未达 totalCents，更新 refundBudget 并维持 COMPLETED
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:160-162
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command

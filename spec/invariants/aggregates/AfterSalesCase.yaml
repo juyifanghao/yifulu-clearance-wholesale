@@ -114,13 +114,13 @@ transitions:
     trigger_type: internal
     trigger: AfterSalesRefundFlow.settleAfterSalesRefund
     guard: 关联 RefundOrder 经 REFUND_CONFIRM / 微信成功回执 / WECHAT_REFUND_ABNORMAL_RESOLVE 确认退款事实
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:250-294
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:248-288
   - from: REFUNDING
     to: CLOSED
     trigger_type: command
     trigger: REFUND_CANCEL
     guard: 独立财务取消可取消的关联 RefundOrder，同步释放订单 RefundBudget 并关闭售后单
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:120-131
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:118-129
   - from: APPLIED
     to: CLOSED
     trigger_type: command
@@ -169,20 +169,8 @@ transitions:
     to: REFUNDED
     trigger_type: command
     trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 平台独立仲裁员补录历史无目标仅退款的履约来源归属（不改变 REFUNDED 状态）
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:122-178
-  - from: REFUNDED
-    to: REFUNDED
-    trigger_type: command
-    trigger: SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND
-    guard: 平台独立仲裁员将历史无目标仅退款归属至特定包裹明细，调用 reviewHistoricalParcel 落库留痕（不改变 REFUNDED 状态）
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:342-343
-  - from: REFUNDED
-    to: REFUNDED
-    trigger_type: command
-    trigger: SHIPMENT_RECEIVE
-    guard: 买家签收唯一可归属在途包裹时自动将历史无目标仅退款归属至该包裹，调用 afterSalesCase.reviewHistoricalParcel 落库留痕（维持 REFUNDED）
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:273-280
+    guard: 已退役的历史售后退款来源归属命令：保留独立仲裁鉴权与入参校验，业务层固定返回 HISTORICAL_REFUND_QUANTITY_EXCEEDED（不改变 REFUNDED 状态）
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:123-141
 exits:
   APPLIED:
     success:

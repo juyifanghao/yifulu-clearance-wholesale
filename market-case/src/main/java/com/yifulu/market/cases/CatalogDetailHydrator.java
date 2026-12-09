@@ -42,8 +42,6 @@ final class CatalogDetailHydrator {
     private static final String AVAILABILITY_RESERVED = "RESERVED";
     private static final String AVAILABILITY_SOLD_OUT = "SOLD_OUT";
 
-    record LegacyAvailability(InventoryItem stock, int rowIndex) {}
-
     private record BaseCatalogFields(
             String id,
             String scene,
@@ -280,13 +278,8 @@ final class CatalogDetailHydrator {
         Merchant merchant = tx.get(Merchant.class, listing.merchantId());
         require(merchant.stateEnum() == MerchantState.ACTIVE, CommonErrorCode.NOT_FOUND);
         validation.requireSellerTypeAllowed(merchant.sellerType());
-        var legacyAvailability = new ArrayList<LegacyAvailability>(1);
-        CatalogItemView view = publicView(tx, listing, 0, legacyAvailability);
-        require(view != null, CommonErrorCode.NOT_FOUND);
-        var single = new ArrayList<CatalogItemView>(1);
-        single.add(view);
-        applyLegacyAvailability(tx, single, legacyAvailability);
-        CatalogItemView hydrated = single.get(0);
+        CatalogItemView hydrated = publicView(tx, listing);
+        require(hydrated != null, CommonErrorCode.NOT_FOUND);
         List<CatalogQueryService.PickupPointView> pickupPoints = enabledPickupPoints(tx, listing.merchantId());
         if (hydrated instanceof CatalogItemView.WholesaleView wholesale) {
             return wholesale.withDetailAttachments(
@@ -295,8 +288,7 @@ final class CatalogDetailHydrator {
         return ((CatalogItemView.ClearanceView) hydrated).withPickupPoints(pickupPoints);
     }
 
-    CatalogItemView publicView(
-            ReadRepository tx, Listing listing, int rowIndex, List<LegacyAvailability> legacyAvailability) {
+    CatalogItemView publicView(ReadRepository tx, Listing listing) {
         if (listing.stateEnum() != ListingState.PUBLISHED || !runtime.settings().isSceneEnabled(listing.scene())) {
             return null;
         }
@@ -319,24 +311,9 @@ final class CatalogDetailHydrator {
                 stock.available(),
                 availabilityState(stock));
         if (listing.sceneEnum() == MarketScene.CLEARANCE) {
-            return hydrateClearanceView(tx, listing, merchant, stock, base, rowIndex, legacyAvailability);
+            return hydrateClearanceView(tx, listing, merchant, base);
         }
         return hydrateWholesaleView(tx, listing, merchant, stock, base);
-    }
-
-    void applyLegacyAvailability(
-            ReadRepository tx, List<CatalogItemView> views, List<LegacyAvailability> candidates) {
-        if (candidates.isEmpty()) {
-            return;
-        }
-        var paused = LegacyStockReview.pausedStockIds(
-                tx, candidates.stream().map(LegacyAvailability::stock).toList());
-        for (var candidate : candidates) {
-            if (paused.contains(candidate.stock().id())) {
-                int idx = candidate.rowIndex();
-                views.set(idx, views.get(idx).withPausedAvailability());
-            }
-        }
     }
 
     List<CatalogQueryService.PickupPointView> enabledPickupPoints(ReadRepository tx, String merchantId) {
@@ -375,10 +352,7 @@ final class CatalogDetailHydrator {
             ReadRepository tx,
             Listing listing,
             Merchant merchant,
-            InventoryItem stock,
-            BaseCatalogFields base,
-            int rowIndex,
-            List<LegacyAvailability> legacyAvailability) {
+            BaseCatalogFields base) {
         var lot = tx.get(ClearanceLot.class, listing.targetId());
         if (listing.contentVersion() != lot.version()
                 || !runtime.now().isBefore(lot.expiresAt())
@@ -386,9 +360,6 @@ final class CatalogDetailHydrator {
                 || !runtime.validation().categoryAllowed(tx, lot.category(), MarketScene.CLEARANCE.name())
                 || !dropshipSupplierActive(tx, listing.merchantId(), lot.fulfillmentMode(), lot.supplierId())) {
             return null;
-        }
-        if (stock.legacySnapshot() && !stock.replenishable()) {
-            legacyAvailability.add(new LegacyAvailability(stock, rowIndex));
         }
         var publicAssets = lot.assets().stream()
                 .map(asset -> new CatalogItemView.PublicAssetView(asset.name(), asset.quantity(), asset.unit()))

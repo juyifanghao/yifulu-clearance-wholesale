@@ -211,8 +211,8 @@ commands:
     makerChecker: true
     makerCheckerExcludes: [owner, merchant_member]
     resourceOwnership: 需 PLATFORM_AFTERSALES_DECIDE 且非买家本人、非该商家成员（SELF_ARBITRATION_FORBIDDEN）
-    statePreconditions: 存在待归属历史退款数量且 evidenceId 属于售后举证
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:122-178
+    statePreconditions: 已退役命令：鉴权放行后业务层固定返回 HISTORICAL_REFUND_QUANTITY_EXCEEDED
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:123-141
     replayGuard: receiptGuard
 
   - id: REFUND_REQUEST
@@ -251,7 +251,7 @@ commands:
     makerCheckerExcludes: [owner, merchant_member, requester]
     resourceOwnership: 需 PLATFORM_PAYMENT_VERIFY，且满足双人复核（非买家、非商家成员、非退款发起人 requestedBy）
     statePreconditions: 领域层允许活跃非终态（REQUESTED/EXECUTING/UNKNOWN/ABNORMAL，BANK/TEST 常规为 REQUESTED），原渠道为 BANK 或非生产 TEST，金额与退款单一致
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:66-103
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:64-101
     replayGuard: receiptGuard
 
   - id: REFUND_CANCEL
@@ -266,7 +266,7 @@ commands:
     makerCheckerExcludes: [owner, merchant_member]
     resourceOwnership: 需 PLATFORM_PAYMENT_VERIFY，且非买家本人、非该商家成员（MAKER_CHECKER_REQUIRED）
     statePreconditions: 退款单处于可撤销状态（REQUESTED 或 providerStatus==CLOSED 的 ABNORMAL 态）
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:105-149
+    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:103-147
     replayGuard: receiptGuard
 
   # --- 看货预约（AppointmentCases）---
@@ -489,7 +489,7 @@ commands:
         makerCheckerExcludes: [merchant_member]
     resourceOwnership: 按挂牌场景校验 PLATFORM_CLEARANCE_REVIEW 或 PLATFORM_WHOLESALE_REVIEW，禁止该商家成员自审（SELF_APPROVAL_FORBIDDEN）
     statePreconditions: 挂牌处于 PENDING_REVIEW、expectedContentVersion 匹配、商家为 ACTIVE
-    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:70-130
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:70-127
     replayGuard: guard
 
   - id: LISTING_SUSPEND
@@ -513,7 +513,7 @@ commands:
         makerCheckerExcludes: [platform_path_merchant_member]
     resourceOwnership: 商家按场景持 MERCHANT_CLEARANCE_EDIT/MERCHANT_WHOLESALE_EDIT，或平台持 PLATFORM_CATALOG_MANAGE（平台路径禁止该商家成员自操）
     statePreconditions: 挂牌处于 PUBLISHED 状态且原因非空
-    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:175-195
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:159-179
     replayGuard: guard
 
   - id: LISTING_RESUBMIT
@@ -534,7 +534,7 @@ commands:
         permissions: [MERCHANT_WHOLESALE_EDIT]
     resourceOwnership: 挂牌所属商家按场景须授予操作人 MERCHANT_CLEARANCE_EDIT 或 MERCHANT_WHOLESALE_EDIT
     statePreconditions: 挂牌处于 REJECTED/SUSPENDED、板块启用、商家 ACTIVE、清仓未过期未售罄
-    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:197-242
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:181-226
     replayGuard: guard
 
   # --- 证据上传与对账（EvidenceCases / ReconciliationCases）---
@@ -698,7 +698,7 @@ commands:
     makerChecker: false
     resourceOwnership: 库存项所属商家须授予操作人 MERCHANT_INVENTORY_ADJUST
     statePreconditions: 商家为 ACTIVE、expectedVersion 匹配、整批清仓不可扣减库存、调整后在库不低于预占
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:513-547
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:110-144
     replayGuard: guard
 
   - id: INVENTORY_VERIFY_LEGACY_RESTOCK_UNIT
@@ -712,8 +712,8 @@ commands:
     makerChecker: true
     makerCheckerExcludes: [owner, merchant_member]
     resourceOwnership: 需 PLATFORM_AFTERSALES_DECIDE 且非售后买家、非该商家成员（SELF_ARBITRATION_FORBIDDEN）
-    statePreconditions: 售后单须为历史返仓来源且 REFUNDED，库存存在冻结历史返仓额度，凭证归属操作人
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:71-132
+    statePreconditions: 已退役命令：鉴权放行后业务层固定返回 NOT_LEGACY_RESTOCK_SOURCE
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:48-59
     replayGuard: guard
 
   - id: INVENTORY_RECORD_LEGACY_STOCKTAKE
@@ -727,8 +727,8 @@ commands:
     makerChecker: true
     makerCheckerExcludes: [owner, merchant_member]
     resourceOwnership: 需 PLATFORM_AFTERSALES_DECIDE、非该商家成员且满足独立盘点人要求（非购买过该库存商品的买家）
-    statePreconditions: 库存 expectedVersion 匹配、实拍凭证归属操作人且用途为 AFTERSALES、存在历史返仓/盘点场景
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:439-479
+    statePreconditions: 已退役命令：鉴权放行后业务层固定返回 NO_LEGACY_STOCK_REVIEW
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:62-73
     replayGuard: guard
 
   - id: INVENTORY_VERIFY_LEGACY_FULFILLMENT
@@ -742,8 +742,8 @@ commands:
     makerChecker: true
     makerCheckerExcludes: [owner, merchant_member]
     resourceOwnership: 需 PLATFORM_AFTERSALES_DECIDE、非商家成员、非订单买家，且订单行归属该 stockId 与同商家
-    statePreconditions: 库存存在待核验历史履约记录、expectedVersion 匹配、凭证归属操作人
-    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:481-511
+    statePreconditions: 已退役命令：鉴权放行后业务层固定返回 NO_PENDING_LEGACY_FULFILLMENT
+    source: market-case/src/main/java/com/yifulu/market/cases/InventoryCases.java:76-88
     replayGuard: guard
 
   # --- 发票管理（InvoiceCases）---
@@ -1190,7 +1190,7 @@ commands:
     makerChecker: false
     resourceOwnership: 订单所属商家须授予操作人 MERCHANT_ORDER_SHIP
     statePreconditions: 订单处于 ACTIVE（已实付）且有待发数量、同包裹履约主体一致
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:73-81
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:62-70
     replayGuard: guard
 
   - id: SHIPMENT_RECEIVE
@@ -1204,7 +1204,7 @@ commands:
     makerChecker: false
     resourceOwnership: 发货单必须属于当前买家本人（shipment.ownerId == actor.userId）
     statePreconditions: 订单 ACTIVE、累计签收数合法且不超发
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:244-296
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-258
     replayGuard: guard
 
   - id: SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND
@@ -1218,8 +1218,8 @@ commands:
     makerChecker: true
     makerCheckerExcludes: [owner, merchant_member]
     resourceOwnership: 需 PLATFORM_AFTERSALES_DECIDE 且非发货单买家、非该商家成员（SELF_ARBITRATION_FORBIDDEN）
-    statePreconditions: 存在未归属在途历史退款记录
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:298-350
+    statePreconditions: 已退役命令：鉴权放行后业务层固定返回 HISTORICAL_REFUND_QUANTITY_EXCEEDED
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:261-279
     replayGuard: guard
 
   - id: SHIPMENT_PICKUP
@@ -1233,7 +1233,7 @@ commands:
     makerChecker: false
     resourceOwnership: 自提发货单所属商家须授予操作人 MERCHANT_PICKUP_VERIFY（路由与用例双重校验）
     statePreconditions: 自提单处于 READY 未过期且 8 位提货码匹配（含防爆破限流）
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:205-253
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:202-249
     replayGuard: guard
 
   - id: SHIPMENT_EXTEND_PICKUP
@@ -1247,7 +1247,7 @@ commands:
     makerChecker: false
     resourceOwnership: 自提发货单所属商家须授予操作人 MERCHANT_ORDER_SHIP
     statePreconditions: 自提单处于 READY 且新截止时间晚于当前/原截止时间
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:79-95
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:78-92
     replayGuard: guard
 
   - id: SHIPMENT_CORRECT_TRACKING
@@ -1261,7 +1261,7 @@ commands:
     makerChecker: false
     resourceOwnership: 商家持 MERCHANT_ORDER_SHIP，或代发发货单对应的活跃供应商成员（shipment.supplierId）
     statePreconditions: 履约方式为 SHIP、发货单处于 SHIPPED 态（不含 READY/PARTIALLY_RECEIVED）、尚未更正过单号（最多纠错一次）且新承运商/编码/单号与原值不同
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:101-132
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:90-121
     replayGuard: guard
 
   - id: DISPATCH_SHIP
@@ -1310,7 +1310,7 @@ commands:
         permissions: []
     resourceOwnership: 商家路径校验 merchantId 的 MERCHANT_ORDER_SHIP 且 order.merchantId == merchantId；供应商路径校验活跃供应商成员且 dispatch.supplierId == supplierId
     statePreconditions: 电子面单适配器已配置、订单 PAID/ACTIVE/SHIP、无冻结售后且尚有未发件数
-    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:155-276
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:155-273
     replayGuard: custom
 
   - id: SUPPLIER_API_SHIP

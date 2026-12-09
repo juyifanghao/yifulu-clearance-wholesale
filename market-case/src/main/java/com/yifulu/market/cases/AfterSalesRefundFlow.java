@@ -25,13 +25,11 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.domain.trade.service.RefundFulfillmentAllocation;
 import com.yifulu.market.types.Checks;
 import java.time.Instant;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -258,8 +256,7 @@ final class AfterSalesRefundFlow {
         require(afterSalesCase.orderId().equals(order.id()) && afterSalesCase.ownerId().equals(order.ownerId())
                 && afterSalesCase.merchantId().equals(order.merchantId()), PaymentErrorCode.REFUND_FACT_MISMATCH);
         Map<String, Integer> confirmedQuantities = afterSalesCase.allocation().quantities();
-        AfterSalesSettlementPlan plan = resolveAfterSalesSettlementPlan(
-                tx, order, afterSalesCase, confirmedQuantities, effectiveRefundedAt);
+        AfterSalesSettlementPlan plan = resolveAfterSalesSettlementPlan(tx, order, afterSalesCase);
         // 退货退款仅记入待质检返仓配额，不自动恢复已签收库存；仅退款按未出库/未核销自提数量原位返额。
         returnFlow.recordReturnAllowance(tx, order, afterSalesCase.typeEnum().isReturnRefund()
                 ? confirmedQuantities
@@ -267,13 +264,10 @@ final class AfterSalesRefundFlow {
         if (afterSalesCase.typeEnum().isReturnRefund()) {
             returnFlow.suspendClearanceListingsOnReturn(tx, recordingActor, order, confirmedQuantities);
         }
-        AfterSalesCase.ParcelRefundFact settledParcelFact = plan.parcelFact() != null
-                ? plan.parcelFact().settled(plan.fulfillment().inTransitByLine(), plan.inTransitByShipment())
-                : null;
         RefundBudget confirmedBudget = order.refundBudget().confirm(
                 afterSalesCase.allocation(),
                 plan.fulfillment().unshippedByLine(),
-                plan.fulfillment().inTransitByLine()).withPending(afterSalesCase.id(), plan.pending());
+                plan.fulfillment().inTransitByLine());
         applyShipmentRefundSettlement(
                 tx, recordingActor, order, plan.inTransitByShipment(), plan.fulfillment().cancelledByShipment());
         TradeOrder updatedOrder = returnFlow.applyWithRemainingSources(tx, order, confirmedBudget,
@@ -288,7 +282,7 @@ final class AfterSalesRefundFlow {
                 AfterSalesState.REFUNDED,
                 externalReference);
         tx.save(afterSalesCase.refunded(entry)
-                .withSettlementFacts(settledParcelFact, plan.fulfillment().unshippedByLine()),
+                .withSettlementFacts(null, plan.fulfillment().unshippedByLine()),
                 afterSalesCase.version());
         return updatedOrder;
     }
@@ -296,59 +290,36 @@ final class AfterSalesRefundFlow {
     private AfterSalesSettlementPlan resolveAfterSalesSettlementPlan(
             Repository tx,
             TradeOrder order,
-            AfterSalesCase afterSalesCase,
-            Map<String, Integer> confirmedQuantities,
-            Instant effectiveRefundedAt) {
+            AfterSalesCase afterSalesCase) {
         if (!afterSalesCase.typeEnum().isRefundOnly()) {
             return AfterSalesSettlementPlan.empty();
         }
         AfterSalesCase.RefundTarget target = afterSalesCase.refundTarget();
-        List<Shipment> shipments = OrderShipments.list(tx, order);
-        AfterSalesCase.ParcelRefundFact parcelFact = order.delivery().method() == DeliveryMethod.SHIP
-                ? OrderShipments.captureRefundFact(tx, order, afterSalesCase, effectiveRefundedAt,
-                        target == null ? confirmedQuantities.keySet() : target.inTransit().keySet(), shipments)
-                : null;
-        if (target == null) {
-            HistoricalRefundAllocation historical = HistoricalRefundAllocation.plan(
-                    tx, runtime.codec(), order, afterSalesCase, shipments,
-                    AfterSalesCases.listOpenCasesForOrder(tx, order), parcelFact);
-            return new AfterSalesSettlementPlan(
-                    historical.fulfillment(),
-                    new TreeMap<>(historical.parcels()),
-                    new TreeMap<>(historical.pending()),
-                    parcelFact);
-        }
-        return resolveReservedRefundOnlyPlan(tx, order, afterSalesCase, target, parcelFact);
+        require(target != null, AfterSalesErrorCode.HISTORICAL_REFUND_TARGET_UNRESOLVED);
+        return resolveReservedRefundOnlyPlan(tx, order, afterSalesCase, target);
     }
 
     private AfterSalesSettlementPlan resolveReservedRefundOnlyPlan(
             Repository tx,
             TradeOrder order,
             AfterSalesCase afterSalesCase,
-            AfterSalesCase.RefundTarget target,
-            AfterSalesCase.ParcelRefundFact parcelFact) {
+            AfterSalesCase.RefundTarget target) {
         RefundFulfillmentAllocation reservedFulfillment = returnFlow.settleReservedPreReceipt(tx, order,
                 afterSalesCase);
         var inTransitByLine = new TreeMap<String, Integer>(target.inTransit());
         var inTransitByShipment = new TreeMap<String, Map<String, Integer>>();
-        var pending = new TreeMap<String, RefundBudget.PendingLine>();
         for (Map.Entry<String, Integer> entry : target.inTransit().entrySet()) {
             String line = entry.getKey();
             String shipmentId = target.shipmentByLine().get(line);
-            if (parcelFact != null && !parcelFact.includes(line, shipmentId)) {
-                inTransitByLine.remove(line);
-                pending.put(line, RefundBudget.PendingLine.conflicting(entry.getValue()));
-            } else if (parcelFact == null || !parcelFact.unordered().contains(shipmentId)) {
-                inTransitByShipment.computeIfAbsent(shipmentId, ignored -> new TreeMap<>())
-                        .put(line, entry.getValue());
-            }
+            inTransitByShipment.computeIfAbsent(shipmentId, ignored -> new TreeMap<>())
+                    .put(line, entry.getValue());
         }
         RefundFulfillmentAllocation resolvedFulfillment = new RefundFulfillmentAllocation(
                 reservedFulfillment.unshippedByLine(),
                 inTransitByLine,
                 reservedFulfillment.cancelledPickupByLine(),
                 reservedFulfillment.cancelledByShipment());
-        return new AfterSalesSettlementPlan(resolvedFulfillment, inTransitByShipment, pending, parcelFact);
+        return new AfterSalesSettlementPlan(resolvedFulfillment, inTransitByShipment);
     }
 
     private void applyShipmentRefundSettlement(
@@ -415,11 +386,9 @@ final class AfterSalesRefundFlow {
 
     private record AfterSalesSettlementPlan(
             RefundFulfillmentAllocation fulfillment,
-            Map<String, Map<String, Integer>> inTransitByShipment,
-            Map<String, RefundBudget.PendingLine> pending,
-            AfterSalesCase.ParcelRefundFact parcelFact) {
+            Map<String, Map<String, Integer>> inTransitByShipment) {
         private static AfterSalesSettlementPlan empty() {
-            return new AfterSalesSettlementPlan(RefundFulfillmentAllocation.empty(), Map.of(), Map.of(), null);
+            return new AfterSalesSettlementPlan(RefundFulfillmentAllocation.empty(), Map.of());
         }
     }
 }

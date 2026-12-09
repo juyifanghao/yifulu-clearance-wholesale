@@ -7,7 +7,6 @@ import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
 import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
-import com.yifulu.market.domain.aftersales.service.HistoricalParcelRefunds;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
@@ -57,8 +56,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Wave 3 W3-03 行为锁定特征测试：
  * 1) AfterSalesCases.review 锁序（驳回先锁订单再锁售后单、同意不锁订单）、终态释放预算与新旧回执重放鉴权；
- * 2) OrderShipments.refundBalance 在 missing=0、现代 fact、遗留混合场景下的精确懒加载仓储查询次数；
- * 3) HistoricalParcelRefunds.balance 异常守卫与锚定/弹性拆解边界。
+ * 2) OrderShipments.refundBalance 纯内存计算已分配与未分配在途退款余额，不触发仓储扫描。
  */
 class AfterSalesRefundComplexityBehaviorTest {
     private static final Instant FIXED_NOW = Instant.parse("2026-10-01T08:00:00Z");
@@ -159,113 +157,25 @@ class AfterSalesRefundComplexityBehaviorTest {
     }
 
     @Test
-    void refundBalancePreservesExactLazyRepositoryQueryCountsAcrossZeroModernAndLegacyCases() {
-        var codec = new RecordJsonCodec();
+    void refundBalanceComputesRemainingAndUnassignedWithoutRepositoryScans() {
         String buyerId = "buyer-q1";
         String merchantId = "mch-q1";
         String orderId = "ord-q1";
         String lineId = "line-q1";
         OrderLine line = sampleLine(lineId, 4, 40000L);
 
-        try (var memory = new MemoryUnitOfWork()) {
-            // 场景 A：missing == 0 -> 零仓储查询
-            var zeroOrder = buildOrderWithTransitRefunded(orderId, buyerId, merchantId, line, 1);
-            var bookedShipment = buildShipment("shp-zero", buyerId, merchantId, orderId, lineId, 4, Map.of(lineId, 1));
-            var countsA = new HashMap<String, Integer>();
-            TransitRefundBalance balA = memory.readOnly(tx -> OrderShipments.refundBalance(
-                    countingReadRepository(tx, countsA), codec, zeroOrder, List.of(bookedShipment), lineId));
-            assertEquals(0, balA.unassigned());
-            assertTrue(countsA.isEmpty(), "missing<=0 时不应触发任何仓储查询，实际: " + countsA);
+        var zeroOrder = buildOrderWithTransitRefunded(orderId, buyerId, merchantId, line, 1);
+        var bookedShipment = buildShipment("shp-zero", buyerId, merchantId, orderId, lineId, 4, Map.of(lineId, 1));
+        TransitRefundBalance balA = OrderShipments.refundBalance(zeroOrder, List.of(bookedShipment), lineId);
+        assertEquals(0, balA.unassigned());
+        assertEquals(Map.of("shp-zero", 3), balA.remainingByShipment());
 
-            // 场景 B：现代 parcelRefundFact 案件 -> 仅 1 次 query(AfterSalesCase)，零 ReviewRecord/RefundOrder/OutboxEvent
-            var modernOrder = buildOrderWithTransitRefunded("ord-mod", buyerId, merchantId, line, 1);
-            var modernShip = buildShipment("shp-mod-1", buyerId, merchantId, "ord-mod", lineId, 4, Map.of());
-            var modernFact = new AfterSalesCase.ParcelRefundFact(
-                    FIXED_NOW, Map.of(lineId, 1), Map.of(lineId, Set.of("shp-mod-1")), Set.of(), Map.of());
-            var modernCase = buildRefundedCase(
-                    "as-mod-1", buyerId, merchantId, "ord-mod", lineId, 1, null, modernFact);
-            memory.transact(tx -> {
-                tx.save(modernCase, -1);
-                return null;
-            });
-            var countsB = new HashMap<String, Integer>();
-            TransitRefundBalance balB = memory.readOnly(tx -> OrderShipments.refundBalance(
-                    countingReadRepository(tx, countsB), codec, modernOrder, List.of(modernShip), lineId));
-            assertFalse(balB.unknown());
-            assertEquals(1, balB.unassigned());
-            assertEquals(Map.of("as-mod-1", Map.of("shp-mod-1", 1)), balB.proven());
-            assertEquals(Map.of("query:AfterSalesCase", 1), countsB);
-
-            // 场景 C：2 笔历史无 fact/无 target 混合案件 ->
-            // query(AfterSalesCase)=1, query(ReviewRecord)=1(复用缓存), find(RefundOrder)=2(每案1次), query(OutboxEvent)=1(复用缓存)
-            var legacyOrder = buildOrderWithTransitRefunded("ord-leg", buyerId, merchantId, line, 2);
-            var legacyShip1 = buildShipment("shp-leg-1", buyerId, merchantId, "ord-leg", lineId, 2, Map.of());
-            var legacyShip2 = buildShipment("shp-leg-2", buyerId, merchantId, "ord-leg", lineId, 2, Map.of());
-            var legacyCase1 = buildRefundedCase("as-leg-1", buyerId, merchantId, "ord-leg", lineId, 1, null, null);
-            var legacyCase2 = buildRefundedCase("as-leg-2", buyerId, merchantId, "ord-leg", lineId, 1, null, null);
-            memory.transact(tx -> {
-                tx.save(legacyCase1, -1);
-                tx.save(legacyCase2, -1);
-                tx.save(new RefundOrder("refund_as-leg-1", 0, buyerId, merchantId, "ord-leg", "pay_ord-leg",
-                        "as-leg-1", 10000L, "SUCCEEDED", "ext-1", FIXED_NOW.plusSeconds(60), "req", "app",
-                        FIXED_NOW.plusSeconds(60), FIXED_NOW.plusSeconds(60), "WECHAT", "SUCCESS"), -1);
-                tx.save(new RefundOrder("refund_as-leg-2", 0, buyerId, merchantId, "ord-leg", "pay_ord-leg",
-                        "as-leg-2", 10000L, "SUCCEEDED", "ext-2", FIXED_NOW.plusSeconds(120), "req", "app",
-                        FIXED_NOW.plusSeconds(120), FIXED_NOW.plusSeconds(120), "WECHAT", "SUCCESS"), -1);
-                tx.save(new OutboxEvent("evt-shp-1", 0, merchantId, OutboxEventType.GOODS_SHIPPED.eventCode(),
-                        Aggregate.typeCode(Shipment.class), "shp-leg-1", 0, "seller",
-                        FIXED_NOW.minusSeconds(120), Map.of("ownerId", buyerId), "SENT", 0, FIXED_NOW), -1);
-                tx.save(new OutboxEvent("evt-shp-2", 0, merchantId, OutboxEventType.GOODS_SHIPPED.eventCode(),
-                        Aggregate.typeCode(Shipment.class), "shp-leg-2", 0, "seller",
-                        FIXED_NOW.minusSeconds(60), Map.of("ownerId", buyerId), "SENT", 0, FIXED_NOW), -1);
-                return null;
-            });
-            var countsC = new HashMap<String, Integer>();
-            TransitRefundBalance balC = memory.readOnly(tx -> OrderShipments.refundBalance(
-                    countingReadRepository(tx, countsC), codec, legacyOrder, List.of(legacyShip1, legacyShip2),
-                    lineId));
-            assertFalse(balC.unknown());
-            assertEquals(2, balC.unassigned());
-            assertEquals(Map.of(
-                    "query:AfterSalesCase", 1,
-                    "query:ReviewRecord", 1,
-                    "find:RefundOrder", 2,
-                    "query:OutboxEvent", 1), countsC);
-        }
-    }
-
-    @Test
-    void historicalParcelRefundsBalanceGuardsInconsistentInputsAndSplitsAnchoredBookings() {
-        // 1) reviewed 超过总件数 (demand < 0) -> unknown
-        var overReviewed = new HistoricalParcelRefunds.Claim(
-                "as-1", 1, false, Map.of(), Set.of("p1"), Set.of("p1"), Map.of("p1", 2));
-        assertTrue(HistoricalParcelRefunds.balance(1, Map.of("p1", 2), Map.of("p1", 2), List.of(overReviewed))
-                .unknown());
-
-        // 2) booked 超过剩余未复核需求 (bound > demand) -> unknown
-        var overBooked = new HistoricalParcelRefunds.Claim(
-                "as-2", 2, false, Map.of("p1", 2, "p2", 1), Set.of("p1", "p2"), Set.of("p1", "p2"), Map.of());
-        assertTrue(HistoricalParcelRefunds.balance(2, Map.of("p1", 2, "p2", 2), Map.of(), List.of(overBooked))
-                .unknown());
-
-        // 3) otherPools < 0 (missing 超过总需求) -> unknown
-        var smallClaim = new HistoricalParcelRefunds.Claim(
-                "as-3", 1, false, Map.of(), Set.of("p1"), Set.of("p1"), Map.of());
-        assertTrue(HistoricalParcelRefunds.balance(2, Map.of("p1", 2), Map.of(), List.of(smallClaim)).unknown());
-
-        // 4) 边容量不足 -> unknown
-        var emptyEdges = new HistoricalParcelRefunds.Claim(
-                "as-4", 1, false, Map.of(), Set.of("p-missing"), Set.of(), Map.of());
-        assertTrue(HistoricalParcelRefunds.balance(1, Map.of("p1", 1), Map.of(), List.of(emptyEdges)).unknown());
-
-        // 5) 锚定包裹 + 弹性剩余拆分：p1 锚定 1 件 + 剩余 1 件可落 p1/p2
-        var splitClaim = new HistoricalParcelRefunds.Claim(
-                "as-5", 2, false, Map.of("p1", 1), Set.of("p1", "p2"), Set.of("p1", "p2"), Map.of());
-        TransitRefundBalance balanced = HistoricalParcelRefunds.balance(
-                2, Map.of("p1", 2, "p2", 1), Map.of(), List.of(splitClaim));
-        assertFalse(balanced.unknown());
-        assertEquals(Map.of("as-5", Map.of("p1", 2, "p2", 1)), balanced.possible());
-        assertEquals(Map.of("as-5", Map.of("p1", 2, "p2", 1)), balanced.proven());
+        var unbookedOrder = buildOrderWithTransitRefunded("ord-mod", buyerId, merchantId, line, 1);
+        var unbookedShip = buildShipment("shp-mod-1", buyerId, merchantId, "ord-mod", lineId, 4, Map.of());
+        TransitRefundBalance balB = OrderShipments.refundBalance(unbookedOrder, List.of(unbookedShip), lineId);
+        assertTrue(balB.unknown());
+        assertEquals(1, balB.unassigned());
+        assertEquals(Map.of("shp-mod-1", 4), balB.remainingByShipment());
     }
 
     private static void verifyLegacyPreTimelineReceiptReplay(

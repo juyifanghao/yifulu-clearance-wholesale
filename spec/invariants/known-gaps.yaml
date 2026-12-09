@@ -113,7 +113,7 @@ gaps:
     exit: timeout
     severity: P1
     summary: 快递包裹发出后缺少超时自动确认收货机制，买家不手动签收则包裹永久停留 SHIPPED
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:244-296
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-258
 
   - id: GAP-SHIPMENT-02
     aggregate: Shipment
@@ -121,7 +121,7 @@ gaps:
     exit: timeout
     severity: P1
     summary: 包裹部分签收后剩余件数缺少超时自动确认收货机制
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:244-296
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-258
 
   - id: GAP-SHIPMENT-03
     aggregate: Shipment
@@ -129,7 +129,7 @@ gaps:
     exit: timeout
     severity: P1
     summary: 自提单 pickupExpiresAt 过期后仅在核销/查码时报错 PICKUP_CODE_EXPIRED，无后台任务自动过期关闭，须商家延期或买家走售后退款
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:183-185
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:180-182
 
   - id: GAP-DISPATCH-01
     aggregate: FulfillmentDispatch
@@ -249,7 +249,7 @@ gaps:
     exit: timeout
     severity: P1
     summary: LogisticsQueryCases.issueWaybill 在承运商取号外呼异常/超时后，回执永久滞留 WaybillPending，缺少定时查单补偿或超时回收任务
-    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:179-210
+    source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:176-207
 
   - id: GAP-RECEIPT-02
     aggregate: CommandReceipt
@@ -297,7 +297,7 @@ gaps:
     exit: timeout
     severity: P2
     summary: 商品待审核挂牌缺少审核超时提醒或自动处理机制
-    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:70-130
+    source: market-case/src/main/java/com/yifulu/market/cases/ListingLifecycleCases.java:70-127
 
   - id: GAP-LISTING-02
     aggregate: Listing

@@ -212,67 +212,35 @@ transitions:
   - from: SYNCED
     to: PENDING
     trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    terminal_exception: true
-    terminal_exception_reason: 历史退款归属核实后若补齐整单发货完成条件，须同步重排最后一个已同步包裹的 is_all_delivered 上报
-    guard: 平台独立仲裁员核实历史退款归属触发 refreshLastShipmentAfterRefund，满足整单发货完成条件时重排终态上报
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:164-165
-  - from: FAILED
-    to: PENDING
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 历史退款归属核实触发 refreshLastShipmentAfterRefund，唯一未同步包裹处于 FAILED 时重排为 PENDING
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:164-165
-  - from: DEAD
-    to: PENDING
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 历史退款归属核实触发 refreshLastShipmentAfterRefund，唯一未同步包裹处于 DEAD（awaitingVerification && lastUploadAllDelivered==false）时重排为 PENDING
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:164-165
-  - from: PENDING
-    to: PENDING
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 历史退款归属核实触发 refreshLastShipmentAfterRefund，对未分类 PENDING(uploadInProgress) 执行 recordPartialAttempt() 或对唯一未同步普通 PENDING 执行 requeueFinalDelivery(now)，持久化维持 PENDING（version+1）
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:164-165
-  - from: DEAD
-    to: DEAD
-    trigger_type: command
-    trigger: AFTERSALES_ATTRIBUTE_REFUND_SOURCE
-    guard: 历史退款归属核实触发 refreshLastShipmentAfterRefund，对未分类 DEAD(awaitingVerification)（lastUploadAllDelivered==null）执行 recordPartialAttempt() 持久化维持 DEAD（version+1）
-    source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesReturnFlow.java:164-165
-  - from: SYNCED
-    to: PENDING
-    trigger_type: command
     trigger: SHIPMENT_PICKUP
     terminal_exception: true
     terminal_exception_reason: 已部分核销的自提包裹完成后续交接并补齐整单发齐条件时，须重排最终 is_all_delivered 上报
     guard: 自提包裹已有历史核销记录（!old.received().isEmpty()）且本次交接补齐整单发齐条件时，调用 refreshLastShipmentAfterRefund 重排终态上报
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:237-238
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:234-235
   - from: FAILED
     to: PENDING
     trigger_type: command
     trigger: SHIPMENT_PICKUP
     guard: 已部分核销自提包裹完成后续交接补齐整单发齐条件，唯一未同步包裹处于 FAILED 时经 refreshLastShipmentAfterRefund 重排为 PENDING
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:237-238
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:234-235
   - from: DEAD
     to: PENDING
     trigger_type: command
     trigger: SHIPMENT_PICKUP
     guard: 已部分核销自提包裹完成后续交接补齐整单发齐条件，唯一未同步包裹处于 DEAD（awaitingVerification && lastUploadAllDelivered==false）时重排为 PENDING
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:237-238
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:234-235
   - from: PENDING
     to: PENDING
     trigger_type: command
     trigger: SHIPMENT_PICKUP
     guard: 已部分核销自提包裹完成后续交接补齐整单发齐条件，经 refreshLastShipmentAfterRefund 对未分类 PENDING(uploadInProgress) 执行 recordPartialAttempt() 或对唯一未同步普通 PENDING 执行 requeueFinalDelivery(now)，持久化维持 PENDING（version+1）
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:237-238
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:234-235
   - from: DEAD
     to: DEAD
     trigger_type: command
     trigger: SHIPMENT_PICKUP
     guard: 已部分核销自提包裹完成后续交接补齐整单发齐条件，经 refreshLastShipmentAfterRefund 对未分类 DEAD(awaitingVerification)（lastUploadAllDelivered==null）执行 recordPartialAttempt() 持久化维持 DEAD（version+1）
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:237-238
+    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:234-235
 exits:
   PENDING:
     success:

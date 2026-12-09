@@ -450,7 +450,14 @@ async function registerChecks(ctx) {
       ]
         .map((f) => fs.readFileSync(f, "utf8"))
         .join("\n");
-      const documentedLegacyAliases = new Set(["merchant.member"]);
+      const documentedLegacyAliases = new Set([
+        "merchant.member",
+        "aftersales.attributeRefundSource",
+        "inventory.recordLegacyStocktake",
+        "inventory.verifyLegacyFulfillment",
+        "inventory.verifyLegacyRestockUnit",
+        "shipment.attributeHistoricalRefund",
+      ]);
       const unwired = Object.keys(cmdRegistry).filter(
         (cmd) =>
           !documentedLegacyAliases.has(cmd) &&

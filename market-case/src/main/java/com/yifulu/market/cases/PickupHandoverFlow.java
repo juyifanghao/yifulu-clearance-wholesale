@@ -5,7 +5,6 @@ import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
-import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
@@ -86,8 +85,6 @@ final class PickupHandoverFlow {
                     var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
                     var shipment = tx.getForUpdate(Shipment.class, peek.id());
                     var extended = shipment.extendPickup(command.pickupExpiresAt(), runtime.now());
-                    LegacyStockReview.requireFulfillmentAllowed(tx, order,
-                            FulfillmentCases.stockIds(order, shipment.outstandingPickupQuantities()));
                     tx.save(extended, shipment.version());
                     eventJournal.emit(tx, operator, OutboxEventType.PICKUP_EXTENDED, extended);
                     return extended;
@@ -228,7 +225,6 @@ final class PickupHandoverFlow {
                         require(now.isBefore(old.pickupExpiresAt()), FulfillmentErrorCode.PICKUP_CODE_EXPIRED);
                         require(matchesPickupCode(old, delta, runtime.security().hash(normalizedCode)),
                                 FulfillmentErrorCode.INVALID_PICKUP_CODE);
-                        LegacyStockReview.requireFulfillmentAllowed(tx, order, FulfillmentCases.stockIds(order, delta));
                         Shipment next = old.handover(delta, now);
                         var completed = order.receiveDelta(delta, old.id(), old.quantities(), old.received(),
                                 old.inTransitRefunded());
@@ -335,8 +331,6 @@ final class PickupHandoverFlow {
 
     private static void requirePickupAvailable(ReadRepository tx, TradeOrder order, Map<String, Integer> delta) {
         requirePickupOrderState(order, delta);
-        require(!LegacyStockReview.legacyFulfillmentReviewRequired(tx, order, FulfillmentCases.stockIds(order, delta)),
-                InventoryErrorCode.LEGACY_FULFILLMENT_REVIEW_REQUIRED);
     }
 
     private static boolean scopedPickupCode(Shipment shipment, Map<String, Integer> delta) {
