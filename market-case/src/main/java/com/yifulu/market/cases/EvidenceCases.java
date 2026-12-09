@@ -126,7 +126,7 @@ public final class EvidenceCases {
                 if (cleanupFailure != failure)
                     failure.addSuppressed(cleanupFailure);
             }
-            if (failure instanceof BusinessException bex && CaseSupport.isDefiniteActionRejection(bex)) {
+            if (failure instanceof BusinessException bex && DefaultCommandKernel.isDefiniteActionRejection(bex)) {
                 commandKernel.recordCommandOutcome(CommandExecutionOutcome.REJECTED_OUTCOME);
             } else {
                 commandKernel.recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);

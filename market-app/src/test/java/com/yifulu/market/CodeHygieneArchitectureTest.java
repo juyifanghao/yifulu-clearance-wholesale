@@ -19,7 +19,7 @@ import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
-import com.yifulu.market.cases.CaseSupport;
+import com.yifulu.market.cases.DefaultCommandKernel;
 import com.yifulu.market.cases.LogisticsQueryCases;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
@@ -250,7 +250,7 @@ class CodeHygieneArchitectureTest {
             "com.yifulu.market.cases.CaseSupport");
 
     /** Single-transaction authoritative CommandKernel implementation allowed to persist CommandReceipt. */
-    private static final String AUTHORITATIVE_RECEIPT_KERNEL_CLASS = "com.yifulu.market.cases.CaseSupport";
+    private static final String AUTHORITATIVE_RECEIPT_KERNEL_CLASS = "com.yifulu.market.cases.DefaultCommandKernel";
 
     /**
      * Documented two-phase intent->external-carrier->fact receipt protocol (WaybillPending -> WaybillResult).
@@ -729,7 +729,7 @@ class CodeHygieneArchitectureTest {
         assertTrue(wrongMethodViolation.getMessage().contains("unapprovedHelper"));
 
         JavaClasses authoritativeFixture = new ClassFileImporter().importClasses(
-                CaseSupport.class,
+                DefaultCommandKernel.class,
                 LogisticsQueryCases.class);
         only_case_support_creates_command_receipts.check(authoritativeFixture);
     }

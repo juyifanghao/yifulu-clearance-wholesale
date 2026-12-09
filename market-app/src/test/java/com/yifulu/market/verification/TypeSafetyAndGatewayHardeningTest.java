@@ -369,11 +369,14 @@ class TypeSafetyAndGatewayHardeningTest {
                 assertNoCaseSupportInstanceField(Class.forName(triggerInternal));
             }
 
-            // ApiRouter holds ReadOnlyCaseRuntime and reuses the single ReconciliationCases instance
+            // ApiRouter holds ReadOnlyCaseRuntime (focused DefaultCaseRuntime, not fat CaseSupport) and reuses ReconciliationCases
             Field runtimeField = ApiRouter.class.getDeclaredField("runtime");
             runtimeField.setAccessible(true);
             assertSame(ReadOnlyCaseRuntime.class, runtimeField.getType());
-            assertSame(wiring.support, runtimeField.get(wiring.router));
+            Object routerRuntime = runtimeField.get(wiring.router);
+            assertInstanceOf(DefaultCaseRuntime.class, routerRuntime);
+            assertSame(wiring.support.runtime(), routerRuntime);
+            assertNotSame(wiring.support, routerRuntime);
 
             Field reconField = ApiRouter.class.getDeclaredField("reconciliation");
             reconField.setAccessible(true);

@@ -59,8 +59,8 @@ public final class CommandCatalog {
             InvoiceCases invoices,
             WechatShippingSyncCases wechatShipping) {
         return standard(
-                support,
-                support,
+                support.authorization(),
+                support.runtime(),
                 merchant,
                 listings,
                 inventory,

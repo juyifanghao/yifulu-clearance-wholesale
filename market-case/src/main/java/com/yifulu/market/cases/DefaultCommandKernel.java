@@ -1,0 +1,236 @@
+package com.yifulu.market.cases;
+
+import static com.yifulu.market.types.BusinessException.require;
+
+import com.yifulu.market.cases.kernel.KernelOutcomeScope;
+import com.yifulu.market.cases.kernel.OutcomeClassificationInterceptor;
+import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.types.DatabaseRetryableConflict;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+/** 标准写命令执行内核：统一串联现时鉴权、幂等回执与回放复核、领域动作、审计留痕与事务结论归类。 */
+public final class DefaultCommandKernel implements CommandKernel {
+    static {
+        CaseErrorCodeBootstrap.ensureRegistered();
+    }
+
+    private final CaseRuntime runtime;
+    private final ActorAuthorization authorization;
+
+    public DefaultCommandKernel(CaseRuntime runtime, ActorAuthorization authorization) {
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.authorization = Objects.requireNonNull(authorization, "authorization");
+    }
+
+    public static KernelOutcomeScope openCommandOutcomeScope() {
+        return KernelOutcomeScope.open();
+    }
+
+    public static boolean isDefiniteActionRejection(BusinessException ex) {
+        return OutcomeClassificationInterceptor.isDefiniteActionRejection(ex);
+    }
+
+    @Override
+    public void recordCommandOutcome(CommandExecutionOutcome outcome) {
+        KernelOutcomeScope.recordCurrent(outcome);
+    }
+
+    @Override
+    public <T extends Aggregate> T write(
+            Actor actor,
+            String command,
+            String key,
+            Object payload,
+            Class<T> type,
+            Consumer<ReadRepository> guard,
+            Function<Repository, T> action,
+            BiConsumer<ReadRepository, T> receiptGuard) {
+        var receipt = receiptIdentity(actor, command, key, payload);
+        return writeWithIdentity(
+                actor,
+                command,
+                receipt,
+                type,
+                tx -> authorization.user(tx, actor),
+                guard,
+                action,
+                receiptGuard,
+                runtime.security().hash(key));
+    }
+
+    @Override
+    public <T extends Aggregate> T writeWithIdentity(
+            Actor actor,
+            String command,
+            ReceiptIdentity receipt,
+            Class<T> type,
+            Consumer<ReadRepository> authenticate,
+            Consumer<ReadRepository> guard,
+            Function<Repository, T> action,
+            BiConsumer<ReadRepository, T> receiptGuard,
+            String auditKey) {
+        boolean[] mayRecover = {false};
+        boolean[] enteredAction = {false};
+        boolean[] replayedFlag = {false};
+        try {
+            T value = runtime.uow().transact(tx -> {
+                mayRecover[0] = false;
+                enteredAction[0] = false;
+                replayedFlag[0] = false;
+                authenticate.accept(tx);
+                var prior = tx.find(CommandReceipt.class, receipt.id());
+                if (prior.isPresent()) {
+                    T replayed = authorizedReplay(tx, prior.get(), receipt, type, guard, receiptGuard);
+                    replayedFlag[0] = true;
+                    return replayed;
+                }
+                // A concurrent decision may change the execution guard before it is evaluated.
+                // Only an independently authorized, committed receipt can recover that failure.
+                mayRecover[0] = receiptGuard != null;
+                guard.accept(tx);
+                mayRecover[0] = true;
+                enteredAction[0] = true;
+                return executeAndRecord(tx, actor, command, auditKey, receipt, type, action);
+            });
+            recordCommandOutcome(CommandExecutionOutcome.committed(replayedFlag[0]));
+            return value;
+        } catch (BusinessException ex) {
+            if (mayRecover[0]
+                    && !CommonErrorCode.IDEMPOTENCY_CONFLICT.code().equals(ex.code())
+                    && !CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT.code().equals(ex.code())) {
+                try {
+                    var committed = runtime.uow().readOnly(tx -> tx.find(CommandReceipt.class, receipt.id())
+                            .map(prior -> {
+                                authenticate.accept(tx);
+                                return authorizedReplay(tx, prior, receipt, type, guard, receiptGuard);
+                            }));
+                    if (committed.isPresent()) {
+                        recordCommandOutcome(CommandExecutionOutcome.committed(true));
+                        return committed.get();
+                    }
+                } catch (RuntimeException recoveryFailure) {
+                    if (!(ex instanceof DatabaseRetryableConflict) || ex == recoveryFailure) {
+                        recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
+                        throw recoveryFailure;
+                    }
+                    // A committed receipt still requires current authorization and a matching fingerprint.
+                    if (recoveryFailure instanceof BusinessException
+                            && !(recoveryFailure instanceof DatabaseRetryableConflict)) {
+                        recoveryFailure.addSuppressed(ex);
+                        recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
+                        throw recoveryFailure;
+                    }
+                    ex.addSuppressed(recoveryFailure);
+                }
+            }
+            if (enteredAction[0] && isDefiniteActionRejection(ex)) {
+                recordCommandOutcome(CommandExecutionOutcome.REJECTED_OUTCOME);
+            } else {
+                recordCommandOutcome(CommandExecutionOutcome.UNKNOWN_OUTCOME);
+            }
+            throw ex;
+        }
+    }
+
+    @Override
+    public ReceiptIdentity receiptIdentity(Actor actor, String command, String key, Object payload) {
+        Checks.text(key, "IDEMPOTENCY_KEY", 100);
+        String fingerprint = runtime.security().hash(runtime.codec().encode(payload));
+        return new ReceiptIdentity(
+                runtime.security().hash(actor.userId() + "\n" + command + "\n" + key),
+                fingerprint);
+    }
+
+    @Override
+    public <T extends Aggregate> Optional<T> priorResult(ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
+        return tx.find(CommandReceipt.class, receipt.id())
+                .map(prior -> replayReceipt(prior, receipt.fingerprint(), type));
+    }
+
+    @Override
+    public <T extends Aggregate> T executeWithReceipt(
+            Repository tx,
+            Actor actor,
+            String command,
+            String key,
+            ReceiptIdentity receipt,
+            Class<T> type,
+            Function<Repository, T> action) {
+        var prior = priorResult(tx, receipt, type);
+        if (prior.isPresent()) {
+            return prior.get();
+        }
+        return executeAndRecord(tx, actor, command, runtime.security().hash(key), receipt, type, action);
+    }
+
+    @Override
+    public <T> T readOnly(Function<ReadRepository, T> work) {
+        return runtime.readOnly(work);
+    }
+
+    private <T extends Aggregate> T executeAndRecord(
+            Repository tx,
+            Actor actor,
+            String command,
+            String auditKey,
+            ReceiptIdentity receipt,
+            Class<T> type,
+            Function<Repository, T> action) {
+        T result = action.apply(tx);
+        tx.save(new CommandReceipt(
+                receipt.id(),
+                0,
+                actor.userId(),
+                command,
+                receipt.fingerprint(),
+                Aggregate.typeCode(type),
+                runtime.codec().encode(result),
+                runtime.now()), -1);
+        tx.save(new AuditEntry(
+                runtime.id("audit"),
+                0,
+                actor.userId(),
+                result.merchantId(),
+                command,
+                Aggregate.typeCode(type),
+                result.id(),
+                auditKey,
+                runtime.now()), -1);
+        return result;
+    }
+
+    <T extends Aggregate> T authorizedReplay(
+            ReadRepository tx,
+            CommandReceipt prior,
+            ReceiptIdentity receipt,
+            Class<T> type,
+            Consumer<ReadRepository> guard,
+            BiConsumer<ReadRepository, T> receiptGuard) {
+        if (receiptGuard == null || !prior.resultType().equals(Aggregate.typeCode(type))) {
+            guard.accept(tx);
+            return replayReceipt(prior, receipt.fingerprint(), type);
+        }
+        T committed = runtime.codec().decodeReceipt(prior.resultJson(), type);
+        receiptGuard.accept(tx, committed);
+        require(prior.fingerprint().equals(receipt.fingerprint()), CommonErrorCode.IDEMPOTENCY_CONFLICT);
+        return committed;
+    }
+
+    private <T extends Aggregate> T replayReceipt(CommandReceipt prior, String fingerprint, Class<T> type) {
+        require(prior.fingerprint().equals(fingerprint), CommonErrorCode.IDEMPOTENCY_CONFLICT);
+        require(prior.resultType().equals(Aggregate.typeCode(type)), CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
+        return runtime.codec().decodeReceipt(prior.resultJson(), type);
+    }
+}

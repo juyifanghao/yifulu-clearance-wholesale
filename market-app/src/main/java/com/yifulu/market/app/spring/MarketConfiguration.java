@@ -1,15 +1,21 @@
 package com.yifulu.market.app.spring;
 
-import com.yifulu.market.cases.JobProgress;
 import com.yifulu.market.app.RuntimeWiring;
+import com.yifulu.market.cases.ActorAuthorization;
+import com.yifulu.market.cases.CaseRuntime;
+import com.yifulu.market.cases.CommandKernel;
+import com.yifulu.market.cases.EventJournal;
+import com.yifulu.market.cases.IdentityCases;
+import com.yifulu.market.cases.JobProgress;
+import com.yifulu.market.cases.LogisticsQueryCases;
+import com.yifulu.market.cases.ReliabilityJobs;
+import com.yifulu.market.cases.WechatPaymentCases;
+import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
-import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.trigger.TrustedProxyResolver;
-import com.zaxxer.hikari.HikariConfig;
-import com.zaxxer.hikari.HikariDataSource;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -22,6 +28,7 @@ import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.EnumerablePropertySource;
 import org.springframework.core.env.Environment;
@@ -31,6 +38,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 
 @Configuration
 @EnableScheduling
+@Import(MarketDefaultPortsSelector.class)
 public class MarketConfiguration {
     private static final List<String> KNOWN_ENV_KEYS = List.of(
             "LIVE_MODE", "STORE_BACKEND", "STORAGE_BACKEND", "PICKUP_SECRET",
@@ -55,62 +63,37 @@ public class MarketConfiguration {
             "LOGISTICS_TRACKING_PROVIDER", "LOGISTICS_TRACKING_ENDPOINT", "LOGISTICS_TRACKING_API_KEY",
             "WAYBILL_PROVIDER", "WAYBILL_ENDPOINT", "WAYBILL_API_KEY", "TRUSTED_PROXY_CIDRS");
 
-    @Bean
-    DiagnosticLogPort diagnosticLogPort() {
-        return new Slf4jDiagnosticLogAdapter();
-    }
-
     @Bean(destroyMethod = "close")
-    RuntimeWiring runtime(Environment springEnv, ObjectProvider<WechatShippingPort> shippingPortOverride,
-            ObjectProvider<CatalogUnitOfWork> uowOverrideProvider,
+    RuntimeWiring runtime(
+            CaseRuntime caseRuntime,
+            ActorAuthorization actorAuthorization,
+            EventJournal eventJournal,
+            CommandKernel commandKernel,
+            CatalogUnitOfWork uow,
+            BlobPort blobStore,
+            IdentityCases identity,
+            ApiRouter router,
+            TrustedProxyResolver proxyResolver,
+            ReliabilityJobs jobs,
+            ObjectProvider<WechatPaymentCases> wechatProvider,
+            WechatShippingSyncCases wechatShipping,
+            LogisticsQueryCases logistics,
             DiagnosticLogPort diagnosticLogPort) {
-        Map<String, String> env = resolveEnvironment(springEnv);
-        String backend = env.getOrDefault("STORE_BACKEND", RelationalEngineFactory.STORE_BACKEND_MYSQL_V2);
-        boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
-        if (!RelationalEngineFactory.STORE_BACKEND_MYSQL_V2.equals(backend)) {
-            throw new IllegalArgumentException(
-                    "Unsupported STORE_BACKEND: " + backend + " (only mysql-v2 is supported)");
-        }
-        HikariDataSource pool = null;
-        CatalogUnitOfWork uowOverride = uowOverrideProvider.getIfAvailable();
-        boolean ownsUow = (uowOverride == null);
-        if (!ownsUow && live) {
-            throw new IllegalStateException("Custom CatalogUnitOfWork override is forbidden when LIVE_MODE=true");
-        }
-        try {
-            if (ownsUow) {
-                pool = buildHikariPool(env);
-                MarketFlywayMigrator.migrateIfEnabled(pool, env, diagnosticLogPort);
-                uowOverride = RelationalEngineFactory.createUnitOfWork(pool, env);
-            }
-            BlobPort blobStoreOverride = RelationalEngineFactory.resolveBlobPort(env, live);
-            return new RuntimeWiring(
-                    env, pool, shippingPortOverride.getIfAvailable(), diagnosticLogPort, uowOverride,
-                    blobStoreOverride);
-        } catch (RuntimeException | Error ex) {
-            if (ownsUow && uowOverride != null) {
-                try {
-                    uowOverride.close();
-                } catch (RuntimeException closeEx) {
-                    ex.addSuppressed(closeEx);
-                }
-            } else if (pool != null) {
-                pool.close();
-            }
-            throw ex;
-        }
-    }
-
-    private static HikariDataSource buildHikariPool(Map<String, String> env) {
-        var cfg = new HikariConfig();
-        cfg.setJdbcUrl(RelationalEngineFactory.ensureUtcJdbcUrl(required(env, "JDBC_URL")));
-        cfg.setUsername(required(env, "DB_USER"));
-        cfg.setPassword(required(env, "DB_PASSWORD"));
-        cfg.setPoolName("yifulu-relational-v2-hikari");
-        cfg.setMaximumPoolSize(Integer.parseInt(env.getOrDefault("DB_POOL_MAX", "20")));
-        cfg.setMinimumIdle(Integer.parseInt(env.getOrDefault("DB_POOL_MIN_IDLE", "4")));
-        cfg.setConnectionTimeout(Long.parseLong(env.getOrDefault("DB_CONN_TIMEOUT_MS", "5000")));
-        return new HikariDataSource(cfg);
+        return new RuntimeWiring(
+                caseRuntime,
+                actorAuthorization,
+                eventJournal,
+                commandKernel,
+                uow,
+                blobStore,
+                identity,
+                router,
+                proxyResolver,
+                jobs,
+                wechatProvider.getIfAvailable(),
+                wechatShipping,
+                logistics,
+                diagnosticLogPort);
     }
 
     /**
@@ -130,10 +113,12 @@ public class MarketConfiguration {
         var merged = new LinkedHashMap<String, String>();
         for (String key : keys) {
             String v = readRawProperty(springEnv, key);
-            if (v == null)
+            if (v == null) {
                 v = System.getenv(key);
-            if (v != null)
+            }
+            if (v != null) {
                 merged.put(key, v);
+            }
         }
         return merged;
     }
@@ -149,23 +134,6 @@ public class MarketConfiguration {
             return null;
         }
         return springEnv != null ? springEnv.getProperty(key) : null;
-    }
-
-    private static String required(Map<String, String> env, String key) {
-        String v = env.get(key);
-        if (v == null || v.isBlank())
-            throw new IllegalArgumentException("Missing " + key);
-        return v;
-    }
-
-    @Bean
-    ApiRouter apiRouter(RuntimeWiring runtime) {
-        return runtime.router;
-    }
-
-    @Bean
-    TrustedProxyResolver trustedProxyResolver(RuntimeWiring runtime) {
-        return runtime.proxyResolver;
     }
 
     @Bean
@@ -218,15 +186,17 @@ public class MarketConfiguration {
             if (runtime.wechat != null) {
                 runIsolated("wechat.sweep", () -> {
                     var result = runtime.wechat.sweep();
-                    if (result.get("failures") > 0 || result.getOrDefault("abnormalRefunds", 0) > 0)
+                    if (result.get("failures") > 0 || result.getOrDefault("abnormalRefunds", 0) > 0) {
                         runtime.log.warn("job.wechat_reconcile.attention", new LinkedHashMap<>(result));
+                    }
                 });
             }
             if (runtime.wechatShipping != null) {
                 runIsolated("wechatShipping.sweep", () -> {
                     var shipRes = runtime.wechatShipping.sweepScheduled();
-                    if (shipRes.get("failed") > 0)
+                    if (shipRes.get("failed") > 0) {
                         runtime.log.warn("job.wechat_shipping.attention", new LinkedHashMap<>(shipRes));
+                    }
                 });
             }
         }
