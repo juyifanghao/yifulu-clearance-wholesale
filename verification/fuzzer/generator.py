@@ -206,9 +206,11 @@ def _inventory_refund_signature(client: HttpClient, world: WorldContext) -> dict
     return {"inventory_signature": inv_sig, "refund_signature": ref_sig}
 
 
-def _read_target_version(client: HttpClient, world: WorldContext, kind: Optional[str], rid: Optional[str]) -> Optional[int]:
+def _read_target_snapshot(
+    client: HttpClient, world: WorldContext, kind: Optional[str], rid: Optional[str]
+) -> tuple[Optional[int], Optional[dict[str, Any]]]:
     if not kind or not rid:
-        return None
+        return None, None
     res = client.get_resource(kind, rid, world.token("root"))
     if res.status >= 500 or res.status == 0:
         raise HttpRead500Error(
@@ -218,8 +220,48 @@ def _read_target_version(client: HttpClient, world: WorldContext, kind: Optional
             raw_text=res.raw_text[:300],
         )
     if res.ok and isinstance(res.data, dict) and "version" in res.data:
-        return int(res.data["version"])
-    return None
+        return int(res.data["version"]), res.data
+    return None, None
+
+
+def _read_target_version(client: HttpClient, world: WorldContext, kind: Optional[str], rid: Optional[str]) -> Optional[int]:
+    ver, _ = _read_target_snapshot(client, world, kind, rid)
+    return ver
+
+
+def _is_background_wechat_close_version_bump(
+    client: HttpClient,
+    world: WorldContext,
+    step: ActionStep,
+    before_ver: Optional[int],
+    before_doc: Optional[dict[str, Any]],
+    after_ver: Optional[int],
+    after_doc: Optional[dict[str, Any]],
+) -> bool:
+    """精确甄别 LocalServer 后台 reliability-jobs 的 WechatOrderClosed 并发推进版本号，绝不放过任何真实写透缺陷。"""
+    if (
+        step.target_kind != "orders"
+        or not step.target_id
+        or before_ver is None
+        or after_ver is None
+        or after_ver != before_ver + 1
+        or not isinstance(before_doc, dict)
+        or not isinstance(after_doc, dict)
+    ):
+        return False
+    if before_doc.get("state") != "CLOSING" or after_doc.get("state") != "CANCELLED":
+        return False
+    for invariant_field in ("paymentState", "shipped", "received", "refundBudget"):
+        if before_doc.get(invariant_field) != after_doc.get(invariant_field):
+            return False
+    audits = client.query_all("audit", world.token("root"), scope="platform")
+    has_system_close = any(
+        a.get("targetId") == step.target_id
+        and a.get("command") == "WechatOrderClosed"
+        and a.get("ownerId") == "system:wechat"
+        for a in audits
+    )
+    return has_system_close
 
 
 def _upsert_by_id(items: list[dict[str, Any]], obj: dict[str, Any]) -> int:
@@ -396,13 +438,15 @@ class StatefulFuzzSession:
                 )
 
         before_ver: Optional[int] = None
+        before_doc: Optional[dict[str, Any]] = None
         after_ver: Optional[int] = None
+        after_doc: Optional[dict[str, Any]] = None
         replay_before: Optional[dict[str, Any]] = None
         replay_after: Optional[dict[str, Any]] = None
         result: Optional[HttpResult] = None
         read_500_err: Optional[HttpRead500Error] = None
         try:
-            before_ver = _read_target_version(self.client, self.world, step.target_kind, step.target_id)
+            before_ver, before_doc = _read_target_snapshot(self.client, self.world, step.target_kind, step.target_id)
             replay_before = (
                 _inventory_refund_signature(self.client, self.world)
                 if step.kind == "adv_idempotency_exact_replay"
@@ -421,7 +465,20 @@ class StatefulFuzzSession:
             self.last_result = result
             self.status_stats[result.status] = self.status_stats.get(result.status, 0) + 1
 
-            after_ver = _read_target_version(self.client, self.world, step.target_kind, step.target_id)
+            after_ver, after_doc = _read_target_snapshot(self.client, self.world, step.target_kind, step.target_id)
+            if (
+                step.category == "adversarial"
+                and not result.ok
+                and before_ver is not None
+                and after_ver is not None
+                and after_ver != before_ver
+                and _is_background_wechat_close_version_bump(
+                    self.client, self.world, step, before_ver, before_doc, after_ver, after_doc
+                )
+            ):
+                before_ver = after_ver
+                if isinstance(after_doc, dict) and after_doc.get("id"):
+                    _upsert_by_id(self.state.orders, after_doc)
             replay_after = (
                 _inventory_refund_signature(self.client, self.world)
                 if step.kind == "adv_idempotency_exact_replay"
@@ -467,8 +524,13 @@ class StatefulFuzzSession:
             return self._read_500_violation(read_500_err, step_index=step.index, action_kind=step.kind)
         assert result is not None
 
-        # 记录动作结果到影子状态
-        self._absorb_result(step, result)
+        # 记录动作结果到影子状态；在 check_every > 1 且本步不执行全局快照时，按需增量刷新跨聚合关联资源，
+        # 避免 refund.confirm / aftersales.* / shipment.* 引起的 order.refundBudget / aftersales / shipment
+        # 影子状态陈旧，导致后续状态对抗动作在过时前提下产生假阳性。
+        try:
+            self._absorb_result(step, result, sync_related=not force_global_check)
+        except HttpRead500Error as err:
+            return self._read_500_violation(err, step_index=step.index, action_kind=step.kind)
 
         # 1. 单步即时守恒检查（无 500、越权/幂等不变量）
         step_violations = self.oracle.check_step(
@@ -536,7 +598,34 @@ class StatefulFuzzSession:
 
         return None
 
-    def _absorb_result(self, step: ActionStep, res: HttpResult) -> None:
+    def _refresh_resource(self, kind: str, resource_id: Optional[str]) -> None:
+        """在非全量快照步精确刷新跨聚合受影响资源；若只读接口返回 5xx/连接错误，立即抛 HttpRead500Error。"""
+        if not resource_id:
+            return
+        res = self.client.get_resource(kind, resource_id, self.world.token("root"))
+        if res.status >= 500 or res.status == 0:
+            raise HttpRead500Error(
+                path=f"/api/resources/{kind}/{resource_id}",
+                status=res.status,
+                error_code=res.error_code,
+                raw_text=res.raw_text[:300],
+            )
+        if not res.ok or not isinstance(res.data, dict) or not res.data.get("id"):
+            return
+        target_list = {
+            "orders": self.state.orders,
+            "payments": self.state.payments,
+            "vouchers": self.state.vouchers,
+            "shipments": self.state.shipments,
+            "dispatches": self.state.dispatches,
+            "aftersales": self.state.aftersales,
+            "refunds": self.state.refunds,
+            "invoices": self.state.invoices,
+        }.get(kind)
+        if target_list is not None:
+            _upsert_by_id(target_list, res.data)
+
+    def _absorb_result(self, step: ActionStep, res: HttpResult, sync_related: bool = False) -> None:
         """从 HTTP 响应学习新创建的资源 ID 与状态变化。"""
         data = res.data if isinstance(res.data, dict) else {}
         if res.ok and step.method == "POST" and step.path.startswith("/api/commands/") and step.idempotency_key:
@@ -614,17 +703,25 @@ class StatefulFuzzSession:
                         o["paymentState"] = "PAID"
                         if o.get("state") == "PENDING_PAYMENT":
                             o["state"] = "ACTIVE"
+            if sync_related and data.get("orderId"):
+                self._refresh_resource("orders", data.get("orderId"))
         elif step.kind == "payment_verify_bank" and data.get("id"):
             _upsert_by_id(self.state.vouchers, data)
+            verified_order_id: Optional[str] = None
             if data.get("state") == "VERIFIED" and data.get("paymentId"):
                 for p in self.state.payments:
                     if p.get("id") == data["paymentId"]:
                         p["state"] = "SUCCEEDED"
+                        verified_order_id = p.get("orderId")
                         for o in self.state.orders:
-                            if o.get("id") == p.get("orderId"):
+                            if o.get("id") == verified_order_id:
                                 o["paymentState"] = "PAID"
                                 if o.get("state") == "PENDING_PAYMENT":
                                     o["state"] = "ACTIVE"
+            if sync_related and data.get("paymentId"):
+                self._refresh_resource("payments", data.get("paymentId"))
+                if verified_order_id:
+                    self._refresh_resource("orders", verified_order_id)
         elif step.kind in ("shipment_create", "dispatch_ship", "shipment_pickup", "shipment_receive") and data.get("id"):
             _upsert_by_id(self.state.shipments, data)
             if step.kind in ("shipment_create", "dispatch_ship"):
@@ -642,6 +739,10 @@ class StatefulFuzzSession:
                     )
                     if code_res.ok and isinstance(code_res.data, dict) and code_res.data.get("code"):
                         self.state.pickup_codes[data["id"]] = code_res.data["code"]
+            if sync_related:
+                self._refresh_resource("orders", data.get("orderId"))
+                if step.kind == "dispatch_ship":
+                    self._refresh_resource("dispatches", data.get("dispatchId") or step.target_id)
         elif step.kind in (
             "aftersales_open",
             "aftersales_review",
@@ -670,6 +771,8 @@ class StatefulFuzzSession:
                 }
             else:
                 self.state.alloc_symbol("aftersales", data["id"])
+            if sync_related:
+                self._refresh_resource("orders", data.get("orderId"))
         elif step.kind in ("refund_request", "refund_confirm", "wechat_refund", "refund_cancel") and data.get("id"):
             _upsert_by_id(self.state.refunds, data)
             if step.kind == "refund_request":
@@ -678,6 +781,14 @@ class StatefulFuzzSession:
                     step.meta["produced_symbol"] = sym
             else:
                 self.state.alloc_symbol("refund", data["id"])
+            if sync_related:
+                self._refresh_resource("aftersales", data.get("afterSalesId"))
+                oid = data.get("orderId")
+                self._refresh_resource("orders", oid)
+                if step.kind in ("refund_confirm", "wechat_refund") and oid:
+                    for ship in list(self.state.shipments):
+                        if ship.get("orderId") == oid and ship.get("id"):
+                            self._refresh_resource("shipments", ship["id"])
         elif step.kind in ("invoice_request", "invoice_issue", "invoice_reject", "invoice_red_flush") and data.get("id"):
             _upsert_by_id(self.state.invoices, data)
             if step.kind == "invoice_request":

@@ -1645,6 +1645,274 @@ class ShrinkerFaultInjectionTests(unittest.TestCase):
         v_rb_drift = oracle.check_global_snapshot(snap_rb_drift, {"lot_ta_1"}, {"stock_ta_1"}, step_index=32)
         self.assertIn("INV-2-REFUND-LEDGER-MISMATCH", {v.invariant_id for v in v_rb_drift})
 
+    def test_check_every_gt_1_refreshes_cross_aggregate_shadow_on_refund_confirm(self) -> None:
+        """check_every > 1 时 refund_confirm 必须即时刷新 aftersales/orders/shipments 影子状态，杜绝假阳性；并保留只读 500 捕获。"""
+        world = WorldContext(
+            seed=2016,
+            namespace="ce5_sync",
+            actors={
+                "root": ActorAccount("root", "root", "pw", "u_root", "t_root"),
+                "finance2": ActorAccount("finance2", "f2", "pw", "u_f2", "t_f2"),
+                "seller_self": ActorAccount("seller_self", "s1", "pw", "u_s1", "t_s1"),
+                "buyer_b": ActorAccount("buyer_b", "bb", "pw", "u_bb", "t_bb"),
+            },
+            merchants={"seller_self": {"id": "m_self"}},
+            pickup_points={},
+            suppliers={},
+            listings={},
+            evidence={},
+            invoice_profiles={},
+            take_all_listing_ids=set(),
+            tracked_stock_ids=set(),
+            future_iso="2027-01-01T00:00:00Z",
+        )
+
+        class FakeCrossAggClient:
+            def __init__(self, fail_order_read_500: bool = False) -> None:
+                self.fail_order_read_500 = fail_order_read_500
+                self.order_doc = {
+                    "id": "ord_1",
+                    "ownerId": "u_bb",
+                    "merchantId": "m_self",
+                    "state": "ACTIVE",
+                    "paymentState": "PAID",
+                    "lines": [{"lineId": "line_1", "quantity": 2}],
+                    "shipped": {},
+                    "received": {},
+                    "refundBudget": {"heldQty": {"line_1": 1}, "paidQty": {}, "unshippedRefundedQty": {}},
+                    "version": 1,
+                }
+                self.as_doc = {
+                    "id": "as_1",
+                    "orderId": "ord_1",
+                    "type": "REFUND_ONLY",
+                    "state": "APPROVED",
+                    "version": 1,
+                }
+                self.ship_doc: dict[str, object] = {}
+
+            def request(self, method: str, path: str, payload=None, token=None, idempotency_key=None, extra_headers=None):
+                if path == "/api/commands/refund.confirm":
+                    # 模拟真实后端：确认退款后同时释放订单 heldQty 并结案售后
+                    self.as_doc = {**self.as_doc, "state": "REFUNDED", "version": 2}
+                    self.order_doc = {
+                        **self.order_doc,
+                        "refundBudget": {
+                            "heldQty": {},
+                            "paidQty": {"line_1": 1},
+                            "unshippedRefundedQty": {"line_1": 1},
+                        },
+                        "version": 2,
+                    }
+                    return HttpResult(
+                        status=200,
+                        data={
+                            "id": "ref_1",
+                            "orderId": "ord_1",
+                            "paymentId": "pay_1",
+                            "afterSalesId": "as_1",
+                            "amountCents": 25000,
+                            "state": "SUCCEEDED",
+                            "version": 1,
+                        },
+                        envelope={},
+                        raw_text="{}",
+                    )
+                if path == "/api/commands/shipment.create":
+                    self.ship_doc = {
+                        "id": "ship_1",
+                        "orderId": "ord_1",
+                        "ownerId": "u_bb",
+                        "merchantId": "m_self",
+                        "method": "SHIP",
+                        "state": "SHIPPED",
+                        "quantities": {"line_1": 1},
+                        "received": {},
+                        "inTransitRefunded": {},
+                        "version": 0,
+                    }
+                    self.order_doc = {**self.order_doc, "shipped": {"line_1": 1}, "version": 3}
+                    return HttpResult(status=200, data=self.ship_doc, envelope={}, raw_text="{}")
+                return HttpResult(status=200, data={}, envelope={}, raw_text="{}")
+
+            def query_all(self, view: str, token: str, scope: str = "platform", merchant_id=None):
+                return []
+
+            def get_resource(self, kind: str, resource_id: str, token: str) -> HttpResult:
+                if kind == "orders" and resource_id == "ord_1":
+                    if self.fail_order_read_500:
+                        return HttpResult(
+                            status=500, data={}, envelope={}, raw_text="db boom", error_code="INTERNAL_ERROR"
+                        )
+                    return HttpResult(status=200, data=self.order_doc, envelope={}, raw_text="{}")
+                if kind == "aftersales" and resource_id == "as_1":
+                    return HttpResult(status=200, data=self.as_doc, envelope={}, raw_text="{}")
+                if kind == "shipments" and resource_id == "ship_1" and self.ship_doc:
+                    return HttpResult(status=200, data=self.ship_doc, envelope={}, raw_text="{}")
+                return HttpResult(status=404, data={}, envelope={}, raw_text="{}")
+
+        # 1. 复现 seed=2016 场景：check_every=5 且本步不做全量快照，refund_confirm 后立即创建新包裹
+        stub = FakeCrossAggClient()
+        sess = StatefulFuzzSession(stub, world, ConservationOracle(), seed=2016, check_every=5)  # type: ignore[arg-type]
+        sess.state.orders = [dict(stub.order_doc)]
+        sess.state.aftersales = [dict(stub.as_doc)]
+
+        step_ref = ActionStep(
+            index=46,
+            kind="refund_confirm",
+            category="positive",
+            actor="finance2",
+            method="POST",
+            path="/api/commands/refund.confirm",
+            payload={"refundId": "ref_1", "externalReference": "EXT-1", "amountCents": 25000},
+            target_kind="refunds",
+            target_id="ref_1",
+        )
+        self.assertIsNone(sess.execute_and_check(step_ref, force_global_check=False))
+
+        step_ship = ActionStep(
+            index=47,
+            kind="shipment_create",
+            category="positive",
+            actor="seller_self",
+            method="POST",
+            path="/api/commands/shipment.create",
+            payload={"orderId": "ord_1", "quantities": {"line_1": 1}},
+            target_kind="orders",
+            target_id="ord_1",
+        )
+        self.assertIsNone(sess.execute_and_check(step_ship, force_global_check=False))
+
+        # 影子状态已精确刷新：售后已结案且 heldQty 已清零，不会误把合法发货包裹当成在途退款冻结目标
+        self.assertEqual(sess.state.aftersales[0]["state"], "REFUNDED")
+        self.assertEqual(sess.state.orders[0]["refundBudget"]["heldQty"], {})
+        self.assertEqual(sess.state.orders[0]["shipped"], {"line_1": 1})
+        self.assertEqual(sess._find_intransit_refund_only_shipments(), [])
+
+        # 2. 若跨聚合只读刷新触发 HTTP 500，绝不吞掉，必须上报 INV-1-NO-500
+        stub_500 = FakeCrossAggClient(fail_order_read_500=True)
+        sess_500 = StatefulFuzzSession(stub_500, world, ConservationOracle(), seed=2016, check_every=5)  # type: ignore[arg-type]
+        sess_500.state.orders = [dict(stub_500.order_doc)]
+        sess_500.state.aftersales = [dict(stub_500.as_doc)]
+        v500 = sess_500.execute_and_check(step_ref, force_global_check=False)
+        self.assertIsNotNone(v500)
+        assert v500 is not None
+        self.assertEqual(v500.invariant_id, "INV-1-NO-500")
+        self.assertEqual(v500.details.get("path"), "/api/resources/orders/ord_1")
+
+    def test_background_wechat_order_closed_race_distinguished_from_real_version_bump(self) -> None:
+        """后台 system:wechat WechatOrderClosed 并发关单不误报；真实被拒写透改版本号仍必报 INV-5-STATE-ADVERSARIAL-VERSION。"""
+        world = WorldContext(
+            seed=2009,
+            namespace="bg_close_race",
+            actors={
+                "root": ActorAccount("root", "root", "pw", "u_root", "t_root"),
+                "seller_self": ActorAccount("seller_self", "s1", "pw", "u_s1", "t_s1"),
+            },
+            merchants={"seller_self": {"id": "m_self"}},
+            pickup_points={},
+            suppliers={},
+            listings={},
+            evidence={},
+            invoice_profiles={},
+            take_all_listing_ids=set(),
+            tracked_stock_ids=set(),
+            future_iso="2027-01-01T00:00:00Z",
+        )
+
+        class FakeRaceClient:
+            def __init__(self, *, audit_system_close: bool, mutate_shipped: bool = False) -> None:
+                self.audit_system_close = audit_system_close
+                self.mutate_shipped = mutate_shipped
+                self.reads = 0
+
+            def request(self, method: str, path: str, payload=None, token=None, idempotency_key=None, extra_headers=None):
+                return HttpResult(
+                    status=422, data={}, envelope={}, raw_text="{}", error_code="ORDER_NOT_FULFILLABLE"
+                )
+
+            def get_resource(self, kind: str, resource_id: str, token: str) -> HttpResult:
+                self.reads += 1
+                if self.reads == 1:
+                    return HttpResult(
+                        status=200,
+                        data={
+                            "id": "ord_1",
+                            "version": 1,
+                            "state": "CLOSING",
+                            "paymentState": "UNPAID",
+                            "shipped": {},
+                            "received": {},
+                            "refundBudget": {},
+                        },
+                        envelope={},
+                        raw_text="{}",
+                    )
+                return HttpResult(
+                    status=200,
+                    data={
+                        "id": "ord_1",
+                        "version": 2,
+                        "state": "CANCELLED",
+                        "paymentState": "UNPAID",
+                        "shipped": {"line_1": 1} if self.mutate_shipped else {},
+                        "received": {},
+                        "refundBudget": {},
+                    },
+                    envelope={},
+                    raw_text="{}",
+                )
+
+            def query_all(self, view: str, token: str, scope: str = "platform", merchant_id=None):
+                if view == "audit" and self.audit_system_close:
+                    return [
+                        {
+                            "id": "audit_1",
+                            "targetId": "ord_1",
+                            "command": "WechatOrderClosed",
+                            "ownerId": "system:wechat",
+                        }
+                    ]
+                return []
+
+        adv_step = ActionStep(
+            index=60,
+            kind="adv_ship_unpaid_order",
+            category="adversarial",
+            actor="seller_self",
+            method="POST",
+            path="/api/commands/shipment.create",
+            payload={"orderId": "ord_1", "quantities": {"line_1": 1}},
+            target_kind="orders",
+            target_id="ord_1",
+        )
+
+        # 1. 有 system:wechat WechatOrderClosed 审计事实且履约字段未变 -> 不误报，并同步 CANCELLED 态
+        sess_bg = StatefulFuzzSession(
+            FakeRaceClient(audit_system_close=True), world, ConservationOracle(), seed=2009, check_every=5  # type: ignore[arg-type]
+        )
+        sess_bg.state.orders = [{"id": "ord_1", "version": 1, "state": "CLOSING", "paymentState": "UNPAID"}]
+        self.assertIsNone(sess_bg.execute_and_check(adv_step, force_global_check=False))
+        self.assertEqual(sess_bg.state.orders[0]["state"], "CANCELLED")
+
+        # 2. 无 WechatOrderClosed 审计事实时 -> 仍必须报 INV-5-STATE-ADVERSARIAL-VERSION
+        sess_real_bug = StatefulFuzzSession(
+            FakeRaceClient(audit_system_close=False), world, ConservationOracle(), seed=2009, check_every=5  # type: ignore[arg-type]
+        )
+        v_bug = sess_real_bug.execute_and_check(adv_step, force_global_check=False)
+        self.assertIsNotNone(v_bug)
+        assert v_bug is not None
+        self.assertEqual(v_bug.invariant_id, "INV-5-STATE-ADVERSARIAL-VERSION")
+
+        # 3. 即使有审计记录但 shipped 被篡改 -> 仍必须报 INV-5-STATE-ADVERSARIAL-VERSION
+        sess_tamper = StatefulFuzzSession(
+            FakeRaceClient(audit_system_close=True, mutate_shipped=True), world, ConservationOracle(), seed=2009, check_every=5  # type: ignore[arg-type]
+        )
+        v_tamper = sess_tamper.execute_and_check(adv_step, force_global_check=False)
+        self.assertIsNotNone(v_tamper)
+        assert v_tamper is not None
+        self.assertEqual(v_tamper.invariant_id, "INV-5-STATE-ADVERSARIAL-VERSION")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
