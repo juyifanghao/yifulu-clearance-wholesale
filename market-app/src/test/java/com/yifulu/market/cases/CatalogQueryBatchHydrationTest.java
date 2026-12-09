@@ -622,7 +622,7 @@ class CatalogQueryBatchHydrationTest {
                 Settings.local());
     }
 
-    private static final class CountingCatalogReads implements CatalogUnitOfWork {
+    private static final class CountingCatalogReads extends MemoryUnitOfWork.DelegatingUnitOfWork {
         private final CatalogUnitOfWork delegate;
         private final BiFunction<CatalogReadRepository, CatalogReadRepository.CatalogQuery, List<String>> customSearch;
         private final AtomicInteger findCalls = new AtomicInteger();
@@ -633,6 +633,7 @@ class CatalogQueryBatchHydrationTest {
         private CountingCatalogReads(
                 CatalogUnitOfWork delegate,
                 BiFunction<CatalogReadRepository, CatalogReadRepository.CatalogQuery, List<String>> customSearch) {
+            super(delegate);
             this.delegate = delegate;
             this.customSearch = customSearch;
         }

@@ -7,6 +7,7 @@ import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
@@ -44,9 +45,11 @@ public final class IdentityCases {
     private final CaseRuntime runtime;
     private final WechatIdentityPort wechat;
     private final AuthorizationCases authorization;
+    private final UserSessionStore userSessions;
 
     public IdentityCases(CaseSupport caseSupport, WechatIdentityPort wechat, AuthorizationCases authorization) {
-        this(caseSupport, caseSupport, caseSupport, caseSupport, wechat, authorization);
+        this(caseSupport, caseSupport, caseSupport, caseSupport, wechat, authorization,
+                Objects.requireNonNull(caseSupport, "caseSupport").userSessionStore());
     }
 
     public IdentityCases(
@@ -56,12 +59,25 @@ public final class IdentityCases {
             CaseRuntime runtime,
             WechatIdentityPort wechat,
             AuthorizationCases authorization) {
+        this(commandKernel, actorAuthorization, eventJournal, runtime, wechat, authorization,
+                Objects.requireNonNull(runtime, "runtime").userSessionStore());
+    }
+
+    public IdentityCases(
+            CommandKernel commandKernel,
+            ActorAuthorization actorAuthorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            WechatIdentityPort wechat,
+            AuthorizationCases authorization,
+            UserSessionStore userSessions) {
         this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
         this.actorAuthorization = Objects.requireNonNull(actorAuthorization, "actorAuthorization");
         this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.wechat = wechat;
         this.authorization = authorization;
+        this.userSessions = Objects.requireNonNull(userSessions, "userSessions");
     }
     public boolean wechatLoginConfigured() {
         return wechat != null && wechat.configured();
@@ -174,8 +190,8 @@ public final class IdentityCases {
         String token = runtime.security().token();
         var roles = runtime.uow().transact(tx -> {
             actorAuthorization.lockActiveUser(tx, new Actor(user.id()));
-            tx.save(new Session(runtime.security().hash(token), 0, user.id(), runtime.now().plusSeconds(8 * 3600),
-                    false), -1);
+            userSessions.insert(new Session(
+                    runtime.security().hash(token), 0, user.id(), runtime.now().plusSeconds(8 * 3600), false));
             return actorAuthorization.platformRoles(tx, new Actor(user.id()));
         });
         return new LoginResult(token, user.id(), roles);
@@ -183,7 +199,7 @@ public final class IdentityCases {
     public Actor authenticate(String token) {
         require(token != null && token.length() >= 40 && token.length() <= 100, CommonErrorCode.UNAUTHORIZED);
         return runtime.uow().readOnly(tx -> {
-            var session = tx.find(Session.class, runtime.security().hash(token))
+            var session = userSessions.findById(runtime.security().hash(token))
                     .orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
             require(runtime.now().isBefore(session.expiresAt()), CommonErrorCode.UNAUTHORIZED);
             var actor = new Actor(session.ownerId());
@@ -200,10 +216,12 @@ public final class IdentityCases {
     }
     public void logout(String token) {
         Actor actor = authenticate(token);
+        String tokenHash = runtime.security().hash(token);
         runtime.uow().transact(tx -> {
-            var session = tx.get(Session.class, runtime.security().hash(token));
-            actorAuthorization.owner(actor, session);
-            tx.save(session.revoke(), session.version());
+            var session = userSessions.findById(tokenHash)
+                    .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+            actorAuthorization.owner(actor, session.ownerId());
+            userSessions.revokeById(tokenHash);
             return null;
         });
     }
@@ -472,16 +490,7 @@ public final class IdentityCases {
         }
     }
     private void revokeAllUserSessions(Repository tx, String userId) {
-        String cursor = null;
-        do {
-            var page = tx.query(Session.class, new Repository.Query(userId, null, null, cursor, 100));
-            for (var sess : page) {
-                if (!sess.revoked()) {
-                    tx.save(sess.revoke(), sess.version());
-                }
-            }
-            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
-        } while (cursor != null);
+        userSessions.revokeAllByUserId(userId);
     }
     private String normalize(String login) {
         String value = Checks.text(login, "LOGIN", 80).toLowerCase(Locale.ROOT);

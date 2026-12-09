@@ -63,49 +63,9 @@ public interface InboxEntryMapper {
             @Param("cursorId") String cursorId,
             @Param("limit") int limit);
 
-    /** 按商家 ID 倒序查询首页（命中 ix_inbox_entry_merchant_time）。 */
-    @Select("""
-            SELECT id,
-                   version,
-                   owner_id,
-                   merchant_id,
-                   event_type,
-                   target_id,
-                   occurred_at
-            FROM inbox_entry
-            WHERE merchant_id = #{merchantId}
-            ORDER BY occurred_at DESC, id DESC
-            LIMIT #{limit}
-            """)
-    List<InboxEntryRow> selectByMerchantFirstPage(
-            @Param("merchantId") String merchantId,
-            @Param("limit") int limit);
-
-    /** 按商家 ID 执行复合游标下一页查询（命中 ix_inbox_entry_merchant_time）。 */
-    @Select("""
-            SELECT id,
-                   version,
-                   owner_id,
-                   merchant_id,
-                   event_type,
-                   target_id,
-                   occurred_at
-            FROM inbox_entry
-            WHERE merchant_id = #{merchantId}
-              AND occurred_at <= #{cursorOccurredAt}
-              AND (occurred_at < #{cursorOccurredAt} OR id < #{cursorId})
-            ORDER BY occurred_at DESC, id DESC
-            LIMIT #{limit}
-            """)
-    List<InboxEntryRow> selectByMerchantNextPage(
-            @Param("merchantId") String merchantId,
-            @Param("cursorOccurredAt") LocalDateTime cursorOccurredAt,
-            @Param("cursorId") String cursorId,
-            @Param("limit") int limit);
-
-    /** 写入异步通知收件箱条目。 */
+    /** 单条幂等写入异步通知收件箱条目（主键冲突静默忽略，彻底消除先锁后写）。 */
     @Insert("""
-            INSERT INTO inbox_entry (
+            INSERT IGNORE INTO inbox_entry (
                 id,
                 version,
                 owner_id,
@@ -123,7 +83,7 @@ public interface InboxEntryMapper {
                 #{occurredAt}
             )
             """)
-    int insertInboxEntry(
+    int insertIgnore(
             @Param("id") String id,
             @Param("version") long version,
             @Param("ownerId") String ownerId,

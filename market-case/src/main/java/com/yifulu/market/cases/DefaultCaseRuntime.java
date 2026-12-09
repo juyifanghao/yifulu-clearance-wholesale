@@ -1,5 +1,11 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
+import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
@@ -11,7 +17,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 
-/** 标准用例运行期能力实现：封装事务工作单元、编解码、安全哈希、时钟、配置、前置校验与诊断日志。 */
+/** 标准用例运行期能力实现：封装事务工作单元、编解码、安全哈希、时钟、配置、前置校验、诊断日志与 A1 基础设施强类型 Store。 */
 public final class DefaultCaseRuntime implements CaseRuntime {
     private final UnitOfWork uow;
     private final Codec codec;
@@ -19,6 +25,11 @@ public final class DefaultCaseRuntime implements CaseRuntime {
     private final Clock clock;
     private final Settings settings;
     private final AccessPolicy access;
+    private final AuditLogStore auditLogStore;
+    private final InboxStore inboxStore;
+    private final EvidenceStore evidenceStore;
+    private final ReviewRecordStore reviewRecordStore;
+    private final UserSessionStore userSessionStore;
     private final CommandValidation validation;
     private final DiagnosticLogPort log;
 
@@ -45,14 +56,56 @@ public final class DefaultCaseRuntime implements CaseRuntime {
             Settings settings,
             AccessPolicy access,
             DiagnosticLogPort log) {
+        this(
+                uow,
+                codec,
+                security,
+                clock,
+                settings,
+                access,
+                log,
+                resolveProvider(uow).auditLogStore(),
+                resolveProvider(uow).inboxStore(),
+                resolveProvider(uow).evidenceStore(),
+                resolveProvider(uow).reviewRecordStore(),
+                resolveProvider(uow).userSessionStore());
+    }
+
+    public DefaultCaseRuntime(
+            UnitOfWork uow,
+            Codec codec,
+            SecurityPort security,
+            Clock clock,
+            Settings settings,
+            AccessPolicy access,
+            DiagnosticLogPort log,
+            AuditLogStore auditLogStore,
+            InboxStore inboxStore,
+            EvidenceStore evidenceStore,
+            ReviewRecordStore reviewRecordStore,
+            UserSessionStore userSessionStore) {
         this.uow = Objects.requireNonNull(uow, "uow");
         this.codec = Objects.requireNonNull(codec, "codec");
         this.security = Objects.requireNonNull(security, "security");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.access = Objects.requireNonNull(access, "access");
-        this.validation = new CommandValidation(this.access, this.settings);
+        this.auditLogStore = Objects.requireNonNull(auditLogStore, "auditLogStore");
+        this.inboxStore = Objects.requireNonNull(inboxStore, "inboxStore");
+        this.evidenceStore = Objects.requireNonNull(evidenceStore, "evidenceStore");
+        this.reviewRecordStore = Objects.requireNonNull(reviewRecordStore, "reviewRecordStore");
+        this.userSessionStore = Objects.requireNonNull(userSessionStore, "userSessionStore");
+        this.validation = new CommandValidation(this.access, this.settings, this.evidenceStore);
         this.log = log == null ? DiagnosticLogPort.NOOP : log;
+    }
+
+    private static InfraStoreProvider resolveProvider(UnitOfWork uow) {
+        Objects.requireNonNull(uow, "uow");
+        if (uow instanceof InfraStoreProvider provider) {
+            return provider;
+        }
+        throw new IllegalArgumentException(
+                "UnitOfWork 未实现 InfraStoreProvider，请使用显式注入 5 个 A1 基础设施 Store 的构造器");
     }
 
     public AccessPolicy accessPolicy() {
@@ -102,6 +155,31 @@ public final class DefaultCaseRuntime implements CaseRuntime {
     @Override
     public DiagnosticLogPort log() {
         return log;
+    }
+
+    @Override
+    public AuditLogStore auditLogStore() {
+        return auditLogStore;
+    }
+
+    @Override
+    public InboxStore inboxStore() {
+        return inboxStore;
+    }
+
+    @Override
+    public EvidenceStore evidenceStore() {
+        return evidenceStore;
+    }
+
+    @Override
+    public ReviewRecordStore reviewRecordStore() {
+        return reviewRecordStore;
+    }
+
+    @Override
+    public UserSessionStore userSessionStore() {
+        return userSessionStore;
     }
 
     @Override

@@ -2,12 +2,23 @@ package com.yifulu.market.infrastructure.mybatis.engine;
 
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
+import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
+import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserSessionStore;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogStore;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceStore;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisInboxStore;
+import com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordDao;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.DatabaseRetryableConflict;
@@ -43,7 +54,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  *       与 {@code cacheEnabled=false}）。</li>
  * </ul>
  */
-public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
+public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     private static final int MAX_DEADLOCK_RETRIES = 3;
     private static final int MYSQL_DEADLOCK_CODE = 1213;
     private static final int MYSQL_LOCK_WAIT_TIMEOUT_CODE = 1205;
@@ -59,6 +70,11 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
     private final RelationalDashboardQueryAdapter dashboardQueries;
     private final RelationalReconciliationQueryAdapter reconciliationQueries;
     private final RelationalPiiRotationService piiRotation;
+    private final AuditLogStore auditLogStore;
+    private final InboxStore inboxStore;
+    private final EvidenceStore evidenceStore;
+    private final ReviewRecordStore reviewRecordStore;
+    private final UserSessionStore userSessionStore;
     private final AutoCloseable closer;
 
     public MyBatisRelationalUnitOfWork(
@@ -124,7 +140,7 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
         var fulfillmentInvoice = new FulfillmentInvoiceAggregateAdapter(
                 this.tx, this.cryptoSupport, batchHydrator);
         var operationsInfrastructure = new OperationsInfrastructureAdapter(
-                this.tx, this.cryptoSupport, this.clock, batchHydrator);
+                this.tx, this.cryptoSupport, batchHydrator);
         this.registry = new AggregateAdapterRegistry(List.of(
                 this.identityMerchant,
                 catalogInventory,
@@ -139,6 +155,11 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
                 this.tx,
                 Objects.requireNonNull(fieldCipher, "fieldCipher"),
                 allowPlaintextRead);
+        this.auditLogStore = new MyBatisAuditLogStore(this.tx.sqlSession());
+        this.inboxStore = new MyBatisInboxStore(this.tx.sqlSession());
+        this.evidenceStore = new MyBatisEvidenceStore(this.tx.sqlSession());
+        this.reviewRecordStore = new ReviewRecordDao(this.tx.sqlSession(), this.cryptoSupport);
+        this.userSessionStore = new MyBatisUserSessionStore(this.tx.sqlSession(), this.clock);
         this.closer = closer;
     }
 
@@ -160,6 +181,31 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
     /** 暴露本工作单元装配的字段加解密与盲索引支持对象（供集成测试验证密钥轮换前后盲索引一致性）。 */
     public FieldCryptoSupport cryptoSupport() {
         return cryptoSupport;
+    }
+
+    @Override
+    public AuditLogStore auditLogStore() {
+        return auditLogStore;
+    }
+
+    @Override
+    public InboxStore inboxStore() {
+        return inboxStore;
+    }
+
+    @Override
+    public EvidenceStore evidenceStore() {
+        return evidenceStore;
+    }
+
+    @Override
+    public ReviewRecordStore reviewRecordStore() {
+        return reviewRecordStore;
+    }
+
+    @Override
+    public UserSessionStore userSessionStore() {
+        return userSessionStore;
     }
 
     @Override

@@ -9,6 +9,8 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
 import java.util.Set;
 
 /** 统一主体现时授权能力：用户、角色、平台、商家、供应商与资源归属复核。 */
@@ -64,4 +66,9 @@ public interface ActorAuthorization {
     Set<String> activeSupplierIds(ReadRepository tx, Actor actor);
 
     void owner(Actor actor, Aggregate value);
+
+    default void owner(Actor actor, String ownerId) {
+        BusinessException.require(
+                actor != null && ownerId != null && ownerId.equals(actor.userId()), CommonErrorCode.NOT_FOUND);
+    }
 }

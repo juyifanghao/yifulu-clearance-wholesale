@@ -31,6 +31,11 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
@@ -63,9 +68,10 @@ public class MarketUseCaseConfig {
             CaseRuntime runtime,
             WechatIdentityPort wechatIdentityPort,
             AuthorizationCases authorizationCases,
+            UserSessionStore userSessionStore,
             MarketEnvironment marketEnv) {
         var identity = new IdentityCases(
-                kernel, authorization, journal, runtime, wechatIdentityPort, authorizationCases);
+                kernel, authorization, journal, runtime, wechatIdentityPort, authorizationCases, userSessionStore);
         MarketRuntimeConfig.bootstrapIdentityAndRoles(marketEnv.env(), identity, authorizationCases);
         return identity;
     }
@@ -147,8 +153,12 @@ public class MarketUseCaseConfig {
 
     @Bean
     EvidenceCases evidenceCases(
-            CommandKernel kernel, ActorAuthorization authorization, CaseRuntime runtime, BlobPort blobPort) {
-        return new EvidenceCases(kernel, authorization, runtime, blobPort);
+            CommandKernel kernel,
+            ActorAuthorization authorization,
+            CaseRuntime runtime,
+            BlobPort blobPort,
+            EvidenceStore evidenceStore) {
+        return new EvidenceCases(kernel, authorization, runtime, blobPort, evidenceStore);
     }
 
     @Bean
@@ -159,8 +169,12 @@ public class MarketUseCaseConfig {
 
     @Bean
     SupplierCases supplierCases(
-            CommandKernel kernel, ActorAuthorization authorization, EventJournal journal, CaseRuntime runtime) {
-        return new SupplierCases(kernel, authorization, journal, runtime);
+            CommandKernel kernel,
+            ActorAuthorization authorization,
+            EventJournal journal,
+            CaseRuntime runtime,
+            AuditLogStore auditLogStore) {
+        return new SupplierCases(kernel, authorization, journal, runtime, auditLogStore);
     }
 
     @Bean
@@ -198,22 +212,31 @@ public class MarketUseCaseConfig {
             CaseRuntime runtime,
             PaymentCases paymentCases,
             AfterSalesCases afterSalesCases,
-            WechatPayPort wechatPayPort) {
+            WechatPayPort wechatPayPort,
+            AuditLogStore auditLogStore) {
         if (marketEnv.wechatPaySimulator() || marketEnv.wechatPayEnabled()) {
             return new WechatPaymentCases(
-                    kernel, authorization, journal, runtime, paymentCases, afterSalesCases, wechatPayPort);
+                    kernel, authorization, journal, runtime, paymentCases, afterSalesCases, wechatPayPort,
+                    auditLogStore);
         }
         return null;
     }
 
     @Bean
-    PlatformMaintenanceCases platformMaintenanceCases(ActorAuthorization authorization, CaseRuntime runtime) {
-        return new PlatformMaintenanceCases(authorization, runtime);
+    PlatformMaintenanceCases platformMaintenanceCases(
+            ActorAuthorization authorization, CaseRuntime runtime, AuditLogStore auditLogStore) {
+        return new PlatformMaintenanceCases(authorization, runtime, auditLogStore);
     }
 
     @Bean
-    QueryFacade queryFacade(ActorAuthorization authorization, CaseRuntime runtime, CatalogUnitOfWork uow) {
-        return new QueryFacade(authorization, runtime, uow);
+    QueryFacade queryFacade(
+            ActorAuthorization authorization,
+            CaseRuntime runtime,
+            CatalogUnitOfWork uow,
+            AuditLogStore auditLogStore,
+            InboxStore inboxStore,
+            ReviewRecordStore reviewRecordStore) {
+        return new QueryFacade(authorization, runtime, uow, auditLogStore, inboxStore, reviewRecordStore);
     }
 
     @Bean
@@ -221,8 +244,9 @@ public class MarketUseCaseConfig {
             EventJournal journal,
             CaseRuntime runtime,
             PaymentCases paymentCases,
+            InboxStore inboxStore,
             WechatShippingSyncCases wechatShippingSyncCases) {
-        var jobs = new ReliabilityJobs(journal, runtime, paymentCases);
+        var jobs = new ReliabilityJobs(journal, runtime, paymentCases, inboxStore);
         jobs.attachWechatShipping(wechatShippingSyncCases);
         return jobs;
     }

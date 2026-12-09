@@ -14,7 +14,8 @@ class PlatformMaintenanceCasesTest {
             var maintenance = new PlatformMaintenanceCases(fixture.s);
             assertEquals(1, maintenance.reencrypt(ADMIN, 0).batchLimit());
             assertEquals(1000, maintenance.reencrypt(ADMIN, 1001).batchLimit());
-            var auditEntries = fixture.db.readOnly(tx -> tx.query(AuditEntry.class, Repository.Query.all()))
+            var auditEntries = fixture.db.readOnly(
+                    tx -> fixture.s.auditLogStore().listKeyset(null, null, 200).items())
                     .stream().filter(entry -> entry.command().equals("ReencryptSensitiveAggregates")).toList();
             assertEquals(2, auditEntries.size());
             assertTrue(auditEntries.stream().anyMatch(entry -> entry.requestKey().startsWith("batchLimit=1,")));

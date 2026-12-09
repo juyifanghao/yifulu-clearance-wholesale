@@ -129,18 +129,14 @@ class MultiInstanceJobCoordinationTest {
         }
     }
 
-    private static final class ReadOnlyHookUnitOfWork implements CatalogUnitOfWork {
+    private static final class ReadOnlyHookUnitOfWork extends MemoryUnitOfWork.DelegatingUnitOfWork {
         private final CatalogUnitOfWork delegate;
         private final Runnable afterReadOnly;
 
         ReadOnlyHookUnitOfWork(CatalogUnitOfWork delegate, Runnable afterReadOnly) {
+            super(delegate);
             this.delegate = delegate;
             this.afterReadOnly = afterReadOnly;
-        }
-
-        @Override
-        public <T> T transact(Function<Repository, T> work) {
-            return delegate.transact(work);
         }
 
         @Override
@@ -148,16 +144,6 @@ class MultiInstanceJobCoordinationTest {
             T res = delegate.readOnly(work);
             afterReadOnly.run();
             return res;
-        }
-
-        @Override
-        public <T> T readCatalog(Function<CatalogReadRepository, T> work) {
-            return delegate.readCatalog(work);
-        }
-
-        @Override
-        public PiiEncryptionStatus piiEncryptionStatus() {
-            return delegate.piiEncryptionStatus();
         }
     }
 
@@ -492,7 +478,7 @@ class MultiInstanceJobCoordinationTest {
 
             while (nodeA.jobs().dispatch() > 0) {
             }
-            int baselineInboxCount = db.readOnly(tx -> tx.query(InboxEntry.class, Repository.Query.all()).size());
+            int baselineInboxCount = db.allInboxEntries().size();
 
             for (int idx = 0; idx < 3; idx++) {
                 nodeA.fulfillment().ship(
@@ -566,7 +552,7 @@ class MultiInstanceJobCoordinationTest {
                         .count();
                 assertEquals(0L, remainingNewOrDead);
 
-                int finalInboxCount = db.readOnly(tx -> tx.query(InboxEntry.class, Repository.Query.all()).size());
+                int finalInboxCount = db.allInboxEntries().size();
                 assertEquals(baselineInboxCount + 50, finalInboxCount);
 
                 List<WechatShippingSync> syncs = db.readOnly(

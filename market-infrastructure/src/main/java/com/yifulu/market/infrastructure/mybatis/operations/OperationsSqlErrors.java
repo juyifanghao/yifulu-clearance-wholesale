@@ -13,6 +13,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 运维、对账、幂等、可靠事件、审计与调度租约关系型仓储共用的参数校验、UTC 时间转换与 MySQL 异常受控翻译工具。
@@ -28,6 +29,13 @@ final class OperationsSqlErrors {
     private static final int MYSQL_LOCK_WAIT_TIMEOUT_CODE = 1205;
 
     private OperationsSqlErrors() {
+    }
+
+    static void requireWritableTransaction() {
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            throw new IllegalStateException("只读快照事务内禁止执行数据库写操作");
+        }
     }
 
     static int requirePageLimit(int limit) {

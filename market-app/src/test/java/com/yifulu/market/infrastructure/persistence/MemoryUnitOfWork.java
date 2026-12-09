@@ -1,13 +1,32 @@
 package com.yifulu.market.infrastructure.persistence;
-import com.yifulu.market.types.CommonErrorCode;
+
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.operations.adapter.repository.OperationsKeysetPage;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
+import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
+import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.InfraStoreProvider;
+import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.domain.shared.UnitOfWork;
+import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
+import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -16,51 +35,181 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import java.util.function.Function;
-/** 真实事务快照的单进程测试实现。不是生产数据库，也不冒充 MySQL 测试。 */
-public class MemoryUnitOfWork implements CatalogUnitOfWork {
+
+/** 真实事务快照的单进程测试实现（含 5 张 A1 基础设施表同事务原子提交/回滚的内存 Store）。不是生产数据库，也不冒充 MySQL 测试。 */
+public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
     private static final java.util.concurrent.atomic.AtomicLong UPDATED_SEQ = new java.util.concurrent.atomic.AtomicLong(
             0L);
+
     protected static long nextUpdatedSeq() {
         return UPDATED_SEQ.incrementAndGet();
     }
+
     protected static void advanceUpdatedSeqFloor(long floor) {
         UPDATED_SEQ.updateAndGet(cur -> Math.max(cur, floor));
     }
+
     protected Map<String, Aggregate> data = new HashMap<>();
     protected Map<String, String> claims = new HashMap<>();
     protected Map<String, Long> updatedAt = new HashMap<>();
+
+    private Map<String, AuditEntry> auditLogs = new HashMap<>();
+    private Map<String, InboxEntry> inboxEntries = new HashMap<>();
+    private Map<String, Evidence> evidences = new HashMap<>();
+    private Map<String, ReviewRecord> reviewRecords = new HashMap<>();
+    private Map<String, Session> sessions = new HashMap<>();
+
+    private final ThreadLocal<InfraTxFrame> activeInfraFrame = new ThreadLocal<>();
+
+    private final AuditLogStore auditLogStore = new InMemoryAuditLogStore();
+    private final InboxStore inboxStore = new InMemoryInboxStore();
+    private final EvidenceStore evidenceStore = new InMemoryEvidenceStore();
+    private final ReviewRecordStore reviewRecordStore = new InMemoryReviewRecordStore();
+    private final UserSessionStore userSessionStore = new InMemoryUserSessionStore();
+
+    private record InfraTxFrame(
+            Map<String, AuditEntry> auditLogs,
+            Map<String, InboxEntry> inboxEntries,
+            Map<String, Evidence> evidences,
+            Map<String, ReviewRecord> reviewRecords,
+            Map<String, Session> sessions,
+            boolean readOnly) {}
+
     protected void commit(Map<String, Aggregate> next, Map<String, String> nextClaims,
             Map<String, Long> nextUpdatedAt) {
         data = next;
         claims = nextClaims;
         updatedAt = nextUpdatedAt;
     }
+
     /** Test-only helper for hydrating historical snapshots with arbitrary persisted versions. */
     public synchronized void loadSnapshot(Aggregate aggregate) {
         String key = AggregateTypes.name(aggregate.getClass()) + ":" + aggregate.id();
         data.put(key, aggregate);
         updatedAt.put(key, nextUpdatedSeq());
     }
+
     /** Test-only helper for hydrating historical unique claims. */
     public synchronized void loadClaim(String namespace, String key, String ownerId) {
         claims.put(namespace + ":" + key, ownerId);
     }
+
+    @Override
+    public AuditLogStore auditLogStore() {
+        return auditLogStore;
+    }
+
+    @Override
+    public InboxStore inboxStore() {
+        return inboxStore;
+    }
+
+    @Override
+    public EvidenceStore evidenceStore() {
+        return evidenceStore;
+    }
+
+    @Override
+    public ReviewRecordStore reviewRecordStore() {
+        return reviewRecordStore;
+    }
+
+    @Override
+    public UserSessionStore userSessionStore() {
+        return userSessionStore;
+    }
+
+    /** Test-only helper returning all committed inbox entries for assertion parity with historical full scans. */
+    public synchronized List<InboxEntry> allInboxEntries() {
+        InfraTxFrame frame = activeInfraFrame.get();
+        Map<String, InboxEntry> source = frame != null ? frame.inboxEntries() : inboxEntries;
+        return source.values().stream()
+                .sorted(Comparator.comparing((InboxEntry e) -> truncMillis(e.occurredAt())).reversed()
+                        .thenComparing(InboxEntry::id, Comparator.reverseOrder()))
+                .toList();
+    }
+
+    /** Test-only helper returning all committed audit entries. */
+    public synchronized List<AuditEntry> allAuditEntries() {
+        InfraTxFrame frame = activeInfraFrame.get();
+        Map<String, AuditEntry> source = frame != null ? frame.auditLogs() : auditLogs;
+        return source.values().stream()
+                .sorted(Comparator.comparing((AuditEntry e) -> truncMillis(e.occurredAt())).reversed()
+                        .thenComparing(AuditEntry::id, Comparator.reverseOrder()))
+                .toList();
+    }
+
+    /** Test-only helper returning all committed evidence records. */
+    public synchronized List<Evidence> allEvidences() {
+        InfraTxFrame frame = activeInfraFrame.get();
+        Map<String, Evidence> source = frame != null ? frame.evidences() : evidences;
+        return source.values().stream().sorted(Comparator.comparing(Evidence::id)).toList();
+    }
+
+    /** Test-only helper returning all committed review records. */
+    public synchronized List<ReviewRecord> allReviewRecords() {
+        InfraTxFrame frame = activeInfraFrame.get();
+        Map<String, ReviewRecord> source = frame != null ? frame.reviewRecords() : reviewRecords;
+        return source.values().stream()
+                .sorted(Comparator.comparing((ReviewRecord r) -> truncMillis(r.reviewedAt())).reversed()
+                        .thenComparing(ReviewRecord::id, Comparator.reverseOrder()))
+                .toList();
+    }
+
+    /** Test-only helper returning all committed sessions. */
+    public synchronized List<Session> allSessions() {
+        InfraTxFrame frame = activeInfraFrame.get();
+        Map<String, Session> source = frame != null ? frame.sessions() : sessions;
+        return source.values().stream().sorted(Comparator.comparing(Session::id)).toList();
+    }
+
     @Override
     public synchronized <T> T transact(Function<Repository, T> work) {
         var next = new HashMap<>(data);
         var unique = new HashMap<>(claims);
         var nextUpdated = new HashMap<>(updatedAt);
-        T result = work.apply(new Tx(next, unique, nextUpdated, false));
-        commit(next, unique, nextUpdated);
-        return result;
+        var nextAudits = new HashMap<>(auditLogs);
+        var nextInboxes = new HashMap<>(inboxEntries);
+        var nextEvidences = new HashMap<>(evidences);
+        var nextReviews = new HashMap<>(reviewRecords);
+        var nextSessions = new HashMap<>(sessions);
+        InfraTxFrame previous = activeInfraFrame.get();
+        activeInfraFrame.set(
+                new InfraTxFrame(nextAudits, nextInboxes, nextEvidences, nextReviews, nextSessions, false));
+        try {
+            T result = work.apply(new Tx(next, unique, nextUpdated, false));
+            commit(next, unique, nextUpdated);
+            auditLogs = nextAudits;
+            inboxEntries = nextInboxes;
+            evidences = nextEvidences;
+            reviewRecords = nextReviews;
+            sessions = nextSessions;
+            return result;
+        } finally {
+            if (previous == null) {
+                activeInfraFrame.remove();
+            } else {
+                activeInfraFrame.set(previous);
+            }
+        }
     }
+
     @Override
     public synchronized <T> T readCatalog(Function<CatalogReadRepository, T> work) {
-        return work.apply(new Tx(data, claims, updatedAt, true));
+        InfraTxFrame previous = activeInfraFrame.get();
+        activeInfraFrame.set(new InfraTxFrame(auditLogs, inboxEntries, evidences, reviewRecords, sessions, true));
+        try {
+            return work.apply(new Tx(data, claims, updatedAt, true));
+        } finally {
+            if (previous == null) {
+                activeInfraFrame.remove();
+            } else {
+                activeInfraFrame.set(previous);
+            }
+        }
     }
+
     @Override
     public synchronized PiiEncryptionStatus piiEncryptionStatus() {
         return new PiiEncryptionStatus(
@@ -70,23 +219,339 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
                 activeEncryptionKeyId(),
                 true);
     }
+
+    private InfraTxFrame requireWritableInfraFrame() {
+        InfraTxFrame frame = activeInfraFrame.get();
+        if (frame != null && frame.readOnly()) {
+            throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
+        }
+        return frame;
+    }
+
+    private static Instant truncMillis(Instant value) {
+        return Objects.requireNonNull(value, "instant").truncatedTo(ChronoUnit.MILLIS);
+    }
+
+    private static boolean afterDescendingCursor(
+            Instant itemTime, String itemId, Instant cursorTime, String cursorId) {
+        if (cursorTime == null) {
+            return true;
+        }
+        int cmp = itemTime.compareTo(cursorTime);
+        return cmp < 0 || (cmp == 0 && itemId.compareTo(cursorId) < 0);
+    }
+
+    private final class InMemoryAuditLogStore implements AuditLogStore {
+        @Override
+        public void append(AuditEntry entry) {
+            Objects.requireNonNull(entry, "entry");
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = requireWritableInfraFrame();
+                Map<String, AuditEntry> target = frame != null ? frame.auditLogs() : auditLogs;
+                String id = entry.id().strip();
+                BusinessException.require(!target.containsKey(id), PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT);
+                target.put(id, entry);
+            }
+        }
+
+        @Override
+        public Optional<AuditEntry> findById(String auditId) {
+            if (auditId == null || auditId.isBlank()) {
+                return Optional.empty();
+            }
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, AuditEntry> source = frame != null ? frame.auditLogs() : auditLogs;
+                return Optional.ofNullable(source.get(auditId.strip()));
+            }
+        }
+
+        @Override
+        public OperationsKeysetPage<AuditEntry> listKeyset(Instant cursorOccurredAt, String cursorId, int limit) {
+            Instant boundTime = cursorOccurredAt == null ? null : truncMillis(cursorOccurredAt);
+            String boundId = cursorId == null ? null : cursorId.strip();
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, AuditEntry> source = frame != null ? frame.auditLogs() : auditLogs;
+                List<AuditEntry> fetched = source.values().stream()
+                        .filter(e -> afterDescendingCursor(truncMillis(e.occurredAt()), e.id(), boundTime, boundId))
+                        .sorted(Comparator.comparing((AuditEntry e) -> truncMillis(e.occurredAt())).reversed()
+                                .thenComparing(AuditEntry::id, Comparator.reverseOrder()))
+                        .limit(limit + 1L)
+                        .toList();
+                if (fetched.isEmpty()) {
+                    return OperationsKeysetPage.empty();
+                }
+                boolean hasMore = fetched.size() > limit;
+                List<AuditEntry> page = hasMore ? fetched.subList(0, limit) : fetched;
+                AuditEntry last = page.get(page.size() - 1);
+                return new OperationsKeysetPage<>(
+                        page,
+                        hasMore ? truncMillis(last.occurredAt()) : null,
+                        hasMore ? last.id() : null,
+                        hasMore);
+            }
+        }
+    }
+
+    private final class InMemoryInboxStore implements InboxStore {
+        @Override
+        public boolean appendIfAbsent(InboxEntry entry) {
+            Objects.requireNonNull(entry, "entry");
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = requireWritableInfraFrame();
+                Map<String, InboxEntry> target = frame != null ? frame.inboxEntries() : inboxEntries;
+                String id = entry.id().strip();
+                return target.putIfAbsent(id, entry) == null;
+            }
+        }
+
+        @Override
+        public Optional<InboxEntry> findById(String entryId) {
+            if (entryId == null || entryId.isBlank()) {
+                return Optional.empty();
+            }
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, InboxEntry> source = frame != null ? frame.inboxEntries() : inboxEntries;
+                return Optional.ofNullable(source.get(entryId.strip()));
+            }
+        }
+
+        @Override
+        public OperationsKeysetPage<InboxEntry> listByOwnerKeyset(
+                String ownerId, Instant cursorOccurredAt, String cursorId, int limit) {
+            String normalizedOwner = Objects.requireNonNull(ownerId, "ownerId").strip();
+            Instant boundTime = cursorOccurredAt == null ? null : truncMillis(cursorOccurredAt);
+            String boundId = cursorId == null ? null : cursorId.strip();
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, InboxEntry> source = frame != null ? frame.inboxEntries() : inboxEntries;
+                List<InboxEntry> fetched = source.values().stream()
+                        .filter(e -> normalizedOwner.equals(e.ownerId()))
+                        .filter(e -> afterDescendingCursor(truncMillis(e.occurredAt()), e.id(), boundTime, boundId))
+                        .sorted(Comparator.comparing((InboxEntry e) -> truncMillis(e.occurredAt())).reversed()
+                                .thenComparing(InboxEntry::id, Comparator.reverseOrder()))
+                        .limit(limit + 1L)
+                        .toList();
+                if (fetched.isEmpty()) {
+                    return OperationsKeysetPage.empty();
+                }
+                boolean hasMore = fetched.size() > limit;
+                List<InboxEntry> page = hasMore ? fetched.subList(0, limit) : fetched;
+                InboxEntry last = page.get(page.size() - 1);
+                return new OperationsKeysetPage<>(
+                        page,
+                        hasMore ? truncMillis(last.occurredAt()) : null,
+                        hasMore ? last.id() : null,
+                        hasMore);
+            }
+        }
+    }
+
+    private final class InMemoryEvidenceStore implements EvidenceStore {
+        @Override
+        public void append(Evidence evidence) {
+            Objects.requireNonNull(evidence, "evidence");
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = requireWritableInfraFrame();
+                Map<String, Evidence> target = frame != null ? frame.evidences() : evidences;
+                String id = evidence.id().strip();
+                BusinessException.require(!target.containsKey(id), PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT);
+                boolean dupKey = target.values().stream()
+                        .anyMatch(existing -> existing.storageKey().equals(evidence.storageKey()));
+                BusinessException.require(!dupKey, CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                target.put(id, evidence);
+            }
+        }
+
+        @Override
+        public Optional<Evidence> findById(String evidenceId) {
+            if (evidenceId == null || evidenceId.isBlank()) {
+                return Optional.empty();
+            }
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, Evidence> source = frame != null ? frame.evidences() : evidences;
+                return Optional.ofNullable(source.get(evidenceId.strip()));
+            }
+        }
+
+        @Override
+        public Optional<Evidence> findByStorageKey(String storageKey) {
+            if (storageKey == null || storageKey.isBlank()) {
+                return Optional.empty();
+            }
+            String normalizedKey = storageKey.strip();
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, Evidence> source = frame != null ? frame.evidences() : evidences;
+                return source.values().stream()
+                        .filter(e -> normalizedKey.equals(e.storageKey()))
+                        .findFirst();
+            }
+        }
+    }
+
+    private final class InMemoryReviewRecordStore implements ReviewRecordStore {
+        @Override
+        public void append(ReviewRecord reviewRecord) {
+            Objects.requireNonNull(reviewRecord, "reviewRecord");
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = requireWritableInfraFrame();
+                Map<String, ReviewRecord> target = frame != null ? frame.reviewRecords() : reviewRecords;
+                String id = reviewRecord.id().strip();
+                BusinessException.require(!target.containsKey(id), PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT);
+                target.put(id, reviewRecord);
+            }
+        }
+
+        @Override
+        public Optional<ReviewRecord> findById(String reviewRecordId) {
+            if (reviewRecordId == null || reviewRecordId.isBlank()) {
+                return Optional.empty();
+            }
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, ReviewRecord> source = frame != null ? frame.reviewRecords() : reviewRecords;
+                return Optional.ofNullable(source.get(reviewRecordId.strip()));
+            }
+        }
+
+        @Override
+        public OperationsKeysetPage<ReviewRecord> listKeyset(
+                String merchantId, String decision, Instant cursorReviewedAt, String cursorId, int limit) {
+            String normalizedMerchant = merchantId == null ? null : merchantId.strip();
+            String normalizedDecision = decision == null || decision.isBlank() ? null : decision.strip();
+            Instant boundTime = cursorReviewedAt == null ? null : truncMillis(cursorReviewedAt);
+            String boundId = cursorId == null ? null : cursorId.strip();
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, ReviewRecord> source = frame != null ? frame.reviewRecords() : reviewRecords;
+                List<ReviewRecord> fetched = source.values().stream()
+                        .filter(r -> normalizedMerchant == null || normalizedMerchant.equals(r.merchantId()))
+                        .filter(r -> normalizedDecision == null || normalizedDecision.equals(r.decision()))
+                        .filter(r -> afterDescendingCursor(truncMillis(r.reviewedAt()), r.id(), boundTime, boundId))
+                        .sorted(Comparator.comparing((ReviewRecord r) -> truncMillis(r.reviewedAt())).reversed()
+                                .thenComparing(ReviewRecord::id, Comparator.reverseOrder()))
+                        .limit(limit + 1L)
+                        .toList();
+                if (fetched.isEmpty()) {
+                    return OperationsKeysetPage.empty();
+                }
+                boolean hasMore = fetched.size() > limit;
+                List<ReviewRecord> page = hasMore ? fetched.subList(0, limit) : fetched;
+                ReviewRecord last = page.get(page.size() - 1);
+                return new OperationsKeysetPage<>(
+                        page,
+                        hasMore ? truncMillis(last.reviewedAt()) : null,
+                        hasMore ? last.id() : null,
+                        hasMore);
+            }
+        }
+    }
+
+    private final class InMemoryUserSessionStore implements UserSessionStore {
+        @Override
+        public void insert(Session session) {
+            Objects.requireNonNull(session, "session");
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = requireWritableInfraFrame();
+                Map<String, Session> target = frame != null ? frame.sessions() : sessions;
+                String id = session.id().strip();
+                BusinessException.require(!target.containsKey(id), CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT);
+                target.put(id, new Session(id, session.version(), session.ownerId(), truncMillis(session.expiresAt()),
+                        session.revoked()));
+            }
+        }
+
+        @Override
+        public Optional<Session> findById(String tokenHash) {
+            if (tokenHash == null || tokenHash.isBlank()) {
+                return Optional.empty();
+            }
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = activeInfraFrame.get();
+                Map<String, Session> source = frame != null ? frame.sessions() : sessions;
+                return Optional.ofNullable(source.get(tokenHash.strip()));
+            }
+        }
+
+        @Override
+        public boolean revokeById(String tokenHash) {
+            if (tokenHash == null || tokenHash.isBlank()) {
+                return false;
+            }
+            String id = tokenHash.strip();
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = requireWritableInfraFrame();
+                Map<String, Session> target = frame != null ? frame.sessions() : sessions;
+                Session current = target.get(id);
+                if (current == null || current.revoked()) {
+                    return false;
+                }
+                target.put(id, current.revoke());
+                return true;
+            }
+        }
+
+        @Override
+        public int revokeAllByUserId(String userId) {
+            String normalizedUser = Objects.requireNonNull(userId, "userId").strip();
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = requireWritableInfraFrame();
+                Map<String, Session> target = frame != null ? frame.sessions() : sessions;
+                int updated = 0;
+                for (Map.Entry<String, Session> entry : target.entrySet()) {
+                    Session current = entry.getValue();
+                    if (normalizedUser.equals(current.ownerId()) && !current.revoked()) {
+                        entry.setValue(current.revoke());
+                        updated++;
+                    }
+                }
+                return updated;
+            }
+        }
+
+        @Override
+        public int deleteExpiredBefore(Instant cutoff, int limit) {
+            Instant bound = truncMillis(cutoff);
+            synchronized (MemoryUnitOfWork.this) {
+                InfraTxFrame frame = requireWritableInfraFrame();
+                Map<String, Session> target = frame != null ? frame.sessions() : sessions;
+                List<String> victims = target.values().stream()
+                        .filter(s -> s.expiresAt().isBefore(bound))
+                        .sorted(Comparator.comparing(Session::expiresAt))
+                        .limit(limit)
+                        .map(Session::id)
+                        .toList();
+                victims.forEach(target::remove);
+                return victims.size();
+            }
+        }
+    }
+
     protected static final class Tx implements Repository, CatalogReadRepository {
         final Map<String, Aggregate> data;
         final Map<String, String> claims;
         final Map<String, Long> updatedAt;
         final boolean readOnly;
+
         Tx(Map<String, Aggregate> d, Map<String, String> c, Map<String, Long> u, boolean ro) {
             data = d;
             claims = c;
             updatedAt = u;
             readOnly = ro;
         }
+
         String key(Class<?> type, String id) {
             return AggregateTypes.name(type) + ":" + id;
         }
+
         public <T extends Aggregate> Optional<T> find(Class<T> type, String id) {
             return Optional.ofNullable(type.cast(data.get(key(type, id))));
         }
+
         @Override
         public <T extends Aggregate> Optional<T> findForUpdate(Class<T> type, String id) {
             if (readOnly)
@@ -94,6 +559,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
             // 外层 transact() 为 synchronized 单进程串行，显式实现避免默认回退静默丢锁语义。
             return find(type, id);
         }
+
         @Override
         public <T extends Aggregate> Map<String, Long> countByMerchant(Class<T> type, Set<String> merchantIds,
                 String state) {
@@ -106,6 +572,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
                 }
             return Map.copyOf(counts);
         }
+
         @Override
         public <T extends Aggregate> Map<String, Long> countByState(Class<T> type, String merchantId) {
             var counts = new HashMap<String, Long>();
@@ -115,6 +582,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
             }
             return Map.copyOf(counts);
         }
+
         public <T extends Aggregate> List<T> query(Class<T> type, Query q) {
             return data.values().stream().filter(type::isInstance).map(type::cast)
                     .filter(a -> q.ownerId() == null || a.ownerId().equals(q.ownerId()))
@@ -123,10 +591,12 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
                     .filter(a -> q.afterId() == null || a.id().compareTo(q.afterId()) > 0)
                     .sorted(Comparator.comparing(Aggregate::id)).limit(q.limit()).toList();
         }
+
         @Override
         public <T extends Aggregate> List<T> queryNewest(Class<T> type, Query q) {
             return queryNewestPage(type, q).items();
         }
+
         @Override
         public <T extends Aggregate> NewestPage<T> queryNewestPage(Class<T> type, Query pageQuery) {
             Long cursorTs = null;
@@ -171,6 +641,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
                     : entries.get(entries.size() - 1).cursor();
             return new NewestPage<>(entries, nextCursor);
         }
+
         @Override
         public List<String> searchCatalogIds(CatalogQuery catalogQuery) {
             String kw = catalogQuery.keyword() == null ? null : catalogQuery.keyword().toLowerCase(Locale.ROOT);
@@ -213,6 +684,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
                     .map(Listing::id)
                     .toList();
         }
+
         public void save(Aggregate aggregate, long expected) {
             if (readOnly)
                 throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
@@ -227,9 +699,11 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
             data.put(key, aggregate);
             updatedAt.put(key, nextUpdatedSeq());
         }
+
         public Optional<String> claimOwner(String ns, String key) {
             return Optional.ofNullable(claims.get(ns + ":" + key));
         }
+
         public void claim(String ns, String key, String owner) {
             if (readOnly)
                 throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
@@ -237,11 +711,97 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
             BusinessException.require(existing == null || existing.equals(owner),
                     CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
         }
+
         @Override
         public void releaseClaim(String ns, String key, String owner) {
             if (readOnly)
                 throw new UnsupportedOperationException("READ_ONLY_TRANSACTION");
             claims.remove(ns + ":" + key, owner);
+        }
+    }
+
+    /** 便于测试包装器在拦截 UnitOfWork 事务/读路径的同时透明转发 A1 基础设施 Store。 */
+    public static class DelegatingUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
+        private final UnitOfWork delegate;
+
+        public DelegatingUnitOfWork(UnitOfWork delegate) {
+            this.delegate = Objects.requireNonNull(delegate, "delegate");
+        }
+
+        private InfraStoreProvider infraDelegate() {
+            if (delegate instanceof InfraStoreProvider provider) {
+                return provider;
+            }
+            throw new IllegalStateException("Delegate UnitOfWork does not implement InfraStoreProvider: "
+                    + delegate.getClass().getName());
+        }
+
+        @Override
+        public <T> T transact(Function<Repository, T> work) {
+            return delegate.transact(work);
+        }
+
+        @Override
+        public <T> T readOnly(Function<ReadRepository, T> work) {
+            return delegate.readOnly(work);
+        }
+
+        @Override
+        public <T> T readCatalog(Function<CatalogReadRepository, T> work) {
+            if (delegate instanceof CatalogUnitOfWork catalog) {
+                return catalog.readCatalog(work);
+            }
+            throw new UnsupportedOperationException("Delegate does not implement CatalogUnitOfWork");
+        }
+
+        @Override
+        public boolean healthy() {
+            return delegate.healthy();
+        }
+
+        @Override
+        public String activeEncryptionKeyId() {
+            return delegate.activeEncryptionKeyId();
+        }
+
+        @Override
+        public PiiEncryptionStatus piiEncryptionStatus() {
+            return delegate.piiEncryptionStatus();
+        }
+
+        @Override
+        public int reencryptSensitiveAggregates(int batchLimit) {
+            return delegate.reencryptSensitiveAggregates(batchLimit);
+        }
+
+        @Override
+        public void close() {
+            delegate.close();
+        }
+
+        @Override
+        public AuditLogStore auditLogStore() {
+            return infraDelegate().auditLogStore();
+        }
+
+        @Override
+        public InboxStore inboxStore() {
+            return infraDelegate().inboxStore();
+        }
+
+        @Override
+        public EvidenceStore evidenceStore() {
+            return infraDelegate().evidenceStore();
+        }
+
+        @Override
+        public ReviewRecordStore reviewRecordStore() {
+            return infraDelegate().reviewRecordStore();
+        }
+
+        @Override
+        public UserSessionStore userSessionStore() {
+            return infraDelegate().userSessionStore();
         }
     }
 }

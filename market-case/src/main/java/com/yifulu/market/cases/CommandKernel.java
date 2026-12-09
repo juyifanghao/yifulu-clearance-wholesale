@@ -89,7 +89,7 @@ public interface CommandKernel {
 
     ReceiptIdentity receiptIdentity(Actor actor, String command, String key, Object payload);
 
-    <T extends Aggregate> Optional<T> priorResult(ReadRepository tx, ReceiptIdentity receipt, Class<T> type);
+    <T> Optional<T> priorResult(ReadRepository tx, ReceiptIdentity receipt, Class<T> type);
 
     default <T extends Aggregate> T executeWithReceipt(
             Repository tx,
@@ -111,6 +111,41 @@ public interface CommandKernel {
             ReceiptIdentity receipt,
             Class<T> type,
             Function<Repository, T> action);
+
+    default <T> T executeWithReceipt(
+            Repository tx,
+            Actor actor,
+            CommandId command,
+            String key,
+            ReceiptIdentity receipt,
+            Class<T> type,
+            Function<T, String> idExtractor,
+            Function<T, String> merchantIdExtractor,
+            Function<Repository, T> action) {
+        return executeWithReceipt(
+                tx,
+                actor,
+                Objects.requireNonNull(command, "command").receiptAction(),
+                key,
+                receipt,
+                type,
+                idExtractor,
+                merchantIdExtractor,
+                action);
+    }
+
+    default <T> T executeWithReceipt(
+            Repository tx,
+            Actor actor,
+            String command,
+            String key,
+            ReceiptIdentity receipt,
+            Class<T> type,
+            Function<T, String> idExtractor,
+            Function<T, String> merchantIdExtractor,
+            Function<Repository, T> action) {
+        return action.apply(tx);
+    }
 
     void recordCommandOutcome(CommandExecutionOutcome outcome);
 

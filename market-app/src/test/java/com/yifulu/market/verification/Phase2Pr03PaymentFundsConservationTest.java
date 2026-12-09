@@ -436,8 +436,8 @@ class Phase2Pr03PaymentFundsConservationTest {
                     f.commands);
             String finToken = f.s.security.token();
             f.db.transact(tx -> {
-                tx.save(new Session(f.s.security.hash(finToken), 0, FINANCE_CHECKER.userId(),
-                        f.time.instant().plusSeconds(3600), false), -1);
+                f.s.userSessionStore().insert(new Session(f.s.security.hash(finToken), 0, FINANCE_CHECKER.userId(),
+                        f.time.instant().plusSeconds(3600), false));
                 return null;
             });
 

@@ -11,6 +11,13 @@ import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.operations.adapter.repository.OperationsKeysetPage;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
+import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
+import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -21,6 +28,8 @@ import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -39,36 +48,72 @@ public final class ResourceQueryService {
     private final ActorAuthorization authorization;
     private final ReadOnlyCaseRuntime runtime;
     private final ReadAccessPolicy access;
+    private final AuditLogStore auditLogs;
+    private final InboxStore inboxEntries;
+    private final ReviewRecordStore reviewRecords;
     private final ResourceMaskingPolicy maskingPolicy;
     private final ResourceListEnricher listEnricher;
 
     public ResourceQueryService(CaseSupport support, ReadAccessPolicy access) {
-        this(support, support, access);
+        this(
+                support,
+                support,
+                access,
+                Objects.requireNonNull(support, "support").auditLogStore(),
+                support.inboxStore(),
+                support.reviewRecordStore());
     }
 
     public ResourceQueryService(
-            ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, ReadAccessPolicy access) {
+            ActorAuthorization authorization,
+            ReadOnlyCaseRuntime runtime,
+            ReadAccessPolicy access,
+            AuditLogStore auditLogs,
+            InboxStore inboxEntries,
+            ReviewRecordStore reviewRecords) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.access = Objects.requireNonNull(access, "access");
+        this.auditLogs = Objects.requireNonNull(auditLogs, "auditLogs");
+        this.inboxEntries = Objects.requireNonNull(inboxEntries, "inboxEntries");
+        this.reviewRecords = Objects.requireNonNull(reviewRecords, "reviewRecords");
         this.maskingPolicy = new ResourceMaskingPolicy(this.authorization);
         this.listEnricher = new ResourceListEnricher(this.authorization, this.runtime, this.maskingPolicy);
     }
 
-    public Aggregate resource(Actor actor, String kind, String id) {
+    public Object resource(Actor actor, String kind, String id) {
         return resource(actor, kind, id, Function.identity(), maskingPolicy::maskOrderSupplierCost);
     }
 
-    public <T> T resource(Actor actor, String kind, String id, Function<Aggregate, T> visible,
+    public <T> T resource(Actor actor, String kind, String id, Function<Object, T> visible,
             Function<TradeOrder, T> restrictedOrder) {
         return resource(actor, kind, id, visible, restrictedOrder, view -> visible.apply(view.dispatch()));
     }
 
-    public <T> T resource(Actor actor, String kind, String id, Function<Aggregate, T> visible,
+    public <T> T resource(Actor actor, String kind, String id, Function<Object, T> visible,
             Function<TradeOrder, T> restrictedOrder, Function<SupplierDispatchView, T> dispatchView) {
         return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
-            Class<? extends Aggregate> type = ReadView.of(kind).type();
+            ReadView readView = ReadView.of(kind);
+            if (readView == ReadView.AUDIT) {
+                AuditEntry entry = auditLogs.findById(id)
+                        .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+                access.authorizeResource(tx, actor, entry.ownerId(), entry.merchantId(), kind);
+                return visible.apply(entry);
+            }
+            if (readView == ReadView.INBOX) {
+                InboxEntry entry = inboxEntries.findById(id)
+                        .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+                access.authorizeResource(tx, actor, entry.ownerId(), entry.merchantId(), kind);
+                return visible.apply(entry);
+            }
+            if (readView == ReadView.REVIEWS) {
+                ReviewRecord record = reviewRecords.findById(id)
+                        .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+                access.authorizeResource(tx, actor, record.ownerId(), record.merchantId(), kind);
+                return visible.apply(record);
+            }
+            Class<? extends Aggregate> type = readView.aggregateType();
             Aggregate target = tx.get(type, id);
             access.authorizeResource(tx, actor, target, kind);
             if (target instanceof InvoiceRequest invoice) {
@@ -105,8 +150,18 @@ public final class ResourceQueryService {
             String state, String orderId, boolean enrich, Function<SupplierDispatchView, ?> dispatchView) {
         return runtime.readOnly(tx -> {
             authorization.user(tx, actor);
-            Class<? extends Aggregate> type = ReadView.of(view).type();
+            ReadView readView = ReadView.of(view);
             var listScope = access.listScope(tx, actor, view, scope, merchantId, supplierId);
+            if (readView == ReadView.AUDIT) {
+                return listAuditPage(state, cursor);
+            }
+            if (readView == ReadView.INBOX) {
+                return listInboxPage(listScope.ownerId(), state, cursor);
+            }
+            if (readView == ReadView.REVIEWS) {
+                return listReviewPage(listScope.merchantId(), state, cursor);
+            }
+            Class<? extends Aggregate> type = readView.aggregateType();
             String filterOrderId = blank(orderId);
             boolean newestFirst = NEWEST_FIRST_VIEWS.contains(view);
             if ("supplier".equals(scope)) {
@@ -337,6 +392,86 @@ public final class ResourceQueryService {
             scanCursor = cursorOf.apply(batch.get(batch.size() - 1));
         }
         return new ReadPage(accepted, nextCursor);
+    }
+
+    private ReadPage listAuditPage(String state, String cursor) {
+        if (blank(state) != null) {
+            return new ReadPage(List.of(), null);
+        }
+        String normalizedCursor = blank(cursor);
+        Instant cursorTime = null;
+        String cursorId = null;
+        if (normalizedCursor != null) {
+            var parsed = ReadRepository.CompositeCursor.tryParse(normalizedCursor);
+            if (parsed.isPresent()) {
+                cursorTime = Instant.ofEpochMilli(parsed.get().updatedAtMs());
+                cursorId = parsed.get().aggregateId();
+            } else {
+                var anchor = auditLogs.findById(normalizedCursor);
+                if (anchor.isEmpty()) {
+                    return new ReadPage(List.of(), null);
+                }
+                cursorTime = anchor.get().occurredAt();
+                cursorId = anchor.get().id();
+            }
+        }
+        return toReadPage(auditLogs.listKeyset(cursorTime, cursorId, DEFAULT_PAGE_LIMIT));
+    }
+
+    private ReadPage listInboxPage(String ownerId, String state, String cursor) {
+        if (blank(state) != null || ownerId == null || ownerId.isBlank()) {
+            return new ReadPage(List.of(), null);
+        }
+        String normalizedCursor = blank(cursor);
+        Instant cursorTime = null;
+        String cursorId = null;
+        if (normalizedCursor != null) {
+            var parsed = ReadRepository.CompositeCursor.tryParse(normalizedCursor);
+            if (parsed.isPresent()) {
+                cursorTime = Instant.ofEpochMilli(parsed.get().updatedAtMs());
+                cursorId = parsed.get().aggregateId();
+            } else {
+                var anchor = inboxEntries.findById(normalizedCursor);
+                if (anchor.isEmpty() || !ownerId.equals(anchor.get().ownerId())) {
+                    return new ReadPage(List.of(), null);
+                }
+                cursorTime = anchor.get().occurredAt();
+                cursorId = anchor.get().id();
+            }
+        }
+        return toReadPage(inboxEntries.listByOwnerKeyset(ownerId, cursorTime, cursorId, DEFAULT_PAGE_LIMIT));
+    }
+
+    private ReadPage listReviewPage(String merchantId, String state, String cursor) {
+        String normalizedDecision = blank(state);
+        String normalizedCursor = blank(cursor);
+        Instant cursorTime = null;
+        String cursorId = null;
+        if (normalizedCursor != null) {
+            var parsed = ReadRepository.CompositeCursor.tryParse(normalizedCursor);
+            if (parsed.isPresent()) {
+                cursorTime = Instant.ofEpochMilli(parsed.get().updatedAtMs());
+                cursorId = parsed.get().aggregateId();
+            } else {
+                var anchor = reviewRecords.findById(normalizedCursor);
+                if (anchor.isEmpty()
+                        || (merchantId != null && !merchantId.equals(anchor.get().merchantId()))
+                        || (normalizedDecision != null && !normalizedDecision.equals(anchor.get().decision()))) {
+                    return new ReadPage(List.of(), null);
+                }
+                cursorTime = anchor.get().reviewedAt();
+                cursorId = anchor.get().id();
+            }
+        }
+        return toReadPage(
+                reviewRecords.listKeyset(merchantId, normalizedDecision, cursorTime, cursorId, DEFAULT_PAGE_LIMIT));
+    }
+
+    private static ReadPage toReadPage(OperationsKeysetPage<?> page) {
+        String nextCursor = page.hasMore()
+                ? page.nextCursorTime().toEpochMilli() + ":" + page.nextCursorId()
+                : null;
+        return new ReadPage(page.items(), nextCursor);
     }
 
     private static String blank(String value) {

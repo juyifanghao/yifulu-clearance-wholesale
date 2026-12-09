@@ -1,11 +1,8 @@
 package com.yifulu.market.domain.operations.model.aggregate;
 
-import com.yifulu.market.domain.shared.Aggregate;
-import com.yifulu.market.domain.shared.AggregateCode;
 import java.time.Instant;
 
-/** 不可变审核快照记录：后续主体资料或商品修订不会覆盖已发生审核时的目标快照与理由。 */
-@AggregateCode("ReviewRecord")
+/** 不可变审核快照记录（纯追加基础设施归档）：后续主体资料或商品修订不会覆盖已发生审核时的目标快照与理由。 */
 public record ReviewRecord(
         String id,
         long version,
@@ -17,8 +14,7 @@ public record ReviewRecord(
         String decision,
         String reason,
         String snapshotJson,
-        Instant reviewedAt) implements Aggregate {
-    @Override
+        Instant reviewedAt) {
     public String state() {
         return decision;
     }

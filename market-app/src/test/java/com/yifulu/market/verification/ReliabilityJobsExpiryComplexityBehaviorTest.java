@@ -147,25 +147,10 @@ class ReliabilityJobsExpiryComplexityBehaviorTest {
 
     private static CatalogUnitOfWork instrument(
             CatalogUnitOfWork delegate, List<String> lockLog, AtomicReference<String> failOrderId) {
-        return new CatalogUnitOfWork() {
+        return new MemoryUnitOfWork.DelegatingUnitOfWork(delegate) {
             @Override
             public <T> T transact(Function<Repository, T> work) {
                 return delegate.transact(tx -> work.apply(proxyRepo(tx, lockLog, failOrderId)));
-            }
-
-            @Override
-            public <T> T readOnly(Function<ReadRepository, T> work) {
-                return delegate.readOnly(work);
-            }
-
-            @Override
-            public <T> T readCatalog(Function<CatalogReadRepository, T> work) {
-                return delegate.readCatalog(work);
-            }
-
-            @Override
-            public void close() {
-                delegate.close();
             }
         };
     }

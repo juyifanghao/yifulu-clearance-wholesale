@@ -185,7 +185,7 @@ class CaseSupportNarrowInterfaceTest {
                     "file-1", 0, "buyer-1", "image/png", "sha-1", storedBytes.length, "blob/file-1", "PRODUCT",
                     FIXED_NOW);
             uow.transact(tx -> {
-                tx.save(ownerEvidence, -1);
+                uow.evidenceStore().append(ownerEvidence);
                 return null;
             });
 
@@ -373,7 +373,7 @@ class CaseSupportNarrowInterfaceTest {
         }
 
         @Override
-        public <T extends Aggregate> Optional<T> priorResult(
+        public <T> Optional<T> priorResult(
                 ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
             return Optional.empty();
         }
@@ -573,12 +573,12 @@ class CaseSupportNarrowInterfaceTest {
         private final CommandValidation validation;
         private final AtomicInteger sequence = new AtomicInteger();
 
-        StubCaseRuntime(UnitOfWork uow, Codec codec, Clock clock, Settings settings) {
+        StubCaseRuntime(MemoryUnitOfWork uow, Codec codec, Clock clock, Settings settings) {
             this.uow = uow;
             this.codec = codec;
             this.clock = clock;
             this.settings = settings;
-            this.validation = new CommandValidation(new AccessPolicy(clock), settings);
+            this.validation = new CommandValidation(new AccessPolicy(clock), settings, uow.evidenceStore());
         }
 
         @Override

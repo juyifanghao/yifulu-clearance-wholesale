@@ -4,13 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.domain.operations.adapter.repository.AuditLogRelationalRepository;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.CommandReceiptRelationalRepository;
-import com.yifulu.market.domain.operations.adapter.repository.EvidenceRelationalRepository;
-import com.yifulu.market.domain.operations.adapter.repository.InboxEntryRelationalRepository;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.OutboxEventRelationalRepository;
 import com.yifulu.market.domain.operations.adapter.repository.ReconciliationRelationalRepository;
-import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordRelationalRepository;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.operations.adapter.repository.SchedulerLeaseRelationalRepository;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
@@ -57,13 +57,13 @@ public final class OperationsExplainFixture {
 
     /** 灌入覆盖 9 张表的高基数样本，确保 MySQL 优化器统计信息真实反映索引选择性。 */
     public static void seedHighCardinalityData(
-            EvidenceRelationalRepository evidenceRepo,
-            ReviewRecordRelationalRepository reviewRepo,
+            EvidenceStore evidenceStore,
+            ReviewRecordStore reviewStore,
             ReconciliationRelationalRepository reconciliationRepo,
             CommandReceiptRelationalRepository receiptRepo,
             OutboxEventRelationalRepository outboxRepo,
-            InboxEntryRelationalRepository inboxRepo,
-            AuditLogRelationalRepository auditRepo,
+            InboxStore inboxStore,
+            AuditLogStore auditStore,
             SchedulerLeaseRelationalRepository leaseRepo) {
         EvidencePurpose[] purposes = EvidencePurpose.values();
         OutboxEventState[] outboxStates = OutboxEventState.values();
@@ -74,7 +74,7 @@ public final class OperationsExplainFixture {
             String sha = String.format(Locale.ROOT, "%064x", i);
             EvidencePurpose purpose = purposes[i % purposes.length];
 
-            evidenceRepo.insert(new Evidence(
+            evidenceStore.append(new Evidence(
                     String.format(Locale.ROOT, "ev_seed_%03d", i),
                     0L,
                     ownerId,
@@ -85,7 +85,7 @@ public final class OperationsExplainFixture {
                     purpose.name(),
                     ts));
 
-            reviewRepo.insert(new ReviewRecord(
+            reviewStore.append(new ReviewRecord(
                     String.format(Locale.ROOT, "rev_seed_%03d", i),
                     0L,
                     ownerId,
@@ -148,7 +148,7 @@ public final class OperationsExplainFixture {
                     state == OutboxEventState.DEAD ? 8 : 0,
                     nextAttempt));
 
-            inboxRepo.insert(new InboxEntry(
+            inboxStore.appendIfAbsent(new InboxEntry(
                     String.format(Locale.ROOT, "inb_seed_%03d", i),
                     0L,
                     ownerId,
@@ -157,7 +157,7 @@ public final class OperationsExplainFixture {
                     String.format(Locale.ROOT, "ord_seed_%03d", i),
                     ts));
 
-            auditRepo.insert(new AuditEntry(
+            auditStore.append(new AuditEntry(
                     String.format(Locale.ROOT, "aud_seed_%03d", i),
                     0L,
                     ownerId,
@@ -232,26 +232,19 @@ public final class OperationsExplainFixture {
     private static void registerEvidenceExplainParams(Map<String, Object> params, LocalDateTime cursor) {
         String p = EvidenceMapper.class.getName() + ".";
         params.put(p + "selectById", Map.of("id", "ev_seed_001"));
-        params.put(p + "selectByIdAndOwnerId", Map.of("id", "ev_seed_001", "ownerId", "u_ops_002"));
         params.put(p + "selectByStorageKey", Map.of("storageKey", "private/seed/001.png"));
-        params.put(p + "selectBySha256", Map.of("sha256", String.format(Locale.ROOT, "%064x", 1), "limit", 10));
-        params.put(p + "selectByOwnerAndPurposeFirstPage",
-                Map.of("ownerId", "u_ops_002", "purpose", EvidencePurpose.PRODUCT.name(), "limit", 10));
-        params.put(p + "selectByOwnerAndPurposeNextPage", Map.of(
-                "ownerId", "u_ops_002",
-                "purpose", EvidencePurpose.PRODUCT.name(),
-                "cursorCreatedAt", cursor,
-                "cursorId", "ev_seed_020",
-                "limit", 10));
     }
 
     private static void registerReviewExplainParams(Map<String, Object> params, LocalDateTime cursor) {
         String p = ReviewRecordMapper.class.getName() + ".";
         params.put(p + "selectById", Map.of("id", "rev_seed_001"));
-        params.put(p + "selectByTarget", Map.of("targetType", "MERCHANT", "targetId", "tgt_002", "limit", 10));
-        params.put(p + "selectByMerchantFirstPage", Map.of("merchantId", "m_ops_02", "limit", 10));
+        params.put(p + "selectByMerchantFirstPage",
+                Map.of("merchantId", "m_ops_02", "decision", "APPROVED", "limit", 10));
         params.put(p + "selectByMerchantNextPage", Map.of(
-                "merchantId", "m_ops_02", "cursorReviewedAt", cursor, "cursorId", "rev_seed_020", "limit", 10));
+                "merchantId", "m_ops_02", "decision", "APPROVED",
+                "cursorReviewedAt", cursor, "cursorId", "rev_seed_020", "limit", 10));
+        params.put(p + "selectAllKeyset", Map.of(
+                "decision", "APPROVED", "cursorReviewedAt", AUDIT_FIRST_PAGE_CURSOR, "cursorId", "", "limit", 11));
     }
 
     private static void registerReconciliationExplainParams(Map<String, Object> params, LocalDateTime cursor) {
@@ -312,18 +305,11 @@ public final class OperationsExplainFixture {
         params.put(p + "selectByOwnerFirstPage", Map.of("ownerId", "u_ops_002", "limit", 10));
         params.put(p + "selectByOwnerNextPage", Map.of(
                 "ownerId", "u_ops_002", "cursorOccurredAt", cursor, "cursorId", "inb_seed_020", "limit", 10));
-        params.put(p + "selectByMerchantFirstPage", Map.of("merchantId", "m_ops_02", "limit", 10));
-        params.put(p + "selectByMerchantNextPage", Map.of(
-                "merchantId", "m_ops_02", "cursorOccurredAt", cursor, "cursorId", "inb_seed_020", "limit", 10));
     }
 
     private static void registerAuditExplainParams(Map<String, Object> params, LocalDateTime cursor) {
         String p = AuditLogMapper.class.getName() + ".";
         params.put(p + "selectById", Map.of("id", "aud_seed_001"));
-        params.put(p + "selectByMerchantFirstPage", Map.of("merchantId", "m_ops_02", "limit", 10));
-        params.put(p + "selectByMerchantNextPage", Map.of(
-                "merchantId", "m_ops_02", "cursorOccurredAt", cursor, "cursorId", "aud_seed_020", "limit", 10));
-        params.put(p + "selectByTarget", Map.of("targetType", "Merchant", "targetId", "tgt_002", "limit", 10));
         params.put(p + "selectAllKeyset",
                 Map.of("cursorOccurredAt", AUDIT_FIRST_PAGE_CURSOR, "cursorId", "", "limit", 11));
     }

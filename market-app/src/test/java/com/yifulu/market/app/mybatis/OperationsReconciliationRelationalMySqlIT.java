@@ -8,14 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.app.mybatis.operations.OperationsExplainFixture;
 import com.yifulu.market.app.mybatis.operations.OperationsMysqlTestEnv;
-import com.yifulu.market.domain.operations.adapter.repository.AuditLogRelationalRepository;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.adapter.repository.CommandReceiptRelationalRepository;
-import com.yifulu.market.domain.operations.adapter.repository.EvidenceRelationalRepository;
-import com.yifulu.market.domain.operations.adapter.repository.InboxEntryRelationalRepository;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.OperationsKeysetPage;
 import com.yifulu.market.domain.operations.adapter.repository.OutboxEventRelationalRepository;
 import com.yifulu.market.domain.operations.adapter.repository.ReconciliationRelationalRepository;
-import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordRelationalRepository;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.operations.adapter.repository.SchedulerLeaseRelationalRepository;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
@@ -34,15 +34,15 @@ import com.yifulu.market.infrastructure.crypto.FieldCryptoException;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
-import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogRelationalRepository;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisCommandReceiptRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.operations.MyBatisInboxEntryRelationalRepository;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceStore;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisInboxStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisOutboxEventRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisReconciliationRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.operations.MyBatisReviewRecordRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisSchedulerLeaseRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.OperationsMyBatisMappers;
+import com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordDao;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -65,6 +65,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionTemplate;
 
 /**
  * 业务域 #7（凭证、审核快照、对账报告、幂等回执、Outbox/Inbox、审计日志与调度租约）
@@ -106,28 +107,28 @@ class OperationsReconciliationRelationalMySqlIT {
                 SqlSessionFactory sessionFactory = OperationsMyBatisMappers.buildGuardedSessionFactory(rawPool);
                 MyBatisConfigurationGuard.verify(sessionFactory);
 
-                EvidenceRelationalRepository evidenceRepo = new MyBatisEvidenceRelationalRepository(sessionFactory);
-                ReviewRecordRelationalRepository reviewRepo = new MyBatisReviewRecordRelationalRepository(
-                        sessionFactory, crypto);
+                SqlSessionTemplate sqlSession = new SqlSessionTemplate(sessionFactory);
+                EvidenceStore evidenceStore = new MyBatisEvidenceStore(sqlSession);
+                ReviewRecordStore reviewStore = new ReviewRecordDao(sqlSession, crypto);
                 ReconciliationRelationalRepository reconciliationRepo = new MyBatisReconciliationRelationalRepository(
                         sessionFactory, crypto);
                 CommandReceiptRelationalRepository receiptRepo = new MyBatisCommandReceiptRelationalRepository(
                         sessionFactory, crypto);
                 OutboxEventRelationalRepository outboxRepo = new MyBatisOutboxEventRelationalRepository(sessionFactory);
-                InboxEntryRelationalRepository inboxRepo = new MyBatisInboxEntryRelationalRepository(sessionFactory);
-                AuditLogRelationalRepository auditRepo = new MyBatisAuditLogRelationalRepository(sessionFactory);
+                InboxStore inboxStore = new MyBatisInboxStore(sqlSession);
+                AuditLogStore auditStore = new MyBatisAuditLogStore(sqlSession);
                 SchedulerLeaseRelationalRepository leaseRepo = new MyBatisSchedulerLeaseRelationalRepository(
                         sessionFactory);
 
                 OperationsMysqlTestEnv.seedUsers(rawPool, crypto, 30);
 
-                // 2) 全部 8 大聚合全字段往返、密文 AAD 防篡改与跨主体/大小写隔离
-                verifyEvidenceRoundTripKeysetAndUniqueKey(evidenceRepo);
-                verifyReviewRecordRoundTripChineseCipherAndAadTamper(rawPool, reviewRepo);
+                // 2) 全部 8 大运维表全字段往返、密文 AAD 防篡改与跨主体/大小写隔离
+                verifyEvidenceRoundTripAndUniqueKey(evidenceStore);
+                verifyReviewRecordRoundTripChineseCipherAndAadTamper(rawPool, reviewStore);
                 verifyReconciliationRoundTripMismatchesIsolationAndRowAadTamper(rawPool, crypto, reconciliationRepo);
                 verifyCommandReceiptRoundTripIsolationOptimisticCleanupAndAadTamper(rawPool, receiptRepo);
                 verifyOutboxRoundTripPayloadJsonForUpdateGuardAndOptimisticLock(sessionFactory, outboxRepo);
-                verifyInboxAndAuditRoundTripAndKeysetPagination(inboxRepo, auditRepo);
+                verifyInboxAndAuditRoundTripAndKeysetPagination(inboxStore, auditStore);
 
                 // 3) 8 线程并发分布式调度租约抢占（未初始化 + 已过期两轮精确 1 胜 7 败、零死锁）
                 verifySchedulerLeaseEightThreadConcurrencyAndOwnership(leaseRepo);
@@ -140,12 +141,12 @@ class OperationsReconciliationRelationalMySqlIT {
 
                 // 6) 高基数种子 + ANALYZE TABLE + 全量 MyBatisExplainGate 零全表/全索引扫描门禁
                 OperationsExplainFixture.seedHighCardinalityData(
-                        evidenceRepo, reviewRepo, reconciliationRepo, receiptRepo,
-                        outboxRepo, inboxRepo, auditRepo, leaseRepo);
+                        evidenceStore, reviewStore, reconciliationRepo, receiptRepo,
+                        outboxRepo, inboxStore, auditStore, leaseRepo);
                 OperationsMysqlTestEnv.analyzeOperationsTables(rawPool);
                 MyBatisExplainGate.ExplainReport explainReport = OperationsExplainFixture
                         .verifyFullExplainGate(sessionFactory, rawPool);
-                assertTrue(explainReport.statements().size() >= 35,
+                assertTrue(explainReport.statements().size() >= 33,
                         "EXPLAIN 门禁必须覆盖 operations/ 全部非 INSERT 语句，实际覆盖: "
                                 + explainReport.statements().size());
             } finally {
@@ -154,7 +155,7 @@ class OperationsReconciliationRelationalMySqlIT {
         }
     }
 
-    private static void verifyEvidenceRoundTripKeysetAndUniqueKey(EvidenceRelationalRepository evidenceRepo) {
+    private static void verifyEvidenceRoundTripAndUniqueKey(EvidenceStore evidenceStore) {
         String sha = "a".repeat(64);
         Instant t1 = BASE_TIME.plusSeconds(1);
         Instant t2 = BASE_TIME.plusSeconds(2);
@@ -167,41 +168,27 @@ class OperationsReconciliationRelationalMySqlIT {
         Evidence ev3 = new Evidence(
                 "ev_003", 0L, "u_ops_001", "application/pdf", "b".repeat(64), 16384L,
                 "private/2026/12/ev_003.pdf", EvidencePurpose.PAYMENT.name(), t2);
-        evidenceRepo.insert(ev1);
-        evidenceRepo.insert(ev2);
-        evidenceRepo.insert(ev3);
+        evidenceStore.append(ev1);
+        evidenceStore.append(ev2);
+        evidenceStore.append(ev3);
 
-        assertEquals(ev1, evidenceRepo.findById("ev_001").orElseThrow());
-        assertTrue(evidenceRepo.findById("EV_001").isEmpty(), "大小写严格主键校验必须拒绝 EV_001");
-        assertEquals(ev1, evidenceRepo.findByIdAndOwnerId("ev_001", "u_ops_001").orElseThrow());
-        assertTrue(evidenceRepo.findByIdAndOwnerId("ev_001", "u_ops_002").isEmpty(), "跨用户凭证查询必须返回空");
-        assertEquals(ev2, evidenceRepo.findByStorageKey("private/2026/12/ev_002.png").orElseThrow());
-        assertTrue(evidenceRepo.findByStorageKey("PRIVATE/2026/12/EV_002.PNG").isEmpty());
-        assertEquals(List.of("ev_001", "ev_002"),
-                evidenceRepo.listBySha256(sha, 10).stream().map(Evidence::id).toList());
-
-        // 同毫秒时间按 (created_at DESC, id DESC) 稳定翻页：ev_003 -> ev_002 -> ev_001
-        OperationsKeysetPage<Evidence> page1 = evidenceRepo.listByOwnerAndPurposeKeyset("u_ops_001",
-                EvidencePurpose.PAYMENT, null, null, 2);
-        assertEquals(List.of("ev_003", "ev_002"), page1.items().stream().map(Evidence::id).toList());
-        assertTrue(page1.hasMore());
-
-        OperationsKeysetPage<Evidence> page2 = evidenceRepo.listByOwnerAndPurposeKeyset(
-                "u_ops_001", EvidencePurpose.PAYMENT.name(), page1.nextCursorTime(), page1.nextCursorId(), 2);
-        assertEquals(List.of("ev_001"), page2.items().stream().map(Evidence::id).toList());
-        assertFalse(page2.hasMore());
+        assertEquals(ev1, evidenceStore.findById("ev_001").orElseThrow());
+        assertEquals(ev1, evidenceStore.getById("ev_001"));
+        assertTrue(evidenceStore.findById("EV_001").isEmpty(), "大小写严格主键校验必须拒绝 EV_001");
+        assertEquals(ev2, evidenceStore.findByStorageKey("private/2026/12/ev_002.png").orElseThrow());
+        assertTrue(evidenceStore.findByStorageKey("PRIVATE/2026/12/EV_002.PNG").isEmpty());
 
         // storage_key 唯一键冲突必须映射为受控 UNIQUE_CLAIM_CONFLICT
         Evidence duplicateKey = new Evidence(
                 "ev_dup_key", 0L, "u_ops_002", "image/jpeg", "c".repeat(64), 2048L,
                 "private/2026/12/ev_001.png", EvidencePurpose.QUALIFICATION.name(), t2);
-        BusinessException dupEx = assertThrows(BusinessException.class, () -> evidenceRepo.insert(duplicateKey));
+        BusinessException dupEx = assertThrows(BusinessException.class, () -> evidenceStore.append(duplicateKey));
         assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), dupEx.code());
     }
 
     private static void verifyReviewRecordRoundTripChineseCipherAndAadTamper(
             DataSource rawPool,
-            ReviewRecordRelationalRepository reviewRepo) throws Exception {
+            ReviewRecordStore reviewStore) throws Exception {
         String longChineseSnapshot = "{\"legalName\":\""
                 + OperationsMysqlTestEnv.repeatChinese("宁波慈溪清仓供应链有限公司审核快照", 600) + "\"}";
         ReviewRecord rev1 = new ReviewRecord(
@@ -210,21 +197,23 @@ class OperationsReconciliationRelationalMySqlIT {
         ReviewRecord rev2 = new ReviewRecord(
                 "rev_002", 0L, "u_ops_002", "m_rev_01", "MERCHANT", "m_rev_01",
                 2L, "SUSPENDED", "阶段性巡检暂停", "{\"note\":\"暂停快照\"}", BASE_TIME.plusSeconds(20));
-        reviewRepo.insert(rev1);
-        reviewRepo.insert(rev2);
+        reviewStore.append(rev1);
+        reviewStore.append(rev2);
 
-        assertEquals(rev1, reviewRepo.findById("rev_001").orElseThrow());
-        assertTrue(reviewRepo.findById("REV_001").isEmpty());
-        assertEquals(List.of("rev_002", "rev_001"),
-                reviewRepo.listByTarget("MERCHANT", "m_rev_01", 10).stream().map(ReviewRecord::id).toList());
+        assertEquals(rev1, reviewStore.findById("rev_001").orElseThrow());
+        assertTrue(reviewStore.findById("REV_001").isEmpty());
 
-        OperationsKeysetPage<ReviewRecord> p1 = reviewRepo.listByMerchantKeyset("m_rev_01", null, null, 1);
+        OperationsKeysetPage<ReviewRecord> p1 = reviewStore.listKeyset("m_rev_01", null, null, null, 1);
         assertEquals(List.of("rev_002"), p1.items().stream().map(ReviewRecord::id).toList());
         assertTrue(p1.hasMore());
-        OperationsKeysetPage<ReviewRecord> p2 = reviewRepo.listByMerchantKeyset("m_rev_01", p1.nextCursorTime(),
-                p1.nextCursorId(), 1);
+        OperationsKeysetPage<ReviewRecord> p2 = reviewStore.listKeyset(
+                "m_rev_01", null, p1.nextCursorTime(), p1.nextCursorId(), 1);
         assertEquals(List.of("rev_001"), p2.items().stream().map(ReviewRecord::id).toList());
         assertFalse(p2.hasMore());
+
+        OperationsKeysetPage<ReviewRecord> approvedOnly = reviewStore.listKeyset(
+                null, "APPROVED", null, null, 10);
+        assertEquals(List.of("rev_001"), approvedOnly.items().stream().map(ReviewRecord::id).toList());
 
         // 跨行密文搬运攻击：把 rev_001 的 snapshot_enc 搬运到 rev_002 必须触发 AAD 解密失败
         String origRev2Cipher = OperationsMysqlTestEnv.readRawStringColumn(
@@ -235,7 +224,7 @@ class OperationsReconciliationRelationalMySqlIT {
                 rawPool, "review_record", "id", "rev_002", "snapshot_enc", rev1Cipher);
         try {
             FieldCryptoException tamperEx = assertThrows(FieldCryptoException.class,
-                    () -> reviewRepo.findById("rev_002"));
+                    () -> reviewStore.findById("rev_002"));
             assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, tamperEx.errorCode());
         } finally {
             OperationsMysqlTestEnv.updateRawStringColumn(
@@ -495,31 +484,27 @@ class OperationsReconciliationRelationalMySqlIT {
     }
 
     private static void verifyInboxAndAuditRoundTripAndKeysetPagination(
-            InboxEntryRelationalRepository inboxRepo,
-            AuditLogRelationalRepository auditRepo) {
+            InboxStore inboxStore,
+            AuditLogStore auditStore) {
         Instant t1 = BASE_TIME.plusSeconds(100);
         Instant t2 = BASE_TIME.plusSeconds(101);
         InboxEntry i1 = new InboxEntry("inb_001", 0L, "u_ops_001", "m_inb_01", "OrderPaid", "ord_1", t1);
         InboxEntry i2 = new InboxEntry("inb_002", 0L, "u_ops_001", "m_inb_01", "GoodsShipped", "ord_2", t2);
         InboxEntry i3 = new InboxEntry("inb_003", 0L, "u_ops_001", "", "PlatformNotice", "sys_1", t2);
-        inboxRepo.insert(i1);
-        inboxRepo.insert(i2);
-        inboxRepo.insert(i3);
+        assertTrue(inboxStore.appendIfAbsent(i1));
+        assertFalse(inboxStore.appendIfAbsent(i1), "重复主键 appendIfAbsent 必须幂等返回 false");
+        assertTrue(inboxStore.appendIfAbsent(i2));
+        assertTrue(inboxStore.appendIfAbsent(i3));
 
-        assertEquals(i1, inboxRepo.findById("inb_001").orElseThrow());
-        assertTrue(inboxRepo.findById("INB_001").isEmpty());
-        OperationsKeysetPage<InboxEntry> ownerP1 = inboxRepo.listByOwnerKeyset("u_ops_001", null, null, 2);
+        assertEquals(i1, inboxStore.findById("inb_001").orElseThrow());
+        assertTrue(inboxStore.findById("INB_001").isEmpty());
+        OperationsKeysetPage<InboxEntry> ownerP1 = inboxStore.listByOwnerKeyset("u_ops_001", null, null, 2);
         assertEquals(List.of("inb_003", "inb_002"), ownerP1.items().stream().map(InboxEntry::id).toList());
         assertTrue(ownerP1.hasMore());
-        OperationsKeysetPage<InboxEntry> ownerP2 = inboxRepo.listByOwnerKeyset("u_ops_001", ownerP1.nextCursorTime(),
+        OperationsKeysetPage<InboxEntry> ownerP2 = inboxStore.listByOwnerKeyset("u_ops_001", ownerP1.nextCursorTime(),
                 ownerP1.nextCursorId(), 2);
         assertEquals(List.of("inb_001"), ownerP2.items().stream().map(InboxEntry::id).toList());
         assertFalse(ownerP2.hasMore());
-
-        OperationsKeysetPage<InboxEntry> mPage = inboxRepo.listByMerchantKeyset("m_inb_01", null, null, 10);
-        assertEquals(List.of("inb_002", "inb_001"), mPage.items().stream().map(InboxEntry::id).toList());
-        OperationsKeysetPage<InboxEntry> platformPage = inboxRepo.listByMerchantKeyset("", null, null, 10);
-        assertEquals(List.of("inb_003"), platformPage.items().stream().map(InboxEntry::id).toList());
 
         AuditEntry a1 = new AuditEntry(
                 "aud_001", 0L, "u_ops_001", "m_aud_01", "MERCHANT_APPROVE", "Merchant", "m_aud_01", "rk_1", t1);
@@ -527,26 +512,17 @@ class OperationsReconciliationRelationalMySqlIT {
                 "aud_002", 0L, "u_ops_002", "m_aud_01", "MERCHANT_SUSPEND", "Merchant", "m_aud_01", "rk_2", t2);
         AuditEntry a3 = new AuditEntry(
                 "aud_003", 0L, "u_ops_003", "", "REENCRYPT_PII", "Platform", "global", "rk_3", t2);
-        auditRepo.insert(a1);
-        auditRepo.insert(a2);
-        auditRepo.insert(a3);
+        auditStore.append(a1);
+        auditStore.append(a2);
+        auditStore.append(a3);
 
-        assertEquals(a1, auditRepo.findById("aud_001").orElseThrow());
-        assertTrue(auditRepo.findById("AUD_001").isEmpty());
-        assertEquals(List.of("aud_002", "aud_001"),
-                auditRepo.listByTarget("Merchant", "m_aud_01", 10).stream().map(AuditEntry::id).toList());
-        OperationsKeysetPage<AuditEntry> mAudit = auditRepo.listByMerchantKeyset("m_aud_01", null, null, 1);
-        assertEquals(List.of("aud_002"), mAudit.items().stream().map(AuditEntry::id).toList());
-        assertTrue(mAudit.hasMore());
-        OperationsKeysetPage<AuditEntry> mAudit2 = auditRepo.listByMerchantKeyset("m_aud_01", mAudit.nextCursorTime(),
-                mAudit.nextCursorId(), 1);
-        assertEquals(List.of("aud_001"), mAudit2.items().stream().map(AuditEntry::id).toList());
-        assertFalse(mAudit2.hasMore());
+        assertEquals(a1, auditStore.findById("aud_001").orElseThrow());
+        assertTrue(auditStore.findById("AUD_001").isEmpty());
 
-        OperationsKeysetPage<AuditEntry> allP1 = auditRepo.listAllKeyset(null, null, 2);
+        OperationsKeysetPage<AuditEntry> allP1 = auditStore.listKeyset(null, null, 2);
         assertEquals(List.of("aud_003", "aud_002"), allP1.items().stream().map(AuditEntry::id).toList());
         assertTrue(allP1.hasMore());
-        OperationsKeysetPage<AuditEntry> allP2 = auditRepo.listAllKeyset(allP1.nextCursorTime(), allP1.nextCursorId(),
+        OperationsKeysetPage<AuditEntry> allP2 = auditStore.listKeyset(allP1.nextCursorTime(), allP1.nextCursorId(),
                 2);
         assertEquals(List.of("aud_001"), allP2.items().stream().map(AuditEntry::id).toList());
         assertFalse(allP2.hasMore());

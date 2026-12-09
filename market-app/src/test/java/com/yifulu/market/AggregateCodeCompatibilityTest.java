@@ -48,10 +48,9 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AggregateCodeCompatibilityTest {
-    // Historical codes already used by the 750b967 snapshot/receipt/encryption contracts.
+    // Historical aggregate codes still registered in AggregateTypes.ALL (5 A1 infra tables decoupled in Wave 2.2).
     private static final Map<String, Class<? extends Aggregate>> HISTORICAL = Map.ofEntries(
             Map.entry("UserAccount", UserAccount.class),
-            Map.entry("Session", Session.class),
             Map.entry("RoleDefinition", RoleDefinition.class),
             Map.entry("RoleBinding", RoleBinding.class),
             Map.entry("PermissionRevision", PermissionRevision.class),
@@ -78,13 +77,9 @@ class AggregateCodeCompatibilityTest {
             Map.entry("WechatShippingSync", WechatShippingSync.class),
             Map.entry("AfterSalesCase", AfterSalesCase.class),
             Map.entry("CommandReceipt", CommandReceipt.class),
-            Map.entry("AuditEntry", AuditEntry.class),
             Map.entry("OutboxEvent", OutboxEvent.class),
-            Map.entry("InboxEntry", InboxEntry.class),
-            Map.entry("Evidence", Evidence.class),
             Map.entry("Appointment", Appointment.class),
             Map.entry("Reconciliation", Reconciliation.class),
-            Map.entry("ReviewRecord", ReviewRecord.class),
             Map.entry("InvoiceProfile", InvoiceProfile.class),
             Map.entry("InvoiceRequest", InvoiceRequest.class));
 
@@ -104,8 +99,18 @@ class AggregateCodeCompatibilityTest {
             assertSame(type, AggregateTypes.type(code));
         });
         assertEquals(AggregateTypes.ALL.size(), current.size());
+        assertEquals(33, AggregateTypes.ALL.size());
         for (var type : AggregateTypes.ALL)
             assertSame(type, AggregateTypes.type(AggregateTypes.name(type)));
+        // 5 A1 pure-infra tables are decoupled from Aggregate & AggregateTypes.ALL
+        for (Class<?> infraType : java.util.List.of(
+                Session.class, AuditEntry.class, InboxEntry.class, Evidence.class, ReviewRecord.class)) {
+            assertFalse(Aggregate.class.isAssignableFrom(infraType),
+                    infraType.getSimpleName() + " must not implement Aggregate");
+            assertThrows(IllegalArgumentException.class, () -> AggregateTypes.name(infraType));
+        }
+        // Evidence keeps @AggregateCode("Evidence") for CommandReceipt resultType compatibility
+        assertEquals("Evidence", Aggregate.typeCode(Evidence.class));
     }
 
     @Test

@@ -61,8 +61,8 @@ class CommandActorMatrixTest {
             for (var actor : List.of(BUYER, OTHER, SELLER, REVIEWER, FINANCE, FINANCE_CHECKER, SUPPORT, ADMIN)) {
                 String token = f.s.security.token();
                 f.db.transact(tx -> {
-                    tx.save(new Session(f.s.security.hash(token), 0, actor.userId(),
-                            f.time.instant().plusSeconds(86400), false), -1);
+                    f.s.userSessionStore().insert(new Session(f.s.security.hash(token), 0, actor.userId(),
+                            f.time.instant().plusSeconds(86400), false));
                     return null;
                 });
                 tokens.put(actor, token);

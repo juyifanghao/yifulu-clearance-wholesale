@@ -27,31 +27,7 @@ public interface ReviewRecordMapper {
             """)
     ReviewRecordRow selectById(@Param("id") String id);
 
-    /** 按审核目标类型与目标 ID 倒序查询审核历史（命中 ix_review_record_target）。 */
-    @Select("""
-            SELECT id,
-                   version,
-                   owner_id,
-                   merchant_id,
-                   target_type,
-                   target_id,
-                   target_version,
-                   decision,
-                   reason,
-                   snapshot_enc,
-                   reviewed_at
-            FROM review_record
-            WHERE target_type = #{targetType}
-              AND target_id = #{targetId}
-            ORDER BY reviewed_at DESC, id DESC
-            LIMIT #{limit}
-            """)
-    List<ReviewRecordRow> selectByTarget(
-            @Param("targetType") String targetType,
-            @Param("targetId") String targetId,
-            @Param("limit") int limit);
-
-    /** 按商家 ID 倒序查询审核历史首页（命中 ix_review_record_merchant）。 */
+    /** 按商家 ID 与可选审核决定倒序查询首页（命中 ix_review_record_merchant）。 */
     @Select("""
             SELECT id,
                    version,
@@ -66,14 +42,16 @@ public interface ReviewRecordMapper {
                    reviewed_at
             FROM review_record
             WHERE merchant_id = #{merchantId}
+              AND (#{decision} IS NULL OR decision = #{decision})
             ORDER BY reviewed_at DESC, id DESC
             LIMIT #{limit}
             """)
     List<ReviewRecordRow> selectByMerchantFirstPage(
             @Param("merchantId") String merchantId,
+            @Param("decision") String decision,
             @Param("limit") int limit);
 
-    /** 按商家 ID 执行审核历史复合游标下一页查询（命中 ix_review_record_merchant）。 */
+    /** 按商家 ID 与可选审核决定执行复合游标下一页查询（命中 ix_review_record_merchant）。 */
     @Select("""
             SELECT id,
                    version,
@@ -88,6 +66,7 @@ public interface ReviewRecordMapper {
                    reviewed_at
             FROM review_record
             WHERE merchant_id = #{merchantId}
+              AND (#{decision} IS NULL OR decision = #{decision})
               AND reviewed_at <= #{cursorReviewedAt}
               AND (reviewed_at < #{cursorReviewedAt} OR id < #{cursorId})
             ORDER BY reviewed_at DESC, id DESC
@@ -95,6 +74,37 @@ public interface ReviewRecordMapper {
             """)
     List<ReviewRecordRow> selectByMerchantNextPage(
             @Param("merchantId") String merchantId,
+            @Param("decision") String decision,
+            @Param("cursorReviewedAt") LocalDateTime cursorReviewedAt,
+            @Param("cursorId") String cursorId,
+            @Param("limit") int limit);
+
+    /**
+     * 平台视角按时间+主键倒序执行审核快照复合游标分页查询（显式 {@code FORCE INDEX (PRIMARY)} 配合
+     * {@code id > ''} 保障 MySQL 稳定走主键 range 扫描，杜绝退化为全表扫描）。
+     */
+    @Select("""
+            SELECT id,
+                   version,
+                   owner_id,
+                   merchant_id,
+                   target_type,
+                   target_id,
+                   target_version,
+                   decision,
+                   reason,
+                   snapshot_enc,
+                   reviewed_at
+            FROM review_record FORCE INDEX (PRIMARY)
+            WHERE id > ''
+              AND (#{decision} IS NULL OR decision = #{decision})
+              AND reviewed_at <= #{cursorReviewedAt}
+              AND (reviewed_at < #{cursorReviewedAt} OR id < #{cursorId})
+            ORDER BY reviewed_at DESC, id DESC
+            LIMIT #{limit}
+            """)
+    List<ReviewRecordRow> selectAllKeyset(
+            @Param("decision") String decision,
             @Param("cursorReviewedAt") LocalDateTime cursorReviewedAt,
             @Param("cursorId") String cursorId,
             @Param("limit") int limit);

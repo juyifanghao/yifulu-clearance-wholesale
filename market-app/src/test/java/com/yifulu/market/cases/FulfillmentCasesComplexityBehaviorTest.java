@@ -158,7 +158,7 @@ class FulfillmentCasesComplexityBehaviorTest {
                             new ScalarRequests.AttributeHistoricalRefund("shp-h1", "line-h1", 1, "补录",
                                     "as-h1", null, null)));
             assertEquals("HISTORICAL_REFUND_QUANTITY_EXCEEDED", retired.code());
-            assertTrue(memory.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all())).isEmpty());
+            assertTrue(memory.allReviewRecords().isEmpty());
         }
     }
 
@@ -181,15 +181,10 @@ class FulfillmentCasesComplexityBehaviorTest {
     }
 
     private static UnitOfWork recordingLockUnitOfWork(UnitOfWork delegate, List<String> lockOrder) {
-        return new UnitOfWork() {
+        return new MemoryUnitOfWork.DelegatingUnitOfWork(delegate) {
             @Override
             public <T> T transact(Function<Repository, T> work) {
                 return delegate.transact(tx -> work.apply(recordingLockRepository(tx, lockOrder)));
-            }
-
-            @Override
-            public <T> T readOnly(Function<ReadRepository, T> work) {
-                return delegate.readOnly(work);
             }
         };
     }

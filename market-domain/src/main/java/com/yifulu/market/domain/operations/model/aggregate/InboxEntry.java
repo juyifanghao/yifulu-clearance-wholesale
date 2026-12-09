@@ -1,11 +1,8 @@
 package com.yifulu.market.domain.operations.model.aggregate;
 
-import com.yifulu.market.domain.shared.Aggregate;
-import com.yifulu.market.domain.shared.AggregateCode;
 import java.time.Instant;
 
-/** 本地异步通知收件箱条目，由 Outbox 投递生成。 */
-@AggregateCode("InboxEntry")
+/** 本地异步通知收件箱条目（纯基础设施记录），由 Outbox 幂等投递生成。 */
 public record InboxEntry(
         String id,
         long version,
@@ -13,4 +10,4 @@ public record InboxEntry(
         String merchantId,
         String eventType,
         String targetId,
-        Instant occurredAt) implements Aggregate {}
+        Instant occurredAt) {}

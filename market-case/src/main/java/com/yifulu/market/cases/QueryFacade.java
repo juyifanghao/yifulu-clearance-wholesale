@@ -3,12 +3,15 @@ package com.yifulu.market.cases;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
-import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
+import com.yifulu.market.domain.shared.InfraStoreProvider;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import com.yifulu.market.domain.shared.model.valobj.Actor;
-import java.time.Instant;
 
 /** HTTP 查询入口；按读模型职责委派，不承载具体授权或组装逻辑。 */
 public final class QueryFacade {
@@ -20,21 +23,54 @@ public final class QueryFacade {
     private final CommandReceiptQueryService commandReceipts;
 
     public QueryFacade(CaseSupport support, CatalogUnitOfWork catalogReads) {
-        this(support, support, catalogReads);
+        this(support, support, catalogReads, support.auditLogStore(), support.inboxStore(),
+                support.reviewRecordStore());
     }
 
     public QueryFacade(
             ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, CatalogUnitOfWork catalogReads) {
+        this(
+                authorization,
+                runtime,
+                catalogReads,
+                resolveInfraStores(runtime, catalogReads).auditLogStore(),
+                resolveInfraStores(runtime, catalogReads).inboxStore(),
+                resolveInfraStores(runtime, catalogReads).reviewRecordStore());
+    }
+
+    public QueryFacade(
+            ActorAuthorization authorization,
+            ReadOnlyCaseRuntime runtime,
+            CatalogUnitOfWork catalogReads,
+            AuditLogStore auditLogs,
+            InboxStore inboxEntries,
+            ReviewRecordStore reviewRecords) {
         Objects.requireNonNull(authorization, "authorization");
         Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(catalogReads, "catalogReads");
+        Objects.requireNonNull(auditLogs, "auditLogs");
+        Objects.requireNonNull(inboxEntries, "inboxEntries");
+        Objects.requireNonNull(reviewRecords, "reviewRecords");
         this.identity = new IdentityQueryService(authorization, runtime);
         this.catalog = new CatalogQueryService(authorization, runtime, catalogReads);
         var access = new ReadAccessPolicy(authorization);
         this.dashboard = new DashboardQueryService(authorization, runtime);
-        this.resources = new ResourceQueryService(authorization, runtime, access);
+        this.resources = new ResourceQueryService(
+                authorization, runtime, access, auditLogs, inboxEntries, reviewRecords);
         this.supplierReconciliation = new SupplierReconciliationQueryService(authorization, runtime);
         this.commandReceipts = new CommandReceiptQueryService(authorization, runtime);
+    }
+
+    private static InfraStoreProvider resolveInfraStores(
+            ReadOnlyCaseRuntime runtime, CatalogUnitOfWork catalogReads) {
+        if (catalogReads instanceof InfraStoreProvider provider) {
+            return provider;
+        }
+        if (runtime instanceof CaseRuntime caseRuntime && caseRuntime.uow() instanceof InfraStoreProvider provider) {
+            return provider;
+        }
+        throw new IllegalArgumentException(
+                "CatalogUnitOfWork 未实现 InfraStoreProvider，请显式传入 AuditLogStore/InboxStore/ReviewRecordStore");
     }
 
     public IdentityQueryService.IdentityView me(Actor actor) {
@@ -80,16 +116,16 @@ public final class QueryFacade {
         return dashboard.dashboard(actor, scope, merchantId, window);
     }
 
-    public Aggregate resource(Actor actor, String kind, String id) {
+    public Object resource(Actor actor, String kind, String id) {
         return resources.resource(actor, kind, id);
     }
 
-    public <T> T resource(Actor actor, String kind, String id, java.util.function.Function<Aggregate, T> visible,
+    public <T> T resource(Actor actor, String kind, String id, java.util.function.Function<Object, T> visible,
             java.util.function.Function<com.yifulu.market.domain.trade.model.aggregate.TradeOrder, T> restrictedOrder) {
         return resources.resource(actor, kind, id, visible, restrictedOrder);
     }
 
-    public <T> T resource(Actor actor, String kind, String id, java.util.function.Function<Aggregate, T> visible,
+    public <T> T resource(Actor actor, String kind, String id, java.util.function.Function<Object, T> visible,
             java.util.function.Function<com.yifulu.market.domain.trade.model.aggregate.TradeOrder, T> restrictedOrder,
             java.util.function.Function<SupplierDispatchView, T> dispatchView) {
         return resources.resource(actor, kind, id, visible, restrictedOrder, dispatchView);

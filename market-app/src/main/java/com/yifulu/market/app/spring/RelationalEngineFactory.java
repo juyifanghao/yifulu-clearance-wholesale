@@ -57,6 +57,19 @@ public final class RelationalEngineFactory {
                 dataSource, cryptoSupport, fieldCipher, allowPlaintextRead, Clock.systemUTC());
     }
 
+    /** 关系型字段加密与盲索引支持对（供 {@link MyBatisRelationalUnitOfWork} 与 {@code ReviewRecordDao} 共享）。 */
+    public record CryptoComponents(FieldCipher fieldCipher, FieldCryptoSupport cryptoSupport) {}
+
+    /** 按环境变量解析关系型字段加解密器与盲索引支持对象。 */
+    public static CryptoComponents createCryptoComponents(Map<String, String> env) {
+        Objects.requireNonNull(env, "env");
+        boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
+        String pickupSecret = requirePickupSecret(env);
+        FieldCipher fieldCipher = resolveFieldCipher(env, live, pickupSecret);
+        BlindIndexHasher blindIndexHasher = resolveBlindIndexHasher(env, live, fieldCipher, pickupSecret);
+        return new CryptoComponents(fieldCipher, new FieldCryptoSupport(fieldCipher, blindIndexHasher));
+    }
+
     /** 基于 Spring 托管 JDBC/MyBatis Bean 构造关系型 V2 工作单元（数据源生命周期由 Spring 容器管理）。 */
     public static MyBatisRelationalUnitOfWork createUnitOfWork(
             DataSource dataSource,
@@ -64,24 +77,38 @@ public final class RelationalEngineFactory {
             SqlSessionFactory sessionFactory,
             SqlSessionTemplate sqlSessionTemplate,
             Map<String, String> env) {
+        return createUnitOfWork(
+                dataSource,
+                transactionManager,
+                sessionFactory,
+                sqlSessionTemplate,
+                createCryptoComponents(env),
+                env);
+    }
+
+    /** 基于 Spring 托管 JDBC/MyBatis Bean 与共享加解密组件构造关系型 V2 工作单元。 */
+    public static MyBatisRelationalUnitOfWork createUnitOfWork(
+            DataSource dataSource,
+            PlatformTransactionManager transactionManager,
+            SqlSessionFactory sessionFactory,
+            SqlSessionTemplate sqlSessionTemplate,
+            CryptoComponents cryptoComponents,
+            Map<String, String> env) {
         Objects.requireNonNull(dataSource, "dataSource");
         Objects.requireNonNull(transactionManager, "transactionManager");
         Objects.requireNonNull(sessionFactory, "sessionFactory");
         Objects.requireNonNull(sqlSessionTemplate, "sqlSessionTemplate");
+        Objects.requireNonNull(cryptoComponents, "cryptoComponents");
         Objects.requireNonNull(env, "env");
         boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
-        String pickupSecret = requirePickupSecret(env);
-        FieldCipher fieldCipher = resolveFieldCipher(env, live, pickupSecret);
-        BlindIndexHasher blindIndexHasher = resolveBlindIndexHasher(env, live, fieldCipher, pickupSecret);
-        FieldCryptoSupport cryptoSupport = new FieldCryptoSupport(fieldCipher, blindIndexHasher);
         boolean allowPlaintextRead = AggregateEnvelopeCipher.parseAllowPlaintextRead(env, live);
         return new MyBatisRelationalUnitOfWork(
                 dataSource,
                 transactionManager,
                 sessionFactory,
                 sqlSessionTemplate,
-                cryptoSupport,
-                fieldCipher,
+                cryptoComponents.cryptoSupport(),
+                cryptoComponents.fieldCipher(),
                 allowPlaintextRead,
                 Clock.systemUTC(),
                 null);

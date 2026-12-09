@@ -531,7 +531,7 @@ class AfterSalesAndFulfillmentDecompositionTest {
         }
 
         @Override
-        public <T extends Aggregate> Optional<T> priorResult(
+        public <T> Optional<T> priorResult(
                 ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
             return Optional.empty();
         }
@@ -726,13 +726,13 @@ class AfterSalesAndFulfillmentDecompositionTest {
         private final CommandValidation validation;
         private final AtomicInteger sequence = new AtomicInteger();
 
-        StubCaseRuntime(UnitOfWork uow, Codec codec, SecurityPort security, Clock clock, Settings settings) {
+        StubCaseRuntime(MemoryUnitOfWork uow, Codec codec, SecurityPort security, Clock clock, Settings settings) {
             this.uow = uow;
             this.codec = codec;
             this.security = security;
             this.clock = clock;
             this.settings = settings;
-            this.validation = new CommandValidation(new AccessPolicy(clock), settings);
+            this.validation = new CommandValidation(new AccessPolicy(clock), settings, uow.evidenceStore());
         }
 
         @Override

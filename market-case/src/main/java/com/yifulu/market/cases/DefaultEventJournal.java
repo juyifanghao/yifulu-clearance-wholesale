@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
@@ -12,9 +13,15 @@ import java.util.Objects;
 /** 标准事件与审核留痕记录器：负责 Outbox 事件落盘与审核记录持久化。 */
 public final class DefaultEventJournal implements EventJournal {
     private final CaseRuntime runtime;
+    private final ReviewRecordStore reviewRecords;
 
     public DefaultEventJournal(CaseRuntime runtime) {
+        this(runtime, Objects.requireNonNull(runtime, "runtime").reviewRecordStore());
+    }
+
+    public DefaultEventJournal(CaseRuntime runtime, ReviewRecordStore reviewRecords) {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.reviewRecords = Objects.requireNonNull(reviewRecords, "reviewRecords");
     }
 
     @Override
@@ -46,7 +53,7 @@ public final class DefaultEventJournal implements EventJournal {
             String decision,
             String reason,
             Object snapshot) {
-        tx.save(new ReviewRecord(
+        reviewRecords.append(new ReviewRecord(
                 runtime.id("rev"),
                 0,
                 reviewer.userId(),
@@ -57,6 +64,6 @@ public final class DefaultEventJournal implements EventJournal {
                 decision,
                 reason,
                 runtime.codec().encode(snapshot),
-                runtime.now()), -1);
+                runtime.now()));
     }
 }

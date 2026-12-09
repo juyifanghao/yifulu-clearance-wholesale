@@ -228,15 +228,10 @@ class AuthorizationAndReadPolicyComplexityBehaviorTest {
     }
 
     private static UnitOfWork recordingLockUnitOfWork(UnitOfWork delegate, List<String> lockOrder) {
-        return new UnitOfWork() {
+        return new MemoryUnitOfWork.DelegatingUnitOfWork(delegate) {
             @Override
             public <T> T transact(Function<Repository, T> work) {
                 return delegate.transact(tx -> work.apply(recordingLockRepository(tx, lockOrder)));
-            }
-
-            @Override
-            public <T> T readOnly(Function<ReadRepository, T> work) {
-                return delegate.readOnly(work);
             }
         };
     }

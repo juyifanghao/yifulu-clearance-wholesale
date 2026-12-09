@@ -29,7 +29,6 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
-import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
@@ -320,8 +319,7 @@ class MultiInstanceJobCoordinationMySqlIT {
                     // 3. Concurrent Outbox dispatch() + WechatShippingSync sweepScheduled() across 2 MySQL pools
                     while (instanceA.jobs().dispatch() > 0) {
                     }
-                    int baseInbox = instanceA.uow().readOnly(
-                            tx -> tx.query(InboxEntry.class, Repository.Query.all()).size());
+                    int baseInbox = countInboxEntries(url, user, password);
                     instanceA.fulfillment().ship(
                             SELLER, "k_" + UUID.randomUUID(),
                             new ScalarRequests.Ship(
@@ -357,8 +355,7 @@ class MultiInstanceJobCoordinationMySqlIT {
                         return instanceB.jobs().dispatch();
                     });
                     assertEquals(20, dispA.get(10, TimeUnit.SECONDS) + dispB.get(10, TimeUnit.SECONDS));
-                    int inboxAfterDispatch = instanceB.uow().readOnly(
-                            tx -> tx.query(InboxEntry.class, Repository.Query.all()).size());
+                    int inboxAfterDispatch = countInboxEntries(url, user, password);
                     assertEquals(baseInbox + 40, inboxAfterDispatch);
                     int shippingSyncCount = instanceB.uow().readOnly(
                             tx -> tx.query(WechatShippingSync.class, Repository.Query.all()).size());
@@ -647,6 +644,15 @@ class MultiInstanceJobCoordinationMySqlIT {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new AssertionError(interrupted);
+        }
+    }
+
+    private static int countInboxEntries(String url, String user, String password) throws Exception {
+        try (var conn = DriverManager.getConnection(url, user, password);
+                var st = conn.createStatement();
+                var rs = st.executeQuery("SELECT COUNT(*) FROM inbox_entry")) {
+            rs.next();
+            return rs.getInt(1);
         }
     }
 }

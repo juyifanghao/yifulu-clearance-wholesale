@@ -11,6 +11,7 @@ import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.types.BusinessException;
 import java.lang.reflect.Proxy;
 import java.time.Instant;
@@ -225,25 +226,10 @@ class ReconciliationCasesComplexityBehaviorTest {
 
     private static UnitOfWork countingReadOnlyUnitOfWork(
             UnitOfWork delegate, Map<String, AtomicInteger> readOnlyCalls) {
-        return new UnitOfWork() {
-            @Override
-            public <T> T transact(Function<Repository, T> work) {
-                return delegate.transact(work);
-            }
-
+        return new MemoryUnitOfWork.DelegatingUnitOfWork(delegate) {
             @Override
             public <T> T readOnly(Function<ReadRepository, T> work) {
                 return delegate.readOnly(tx -> work.apply(countingReadRepository(tx, readOnlyCalls)));
-            }
-
-            @Override
-            public boolean healthy() {
-                return delegate.healthy();
-            }
-
-            @Override
-            public void close() {
-                delegate.close();
             }
         };
     }

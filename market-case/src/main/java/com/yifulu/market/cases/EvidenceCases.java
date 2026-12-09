@@ -10,6 +10,7 @@ import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
 import com.yifulu.market.domain.shared.Repository;
@@ -32,9 +33,11 @@ public final class EvidenceCases {
     private final ActorAuthorization authorization;
     private final CaseRuntime runtime;
     private final BlobPort blobs;
+    private final EvidenceStore evidenceStore;
 
     public EvidenceCases(CaseSupport caseSupport, BlobPort blobs) {
-        this(caseSupport, caseSupport, caseSupport, blobs);
+        this(caseSupport, caseSupport, caseSupport, blobs,
+                Objects.requireNonNull(caseSupport, "caseSupport").evidenceStore());
     }
 
     public EvidenceCases(
@@ -42,10 +45,20 @@ public final class EvidenceCases {
             ActorAuthorization authorization,
             CaseRuntime runtime,
             BlobPort blobs) {
+        this(commandKernel, authorization, runtime, blobs, Objects.requireNonNull(runtime, "runtime").evidenceStore());
+    }
+
+    public EvidenceCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            CaseRuntime runtime,
+            BlobPort blobs,
+            EvidenceStore evidenceStore) {
         this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.blobs = Objects.requireNonNull(blobs, "blobs");
+        this.evidenceStore = Objects.requireNonNull(evidenceStore, "evidenceStore");
     }
 
     public Evidence upload(Actor actor, String key, ScalarRequests.EvidenceUpload command) {
@@ -72,11 +85,13 @@ public final class EvidenceCases {
                 authorizeUpload(tx, actor, purpose);
                 return commandKernel.executeWithReceipt(tx, actor, CommandId.EVIDENCE_UPLOAD, key, receipt,
                         Evidence.class,
+                        Evidence::id,
+                        ignored -> "",
                         repository -> {
                             var evidence = new Evidence(evidenceId, 0, actor.userId(), command.mediaType(),
                                     validated.checksum(), validated.bytes().length, storageKey, purpose.name(),
                                     runtime.now());
-                            repository.save(evidence, -1);
+                            evidenceStore.append(evidence);
                             return evidence;
                         });
             });
@@ -155,7 +170,7 @@ public final class EvidenceCases {
             return runtime.uow().transact(tx -> {
                 // Wait for the publishing transaction to release this account row before classifying absence.
                 tx.getForUpdate(UserAccount.class, actor.userId());
-                return tx.find(Evidence.class, evidenceId).isPresent()
+                return evidenceStore.findById(evidenceId).isPresent()
                         ? PublicationOutcome.COMMITTED
                         : PublicationOutcome.ROLLED_BACK;
             });
@@ -184,7 +199,7 @@ public final class EvidenceCases {
     public Evidence authorizedEvidence(Actor actor, String id) {
         return runtime.uow().readOnly(tx -> {
             authorization.user(tx, actor);
-            var evidence = tx.get(Evidence.class, id);
+            var evidence = evidenceStore.getById(id);
             var purpose = evidence.purposeEnum();
             boolean allowed = (purpose.isOwnerReadable() && evidence.ownerId().equals(actor.userId()))
                     || (purpose.isWarehouseReceipt() && authorization.hasPlatformAny(tx, actor,
@@ -269,7 +284,7 @@ public final class EvidenceCases {
                 imageIds = offer.images();
             }
             require(imageIds.contains(evidenceId), CommonErrorCode.NOT_FOUND);
-            var evidence = tx.get(Evidence.class, evidenceId);
+            var evidence = evidenceStore.getById(evidenceId);
             require(evidence.purposeEnum().isProduct(), CommonErrorCode.NOT_FOUND);
             return evidence;
         });
@@ -283,7 +298,7 @@ public final class EvidenceCases {
             var storefront = tx.find(Storefront.class, merchantId)
                     .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
             require(!storefront.logoRef().isBlank(), CommonErrorCode.NOT_FOUND);
-            var evidence = tx.find(Evidence.class, storefront.logoRef())
+            var evidence = evidenceStore.findById(storefront.logoRef())
                     .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
             require(evidence.purposeEnum().isProduct(), CommonErrorCode.NOT_FOUND);
             return evidence;
@@ -312,7 +327,7 @@ public final class EvidenceCases {
                     linked = true;
             }
             require(linked, CommonErrorCode.NOT_FOUND);
-            var evidence = tx.get(Evidence.class, evidenceId);
+            var evidence = evidenceStore.getById(evidenceId);
             require(evidence.purposeEnum().isProduct(), CommonErrorCode.NOT_FOUND);
             return evidence;
         });

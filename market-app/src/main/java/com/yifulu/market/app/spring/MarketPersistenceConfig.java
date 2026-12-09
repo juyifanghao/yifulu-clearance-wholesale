@@ -12,6 +12,11 @@ import com.yifulu.market.cases.DefaultEventJournal;
 import com.yifulu.market.cases.EventJournal;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
@@ -78,9 +83,26 @@ public class MarketPersistenceConfig {
             Clock clock,
             Settings settings,
             AccessPolicy access,
-            DiagnosticLogPort diagnosticLogPort) {
+            DiagnosticLogPort diagnosticLogPort,
+            AuditLogStore auditLogStore,
+            InboxStore inboxStore,
+            EvidenceStore evidenceStore,
+            ReviewRecordStore reviewRecordStore,
+            UserSessionStore userSessionStore) {
         MarketRuntimeConfig.verifyPiiPlaintextGate(uow, envelopeCipher, diagnosticLogPort);
-        return new DefaultCaseRuntime(uow, codec, security, clock, settings, access, diagnosticLogPort);
+        return new DefaultCaseRuntime(
+                uow,
+                codec,
+                security,
+                clock,
+                settings,
+                access,
+                diagnosticLogPort,
+                auditLogStore,
+                inboxStore,
+                evidenceStore,
+                reviewRecordStore,
+                userSessionStore);
     }
 
     @Bean
@@ -89,13 +111,14 @@ public class MarketPersistenceConfig {
     }
 
     @Bean
-    EventJournal eventJournal(CaseRuntime caseRuntime) {
-        return new DefaultEventJournal(caseRuntime);
+    EventJournal eventJournal(CaseRuntime caseRuntime, ReviewRecordStore reviewRecordStore) {
+        return new DefaultEventJournal(caseRuntime, reviewRecordStore);
     }
 
     @Bean
-    CommandKernel commandKernel(CaseRuntime caseRuntime, ActorAuthorization actorAuthorization) {
-        return new DefaultCommandKernel(caseRuntime, actorAuthorization);
+    CommandKernel commandKernel(
+            CaseRuntime caseRuntime, ActorAuthorization actorAuthorization, AuditLogStore auditLogStore) {
+        return new DefaultCommandKernel(caseRuntime, actorAuthorization, auditLogStore);
     }
 
     @Bean

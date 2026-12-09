@@ -76,9 +76,9 @@ public enum ReadView {
     private static final Map<String, ReadView> BY_NAME = Arrays.stream(values())
             .collect(java.util.stream.Collectors.toUnmodifiableMap(ReadView::view, x -> x));
     private final String view;
-    private final Class<? extends Aggregate> type;
+    private final Class<?> type;
 
-    ReadView(String view, Class<? extends Aggregate> type) {
+    ReadView(String view, Class<?> type) {
         this.view = view;
         this.type = type;
     }
@@ -87,8 +87,16 @@ public enum ReadView {
         return view;
     }
 
-    public Class<? extends Aggregate> type() {
+    public Class<?> type() {
         return type;
+    }
+
+    @SuppressWarnings("unchecked")
+    public Class<? extends Aggregate> aggregateType() {
+        if (!Aggregate.class.isAssignableFrom(type)) {
+            throw new IllegalStateException("ReadView " + view + " is not backed by an Aggregate: " + type.getName());
+        }
+        return (Class<? extends Aggregate>) type;
     }
 
     public static ReadView of(String value) {

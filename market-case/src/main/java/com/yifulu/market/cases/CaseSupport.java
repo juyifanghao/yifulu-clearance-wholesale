@@ -1,5 +1,10 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
@@ -170,6 +175,31 @@ public final class CaseSupport extends DefaultActorAuthorization
     }
 
     @Override
+    public AuditLogStore auditLogStore() {
+        return runtime.auditLogStore();
+    }
+
+    @Override
+    public InboxStore inboxStore() {
+        return runtime.inboxStore();
+    }
+
+    @Override
+    public EvidenceStore evidenceStore() {
+        return runtime.evidenceStore();
+    }
+
+    @Override
+    public ReviewRecordStore reviewRecordStore() {
+        return runtime.reviewRecordStore();
+    }
+
+    @Override
+    public UserSessionStore userSessionStore() {
+        return runtime.userSessionStore();
+    }
+
+    @Override
     public <T> T readOnly(Function<ReadRepository, T> work) {
         return runtime.readOnly(work);
     }
@@ -200,7 +230,7 @@ public final class CaseSupport extends DefaultActorAuthorization
     }
 
     @Override
-    public <T extends Aggregate> Optional<T> priorResult(ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
+    public <T> Optional<T> priorResult(ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
         return kernel.priorResult(tx, receipt, type);
     }
 
@@ -208,6 +238,14 @@ public final class CaseSupport extends DefaultActorAuthorization
     public <T extends Aggregate> T executeWithReceipt(Repository tx, Actor actor, String command, String key,
             ReceiptIdentity receipt, Class<T> type, Function<Repository, T> action) {
         return kernel.executeWithReceipt(tx, actor, command, key, receipt, type, action);
+    }
+
+    @Override
+    public <T> T executeWithReceipt(Repository tx, Actor actor, String command, String key,
+            ReceiptIdentity receipt, Class<T> type, Function<T, String> idExtractor,
+            Function<T, String> merchantIdExtractor, Function<Repository, T> action) {
+        return kernel.executeWithReceipt(tx, actor, command, key, receipt, type, idExtractor, merchantIdExtractor,
+                action);
     }
 
     @Override
