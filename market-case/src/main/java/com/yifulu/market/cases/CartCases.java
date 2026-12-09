@@ -264,11 +264,6 @@ public final class CartCases {
                                 && (!batchPolicy.thresholdTypeEnum().isQuantity()
                                         || batchPolicy.quantityUnit().equals(offer.unit())))
                         .orElse(false);
-        if (waiveMinimum && quantity >= offer.minOrderQty()
-                && (quantity - offer.minOrderQty()) % offer.purchaseStep() == 0) {
-            offer.unitPrice(quantity, false);
-            return;
-        }
         offer.unitPrice(quantity, waiveMinimum);
     }
 }

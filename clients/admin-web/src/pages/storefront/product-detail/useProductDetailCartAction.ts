@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { CatalogDetail } from "../storefrontTypes";
+import type { CartView, CatalogDetail } from "../storefrontTypes";
 import { translateStorefrontError } from "../storefrontApi";
 import {
   isListingUnavailableError,
   resolveListingUnavailableMessage,
 } from "../../../domain/listingAvailability";
+import { alignDetailEntriesAgainstCart } from "../cart/cartAddAlignment";
 import {
   type ProductDetailMatrixSummary,
   resolveAddCartEntries,
@@ -13,6 +14,7 @@ import {
 
 interface UseProductDetailCartActionParams {
   detail: CatalogDetail;
+  cart?: CartView | null;
   unavailableReason: string;
   itemResetSeq: number;
   isMultiSku: boolean;
@@ -37,6 +39,7 @@ interface UseProductDetailCartActionParams {
 
 export function useProductDetailCartAction({
   detail,
+  cart,
   unavailableReason,
   itemResetSeq,
   isMultiSku,
@@ -92,7 +95,23 @@ export function useProductDetailCartAction({
       setInlineError(resolved.error);
       return;
     }
-    const { entries: entriesToAdd, signature } = resolved;
+    const aligned = alignDetailEntriesAgainstCart(
+      cart,
+      resolved.entries,
+      detail,
+      isMultiSku,
+      singleWaiveMin,
+    );
+    if (aligned.entries.length === 0) {
+      if (aligned.cappedCount > 0) {
+        onNotify("进货单中商品已达当前可订现货上限", "warning");
+      }
+      return;
+    }
+    const entriesToAdd = aligned.entries;
+    const signature = entriesToAdd
+      .map((e) => `${e.listingId}:${e.quantity}`)
+      .join(",");
     pendingBatchIdemKeyRef.current = resolveBatchIdemKey(
       pendingBatchIdemKeyRef.current,
       signature,

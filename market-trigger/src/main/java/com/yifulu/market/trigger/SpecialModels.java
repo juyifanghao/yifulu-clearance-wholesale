@@ -66,6 +66,7 @@ final class SpecialModels {
                     "quantity seenVersion minOrderQty purchaseStep matchedTierThreshold unitPriceCents lineSubtotalCents available")
             .add(FLAG, "selected purchasable versionChanged")
             .add(dictionary(TEXT), "specs")
+            .add(TEXTS, "deliveryMethods")
             .build();
 
     static final ResponseShape PROGRESS = fields()

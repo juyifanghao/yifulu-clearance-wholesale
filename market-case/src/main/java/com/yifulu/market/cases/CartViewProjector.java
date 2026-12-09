@@ -14,10 +14,12 @@ import com.yifulu.market.types.Checks;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /** 买家进货车视图与批发阶梯价/混批门槛预检投影。 */
 final class CartViewProjector {
@@ -104,20 +106,19 @@ final class CartViewProjector {
         for (var resolved : resolvedItems) {
             CatalogQueryService.CartLineView line = projectLine(
                     merchantId, merchantActive, sceneEnabled, sellerTypeAllowed, resolved, mixedEvaluation);
-            if (line instanceof CatalogQueryService.PricedCartLineView priced) {
-                if (priced.selected()) {
-                    selectedCount++;
-                    selectedGoodsCents = Checks.addAmount(selectedGoodsCents, priced.lineSubtotalCents());
-                    if (!CartLineStatus.OK.name().equals(priced.statusCode())) {
-                        allSelectedValid = false;
-                    }
+            if (line instanceof CatalogQueryService.PricedCartLineView priced
+                    && priced.selected()
+                    && !isStructurallyUnavailable(priced.statusCode())) {
+                selectedCount++;
+                selectedGoodsCents = Checks.addAmount(selectedGoodsCents, priced.lineSubtotalCents());
+                if (!CartLineStatus.OK.name().equals(priced.statusCode())) {
+                    allSelectedValid = false;
                 }
-            } else if (line.selected()) {
-                allSelectedValid = false;
             }
             lines.add(line);
         }
 
+        boolean deliveryConflict = hasSelectedDeliveryConflict(lines);
         String sellerType = merchant
                 .map(groupMerchant -> groupMerchant.sellerType().name())
                 .orElse(SellerType.MERCHANT.name());
@@ -130,7 +131,43 @@ final class CartViewProjector {
                 mixedEvaluation.mixedProgress(),
                 selectedCount,
                 selectedGoodsCents,
-                selectedCount > 0 && selectedCount <= MAX_CHECKOUT_LINES && allSelectedValid);
+                selectedCount > 0
+                        && selectedCount <= MAX_CHECKOUT_LINES
+                        && allSelectedValid
+                        && !deliveryConflict);
+    }
+
+    private static boolean isStructurallyUnavailable(String statusCode) {
+        return CartLineStatus.UNPUBLISHED.name().equals(statusCode)
+                || CartLineStatus.MERCHANT_INACTIVE.name().equals(statusCode)
+                || CartLineStatus.SCENE_NOT_ENABLED.name().equals(statusCode)
+                || CartLineStatus.SELLER_TYPE_NOT_ENABLED.name().equals(statusCode)
+                || CartLineStatus.CATEGORY_NOT_ALLOWED.name().equals(statusCode)
+                || CartLineStatus.SUPPLIER_DISABLED.name().equals(statusCode);
+    }
+
+    private static boolean hasSelectedDeliveryConflict(List<CatalogQueryService.CartLineView> lines) {
+        Set<String> intersection = null;
+        int constrainedCount = 0;
+        for (var line : lines) {
+            if (!(line instanceof CatalogQueryService.PricedCartLineView priced)) {
+                continue;
+            }
+            if (!priced.selected() || !CartLineStatus.OK.name().equals(priced.statusCode())) {
+                continue;
+            }
+            List<String> methods = priced.deliveryMethods();
+            if (methods == null || methods.isEmpty()) {
+                continue;
+            }
+            constrainedCount++;
+            if (intersection == null) {
+                intersection = new LinkedHashSet<>(methods);
+            } else {
+                intersection.retainAll(methods);
+            }
+        }
+        return constrainedCount >= 2 && intersection != null && intersection.isEmpty();
     }
 
     private List<ResolvedCartItem> resolveMerchantItems(
@@ -276,26 +313,15 @@ final class CartViewProjector {
                 && sellerTypeAllowed
                 && stock.available() >= item.quantity();
         return new CatalogQueryService.PricedCartLineView(
-                item.listingId(),
-                merchantId,
-                item.quantity(),
-                item.seenVersion(),
-                selected,
-                offer.title(),
-                offer.skuCode(),
-                offer.spuId(),
-                offer.specs(),
-                offer.unit(),
-                offer.minOrderQty(),
-                offer.purchaseStep(),
-                matchedTier.threshold(),
-                unitCents,
-                subtotal,
-                stock.available(),
-                offer.mixedGroupId(),
-                purchasable,
-                offer.version() != item.seenVersion(),
-                status.name());
+                item.listingId(), merchantId, item.quantity(), item.seenVersion(), selected,
+                offer.title(), offer.skuCode(), offer.spuId(), offer.specs(), offer.unit(),
+                offer.minOrderQty(), offer.purchaseStep(), matchedTier.threshold(), unitCents, subtotal,
+                stock.available(), offer.mixedGroupId(), purchasable, offer.version() != item.seenVersion(),
+                status.name(), sortedDeliveryMethods(offer));
+    }
+
+    private static List<String> sortedDeliveryMethods(WholesaleOffer offer) {
+        return offer.deliveryMethods().stream().map(Enum::name).sorted().toList();
     }
 
     private static CartLineStatus resolveLineStatus(
@@ -336,9 +362,7 @@ final class CartViewProjector {
         if (!waive && item.quantity() < offer.minOrderQty()) {
             return CartLineStatus.BELOW_MINIMUM;
         }
-        if ((waive
-                ? item.quantity() % offer.purchaseStep()
-                : (item.quantity() - offer.minOrderQty()) % offer.purchaseStep()) != 0) {
+        if (!offer.isValidStep(item.quantity(), waive)) {
             return CartLineStatus.INVALID_PURCHASE_STEP;
         }
         return CartLineStatus.OK;

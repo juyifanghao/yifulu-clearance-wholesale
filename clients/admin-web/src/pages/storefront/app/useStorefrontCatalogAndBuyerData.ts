@@ -23,6 +23,11 @@ import {
   resolveCatalogItemSellability,
   type StorefrontCapabilities,
 } from "./storefrontCatalogRules";
+import {
+  planBatchCartAddMutations,
+  planQuickAddToCart,
+  type CartAddRuleMeta,
+} from "../cart/cartAddAlignment";
 import { useRequestEpoch } from "../../../utils/useRequestEpoch";
 
 export const EMPTY_BUYER_STATS: BuyerLiveStats = {
@@ -80,13 +85,24 @@ export function useStorefrontCatalogAndBuyerData({
   const [buyerCenterRefreshKey, setBuyerCenterRefreshKey] = useState(0);
 
   const prevDataUserIdRef = useRef<string | null>(user?.id ?? null);
+  const latestCartRef = useRef<CartView | null>(null);
+  const latestCatalogRef = useRef<CatalogItem[]>([]);
   const cartEpoch = useRequestEpoch(user?.id ?? "guest");
   const statsEpoch = useRequestEpoch(user?.id ?? "guest");
   const catalogEpoch = useRequestEpoch("catalog");
 
+  useEffect(() => {
+    latestCartRef.current = cartState.cart;
+  }, [cartState.cart]);
+
+  useEffect(() => {
+    latestCatalogRef.current = catalog.allItems;
+  }, [catalog.allItems]);
+
   const resetBuyerData = useCallback(() => {
     cartEpoch.nextEpoch();
     statsEpoch.nextEpoch();
+    latestCartRef.current = null;
     setCartState({ cart: null, loading: false });
     setBuyerStats(EMPTY_BUYER_STATS);
   }, [cartEpoch, statsEpoch]);
@@ -166,6 +182,7 @@ export function useStorefrontCatalogAndBuyerData({
     try {
       const loaded = await storefrontApi.loadCart();
       if (!cartEpoch.isCurrent(epoch)) return;
+      latestCartRef.current = loaded;
       setCartState((prev) => ({ ...prev, cart: loaded }));
     } catch {
       // Keep previous cart state on transient failure
@@ -235,10 +252,24 @@ export function useStorefrontCatalogAndBuyerData({
     (nextCart: CartView) => {
       if (!user?.id || activeUserIdRef.current !== user.id) return;
       cartEpoch.nextEpoch();
+      latestCartRef.current = nextCart;
       setCartState((prev) => ({ ...prev, cart: nextCart }));
     },
     [activeUserIdRef, cartEpoch, user?.id],
   );
+
+  const lookupCatalogRuleMeta = useCallback((listingId: string): CartAddRuleMeta | undefined => {
+    const found = latestCatalogRef.current.find((item) => item.id === listingId);
+    if (!found) return undefined;
+    return {
+      minOrderQty: found.minOrderQty,
+      purchaseStep: found.purchaseStep,
+      available: found.available,
+      waiveAllowed: Boolean(
+        found.mixedPolicy?.enabled && found.mixedPolicy?.waiveSkuMinimum,
+      ),
+    };
+  }, []);
 
   const handleAddBatchToCart = useCallback(
     async (
@@ -247,22 +278,38 @@ export function useStorefrontCatalogAndBuyerData({
     ) => {
       const actorId = activeUserIdRef.current ?? user?.id ?? null;
       if (!actorId) return;
-      const updated = await storefrontApi.addItemsToCart(
+      const plan = planBatchCartAddMutations(
+        latestCartRef.current,
         entries,
-        idempotencyKey,
+        lookupCatalogRuleMeta,
       );
+      if (plan.mutations.length === 0) {
+        if (plan.cappedCount > 0) {
+          onNotify("进货单中商品已达当前可订现货上限", "warning");
+        }
+        return;
+      }
+      const updated = plan.needsExplicitQuantity
+        ? await storefrontApi.changeCartBatch(plan.mutations, null, idempotencyKey)
+        : await storefrontApi.addItemsToCart(
+            plan.mutations.map((m) => ({
+              listingId: m.listingId,
+              quantity: m.delta ?? 0,
+            })),
+            idempotencyKey,
+          );
       if (activeUserIdRef.current !== actorId) return;
       cartEpoch.nextEpoch();
+      latestCartRef.current = updated;
       setCartState((prev) => ({ ...prev, cart: updated }));
-      const totalAdded = entries.reduce((s, e) => s + e.quantity, 0);
       onNotify(
-        entries.length > 1
-          ? `已将 ${entries.length} 款规格（共 ${totalAdded} 件）加入进货单`
+        plan.mutations.length > 1
+          ? `已将 ${plan.mutations.length} 款规格（共 ${plan.totalAdded} 件）加入进货单`
           : "已加入进货单",
         "success",
       );
     },
-    [activeUserIdRef, cartEpoch, onNotify, user?.id],
+    [activeUserIdRef, cartEpoch, lookupCatalogRuleMeta, onNotify, user?.id],
   );
 
   const handleQuickAddToCart = useCallback(
@@ -280,14 +327,25 @@ export function useStorefrontCatalogAndBuyerData({
         return;
       }
       const runAdd = async (actorId: string) => {
+        const plan = planQuickAddToCart(latestCartRef.current, item, sellability);
+        if (plan.mode === "at_max_stock") {
+          onNotify(
+            `进货单中已有 ${plan.currentQty}${unit}，已达当前可订上限（剩余现货 ${plan.available}${unit}）`,
+            "warning",
+          );
+          return;
+        }
         try {
-          const updated = await storefrontApi.addItemsToCart([
-            { listingId: item.id, quantity: qty },
-          ]);
+          const updated = plan.useBatchChange
+            ? await storefrontApi.changeCartBatch([plan.mutation], null)
+            : await storefrontApi.addItemsToCart([
+                { listingId: item.id, quantity: plan.addedQty },
+              ]);
           if (activeUserIdRef.current !== actorId) return;
           cartEpoch.nextEpoch();
+          latestCartRef.current = updated;
           setCartState((prev) => ({ ...prev, cart: updated }));
-          onNotify(`已将 ${qty}${unit} 加入进货单`, "success");
+          onNotify(`已将 ${plan.addedQty}${unit} 加入进货单`, "success");
         } catch (cause) {
           if (activeUserIdRef.current !== actorId) return;
           if (isListingUnavailableError(cause)) handleListingUnavailable(item.id);
@@ -309,14 +367,32 @@ export function useStorefrontCatalogAndBuyerData({
     async (entries: Array<{ listingId: string; quantity: number }>) => {
       const actorId = activeUserIdRef.current ?? user?.id ?? null;
       if (!actorId) return;
-      const updated = await storefrontApi.addItemsToCart(entries);
+      const plan = planBatchCartAddMutations(
+        latestCartRef.current,
+        entries,
+        lookupCatalogRuleMeta,
+      );
+      if (plan.mutations.length === 0) {
+        onOpenCartDrawer();
+        onNotify("进货单中商品已达当前可订现货上限", "warning");
+        return;
+      }
+      const updated = plan.needsExplicitQuantity
+        ? await storefrontApi.changeCartBatch(plan.mutations, null)
+        : await storefrontApi.addItemsToCart(
+            plan.mutations.map((m) => ({
+              listingId: m.listingId,
+              quantity: m.delta ?? 0,
+            })),
+          );
       if (activeUserIdRef.current !== actorId) return;
       cartEpoch.nextEpoch();
+      latestCartRef.current = updated;
       setCartState((prev) => ({ ...prev, cart: updated }));
       onOpenCartDrawer();
       onNotify("订单商品已重新加入进货单", "success");
     },
-    [activeUserIdRef, cartEpoch, onNotify, onOpenCartDrawer, user?.id],
+    [activeUserIdRef, cartEpoch, lookupCatalogRuleMeta, onNotify, onOpenCartDrawer, user?.id],
   );
 
   const cartItemCount = useMemo(

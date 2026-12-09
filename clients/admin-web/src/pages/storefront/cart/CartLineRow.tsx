@@ -53,12 +53,30 @@ export function CartLineRow({
 }: CartLineRowProps) {
   const unit = line.unit || "件";
   const statusText = cartStatusLabelOf(line.statusCode);
-  const unavailable = isLineUnavailable(line);
+  const unavailable = isLineUnavailable(line, group);
   const numDraft = Number(draftVal) || line.quantity;
   const minAllowed = minAllowedForLine(group, line);
   const stepQty = Math.max(1, line.purchaseStep || 1);
-  const fixQty = computeLineFixQty(line);
+  const fixQty = computeLineFixQty(line, group);
   const specSummary = formatSpecSummary(line.specs);
+  const metaParts: string[] = [];
+  if (typeof line.minOrderQty === "number" && line.minOrderQty > 0) {
+    metaParts.push(`${line.minOrderQty}${unit}起批`);
+  }
+  if (typeof line.purchaseStep === "number" && line.purchaseStep > 1) {
+    metaParts.push(`${line.purchaseStep}${unit}步长`);
+  }
+  if (typeof line.available === "number") {
+    metaParts.push(`现货 ${line.available}${unit}`);
+  }
+  const warnText =
+    line.statusCode === "OUT_OF_STOCK" && typeof line.available === "number"
+      ? `${statusText}（当前仅剩 ${line.available}${unit}）`
+      : statusText;
+  const fixButtonText =
+    line.statusCode === "OUT_OF_STOCK"
+      ? `改为最大 ${fixQty}${unit}`
+      : `凑够 ${fixQty}${unit}`;
 
   return (
     <div className={`sf-cart-line ${unavailable ? "is-unavailable" : ""}`}>
@@ -66,7 +84,7 @@ export function CartLineRow({
         type="checkbox"
         className="sf-cart-checkbox"
         checked={Boolean(line.selected)}
-        disabled={busy || unavailable}
+        disabled={busy || (unavailable && !line.selected)}
         onChange={(e) =>
           onToggleSelected(line.listingId, line.quantity, e.target.checked)
         }
@@ -96,6 +114,14 @@ export function CartLineRow({
         </button>
         {specSummary && (
           <small className="sf-cart-line-spec">{specSummary}</small>
+        )}
+        {metaParts.length > 0 && (
+          <small className="sf-cart-line-spec">{metaParts.join(" · ")}</small>
+        )}
+        {line.versionChanged && (
+          <div className="sf-cart-line-warn-row">
+            <span className="sf-cart-line-warn">价格或规则已更新</span>
+          </div>
         )}
 
         <div className="sf-cart-line-price-row">
@@ -156,9 +182,9 @@ export function CartLineRow({
           </button>
         </div>
 
-        {statusText && (
+        {warnText && (
           <div className="sf-cart-line-warn-row">
-            <span className="sf-cart-line-warn">{statusText}</span>
+            <span className="sf-cart-line-warn">{warnText}</span>
             {fixQty > 0 && fixQty <= (line.available ?? 9999) && (
               <button
                 type="button"
@@ -166,8 +192,7 @@ export function CartLineRow({
                 disabled={busy}
                 onClick={() => onFixQty(line.listingId, fixQty)}
               >
-                凑够 {fixQty}
-                {unit}
+                {fixButtonText}
               </button>
             )}
           </div>
