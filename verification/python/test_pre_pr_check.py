@@ -22,7 +22,7 @@ class PrePrCheckTest(unittest.TestCase):
         self.assertTrue(scope.docs_or_migration)
 
         names = [s.name for s in pre_pr_check.build_plan(scope)]
-        self.assertEqual(names, ["worktree-overlap", "baseline-counts", "delivery-and-migration-lock"])
+        self.assertEqual(names, ["worktree-overlap", "delivery-and-migration-lock"])
 
     def test_java_only_change_still_triggers_fe_error_parity_and_generated_drift(self) -> None:
         scope = pre_pr_check.classify_changes([
@@ -73,7 +73,6 @@ class PrePrCheckTest(unittest.TestCase):
 
         names = [s.name for s in pre_pr_check.build_plan(scope)]
         self.assertIn("python-tests", names)
-        self.assertIn("baseline-counts", names)
         self.assertIn("delivery-and-migration-lock", names)
 
     def test_full_and_skip_maven_flags(self) -> None:
@@ -85,7 +84,7 @@ class PrePrCheckTest(unittest.TestCase):
         no_mvn_names = [s.name for s in pre_pr_check.build_plan(scope, run_all=True, skip_maven=True)]
         self.assertNotIn("spotless-check", no_mvn_names)
         self.assertNotIn("maven-test", no_mvn_names)
-        self.assertIn("verify-contracts", no_mvn_names)
+        self.assertNotIn("verify-contracts", no_mvn_names)
         self.assertIn("fe-gates-and-parity", no_mvn_names)
 
     def test_githooks_crlf_counterexample_rejected(self) -> None:
@@ -128,26 +127,20 @@ class PrePrCheckTest(unittest.TestCase):
         self.assertNotIn("fe-install", doc_names)
         self.assertNotIn("readability-ratchet", doc_names)
 
-    def test_readability_ratchet_and_fe_install_dependency_order(self) -> None:
-        tools_scope = pre_pr_check.classify_changes(["tools/readability-ratchet.json"])
+    def test_slimmed_plan_excludes_retired_ratchets_and_uses_maven_contract_check(self) -> None:
+        tools_scope = pre_pr_check.classify_changes(["tools/pre_pr_check.py"])
         plan = pre_pr_check.build_plan(tools_scope, has_fe_node_modules=False, base_ref="origin/main")
         names = [s.name for s in plan]
         self.assertIn("fe-install", names)
         self.assertIn("python-tests", names)
-        self.assertIn("readability-ratchet", names)
+        self.assertNotIn("readability-ratchet", names)
+        self.assertNotIn("baseline-counts", names)
         self.assertLess(names.index("fe-install"), names.index("python-tests"))
-        self.assertLess(names.index("fe-install"), names.index("readability-ratchet"))
 
-        ratchet_step = next(s for s in plan if s.name == "readability-ratchet")
-        self.assertIn("tools/check_readability_ratchet.py", ratchet_step.command)
-        self.assertIn("--base-ref", ratchet_step.command)
-        self.assertIn("origin/main", ratchet_step.command)
-        self.assertIn("--allow-initial-baseline", ratchet_step.command)
-
-        java_names = [s.name for s in pre_pr_check.build_plan(pre_pr_check.classify_changes(["market-case/src/main/java/Foo.java"]))]
-        fe_names = [s.name for s in pre_pr_check.build_plan(pre_pr_check.classify_changes(["clients/mini-program/app.wxss"]))]
-        self.assertIn("readability-ratchet", java_names)
-        self.assertIn("readability-ratchet", fe_names)
+        java_plan = pre_pr_check.build_plan(pre_pr_check.classify_changes(["market-case/src/main/java/Foo.java"]))
+        verify_step = next(s for s in java_plan if s.name == "verify-contracts")
+        self.assertIn("OpenApiExportRunnerTest,ApiDocumentationGateTest", " ".join(verify_step.command))
+        self.assertNotIn("tools/verify.py", " ".join(verify_step.command))
 
     def test_l1_tier_targets_touched_maven_modules_fe_fast_checks_and_python_tests(self) -> None:
         java_scope = pre_pr_check.classify_changes([
@@ -244,7 +237,7 @@ class PrePrCheckTest(unittest.TestCase):
             "clients/admin-web/src/pages/Products.tsx",
         ])
         l2_by_name = {s.name: s for s in pre_pr_check.build_plan(both_scope, tier="l2")}
-        self.assertIn("verify-contracts", l2_by_name["baseline-counts"].depends_on)
+        self.assertIn("verify-contracts", l2_by_name["generated-zero-drift"].depends_on)
         self.assertIn("verify-contracts", l2_by_name["fe-build"].depends_on)
         self.assertIn("verify-contracts", l2_by_name["fe-gates-and-parity"].depends_on)
         self.assertIn("fe-build", l2_by_name["maven-test"].depends_on)

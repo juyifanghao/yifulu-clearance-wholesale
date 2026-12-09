@@ -281,15 +281,6 @@ def _build_l1_plan(
             )
         )
 
-    if run_all or scope.docs_or_migration:
-        steps.append(
-            GateStep(
-                name="baseline-counts",
-                command=(py, "tools/generate_baseline.py", "--check"),
-                fix_hint="Run `python tools/generate_baseline.py --write` to update documented baseline counts.",
-            )
-        )
-
     return steps
 
 
@@ -355,34 +346,37 @@ def build_plan(
             )
         )
 
-    if want_all or scope.java or scope.api_or_contract:
+    if (want_all or scope.java or scope.api_or_contract) and not skip_maven:
         add(
             GateStep(
                 name="verify-contracts",
-                command=(py, "tools/verify.py"),
-                fix_hint="Sync ApiOperationDocs/ApiSchemaDocs and re-run `python tools/verify.py`.",
+                command=(
+                    mvn,
+                    "-B",
+                    "-ntp",
+                    "-pl",
+                    "market-app",
+                    "-am",
+                    "-Dsurefire.failIfNoSpecifiedTests=false",
+                    "-Dtest=OpenApiExportRunnerTest,ApiDocumentationGateTest",
+                    "test",
+                ),
+                fix_hint=(
+                    "Sync ApiOperationDocs/ApiSchemaDocs and run "
+                    "`mvn -B -ntp -pl market-app -am -Dsurefire.failIfNoSpecifiedTests=false "
+                    "-Dtest=OpenApiExportRunnerTest -Dmarket.export.openapi=true test`."
+                ),
             )
         )
         add(
             GateStep(
                 name="generated-zero-drift",
                 command=(git_exe, "diff", "--exit-code", "--", *TRACKED_GENERATED_ARTIFACTS),
-                fix_hint="Stage and commit the regenerated contract/OpenAPI artifacts produced by `python tools/verify.py`.",
+                fix_hint="Stage and commit regenerated OpenAPI/contract artifacts.",
                 depends_on=("verify-contracts",),
             )
         )
 
-    baseline_deps = ("verify-contracts",) if "verify-contracts" in scheduled else ()
-    add(
-        GateStep(
-            name="baseline-counts",
-            command=(py, "tools/generate_baseline.py", "--check"),
-            fix_hint="Run `python tools/generate_baseline.py --write` to update documented baseline counts.",
-            depends_on=baseline_deps,
-        )
-    )
-
-    needs_readability_ratchet = want_all or scope.java or scope.frontend or scope.python_or_git
     needs_fe_deps = want_all or scope.frontend or scope.java or scope.python_or_git
     fe_install_deps: tuple[str, ...] = ()
     if needs_fe_deps and not has_fe_node_modules:
@@ -401,22 +395,6 @@ def build_plan(
                 name="python-tests",
                 command=(py, "tools/run_python_tests_parallel.py"),
                 fix_hint="Fix failing Python governance/tooling unit tests under `verification/python/`.",
-                depends_on=fe_install_deps,
-            )
-        )
-
-    if needs_readability_ratchet:
-        ratchet_cmd = [py, "tools/check_readability_ratchet.py"]
-        if base_ref:
-            ratchet_cmd.extend(["--base-ref", base_ref, "--allow-initial-baseline"])
-        add(
-            GateStep(
-                name="readability-ratchet",
-                command=tuple(ratchet_cmd),
-                fix_hint=(
-                    "Fix readability regressions/new violations or tighten `tools/readability-ratchet.json` "
-                    "via `python tools/check_readability_ratchet.py --shrink` (never expand the baseline)."
-                ),
                 depends_on=fe_install_deps,
             )
         )
