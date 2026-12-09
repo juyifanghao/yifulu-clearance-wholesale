@@ -1,8 +1,5 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
-import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
-import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.DedicatedRequests;
@@ -21,8 +18,11 @@ import com.yifulu.market.cases.ReliabilityJobs;
 import com.yifulu.market.cases.SupplierCases;
 import com.yifulu.market.cases.WechatPaymentCases;
 import com.yifulu.market.cases.WechatShippingSyncCases;
+import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
+import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -89,7 +89,7 @@ final class SpecialRouteDispatcher {
     Response dispatchAuthenticated(Request request, Actor actor, String requestId, boolean commandWrite,
             Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
         if ("POST".equals(request.method()) && request.path().startsWith("/api/wechat/")) {
-            return handleWechatRoute(request, actor, requestId, commandWrite, txOutcomeSupplier);
+            return handleWechatRoute(request, actor, requestId, txOutcomeSupplier);
         }
         Response readResponse = dispatchAuthenticatedReads(request, actor, requestId);
         if (readResponse != null) {
@@ -106,43 +106,222 @@ final class SpecialRouteDispatcher {
         return dispatchAdminRoutes(request, actor, requestId);
     }
 
-    private Response handleWechatRoute(Request request, Actor actor, String requestId, boolean commandWrite,
+    private Response handleWechatRoute(Request request, Actor actor, String requestId,
             Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
-        if (wechat == null) {
-            throw new BusinessException(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
+        return switch (request.path()) {
+            case "/api/wechat/simulator/pay" -> wechatSimulatePay(actor, request.body(), requestId);
+            case "/api/wechat/prepay" -> wechatPrepay(actor, request.body(), requestId);
+            case "/api/wechat/query" -> wechatQuery(actor, request.body(), requestId);
+            case "/api/wechat/close" -> wechatClose(actor, request.body(), requestId);
+            case "/api/wechat/refund" -> wechatRefund(actor, request.body(), requestId);
+            case "/api/wechat/refund-abnormal-resolve" -> wechatResolveAbnormalRefund(
+                    actor, request.headers(), request.body(), requestId, txOutcomeSupplier);
+            default -> {
+                requireWechatConfigured();
+                throw new BusinessException(CommonErrorCode.NOT_FOUND);
+            }
+        };
+    }
+
+    Response wechatSimulatePay(Actor actor, String body, String requestId) {
+        requireWechatConfigured();
+        var payload = runtime.codec().decode(body, DedicatedRequests.SimulatedPayment.class);
+        Object result = wechat.simulate(actor, payload.paymentId(), payload.outcome());
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.SIMULATE, result, requestId);
+    }
+
+    Response wechatPrepay(Actor actor, String body, String requestId) {
+        requireWechatConfigured();
+        Object result = wechat.prepare(actor,
+                runtime.codec().decode(body, DedicatedRequests.PaymentReference.class).paymentId());
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.PREPAY, result, requestId);
+    }
+
+    Response wechatQuery(Actor actor, String body, String requestId) {
+        requireWechatConfigured();
+        Object result = wechat.query(actor,
+                runtime.codec().decode(body, DedicatedRequests.PaymentReference.class).paymentId());
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.QUERY_PAYMENT, result, requestId);
+    }
+
+    Response wechatClose(Actor actor, String body, String requestId) {
+        requireWechatConfigured();
+        var closed = wechat.close(actor,
+                runtime.codec().decode(body, DedicatedRequests.PaymentReference.class).paymentId());
+        Object result = reads.trade.closedOrder(authorization, runtime, actor, closed);
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.CLOSE, result, requestId);
+    }
+
+    Response wechatRefund(Actor actor, String body, String requestId) {
+        requireWechatConfigured();
+        Object result = wechat.executeRefund(actor,
+                runtime.codec().decode(body, DedicatedRequests.RefundReference.class).refundId());
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.REFUND, result, requestId);
+    }
+
+    Response wechatResolveAbnormalRefund(Actor actor, Map<String, String> headers, String body, String requestId,
+            Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
+        requireWechatConfigured();
+        var payload = runtime.codec().decode(body, DedicatedRequests.AbnormalRefundResolution.class);
+        if (payload == null) {
+            throw new IllegalArgumentException("Missing abnormal refund resolution payload");
         }
-        Object result;
-        switch (request.path()) {
-            case "/api/wechat/simulator/pay" -> {
-                var payload = runtime.codec().decode(request.body(), DedicatedRequests.SimulatedPayment.class);
-                result = wechat.simulate(actor, payload.paymentId(), payload.outcome());
-            }
-            case "/api/wechat/prepay" -> result = wechat.prepare(actor,
-                    runtime.codec().decode(request.body(), DedicatedRequests.PaymentReference.class).paymentId());
-            case "/api/wechat/query" -> result = wechat.query(actor,
-                    runtime.codec().decode(request.body(), DedicatedRequests.PaymentReference.class).paymentId());
-            case "/api/wechat/close" -> {
-                var closed = wechat.close(actor,
-                        runtime.codec().decode(request.body(), DedicatedRequests.PaymentReference.class).paymentId());
-                result = reads.trade.closedOrder(authorization, runtime, actor, closed);
-            }
-            case "/api/wechat/refund" -> result = wechat.executeRefund(actor,
-                    runtime.codec().decode(request.body(), DedicatedRequests.RefundReference.class).refundId());
-            case "/api/wechat/refund-abnormal-resolve" -> {
-                var payload = runtime.codec().decode(request.body(),
-                        DedicatedRequests.AbnormalRefundResolution.class);
-                if (payload == null) {
-                    throw new IllegalArgumentException("Missing abnormal refund resolution payload");
-                }
-                result = wechat.resolveAbnormalRefund(actor, request.headers().get("idempotency-key"),
-                        payload.refundId(), payload.offlineReference(), payload.amountCents(), payload.refundedAt());
-            }
-            default -> throw new BusinessException(CommonErrorCode.NOT_FOUND);
+        String idempotencyKey = headers == null ? null : headers.get("idempotency-key");
+        Object result = wechat.resolveAbnormalRefund(actor, idempotencyKey, payload.refundId(),
+                payload.offlineReference(), payload.amountCents(), payload.refundedAt());
+        return HttpStatusMapper.okCommand(runtime.codec(), SpecialContract.ABNORMAL, result, requestId,
+                txOutcomeSupplier.get());
+    }
+
+    Response me(Actor actor, String requestId) {
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.ME, queries.me(actor), requestId);
+    }
+
+    Response dashboard(Actor actor, String scope, String merchantId, String window, String requestId) {
+        var dashboard = queries.dashboard(actor, scope, merchantId, window);
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.DASHBOARD, dashboard, requestId);
+    }
+
+    Response cart(Actor actor, String requestId) {
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.CART, queries.cartView(actor), requestId);
+    }
+
+    Response commandReceipt(Actor actor, String command, String key, String quoteId, String requestId) {
+        var receipt = queries.commandReceipt(actor, command, key, quoteId);
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.COMMAND_RECEIPT, receipt, requestId);
+    }
+
+    Response query(Actor actor, String scopeParam, String viewParam, String merchantId, String supplierId,
+            String cursor, String state, String orderId, String enrichParam, String requestId) {
+        String scope = scopeParam == null ? "buyer" : scopeParam;
+        var view = ReadView.of(viewParam == null ? "orders" : viewParam);
+        boolean enrich = "true".equalsIgnoreCase(enrichParam);
+        var page = queries.listForResponse(actor, view.view(), scope, merchantId, supplierId, cursor, state, orderId,
+                enrich);
+        return HttpStatusMapper.ok(runtime.codec(),
+                ReadContracts.pageWith(reads.row(view, !NON_BUYER_SCOPES.contains(scope), enrich)),
+                page, requestId);
+    }
+
+    Response supplierReconciliation(Actor actor, String merchantId, String supplierId, String fromParam,
+            String toParam, String formatParam, String requestId) {
+        Instant from = parseOptionalInstant(fromParam);
+        Instant to = parseOptionalInstant(toParam);
+        if ("csv".equalsIgnoreCase(formatParam)) {
+            byte[] csv = queries.supplierReconciliationCsv(actor, merchantId, supplierId, from, to)
+                    .getBytes(StandardCharsets.UTF_8);
+            return new Response(200, "text/csv; charset=utf-8", csv, Map.of(
+                    "Cache-Control", "no-store",
+                    "X-Content-Type-Options", "nosniff",
+                    "Content-Disposition", "attachment; filename=\"supplier-reconciliation.csv\""));
         }
-        var contract = SpecialContract.exact(request.method(), request.path());
-        return commandWrite
-                ? HttpStatusMapper.okCommand(runtime.codec(), contract, result, requestId, txOutcomeSupplier.get())
-                : HttpStatusMapper.ok(runtime.codec(), contract, result, requestId);
+        var report = queries.supplierReconciliation(actor, merchantId, supplierId, from, to);
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.REPORT, report, requestId);
+    }
+
+    Response resource(Actor actor, String view, String id, String requestId) {
+        var resource = queries.resource(actor, view, id,
+                aggregate -> (HttpData) reads.resource(ReadView.of(view), false).apply(aggregate),
+                reads.trade::from, ReadModelMapper::from);
+        return HttpStatusMapper.ok(runtime.codec(), resource, requestId);
+    }
+
+    Response afterSalesPools(Actor actor, String orderId, String requestId) {
+        if (orderId == null || orderId.isBlank() || orderId.contains("/")) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
+        }
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.AFTER_SALES_POOLS,
+                queries.afterSalesPools(actor, orderId), requestId);
+    }
+
+    Response rotateSupplierApiKey(Actor actor, String supplierId, String requestId) {
+        if (supplierId == null || supplierId.isEmpty() || supplierId.contains("/")) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
+        }
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.ROTATE,
+                suppliers.rotateApiKey(actor, supplierId), requestId);
+    }
+
+    Response lookupPickupCode(Actor actor, String body, String remoteAddress, String requestId) {
+        var payload = runtime.codec().decode(body, ScalarRequests.PickupLookup.class);
+        if (payload == null) {
+            throw new IllegalArgumentException("Missing pickup lookup payload");
+        }
+        String merchantId = fulfillment.verifyPickupAccessForLookup(actor, payload.merchantId());
+        var preview = rateLimiters.executePickupProtected(actor.userId(), remoteAddress, merchantId,
+                () -> fulfillment.lookupPickupByCode(actor, merchantId, payload.code()));
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.LOOKUP, preview, requestId);
+    }
+
+    Response pickupCode(Actor actor, String shipmentId, String requestId) {
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.PICKUP_CODE,
+                Map.of("code", fulfillment.pickupCode(actor, shipmentId)), requestId);
+    }
+
+    Response shipmentTracking(Actor actor, String shipmentId, String requestId) {
+        if (shipmentId == null || shipmentId.isBlank() || shipmentId.contains("/")) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
+        }
+        if (logistics == null) {
+            throw new BusinessException(FulfillmentErrorCode.LOGISTICS_TRACKING_NOT_CONFIGURED);
+        }
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.TRACK,
+                logistics.shipmentTracking(actor, shipmentId), requestId);
+    }
+
+    Response issueWaybill(Actor actor, Map<String, String> headers, String body, String requestId,
+            Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
+        if (logistics == null) {
+            throw new BusinessException(FulfillmentErrorCode.WAYBILL_NOT_CONFIGURED);
+        }
+        var payload = runtime.codec().decode(body, ScalarRequests.WaybillIssue.class);
+        String idempotencyKey = headers == null ? null : headers.get("idempotency-key");
+        var result = logistics.issueWaybill(actor, idempotencyKey, payload);
+        return HttpStatusMapper.okCommand(runtime.codec(), SpecialContract.WAYBILL, result, requestId,
+                txOutcomeSupplier.get());
+    }
+
+    Response orderMedia(Actor actor, String orderId, String evidenceId) {
+        var file = evidenceCases.orderProductEvidence(actor, orderId, evidenceId);
+        return new Response(200, file.mediaType(), evidenceCases.readBlob(file),
+                Map.of("Cache-Control", "private, no-store", "X-Content-Type-Options", "nosniff"));
+    }
+
+    Response evidence(Actor actor, String id) {
+        var evidence = evidenceCases.authorizedEvidence(actor, id);
+        var headers = new LinkedHashMap<String, String>();
+        headers.put("Cache-Control", "no-store");
+        headers.put("X-Content-Type-Options", "nosniff");
+        if ("application/pdf".equals(evidence.mediaType())) {
+            headers.put("Content-Disposition", "attachment; filename=\"" + evidence.id() + ".pdf\"");
+        }
+        return new Response(200, evidence.mediaType(), evidenceCases.readBlob(evidence), headers);
+    }
+
+    Response adminRunJobs(Actor actor, String requestId) {
+        maintenance.requireAdministrator(actor);
+        var jobResult = new PlatformMaintenanceCases.AdminJobRunResult(
+                jobs.expire(),
+                jobs.dispatch(),
+                wechat != null
+                        ? wechat.sweep()
+                        : Map.of("checked", 0, "failures", 0, "abnormalRefunds", 0),
+                wechatShipping != null
+                        ? wechatShipping.sweep()
+                        : Map.of("synced", 0, "failed", 0, "skipped", 0));
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.JOBS, jobResult, requestId);
+    }
+
+    Response adminPiiEncryptionStatus(Actor actor, String requestId) {
+        var status = PlatformMaintenanceCases.PiiEncryptionStatusView.from(maintenance.encryptionStatus(actor));
+        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.PII, status, requestId);
+    }
+
+    Response adminReencryptPii(Actor actor, String batchLimitQuery, String body, String requestId) {
+        maintenance.requireAdministrator(actor);
+        int batchLimit = parseReencryptBatchLimit(batchLimitQuery, body);
+        return HttpStatusMapper.ok(
+                runtime.codec(), SpecialContract.REENCRYPT, maintenance.reencrypt(actor, batchLimit), requestId);
     }
 
     private Response dispatchAuthenticatedReads(Request request, Actor actor, String requestId) {
@@ -151,71 +330,42 @@ final class SpecialRouteDispatcher {
         }
         String path = request.path();
         if ("/api/me".equals(path)) {
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.ME, queries.me(actor), requestId);
+            return me(actor, requestId);
         }
         if ("/api/dashboard".equals(path)) {
-            var dashboard = queries.dashboard(actor, request.query().get("scope"),
-                    request.query().get("merchantId"), request.query().get("window"));
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.DASHBOARD, dashboard, requestId);
+            return dashboard(actor, request.query().get("scope"), request.query().get("merchantId"),
+                    request.query().get("window"), requestId);
         }
         if ("/api/cart".equals(path)) {
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.CART, queries.cartView(actor), requestId);
+            return cart(actor, requestId);
         }
         if ("/api/command-receipts".equals(path)) {
-            var receipt = queries.commandReceipt(actor, request.query().get("command"),
-                    request.query().get("key"), request.query().get("quoteId"));
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.COMMAND_RECEIPT, receipt, requestId);
+            return commandReceipt(actor, request.query().get("command"), request.query().get("key"),
+                    request.query().get("quoteId"), requestId);
         }
         if ("/api/query".equals(path)) {
-            String scope = request.query().getOrDefault("scope", "buyer");
-            var view = ReadView.of(request.query().getOrDefault("view", "orders"));
-            boolean enrich = "true".equalsIgnoreCase(request.query().get("enrich"));
-            var page = queries.listForResponse(actor, view.view(), scope,
+            return query(actor, request.query().get("scope"), request.query().get("view"),
                     request.query().get("merchantId"), request.query().get("supplierId"),
                     request.query().get("cursor"), request.query().get("state"),
-                    request.query().get("orderId"), enrich);
-            return HttpStatusMapper.ok(runtime.codec(),
-                    ReadContracts.pageWith(reads.row(view, !NON_BUYER_SCOPES.contains(scope), enrich)),
-                    page, requestId);
+                    request.query().get("orderId"), request.query().get("enrich"), requestId);
         }
         if ("/api/reports/supplier-reconciliation".equals(path)) {
-            return dispatchSupplierReconciliation(request, actor, requestId);
+            return supplierReconciliation(actor, request.query().get("merchantId"),
+                    request.query().get("supplierId"), request.query().get("from"),
+                    request.query().get("to"), request.query().get("format"), requestId);
         }
         if (path.startsWith("/api/resources/")) {
-            String[] parts = path.substring(15).split("/");
+            String[] parts = path.substring("/api/resources/".length()).split("/");
             if (parts.length != 2) {
                 throw new BusinessException(CommonErrorCode.NOT_FOUND);
             }
-            var resource = queries.resource(actor, parts[0], parts[1],
-                    aggregate -> (HttpData) reads.resource(ReadView.of(parts[0]), false).apply(aggregate),
-                    reads.trade::from, ReadModelMapper::from);
-            return HttpStatusMapper.ok(runtime.codec(), resource, requestId);
+            return resource(actor, parts[0], parts[1], requestId);
         }
         if (path.startsWith("/api/orders/") && path.endsWith("/aftersales-pools")) {
             String orderId = path.substring("/api/orders/".length(), path.length() - "/aftersales-pools".length());
-            if (orderId.isBlank() || orderId.contains("/")) {
-                throw new BusinessException(CommonErrorCode.NOT_FOUND);
-            }
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.AFTER_SALES_POOLS,
-                    queries.afterSalesPools(actor, orderId), requestId);
+            return afterSalesPools(actor, orderId, requestId);
         }
         return null;
-    }
-
-    private Response dispatchSupplierReconciliation(Request request, Actor actor, String requestId) {
-        Instant from = parseOptionalInstant(request.query().get("from"));
-        Instant to = parseOptionalInstant(request.query().get("to"));
-        if ("csv".equalsIgnoreCase(request.query().get("format"))) {
-            byte[] csv = queries.supplierReconciliationCsv(actor, request.query().get("merchantId"),
-                    request.query().get("supplierId"), from, to).getBytes(StandardCharsets.UTF_8);
-            return new Response(200, "text/csv; charset=utf-8", csv, Map.of(
-                    "Cache-Control", "no-store",
-                    "X-Content-Type-Options", "nosniff",
-                    "Content-Disposition", "attachment; filename=\"supplier-reconciliation.csv\""));
-        }
-        var report = queries.supplierReconciliation(actor, request.query().get("merchantId"),
-                request.query().get("supplierId"), from, to);
-        return HttpStatusMapper.ok(runtime.codec(), SpecialContract.REPORT, report, requestId);
     }
 
     private Response dispatchFulfillmentAndSupplierRoutes(Request request, Actor actor, String requestId,
@@ -224,45 +374,20 @@ final class SpecialRouteDispatcher {
         String path = request.path();
         if ("POST".equals(method) && path.startsWith("/api/suppliers/") && path.endsWith("/api-key")) {
             String supplierId = path.substring("/api/suppliers/".length(), path.length() - "/api-key".length());
-            if (supplierId.isEmpty() || supplierId.contains("/")) {
-                throw new BusinessException(CommonErrorCode.NOT_FOUND);
-            }
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.ROTATE,
-                    suppliers.rotateApiKey(actor, supplierId), requestId);
+            return rotateSupplierApiKey(actor, supplierId, requestId);
         }
         if ("POST".equals(method) && "/api/pickup-code/lookup".equals(path)) {
-            var payload = runtime.codec().decode(request.body(), ScalarRequests.PickupLookup.class);
-            if (payload == null) {
-                throw new IllegalArgumentException("Missing pickup lookup payload");
-            }
-            String merchantId = fulfillment.verifyPickupAccessForLookup(actor, payload.merchantId());
-            var preview = rateLimiters.executePickupProtected(actor.userId(), request.remoteAddress(), merchantId,
-                    () -> fulfillment.lookupPickupByCode(actor, merchantId, payload.code()));
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.LOOKUP, preview, requestId);
+            return lookupPickupCode(actor, request.body(), request.remoteAddress(), requestId);
         }
         if ("GET".equals(method) && path.startsWith("/api/pickup-code/")) {
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.PICKUP_CODE,
-                    Map.of("code", fulfillment.pickupCode(actor, path.substring(17))), requestId);
+            return pickupCode(actor, path.substring("/api/pickup-code/".length()), requestId);
         }
         if ("GET".equals(method) && path.startsWith("/api/shipments/") && path.endsWith("/tracking")) {
             String shipmentId = path.substring("/api/shipments/".length(), path.length() - "/tracking".length());
-            if (shipmentId.isBlank() || shipmentId.contains("/")) {
-                throw new BusinessException(CommonErrorCode.NOT_FOUND);
-            }
-            if (logistics == null) {
-                throw new BusinessException(FulfillmentErrorCode.LOGISTICS_TRACKING_NOT_CONFIGURED);
-            }
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.TRACK,
-                    logistics.shipmentTracking(actor, shipmentId), requestId);
+            return shipmentTracking(actor, shipmentId, requestId);
         }
         if ("POST".equals(method) && "/api/waybills/issue".equals(path)) {
-            if (logistics == null) {
-                throw new BusinessException(FulfillmentErrorCode.WAYBILL_NOT_CONFIGURED);
-            }
-            var payload = runtime.codec().decode(request.body(), ScalarRequests.WaybillIssue.class);
-            var result = logistics.issueWaybill(actor, request.headers().get("idempotency-key"), payload);
-            return HttpStatusMapper.okCommand(runtime.codec(), SpecialContract.WAYBILL, result, requestId,
-                    txOutcomeSupplier.get());
+            return issueWaybill(actor, request.headers(), request.body(), requestId, txOutcomeSupplier);
         }
         return null;
     }
@@ -277,19 +402,10 @@ final class SpecialRouteDispatcher {
             if (parts.length != 2) {
                 throw new BusinessException(CommonErrorCode.NOT_FOUND);
             }
-            var file = evidenceCases.orderProductEvidence(actor, parts[0], parts[1]);
-            return new Response(200, file.mediaType(), evidenceCases.readBlob(file),
-                    Map.of("Cache-Control", "private, no-store", "X-Content-Type-Options", "nosniff"));
+            return orderMedia(actor, parts[0], parts[1]);
         }
         if (path.startsWith("/api/evidence/")) {
-            var evidence = evidenceCases.authorizedEvidence(actor, path.substring(14));
-            var headers = new LinkedHashMap<String, String>();
-            headers.put("Cache-Control", "no-store");
-            headers.put("X-Content-Type-Options", "nosniff");
-            if ("application/pdf".equals(evidence.mediaType())) {
-                headers.put("Content-Disposition", "attachment; filename=\"" + evidence.id() + ".pdf\"");
-            }
-            return new Response(200, evidence.mediaType(), evidenceCases.readBlob(evidence), headers);
+            return evidence(actor, path.substring("/api/evidence/".length()));
         }
         return null;
     }
@@ -298,40 +414,32 @@ final class SpecialRouteDispatcher {
         String method = request.method();
         String path = request.path();
         if ("POST".equals(method) && "/api/admin/run-jobs".equals(path)) {
-            maintenance.requireAdministrator(actor);
-            var jobResult = new PlatformMaintenanceCases.AdminJobRunResult(
-                    jobs.expire(),
-                    jobs.dispatch(),
-                    wechat != null
-                            ? wechat.sweep()
-                            : Map.of("checked", 0, "failures", 0, "abnormalRefunds", 0),
-                    wechatShipping != null
-                            ? wechatShipping.sweep()
-                            : Map.of("synced", 0, "failed", 0, "skipped", 0));
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.JOBS, jobResult, requestId);
+            return adminRunJobs(actor, requestId);
         }
         if ("GET".equals(method) && "/api/admin/pii-encryption-status".equals(path)) {
-            var status = PlatformMaintenanceCases.PiiEncryptionStatusView.from(maintenance.encryptionStatus(actor));
-            return HttpStatusMapper.ok(runtime.codec(), SpecialContract.PII, status, requestId);
+            return adminPiiEncryptionStatus(actor, requestId);
         }
         if ("POST".equals(method) && "/api/admin/reencrypt-pii".equals(path)) {
-            maintenance.requireAdministrator(actor);
-            int batchLimit = parseReencryptBatchLimit(request);
-            return HttpStatusMapper.ok(
-                    runtime.codec(), SpecialContract.REENCRYPT, maintenance.reencrypt(actor, batchLimit), requestId);
+            String rawQuery = request.query() != null ? request.query().get("batchLimit") : null;
+            return adminReencryptPii(actor, rawQuery, request.body(), requestId);
         }
         return null;
     }
 
-    private int parseReencryptBatchLimit(Request request) {
+    private void requireWechatConfigured() {
+        if (wechat == null) {
+            throw new BusinessException(PaymentErrorCode.WECHAT_PAY_NOT_CONFIGURED);
+        }
+    }
+
+    private int parseReencryptBatchLimit(String rawQuery, String body) {
         Integer queryVal = null;
-        String rawQuery = request.query() != null ? request.query().get("batchLimit") : null;
         if (rawQuery != null && !rawQuery.isBlank()) {
             queryVal = Integer.parseInt(rawQuery.strip());
         }
         Integer bodyVal = null;
-        if (request.body() != null && !request.body().isBlank()) {
-            DedicatedRequests.ReencryptPiiRequest req = runtime.codec().decode(request.body(),
+        if (body != null && !body.isBlank()) {
+            DedicatedRequests.ReencryptPiiRequest req = runtime.codec().decode(body,
                     DedicatedRequests.ReencryptPiiRequest.class);
             bodyVal = req.batchLimit();
         }
