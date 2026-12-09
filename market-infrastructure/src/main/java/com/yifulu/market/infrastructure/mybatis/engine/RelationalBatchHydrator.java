@@ -63,6 +63,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import org.apache.ibatis.session.SqlSession;
@@ -100,16 +101,31 @@ final class RelationalBatchHydrator {
             RelationalAggregateTable.QUOTATION,
             RelationalAggregateTable.INVOICE_REQUEST);
 
-    private final FieldCryptoSupport crypto;
-    private final RelationalAggregateRouter router;
+    /** 批量水合未提供专用批查询的表回退到单行聚合查询的内部回调契约。 */
+    interface AggregateLookup {
+        <T extends Aggregate> Optional<T> find(SqlSession session, Class<T> type, String id);
+    }
 
-    RelationalBatchHydrator(FieldCryptoSupport crypto, RelationalAggregateRouter router) {
+    private final FieldCryptoSupport crypto;
+    private final AggregateLookup defaultFallback;
+
+    RelationalBatchHydrator(FieldCryptoSupport crypto) {
+        this(crypto, null);
+    }
+
+    RelationalBatchHydrator(FieldCryptoSupport crypto, AggregateLookup defaultFallback) {
         this.crypto = Objects.requireNonNull(crypto, "crypto");
-        this.router = Objects.requireNonNull(router, "router");
+        this.defaultFallback = defaultFallback;
     }
 
     /** 按输入 ID 集合分片批量加载聚合，返回严格保序且只读的 ID -> 聚合映射（空集合 0 SQL）。 */
     <T extends Aggregate> Map<String, T> findAllByIds(SqlSession session, Class<T> type, Collection<String> rawIds) {
+        return findAllByIds(session, type, rawIds, defaultFallback);
+    }
+
+    /** 按输入 ID 集合分片批量加载聚合，缺省聚合表回退至调用方提供的子域单行查找回调（空集合 0 SQL）。 */
+    <T extends Aggregate> Map<String, T> findAllByIds(
+            SqlSession session, Class<T> type, Collection<String> rawIds, AggregateLookup fallback) {
         List<String> uniqueIds = normalizeDistinctIds(rawIds);
         if (uniqueIds.isEmpty()) {
             return Map.of();
@@ -118,7 +134,7 @@ final class RelationalBatchHydrator {
         var loadedById = new LinkedHashMap<String, Aggregate>(uniqueIds.size());
         for (int start = 0; start < uniqueIds.size(); start += MAX_IN_CHUNK_SIZE) {
             List<String> chunk = uniqueIds.subList(start, Math.min(start + MAX_IN_CHUNK_SIZE, uniqueIds.size()));
-            loadChunk(session, table, type, chunk, loadedById);
+            loadChunk(session, table, type, chunk, loadedById, fallback);
         }
         return mapToRequestedIds(table, uniqueIds, loadedById);
     }
@@ -201,7 +217,8 @@ final class RelationalBatchHydrator {
             RelationalAggregateTable table,
             Class<T> type,
             List<String> ids,
-            Map<String, Aggregate> sink) {
+            Map<String, Aggregate> sink,
+            AggregateLookup fallback) {
         RelationalEngineBatchMapper batch = session.getMapper(RelationalEngineBatchMapper.class);
         switch (table) {
             case TRADE_ORDER -> loadTradeOrders(session, batch, ids, sink);
@@ -234,7 +251,7 @@ final class RelationalBatchHydrator {
                     row -> RelationalBatchConverters.toQuotation(crypto, row), sink);
             case INVOICE_REQUEST -> loadInvoiceRequests(session, batch, ids, sink);
             case RECONCILIATION -> loadReconciliations(session, batch, ids, sink);
-            default -> loadIndividuallyFallback(session, type, ids, sink);
+            default -> loadIndividuallyFallback(session, type, ids, sink, fallback);
         }
     }
 
@@ -457,9 +474,14 @@ final class RelationalBatchHydrator {
     }
 
     private <T extends Aggregate> void loadIndividuallyFallback(
-            SqlSession session, Class<T> type, List<String> ids, Map<String, Aggregate> sink) {
+            SqlSession session,
+            Class<T> type,
+            List<String> ids,
+            Map<String, Aggregate> sink,
+            AggregateLookup fallback) {
+        AggregateLookup resolved = Objects.requireNonNull(fallback, "fallback");
         for (String id : ids) {
-            router.find(session, type, id).ifPresent(item -> sink.put(id, item));
+            resolved.find(session, type, id).ifPresent(item -> sink.put(id, item));
         }
     }
 

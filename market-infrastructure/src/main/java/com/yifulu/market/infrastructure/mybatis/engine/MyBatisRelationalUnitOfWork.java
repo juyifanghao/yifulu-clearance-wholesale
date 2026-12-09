@@ -18,6 +18,7 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
 import javax.sql.DataSource;
@@ -49,7 +50,13 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
     private final TransactionBoundSqlSessionFactory boundSessionFactory;
     private final TradeTransactionManager tradeTxManager;
     private final FieldCryptoSupport cryptoSupport;
-    private final RelationalAggregateRouter router;
+    private final Clock clock;
+    private final AggregateAdapterRegistry registry;
+    private final IdentityMerchantAggregateAdapter identityMerchant;
+    private final TradePaymentAggregateAdapter tradePayment;
+    private final RelationalCatalogQueryAdapter catalogQueries;
+    private final RelationalDashboardQueryAdapter dashboardQueries;
+    private final RelationalReconciliationQueryAdapter reconciliationQueries;
     private final RelationalPiiRotationService piiRotation;
     private final AutoCloseable closer;
 
@@ -81,11 +88,27 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
         this.boundSessionFactory = new TransactionBoundSqlSessionFactory(this.realSessionFactory);
         this.tradeTxManager = new TradeTransactionManager(this.boundSessionFactory);
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
-        this.router = new RelationalAggregateRouter(
-                this.boundSessionFactory,
-                this.tradeTxManager,
-                this.cryptoSupport,
-                Objects.requireNonNull(clock, "clock"));
+        this.clock = Objects.requireNonNull(clock, "clock");
+        var batchHydrator = new RelationalBatchHydrator(this.cryptoSupport);
+        this.identityMerchant = new IdentityMerchantAggregateAdapter(
+                this.boundSessionFactory, this.cryptoSupport, this.clock, batchHydrator);
+        var catalogInventory = new CatalogInventoryAggregateAdapter(batchHydrator);
+        this.tradePayment = new TradePaymentAggregateAdapter(
+                this.boundSessionFactory, this.tradeTxManager, this.cryptoSupport, this.clock, batchHydrator);
+        var fulfillmentInvoice = new FulfillmentInvoiceAggregateAdapter(
+                this.boundSessionFactory, this.cryptoSupport, batchHydrator);
+        var operationsInfrastructure = new OperationsInfrastructureAdapter(
+                this.boundSessionFactory, this.cryptoSupport, this.clock, batchHydrator);
+        this.registry = new AggregateAdapterRegistry(List.of(
+                this.identityMerchant,
+                catalogInventory,
+                this.tradePayment,
+                fulfillmentInvoice,
+                operationsInfrastructure));
+        this.catalogQueries = new RelationalCatalogQueryAdapter(this.registry, this.identityMerchant);
+        this.dashboardQueries = new RelationalDashboardQueryAdapter();
+        this.reconciliationQueries = new RelationalReconciliationQueryAdapter(
+                this.catalogQueries, fulfillmentInvoice);
         this.piiRotation = new RelationalPiiRotationService(
                 this.realSessionFactory,
                 Objects.requireNonNull(fieldCipher, "fieldCipher"),
@@ -203,7 +226,7 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
                     () -> FulfillmentSessionContext.withSession(
                             boundSessionFactory,
                             nonClosing,
-                            () -> work.apply(new MyBatisRelationalRepository(nonClosing, router, true)))));
+                            () -> work.apply(newRepository(nonClosing, true)))));
         } finally {
             boundSessionFactory.unbind();
         }
@@ -219,7 +242,7 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
                 T result = tradeTxManager.executeInReadSnapshot(() -> FulfillmentSessionContext.withSession(
                         boundSessionFactory,
                         nonClosing,
-                        () -> work.apply(new MyBatisRelationalRepository(nonClosing, router, false))));
+                        () -> work.apply(newRepository(nonClosing, false))));
                 realSession.rollback(true);
                 return result;
             } catch (RuntimeException | Error failure) {
@@ -237,6 +260,19 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
             recordTransactionExit(conflict, 1);
             throw conflict;
         }
+    }
+
+    private MyBatisRelationalRepository newRepository(SqlSession nonClosing, boolean writable) {
+        return new MyBatisRelationalRepository(
+                nonClosing,
+                registry,
+                identityMerchant,
+                tradePayment,
+                catalogQueries,
+                dashboardQueries,
+                reconciliationQueries,
+                clock,
+                writable);
     }
 
     private static void prepareWritableConnection(SqlSession session) {

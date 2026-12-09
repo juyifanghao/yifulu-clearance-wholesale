@@ -326,9 +326,16 @@ class RelationalBatchHydratorUnitTest {
                     throw new UnsupportedOperationException("Unexpected SqlSessionFactory call: " + method.getName());
                 });
         var boundFactory = new TransactionBoundSqlSessionFactory(stubFactory);
-        var router = new RelationalAggregateRouter(
-                boundFactory, new TradeTransactionManager(boundFactory), crypto, Clock.systemUTC());
-        return new RelationalBatchHydrator(crypto, router);
+        var tradeTxManager = new TradeTransactionManager(boundFactory);
+        var baseHydrator = new RelationalBatchHydrator(crypto);
+        Clock clock = Clock.systemUTC();
+        var registry = new AggregateAdapterRegistry(List.of(
+                new IdentityMerchantAggregateAdapter(boundFactory, crypto, clock, baseHydrator),
+                new CatalogInventoryAggregateAdapter(baseHydrator),
+                new TradePaymentAggregateAdapter(boundFactory, tradeTxManager, crypto, clock, baseHydrator),
+                new FulfillmentInvoiceAggregateAdapter(boundFactory, crypto, baseHydrator),
+                new OperationsInfrastructureAdapter(boundFactory, crypto, clock, baseHydrator)));
+        return new RelationalBatchHydrator(crypto, registry::find);
     }
 
     private static SqlSession proxySession(Map<Class<?>, Object> mappers, AtomicInteger getMapperCalls) {
