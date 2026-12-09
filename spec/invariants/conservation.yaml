@@ -125,7 +125,7 @@ rules:
       - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:226-244
       - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:397-501
       - market-case/src/main/java/com/yifulu/market/cases/InvoiceDocumentBindings.java:14-35
-      - market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcRepository.java:78-106
+      - market-infrastructure/src/main/java/com/yifulu/market/infrastructure/mybatis/payment/UniqueClaimMapper.java:65-90
 
   - id: CONS-MONEY-07
     category: money

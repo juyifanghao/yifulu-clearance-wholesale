@@ -523,7 +523,8 @@ class MerchantPayeeBackfillMySqlIT {
             }
             try {
                 try (var initPool = pool(ephemeralUrl, user, password, 2)) {
-                    MarketFlywayMigrator.migrateRelationalV2(initPool, DiagnosticLogPort.NOOP, "classpath:db/migration-v2");
+                    MarketFlywayMigrator.migrateRelationalV2(initPool, DiagnosticLogPort.NOOP,
+                            "classpath:db/migration-v2");
                 }
                 action.run(ephemeralUrl, user, password, suffix);
             } finally {

@@ -75,40 +75,22 @@ export function AfterSalesDetailDrawer({
     setCaseBusy(true);
     setCaseError("");
     try {
-      let updated: AfterSalesItem;
-      if (api.isLive()) {
-        const raw = await api.runCommand<
-          "aftersales.review",
-          CommandResponsesAfterSalesCase
-        >("aftersales.review", {
-          afterSalesId: activeCase.id,
-          approve: decisionApprove,
-          ...(decisionApprove && decidingReturnedGoods
-            ? { returnDisposition }
-            : {}),
-          reason: decisionReason.trim(),
-        });
-        const mapped = api.mapAfterSalesRecord(raw);
-        updated = {
-          ...mapped,
-          item: activeCase.item,
-        };
-      } else {
-        const nextState = decisionApprove
-          ? activeCase.type === "RETURN_REFUND" &&
-            !(decidingReturnedGoods && returnDisposition === "ACCEPT_RETURN")
-            ? "RETURN_REQUIRED"
-            : "APPROVED"
-          : activeCase.rawState === "DISPUTED"
-            ? "CLOSED"
-            : "REJECTED";
-        updated = {
-          ...activeCase,
-          rawState: nextState,
-          status: nextState === "CLOSED" ? "已处理" : "处理中",
-          decisionReason: decisionReason.trim(),
-        };
-      }
+      const raw = await api.runCommand<
+        "aftersales.review",
+        CommandResponsesAfterSalesCase
+      >("aftersales.review", {
+        afterSalesId: activeCase.id,
+        approve: decisionApprove,
+        ...(decisionApprove && decidingReturnedGoods
+          ? { returnDisposition }
+          : {}),
+        reason: decisionReason.trim(),
+      });
+      const mapped = api.mapAfterSalesRecord(raw);
+      const updated: AfterSalesItem = {
+        ...mapped,
+        item: activeCase.item,
+      };
       onActiveCaseChange(updated);
       onAfterSalesUpdated?.(updated);
       onNotify?.(
@@ -134,20 +116,15 @@ export function AfterSalesDetailDrawer({
     setCaseBusy(true);
     setCaseError("");
     try {
-      let updated: AfterSalesItem;
-      if (api.isLive()) {
-        await api.runCommand("refund.request", {
-          afterSalesId: activeCase.id,
-        });
-        const refreshed = await api
-          .resource<CommandResponsesAfterSalesCase>("aftersales", activeCase.id)
-          .catch(() => null);
-        updated = refreshed
-          ? { ...api.mapAfterSalesRecord(refreshed), item: activeCase.item }
-          : { ...activeCase, rawState: "REFUNDING", status: "处理中" };
-      } else {
-        updated = { ...activeCase, rawState: "REFUNDING", status: "处理中" };
-      }
+      await api.runCommand("refund.request", {
+        afterSalesId: activeCase.id,
+      });
+      const refreshed = await api
+        .resource<CommandResponsesAfterSalesCase>("aftersales", activeCase.id)
+        .catch(() => null);
+      const updated: AfterSalesItem = refreshed
+        ? { ...api.mapAfterSalesRecord(refreshed), item: activeCase.item }
+        : { ...activeCase, rawState: "REFUNDING", status: "处理中" };
       onActiveCaseChange(updated);
       onAfterSalesUpdated?.(updated);
       onNotify?.("退款申请单已生成，请财务执行退款", "success");
@@ -242,8 +219,7 @@ export function AfterSalesDetailDrawer({
             )}
           </dl>
 
-          {api.isLive() &&
-            isPlatform &&
+          {isPlatform &&
             hasAnyPermission(access, [
               "platform.order.read",
               "platform.aftersales.decide",

@@ -614,7 +614,8 @@ class MultiInstanceJobCoordinationMySqlIT {
                 initCfg.setPassword(password);
                 initCfg.setMaximumPoolSize(2);
                 try (var initPool = new HikariDataSource(initCfg)) {
-                    MarketFlywayMigrator.migrateRelationalV2(initPool, DiagnosticLogPort.NOOP, "classpath:db/migration-v2");
+                    MarketFlywayMigrator.migrateRelationalV2(initPool, DiagnosticLogPort.NOOP,
+                            "classpath:db/migration-v2");
                 }
                 action.run(ephemeralUrl, user, password);
             } finally {

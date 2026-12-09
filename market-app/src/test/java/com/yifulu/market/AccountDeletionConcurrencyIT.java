@@ -125,7 +125,8 @@ class AccountDeletionConcurrencyIT {
             activeTestSchema = testDb;
             try {
                 try (HikariDataSource rawPool = pool(testJdbcUrl, user, password)) {
-                    MarketFlywayMigrator.migrateRelationalV2(rawPool, DiagnosticLogPort.NOOP, "classpath:db/migration-v2");
+                    MarketFlywayMigrator.migrateRelationalV2(rawPool, DiagnosticLogPort.NOOP,
+                            "classpath:db/migration-v2");
                     DataSource hookedDs = wrapDataSource(rawPool);
 
                     String adminLogin = "pr57_admin_" + suffix;
