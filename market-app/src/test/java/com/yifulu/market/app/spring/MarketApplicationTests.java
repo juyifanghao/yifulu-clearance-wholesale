@@ -1,7 +1,9 @@
 package com.yifulu.market.app.spring;
 
 import com.yifulu.market.app.RuntimeWiring;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -55,7 +57,7 @@ class MarketApplicationTests {
     @DynamicPropertySource
     static void registerProperties(DynamicPropertyRegistry registry) {
         registry.add("LIVE_MODE", () -> "false");
-        registry.add("STORE_BACKEND", () -> "file");
+        registry.add("STORE_BACKEND", () -> "mysql-v2");
         registry.add("DATA_DIR", () -> TEST_ROOT.resolve("data").toString());
         registry.add("DISK_MIN_FREE_BYTES", () -> "1024");
         registry.add("PICKUP_SECRET", () -> "spring-boot-test-pickup-secret-not-for-prod-0123456789");
@@ -69,6 +71,11 @@ class MarketApplicationTests {
 
     @TestConfiguration
     static class TestShippingConfig {
+        @Bean
+        CatalogUnitOfWork testCatalogUnitOfWork() {
+            return new MemoryUnitOfWork();
+        }
+
         @Bean
         WechatShippingPort testWechatShippingPort() {
             return new WechatShippingPort() {

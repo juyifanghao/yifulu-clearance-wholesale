@@ -2,6 +2,7 @@ package com.yifulu.market;
 
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
+import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.cases.AfterSalesCases;
 import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.CaseSupport;
@@ -48,8 +49,6 @@ import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckout
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
-import com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
 import com.zaxxer.hikari.HikariConfig;
@@ -133,7 +132,7 @@ class MultiInstanceJobCoordinationMySqlIT {
 
     private record MySqlWorkerInstance(
             HikariDataSource pool,
-            JdbcUnitOfWork uow,
+            CatalogUnitOfWork uow,
             CaseSupport support,
             MerchantOnboardingCases merchants,
             ListingLifecycleCases listings,
@@ -459,16 +458,16 @@ class MultiInstanceJobCoordinationMySqlIT {
             WechatPayPort wechatPayPort,
             WechatShippingPort shippingPort) {
         var config = new HikariConfig();
-        config.setJdbcUrl(jdbcUrl);
+        config.setJdbcUrl(RelationalEngineFactory.ensureUtcJdbcUrl(jdbcUrl));
         config.setUsername(user);
         config.setPassword(password);
         config.setMaximumPoolSize(4);
         var pool = new HikariDataSource(config);
         var codec = new RecordJsonCodec();
-        var cipher = AggregateEnvelopeCipher.fromDerivedSecret(
-                "0123456789abcdef0123456789abcdef", codec, false);
-        var uow = new JdbcUnitOfWork(pool, codec, cipher);
-        uow.prepareCatalog();
+        var uow = RelationalEngineFactory.createUnitOfWork(pool, Map.of(
+                "LIVE_MODE", "false",
+                "STORE_BACKEND", RelationalEngineFactory.STORE_BACKEND_MYSQL_V2,
+                "PICKUP_SECRET", "0123456789abcdef0123456789abcdef"));
         var security = new SecurityAdapter("test-secret-only-not-a-production-credential-123456");
         var support = new CaseSupport(uow, codec, security, clock, Settings.local());
         var auth = new AuthorizationCases(support);
@@ -610,12 +609,12 @@ class MultiInstanceJobCoordinationMySqlIT {
             }
             try {
                 var initCfg = new HikariConfig();
-                initCfg.setJdbcUrl(ephemeralUrl);
+                initCfg.setJdbcUrl(RelationalEngineFactory.ensureUtcJdbcUrl(ephemeralUrl));
                 initCfg.setUsername(user);
                 initCfg.setPassword(password);
                 initCfg.setMaximumPoolSize(2);
                 try (var initPool = new HikariDataSource(initCfg)) {
-                    MarketFlywayMigrator.migrate(initPool, DiagnosticLogPort.NOOP, "classpath:db/migration");
+                    MarketFlywayMigrator.migrateRelationalV2(initPool, DiagnosticLogPort.NOOP, "classpath:db/migration-v2");
                 }
                 action.run(ephemeralUrl, user, password);
             } finally {

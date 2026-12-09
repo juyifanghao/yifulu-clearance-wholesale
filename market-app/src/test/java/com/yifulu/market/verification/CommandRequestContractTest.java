@@ -16,7 +16,8 @@ import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.types.CodedEnum;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
-import com.yifulu.market.infrastructure.persistence.FileUnitOfWork;
+import com.yifulu.market.infrastructure.persistence.AggregateTypes;
+import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import java.io.*;
 import java.lang.reflect.*;
 import java.nio.file.*;
@@ -200,13 +201,32 @@ class CommandRequestContractTest {
                 .requireNonNull(CommandRequestContractTest.class.getResourceAsStream("/request-contracts/" + name));
     }
 
-    @Test
-    void replaysAllNineFrozenHttpRequestsFromE347345(@TempDir Path directory) throws Exception {
-        Path store = directory.resolve("business.json");
-        try (var seed = resource("e347345-replay-store.json")) {
-            Files.copy(seed, store);
+    @SuppressWarnings("unchecked")
+    private static MemoryUnitOfWork loadReplayStore(InputStream stream, RecordJsonCodec codec) throws IOException {
+        var doc = (Map<String, Object>) codec.parse(new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+        var db = new MemoryUnitOfWork();
+        var aggregates = (List<Map<String, Object>>) doc.getOrDefault("aggregates", List.of());
+        for (var row : aggregates) {
+            var type = AggregateTypes.type(row.get("type").toString());
+            db.loadSnapshot(codec.convertSnapshot(row.get("value"), type));
         }
-        try (var f = new Fixture(new FileUnitOfWork(store, new RecordJsonCodec()));
+        var claims = (Map<String, Object>) doc.getOrDefault("claims", Map.of());
+        for (var entry : claims.entrySet()) {
+            int split = entry.getKey().indexOf(':');
+            db.loadClaim(entry.getKey().substring(0, split), entry.getKey().substring(split + 1),
+                    entry.getValue().toString());
+        }
+        return db;
+    }
+
+    @Test
+    void replaysAllNineFrozenHttpRequestsFromE347345() throws Exception {
+        var codec = new RecordJsonCodec();
+        MemoryUnitOfWork replayDb;
+        try (var seed = resource("e347345-replay-store.json")) {
+            replayDb = loadReplayStore(seed, codec);
+        }
+        try (var f = new Fixture(replayDb);
                 var stream = resource("e347345-replay-http.json")) {
             var samples = new ObjectMapper().readValue(stream, HistoricalRequest[].class);
             var receipts = f.db.readOnly(tx -> tx.query(CommandReceipt.class, Repository.Query.all()));

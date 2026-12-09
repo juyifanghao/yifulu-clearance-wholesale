@@ -203,7 +203,7 @@ public final class WechatVerification {
         return x.pay().create(BUYER, f.key(), new ScalarRequests.PaymentCreate(o.id(), "WECHAT"));
     }
     static Map<String, String> runtimeEnv(Path dir, String... pairs) {
-        var env = new HashMap<String, String>(Map.of("STORE_BACKEND", "file", "DATA_DIR", dir.toString(),
+        var env = new HashMap<String, String>(Map.of("STORE_BACKEND", "mysql-v2", "DATA_DIR", dir.toString(),
                 "PICKUP_SECRET", "test-secret-only-not-a-production-credential-123456", "LIVE_MODE", "false"));
         for (int i = 0; i < pairs.length; i += 2)
             env.put(pairs[i], pairs[i + 1]);
@@ -211,7 +211,9 @@ public final class WechatVerification {
     }
     static void refusesStartup(Map<String, String> env, String fragment) {
         try {
-            new com.yifulu.market.app.RuntimeWiring(env).close();
+            new com.yifulu.market.app.RuntimeWiring(
+                    env, null, null, null, new com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork(), null)
+                    .close();
             throw new AssertionError("Expected startup refusal");
         } catch (IllegalArgumentException e) {
             yes(e.getMessage().contains(fragment));
@@ -248,7 +250,9 @@ public final class WechatVerification {
         }
         var pairs = extra.entrySet().stream().flatMap(e -> java.util.stream.Stream.of(e.getKey(), e.getValue()))
                 .toArray(String[]::new);
-        try (var rt = new com.yifulu.market.app.RuntimeWiring(runtimeEnv(dir, pairs))) {
+        try (var rt = new com.yifulu.market.app.RuntimeWiring(
+                runtimeEnv(dir, pairs), null, null, null,
+                new com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork(), null)) {
             body.accept(rt);
         } finally {
             deleteTree(dir);
@@ -464,7 +468,7 @@ public final class WechatVerification {
             try {
                 var dir = Files.createTempDirectory("wx-sim-live");
                 try {
-                    refusesStartup(runtimeEnv(dir, "LIVE_MODE", "true", "STORE_BACKEND", "mysql",
+                    refusesStartup(runtimeEnv(dir, "LIVE_MODE", "true", "STORE_BACKEND", "mysql-v2",
                             "WECHAT_PAY_SIMULATOR_ENABLED", "true"), "LIVE_MODE=true");
                 } finally {
                     deleteTree(dir);

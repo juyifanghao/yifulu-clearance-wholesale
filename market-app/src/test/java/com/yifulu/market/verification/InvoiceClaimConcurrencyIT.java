@@ -1,17 +1,18 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.app.spring.MarketFlywayMigrator;
+import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.infrastructure.json.RecordJsonCodec;
-import com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork;
 import com.yifulu.market.types.BusinessException;
+import com.zaxxer.hikari.HikariDataSource;
 import java.nio.charset.StandardCharsets;
 import java.sql.DriverManager;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.regex.Pattern;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import static com.yifulu.market.verification.CoreVerification.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -94,13 +95,22 @@ class InvoiceClaimConcurrencyIT {
         try (var admin = DriverManager.getConnection(url, user, password); var statement = admin.createStatement()) {
             statement.execute("CREATE DATABASE " + schema + " CHARACTER SET utf8mb4");
             try {
-                String jdbc = parts.group(1) + schema + Objects.toString(parts.group(3), "");
-                Flyway.configure().dataSource(jdbc, user, password).locations("classpath:db/migration").load()
-                        .migrate();
-                try (var f = new Fixture(new JdbcUnitOfWork(jdbc, user, password, new RecordJsonCodec()))) {
-                    f.makeSelfOperated();
-                    competingDeliveries(f, true);
-                    competingDeliveries(f, false);
+                String jdbc = RelationalEngineFactory.ensureUtcJdbcUrl(
+                        parts.group(1) + schema + Objects.toString(parts.group(3), ""));
+                var engineEnv = Map.of(
+                        "LIVE_MODE", "false",
+                        "STORE_BACKEND", RelationalEngineFactory.STORE_BACKEND_MYSQL_V2,
+                        "PICKUP_SECRET", "invoice-claim-concurrency-it-secret-0123456789");
+                try (var pool = new HikariDataSource()) {
+                    pool.setJdbcUrl(jdbc);
+                    pool.setUsername(user);
+                    pool.setPassword(password);
+                    MarketFlywayMigrator.migrateRelationalV2(pool, DiagnosticLogPort.NOOP, "classpath:db/migration-v2");
+                    try (var f = new Fixture(RelationalEngineFactory.createUnitOfWork(pool, engineEnv))) {
+                        f.makeSelfOperated();
+                        competingDeliveries(f, true);
+                        competingDeliveries(f, false);
+                    }
                 }
             } finally {
                 statement.execute("DROP DATABASE " + schema);
