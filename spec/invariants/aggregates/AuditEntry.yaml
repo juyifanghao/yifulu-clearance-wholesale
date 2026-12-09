@@ -23,7 +23,7 @@ transitions:
     trigger_type: internal
     trigger: WechatPaymentCases.audit
     guard: 微信支付/退款/关单渠道事实落账时写入系统审计记录
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:598-604
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:600-606
   - from: null
     to: RECORDED
     trigger_type: endpoint
@@ -41,5 +41,5 @@ transitions:
     trigger_type: endpoint
     trigger: WechatPaymentCases.executeRefund
     guard: 独立财务双人复核授权微信退款进入 EXECUTING 时同事务写入 WECHAT_REFUND_AUTHORIZED 审计记录
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:398-400
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:400-402
 exits: {}

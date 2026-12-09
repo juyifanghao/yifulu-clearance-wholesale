@@ -51,37 +51,37 @@ transitions:
     trigger_type: command
     trigger: PAYMENT_CREATE
     guard: 选择对公银行转账时，经 extendBankReservation 调用 TradeOrder.extendDeadline 按 bankVoucherUploadTtl 单调延展 expiresAt
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:100-110
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:99-109
   - from: PENDING_PAYMENT
     to: PENDING_PAYMENT
     trigger_type: command
     trigger: PAYMENT_VOUCHER
     guard: 首次提交银行水单时，经 extendBankReservation 调用 TradeOrder.extendDeadline 按 bankReservationTtl 单调延展 expiresAt
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:148-170
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:146-168
   - from: PENDING_PAYMENT
     to: ACTIVE
     trigger_type: internal
     trigger: PaymentCases.applyFact
     guard: 银行水单核验/直认、测试确认或微信支付实收确认，且预占有效、paidAt <= expiresAt；同步转 paymentState=PAID 并为代发行生成 FulfillmentDispatch
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:411-416
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:409-414
   - from: CLOSING
     to: ACTIVE
     trigger_type: internal
     trigger: PaymentCases.applyFact
     guard: 关单确认过程中收到支付实收事实且仍在有效支付窗内（hold.isReserved() && acceptsPaymentAt(paidAt)）
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:411-416
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:409-414
   - from: PENDING_PAYMENT
     to: PAYMENT_EXCEPTION
     trigger_type: internal
     trigger: PaymentCases.applyFact
     guard: 收到实收事实但已超支付截止期或预占已释放，转 paymentState=CAPTURED_EXCEPTION 并释放残留预占
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:417-427
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:415-425
   - from: CLOSING
     to: PAYMENT_EXCEPTION
     trigger_type: internal
     trigger: PaymentCases.applyFact
     guard: 关单确认中收到迟到实收事实，转 paymentState=CAPTURED_EXCEPTION
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:417-427
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:415-425
   - from: CANCELLED
     to: PAYMENT_EXCEPTION
     trigger_type: internal
@@ -89,19 +89,19 @@ transitions:
     terminal_exception: true
     terminal_exception_reason: 已取消未付订单事后收到银行直认或微信迟到实收事实，必须转入 PAYMENT_EXCEPTION 留痕待全额退回
     guard: 已取消未付订单事后收到银行直认或微信迟到实收事实，转 PAYMENT_EXCEPTION（CAPTURED_EXCEPTION）留痕待退
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:417-427
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:415-425
   - from: PENDING_PAYMENT
     to: CLOSING
     trigger_type: command
     trigger: ORDER_CANCEL
     guard: 买家取消待付订单时存在未关闭的 PENDING 支付单，进入 CLOSING 等待渠道/财务确权未付
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:439-446
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:437-444
   - from: PENDING_PAYMENT
     to: CANCELLED
     trigger_type: command
     trigger: ORDER_CANCEL
     guard: 买家取消待付订单且无未关闭支付单，直接释放预占并取消
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:447-448
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:445-446
   - from: PENDING_PAYMENT
     to: CLOSING
     trigger_type: job
@@ -121,7 +121,7 @@ transitions:
     trigger_type: command
     trigger: PAYMENT_CLOSE_UNPAID
     guard: 独立财务确认银行/测试渠道未付款并关闭支付单与待审水单，释放库存
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:450-473
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:448-471
   - from: CLOSING
     to: CANCELLED
     trigger_type: job
@@ -135,13 +135,13 @@ transitions:
     trigger: WechatPaymentCases.sweep
     timeout_transition: true
     guard: 微信补偿扫描（WechatPaymentCases.sweep -> WechatCompensationJob.sweep）关单并二次查单确认 CLOSED（或超 120s 保护窗确认未建单）后关闭支付单并释放库存
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:274-380
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:276-382
   - from: CLOSING
     to: CANCELLED
     trigger_type: endpoint
     trigger: WechatPaymentCases.close
     guard: 买家本人或平台财务主动调用微信关单接口，经查单+关单+二次查单确权 CLOSED 后关闭支付单并释放库存
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:268-303
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:270-305
   - from: ACTIVE
     to: ACTIVE
     trigger_type: command

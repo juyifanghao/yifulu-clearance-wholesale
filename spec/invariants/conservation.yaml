@@ -120,10 +120,10 @@ rules:
       - Evidence.sha256
       - unique_claim.claim_namespace
     sources:
-      - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:111-113
-      - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:394-405
+      - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:110-112
+      - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:392-403
       - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:226-244
-      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:397-501
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:399-503
       - market-case/src/main/java/com/yifulu/market/cases/InvoiceDocumentBindings.java:14-35
       - market-infrastructure/src/main/java/com/yifulu/market/infrastructure/mybatis/payment/UniqueClaimMapper.java:65-90
 
@@ -222,9 +222,9 @@ rules:
       - RefundOrder.state
       - StockReservation.state
     sources:
-      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:267-303
-      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:323-347
-      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:515-532
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:269-305
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:325-349
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:517-534
 
   - id: CONS-INV-04
     category: inventory
@@ -336,9 +336,9 @@ rules:
       - market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/PaymentVoucher.java:40-54
       - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:112-114
       - market-case/src/main/java/com/yifulu/market/cases/AfterSalesRefundFlow.java:149-168
-      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:442-448
-      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:470-475
-      - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:244-246
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:444-450
+      - market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:472-477
+      - market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:242-244
       - market-case/src/main/java/com/yifulu/market/cases/InvoiceCases.java:180-182
 
   - id: CONS-AUTH-04
