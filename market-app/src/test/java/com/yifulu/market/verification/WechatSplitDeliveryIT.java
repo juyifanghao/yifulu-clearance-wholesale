@@ -9,7 +9,6 @@ import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import static com.yifulu.market.verification.CoreVerification.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WechatSplitDeliveryIT {
@@ -75,7 +74,7 @@ class WechatSplitDeliveryIT {
             }
         });
     }
-    private static void persistSync(Fixture f, Shipment shipment, String state) {
+    private static void persistSync(MarketTestWorld f, Shipment shipment, String state) {
         f.db.transact(tx -> {
             var now = f.time.instant();
             tx.save(new WechatShippingSync(WechatShippingSync.idForShipment(shipment.id()), 0, shipment.ownerId(),

@@ -70,6 +70,7 @@ final class StandaloneRuntimeAssembler {
             CommandKernel kernel,
             CatalogUnitOfWork uow,
             BlobPort blobStore,
+            WechatPayPort wechatPayPort,
             IdentityCases identity,
             ApiRouter router,
             TrustedProxyResolver proxyResolver,
@@ -188,7 +189,7 @@ final class StandaloneRuntimeAssembler {
             router.enableLogistics(logistics);
 
             return new Components(
-                    runtime, actorAuth, journal, kernel, uow, blobStore, identity, router,
+                    runtime, actorAuth, journal, kernel, uow, blobStore, gateway, identity, router,
                     proxyResolver, jobs, wechat, wechatShipping, logistics, log);
         } catch (RuntimeException | Error ex) {
             try {

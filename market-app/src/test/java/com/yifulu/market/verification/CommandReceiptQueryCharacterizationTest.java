@@ -13,7 +13,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.CommandId;
 import com.yifulu.market.cases.CommandReceiptQueryService;
@@ -30,9 +29,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.types.BusinessException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -58,8 +55,7 @@ class CommandReceiptQueryCharacterizationTest {
     @Test
     void allHttpCommandsAreRegisteredAndExposeExactNineKeyResponseShape() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(
-                    f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
+            var api = MockMvcApiDriver.of(f);
             int httpCommandCount = 0;
             for (CommandId cmd : CommandId.values()) {
                 if (cmd.httpName() == null) {
@@ -102,16 +98,12 @@ class CommandReceiptQueryCharacterizationTest {
             assertTrue(nonOrderSerialized.containsKey("quoteStatus"));
             assertNull(nonOrderWithQuote.quoteStatus());
 
-            var notFoundHttpResp = router.handle(new Request(
-                    "GET",
+            var notFoundHttpResp = api.get(
                     "/api/command-receipts",
                     Map.of("command", "cart.change", "key", "k-cart-missing", "quoteId", "quote-ignored"),
-                    Map.of("authorization", "Bearer " + buyerLogin.token()),
-                    "",
-                    "local"));
+                    buyerLogin.token());
             assertEquals(200, notFoundHttpResp.status());
-            var notFoundEnvelope = (Map<?, ?>) f.json
-                    .parse(new String(notFoundHttpResp.body(), StandardCharsets.UTF_8));
+            var notFoundEnvelope = (Map<?, ?>) f.json.parse(notFoundHttpResp.bodyText());
             var notFoundData = (Map<?, ?>) notFoundEnvelope.get("data");
             assertEquals(RECEIPT_KEYS, notFoundData.keySet());
             assertEquals(nonOrderSerialized, notFoundData);
@@ -130,15 +122,12 @@ class CommandReceiptQueryCharacterizationTest {
             assertNull(serviceReceipt.quoteStatus());
             assertNotNull(serviceReceipt.committedAt());
 
-            var httpResp = router.handle(new Request(
-                    "GET",
+            var httpResp = api.get(
                     "/api/command-receipts",
                     Map.of("command", "cart.change", "key", cartKey),
-                    Map.of("authorization", "Bearer " + buyerLogin.token()),
-                    "",
-                    "local"));
+                    buyerLogin.token());
             assertEquals(200, httpResp.status());
-            var envelope = (Map<?, ?>) f.json.parse(new String(httpResp.body(), StandardCharsets.UTF_8));
+            var envelope = (Map<?, ?>) f.json.parse(httpResp.bodyText());
             assertEquals(serviceSerialized, envelope.get("data"));
         }
     }

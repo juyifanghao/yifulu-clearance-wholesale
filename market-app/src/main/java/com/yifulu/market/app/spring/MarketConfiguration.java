@@ -12,6 +12,7 @@ import com.yifulu.market.cases.ReliabilityJobs;
 import com.yifulu.market.cases.WechatPaymentCases;
 import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.trigger.ApiRouter;
@@ -71,6 +72,7 @@ public class MarketConfiguration {
             CommandKernel commandKernel,
             CatalogUnitOfWork uow,
             BlobPort blobStore,
+            ObjectProvider<WechatPayPort> wechatPayPortProvider,
             IdentityCases identity,
             ApiRouter router,
             TrustedProxyResolver proxyResolver,
@@ -86,6 +88,7 @@ public class MarketConfiguration {
                 commandKernel,
                 uow,
                 blobStore,
+                wechatPayPortProvider.getIfAvailable(),
                 identity,
                 router,
                 proxyResolver,

@@ -1,7 +1,5 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
-
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
@@ -10,9 +8,7 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
-import com.yifulu.market.trigger.ApiRouter;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import static com.yifulu.market.verification.MarketTestWorld.*;
@@ -28,8 +24,7 @@ class ReadViewIdentityContractTest {
             "audit");
     private static final List<String> OWNER_VIEWS = List.of("invoiceProfiles", "inbox");
     private final MarketTestWorld f = new MarketTestWorld();
-    private final ApiRouter router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases,
-            f.query, f.jobs, f.commands);
+    private final MockMvcApiDriver api = MockMvcApiDriver.of(f);
     private ReadTenantFixture a, b;
     private LoginResult outsider;
     private String adminRole;
@@ -427,19 +422,14 @@ class ReadViewIdentityContractTest {
         // 2. Payment voucher evidence & supplier reconciliation report isolation across roles/merchants
         String voucherId = a.rows.get("vouchers").id();
         String paymentEvidenceId = f.get(PaymentVoucher.class, voucherId).evidenceIds().get(0);
-        assertEquals(200, router.handle(new Request("GET", "/api/evidence/" + paymentEvidenceId, Map.of(),
-                Map.of("authorization", "Bearer " + a.buyer.token()), "", "local")).status());
-        assertEquals(404, router.handle(new Request("GET", "/api/evidence/" + paymentEvidenceId, Map.of(),
-                Map.of("authorization", "Bearer " + b.staff.token()), "", "local")).status());
-        assertEquals(404, router.handle(new Request("GET", "/api/evidence/" + paymentEvidenceId, Map.of(),
-                Map.of("authorization", "Bearer " + b.buyer.token()), "", "local")).status());
+        assertEquals(200, api.get("/api/evidence/" + paymentEvidenceId, a.buyer.token()).status());
+        assertEquals(404, api.get("/api/evidence/" + paymentEvidenceId, b.staff.token()).status());
+        assertEquals(404, api.get("/api/evidence/" + paymentEvidenceId, b.buyer.token()).status());
 
         platformBinding(finAuthor, finRole.id(), true);
-        assertEquals(200, router.handle(new Request("GET", "/api/evidence/" + paymentEvidenceId, Map.of(),
-                Map.of("authorization", "Bearer " + finAuthor.token()), "", "local")).status());
+        assertEquals(200, api.get("/api/evidence/" + paymentEvidenceId, finAuthor.token()).status());
         platformBinding(finAuthor, finRole.id(), false);
-        assertEquals(404, router.handle(new Request("GET", "/api/evidence/" + paymentEvidenceId, Map.of(),
-                Map.of("authorization", "Bearer " + finAuthor.token()), "", "local")).status());
+        assertEquals(404, api.get("/api/evidence/" + paymentEvidenceId, finAuthor.token()).status());
 
         // 3. Supplier cost masking on orders & dispatches: platform.order.read masks cost; platform.reconciliation.read exposes cost
         var orderReader = f.identity.register("eq_order_only", "ContractPass#1234");
@@ -450,18 +440,16 @@ class ReadViewIdentityContractTest {
         assertNull(onlyLine(orderDetailWithoutRecon, a).get("supplierCostCents"));
         var dispatchDetailWithoutRecon = checkDetail(orderReader, "dispatches", a.rows.get("dispatches"));
         dispatchLine(dispatchDetailWithoutRecon, a, null);
-        assertEquals(403, router.handle(new Request("GET", "/api/reports/supplier-reconciliation",
-                Map.of("merchantId", a.merchant), Map.of("authorization", "Bearer " + orderReader.token()), "",
-                "local")).status());
+        assertEquals(403, api.get("/api/reports/supplier-reconciliation",
+                Map.of("merchantId", a.merchant), orderReader.token()).status());
 
         platformBinding(finAuthor, finRole.id(), true);
         var orderDetailWithRecon = checkDetail(finAuthor, "orders", a.rows.get("orders"));
         assertEquals(BigDecimal.valueOf(300), onlyLine(orderDetailWithRecon, a).get("supplierCostCents"));
         var dispatchDetailWithRecon = checkDetail(finAuthor, "dispatches", a.rows.get("dispatches"));
         dispatchLine(dispatchDetailWithRecon, a, 300L);
-        assertEquals(200, router.handle(new Request("GET", "/api/reports/supplier-reconciliation",
-                Map.of("merchantId", a.merchant), Map.of("authorization", "Bearer " + finAuthor.token()), "",
-                "local")).status());
+        assertEquals(200, api.get("/api/reports/supplier-reconciliation",
+                Map.of("merchantId", a.merchant), finAuthor.token()).status());
         platformBinding(finAuthor, finRole.id(), false);
         platformBinding(orderReader, orderReadRole.id(), false);
     }
@@ -608,9 +596,8 @@ class ReadViewIdentityContractTest {
         envelope(user, "/api/resources/" + view + "/" + row.id(), Map.of(), 404);
     }
     private Map<?, ?> envelope(LoginResult user, String path, Map<String, String> query, int status) {
-        var response = router.handle(
-                new Request("GET", path, query, Map.of("authorization", "Bearer " + user.token()), "", "local"));
-        var envelope = (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+        var response = api.get(path, query, user.token());
+        var envelope = (Map<?, ?>) f.json.parse(response.bodyText());
         assertEquals(status, response.status(), path + " " + query + " " + envelope.get("code"));
         if (status != 200) {
             assertEquals(status == 403 ? "FORBIDDEN" : "NOT_FOUND", envelope.get("code"));

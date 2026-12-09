@@ -1,8 +1,6 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.DedicatedRequests;
 import com.yifulu.market.api.dto.ScalarRequests;
-
-import com.yifulu.market.api.Transport.*;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
@@ -13,20 +11,23 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory;
-import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.verification.MockMvcApiDriver.ApiResponse;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.MediaType;
 import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SpecialRouteContractTest {
+    private record ApiCall(
+            String method, String path, Map<String, String> query, Map<String, String> headers, String body) {}
+
     private final MarketTestWorld f = new MarketTestWorld();
-    private final ApiRouter router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases,
-            f.query, f.jobs, f.commands);
+    private MockMvcApiDriver api = MockMvcApiDriver.of(f);
     private final String shop = f.merchant.id();
     private static final String PASSWORD = "ContractPass#1234";
 
@@ -62,19 +63,22 @@ class SpecialRouteContractTest {
                 new Commands.Preview(List.of(new Commands.Selection(listing, 1, "")), delivery(method)));
         return f.checkout.place(buyer.actor(), f.key(), new ScalarRequests.PlaceOrder(quote.id()));
     }
-    private Response call(String method, String path, Map<String, String> params, User user, Object body) {
-        return router.handle(new Request(method, path, params,
-                user == null ? Map.of() : Map.of("authorization", "Bearer " + user.token()),
-                body == null ? "" : f.json.encode(body), "local"));
+    private ApiResponse send(ApiCall req) {
+        return api.send(req.method(), req.path(), req.query(), req.headers(), req.body(), "local");
     }
-    private Response get(String path, User user) {
+    private ApiResponse call(String method, String path, Map<String, String> params, User user, Object body) {
+        return api.send(method, path, params,
+                user == null ? Map.of() : Map.of("authorization", "Bearer " + user.token()),
+                body == null ? "" : f.json.encode(body), "local");
+    }
+    private ApiResponse get(String path, User user) {
         return call("GET", path, Map.of(), user, null);
     }
-    private Response post(String path, User user, Object body) {
+    private ApiResponse post(String path, User user, Object body) {
         return call("POST", path, Map.of(), user, body);
     }
-    private Object data(Response r) {
-        var envelope = (Map<?, ?>) f.json.parse(new String(r.body(), StandardCharsets.UTF_8));
+    private Object data(ApiResponse r) {
+        var envelope = (Map<?, ?>) f.json.parse(r.bodyText());
         assertEquals(200, r.status(), () -> String.valueOf(envelope.get("code")));
         if (envelope.containsKey("txOutcome")) {
             assertEquals(Set.of("requestId", "txOutcome", "replayed", "data"), envelope.keySet());
@@ -84,16 +88,16 @@ class SpecialRouteContractTest {
         }
         return envelope.get("data");
     }
-    private Map<?, ?> fields(Response r) {
+    private Map<?, ?> fields(ApiResponse r) {
         return (Map<?, ?>) data(r);
     }
-    private void denied(Response r, int status) {
-        assertEquals(status, r.status(), () -> new String(r.body(), StandardCharsets.UTF_8));
-        var error = (Map<?, ?>) f.json.parse(new String(r.body(), StandardCharsets.UTF_8));
+    private void denied(ApiResponse r, int status) {
+        assertEquals(status, r.status(), r::bodyText);
+        var error = (Map<?, ?>) f.json.parse(r.bodyText());
         assertTrue(error.containsKey("code"));
         assertFalse(error.containsKey("data"));
     }
-    private void image(Response r, String cache) {
+    private void image(ApiResponse r, String cache) {
         assertEquals(200, r.status());
         assertEquals("image/png", r.contentType());
         assertEquals(cache, r.headers().get("Cache-Control"));
@@ -159,14 +163,12 @@ class SpecialRouteContractTest {
     @Test
     void wechatLoginRequiresAnEnabledLinkedAccount() {
         var service = new IdentityCases(f.s, code -> "fixture-openid", f.authorization);
-        var loginRouter = new ApiRouter(f.s, service, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                f.commands);
-        var req = new Request("POST", "/api/auth/wechat", Map.of(), Map.of(),
-                f.json.encode(new DedicatedRequests.WechatCode("fixture-code")), "local");
-        var owner = loginResult(fields(loginRouter.handle(req)));
+        var loginApi = MockMvcApiDriver.builder(f).withIdentity(service).build();
+        String body = f.json.encode(new DedicatedRequests.WechatCode("fixture-code"));
+        var owner = loginResult(fields(loginApi.post("/api/auth/wechat", body)));
         f.identity.changeStatus(ADMIN, f.key(),
                 new ScalarRequests.UserStatusChange(owner.actor().userId(), false, "disabled"));
-        denied(loginRouter.handle(req), 403);
+        denied(loginApi.post("/api/auth/wechat", body), 403);
     }
 
     @Test
@@ -331,10 +333,10 @@ class SpecialRouteContractTest {
         }
     }
 
-    private Response keyedWaybill(User operator, ScalarRequests.WaybillIssue request, String batchKey) {
-        return router.handle(new Request("POST", "/api/waybills/issue", Map.of(),
+    private ApiResponse keyedWaybill(User operator, ScalarRequests.WaybillIssue request, String batchKey) {
+        return api.send("POST", "/api/waybills/issue", Map.of(),
                 Map.of("authorization", "Bearer " + operator.token(), "idempotency-key", batchKey),
-                f.json.encode(request), "local"));
+                f.json.encode(request), "local");
     }
 
     @Test
@@ -417,10 +419,10 @@ class SpecialRouteContractTest {
         var order = order(buyer, dropshipOffer(supplier.id()).id(), "SHIP");
         var payment = f.pay.create(buyer.actor(), f.key(), new ScalarRequests.PaymentCreate(order.id(), "BANK"));
         f.pay.cancel(buyer.actor(), f.key(), new ScalarRequests.OrderId(order.id()));
-        var request = new Request("POST", "/api/commands/payment.closeUnpaid", Map.of(),
+        var request = new ApiCall("POST", "/api/commands/payment.closeUnpaid", Map.of(),
                 Map.of("authorization", "Bearer " + checker.token(), "idempotency-key", f.key()),
-                f.json.encode(new ScalarRequests.CloseUnpaid(order.id(), payment.id(), "bank checked")), "local");
-        var financeView = fields(router.handle(request));
+                f.json.encode(new ScalarRequests.CloseUnpaid(order.id(), payment.id(), "bank checked")));
+        var financeView = fields(send(request));
         assertCloseView(financeView, order, false, true);
         PublishedCommandFields.check(request.path(), financeView);
         var malformed = new HashMap<Object, Object>(financeView);
@@ -430,11 +432,11 @@ class SpecialRouteContractTest {
         ambiguous.put("lines", List.of());
         assertThrows(AssertionError.class, () -> PublishedCommandFields.check(request.path(), ambiguous));
         bindPlatform(checker, reconcile, false);
-        var verificationView = fields(router.handle(request));
+        var verificationView = fields(send(request));
         assertCloseView(verificationView, order, false, false);
         PublishedCommandFields.check(request.path(), verificationView);
         bindPlatform(checker, verify, false);
-        denied(router.handle(request), 403);
+        denied(send(request), 403);
     }
 
     private void assertCloseView(Map<?, ?> result, TradeOrder order, boolean owner, boolean costs) {
@@ -511,10 +513,12 @@ class SpecialRouteContractTest {
     }
 
     private void enableSimulatedLogistics() {
-        router.enableLogistics(new LogisticsQueryCases(f.s, LogisticsAdapterFactory.trackingFromEnvironment(
-                Map.of("LOGISTICS_TRACKING_PROVIDER", "SIMULATOR"), false, f.json, f.time, null),
-                LogisticsAdapterFactory.waybillFromEnvironment(Map.of("WAYBILL_PROVIDER", "SIMULATOR"), false, f.json,
-                        null)));
+        api = MockMvcApiDriver.builder(f)
+                .withLogistics(new LogisticsQueryCases(f.s, LogisticsAdapterFactory.trackingFromEnvironment(
+                        Map.of("LOGISTICS_TRACKING_PROVIDER", "SIMULATOR"), false, f.json, f.time, null),
+                        LogisticsAdapterFactory.waybillFromEnvironment(
+                                Map.of("WAYBILL_PROVIDER", "SIMULATOR"), false, f.json, null)))
+                .build();
     }
 
     private WholesaleOffer dropshipOffer(String supplierId) {
@@ -531,9 +535,9 @@ class SpecialRouteContractTest {
         return item;
     }
 
-    private Request supplierRequest(String supplier, String key, Object payload) {
-        return new Request("POST", "/api/supplier-api/shipments", Map.of(),
-                Map.of("x-supplier-id", supplier, "x-supplier-key", key), f.json.encode(payload), "local");
+    private ApiCall supplierRequest(String supplier, String key, Object payload) {
+        return new ApiCall("POST", "/api/supplier-api/shipments", Map.of(),
+                Map.of("x-supplier-id", supplier, "x-supplier-key", key), f.json.encode(payload));
     }
 
     @Test
@@ -622,7 +626,7 @@ class SpecialRouteContractTest {
                 ((Map<?, ?>) f.json.parse((String) label.get("printPayload"))).get("receiverPhone"));
         assertEquals(label, fields(post("/api/waybills/issue", worker, factoryWaybill)));
         var req = supplierRequest(supplier.id(), key, payload);
-        var shipped = fields(router.handle(req));
+        var shipped = fields(send(req));
         assertEquals(dispatch.id(), shipped.get("dispatchId"));
         assertEquals(order.id(), shipped.get("orderId"));
         assertEquals("JD12345", shipped.get("trackingNo"));
@@ -637,13 +641,13 @@ class SpecialRouteContractTest {
         f.suppliers.setMembers(SELLER, f.key(), new ScalarRequests.SupplierMembersSet(supplier.id(), Set.of()));
         denied(get(trackingPath, worker), 404);
         denied(post("/api/waybills/issue", worker, factoryWaybill), 403);
-        assertEquals(shipped, fields(router.handle(req)));
-        denied(router.handle(supplierRequest(other.id(), otherKey, payload)), 404);
+        assertEquals(shipped, fields(send(req)));
+        denied(send(supplierRequest(other.id(), otherKey, payload)), 404);
         var changed = new ScalarRequests.SupplierApiShip(dispatch.id(), "external-1", payload.quantities(), "JD", "JD",
                 "JD99999");
-        denied(router.handle(supplierRequest(supplier.id(), key, changed)), 409);
+        denied(send(supplierRequest(supplier.id(), key, changed)), 409);
         f.suppliers.revokeApiKey(SELLER, f.key(), new ScalarRequests.SupplierId(supplier.id()));
-        denied(router.handle(req), 401);
+        denied(send(req), 401);
         assertEquals(1, f.count(Shipment.class));
 
         var claim = f.after.open(buyer.actor(), f.key(), new ScalarRequests.AfterSalesOpen(order.id(), "REFUND_ONLY",
@@ -666,7 +670,8 @@ class SpecialRouteContractTest {
         assertEquals(1250L, ((java.math.BigDecimal) row.get("unitCostCents")).longValueExact());
         var download = call("GET", path, csv, staff, null);
         assertEquals(200, download.status());
-        assertEquals("text/csv; charset=utf-8", download.contentType());
+        assertEquals(new MediaType("text", "csv", StandardCharsets.UTF_8),
+                MediaType.parseMediaType(download.contentType()));
         String csvText = new String(download.body(), StandardCharsets.UTF_8);
         for (String privateField : List.of("refundedCents", "heldRefundCents", "goodsCents", "totalCents",
                 "receiver", "address", "phone", order.delivery().phone(), order.delivery().address())) {
@@ -711,7 +716,7 @@ class SpecialRouteContractTest {
     @Test
     void wechatOwnerAndVerifierReceiveOnlyTheirPaymentViews() {
         var sim = f.wechatSimulator(directory.resolve("sim.json"));
-        router.enableWechat(sim.wx());
+        api = MockMvcApiDriver.builder(f).withWechat(sim.wx()).build();
         var owner = user("payment_owner");
         var other = user("payment_outsider");
         var otherOwner = user("payment_store");

@@ -1,7 +1,6 @@
 package com.yifulu.market.verification;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
@@ -13,7 +12,6 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.types.CodedEnum;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.AggregateTypes;
@@ -129,13 +127,12 @@ class CommandRequestContractTest {
 
     private static final class Http {
         final MarketTestWorld f;
-        final ApiRouter router;
+        final MockMvcApiDriver api;
         final Map<Actor, String> tokens = new HashMap<>();
 
         Http(MarketTestWorld f) {
             this.f = f;
-            this.router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            this.api = MockMvcApiDriver.of(f);
         }
 
         Map<?, ?> post(String name, Actor actor, String key, String json, int expectedStatus) {
@@ -149,9 +146,8 @@ class CommandRequestContractTest {
                 });
                 return issued;
             });
-            var result = router.handle(new Request("POST", "/api/commands/" + name, Map.of(),
-                    Map.of("authorization", "Bearer " + token, "idempotency-key", key), json, "local"));
-            String body = new String(result.body(), StandardCharsets.UTF_8);
+            var result = api.command(name, token, key, json);
+            String body = result.bodyText();
             assertEquals(expectedStatus, result.status(), name + " " + body);
             return (Map<?, ?>) f.json.parse(body);
         }
@@ -167,7 +163,8 @@ class CommandRequestContractTest {
         }
 
         void rejected(String name, String json, String code) {
-            assertEquals(code, post(name, BUYER, f.key(), json, 422).get("code"));
+            Actor actor = "finance.reconcile".equals(name) ? FINANCE : BUYER;
+            assertEquals(code, post(name, actor, f.key(), json, 422).get("code"));
         }
     }
 

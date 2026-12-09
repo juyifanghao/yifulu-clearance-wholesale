@@ -1,15 +1,12 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
-import com.yifulu.market.trigger.ApiRouter;
-import com.yifulu.market.cases.Settings;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -17,12 +14,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class TxOutcomeAndReplayContractTest {
 
-    private static ApiRouter routerOf(CoreVerification.Fixture f) {
-        return new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
+    private static MockMvcApiDriver driverOf(MarketTestWorld f) {
+        return MockMvcApiDriver.of(f);
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> postCommand(CoreVerification.Fixture f, ApiRouter router, String token,
+    private static Map<String, Object> postCommand(MarketTestWorld f, MockMvcApiDriver api, String token,
             String command, String idempotencyKey, Object payload, int expectedStatus) {
         var headers = new LinkedHashMap<String, String>();
         if (token != null) {
@@ -32,24 +29,22 @@ class TxOutcomeAndReplayContractTest {
             headers.put("idempotency-key", idempotencyKey);
         }
         String rawBody = payload instanceof String s ? s : f.json.encode(payload);
-        var res = router
-                .handle(new Request("POST", "/api/commands/" + command, Map.of(), headers, rawBody, "127.0.0.1"));
+        var res = api.send("POST", "/api/commands/" + command, Map.of(), headers, rawBody, "127.0.0.1");
         assertEquals(expectedStatus, res.status(),
-                () -> "POST /api/commands/" + command + " unexpected body: "
-                        + new String(res.body(), StandardCharsets.UTF_8));
-        return (Map<String, Object>) f.json.parse(new String(res.body(), StandardCharsets.UTF_8));
+                () -> "POST /api/commands/" + command + " unexpected body: " + res.bodyText());
+        return (Map<String, Object>) f.json.parse(res.bodyText());
     }
 
     @Test
     void tx01_committedOrderReplaySucceedsAfterSceneDisabledAndSellerTypeRestricted() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var buyer = f.identity.register("tx01_buyer", "TxContractPass#1234");
             var lot = f.lot("PIECE", 10);
-            var router = routerOf(f);
+            var router = driverOf(f);
 
             var previewEnv = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 2, "")),
-                            CoreVerification.delivery("SHIP")),
+                            MarketTestWorld.delivery("SHIP")),
                     200);
             assertEquals("COMMITTED", previewEnv.get("txOutcome"));
             assertEquals(Boolean.FALSE, previewEnv.get("replayed"));
@@ -67,7 +62,7 @@ class TxOutcomeAndReplayContractTest {
             // Prepare a second valid quote BEFORE admin disables CLEARANCE & restricts sellerType
             var previewEnv2 = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 1, "")),
-                            CoreVerification.delivery("SHIP")),
+                            MarketTestWorld.delivery("SHIP")),
                     200);
             @SuppressWarnings("unchecked")
             String quoteId2 = (String) ((Map<String, Object>) previewEnv2.get("data")).get("id");
@@ -77,8 +72,8 @@ class TxOutcomeAndReplayContractTest {
                     "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
                     Duration.ofDays(7), Duration.ofHours(72),
                     Set.of(MarketScene.WHOLESALE), Set.of(SellerType.SELF_OPERATED), true);
-            var restrictedFixture = new CoreVerification.Fixture(f.db, restrictedSettings);
-            var restrictedRouter = routerOf(restrictedFixture);
+            var restrictedFixture = new MarketTestWorld(f.db, restrictedSettings);
+            var restrictedRouter = driverOf(restrictedFixture);
 
             // 1. Historical COMMITTED receipt replay MUST SUCCEED even after scene disabled!
             var replayed = postCommand(restrictedFixture, restrictedRouter, buyer.token(), "order.place", placeKey,
@@ -101,19 +96,19 @@ class TxOutcomeAndReplayContractTest {
 
     @Test
     void tx02_revokedStaffCannotReplayCommittedReceiptAndSeesUnknownTxOutcome() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var account = f.identity.register("tx02_finance", "TxContractPass#1234");
-            f.identity.grant(CoreVerification.ADMIN, f.key(),
+            f.identity.grant(MarketTestWorld.ADMIN, f.key(),
                     new ScalarRequests.RoleChange(account.userId(), Set.of("FINANCE")));
-            var router = routerOf(f);
+            var router = driverOf(f);
             String key = f.key();
-            var payload = new ScalarRequests.EvidenceUpload("application/pdf", CoreVerification.PDF, "INVOICE");
+            var payload = new ScalarRequests.EvidenceUpload("application/pdf", MarketTestWorld.PDF, "INVOICE");
 
             var first = postCommand(f, router, account.token(), "evidence.upload", key, payload, 200);
             assertEquals("COMMITTED", first.get("txOutcome"));
 
             // Admin revokes FINANCE role
-            f.identity.grant(CoreVerification.ADMIN, f.key(),
+            f.identity.grant(MarketTestWorld.ADMIN, f.key(),
                     new ScalarRequests.RoleChange(account.userId(), Set.of()));
 
             // Revoked staff MUST still receive 403 FORBIDDEN with txOutcome=UNKNOWN (zero privilege bypass & zero oracle)
@@ -126,11 +121,11 @@ class TxOutcomeAndReplayContractTest {
 
     @Test
     void tx03_dualQuoteFromCartCannotDoubleOrderSameCartQuantity() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var buyer = f.identity.register("tx03_cart_buyer", "TxContractPass#1234");
             var buyerActor = new Actor(buyer.userId());
             var offer = f.offer(1, 1, 20);
-            var router = routerOf(f);
+            var router = driverOf(f);
 
             // Seed cart with 3 units
             f.cart.batchCart(buyerActor, f.key(), new ScalarRequests.CartBatchChange(
@@ -139,11 +134,11 @@ class TxOutcomeAndReplayContractTest {
             // Simulate dual-tab repreview producing TWO distinct quotes for the exact same 3 cart units
             var q1Env = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(offer.id(), 3, "")),
-                            CoreVerification.delivery("SHIP"), null, true),
+                            MarketTestWorld.delivery("SHIP"), null, true),
                     200);
             var q2Env = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(offer.id(), 3, "")),
-                            CoreVerification.delivery("SHIP"), null, true),
+                            MarketTestWorld.delivery("SHIP"), null, true),
                     200);
             @SuppressWarnings("unchecked")
             String q1 = (String) ((Map<String, Object>) q1Env.get("data")).get("id");
@@ -167,10 +162,10 @@ class TxOutcomeAndReplayContractTest {
 
     @Test
     void tx04_envelopeDistinguishesCommittedRejectedAndUnknownAcrossAllFailureStages() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var buyer = f.identity.register("tx04_buyer", "TxContractPass#1234");
             var offer = f.offer(1, 1, 5);
-            var router = routerOf(f);
+            var router = driverOf(f);
 
             // Stage-0 failures MUST report txOutcome=UNKNOWN
             var unauth = postCommand(f, router, null, "order.place", f.key(),
@@ -193,11 +188,11 @@ class TxOutcomeAndReplayContractTest {
             // Create two quotes
             var qCommittedEnv = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")),
-                            CoreVerification.delivery("SHIP")),
+                            MarketTestWorld.delivery("SHIP")),
                     200);
             var qExpiredEnv = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(offer.id(), 2, "")),
-                            CoreVerification.delivery("SHIP")),
+                            MarketTestWorld.delivery("SHIP")),
                     200);
             @SuppressWarnings("unchecked")
             String qCommitted = (String) ((Map<String, Object>) qCommittedEnv.get("data")).get("id");
@@ -235,14 +230,14 @@ class TxOutcomeAndReplayContractTest {
 
     @Test
     void tx05_quotationAndAppointmentReplaySurviveSceneDisableAndMerchantSuspend() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var buyer = f.identity.register("tx05_buyer", "TxContractPass#1234");
             var sellerStaff = f.identity.register("tx05_seller_staff", "TxContractPass#1234");
-            f.merchantCases.member(CoreVerification.SELLER, f.key(),
+            f.merchantCases.member(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.MemberChange(f.merchant.id(), sellerStaff.userId(),
                             Set.of("CATALOG")));
             var lot = f.lot("PIECE", 10);
-            var router = routerOf(f);
+            var router = driverOf(f);
 
             String qReqKey = f.key();
             var qReqPayload = new ScalarRequests.QuoteRequest(lot.id(), 2, "议价测试");
@@ -262,14 +257,14 @@ class TxOutcomeAndReplayContractTest {
             assertEquals("COMMITTED", r1.get("txOutcome"));
 
             // Suspend merchant AND disable CLEARANCE scene
-            f.merchantCases.suspendMerchant(CoreVerification.REVIEWER, f.key(),
+            f.merchantCases.suspendMerchant(MarketTestWorld.REVIEWER, f.key(),
                     new ScalarRequests.MerchantStatusReason(f.merchant.id(), "抽检暂停"));
             var modeASettings = new Settings(false, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, true,
                     "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
                     Duration.ofDays(7), Duration.ofHours(72),
                     Set.of(MarketScene.WHOLESALE), Set.of(SellerType.SELF_OPERATED), true);
-            var modeAFixture = new CoreVerification.Fixture(f.db, modeASettings);
-            var modeARouter = routerOf(modeAFixture);
+            var modeAFixture = new MarketTestWorld(f.db, modeASettings);
+            var modeARouter = driverOf(modeAFixture);
 
             // All 3 committed receipts MUST replay cleanly as COMMITTED + replayed=true!
             var qReplay = postCommand(modeAFixture, modeARouter, buyer.token(), "quotation.request", qReqKey,
@@ -288,7 +283,7 @@ class TxOutcomeAndReplayContractTest {
             assertEquals(Boolean.TRUE, rReplay.get("replayed"));
 
             // Revoke merchant staff -> replay MUST immediately return 403 FORBIDDEN + txOutcome=UNKNOWN!
-            f.merchantCases.member(CoreVerification.SELLER, f.key(),
+            f.merchantCases.member(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.MemberChange(f.merchant.id(), sellerStaff.userId(), Set.of()));
             var rRevoked = postCommand(modeAFixture, modeARouter, sellerStaff.token(), "appointment.reply", replyKey,
                     replyPayload, 403);
@@ -299,13 +294,13 @@ class TxOutcomeAndReplayContractTest {
 
     @Test
     void tx06_dbLockTimeoutAndCommitOutcomeUnknownEmitUnknownTxOutcome() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var buyer = f.identity.register("tx06_buyer", "TxContractPass#1234");
             var offer = f.offer(1, 1, 10);
-            var router = routerOf(f);
+            var router = driverOf(f);
             var preview = postCommand(f, router, buyer.token(), "checkout.preview", f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(offer.id(), 1, "")),
-                            CoreVerification.delivery("SHIP")),
+                            MarketTestWorld.delivery("SHIP")),
                     200);
             @SuppressWarnings("unchecked")
             String quoteId = (String) ((Map<String, Object>) preview.get("data")).get("id");
@@ -334,8 +329,8 @@ class TxOutcomeAndReplayContractTest {
                 public void close() {
                 }
             };
-            var faultFixture = new CoreVerification.Fixture(faultDb, Settings.local());
-            var faultRouter = routerOf(faultFixture);
+            var faultFixture = new MarketTestWorld(faultDb, Settings.local());
+            var faultRouter = driverOf(faultFixture);
 
             // 1. MySQL 1205 lock timeout -> 409 DATABASE_RETRYABLE_CONFLICT, txOutcome=UNKNOWN!
             mode[0] = "LOCK_TIMEOUT";

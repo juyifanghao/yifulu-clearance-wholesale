@@ -19,9 +19,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.OTHER;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.OTHER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -40,7 +40,7 @@ class CheckoutSharedStockIdReservationIT {
                     List.of(
                             new Commands.Selection(cancelPair.listingA(), 2, ""),
                             new Commands.Selection(cancelPair.listingB(), 3, "")),
-                    CoreVerification.delivery("SHIP"), null, false));
+                    MarketTestWorld.delivery("SHIP"), null, false));
             TradeOrder oCancel = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(qCancel.id()));
             assertEquals(Map.of(cancelPair.stockId(), 5), f.get(StockReservation.class, oCancel.id()).quantities());
             assertEquals(5, f.get(InventoryItem.class, cancelPair.stockId()).reserved());
@@ -56,7 +56,7 @@ class CheckoutSharedStockIdReservationIT {
                             List.of(
                                     new Commands.Selection(previewPair.listingA(), 6, ""),
                                     new Commands.Selection(previewPair.listingB(), 6, "")),
-                            CoreVerification.delivery("SHIP"), null, false)));
+                            MarketTestWorld.delivery("SHIP"), null, false)));
             assertEquals("OUT_OF_STOCK", overPreview.code());
 
             // 3) 共享 stockId (onHand=8)，双买家并发抢单各 2+3=5：InnoDB 排他行锁下恰好 1 成功 1 OUT_OF_STOCK，支付后守恒
@@ -65,12 +65,12 @@ class CheckoutSharedStockIdReservationIT {
                     List.of(
                             new Commands.Selection(racePair.listingA(), 2, ""),
                             new Commands.Selection(racePair.listingB(), 3, "")),
-                    CoreVerification.delivery("SHIP"), null, false));
+                    MarketTestWorld.delivery("SHIP"), null, false));
             CheckoutQuote qOther = f.checkout.preview(OTHER, f.key(), new Commands.Preview(
                     List.of(
                             new Commands.Selection(racePair.listingA(), 2, ""),
                             new Commands.Selection(racePair.listingB(), 3, "")),
-                    CoreVerification.delivery("SHIP"), null, false));
+                    MarketTestWorld.delivery("SHIP"), null, false));
             var pool = Executors.newFixedThreadPool(2);
             var barrier = new CyclicBarrier(2);
             try {
@@ -115,7 +115,7 @@ class CheckoutSharedStockIdReservationIT {
 
     private record Pair(String stockId, String listingA, String listingB) {}
 
-    private static Pair setupSharedStock(CoreVerification.Fixture f, String stockId, int onHand) {
+    private static Pair setupSharedStock(MarketTestWorld f, String stockId, int onHand) {
         String img = f.proof(SELLER, "PRODUCT").id();
         String offerAId = "off_a_" + stockId;
         String offerBId = "off_b_" + stockId;

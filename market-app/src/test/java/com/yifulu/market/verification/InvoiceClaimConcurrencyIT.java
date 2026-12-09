@@ -14,18 +14,18 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class InvoiceClaimConcurrencyIT {
-    private static String pdf(Fixture f, Actor owner, String label) {
+    private static String pdf(MarketTestWorld f, Actor owner, String label) {
         String content = new String(Base64.getDecoder().decode(PDF), StandardCharsets.US_ASCII)
                 .replace("%%EOF", "% " + label + "\n%%EOF");
         return f.evidenceCases.upload(owner, f.key(), new EvidenceUpload("application/pdf",
                 Base64.getEncoder().encodeToString(content.getBytes(StandardCharsets.US_ASCII)), "INVOICE")).id();
     }
 
-    private static InvoiceRequest invoice(Fixture f) {
+    private static InvoiceRequest invoice(MarketTestWorld f) {
         var order = f.order(f.offer(1, 1, 12).id(), 3);
         f.paid(order);
         return f.invoices.request(BUYER, f.key(), new InvoiceRequestCreate(order.id(), null, "NORMAL", "PERSONAL",
@@ -54,7 +54,7 @@ class InvoiceClaimConcurrencyIT {
         }
     }
 
-    private static void competingDeliveries(Fixture f, boolean sharedNumber) throws Exception {
+    private static void competingDeliveries(MarketTestWorld f, boolean sharedNumber) throws Exception {
         var invoices = List.of(invoice(f), invoice(f));
         var actors = List.of(FINANCE, FINANCE_CHECKER);
         var files = List.of(pdf(f, FINANCE, sharedNumber ? "left" : "same bytes"),
@@ -106,7 +106,7 @@ class InvoiceClaimConcurrencyIT {
                     pool.setUsername(user);
                     pool.setPassword(password);
                     MarketFlywayMigrator.migrateRelationalV2(pool, DiagnosticLogPort.NOOP, "classpath:db/migration-v2");
-                    try (var f = new Fixture(RelationalEngineFactory.createUnitOfWork(pool, engineEnv))) {
+                    try (var f = new MarketTestWorld(RelationalEngineFactory.createUnitOfWork(pool, engineEnv))) {
                         f.makeSelfOperated();
                         competingDeliveries(f, true);
                         competingDeliveries(f, false);

@@ -8,7 +8,6 @@ import java.sql.DriverManager;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import static com.yifulu.market.verification.CoreVerification.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class IsolatedFulfillmentDatabase {
@@ -18,13 +17,13 @@ final class IsolatedFulfillmentDatabase {
             "PICKUP_SECRET", "isolated-fulfillment-it-secret-0123456789abcdef");
 
     interface Scenario {
-        void run(Fixture fixture) throws Exception;
+        void run(MarketTestWorld fixture) throws Exception;
     }
 
     static void verify(Scenario scenario) throws Exception {
         withSchema(pool -> {
             MarketFlywayMigrator.migrateRelationalV2(pool, DiagnosticLogPort.NOOP, "classpath:db/migration-v2");
-            try (var fixture = new Fixture(RelationalEngineFactory.createUnitOfWork(pool, TEST_ENGINE_ENV))) {
+            try (var fixture = new MarketTestWorld(RelationalEngineFactory.createUnitOfWork(pool, TEST_ENGINE_ENV))) {
                 scenario.run(fixture);
             }
         });

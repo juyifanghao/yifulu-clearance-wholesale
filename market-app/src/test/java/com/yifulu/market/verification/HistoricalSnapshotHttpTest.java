@@ -1,6 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -8,8 +7,6 @@ import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static com.yifulu.market.verification.MarketTestWorld.*;
@@ -94,8 +91,8 @@ class HistoricalSnapshotHttpTest {
                 .filter(item -> id.equals(item.get("id"))).findFirst().orElseThrow();
     }
 
-    private static ApiRouter router(MarketTestWorld f) {
-        return new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
+    private static MockMvcApiDriver router(MarketTestWorld f) {
+        return MockMvcApiDriver.of(f);
     }
 
     private static String session(MarketTestWorld f, Actor actor) {
@@ -108,12 +105,11 @@ class HistoricalSnapshotHttpTest {
         return token;
     }
 
-    private static Map<?, ?> data(MarketTestWorld f, ApiRouter router, String token, String path,
+    private static Map<?, ?> data(MarketTestWorld f, MockMvcApiDriver api, String token, String path,
             Map<String, String> query,
             int expectedStatus) {
-        var response = router
-                .handle(new Request("GET", path, query, Map.of("authorization", "Bearer " + token), "", "local"));
-        var envelope = (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+        var response = api.get(path, query, token);
+        var envelope = (Map<?, ?>) f.json.parse(response.bodyText());
         assertEquals(expectedStatus, response.status(), path);
         return (Map<?, ?>) envelope.get("data");
     }

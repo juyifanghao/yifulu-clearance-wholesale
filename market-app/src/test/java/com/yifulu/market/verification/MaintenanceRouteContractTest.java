@@ -1,8 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -12,8 +9,7 @@ class MaintenanceRouteContractTest {
     @Test
     void adminRoutesConstrainFieldsAndRejectOrdinaryAndRevokedSessions() {
         try (var fixture = new MarketTestWorld()) {
-            var router = new ApiRouter(fixture.s, fixture.identity, fixture.fulfill, fixture.suppliers,
-                    fixture.evidenceCases, fixture.query, fixture.jobs, fixture.commands);
+            var router = MockMvcApiDriver.of(fixture);
             fixture.identity.bootstrap("contract_admin", "ContractAdmin#12345");
             String admin = fixture.identity.login("contract_admin", "ContractAdmin#12345").token();
             String buyer = fixture.identity.register("contract_buyer", "ContractBuyer#12345").token();
@@ -43,13 +39,13 @@ class MaintenanceRouteContractTest {
         }
     }
 
-    private static Map<?, ?> invoke(MarketTestWorld fixture, ApiRouter router, String route, String token, int status) {
+    private static Map<?, ?> invoke(MarketTestWorld fixture, MockMvcApiDriver api, String route, String token,
+            int status) {
         String method = route.equals("pii-encryption-status") ? "GET" : "POST";
-        var request = new Request(method, "/api/admin/" + route, Map.of(), Map.of("authorization", "Bearer " + token),
-                "", "local");
-        var response = router.handle(request);
+        var response = api.send(method, "/api/admin/" + route, Map.of(),
+                Map.of("authorization", "Bearer " + token), "", "local");
         assertEquals(status, response.status(), route);
-        return (Map<?, ?>) fixture.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+        return (Map<?, ?>) fixture.json.parse(response.bodyText());
     }
 
     private static void assertDenied(Map<?, ?> response, String code) {
