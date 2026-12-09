@@ -14,6 +14,8 @@ import org.apache.ibatis.session.LocalCacheScope;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 
 /**
  * 受控 MyBatis 配置守卫（落实总方案 §2.0 约束）。
@@ -120,6 +122,41 @@ public final class MyBatisConfigurationGuard {
         }
         verify(configuration, allowedClasses);
         return new SqlSessionFactoryBuilder().build(configuration);
+    }
+
+    /**
+     * 构建并校验 Spring 托管 {@link SqlSessionFactory}（使用 {@link SqlSessionFactoryBean} 与
+     * {@link SpringManagedTransactionFactory}），创建后强制通过 {@link #verify(SqlSessionFactory)} 锁死
+     * {@code LocalCacheScope.STATEMENT}、关闭二级缓存与零黑名单隐式插件。
+     */
+    public static SqlSessionFactory buildSpringSessionFactory(
+            DataSource dataSource,
+            Collection<Class<?>> mapperInterfaces) {
+        Objects.requireNonNull(dataSource, "dataSource");
+        Configuration configuration = new Configuration();
+        enforceDefaults(configuration);
+        if (mapperInterfaces != null) {
+            for (Class<?> mapperInterface : mapperInterfaces) {
+                configuration.addMapper(mapperInterface);
+            }
+        }
+        var factoryBean = new SqlSessionFactoryBean();
+        factoryBean.setDataSource(dataSource);
+        factoryBean.setEnvironment("v2-relational");
+        factoryBean.setTransactionFactory(new SpringManagedTransactionFactory());
+        factoryBean.setConfiguration(configuration);
+        SqlSessionFactory factory;
+        try {
+            factoryBean.afterPropertiesSet();
+            factory = factoryBean.getObject();
+        } catch (Exception ex) {
+            throw new IllegalStateException("构建 Spring 托管 MyBatis SqlSessionFactory 失败", ex);
+        }
+        if (factory == null) {
+            throw new IllegalStateException("SqlSessionFactoryBean 返回空的 SqlSessionFactory");
+        }
+        verify(factory);
+        return factory;
     }
 
     private static void inspectInterceptor(

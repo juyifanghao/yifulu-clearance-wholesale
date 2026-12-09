@@ -5,7 +5,7 @@ import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
 import com.yifulu.market.domain.quotation.model.valobj.QuotationErrorCode;
 import com.yifulu.market.domain.quotation.model.valobj.QuotationState;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Clock;
@@ -21,26 +21,25 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
     private static final String TABLE_NAME = "quotation";
     private static final String MESSAGE_COL = "message_enc";
 
-    private final TradeTransactionManager txManager;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
     private final Clock clock;
 
     public MyBatisQuotationRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this(new TradeTransactionManager(sessionFactory), cryptoSupport, Clock.systemUTC());
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport, Clock.systemUTC());
     }
 
     public MyBatisQuotationRelationalRepository(
-            TradeTransactionManager txManager, FieldCryptoSupport cryptoSupport) {
-        this(txManager, cryptoSupport, Clock.systemUTC());
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
+        this(tx, cryptoSupport, Clock.systemUTC());
     }
 
     public MyBatisQuotationRelationalRepository(
-            TradeTransactionManager txManager, FieldCryptoSupport cryptoSupport, Clock clock) {
-        this.txManager = Objects.requireNonNull(txManager, "txManager");
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport, Clock clock) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         this.clock = Objects.requireNonNull(clock, "clock");
-        MyBatisConfigurationGuard.verify(txManager.sessionFactory());
     }
 
     @Override
@@ -48,7 +47,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         if (TradeMyBatisSupport.isBlank(quotationId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             QuotationRow row = session.getMapper(QuotationMapper.class).selectById(quotationId);
             return row == null ? Optional.empty() : Optional.of(toDomain(row));
         });
@@ -59,7 +58,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         if (TradeMyBatisSupport.isBlank(quotationId) || TradeMyBatisSupport.isBlank(merchantId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             QuotationRow row = session.getMapper(QuotationMapper.class)
                     .selectByIdAndMerchantId(quotationId, merchantId);
             return row == null ? Optional.empty() : Optional.of(toDomain(row));
@@ -71,7 +70,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         if (TradeMyBatisSupport.isBlank(quotationId) || TradeMyBatisSupport.isBlank(ownerId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             QuotationRow row = session.getMapper(QuotationMapper.class)
                     .selectByIdAndOwnerId(quotationId, ownerId);
             return row == null ? Optional.empty() : Optional.of(toDomain(row));
@@ -100,7 +99,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
                 orderId,
                 now,
                 now);
-        txManager.inWriteSession(session -> {
+        TradeMyBatisSupport.inWriteSession(tx, session -> {
             session.getMapper(QuotationMapper.class).insert(row);
             return null;
         });
@@ -114,7 +113,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         LocalDateTime now = TradeMyBatisSupport.nowUtc(clock);
         String messageEnc = cryptoSupport.encryptField(TABLE_NAME, quotation.id(), MESSAGE_COL, quotation.message());
         LocalDateTime expiresAt = TradeMyBatisSupport.toUtcDateTime(quotation.expiresAt());
-        txManager.inWriteSession(session -> {
+        TradeMyBatisSupport.inWriteSession(tx, session -> {
             QuotationMapper mapper = session.getMapper(QuotationMapper.class);
             int affected = quotation.stateEnum() == QuotationState.CONSUMED
                     ? mapper.consumeOptimistic(
@@ -148,7 +147,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         if (TradeMyBatisSupport.isBlank(ownerId)) {
             return List.of();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             QuotationMapper mapper = session.getMapper(QuotationMapper.class);
             List<QuotationRow> rows = state == null
                     ? mapper.selectByOwner(ownerId, checkedLimit)
@@ -163,7 +162,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         if (TradeMyBatisSupport.isBlank(merchantId)) {
             return List.of();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             QuotationMapper mapper = session.getMapper(QuotationMapper.class);
             List<QuotationRow> rows = state == null
                     ? mapper.selectByMerchant(merchantId, checkedLimit)
@@ -178,7 +177,7 @@ public final class MyBatisQuotationRelationalRepository implements QuotationRela
         if (TradeMyBatisSupport.isBlank(lotId)) {
             return List.of();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             QuotationMapper mapper = session.getMapper(QuotationMapper.class);
             List<QuotationRow> rows = state == null
                     ? mapper.selectByLot(lotId, checkedLimit)

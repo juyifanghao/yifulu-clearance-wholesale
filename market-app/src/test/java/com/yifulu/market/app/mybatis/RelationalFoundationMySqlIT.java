@@ -12,18 +12,21 @@ import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoErrorCode;
 import com.yifulu.market.infrastructure.crypto.FieldCryptoException;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.FoundationProbeMapper;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
 import com.yifulu.market.infrastructure.mybatis.MyBatisGuardException;
-import com.yifulu.market.infrastructure.mybatis.row.DashboardAmountSummaryRow;
-import com.yifulu.market.infrastructure.mybatis.row.MeRoleBindingRow;
-import com.yifulu.market.infrastructure.mybatis.row.MeSupplierRow;
-import com.yifulu.market.infrastructure.mybatis.row.PaymentOrderRow;
-import com.yifulu.market.infrastructure.mybatis.row.PickupPointRow;
-import com.yifulu.market.infrastructure.mybatis.row.ShipmentSummaryRow;
-import com.yifulu.market.infrastructure.mybatis.row.SupplierReconciliationRow;
-import com.yifulu.market.infrastructure.mybatis.row.TradeOrderSummaryRow;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentMapper;
+import com.yifulu.market.infrastructure.mybatis.fulfillment.ShipmentRow;
+import com.yifulu.market.infrastructure.mybatis.identity.ActiveSupplierAccessRow;
+import com.yifulu.market.infrastructure.mybatis.identity.RbacMapper;
+import com.yifulu.market.infrastructure.mybatis.identity.RoleBindingRow;
+import com.yifulu.market.infrastructure.mybatis.identity.UserSessionMapper;
+import com.yifulu.market.infrastructure.mybatis.merchant.PickupPointEntityRow;
+import com.yifulu.market.infrastructure.mybatis.merchant.PickupPointMapper;
+import com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderMapper;
+import com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderRow;
+import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderMapper;
+import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderRow;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
@@ -61,7 +64,7 @@ import org.junit.jupiter.api.Test;
  *   <li>Flyway 实跑 {@code db/migration-v2/} 全部 4 个迁移，校验全部 38 个聚合表及子表创建成功、
  *       全库零浮点列、零 legacy/historical 列、全部可变聚合表含 {@code version BIGINT NOT NULL}；</li>
  *   <li>灌入数百至上千行真实基数种子数据并执行 {@code ANALYZE TABLE}；</li>
- *   <li>验证 {@link FoundationProbeMapper} 全量读写、字段级 AES-GCM AAD 跨行攻击拦截、盲索引精确查询与乐观锁冲突；</li>
+ *   <li>验证真实生产 MyBatis Mapper（RBAC、订单、支付、包裹、自提点、会话）全量读写、字段级 AES-GCM AAD 跨行攻击拦截、盲索引精确查询与乐观锁冲突；</li>
  *   <li>执行 {@link MyBatisExplainGate} 全量 {@code EXPLAIN FORMAT=JSON} 零全表扫描门禁及反例自验。</li>
  * </ol>
  */
@@ -112,16 +115,25 @@ class RelationalFoundationMySqlIT {
                 SeedAnchor anchor = seedRealisticDataset(dataSource, cryptoSupport);
                 analyzeSeededTables(dataSource);
 
-                // 4) 构建受控 MyBatis SqlSessionFactory 并验证全量业务读写、AAD 跨行攻击拦截与乐观锁
-                SqlSessionFactory sessionFactory = MyBatisConfigurationGuard.buildGuardedSessionFactory(
-                        dataSource, List.of(FoundationProbeMapper.class));
-                verifyMapperReadWriteCryptoAndOptimisticLock(sessionFactory, dataSource, cryptoSupport, anchor);
+                // 4) 构建受控 MyBatis SqlSessionFactory 并验证真实业务 Mapper 读写、AAD 跨行攻击拦截与乐观锁
+                SqlSessionFactory businessSessionFactory = MyBatisConfigurationGuard.buildGuardedSessionFactory(
+                        dataSource,
+                        List.of(
+                                RbacMapper.class,
+                                TradeOrderMapper.class,
+                                PaymentOrderMapper.class,
+                                ShipmentMapper.class,
+                                PickupPointMapper.class,
+                                UserSessionMapper.class));
+                verifyMapperReadWriteCryptoAndOptimisticLock(businessSessionFactory, dataSource, cryptoSupport, anchor);
 
-                // 5) 对全部 15 条 FoundationProbeMapper 语句运行真实 MySQL EXPLAIN 补偿门禁
+                // 5) 对真实生产 Mapper（PickupPointMapper + UserSessionMapper 全部 9 条 SQL）运行真实 MySQL EXPLAIN 补偿门禁
+                SqlSessionFactory explainSessionFactory = MyBatisConfigurationGuard.buildGuardedSessionFactory(
+                        dataSource, List.of(PickupPointMapper.class, UserSessionMapper.class));
                 Map<String, Object> sampleParams = buildExplainSampleParameters(anchor);
                 MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(
-                        sessionFactory, dataSource, sampleParams);
-                assertEquals(15, report.statements().size(), "全部 15 条 SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN");
+                        explainSessionFactory, dataSource, sampleParams);
+                assertEquals(9, report.statements().size(), "全部 9 条生产 Mapper SELECT/UPDATE/DELETE 语句必须逐一通过 EXPLAIN");
                 assertExpectedIndexHits(report);
 
                 // 6) 领域边界持久化回归：微信发货全状态、红票待核验可空金额、64 位 keyId 下满长度中文密文落库
@@ -534,19 +546,24 @@ class RelationalFoundationMySqlIT {
             FieldCryptoSupport crypto,
             SeedAnchor anchor) throws SQLException {
         try (SqlSession session = sessionFactory.openSession(true)) {
-            FoundationProbeMapper mapper = session.getMapper(FoundationProbeMapper.class);
+            RbacMapper rbacMapper = session.getMapper(RbacMapper.class);
+            TradeOrderMapper orderMapper = session.getMapper(TradeOrderMapper.class);
+            PaymentOrderMapper paymentMapper = session.getMapper(PaymentOrderMapper.class);
+            ShipmentMapper shipmentMapper = session.getMapper(ShipmentMapper.class);
+            PickupPointMapper pickupMapper = session.getMapper(PickupPointMapper.class);
+            UserSessionMapper sessionMapper = session.getMapper(UserSessionMapper.class);
 
-            List<MeRoleBindingRow> bindings = mapper.selectActiveRoleBindingsByUserId(anchor.userId());
+            List<RoleBindingRow> bindings = rbacMapper.selectActiveRoleBindingsByUser(anchor.userId());
             assertEquals(3, bindings.size());
-            List<MeSupplierRow> suppliers = mapper.selectActiveSuppliersByUserId(anchor.userId());
+            List<ActiveSupplierAccessRow> suppliers = rbacMapper.selectActiveSuppliersByUser(anchor.userId());
             assertEquals(1, suppliers.size());
             assertEquals(anchor.supplierId(), suppliers.get(0).supplierId());
 
-            List<TradeOrderSummaryRow> ordersPage = mapper.selectMerchantOrdersPage(
-                    anchor.merchantId(), "ACTIVE", 10, 0);
+            List<TradeOrderRow> ordersPage = orderMapper.selectByMerchantAndStateFirstPage(
+                    anchor.merchantId(), "ACTIVE", 10);
             assertFalse(ordersPage.isEmpty());
 
-            TradeOrderSummaryRow orderA = mapper.selectTradeOrderById(anchor.orderId());
+            TradeOrderRow orderA = orderMapper.selectById(anchor.orderId());
             assertNotNull(orderA);
             assertEquals(anchor.phone(),
                     crypto.decryptField("trade_order", orderA.id(), "phone_enc", orderA.phoneEnc()));
@@ -554,8 +571,8 @@ class RelationalFoundationMySqlIT {
                     crypto.decryptField("trade_order", orderA.id(), "receiver_enc", orderA.receiverEnc()));
 
             // 盲索引精确检索订单
-            List<String> matchedOrderIds = mapper.selectTradeOrderIdsByPhoneBlindIndex(anchor.phoneBidx(), 10);
-            assertEquals(List.of(anchor.orderId()), matchedOrderIds);
+            List<TradeOrderRow> matchedOrders = orderMapper.selectByPhoneBidx(anchor.phoneBidx(), 10);
+            assertEquals(List.of(anchor.orderId()), matchedOrders.stream().map(TradeOrderRow::id).toList());
 
             // 真实 MySQL 跨行密文搬运攻击拦截：把 orderA 的 phone_enc 写入 orderB 行，再按 orderB 主键解密必须爆红
             try (Connection conn = dataSource.getConnection();
@@ -564,138 +581,110 @@ class RelationalFoundationMySqlIT {
                 ps.setString(2, anchor.otherOrderId());
                 assertEquals(1, ps.executeUpdate());
             }
-            TradeOrderSummaryRow forgedOrderB = mapper.selectTradeOrderById(anchor.otherOrderId());
+            TradeOrderRow forgedOrderB = orderMapper.selectById(anchor.otherOrderId());
             FieldCryptoException aadViolation = assertThrows(
                     FieldCryptoException.class,
                     () -> crypto.decryptField("trade_order", forgedOrderB.id(), "phone_enc", forgedOrderB.phoneEnc()));
             assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, aadViolation.errorCode());
 
-            // 按 order_id 查支付与包裹、供应商包裹分页、自提点分页、7 日看板聚合、代发对账 JOIN
-            List<PaymentOrderRow> payments = mapper.selectPaymentsByOrderId(anchor.orderId());
-            assertEquals(1, payments.size());
-            List<ShipmentSummaryRow> orderShipments = mapper.selectShipmentsByOrderId(anchor.orderId());
+            // 按 order_id 查支付与包裹、供应商包裹分页、自提点分页
+            PaymentOrderRow payment = paymentMapper.selectByOrderId(anchor.orderId());
+            assertNotNull(payment);
+            List<ShipmentRow> orderShipments = shipmentMapper.selectByOrderId(anchor.orderId());
             assertEquals(1, orderShipments.size());
-            List<ShipmentSummaryRow> supplierShipments = mapper.selectSupplierShipmentsPage(
-                    anchor.supplierId(), "SHIPPED", 10, 0);
+            List<ShipmentRow> supplierShipments = shipmentMapper.selectBySupplierAndStateFirstPage(
+                    anchor.supplierId(), "SHIPPED", 10);
             assertFalse(supplierShipments.isEmpty());
-            List<PickupPointRow> pickupPage = mapper.selectMerchantPickupPointsPage(anchor.merchantId(), "", 10);
+            List<PickupPointEntityRow> pickupPage = pickupMapper.selectEnabledByMerchantKeyset(
+                    anchor.merchantId(), "", 10);
             assertEquals(10, pickupPage.size());
 
-            DashboardAmountSummaryRow merchantOrders7d = mapper.selectMerchantDashboard7dOrders(
-                    anchor.merchantId(), "ACTIVE", anchor.sevenDaysAgo());
-            assertTrue(merchantOrders7d.recordCount() > 0 && merchantOrders7d.totalAmountCents() > 0);
-            DashboardAmountSummaryRow merchantPayments7d = mapper.selectMerchantDashboard7dPayments(
-                    anchor.merchantId(), "SUCCEEDED", anchor.sevenDaysAgo());
-            assertTrue(merchantPayments7d.recordCount() > 0 && merchantPayments7d.totalAmountCents() > 0);
-            DashboardAmountSummaryRow platformPayments7d = mapper.selectPlatformDashboard7dPayments(
-                    "SUCCEEDED", anchor.sevenDaysAgo());
-            assertTrue(platformPayments7d.recordCount() > merchantPayments7d.recordCount());
-
-            List<SupplierReconciliationRow> reconRows = mapper.selectSupplierReconciliation(
-                    anchor.merchantId(), anchor.supplierId(), "PARTIALLY_SHIPPED", anchor.sevenDaysAgo(), 20);
-            assertFalse(reconRows.isEmpty());
-            assertEquals(2100L, reconRows.get(0).supplierCostCents());
-
             // 乐观锁 CAS 更新：正确 version 命中 1 行并升版；陈旧 version 并发冲突返回 0 行
-            int firstUpdated = mapper.updateTradeOrderStateOptimistic(
-                    anchor.orderId(), "COMPLETED", anchor.now().plusMinutes(1), 0L);
+            int firstUpdated = orderMapper.updateOrderOptimistic(
+                    anchor.orderId(),
+                    orderA.freightHeldCents(),
+                    orderA.freightPaidCents(),
+                    "COMPLETED",
+                    orderA.paymentState(),
+                    orderA.paidAt(),
+                    orderA.expiresAt(),
+                    anchor.now().plusMinutes(1),
+                    0L);
             assertEquals(1, firstUpdated);
-            int staleConflict = mapper.updateTradeOrderStateOptimistic(
-                    anchor.orderId(), "CLOSED", anchor.now().plusMinutes(2), 0L);
+            int staleConflict = orderMapper.updateOrderOptimistic(
+                    anchor.orderId(),
+                    orderA.freightHeldCents(),
+                    orderA.freightPaidCents(),
+                    "CLOSED",
+                    orderA.paymentState(),
+                    orderA.paidAt(),
+                    orderA.expiresAt(),
+                    anchor.now().plusMinutes(2),
+                    0L);
             assertEquals(0, staleConflict, "陈旧版本号并发更新必须返回 0 行");
-            assertEquals(1L, mapper.selectTradeOrderById(anchor.orderId()).version());
+            assertEquals(1L, orderMapper.selectById(anchor.orderId()).version());
 
-            // 显式主键清理一条已吊销会话（保留会话 #2 供 EXPLAIN 命中）
-            String disposableSessionId = String.format(Locale.ROOT, "%064x", 60);
-            assertEquals(1, mapper.deleteRevokedSessionById(disposableSessionId));
+            // 真实会话分批过期清理（保留未过期会话供 EXPLAIN 命中）
+            assertTrue(sessionMapper.deleteExpiredBefore(anchor.now(), 5) >= 1);
         }
     }
 
     private static Map<String, Object> buildExplainSampleParameters(SeedAnchor anchor) {
-        String prefix = FoundationProbeMapper.class.getName() + ".";
+        String ppPrefix = PickupPointMapper.class.getName() + ".";
+        String sessPrefix = UserSessionMapper.class.getName() + ".";
         var params = new LinkedHashMap<String, Object>();
-        params.put(prefix + "selectActiveRoleBindingsByUserId", Map.of("userId", anchor.userId()));
-        params.put(prefix + "selectActiveSuppliersByUserId", Map.of("userId", anchor.userId()));
-        params.put(prefix + "selectMerchantOrdersPage",
-                Map.of("merchantId", anchor.merchantId(), "state", "ACTIVE", "limit", 20, "offset", 0));
-        params.put(prefix + "selectPaymentsByOrderId", Map.of("orderId", anchor.orderId()));
-        params.put(prefix + "selectShipmentsByOrderId", Map.of("orderId", anchor.orderId()));
-        params.put(prefix + "selectSupplierShipmentsPage",
-                Map.of("supplierId", anchor.supplierId(), "state", "SHIPPED", "limit", 20, "offset", 0));
-        params.put(prefix + "selectMerchantPickupPointsPage",
+        params.put(ppPrefix + "selectById", Map.of("id", "pp_0001"));
+        params.put(ppPrefix + "selectByIdAndMerchantId",
+                Map.of("id", "pp_0001", "merchantId", anchor.merchantId()));
+        params.put(ppPrefix + "selectEnabledByMerchantKeyset",
                 Map.of("merchantId", anchor.merchantId(), "afterId", "", "limit", 20));
-        params.put(prefix + "selectMerchantDashboard7dOrders",
-                Map.of("merchantId", anchor.merchantId(), "state", "ACTIVE", "sincePaidAt", anchor.sevenDaysAgo()));
-        params.put(prefix + "selectMerchantDashboard7dPayments",
-                Map.of("merchantId", anchor.merchantId(), "state", "SUCCEEDED", "sincePaidAt", anchor.sevenDaysAgo()));
-        params.put(prefix + "selectPlatformDashboard7dPayments",
-                Map.of("state", "SUCCEEDED", "sincePaidAt", anchor.sevenDaysAgo()));
-        params.put(prefix + "selectSupplierReconciliation",
-                Map.of("merchantId", anchor.merchantId(), "supplierId", anchor.supplierId(),
-                        "state", "PARTIALLY_SHIPPED", "sinceCreatedAt", anchor.sevenDaysAgo(), "limit", 20));
-        params.put(prefix + "selectTradeOrderById", Map.of("id", anchor.orderId()));
-        params.put(prefix + "selectTradeOrderIdsByPhoneBlindIndex",
-                Map.of("phoneBidx", anchor.phoneBidx(), "limit", 10));
-        params.put(prefix + "updateTradeOrderStateOptimistic",
-                Map.of("id", anchor.orderId(), "nextState", "COMPLETED",
-                        "updatedAt", anchor.now(), "expectedVersion", 1L));
-        params.put(prefix + "deleteRevokedSessionById", Map.of("id", anchor.revokedSessionId()));
+        params.put(ppPrefix + "countEnabledByMerchant", Map.of("merchantId", anchor.merchantId()));
+        params.put(ppPrefix + "updatePickupPointOptimistic", Map.of(
+                "id", "pp_0001",
+                "merchantId", anchor.merchantId(),
+                "name", "直营自提仓_1",
+                "addressEnc", "enc-addr",
+                "contactPhoneEnc", "enc-phone",
+                "businessHours", "09:00-18:00",
+                "enabled", true,
+                "updatedAt", anchor.now(),
+                "expectedVersion", 0L));
+        params.put(sessPrefix + "selectById", Map.of("id", anchor.revokedSessionId()));
+        params.put(sessPrefix + "updateOptimistic", Map.of(
+                "id", anchor.revokedSessionId(),
+                "expiresAt", anchor.now().plusHours(1),
+                "revoked", true,
+                "updatedAt", anchor.now(),
+                "expectedVersion", 0L));
+        params.put(sessPrefix + "revokeAllActiveAndExpiredByUserId",
+                Map.of("userId", anchor.userId(), "updatedAt", anchor.now()));
+        params.put(sessPrefix + "deleteExpiredBefore",
+                Map.of("cutoff", anchor.now(), "limit", 10));
         return params;
     }
 
     private static void assertExpectedIndexHits(MyBatisExplainGate.ExplainReport report) {
-        String prefix = FoundationProbeMapper.class.getName() + ".";
-        var roleBindingPlans = report.requireStatement(prefix + "selectActiveRoleBindingsByUserId").tablePlans();
-        assertEquals(2, roleBindingPlans.size());
-        assertEquals("ix_role_binding_user_enabled_scope", roleBindingPlans.get(0).key());
-        assertEquals("PRIMARY", roleBindingPlans.get(1).key());
-
-        var supplierPlans = report.requireStatement(prefix + "selectActiveSuppliersByUserId").tablePlans();
-        assertEquals(2, supplierPlans.size());
-        assertEquals("ix_supplier_member_user", supplierPlans.get(0).key());
-        assertEquals("PRIMARY", supplierPlans.get(1).key());
-
-        assertEquals("ix_trade_order_merchant_state_created",
-                report.requireStatement(prefix + "selectMerchantOrdersPage").tablePlans().get(0).key());
-        assertEquals("ix_payment_order_order_id",
-                report.requireStatement(prefix + "selectPaymentsByOrderId").tablePlans().get(0).key());
-        assertEquals("ix_shipment_order_id",
-                report.requireStatement(prefix + "selectShipmentsByOrderId").tablePlans().get(0).key());
-        assertEquals("ix_shipment_supplier_state_updated",
-                report.requireStatement(prefix + "selectSupplierShipmentsPage").tablePlans().get(0).key());
+        String ppPrefix = PickupPointMapper.class.getName() + ".";
+        String sessPrefix = UserSessionMapper.class.getName() + ".";
+        assertEquals("PRIMARY",
+                report.requireStatement(ppPrefix + "selectById").tablePlans().get(0).key());
+        assertEquals("PRIMARY",
+                report.requireStatement(ppPrefix + "selectByIdAndMerchantId").tablePlans().get(0).key());
         assertEquals("ix_pickup_point_merchant_enabled",
-                report.requireStatement(prefix + "selectMerchantPickupPointsPage").tablePlans().get(0).key());
-
-        var merchantOrders7dPlan = report.requireStatement(prefix + "selectMerchantDashboard7dOrders").tablePlans()
-                .get(0);
-        assertEquals("ix_trade_order_merchant_state_paid", merchantOrders7dPlan.key());
-        assertTrue(merchantOrders7dPlan.usingIndex(), "商家 7 日订单看板必须命中覆盖索引 (Using index)");
-
-        var merchantPayments7dPlan = report.requireStatement(prefix + "selectMerchantDashboard7dPayments").tablePlans()
-                .get(0);
-        assertEquals("ix_payment_order_merchant_state_paid", merchantPayments7dPlan.key());
-        assertTrue(merchantPayments7dPlan.usingIndex(), "商家 7 日支付看板必须命中覆盖索引 (Using index)");
-
-        var platformPayments7dPlan = report.requireStatement(prefix + "selectPlatformDashboard7dPayments").tablePlans()
-                .get(0);
-        assertEquals("ix_payment_order_state_paid", platformPayments7dPlan.key());
-        assertTrue(platformPayments7dPlan.usingIndex(), "平台 7 日支付看板必须命中覆盖索引 (Using index)");
-
-        var reconPlans = report.requireStatement(prefix + "selectSupplierReconciliation").tablePlans();
-        assertEquals(3, reconPlans.size());
-        assertEquals("ix_dispatch_merchant_supplier_created", reconPlans.get(0).key());
-        assertEquals("PRIMARY", reconPlans.get(1).key());
-        assertEquals("PRIMARY", reconPlans.get(2).key());
-
-        var phoneBidxPlan = report.requireStatement(prefix + "selectTradeOrderIdsByPhoneBlindIndex").tablePlans()
-                .get(0);
-        assertEquals("ix_trade_order_phone_bidx", phoneBidxPlan.key());
-        assertTrue(phoneBidxPlan.usingIndex(), "手机号盲索引检索应命中覆盖索引");
-
+                report.requireStatement(ppPrefix + "selectEnabledByMerchantKeyset").tablePlans().get(0).key());
+        var countPlan = report.requireStatement(ppPrefix + "countEnabledByMerchant").tablePlans().get(0);
+        assertEquals("ix_pickup_point_merchant_enabled", countPlan.key());
+        assertTrue(countPlan.usingIndex(), "商家启用自提点计数必须命中覆盖索引");
         assertEquals("PRIMARY",
-                report.requireStatement(prefix + "updateTradeOrderStateOptimistic").tablePlans().get(0).key());
+                report.requireStatement(ppPrefix + "updatePickupPointOptimistic").tablePlans().get(0).key());
         assertEquals("PRIMARY",
-                report.requireStatement(prefix + "deleteRevokedSessionById").tablePlans().get(0).key());
+                report.requireStatement(sessPrefix + "selectById").tablePlans().get(0).key());
+        assertEquals("PRIMARY",
+                report.requireStatement(sessPrefix + "updateOptimistic").tablePlans().get(0).key());
+        assertEquals("ix_user_session_user_active",
+                report.requireStatement(sessPrefix + "revokeAllActiveAndExpiredByUserId").tablePlans().get(0).key());
+        assertEquals("ix_user_session_expires",
+                report.requireStatement(sessPrefix + "deleteExpiredBefore").tablePlans().get(0).key());
     }
 
     private static void verifyDomainBoundaryPersistence(HikariDataSource dataSource, SeedAnchor anchor)

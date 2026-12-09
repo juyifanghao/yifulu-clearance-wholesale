@@ -16,6 +16,7 @@ import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.catalog.row.MixedBatchPolicyRow;
 import com.yifulu.market.infrastructure.mybatis.merchant.StorefrontRow;
 import com.yifulu.market.infrastructure.mybatis.operations.ReconciliationMapper;
@@ -26,7 +27,6 @@ import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherEvidenceRo
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherMapper;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherRow;
 import com.yifulu.market.infrastructure.mybatis.payment.RefundOrderRow;
-import com.yifulu.market.infrastructure.mybatis.trade.TradeTransactionManager;
 import java.lang.reflect.Proxy;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -36,10 +36,13 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.sql.DataSource;
+import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
+import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 
 /** 关系型分片批量水合器（{@link RelationalBatchHydrator}）主键映射语义与 AAD 绑定纯 Java 单元测试。 */
 class RelationalBatchHydratorUnitTest {
@@ -314,7 +317,22 @@ class RelationalBatchHydratorUnitTest {
     }
 
     private static RelationalBatchHydrator newHydrator(FieldCryptoSupport crypto) {
-        Configuration config = new Configuration();
+        DataSource dummyDataSource = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> {
+                    if (method.getDeclaringClass() == Object.class) {
+                        return switch (method.getName()) {
+                            case "equals" -> proxy == args[0];
+                            case "hashCode" -> System.identityHashCode(proxy);
+                            case "toString" -> "StubDataSource";
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        };
+                    }
+                    throw new UnsupportedOperationException("Unexpected DataSource call: " + method.getName());
+                });
+        Configuration config = new Configuration(
+                new Environment("unit-test", new SpringManagedTransactionFactory(), dummyDataSource));
         MyBatisConfigurationGuard.enforceDefaults(config);
         SqlSessionFactory stubFactory = (SqlSessionFactory) Proxy.newProxyInstance(
                 SqlSessionFactory.class.getClassLoader(),
@@ -325,16 +343,15 @@ class RelationalBatchHydratorUnitTest {
                     }
                     throw new UnsupportedOperationException("Unexpected SqlSessionFactory call: " + method.getName());
                 });
-        var boundFactory = new TransactionBoundSqlSessionFactory(stubFactory);
-        var tradeTxManager = new TradeTransactionManager(boundFactory);
+        SpringMyBatisTx tx = SpringMyBatisTx.of(stubFactory);
         var baseHydrator = new RelationalBatchHydrator(crypto);
         Clock clock = Clock.systemUTC();
         var registry = new AggregateAdapterRegistry(List.of(
-                new IdentityMerchantAggregateAdapter(boundFactory, crypto, clock, baseHydrator),
+                new IdentityMerchantAggregateAdapter(tx, crypto, clock, baseHydrator),
                 new CatalogInventoryAggregateAdapter(baseHydrator),
-                new TradePaymentAggregateAdapter(boundFactory, tradeTxManager, crypto, clock, baseHydrator),
-                new FulfillmentInvoiceAggregateAdapter(boundFactory, crypto, baseHydrator),
-                new OperationsInfrastructureAdapter(boundFactory, crypto, clock, baseHydrator)));
+                new TradePaymentAggregateAdapter(tx, crypto, clock, baseHydrator),
+                new FulfillmentInvoiceAggregateAdapter(tx, crypto, baseHydrator),
+                new OperationsInfrastructureAdapter(tx, crypto, clock, baseHydrator)));
         return new RelationalBatchHydrator(crypto, registry::find);
     }
 

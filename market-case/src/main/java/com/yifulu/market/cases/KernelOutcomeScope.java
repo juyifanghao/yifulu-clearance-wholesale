@@ -1,12 +1,9 @@
-package com.yifulu.market.cases.kernel;
-
-import com.yifulu.market.cases.CommandExecutionOutcome;
-import com.yifulu.market.cases.TxOutcome;
+package com.yifulu.market.cases;
 
 /**
- * 线程级写命令事务结论作用域（组件化替代 {@code CaseSupport.CommandOutcomeScope}）。
+ * 线程级写命令事务结论作用域（默认结论为 {@link CommandExecutionOutcome#UNKNOWN_OUTCOME}）。
  *
- * <p>默认结论为 {@link CommandExecutionOutcome#UNKNOWN_OUTCOME}，确保任何未分类异常绝不会被误报为确定性拒绝或成功。
+ * <p>确保任何未分类异常绝不会被误报为确定性拒绝或成功。
  */
 public final class KernelOutcomeScope implements AutoCloseable {
     private static final ThreadLocal<KernelOutcomeScope> CURRENT_SCOPE = new ThreadLocal<>();

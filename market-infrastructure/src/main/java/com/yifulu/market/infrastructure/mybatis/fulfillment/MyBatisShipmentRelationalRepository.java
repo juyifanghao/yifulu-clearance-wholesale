@@ -6,7 +6,7 @@ import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -37,12 +37,15 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
     static final String TABLE_NAME = "shipment";
     private static final String COL_PICKUP_LOCATION = "pickup_location_enc";
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisShipmentRelationalRepository(SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisShipmentRelationalRepository(SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -52,7 +55,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
             return Optional.empty();
         }
         String normalizedId = shipmentId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
             ShipmentRow row = mapper.selectById(normalizedId);
             return row == null
@@ -67,7 +70,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
             return Optional.empty();
         }
         String normalizedId = shipmentId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
             ShipmentRow row = mapper.selectByIdForUpdate(normalizedId);
             if (row == null) {
@@ -85,7 +88,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         }
         String normalizedId = shipmentId.strip();
         String normalizedMerchant = merchantId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
             ShipmentRow row = mapper.selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             return row == null
@@ -101,7 +104,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         }
         String normalizedId = shipmentId.strip();
         String normalizedOwner = ownerId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
             ShipmentRow row = mapper.selectByIdAndOwnerId(normalizedId, normalizedOwner);
             return row == null
@@ -117,7 +120,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         }
         String normalizedId = shipmentId.strip();
         String normalizedSupplier = supplierId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
             ShipmentRow row = mapper.selectByIdAndSupplierId(normalizedId, normalizedSupplier);
             return row == null
@@ -132,7 +135,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
             return List.of();
         }
         String normalizedOrder = orderId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
             return hydrateBatch(mapper, mapper.selectByOrderId(normalizedOrder));
         });
@@ -144,7 +147,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
             return List.of();
         }
         String normalizedDispatch = dispatchId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
             return hydrateBatch(mapper, mapper.selectByDispatchId(normalizedDispatch));
         });
@@ -156,7 +159,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         String normalizedSupplier = FulfillmentSqlErrors.requireNonBlank(supplierId, "supplierId");
         int pageSize = FulfillmentSqlErrors.requirePageLimit(limit);
         FulfillmentSqlErrors.validateKeysetCursor(cursorUpdatedAt, cursorId);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
             List<ShipmentRow> rows = querySupplierPage(
                     mapper, normalizedSupplier, state, cursorUpdatedAt, cursorId, pageSize + 1);
@@ -170,7 +173,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         String normalizedMerchant = FulfillmentSqlErrors.requireNonBlank(merchantId, "merchantId");
         int pageSize = FulfillmentSqlErrors.requirePageLimit(limit);
         FulfillmentSqlErrors.validateKeysetCursor(cursorCreatedAt, cursorId);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
             List<ShipmentRow> rows = queryMerchantPage(
                     mapper, normalizedMerchant, state, cursorCreatedAt, cursorId, pageSize + 1);
@@ -184,7 +187,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         String normalizedOwner = FulfillmentSqlErrors.requireNonBlank(ownerId, "ownerId");
         int pageSize = FulfillmentSqlErrors.requirePageLimit(limit);
         FulfillmentSqlErrors.validateKeysetCursor(cursorCreatedAt, cursorId);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
             List<ShipmentRow> rows = queryOwnerPage(
                     mapper, normalizedOwner, state, cursorCreatedAt, cursorId, pageSize + 1);
@@ -198,8 +201,8 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         rejectLegacyRefundCasesBeforeDispatch(shipment);
         FulfillmentSqlErrors.requireInitialVersion(shipment.version());
         String pickupLocationEnc = encryptPickupLocation(shipment.id(), shipment.pickupLocation());
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
                     mapper.insertShipment(
@@ -237,8 +240,8 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
         rejectLegacyRefundCasesBeforeDispatch(shipment);
         FulfillmentSqlErrors.requireNextVersion(shipment.version(), expectedVersion);
         String pickupLocationEnc = encryptPickupLocation(shipment.id(), shipment.pickupLocation());
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     ShipmentMapper mapper = session.getMapper(ShipmentMapper.class);
                     int updated = mapper.updateShipmentOptimistic(

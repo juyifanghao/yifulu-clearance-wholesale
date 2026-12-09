@@ -2,6 +2,7 @@ package com.yifulu.market.infrastructure.mybatis.trade;
 
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Clock;
@@ -10,6 +11,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.function.Function;
+import org.apache.ibatis.session.SqlSession;
 
 /** 交易与下单前链路 MyBatis 仓储公共辅助（Mapper 注册清单、UTC 毫秒换算、交付字段加解密与分页校验）。 */
 public final class TradeMyBatisSupport {
@@ -26,6 +29,30 @@ public final class TradeMyBatisSupport {
                 AppointmentMapper.class,
                 CheckoutQuoteMapper.class,
                 TradeOrderMapper.class);
+    }
+
+    static <T> T inReadSnapshot(SpringMyBatisTx tx, Function<SqlSession, T> work) {
+        try {
+            return tx.inReadSnapshot(work);
+        } catch (RuntimeException ex) {
+            throw TradeSqlExceptionTranslator.translate(ex);
+        }
+    }
+
+    static <T> T inWriteSession(SpringMyBatisTx tx, Function<SqlSession, T> work) {
+        try {
+            return tx.inWriteTransaction(work);
+        } catch (RuntimeException ex) {
+            throw TradeSqlExceptionTranslator.translate(ex);
+        }
+    }
+
+    static <T> T inActiveWriteSession(SpringMyBatisTx tx, Function<SqlSession, T> work) {
+        try {
+            return tx.inActiveWriteSession(work);
+        } catch (RuntimeException ex) {
+            throw TradeSqlExceptionTranslator.translate(ex);
+        }
     }
 
     /** 将 Instant 按 UTC 截断至毫秒精度并转为 DATETIME(3) 对应的 LocalDateTime。 */

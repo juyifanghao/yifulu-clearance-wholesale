@@ -42,7 +42,7 @@ import com.yifulu.market.infrastructure.mybatis.payment.MyBatisRefundOrderRelati
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisUniqueClaimRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentMyBatisMappers;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentOrderMapper;
-import com.yifulu.market.infrastructure.mybatis.payment.PaymentSqlSessionContext;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.payment.PaymentVoucherMapper;
 import com.yifulu.market.infrastructure.mybatis.payment.RefundOrderMapper;
 import com.yifulu.market.infrastructure.mybatis.payment.UniqueClaimMapper;
@@ -695,7 +695,7 @@ class PaymentRefundVoucherRelationalMySqlIT {
                 futures.add(executor.submit(() -> {
                     barrier.await(15, TimeUnit.SECONDS);
                     try {
-                        return PaymentSqlSessionContext.inTransaction(sessionFactory, () -> {
+                        return SpringMyBatisTx.of(sessionFactory).executeInRepeatableReadTransaction(() -> {
                             PaymentOrder locked = paymentRepo.findByIdForUpdate("pay_conc_refund_01").orElseThrow();
                             PaymentOrder updated = locked.refund(3_000L);
                             paymentRepo.updateWithOptimisticLock(updated, locked.version());
@@ -911,7 +911,7 @@ class PaymentRefundVoucherRelationalMySqlIT {
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             Future<PaymentVoucher> txAFuture = executor
-                    .submit(() -> PaymentSqlSessionContext.inTransaction(sessionFactory, () -> {
+                    .submit(() -> SpringMyBatisTx.of(sessionFactory).executeInRepeatableReadTransaction(() -> {
                         // 1) 普通读建立 REPEATABLE READ MVCC 快照
                         assertTrue(voucherRepo.findById("vch_rr_anchor").isPresent());
                         txASnapshotReady.countDown();

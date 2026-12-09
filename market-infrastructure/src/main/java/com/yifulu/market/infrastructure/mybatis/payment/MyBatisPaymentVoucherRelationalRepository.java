@@ -7,7 +7,7 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
 import com.yifulu.market.domain.payment.model.valobj.PaymentVoucherState;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -37,13 +37,17 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
     private static final String COL_BANK_REFERENCE = "bank_reference_enc";
     private static final List<String> NO_UNIQUE_CLAIM_HINTS = List.of();
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisPaymentVoucherRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisPaymentVoucherRelationalRepository(
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -53,7 +57,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         if (normalizedId == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
             PaymentVoucherRow row = mapper.selectById(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
@@ -70,7 +74,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         if (normalizedId == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
             PaymentVoucherRow row = mapper.selectByIdForUpdate(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
@@ -89,7 +93,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         if (normalizedId == null || normalizedMerchant == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
             PaymentVoucherRow row = mapper.selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             if (row == null
@@ -109,7 +113,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         if (normalizedId == null || normalizedOwner == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
             PaymentVoucherRow row = mapper.selectByIdAndOwnerId(normalizedId, normalizedOwner);
             if (row == null
@@ -128,7 +132,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         if (normalizedPaymentId == null) {
             return List.of();
         }
-        return PaymentSqlSessionContext.executeReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
             List<PaymentVoucherRow> rows = mapper.selectByPaymentId(normalizedPaymentId);
             var matched = new ArrayList<PaymentVoucherRow>(rows.size());
@@ -147,7 +151,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         String normalizedMerchant = PaymentSqlErrors.requireNonBlank(merchantId, "merchantId");
         Objects.requireNonNull(state, "state");
         int pageSize = PaymentSqlErrors.requirePageLimit(limit);
-        return PaymentSqlSessionContext.executeReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
             List<PaymentVoucherRow> fetched = cursor == null
                     ? mapper.selectByMerchantFirstPage(normalizedMerchant, state.name(), pageSize + 1)
@@ -169,7 +173,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         }
         String expectedRef = BlindIndexScope.BANK_REFERENCE.normalize(trimmedRef);
         String refBidx = cryptoSupport.blindIndex(BlindIndexScope.BANK_REFERENCE, trimmedRef);
-        return PaymentSqlSessionContext.executeReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
             List<PaymentVoucherRow> candidates = mapper.selectByBankReferenceBidx(refBidx);
             var verified = new ArrayList<PaymentVoucherRow>(candidates.size());
@@ -194,7 +198,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         PaymentSqlErrors.requireInitialVersion(voucher.version());
         EncryptedVoucherFields enc = encryptFields(voucher, id);
         try {
-            PaymentSqlSessionContext.executeWrite(sessionFactory, session -> {
+            tx.inRepeatableReadTransaction(session -> {
                 PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
                 mapper.insertVoucher(
                         id,
@@ -224,7 +228,7 @@ public final class MyBatisPaymentVoucherRelationalRepository implements PaymentV
         PaymentSqlErrors.requireNextVersion(voucher.version(), expectedVersion);
         EncryptedVoucherFields enc = encryptFields(voucher, id);
         try {
-            PaymentSqlSessionContext.executeWrite(sessionFactory, session -> {
+            tx.inRepeatableReadTransaction(session -> {
                 PaymentVoucherMapper mapper = session.getMapper(PaymentVoucherMapper.class);
                 int updated = mapper.updateVoucherOptimistic(
                         id,

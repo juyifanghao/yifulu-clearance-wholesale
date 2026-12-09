@@ -136,15 +136,19 @@ class ArchitectureTest {
             .that()
             .resideInAPackage("com.yifulu.market.infrastructure..")
             .should()
-            .dependOnClassesThat()
-            .resideInAnyPackage(
-                    "org.springframework..",
-                    "org.slf4j..",
-                    "ch.qos.logback..",
-                    "org.flywaydb..",
-                    "com.yifulu.market.cases..",
-                    "com.yifulu.market.trigger..",
-                    "com.yifulu.market.app..");
+            .dependOnClassesThat(
+                    resideInAnyPackage(
+                            "org.slf4j..",
+                            "ch.qos.logback..",
+                            "org.flywaydb..",
+                            "com.yifulu.market.cases..",
+                            "com.yifulu.market.trigger..",
+                            "com.yifulu.market.app..")
+                            .or(resideInAnyPackage("org.springframework..")
+                                    .and(com.tngtech.archunit.base.DescribedPredicate.not(resideInAnyPackage(
+                                            "org.springframework.stereotype..",
+                                            "org.springframework.jdbc..",
+                                            "org.springframework.transaction..")))));
 
     @ArchTest
     static final ArchRule non_spring_packages_remain_pure_jdk = noClasses()
@@ -219,7 +223,8 @@ class ArchitectureTest {
             .that()
             .haveSimpleNameEndingWith("PO")
             .should()
-            .resideInAPackage("com.yifulu.market.infrastructure.dao.po..");
+            .resideInAPackage("com.yifulu.market.infrastructure.dao.po..")
+            .allowEmptyShould(true);
 
     /** Persistence POs must never leak inward into domain, cases, api, or trigger layers. */
     @ArchTest

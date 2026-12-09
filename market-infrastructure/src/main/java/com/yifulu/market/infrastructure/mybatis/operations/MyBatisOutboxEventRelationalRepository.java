@@ -3,7 +3,7 @@ package com.yifulu.market.infrastructure.mybatis.operations;
 import com.yifulu.market.domain.operations.adapter.repository.OutboxEventRelationalRepository;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -31,11 +31,14 @@ import org.apache.ibatis.session.SqlSessionFactory;
 public final class MyBatisOutboxEventRelationalRepository implements OutboxEventRelationalRepository {
     private static final RecordJsonCodec JSON_CODEC = new RecordJsonCodec();
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
 
     public MyBatisOutboxEventRelationalRepository(SqlSessionFactory sessionFactory) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisOutboxEventRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     @Override
@@ -44,7 +47,7 @@ public final class MyBatisOutboxEventRelationalRepository implements OutboxEvent
             return Optional.empty();
         }
         String normalizedId = eventId.strip();
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             OutboxEventRow row = session.getMapper(OutboxEventMapper.class).selectById(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
@@ -55,7 +58,7 @@ public final class MyBatisOutboxEventRelationalRepository implements OutboxEvent
 
     @Override
     public Optional<OutboxEvent> findByIdForUpdate(String eventId) {
-        SqlSession activeSession = OperationsWriteTx.requireActiveWriteSession(sessionFactory);
+        SqlSession activeSession = tx.requireActiveWriteSession();
         if (eventId == null || eventId.isBlank()) {
             return Optional.empty();
         }
@@ -71,7 +74,7 @@ public final class MyBatisOutboxEventRelationalRepository implements OutboxEvent
     public List<OutboxEvent> listByAggregate(String aggregateType, String aggregateId) {
         String normalizedType = OperationsSqlErrors.requireNonBlank(aggregateType, "aggregateType");
         String normalizedAggId = OperationsSqlErrors.requireNonBlank(aggregateId, "aggregateId");
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             List<OutboxEventRow> rows = session.getMapper(OutboxEventMapper.class)
                     .selectByAggregate(normalizedType, normalizedAggId);
             return rows.stream().map(MyBatisOutboxEventRelationalRepository::toDomain).toList();
@@ -82,7 +85,7 @@ public final class MyBatisOutboxEventRelationalRepository implements OutboxEvent
     public List<OutboxEvent> listDueForDispatch(Instant now, int limit) {
         Objects.requireNonNull(now, "now");
         int maxRows = OperationsSqlErrors.requirePageLimit(limit);
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             List<OutboxEventRow> rows = session.getMapper(OutboxEventMapper.class)
                     .selectDueForDispatch(OperationsSqlErrors.toUtcDateTime(now), maxRows);
             return rows.stream().map(MyBatisOutboxEventRelationalRepository::toDomain).toList();
@@ -103,7 +106,7 @@ public final class MyBatisOutboxEventRelationalRepository implements OutboxEvent
         }
         String payloadJson = JSON_CODEC.encode(event.payload());
         try {
-            OperationsWriteTx.inWriteUnit(sessionFactory, session -> {
+            tx.inWriteTransaction(session -> {
                 session.getMapper(OutboxEventMapper.class).insertOutboxEvent(
                         id,
                         event.version(),
@@ -135,7 +138,7 @@ public final class MyBatisOutboxEventRelationalRepository implements OutboxEvent
             throw new IllegalArgumentException("attempts 不能为负数");
         }
         try {
-            OperationsWriteTx.inWriteUnit(sessionFactory, session -> {
+            tx.inWriteTransaction(session -> {
                 int updated = session.getMapper(OutboxEventMapper.class).updateOptimistic(
                         id,
                         event.state(),

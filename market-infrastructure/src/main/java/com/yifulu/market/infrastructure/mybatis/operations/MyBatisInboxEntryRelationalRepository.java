@@ -3,7 +3,7 @@ package com.yifulu.market.infrastructure.mybatis.operations;
 import com.yifulu.market.domain.operations.adapter.repository.InboxEntryRelationalRepository;
 import com.yifulu.market.domain.operations.adapter.repository.OperationsKeysetPage;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import java.time.Instant;
 import java.util.List;
@@ -13,11 +13,14 @@ import org.apache.ibatis.session.SqlSessionFactory;
 
 /** 异步通知收件箱（{@link InboxEntry}）原生受控 MyBatis 关系型仓储适配器（零 Spring 依赖）。 */
 public final class MyBatisInboxEntryRelationalRepository implements InboxEntryRelationalRepository {
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
 
     public MyBatisInboxEntryRelationalRepository(SqlSessionFactory sessionFactory) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisInboxEntryRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     @Override
@@ -26,7 +29,7 @@ public final class MyBatisInboxEntryRelationalRepository implements InboxEntryRe
             return Optional.empty();
         }
         String normalizedId = entryId.strip();
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InboxEntryRow row = session.getMapper(InboxEntryMapper.class).selectById(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
@@ -44,7 +47,7 @@ public final class MyBatisInboxEntryRelationalRepository implements InboxEntryRe
         String normalizedOwner = OperationsSqlErrors.requireNonBlank(ownerId, "ownerId");
         OperationsSqlErrors.requireValidCursorPair(cursorOccurredAt, cursorId);
         int pageSize = OperationsSqlErrors.requirePageLimit(limit);
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InboxEntryMapper mapper = session.getMapper(InboxEntryMapper.class);
             List<InboxEntryRow> fetched = cursorOccurredAt == null
                     ? mapper.selectByOwnerFirstPage(normalizedOwner, pageSize + 1)
@@ -66,7 +69,7 @@ public final class MyBatisInboxEntryRelationalRepository implements InboxEntryRe
         String normalizedMerchant = OperationsSqlErrors.normalizeOptionalScope(merchantId, "merchantId");
         OperationsSqlErrors.requireValidCursorPair(cursorOccurredAt, cursorId);
         int pageSize = OperationsSqlErrors.requirePageLimit(limit);
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InboxEntryMapper mapper = session.getMapper(InboxEntryMapper.class);
             List<InboxEntryRow> fetched = cursorOccurredAt == null
                     ? mapper.selectByMerchantFirstPage(normalizedMerchant, pageSize + 1)
@@ -88,7 +91,7 @@ public final class MyBatisInboxEntryRelationalRepository implements InboxEntryRe
         String eventType = OperationsSqlErrors.requireNonBlank(entry.eventType(), "eventType");
         String targetId = OperationsSqlErrors.requireNonBlank(entry.targetId(), "targetId");
         try {
-            OperationsWriteTx.inWriteUnit(sessionFactory, session -> {
+            tx.inWriteTransaction(session -> {
                 session.getMapper(InboxEntryMapper.class).insertInboxEntry(
                         id,
                         entry.version(),

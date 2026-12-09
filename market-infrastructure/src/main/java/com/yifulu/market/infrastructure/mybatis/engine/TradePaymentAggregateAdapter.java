@@ -10,6 +10,7 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentOrderRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisPaymentVoucherRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.payment.MyBatisRefundOrderRelationalRepository;
@@ -21,7 +22,6 @@ import com.yifulu.market.infrastructure.mybatis.trade.MyBatisAppointmentRelation
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisCheckoutQuoteRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisQuotationRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisTradeOrderRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.trade.TradeTransactionManager;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Clock;
@@ -69,24 +69,22 @@ final class TradePaymentAggregateAdapter implements SubdomainAggregateAdapter {
     private final RelationalBatchHydrator batchHydrator;
 
     TradePaymentAggregateAdapter(
-            TransactionBoundSqlSessionFactory boundFactory,
-            TradeTransactionManager tradeTxManager,
+            SpringMyBatisTx tx,
             FieldCryptoSupport cryptoSupport,
             Clock clock,
             RelationalBatchHydrator batchHydrator) {
-        Objects.requireNonNull(boundFactory, "boundFactory");
-        Objects.requireNonNull(tradeTxManager, "tradeTxManager");
+        Objects.requireNonNull(tx, "tx");
         Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.batchHydrator = Objects.requireNonNull(batchHydrator, "batchHydrator");
-        this.quotations = new MyBatisQuotationRelationalRepository(tradeTxManager, cryptoSupport, clock);
-        this.checkoutQuotes = new MyBatisCheckoutQuoteRelationalRepository(tradeTxManager, cryptoSupport, clock);
-        this.tradeOrders = new MyBatisTradeOrderRelationalRepository(tradeTxManager, cryptoSupport, clock);
-        this.appointments = new MyBatisAppointmentRelationalRepository(tradeTxManager, cryptoSupport, clock);
-        this.paymentOrders = new MyBatisPaymentOrderRelationalRepository(boundFactory, cryptoSupport);
-        this.paymentVouchers = new MyBatisPaymentVoucherRelationalRepository(boundFactory, cryptoSupport);
-        this.refundOrders = new MyBatisRefundOrderRelationalRepository(boundFactory, cryptoSupport);
-        this.uniqueClaims = new MyBatisUniqueClaimRelationalRepository(boundFactory);
+        this.quotations = new MyBatisQuotationRelationalRepository(tx, cryptoSupport, clock);
+        this.checkoutQuotes = new MyBatisCheckoutQuoteRelationalRepository(tx, cryptoSupport, clock);
+        this.tradeOrders = new MyBatisTradeOrderRelationalRepository(tx, cryptoSupport, clock);
+        this.appointments = new MyBatisAppointmentRelationalRepository(tx, cryptoSupport, clock);
+        this.paymentOrders = new MyBatisPaymentOrderRelationalRepository(tx, cryptoSupport);
+        this.paymentVouchers = new MyBatisPaymentVoucherRelationalRepository(tx, cryptoSupport);
+        this.refundOrders = new MyBatisRefundOrderRelationalRepository(tx, cryptoSupport);
+        this.uniqueClaims = new MyBatisUniqueClaimRelationalRepository(tx);
     }
 
     @Override

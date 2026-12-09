@@ -4,7 +4,7 @@ import com.yifulu.market.domain.operations.adapter.repository.EvidenceRelational
 import com.yifulu.market.domain.operations.adapter.repository.OperationsKeysetPage;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import java.time.Instant;
 import java.util.List;
@@ -16,11 +16,14 @@ import org.apache.ibatis.session.SqlSessionFactory;
 public final class MyBatisEvidenceRelationalRepository implements EvidenceRelationalRepository {
     private static final List<String> STORAGE_KEY_UNIQUE_HINTS = List.of("uk_evidence_storage_key");
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
 
     public MyBatisEvidenceRelationalRepository(SqlSessionFactory sessionFactory) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisEvidenceRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     @Override
@@ -29,7 +32,7 @@ public final class MyBatisEvidenceRelationalRepository implements EvidenceRelati
             return Optional.empty();
         }
         String normalizedId = evidenceId.strip();
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             EvidenceRow row = session.getMapper(EvidenceMapper.class).selectById(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
@@ -45,7 +48,7 @@ public final class MyBatisEvidenceRelationalRepository implements EvidenceRelati
         }
         String normalizedId = evidenceId.strip();
         String normalizedOwnerId = ownerId.strip();
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             EvidenceRow row = session.getMapper(EvidenceMapper.class)
                     .selectByIdAndOwnerId(normalizedId, normalizedOwnerId);
             if (row == null || !normalizedId.equals(row.id()) || !normalizedOwnerId.equals(row.ownerId())) {
@@ -61,7 +64,7 @@ public final class MyBatisEvidenceRelationalRepository implements EvidenceRelati
             return Optional.empty();
         }
         String normalizedKey = storageKey.strip();
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             EvidenceRow row = session.getMapper(EvidenceMapper.class).selectByStorageKey(normalizedKey);
             if (row == null || !normalizedKey.equals(row.storageKey())) {
                 return Optional.empty();
@@ -74,7 +77,7 @@ public final class MyBatisEvidenceRelationalRepository implements EvidenceRelati
     public List<Evidence> listBySha256(String sha256, int limit) {
         String normalizedSha = OperationsSqlErrors.requireNonBlank(sha256, "sha256");
         int maxRows = OperationsSqlErrors.requirePageLimit(limit);
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             List<EvidenceRow> rows = session.getMapper(EvidenceMapper.class).selectBySha256(normalizedSha, maxRows);
             return rows.stream().map(MyBatisEvidenceRelationalRepository::toDomain).toList();
         });
@@ -91,7 +94,7 @@ public final class MyBatisEvidenceRelationalRepository implements EvidenceRelati
         Objects.requireNonNull(purpose, "purpose");
         OperationsSqlErrors.requireValidCursorPair(cursorCreatedAt, cursorId);
         int pageSize = OperationsSqlErrors.requirePageLimit(limit);
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             EvidenceMapper mapper = session.getMapper(EvidenceMapper.class);
             List<EvidenceRow> fetched = cursorCreatedAt == null
                     ? mapper.selectByOwnerAndPurposeFirstPage(normalizedOwner, purpose.name(), pageSize + 1)
@@ -118,7 +121,7 @@ public final class MyBatisEvidenceRelationalRepository implements EvidenceRelati
             throw new IllegalArgumentException("sizeBytes 必须大于 0");
         }
         try {
-            OperationsWriteTx.inWriteUnit(sessionFactory, session -> {
+            tx.inWriteTransaction(session -> {
                 session.getMapper(EvidenceMapper.class).insertEvidence(
                         id,
                         evidence.version(),

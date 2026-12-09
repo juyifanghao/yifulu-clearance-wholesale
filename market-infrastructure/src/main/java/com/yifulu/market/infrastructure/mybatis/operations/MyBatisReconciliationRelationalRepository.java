@@ -6,7 +6,7 @@ import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
 import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -35,14 +35,19 @@ public final class MyBatisReconciliationRelationalRepository implements Reconcil
     static final String COL_MISMATCH_DETAIL = "detail_enc";
     private static final int MAX_SOURCE_REFERENCE_LENGTH = 300;
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisReconciliationRelationalRepository(
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisReconciliationRelationalRepository(
+            SpringMyBatisTx tx,
+            FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -52,7 +57,7 @@ public final class MyBatisReconciliationRelationalRepository implements Reconcil
             return Optional.empty();
         }
         String normalizedId = reconciliationId.strip();
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ReconciliationMapper mapper = session.getMapper(ReconciliationMapper.class);
             ReconciliationRow row = mapper.selectById(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
@@ -70,7 +75,7 @@ public final class MyBatisReconciliationRelationalRepository implements Reconcil
         }
         String normalizedId = reconciliationId.strip();
         String normalizedMerchant = merchantId.strip();
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ReconciliationMapper mapper = session.getMapper(ReconciliationMapper.class);
             ReconciliationRow row = mapper.selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             if (row == null || !normalizedId.equals(row.id()) || !normalizedMerchant.equals(row.merchantId())) {
@@ -90,7 +95,7 @@ public final class MyBatisReconciliationRelationalRepository implements Reconcil
         Objects.requireNonNull(status, "status");
         OperationsSqlErrors.requireValidCursorPair(cursorCreatedAt, cursorId);
         int pageSize = OperationsSqlErrors.requirePageLimit(limit);
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ReconciliationMapper mapper = session.getMapper(ReconciliationMapper.class);
             List<ReconciliationRow> fetched = cursorCreatedAt == null
                     ? mapper.selectByStatusFirstPage(status.name(), pageSize + 1)
@@ -112,7 +117,7 @@ public final class MyBatisReconciliationRelationalRepository implements Reconcil
         String normalizedMerchant = OperationsSqlErrors.normalizeOptionalScope(merchantId, "merchantId");
         OperationsSqlErrors.requireValidCursorPair(cursorCreatedAt, cursorId);
         int pageSize = OperationsSqlErrors.requirePageLimit(limit);
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ReconciliationMapper mapper = session.getMapper(ReconciliationMapper.class);
             List<ReconciliationRow> fetched = cursorCreatedAt == null
                     ? mapper.selectByMerchantFirstPage(normalizedMerchant, pageSize + 1)
@@ -137,7 +142,7 @@ public final class MyBatisReconciliationRelationalRepository implements Reconcil
         EncryptedPayeeRef payee = encryptPayeeRef(id, reconciliation.payeeRef());
         List<String> encryptedDetails = encryptMismatchDetails(id, reconciliation.mismatches());
         try {
-            OperationsWriteTx.inWriteUnit(sessionFactory, session -> {
+            tx.inWriteTransaction(session -> {
                 ReconciliationMapper mapper = session.getMapper(ReconciliationMapper.class);
                 mapper.insertReconciliation(
                         id,

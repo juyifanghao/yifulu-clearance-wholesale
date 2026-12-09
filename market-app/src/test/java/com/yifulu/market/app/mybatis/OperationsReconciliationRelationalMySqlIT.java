@@ -43,7 +43,7 @@ import com.yifulu.market.infrastructure.mybatis.operations.MyBatisReconciliation
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisReviewRecordRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisSchedulerLeaseRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.OperationsMyBatisMappers;
-import com.yifulu.market.infrastructure.mybatis.operations.OperationsWriteTx;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.zaxxer.hikari.HikariDataSource;
@@ -472,7 +472,7 @@ class OperationsReconciliationRelationalMySqlIT {
         assertThrows(IllegalStateException.class, () -> outboxRepo.findByIdForUpdate(""));
 
         // 活跃写事务内调用 findByIdForUpdate 正常加行锁并完成乐观锁流转
-        OutboxEvent locked = OperationsWriteTx.inWriteTransaction(sessionFactory, () -> {
+        OutboxEvent locked = SpringMyBatisTx.of(sessionFactory).executeInWriteTransaction(() -> {
             OutboxEvent current = outboxRepo.findByIdForUpdate("ob_001").orElseThrow();
             OutboxEvent sent = current.sent();
             outboxRepo.updateWithOptimisticLock(sent, current.version());

@@ -4,7 +4,7 @@ import com.yifulu.market.domain.operations.adapter.repository.OperationsKeysetPa
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordRelationalRepository;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import java.time.Instant;
 import java.util.List;
@@ -22,14 +22,19 @@ public final class MyBatisReviewRecordRelationalRepository implements ReviewReco
     static final String TABLE_NAME = "review_record";
     static final String COL_SNAPSHOT = "snapshot_enc";
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisReviewRecordRelationalRepository(
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisReviewRecordRelationalRepository(
+            SpringMyBatisTx tx,
+            FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -39,7 +44,7 @@ public final class MyBatisReviewRecordRelationalRepository implements ReviewReco
             return Optional.empty();
         }
         String normalizedId = reviewRecordId.strip();
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ReviewRecordRow row = session.getMapper(ReviewRecordMapper.class).selectById(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
@@ -53,7 +58,7 @@ public final class MyBatisReviewRecordRelationalRepository implements ReviewReco
         String normalizedType = OperationsSqlErrors.requireNonBlank(targetType, "targetType");
         String normalizedTargetId = OperationsSqlErrors.requireNonBlank(targetId, "targetId");
         int maxRows = OperationsSqlErrors.requirePageLimit(limit);
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             List<ReviewRecordRow> rows = session.getMapper(ReviewRecordMapper.class)
                     .selectByTarget(normalizedType, normalizedTargetId, maxRows);
             return rows.stream().map(this::toDomain).toList();
@@ -69,7 +74,7 @@ public final class MyBatisReviewRecordRelationalRepository implements ReviewReco
         String normalizedMerchant = OperationsSqlErrors.normalizeOptionalScope(merchantId, "merchantId");
         OperationsSqlErrors.requireValidCursorPair(cursorReviewedAt, cursorId);
         int pageSize = OperationsSqlErrors.requirePageLimit(limit);
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             ReviewRecordMapper mapper = session.getMapper(ReviewRecordMapper.class);
             List<ReviewRecordRow> fetched = cursorReviewedAt == null
                     ? mapper.selectByMerchantFirstPage(normalizedMerchant, pageSize + 1)
@@ -94,7 +99,7 @@ public final class MyBatisReviewRecordRelationalRepository implements ReviewReco
         String snapshotJson = Objects.requireNonNull(reviewRecord.snapshotJson(), "snapshotJson");
         String snapshotEnc = cryptoSupport.encryptField(TABLE_NAME, id, COL_SNAPSHOT, snapshotJson);
         try {
-            OperationsWriteTx.inWriteUnit(sessionFactory, session -> {
+            tx.inWriteTransaction(session -> {
                 session.getMapper(ReviewRecordMapper.class).insertReviewRecord(
                         id,
                         reviewRecord.version(),

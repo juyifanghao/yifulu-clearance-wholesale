@@ -4,7 +4,7 @@ import com.yifulu.market.domain.fulfillment.adapter.repository.FulfillmentDispat
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentDispatchState;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -35,13 +35,17 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
     private static final Map<String, ErrorCode> UNIQUE_ERRORS = Map.of(
             "uk_dispatch_order_supplier", CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisFulfillmentDispatchRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisFulfillmentDispatchRelationalRepository(
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -51,7 +55,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
             return Optional.empty();
         }
         String normalizedId = dispatchId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             FulfillmentDispatchMapper mapper = session.getMapper(FulfillmentDispatchMapper.class);
             FulfillmentDispatchRow row = mapper.selectById(normalizedId);
             return row == null
@@ -66,7 +70,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
             return Optional.empty();
         }
         String normalizedId = dispatchId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             FulfillmentDispatchMapper mapper = session.getMapper(FulfillmentDispatchMapper.class);
             FulfillmentDispatchRow row = mapper.selectByIdForUpdate(normalizedId);
             if (row == null) {
@@ -84,7 +88,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
         }
         String normalizedId = dispatchId.strip();
         String normalizedMerchant = merchantId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             FulfillmentDispatchMapper mapper = session.getMapper(FulfillmentDispatchMapper.class);
             FulfillmentDispatchRow row = mapper.selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             return row == null
@@ -100,7 +104,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
         }
         String normalizedId = dispatchId.strip();
         String normalizedSupplier = supplierId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             FulfillmentDispatchMapper mapper = session.getMapper(FulfillmentDispatchMapper.class);
             FulfillmentDispatchRow row = mapper.selectByIdAndSupplierId(normalizedId, normalizedSupplier);
             return row == null
@@ -116,7 +120,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
         }
         String normalizedOrder = orderId.strip();
         String normalizedSupplier = supplierId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             FulfillmentDispatchMapper mapper = session.getMapper(FulfillmentDispatchMapper.class);
             FulfillmentDispatchRow row = mapper.selectByOrderIdAndSupplierId(normalizedOrder, normalizedSupplier);
             return row == null
@@ -131,8 +135,8 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
         FulfillmentSqlErrors.requireInitialVersion(dispatch.version());
         EncryptedAddressFields enc = encryptAddress(dispatch);
         LocalDateTime createdAtUtc = FulfillmentSqlErrors.toUtcDateTime(dispatch.createdAt());
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     FulfillmentDispatchMapper mapper = session.getMapper(FulfillmentDispatchMapper.class);
                     mapper.insertDispatch(
@@ -159,8 +163,8 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
         Objects.requireNonNull(dispatch, "dispatch");
         FulfillmentSqlErrors.requireNextVersion(dispatch.version(), expectedVersion);
         EncryptedAddressFields enc = encryptAddress(dispatch);
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     FulfillmentDispatchMapper mapper = session.getMapper(FulfillmentDispatchMapper.class);
                     int updated = mapper.updateDispatchOptimistic(
@@ -189,7 +193,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
         String normalizedSupplier = FulfillmentSqlErrors.requireNonBlank(supplierId, "supplierId");
         int pageSize = FulfillmentSqlErrors.requirePageLimit(limit);
         FulfillmentSqlErrors.validateKeysetCursor(cursorUpdatedAt, cursorId);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             FulfillmentDispatchMapper mapper = session.getMapper(FulfillmentDispatchMapper.class);
             List<FulfillmentDispatchRow> rows = querySupplierPage(
                     mapper, normalizedSupplier, state, cursorUpdatedAt, cursorId, pageSize + 1);
@@ -207,7 +211,7 @@ public final class MyBatisFulfillmentDispatchRelationalRepository implements Ful
         String normalizedMerchant = FulfillmentSqlErrors.requireNonBlank(merchantId, "merchantId");
         int pageSize = FulfillmentSqlErrors.requirePageLimit(limit);
         FulfillmentSqlErrors.validateKeysetCursor(cursorCreatedAt, cursorId);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             FulfillmentDispatchMapper mapper = session.getMapper(FulfillmentDispatchMapper.class);
             List<FulfillmentDispatchRow> rows = queryMerchantPage(
                     mapper, normalizedMerchant, state, cursorCreatedAt, cursorId, pageSize + 1);

@@ -2,7 +2,7 @@ package com.yifulu.market.infrastructure.mybatis.operations;
 
 import com.yifulu.market.domain.operations.adapter.repository.SchedulerLeaseRelationalRepository;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -28,11 +28,14 @@ public final class MyBatisSchedulerLeaseRelationalRepository implements Schedule
     private static final int MAX_LEASE_ID_LENGTH = 100;
     private static final int MAX_HOLDER_ID_LENGTH = 120;
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
 
     public MyBatisSchedulerLeaseRelationalRepository(SqlSessionFactory sessionFactory) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisSchedulerLeaseRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     @Override
@@ -41,7 +44,7 @@ public final class MyBatisSchedulerLeaseRelationalRepository implements Schedule
             return Optional.empty();
         }
         String normalizedId = leaseId.strip();
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             SchedulerLeaseRow row = session.getMapper(SchedulerLeaseMapper.class).selectById(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
@@ -96,9 +99,7 @@ public final class MyBatisSchedulerLeaseRelationalRepository implements Schedule
     }
 
     private int executeAutoCommit(ToIntFunction<SqlSession> operation) {
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            return operation.applyAsInt(session);
-        }
+        return operation.applyAsInt(tx.sqlSession());
     }
 
     private static SchedulerLease toDomain(SchedulerLeaseRow row) {

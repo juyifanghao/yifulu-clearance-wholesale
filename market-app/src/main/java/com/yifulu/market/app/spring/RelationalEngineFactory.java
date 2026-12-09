@@ -17,6 +17,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /**
  * 阶段 2 关系型主引擎与云无关对象存储的 Spring 宿主装配工厂。
@@ -52,6 +55,36 @@ public final class RelationalEngineFactory {
         boolean allowPlaintextRead = AggregateEnvelopeCipher.parseAllowPlaintextRead(env, live);
         return new MyBatisRelationalUnitOfWork(
                 dataSource, cryptoSupport, fieldCipher, allowPlaintextRead, Clock.systemUTC());
+    }
+
+    /** 基于 Spring 托管 JDBC/MyBatis Bean 构造关系型 V2 工作单元（数据源生命周期由 Spring 容器管理）。 */
+    public static MyBatisRelationalUnitOfWork createUnitOfWork(
+            DataSource dataSource,
+            PlatformTransactionManager transactionManager,
+            SqlSessionFactory sessionFactory,
+            SqlSessionTemplate sqlSessionTemplate,
+            Map<String, String> env) {
+        Objects.requireNonNull(dataSource, "dataSource");
+        Objects.requireNonNull(transactionManager, "transactionManager");
+        Objects.requireNonNull(sessionFactory, "sessionFactory");
+        Objects.requireNonNull(sqlSessionTemplate, "sqlSessionTemplate");
+        Objects.requireNonNull(env, "env");
+        boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
+        String pickupSecret = requirePickupSecret(env);
+        FieldCipher fieldCipher = resolveFieldCipher(env, live, pickupSecret);
+        BlindIndexHasher blindIndexHasher = resolveBlindIndexHasher(env, live, fieldCipher, pickupSecret);
+        FieldCryptoSupport cryptoSupport = new FieldCryptoSupport(fieldCipher, blindIndexHasher);
+        boolean allowPlaintextRead = AggregateEnvelopeCipher.parseAllowPlaintextRead(env, live);
+        return new MyBatisRelationalUnitOfWork(
+                dataSource,
+                transactionManager,
+                sessionFactory,
+                sqlSessionTemplate,
+                cryptoSupport,
+                fieldCipher,
+                allowPlaintextRead,
+                Clock.systemUTC(),
+                null);
     }
 
     /**

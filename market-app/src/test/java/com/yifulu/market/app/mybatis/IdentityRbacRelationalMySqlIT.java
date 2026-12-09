@@ -124,7 +124,7 @@ class IdentityRbacRelationalMySqlIT {
                         rawPool, crypto, ANCHOR_NOW);
 
                 var countingDataSource = new SqlCountingDataSource(rawPool);
-                SqlSessionFactory sessionFactory = MyBatisConfigurationGuard.buildGuardedSessionFactory(
+                SqlSessionFactory sessionFactory = MyBatisConfigurationGuard.buildSpringSessionFactory(
                         countingDataSource, IdentityMyBatisSupport.mapperClasses());
                 MyBatisConfigurationGuard.verify(sessionFactory);
 

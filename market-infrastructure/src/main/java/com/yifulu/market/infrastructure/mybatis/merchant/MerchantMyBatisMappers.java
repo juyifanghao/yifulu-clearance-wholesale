@@ -26,10 +26,8 @@ public final class MerchantMyBatisMappers {
         return ALL_MAPPERS;
     }
 
-    /** 构建并通过 {@link MyBatisConfigurationGuard#verify(SqlSessionFactory)} 校验的会话工厂。 */
+    /** 构建并通过 {@link MyBatisConfigurationGuard#verify(SqlSessionFactory)} 校验的 Spring 托管会话工厂。 */
     public static SqlSessionFactory buildGuardedSessionFactory(DataSource dataSource) {
-        SqlSessionFactory factory = MyBatisConfigurationGuard.buildGuardedSessionFactory(dataSource, ALL_MAPPERS);
-        MyBatisConfigurationGuard.verify(factory);
-        return factory;
+        return MyBatisConfigurationGuard.buildSpringSessionFactory(dataSource, ALL_MAPPERS);
     }
 }

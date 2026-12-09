@@ -10,7 +10,7 @@ import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -40,13 +40,17 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
             "uk_payment_wx_out_trade_no",
             "wx_out_trade_no");
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisPaymentOrderRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisPaymentOrderRelationalRepository(
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -56,7 +60,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         if (normalizedId == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class).selectById(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
@@ -71,7 +75,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         if (normalizedId == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class).selectByIdForUpdate(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
@@ -87,7 +91,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         if (normalizedId == null || normalizedMerchant == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class)
                     .selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             if (row == null
@@ -106,7 +110,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         if (normalizedId == null || normalizedOwner == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class)
                     .selectByIdAndOwnerId(normalizedId, normalizedOwner);
             if (row == null
@@ -124,7 +128,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         if (normalizedOrderId == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class).selectByOrderId(normalizedOrderId);
             if (row == null || !normalizedOrderId.equals(row.orderId())) {
                 return Optional.empty();
@@ -144,7 +148,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         }
         String claimBidx = computeProviderClaimBlindIndex(channel, trimmedPayee, trimmedTradeNo);
         String expectedPayee = BlindIndexScope.PAYEE_REF.normalize(trimmedPayee);
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class).selectByProviderClaimBidx(claimBidx);
             if (row == null || !matchesProviderClaim(row, channel, expectedPayee, trimmedTradeNo)) {
                 return Optional.empty();
@@ -159,7 +163,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         if (normalizedOutNo == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             PaymentOrderRow row = session.getMapper(PaymentOrderMapper.class).selectByWxOutTradeNo(normalizedOutNo);
             if (row == null || !normalizedOutNo.equals(row.wxOutTradeNo())) {
                 return Optional.empty();
@@ -176,7 +180,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         String normalizedWxOutTradeNo = PaymentSqlErrors.normalizeNullable(wxOutTradeNo);
         EncryptedPaymentFields enc = encryptFields(payment, id);
         try {
-            PaymentSqlSessionContext.executeWrite(sessionFactory, session -> {
+            tx.inRepeatableReadTransaction(session -> {
                 session.getMapper(PaymentOrderMapper.class).insertPaymentOrder(
                         id,
                         payment.version(),
@@ -214,7 +218,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         String normalizedWxOutTradeNo = PaymentSqlErrors.normalizeNullable(wxOutTradeNo);
         EncryptedPaymentFields enc = encryptFields(payment, id);
         try {
-            PaymentSqlSessionContext.executeWrite(sessionFactory, session -> {
+            tx.inRepeatableReadTransaction(session -> {
                 PaymentOrderMapper mapper = session.getMapper(PaymentOrderMapper.class);
                 int updated = normalizedWxOutTradeNo == null
                         ? executePlainOptimisticUpdate(mapper, payment, id, enc, expectedVersion)
@@ -235,7 +239,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         String normalizedMerchant = PaymentSqlErrors.requireNonBlank(merchantId, "merchantId");
         Objects.requireNonNull(state, "state");
         int pageSize = PaymentSqlErrors.requirePageLimit(limit);
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             PaymentOrderMapper mapper = session.getMapper(PaymentOrderMapper.class);
             List<PaymentOrderRow> fetched = cursor == null
                     ? mapper.selectByMerchantFirstPage(normalizedMerchant, state.name(), pageSize + 1)
@@ -255,7 +259,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
         String normalizedOwner = PaymentSqlErrors.requireNonBlank(ownerId, "ownerId");
         Objects.requireNonNull(state, "state");
         int pageSize = PaymentSqlErrors.requirePageLimit(limit);
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             PaymentOrderMapper mapper = session.getMapper(PaymentOrderMapper.class);
             List<PaymentOrderRow> fetched = cursor == null
                     ? mapper.selectByOwnerFirstPage(normalizedOwner, state.name(), pageSize + 1)
@@ -278,7 +282,7 @@ public final class MyBatisPaymentOrderRelationalRepository implements PaymentOrd
                 : PaymentSqlErrors.requireNonBlank(merchantIdOrNull, "merchantId");
         LocalDateTime fromUtc = PaymentSqlErrors.toUtcDateTime(fromInclusive);
         LocalDateTime toUtc = PaymentSqlErrors.toUtcDateTime(toExclusive);
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             PaymentOrderMapper mapper = session.getMapper(PaymentOrderMapper.class);
             PaymentWindowSummaryRow row = merchantId != null
                     ? mapper.summarizeMerchantSucceededByWindow(

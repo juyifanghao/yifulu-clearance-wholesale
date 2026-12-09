@@ -4,7 +4,7 @@ import com.yifulu.market.domain.merchant.adapter.repository.KeysetPage;
 import com.yifulu.market.domain.merchant.adapter.repository.PickupPointRelationalRepository;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -13,7 +13,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
@@ -32,14 +31,19 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
     private static final String COL_ADDRESS = "address_enc";
     private static final String COL_CONTACT_PHONE = "contact_phone_enc";
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisPickupPointRelationalRepository(
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisPickupPointRelationalRepository(
+            SpringMyBatisTx tx,
+            FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -48,10 +52,10 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
         if (pickupPointId == null || pickupPointId.isBlank()) {
             return Optional.empty();
         }
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inSingleRead(session -> {
             PickupPointEntityRow row = session.getMapper(PickupPointMapper.class).selectById(pickupPointId.strip());
             return row == null ? Optional.empty() : Optional.of(toDomain(row));
-        }
+        });
     }
 
     @Override
@@ -59,11 +63,11 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
         if (pickupPointId == null || pickupPointId.isBlank() || merchantId == null || merchantId.isBlank()) {
             return Optional.empty();
         }
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inSingleRead(session -> {
             PickupPointEntityRow row = session.getMapper(PickupPointMapper.class)
                     .selectByIdAndMerchantId(pickupPointId.strip(), merchantId.strip());
             return row == null ? Optional.empty() : Optional.of(toDomain(row));
-        }
+        });
     }
 
     @Override
@@ -76,8 +80,8 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
                 TABLE_NAME, pickupPoint.id(), COL_CONTACT_PHONE, pickupPoint.contactPhone());
         LocalDateTime updatedAtUtc = MerchantSqlErrors.toUtcDateTime(pickupPoint.updatedAt());
 
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            try {
+        try {
+            tx.inWriteTransaction(session -> {
                 session.getMapper(PickupPointMapper.class).insertPickupPoint(
                         pickupPoint.id(),
                         pickupPoint.version(),
@@ -88,11 +92,10 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
                         pickupPoint.businessHours(),
                         pickupPoint.enabled(),
                         updatedAtUtc);
-                session.commit();
-            } catch (RuntimeException ex) {
-                session.rollback();
-                throw MerchantSqlErrors.translate(ex, PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT, List.of());
-            }
+                return null;
+            });
+        } catch (RuntimeException ex) {
+            throw MerchantSqlErrors.translate(ex, PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT, List.of());
         }
     }
 
@@ -106,8 +109,8 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
                 TABLE_NAME, pickupPoint.id(), COL_CONTACT_PHONE, pickupPoint.contactPhone());
         LocalDateTime updatedAtUtc = MerchantSqlErrors.toUtcDateTime(pickupPoint.updatedAt());
 
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            try {
+        try {
+            tx.inWriteTransaction(session -> {
                 int updated = session.getMapper(PickupPointMapper.class).updatePickupPointOptimistic(
                         pickupPoint.id(),
                         pickupPoint.merchantId(),
@@ -119,11 +122,10 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
                         updatedAtUtc,
                         expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
-                session.commit();
-            } catch (RuntimeException ex) {
-                session.rollback();
-                throw MerchantSqlErrors.translate(ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, List.of());
-            }
+                return null;
+            });
+        } catch (RuntimeException ex) {
+            throw MerchantSqlErrors.translate(ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, List.of());
         }
     }
 
@@ -132,7 +134,7 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
         String normalizedMerchantId = MerchantSqlErrors.requireNonBlank(merchantId, "merchantId");
         int pageSize = MerchantSqlErrors.requirePageLimit(limit);
         String safeAfterId = afterId == null ? "" : afterId;
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inSingleRead(session -> {
             List<PickupPointEntityRow> fetched = session.getMapper(PickupPointMapper.class)
                     .selectEnabledByMerchantKeyset(normalizedMerchantId, safeAfterId, pageSize + 1);
             if (fetched.isEmpty()) {
@@ -146,15 +148,14 @@ public final class MyBatisPickupPointRelationalRepository implements PickupPoint
             }
             String nextCursor = hasMore ? pageRows.get(pageRows.size() - 1).id() : null;
             return new KeysetPage<>(items, nextCursor, hasMore);
-        }
+        });
     }
 
     @Override
     public long countEnabledByMerchant(String merchantId) {
         String normalizedMerchantId = MerchantSqlErrors.requireNonBlank(merchantId, "merchantId");
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            return session.getMapper(PickupPointMapper.class).countEnabledByMerchant(normalizedMerchantId);
-        }
+        return tx.inSingleRead(session -> session.getMapper(PickupPointMapper.class)
+                .countEnabledByMerchant(normalizedMerchantId));
     }
 
     private PickupPoint toDomain(PickupPointEntityRow row) {

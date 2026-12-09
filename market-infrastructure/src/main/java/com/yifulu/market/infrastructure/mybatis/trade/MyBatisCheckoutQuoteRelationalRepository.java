@@ -11,7 +11,7 @@ import com.yifulu.market.domain.trade.model.entity.OrderLine;
 import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.LinePricing;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Clock;
@@ -30,26 +30,25 @@ import org.apache.ibatis.session.SqlSessionFactory;
 public final class MyBatisCheckoutQuoteRelationalRepository implements CheckoutQuoteRelationalRepository {
     private static final String TABLE_NAME = "checkout_quote";
 
-    private final TradeTransactionManager txManager;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
     private final Clock clock;
 
     public MyBatisCheckoutQuoteRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this(new TradeTransactionManager(sessionFactory), cryptoSupport, Clock.systemUTC());
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport, Clock.systemUTC());
     }
 
     public MyBatisCheckoutQuoteRelationalRepository(
-            TradeTransactionManager txManager, FieldCryptoSupport cryptoSupport) {
-        this(txManager, cryptoSupport, Clock.systemUTC());
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
+        this(tx, cryptoSupport, Clock.systemUTC());
     }
 
     public MyBatisCheckoutQuoteRelationalRepository(
-            TradeTransactionManager txManager, FieldCryptoSupport cryptoSupport, Clock clock) {
-        this.txManager = Objects.requireNonNull(txManager, "txManager");
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport, Clock clock) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         this.clock = Objects.requireNonNull(clock, "clock");
-        MyBatisConfigurationGuard.verify(txManager.sessionFactory());
     }
 
     @Override
@@ -57,7 +56,7 @@ public final class MyBatisCheckoutQuoteRelationalRepository implements CheckoutQ
         if (TradeMyBatisSupport.isBlank(quoteId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             CheckoutQuoteMapper mapper = session.getMapper(CheckoutQuoteMapper.class);
             return assembleSingle(mapper, mapper.selectById(quoteId));
         });
@@ -68,7 +67,7 @@ public final class MyBatisCheckoutQuoteRelationalRepository implements CheckoutQ
         if (TradeMyBatisSupport.isBlank(quoteId) || TradeMyBatisSupport.isBlank(ownerId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             CheckoutQuoteMapper mapper = session.getMapper(CheckoutQuoteMapper.class);
             return assembleSingle(mapper, mapper.selectByIdAndOwnerId(quoteId, ownerId));
         });
@@ -76,7 +75,7 @@ public final class MyBatisCheckoutQuoteRelationalRepository implements CheckoutQ
 
     @Override
     public Optional<CheckoutQuote> findByIdForUpdate(String quoteId) {
-        return txManager.inActiveWriteSession(session -> {
+        return TradeMyBatisSupport.inActiveWriteSession(tx, session -> {
             if (TradeMyBatisSupport.isBlank(quoteId)) {
                 return Optional.empty();
             }
@@ -90,7 +89,7 @@ public final class MyBatisCheckoutQuoteRelationalRepository implements CheckoutQ
         if (TradeMyBatisSupport.isBlank(quoteId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             String consumedOrderId = session.getMapper(CheckoutQuoteMapper.class)
                     .selectConsumedOrderIdById(quoteId);
             return Optional.ofNullable(TradeMyBatisSupport.emptyToNull(consumedOrderId));
@@ -111,7 +110,7 @@ public final class MyBatisCheckoutQuoteRelationalRepository implements CheckoutQ
         CheckoutQuoteRow header = toHeaderRow(quote, TradeMyBatisSupport.toUtcDateTime(createdAt));
         List<CheckoutQuoteLineRow> lineRows = toLineRows(quote);
         List<CheckoutQuoteBoundVersionRow> boundRows = toBoundVersionRows(quote);
-        txManager.inWriteSession(session -> {
+        TradeMyBatisSupport.inWriteSession(tx, session -> {
             CheckoutQuoteMapper mapper = session.getMapper(CheckoutQuoteMapper.class);
             mapper.insertQuote(header);
             if (!lineRows.isEmpty()) {
@@ -138,7 +137,7 @@ public final class MyBatisCheckoutQuoteRelationalRepository implements CheckoutQ
             throw new BusinessException(QuotationErrorCode.INVALID_QUOTE_BINDING);
         }
         TradeMyBatisSupport.requireValidExpectedVersion(expectedVersion);
-        txManager.inWriteSession(session -> {
+        TradeMyBatisSupport.inWriteSession(tx, session -> {
             int affected = session.getMapper(CheckoutQuoteMapper.class)
                     .markConsumedOptimistic(quoteId, consumedOrderId, expectedVersion);
             if (affected == 0) {
@@ -157,7 +156,7 @@ public final class MyBatisCheckoutQuoteRelationalRepository implements CheckoutQ
             return KeysetPage.empty();
         }
         LocalDateTime cursorTime = TradeMyBatisSupport.toUtcDateTime(beforeCreatedAt);
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             CheckoutQuoteMapper mapper = session.getMapper(CheckoutQuoteMapper.class);
             int fetchSize = checkedLimit + 1;
             List<CheckoutQuoteRow> rawRows = withCursor
@@ -174,7 +173,7 @@ public final class MyBatisCheckoutQuoteRelationalRepository implements CheckoutQ
         }
         int checkedLimit = TradeMyBatisSupport.validateLimit(limit);
         LocalDateTime cutoffUtc = TradeMyBatisSupport.toUtcDateTime(cutoff);
-        return txManager.inWriteSession(session -> session.getMapper(CheckoutQuoteMapper.class)
+        return TradeMyBatisSupport.inWriteSession(tx, session -> session.getMapper(CheckoutQuoteMapper.class)
                 .deleteExpiredUnconsumedBefore(cutoffUtc, checkedLimit));
     }
 

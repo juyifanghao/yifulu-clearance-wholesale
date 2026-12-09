@@ -1,5 +1,6 @@
 package com.yifulu.market.infrastructure.mybatis.fulfillment;
 
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -12,8 +13,10 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.ibatis.session.SqlSession;
 
 /**
  * 履约、售后与发票关系型仓储共用的参数校验、游标规范、UTC 时间转换与 MySQL 异常受控翻译工具。
@@ -30,6 +33,17 @@ final class FulfillmentSqlErrors {
             Pattern.CASE_INSENSITIVE);
 
     private FulfillmentSqlErrors() {
+    }
+
+    static <T> T writeInTransaction(
+            SpringMyBatisTx tx,
+            Function<SqlSession, T> writer,
+            Function<RuntimeException, RuntimeException> errorTranslator) {
+        try {
+            return tx.inRepeatableReadTransaction(writer);
+        } catch (RuntimeException ex) {
+            throw errorTranslator.apply(ex);
+        }
     }
 
     static int requirePageLimit(int limit) {

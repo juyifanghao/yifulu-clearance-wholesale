@@ -13,7 +13,7 @@ import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Clock;
@@ -32,26 +32,25 @@ import org.apache.ibatis.session.SqlSessionFactory;
 public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRelationalRepository {
     private static final String TABLE_NAME = "trade_order";
 
-    private final TradeTransactionManager txManager;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
     private final Clock clock;
 
     public MyBatisTradeOrderRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this(new TradeTransactionManager(sessionFactory), cryptoSupport, Clock.systemUTC());
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport, Clock.systemUTC());
     }
 
     public MyBatisTradeOrderRelationalRepository(
-            TradeTransactionManager txManager, FieldCryptoSupport cryptoSupport) {
-        this(txManager, cryptoSupport, Clock.systemUTC());
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
+        this(tx, cryptoSupport, Clock.systemUTC());
     }
 
     public MyBatisTradeOrderRelationalRepository(
-            TradeTransactionManager txManager, FieldCryptoSupport cryptoSupport, Clock clock) {
-        this.txManager = Objects.requireNonNull(txManager, "txManager");
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport, Clock clock) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         this.clock = Objects.requireNonNull(clock, "clock");
-        MyBatisConfigurationGuard.verify(txManager.sessionFactory());
     }
 
     @Override
@@ -59,7 +58,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         if (TradeMyBatisSupport.isBlank(orderId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             return assembleSingle(mapper, mapper.selectById(orderId));
         });
@@ -67,7 +66,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
 
     @Override
     public Optional<TradeOrder> findByIdForUpdate(String orderId) {
-        return txManager.inActiveWriteSession(session -> {
+        return TradeMyBatisSupport.inActiveWriteSession(tx, session -> {
             if (TradeMyBatisSupport.isBlank(orderId)) {
                 return Optional.empty();
             }
@@ -81,7 +80,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         if (TradeMyBatisSupport.isBlank(orderId) || TradeMyBatisSupport.isBlank(merchantId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             return assembleSingle(mapper, mapper.selectByIdAndMerchantId(orderId, merchantId));
         });
@@ -92,7 +91,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         if (TradeMyBatisSupport.isBlank(orderId) || TradeMyBatisSupport.isBlank(ownerId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             return assembleSingle(mapper, mapper.selectByIdAndOwnerId(orderId, ownerId));
         });
@@ -103,7 +102,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         if (TradeMyBatisSupport.isBlank(sourceQuoteId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             return assembleSingle(mapper, mapper.selectBySourceQuoteId(sourceQuoteId));
         });
@@ -116,7 +115,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         if (phoneBidx == null) {
             return List.of();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             List<TradeOrderRow> headers = mapper.selectByPhoneBidx(phoneBidx, checkedLimit);
             return assembleBatch(mapper, headers);
@@ -139,7 +138,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         LocalDateTime now = TradeMyBatisSupport.nowUtc(clock);
         TradeOrderRow header = toHeaderRow(order, sourceQuoteId, paidAt, now);
         List<TradeOrderLineRow> lineRows = toLineRows(order);
-        txManager.inWriteSession(session -> {
+        TradeMyBatisSupport.inWriteSession(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             mapper.insertOrder(header);
             mapper.insertOrderLines(lineRows);
@@ -159,7 +158,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         LocalDateTime now = TradeMyBatisSupport.nowUtc(clock);
         LocalDateTime paidAtUtc = TradeMyBatisSupport.toUtcDateTime(paidAt);
         List<TradeOrderLineRow> lineRows = toLineRows(order);
-        txManager.inWriteSession(session -> {
+        TradeMyBatisSupport.inWriteSession(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             int affected = mapper.updateOrderOptimistic(
                     order.id(),
@@ -201,7 +200,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
             return KeysetPage.empty();
         }
         LocalDateTime cursorTime = TradeMyBatisSupport.toUtcDateTime(beforeCreatedAt);
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             List<TradeOrderRow> headers = fetchMerchantRows(
                     mapper, merchantId, state, withCursor, cursorTime, beforeId, checkedLimit + 1);
@@ -218,7 +217,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
             return KeysetPage.empty();
         }
         LocalDateTime cursorTime = TradeMyBatisSupport.toUtcDateTime(beforeCreatedAt);
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             List<TradeOrderRow> headers = fetchOwnerRows(
                     mapper, ownerId, state, withCursor, cursorTime, beforeId, checkedLimit + 1);
@@ -235,7 +234,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         int checkedLimit = TradeMyBatisSupport.validateLimit(limit);
         boolean withCursor = TradeMyBatisSupport.hasCursor(beforeCreatedAt, beforeId);
         LocalDateTime cursorTime = TradeMyBatisSupport.toUtcDateTime(beforeCreatedAt);
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             int fetchSize = checkedLimit + 1;
             List<TradeOrderRow> headers = withCursor
@@ -252,7 +251,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         }
         int checkedLimit = TradeMyBatisSupport.validateLimit(limit);
         LocalDateTime nowUtc = TradeMyBatisSupport.toUtcDateTime(now);
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             List<TradeOrderRow> headers = mapper.selectExpiredPendingOrders(
                     TradeOrderState.PENDING_PAYMENT.name(), nowUtc, checkedLimit);
@@ -268,7 +267,7 @@ public final class MyBatisTradeOrderRelationalRepository implements TradeOrderRe
         }
         LocalDateTime fromUtc = TradeMyBatisSupport.toUtcDateTime(fromInclusive);
         LocalDateTime toUtc = TradeMyBatisSupport.toUtcDateTime(toExclusive);
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             TradeOrderMapper mapper = session.getMapper(TradeOrderMapper.class);
             PaidOrderSummaryRow row = TradeMyBatisSupport.isBlank(merchantIdOrNull)
                     ? mapper.selectPlatformPaidOrdersSummary(fromUtc, toUtc)

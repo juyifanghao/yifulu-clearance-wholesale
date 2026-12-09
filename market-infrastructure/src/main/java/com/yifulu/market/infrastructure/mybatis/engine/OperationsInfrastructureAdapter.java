@@ -11,6 +11,7 @@ import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisSessionRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisCommandReceiptRelationalRepository;
@@ -65,23 +66,23 @@ final class OperationsInfrastructureAdapter implements SubdomainAggregateAdapter
     private final RelationalBatchHydrator batchHydrator;
 
     OperationsInfrastructureAdapter(
-            TransactionBoundSqlSessionFactory boundFactory,
+            SpringMyBatisTx tx,
             FieldCryptoSupport cryptoSupport,
             Clock clock,
             RelationalBatchHydrator batchHydrator) {
-        Objects.requireNonNull(boundFactory, "boundFactory");
+        Objects.requireNonNull(tx, "tx");
         Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         Objects.requireNonNull(clock, "clock");
         this.batchHydrator = Objects.requireNonNull(batchHydrator, "batchHydrator");
-        this.sessions = new MyBatisSessionRelationalRepository(boundFactory, clock);
-        this.evidences = new MyBatisEvidenceRelationalRepository(boundFactory);
-        this.reviewRecords = new MyBatisReviewRecordRelationalRepository(boundFactory, cryptoSupport);
-        this.reconciliations = new MyBatisReconciliationRelationalRepository(boundFactory, cryptoSupport);
-        this.commandReceipts = new MyBatisCommandReceiptRelationalRepository(boundFactory, cryptoSupport);
-        this.outboxEvents = new MyBatisOutboxEventRelationalRepository(boundFactory);
-        this.inboxEntries = new MyBatisInboxEntryRelationalRepository(boundFactory);
-        this.auditLogs = new MyBatisAuditLogRelationalRepository(boundFactory);
-        this.schedulerLeases = new MyBatisSchedulerLeaseRelationalRepository(boundFactory);
+        this.sessions = new MyBatisSessionRelationalRepository(tx, clock);
+        this.evidences = new MyBatisEvidenceRelationalRepository(tx);
+        this.reviewRecords = new MyBatisReviewRecordRelationalRepository(tx, cryptoSupport);
+        this.reconciliations = new MyBatisReconciliationRelationalRepository(tx, cryptoSupport);
+        this.commandReceipts = new MyBatisCommandReceiptRelationalRepository(tx, cryptoSupport);
+        this.outboxEvents = new MyBatisOutboxEventRelationalRepository(tx);
+        this.inboxEntries = new MyBatisInboxEntryRelationalRepository(tx);
+        this.auditLogs = new MyBatisAuditLogRelationalRepository(tx);
+        this.schedulerLeases = new MyBatisSchedulerLeaseRelationalRepository(tx);
     }
 
     @Override

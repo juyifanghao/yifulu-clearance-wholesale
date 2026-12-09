@@ -3,14 +3,13 @@ package com.yifulu.market.infrastructure.mybatis.merchant;
 import com.yifulu.market.domain.merchant.adapter.repository.StorefrontRelationalRepository;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
@@ -24,14 +23,19 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
     private static final String COL_SERVICE_PHONE = "service_phone_enc";
     private static final String COL_PICKUP_ADDRESS = "pickup_address_enc";
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisStorefrontRelationalRepository(
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisStorefrontRelationalRepository(
+            SpringMyBatisTx tx,
+            FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -40,10 +44,10 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
         if (merchantId == null || merchantId.isBlank()) {
             return Optional.empty();
         }
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inSingleRead(session -> {
             StorefrontRow row = session.getMapper(StorefrontMapper.class).selectByMerchantId(merchantId.strip());
             return row == null ? Optional.empty() : Optional.of(toDomain(row));
-        }
+        });
     }
 
     @Override
@@ -67,8 +71,8 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
             String pickupAddressEnc,
             LocalDateTime updatedAtUtc) {
         MerchantSqlErrors.requireInitialVersion(storefront.version());
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            try {
+        try {
+            tx.inWriteTransaction(session -> {
                 session.getMapper(StorefrontMapper.class).insertStorefront(
                         storefront.merchantId(),
                         storefront.version(),
@@ -79,11 +83,10 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
                         servicePhoneEnc,
                         pickupAddressEnc,
                         updatedAtUtc);
-                session.commit();
-            } catch (RuntimeException ex) {
-                session.rollback();
-                throw MerchantSqlErrors.translate(ex, CommonErrorCode.VERSION_CONFLICT, List.of());
-            }
+                return null;
+            });
+        } catch (RuntimeException ex) {
+            throw MerchantSqlErrors.translate(ex, CommonErrorCode.VERSION_CONFLICT, List.of());
         }
     }
 
@@ -94,8 +97,8 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
             String pickupAddressEnc,
             LocalDateTime updatedAtUtc) {
         MerchantSqlErrors.requireNextVersion(storefront.version(), expectedVersion);
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            try {
+        try {
+            tx.inWriteTransaction(session -> {
                 int updated = session.getMapper(StorefrontMapper.class).updateStorefrontOptimistic(
                         storefront.merchantId(),
                         storefront.shopName(),
@@ -106,11 +109,10 @@ public final class MyBatisStorefrontRelationalRepository implements StorefrontRe
                         updatedAtUtc,
                         expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
-                session.commit();
-            } catch (RuntimeException ex) {
-                session.rollback();
-                throw MerchantSqlErrors.translate(ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, List.of());
-            }
+                return null;
+            });
+        } catch (RuntimeException ex) {
+            throw MerchantSqlErrors.translate(ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, List.of());
         }
     }
 

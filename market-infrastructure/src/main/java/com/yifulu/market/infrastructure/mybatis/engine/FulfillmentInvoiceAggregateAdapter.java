@@ -8,6 +8,7 @@ import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisAfterSalesCaseRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisFulfillmentDispatchRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.fulfillment.MyBatisInvoiceProfileRelationalRepository;
@@ -47,18 +48,18 @@ final class FulfillmentInvoiceAggregateAdapter implements SubdomainAggregateAdap
     private final RelationalBatchHydrator batchHydrator;
 
     FulfillmentInvoiceAggregateAdapter(
-            TransactionBoundSqlSessionFactory boundFactory,
+            SpringMyBatisTx tx,
             FieldCryptoSupport cryptoSupport,
             RelationalBatchHydrator batchHydrator) {
-        Objects.requireNonNull(boundFactory, "boundFactory");
+        Objects.requireNonNull(tx, "tx");
         Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         this.batchHydrator = Objects.requireNonNull(batchHydrator, "batchHydrator");
-        this.dispatches = new MyBatisFulfillmentDispatchRelationalRepository(boundFactory, cryptoSupport);
-        this.shipments = new MyBatisShipmentRelationalRepository(boundFactory, cryptoSupport);
-        this.wechatShippingSyncs = new MyBatisWechatShippingSyncRelationalRepository(boundFactory, cryptoSupport);
-        this.afterSalesCases = new MyBatisAfterSalesCaseRelationalRepository(boundFactory);
-        this.invoiceProfiles = new MyBatisInvoiceProfileRelationalRepository(boundFactory, cryptoSupport);
-        this.invoiceRequests = new MyBatisInvoiceRequestRelationalRepository(boundFactory, cryptoSupport);
+        this.dispatches = new MyBatisFulfillmentDispatchRelationalRepository(tx, cryptoSupport);
+        this.shipments = new MyBatisShipmentRelationalRepository(tx, cryptoSupport);
+        this.wechatShippingSyncs = new MyBatisWechatShippingSyncRelationalRepository(tx, cryptoSupport);
+        this.afterSalesCases = new MyBatisAfterSalesCaseRelationalRepository(tx);
+        this.invoiceProfiles = new MyBatisInvoiceProfileRelationalRepository(tx, cryptoSupport);
+        this.invoiceRequests = new MyBatisInvoiceRequestRelationalRepository(tx, cryptoSupport);
     }
 
     @Override

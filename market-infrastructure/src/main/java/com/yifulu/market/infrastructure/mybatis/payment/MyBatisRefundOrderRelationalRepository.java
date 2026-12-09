@@ -10,7 +10,7 @@ import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -43,13 +43,17 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
             "uk_refund_wx_out_refund_no",
             "wx_out_refund_no");
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisRefundOrderRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisRefundOrderRelationalRepository(
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -59,7 +63,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         if (normalizedId == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             RefundOrderRow row = session.getMapper(RefundOrderMapper.class).selectById(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
@@ -74,7 +78,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         if (normalizedId == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             RefundOrderRow row = session.getMapper(RefundOrderMapper.class).selectByIdForUpdate(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
@@ -90,7 +94,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         if (normalizedId == null || normalizedMerchant == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             RefundOrderRow row = session.getMapper(RefundOrderMapper.class)
                     .selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             if (row == null
@@ -109,7 +113,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         if (normalizedId == null || normalizedOwner == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             RefundOrderRow row = session.getMapper(RefundOrderMapper.class)
                     .selectByIdAndOwnerId(normalizedId, normalizedOwner);
             if (row == null
@@ -127,7 +131,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         if (normalizedOrderId == null) {
             return List.of();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             List<RefundOrderRow> rows = session.getMapper(RefundOrderMapper.class)
                     .selectByOrderId(normalizedOrderId);
             var items = new ArrayList<RefundOrder>(rows.size());
@@ -147,7 +151,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         if (normalizedPaymentId == null) {
             return List.of();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             List<RefundOrderRow> rows = session.getMapper(RefundOrderMapper.class)
                     .selectByPaymentIdAndState(normalizedPaymentId, state.name());
             var items = new ArrayList<RefundOrder>(rows.size());
@@ -166,7 +170,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         if (normalizedOutNo == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             RefundOrderRow row = session.getMapper(RefundOrderMapper.class)
                     .selectByWxOutRefundNo(normalizedOutNo);
             if (row == null || !normalizedOutNo.equals(row.wxOutRefundNo())) {
@@ -182,7 +186,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         if (normalizedBidx == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             RefundOrderRow row = session.getMapper(RefundOrderMapper.class)
                     .selectByProviderClaimBidx(normalizedBidx);
             if (row == null || !normalizedBidx.equals(row.providerClaimBidx())) {
@@ -201,7 +205,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         String resolvedProviderNo = PaymentSqlErrors.normalizeNullable(refund.providerRefundNo());
         String resolvedClaimBidx = resolveProviderClaimBidx(refund, resolvedProviderNo, providerClaimBidx);
         try {
-            PaymentSqlSessionContext.executeWrite(sessionFactory, session -> {
+            tx.inRepeatableReadTransaction(session -> {
                 session.getMapper(RefundOrderMapper.class).insertRefundOrder(
                         id,
                         refund.version(),
@@ -240,7 +244,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         String resolvedProviderNo = PaymentSqlErrors.normalizeNullable(refund.providerRefundNo());
         String resolvedClaimBidx = resolveProviderClaimBidx(refund, resolvedProviderNo, providerClaimBidx);
         try {
-            PaymentSqlSessionContext.executeWrite(sessionFactory, session -> {
+            tx.inRepeatableReadTransaction(session -> {
                 RefundOrderMapper mapper = session.getMapper(RefundOrderMapper.class);
                 int updated = normalizedWxOutNo == null
                         ? executePlainOptimisticUpdate(
@@ -268,7 +272,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         String normalizedMerchant = PaymentSqlErrors.requireNonBlank(merchantId, "merchantId");
         Objects.requireNonNull(state, "state");
         int pageSize = PaymentSqlErrors.requirePageLimit(limit);
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             RefundOrderMapper mapper = session.getMapper(RefundOrderMapper.class);
             List<RefundOrderRow> fetched = cursor == null
                     ? mapper.selectByMerchantFirstPage(normalizedMerchant, state.name(), pageSize + 1)
@@ -288,7 +292,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
         String normalizedOwner = PaymentSqlErrors.requireNonBlank(ownerId, "ownerId");
         Objects.requireNonNull(state, "state");
         int pageSize = PaymentSqlErrors.requirePageLimit(limit);
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             RefundOrderMapper mapper = session.getMapper(RefundOrderMapper.class);
             List<RefundOrderRow> fetched = cursor == null
                     ? mapper.selectByOwnerFirstPage(normalizedOwner, state.name(), pageSize + 1)
@@ -311,7 +315,7 @@ public final class MyBatisRefundOrderRelationalRepository implements RefundOrder
                 : PaymentSqlErrors.requireNonBlank(merchantIdOrNull, "merchantId");
         LocalDateTime fromUtc = PaymentSqlErrors.toUtcDateTime(fromInclusive);
         LocalDateTime toUtc = PaymentSqlErrors.toUtcDateTime(toExclusive);
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             RefundOrderMapper mapper = session.getMapper(RefundOrderMapper.class);
             RefundWindowSummaryRow row = merchantId != null
                     ? mapper.summarizeMerchantSucceededByWindow(

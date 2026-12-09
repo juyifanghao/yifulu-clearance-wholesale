@@ -2,12 +2,10 @@ package com.yifulu.market.infrastructure.mybatis.engine;
 
 import com.yifulu.market.domain.shared.UnitOfWork.PiiEncryptionStatus;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
-import org.apache.ibatis.session.SqlSession;
-import org.apache.ibatis.session.SqlSessionFactory;
-import org.apache.ibatis.session.TransactionIsolationLevel;
 
 /**
  * V1–V4 关系表字段级 PII 加密状态统计与在线密钥轮换执行器。
@@ -24,15 +22,15 @@ final class RelationalPiiRotationService {
     private static final int SENSITIVE_TABLE_COUNT = countDistinctSensitiveTables();
     private static final int MAX_PAGE_SIZE = 200;
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCipher fieldCipher;
     private final boolean allowPlaintextRead;
 
     RelationalPiiRotationService(
-            SqlSessionFactory sessionFactory,
+            SpringMyBatisTx tx,
             FieldCipher fieldCipher,
             boolean allowPlaintextRead) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.fieldCipher = Objects.requireNonNull(fieldCipher, "fieldCipher");
         this.allowPlaintextRead = allowPlaintextRead;
     }
@@ -43,26 +41,23 @@ final class RelationalPiiRotationService {
 
     PiiEncryptionStatus status() {
         String activePrefixPattern = buildActivePrefixPattern();
-        long unencryptedTotal = 0L;
-        long staleKeyTotal = 0L;
-        try (SqlSession session = sessionFactory.openSession(TransactionIsolationLevel.REPEATABLE_READ)) {
-            try {
-                RelationalEnginePiiMapper mapper = session.getMapper(RelationalEnginePiiMapper.class);
-                for (PiiEncryptedColumn column : PiiEncryptedColumn.values()) {
-                    PiiStatusCountRow counts = mapper.countPiiColumnStatus(column, activePrefixPattern);
-                    if (counts != null) {
-                        unencryptedTotal = Math.addExact(unencryptedTotal, counts.unencryptedCount());
-                        staleKeyTotal = Math.addExact(staleKeyTotal, counts.staleKeyCount());
-                    }
+        long[] totals = tx.inReadSnapshot(session -> {
+            long unencryptedTotal = 0L;
+            long staleKeyTotal = 0L;
+            RelationalEnginePiiMapper mapper = session.getMapper(RelationalEnginePiiMapper.class);
+            for (PiiEncryptedColumn column : PiiEncryptedColumn.values()) {
+                PiiStatusCountRow counts = mapper.countPiiColumnStatus(column, activePrefixPattern);
+                if (counts != null) {
+                    unencryptedTotal = Math.addExact(unencryptedTotal, counts.unencryptedCount());
+                    staleKeyTotal = Math.addExact(staleKeyTotal, counts.staleKeyCount());
                 }
-            } finally {
-                session.rollback(true);
             }
-        }
+            return new long[]{unencryptedTotal, staleKeyTotal};
+        });
         return new PiiEncryptionStatus(
                 SENSITIVE_TABLE_COUNT,
-                unencryptedTotal,
-                staleKeyTotal,
+                totals[0],
+                totals[1],
                 fieldCipher.activeKeyId(),
                 allowPlaintextRead);
     }
@@ -93,19 +88,24 @@ final class RelationalPiiRotationService {
         int updated = 0;
         int pageSize = Math.min(Math.max(remainingLimit, 32), MAX_PAGE_SIZE);
         while (updated < remainingLimit) {
-            List<PiiColumnRow> batch;
-            try (SqlSession session = sessionFactory.openSession(false)) {
+            String startCursor = cursorPk;
+            int budget = remainingLimit - updated;
+            BatchResult<PiiColumnRow> step = tx.inWriteTransaction(session -> {
                 RelationalEnginePiiMapper mapper = session.getMapper(RelationalEnginePiiMapper.class);
-                batch = mapper.selectStalePiiColumnBatch(column, activePrefixPattern, cursorPk, pageSize);
+                List<PiiColumnRow> batch = mapper.selectStalePiiColumnBatch(
+                        column, activePrefixPattern, startCursor, pageSize);
                 if (batch.isEmpty()) {
-                    session.rollback(true);
-                    break;
+                    return new BatchResult<>(batch, 0);
                 }
-                updated += applyStringPkUpdates(mapper, column, batch, remainingLimit - updated);
-                session.commit();
+                int count = applyStringPkUpdates(mapper, column, batch, budget);
+                return new BatchResult<>(batch, count);
+            });
+            if (step.rows().isEmpty()) {
+                break;
             }
-            cursorPk = batch.get(batch.size() - 1).primaryKey();
-            if (batch.size() < pageSize) {
+            updated += step.updated();
+            cursorPk = step.rows().get(step.rows().size() - 1).primaryKey();
+            if (step.rows().size() < pageSize) {
                 break;
             }
         }
@@ -140,24 +140,31 @@ final class RelationalPiiRotationService {
         int updated = 0;
         int pageSize = Math.min(Math.max(remainingLimit, 32), MAX_PAGE_SIZE);
         while (updated < remainingLimit) {
-            List<PiiMismatchColumnRow> batch;
-            try (SqlSession session = sessionFactory.openSession(false)) {
+            long startCursor = cursorId;
+            int budget = remainingLimit - updated;
+            BatchResult<PiiMismatchColumnRow> step = tx.inWriteTransaction(session -> {
                 RelationalEnginePiiMapper mapper = session.getMapper(RelationalEnginePiiMapper.class);
-                batch = mapper.selectStaleReconciliationMismatchBatch(activePrefixPattern, cursorId, pageSize);
+                List<PiiMismatchColumnRow> batch = mapper.selectStaleReconciliationMismatchBatch(
+                        activePrefixPattern, startCursor, pageSize);
                 if (batch.isEmpty()) {
-                    session.rollback(true);
-                    break;
+                    return new BatchResult<>(batch, 0);
                 }
-                updated += applyMismatchUpdates(mapper, batch, remainingLimit - updated);
-                session.commit();
+                int count = applyMismatchUpdates(mapper, batch, budget);
+                return new BatchResult<>(batch, count);
+            });
+            if (step.rows().isEmpty()) {
+                break;
             }
-            cursorId = batch.get(batch.size() - 1).rowId();
-            if (batch.size() < pageSize) {
+            updated += step.updated();
+            cursorId = step.rows().get(step.rows().size() - 1).rowId();
+            if (step.rows().size() < pageSize) {
                 break;
             }
         }
         return updated;
     }
+
+    private record BatchResult<R>(List<R> rows, int updated) {}
 
     private int applyMismatchUpdates(
             RelationalEnginePiiMapper mapper,
