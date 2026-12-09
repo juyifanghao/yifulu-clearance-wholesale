@@ -1,0 +1,34 @@
+package com.yifulu.market.api.dto;
+
+import java.util.List;
+
+/** 系统健康探测与公开功能开关响应（对应 {@code GET /api/health}）。 */
+public record HealthResponseDTO(
+        String status,
+        String storageStatus,
+        String diskStatus,
+        String schedulerStatus,
+        boolean liveMode,
+        boolean testPayments,
+        boolean bankTransfer,
+        BankPayeeDTO bankPayee,
+        boolean wechatLogin,
+        boolean wechatPayments,
+        boolean wechatPaySimulator,
+        String wechatPayMode,
+        boolean wechatShippingUpload,
+        boolean wechatShippingSimulator,
+        String wechatShippingMode,
+        String logisticsTrackingProvider,
+        boolean logisticsTrackingConfigured,
+        String waybillProvider,
+        boolean waybillConfigured,
+        List<String> enabledScenes,
+        List<String> allowedSellerTypes,
+        boolean pcStorefrontEnabled) implements HttpData {
+    public record BankPayeeDTO(
+            String accountName,
+            String bankBranch,
+            String accountNo,
+            boolean simulated) implements HttpData {}
+}

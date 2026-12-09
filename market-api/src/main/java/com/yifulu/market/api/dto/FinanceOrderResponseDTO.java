@@ -23,4 +23,4 @@ public record FinanceOrderResponseDTO(
         RefundBudgetResponseDTO refundBudget,
         Instant createdAt,
         Instant expiresAt,
-        String sellerType) implements HttpData {}
+        String sellerType) implements ClosedOrderResponseDTO {}

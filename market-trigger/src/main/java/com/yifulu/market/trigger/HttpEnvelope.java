@@ -1,12 +1,13 @@
 package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.HttpData;
-import java.util.Map;
 import com.yifulu.market.types.Codec;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.Objects;
 
 /** The JSON encoder only accepts success data with an explicit wire type or structural projection. */
-final class HttpEnvelope {
+public final class HttpEnvelope {
     private final Map<String, ?> fields;
 
     private HttpEnvelope(Map<String, ?> fields) {
@@ -56,6 +57,18 @@ final class HttpEnvelope {
 
     static String reviewSnapshot(Codec codec, String targetType, String raw) {
         return codec.encode(HistoricalSnapshot.review(codec, targetType, raw));
+    }
+
+    public static byte[] encodeHttpData(Codec codec, HttpData data) {
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(data, "data");
+        return codec.encode(data).getBytes(StandardCharsets.UTF_8);
+    }
+
+    public static byte[] encodeDto(Codec codec, Object dto) {
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(dto, "dto");
+        return codec.encode(dto).getBytes(StandardCharsets.UTF_8);
     }
 
     byte[] encode(Codec codec) {
