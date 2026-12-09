@@ -2,7 +2,11 @@ const ui = require("../../utils/ui");
 const { api, run } = ui;
 const { receiptQuantities } = require("../../utils/receipt");
 const { emptyInvoiceForm } = require("../../utils/invoice");
-const { decoratePayment, buildSnapshotView } = require("../../utils/orderView");
+const {
+  decoratePayment,
+  buildSnapshotView,
+  isOrderPaymentExpired,
+} = require("../../utils/orderView");
 const orderModel = require("../../utils/orderDetailModel");
 
 function settleCall(fn) {
@@ -39,6 +43,7 @@ Page({
     wechat: false,
     simulator: false,
     pickup: "",
+    payerNote: "",
   },
   onLoad(o) {
     this.setData({
@@ -176,6 +181,18 @@ Page({
       }),
     });
   },
+  onPayerNote(e) {
+    this.setData({ payerNote: (e && e.detail && e.detail.value) || "" });
+  },
+  blockIfOrderExpired() {
+    if (!isOrderPaymentExpired(this.data.order)) return false;
+    this.setData({
+      order: Object.assign({}, this.data.order, { payExpired: true }),
+      error: "订单支付时效已截止，请重新下单",
+      errorRef: "",
+    });
+    return true;
+  },
   toastNone(title) {
     if (typeof wx.showToast === "function") wx.showToast({ title, icon: "none" });
   },
@@ -249,6 +266,7 @@ Page({
     if (phone && typeof wx.makePhoneCall === "function") wx.makePhoneCall({ phoneNumber: phone });
   },
   simulatePay() {
+    if (this.blockIfOrderExpired()) return Promise.resolve();
     return this.runAndReload(async () => {
       if (!this.data.simulator) throw new Error("模拟微信支付未启用");
       const p = await this.ensurePaymentChannel(
@@ -265,6 +283,7 @@ Page({
     });
   },
   pay() {
+    if (this.blockIfOrderExpired()) return Promise.resolve();
     return this.runAndReload(async () => {
       const p = await this.ensurePaymentChannel("WECHAT", "当前订单已使用其他付款方式，无法切换");
       if (p.state === "SUCCEEDED") return;
@@ -300,18 +319,45 @@ Page({
     });
   },
   voucher() {
-    return this.runAndReload(async () => {
+    if (this.blockIfOrderExpired()) return Promise.resolve();
+    const check = orderModel.validateBankVoucherSubmission(
+      this.data.payerNote,
+      this.data.payment,
+    );
+    if (!check.ok) {
+      this.setData({ error: check.error, errorRef: "" });
+      return Promise.resolve();
+    }
+    let cancelled = false;
+    return run(this, async () => {
+      let prepared = null;
+      if (typeof api.pickImage === "function") {
+        try {
+          prepared = await api.pickImage();
+        } catch (err) {
+          if (orderModel.isWechatPayCancelError(err)) {
+            cancelled = true;
+            return;
+          }
+          throw err;
+        }
+      }
       const p = await this.ensurePaymentChannel(
         "BANK",
         "当前订单已使用其他付款方式，无法上传转账凭证",
       );
-      const e = await api.upload("PAYMENT");
+      const e = prepared
+        ? await api.upload("PAYMENT", prepared)
+        : await api.upload("PAYMENT");
       await api.command("payment.voucher", {
         paymentId: p.id,
         evidenceIds: [e.id],
-        payerNote: "买家上传银行转账回单",
+        payerNote: check.note || "买家上传银行转账回单",
       });
+      this.setData({ payerNote: "" });
       this.toastNone("凭证已提交，待审核");
+    }).then(() => {
+      if (!cancelled && !this.data.error) return this.load();
     });
   },
   cancel() {

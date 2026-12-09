@@ -144,6 +144,7 @@ Page({
       contextLoading: true,
       contextLoadFailed: false,
       listingUnavailable: false,
+      deliveryConflict: false,
       blockedReason: "",
       detailLoadError: "",
     });
@@ -171,6 +172,7 @@ Page({
         hasNegotiated,
         fulfillmentModes,
         deliveryMethods,
+        deliveryConflict,
       } = resolved;
       let shop = null;
       if (resolved.merchantId && failedCount === 0) {
@@ -201,7 +203,11 @@ Page({
         rawPoints,
       } = mergeShopDetails(resolved, shop);
       let method = this.data.method;
-      if (!deliveryMethods.includes(method)) method = deliveryMethods[0];
+      if (deliveryConflict) {
+        method = "";
+      } else if (!deliveryMethods.includes(method)) {
+        method = deliveryMethods[0];
+      }
       const { list, chosenId, selected } = normalizePickupPoints(
         rawPoints,
         this.data.pickupPointId,
@@ -220,6 +226,7 @@ Page({
         contextLoading: false,
         contextLoadFailed,
         listingUnavailable: false,
+        deliveryConflict: Boolean(deliveryConflict),
         blockedReason: "",
         detailLoadError,
         estGoodsText,
@@ -236,13 +243,14 @@ Page({
         pickupPointId: chosenId,
         selectedPickupPoint: selected,
         deliveryMethods,
-        allowShip: deliveryMethods.includes("SHIP"),
-        allowPickup: deliveryMethods.includes("PICKUP"),
+        allowShip: !deliveryConflict && deliveryMethods.includes("SHIP"),
+        allowPickup: !deliveryConflict && deliveryMethods.includes("PICKUP"),
         method,
-        quote: contextLoadFailed ? null : this.data.quote,
+        quote: contextLoadFailed || deliveryConflict ? null : this.data.quote,
       });
       if (
         !contextLoadFailed &&
+        !deliveryConflict &&
         !this.data.quote &&
         this.canAutoPreview() &&
         (!api.session || api.session())

@@ -54,6 +54,17 @@ function isPickupShipmentExpired(s, nowMs) {
   return Number.isFinite(expiresAtMs) && expiresAtMs <= currentMs;
 }
 
+function isOrderPaymentExpired(o, nowMs) {
+  if (!o || o.state !== "PENDING_PAYMENT") return false;
+  const rawDeadline = o.payDeadline || o.expiresAt;
+  if (rawDeadline == null) return false;
+  const trimmed = String(rawDeadline).trim();
+  if (!trimmed || trimmed === "—") return false;
+  const expiresAtMs = Date.parse(trimmed);
+  const currentMs = typeof nowMs === "number" ? nowMs : Date.now();
+  return Number.isFinite(expiresAtMs) && expiresAtMs <= currentMs;
+}
+
 function decorateShipment(s) {
   const isPickup = s.method === "PICKUP";
   const pickupExpired = isPickupShipmentExpired(s);
@@ -172,6 +183,7 @@ function decorateOrderDetail(o, orderShipments) {
     netInvoiceableText: money(netInvoiceableCents),
     createdText: ui.timeText(o.createdAt),
     payDeadlineText: ui.timeText(o.payDeadline || o.expiresAt),
+    payExpired: isOrderPaymentExpired(o),
     isPickup,
     deliveryBadge,
     pickupPointName: isPickup ? d.pickupPointName || "" : "",
@@ -298,6 +310,7 @@ module.exports = {
   calcOrderHeldRefundCents,
   decoratePayment,
   isPickupShipmentExpired,
+  isOrderPaymentExpired,
   decorateShipment,
   buildProgressSteps,
   decorateOrderDetail,

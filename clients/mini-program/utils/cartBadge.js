@@ -2,7 +2,7 @@
  * Cart badge cache, tab updates and single-listing cart changes.
  */
 const api = require("./api");
-const { stepQuantity } = require("./catalog");
+const { stepQuantity, resolveCartAddDelta } = require("./catalog");
 
 const CART_BADGE_KEY = "market.cart.badge";
 const CART_TAB_INDEX = 3;
@@ -159,9 +159,85 @@ function quickAddToCart(page, e, run, go) {
   });
 }
 
+/**
+ * 详情页加入进货车：先读取进货车现有数量并按商品步长对齐增量，避免奇步长累加触发 422。
+ * @param {any} item
+ * @param {number} requestedQty
+ * @returns {Promise<{ maxStock: boolean, cartCount?: number, delta: number, targetQty: number, adjusted: boolean }>}
+ */
+async function addDetailListingToCart(item, requestedQty) {
+  const id = item && item.id;
+  let existingQty = 0;
+  if (
+    id &&
+    item &&
+    item.scene === "WHOLESALE" &&
+    api &&
+    typeof api.request === "function"
+  ) {
+    try {
+      const cart = await api.request("/api/cart");
+      const items = (cart && Array.isArray(cart.items) && cart.items) || [];
+      let existing = items.find((it) => it && it.listingId === id);
+      if (!existing && cart && Array.isArray(cart.merchantGroups)) {
+        for (const g of cart.merchantGroups) {
+          const hit = ((g && g.lines) || []).find(
+            (l) => l && l.listingId === id,
+          );
+          if (hit) {
+            existing = hit;
+            break;
+          }
+        }
+      }
+      if (existing) existingQty = Number(existing.quantity) || 0;
+    } catch (ignored) {
+      // Optional pre-read: fall back to requested delta if /api/cart is unavailable.
+    }
+  }
+  const plan = resolveCartAddDelta(item, requestedQty, existingQty);
+  if (plan.status === "MAX_STOCK") {
+    if (typeof wx.showToast === "function") {
+      wx.showToast({ title: "已达最大可售库存", icon: "none" });
+    }
+    return {
+      maxStock: true,
+      delta: 0,
+      targetQty: plan.targetQty,
+      adjusted: false,
+    };
+  }
+  const nextCart = await api.command("cart.batchChange", {
+    items: [
+      {
+        listingId: id,
+        delta: plan.delta,
+        selected: true,
+      },
+    ],
+  });
+  const cartCount = syncCartBadge(nextCart);
+  if (typeof wx.showToast === "function") {
+    const unit = (item && (item.unitText || item.unit)) || "件";
+    wx.showToast(
+      plan.adjusted
+        ? { title: "已按步长加购至 " + plan.targetQty + unit, icon: "none" }
+        : { title: "已加入进货车", icon: "success" },
+    );
+  }
+  return {
+    maxStock: false,
+    cartCount,
+    delta: plan.delta,
+    targetQty: plan.targetQty,
+    adjusted: plan.adjusted,
+  };
+}
+
 module.exports = {
   getCartBadgeCount,
   syncCartBadge,
   refreshCartBadge,
   quickAddToCart,
+  addDetailListingToCart,
 };

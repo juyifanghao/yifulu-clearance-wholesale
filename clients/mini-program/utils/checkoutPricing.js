@@ -209,7 +209,13 @@ function showNoticeToast(title) {
 
 async function runCheckoutPreview(page, options, deps) {
   const { api, ui, buildDisclosureView, isListingUnavailableError } = deps;
-  if (page._unloaded || page._submitting || page.data.listingUnavailable || page.data.contextLoadFailed) {
+  if (
+    page._unloaded ||
+    page._submitting ||
+    page.data.listingUnavailable ||
+    page.data.deliveryConflict ||
+    page.data.contextLoadFailed
+  ) {
     return false;
   }
   if (page._previewTimer && typeof clearTimeout === "function") {

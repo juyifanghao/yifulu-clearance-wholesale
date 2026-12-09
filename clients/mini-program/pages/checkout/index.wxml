@@ -40,6 +40,15 @@
     </view>
   </view>
 
+  <view wx:elif="{{deliveryConflict}}" class="state-card">
+    <view class="state-title">配送方式冲突，无法合单结算</view>
+    <view class="muted">所选商品配送方式冲突（仅快递与仅自提不可合单），请返回进货单分批勾选结算</view>
+    <view class="state-action row-inline" style="justify-content:center">
+      <view class="btn btn-primary" bindtap="backCart">返回进货单分批结算</view>
+      <view wx:if="{{!fromCart}}" class="btn btn-ghost" bindtap="backPrev">返回上一页</view>
+    </view>
+  </view>
+
   <block wx:else="">
     <view wx:if="{{detailLoadError}}" class="note" bindtap="retryLoadContext">
       {{detailLoadError}} · 点击重试
@@ -83,14 +92,14 @@
       </block>
 
       <view class="label">{{method === 'PICKUP' ? '提货人' : '收货人'}}</view>
-      <input placeholder="姓名" value="{{receiver}}" data-field="receiver" bindinput="input" bindblur="autoPreview"/>
+      <input placeholder="姓名" value="{{receiver}}" data-field="receiver" maxlength="80" bindinput="input" bindblur="autoPreview"/>
 
       <view class="label">手机号</view>
-      <input type="number" placeholder="11 位手机号" value="{{phone}}" data-field="phone" bindinput="input" bindblur="autoPreview"/>
+      <input type="number" placeholder="11 位手机号" value="{{phone}}" data-field="phone" maxlength="40" bindinput="input" bindblur="autoPreview"/>
 
       <block wx:if="{{method === 'SHIP'}}">
         <view class="label">收货地址</view>
-        <textarea placeholder="省市区、街道与门牌号" value="{{address}}" data-field="address" bindinput="input" bindblur="autoPreview"/>
+        <textarea placeholder="省市区、街道与门牌号" value="{{address}}" data-field="address" maxlength="500" bindinput="input" bindblur="autoPreview"/>
       </block>
     </view>
 
@@ -225,8 +234,8 @@
           <view class="muted">{{method === 'PICKUP' ? '门店自提' : '快递物流'}}</view>
         </block>
       </view>
-      <button wx:if="{{negotiatedQuoteFailed && !quote}}" class="primary checkout-submit-btn" bindtap="fallbackToListingPrice" loading="{{busy}}" disabled="{{busy || listingUnavailable || contextLoading || contextLoadFailed || !previewItems.length}}">改按挂牌原价</button>
-      <button wx:else="" class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || pendingTx || listingUnavailable || contextLoading || contextLoadFailed || !previewItems.length}}">{{pendingTx ? '请先核对原订单' : (contextLoadFailed ? '请先重新加载' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单')))}}</button>
+      <button wx:if="{{negotiatedQuoteFailed && !quote}}" class="primary checkout-submit-btn" bindtap="fallbackToListingPrice" loading="{{busy}}" disabled="{{busy || listingUnavailable || deliveryConflict || contextLoading || contextLoadFailed || !previewItems.length}}">改按挂牌原价</button>
+      <button wx:else="" class="primary checkout-submit-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || pendingTx || listingUnavailable || deliveryConflict || contextLoading || contextLoadFailed || !previewItems.length}}">{{pendingTx ? '请先核对原订单' : (contextLoadFailed ? '请先重新加载' : (cartChangeNotice ? '确认变更并提交' : (priceDiffNotice ? '确认新价并提交' : '提交订单')))}}</button>
     </view>
   </block>
 </view>

@@ -130,6 +130,7 @@ async function runCheckoutSubmit(page, deps) {
     page._submitting ||
     page.data.busy ||
     page.data.listingUnavailable ||
+    page.data.deliveryConflict ||
     page.data.contextLoading ||
     page.data.contextLoadFailed ||
     page.data.detailLoadError
