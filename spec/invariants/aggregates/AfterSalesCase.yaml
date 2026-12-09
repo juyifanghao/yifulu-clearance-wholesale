@@ -151,20 +151,27 @@ transitions:
     trigger: AFTERSALES_WITHDRAW
     guard: 买家在退款发起前主动撤回并释放订单 RefundBudget
     source: market-case/src/main/java/com/yifulu/market/cases/AfterSalesCases.java:259-276
+  - from: APPLIED
+    to: DISPUTED
+    trigger_type: job
+    trigger: ReliabilityJobs.expire
+    timeout_transition: true
+    guard: now >= reviewDeadline 商家超期未初审，系统自动升级至平台仲裁并保持订单退款预算冻结
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:258-280
   - from: REJECTED
     to: CLOSED
     trigger_type: job
     trigger: ReliabilityJobs.expire
     timeout_transition: true
     guard: now >= reviewDeadline 申诉期届满自动关闭并释放订单 RefundBudget
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:222-267
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:225-295
   - from: RETURN_REQUIRED
     to: CLOSED
     trigger_type: job
     trigger: ReliabilityJobs.expire
     timeout_transition: true
     guard: 同意退货后超过 7 天未寄回（returnShipmentOverdue）自动关闭并释放订单 RefundBudget
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:222-267
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:225-295
   - from: REFUNDED
     to: REFUNDED
     trigger_type: command
@@ -182,9 +189,9 @@ exits:
       target: REJECTED
       mechanism: 商家调用 AFTERSALES_REVIEW(approve=false) 驳回申请进入买家申诉期
     timeout:
-      status: MISSING_EXIT
-      gap_id: GAP-AFTERSALES-01
-      reason: 虽然写入了 reviewDeadline，但 ReliabilityJobs.expire 未扫描 APPLIED 且 windowExpired 未覆盖 APPLIED，商家不审核将永久冻结订单退款预算
+      status: DEFINED
+      target: DISPUTED
+      mechanism: ReliabilityJobs.expire 扫描超期未初审的 APPLIED 售后单自动升级至 DISPUTED 交平台独立仲裁，保留退款预算冻结
     abandon:
       status: DEFINED
       target: CLOSED

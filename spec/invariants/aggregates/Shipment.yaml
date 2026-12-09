@@ -64,31 +64,31 @@ transitions:
     trigger_type: command
     trigger: SHIPMENT_RECEIVE
     guard: 买家按单调不减累计值部分签收快递包裹（received + inTransitRefunded < quantities）
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-258
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-246
   - from: SHIPPED
     to: RECEIVED
     trigger_type: command
     trigger: SHIPMENT_RECEIVE
     guard: 买家一次性签收全部剩余可签收件数（received + inTransitRefunded == quantities）
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-258
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-246
   - from: PARTIALLY_RECEIVED
     to: PARTIALLY_RECEIVED
     trigger_type: command
     trigger: SHIPMENT_RECEIVE
     guard: 买家再次增加部分签收累计值，但仍有剩余未签收件数（received + inTransitRefunded < quantities）
-    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:161-169
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:178-186
   - from: PARTIALLY_RECEIVED
     to: RECEIVED
     trigger_type: command
     trigger: SHIPMENT_RECEIVE
     guard: 买家补齐剩余件数签收
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-258
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-246
   - from: SHIPPED
     to: SHIPPED
     trigger_type: internal
     trigger: AfterSalesRefundFlow.applyShipmentRefundSettlement
     guard: 零签收包裹仅部分件数经在途仅退款结算（!settled），维持 SHIPPED
-    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:179-189
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:196-206
   - from: SHIPPED
     to: REFUNDED
     trigger_type: internal
@@ -100,7 +100,7 @@ transitions:
     trigger_type: internal
     trigger: AfterSalesRefundFlow.applyShipmentRefundSettlement
     guard: 已部分签收包裹的在途仅退款未结清全部剩余件数（!settled），维持 PARTIALLY_RECEIVED
-    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:179-189
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:196-206
   - from: PARTIALLY_RECEIVED
     to: RECEIVED
     trigger_type: internal
@@ -112,7 +112,7 @@ transitions:
     trigger_type: command
     trigger: SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND
     guard: 已退役的历史多包裹在途退款归属命令：保留独立仲裁鉴权与入参校验，业务层固定返回 HISTORICAL_REFUND_QUANTITY_EXCEEDED（不改变包裹状态）
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:261-279
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:249-267
   - from: READY
     to: READY
     trigger_type: command
@@ -136,19 +136,47 @@ transitions:
     trigger_type: internal
     trigger: AfterSalesRefundFlow.applyShipmentRefundSettlement
     guard: 自提单因买家未提货仅退款部分扣减（!nextQty.equals(received)），保留剩余可核销件数维持 READY
-    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:260-265
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:277-282
   - from: READY
     to: CANCELLED
     trigger_type: internal
     trigger: AfterSalesRefundFlow.applyShipmentRefundSettlement
     guard: 零核销自提单因买家未提货仅退款全量扣减（reduceOrCancelReadyPickup），清空提货码哈希并转 CANCELLED
-    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:230-266
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:247-283
   - from: READY
     to: RECEIVED
     trigger_type: internal
     trigger: AfterSalesRefundFlow.applyShipmentRefundSettlement
     guard: 已部分核销的自提单因剩余未提件数全部退款扣减，保留实际交接记录并收敛至 RECEIVED
-    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:260-265
+    source: market-domain/src/main/java/com/yifulu/market/domain/fulfillment/model/aggregate/Shipment.java:277-282
+  - from: SHIPPED
+    to: RECEIVED
+    trigger_type: job
+    trigger: ReliabilityJobs.expire
+    timeout_transition: true
+    guard: 快递包裹发出超过自动确认收货窗口（默认 15 天）且所属订单 ACTIVE、无在途售后与冻结预算，自动确认剩余未签收件数收敛为 RECEIVED
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:297-353
+  - from: PARTIALLY_RECEIVED
+    to: RECEIVED
+    trigger_type: job
+    trigger: ReliabilityJobs.expire
+    timeout_transition: true
+    guard: 部分签收快递包裹超过自动确认收货窗口（默认 15 天）且所属订单 ACTIVE、无在途售后与冻结预算，自动确认剩余未签收件数收敛为 RECEIVED
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:297-353
+  - from: READY
+    to: CANCELLED
+    trigger_type: job
+    trigger: ReliabilityJobs.expire
+    timeout_transition: true
+    guard: 门店自提单超过 pickupExpiresAt 且所属订单无在途售后冻结，零核销自提单自动取消、清空提货码哈希并释放订单未提配额
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:355-415
+  - from: READY
+    to: RECEIVED
+    trigger_type: job
+    trigger: ReliabilityJobs.expire
+    timeout_transition: true
+    guard: 门店自提单超过 pickupExpiresAt 且所属订单无在途售后冻结，已部分核销自提单释放剩余未提配额并按实收收敛为 RECEIVED
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:355-415
 exits:
   SHIPPED:
     success:
@@ -160,9 +188,9 @@ exits:
       target: REFUNDED
       mechanism: 丢件/未收到货走售后在途仅退款确认后转为 REFUNDED
     timeout:
-      status: MISSING_EXIT
-      gap_id: GAP-SHIPMENT-01
-      reason: 快递包裹发出后缺少超时自动确认收货任务，买家不签收将永久停留 SHIPPED
+      status: DEFINED
+      target: RECEIVED
+      mechanism: ReliabilityJobs.expire 扫描超过自动确认收货窗口（默认 15 天）且无在途售后的快递包裹自动确认收货至 RECEIVED
     abandon:
       status: DEFINED
       target: REFUNDED
@@ -177,9 +205,9 @@ exits:
       target: RECEIVED
       mechanism: 剩余未到件数经在途仅退款确认后收敛至 RECEIVED
     timeout:
-      status: MISSING_EXIT
-      gap_id: GAP-SHIPMENT-02
-      reason: 部分签收包裹的剩余件数缺少超时自动确认收货任务
+      status: DEFINED
+      target: RECEIVED
+      mechanism: ReliabilityJobs.expire 扫描超过自动确认收货窗口（默认 15 天）且无在途售后的部分签收包裹自动确认剩余件数至 RECEIVED
     abandon:
       status: DEFINED
       target: RECEIVED
@@ -194,9 +222,9 @@ exits:
       target: READY | CANCELLED | RECEIVED
       mechanism: 提货码过期拦截核销后由商家 SHIPMENT_EXTEND_PICKUP 延期，或经售后退款扣减至 CANCELLED / RECEIVED
     timeout:
-      status: MISSING_EXIT
-      gap_id: GAP-SHIPMENT-03
-      reason: 自提单 pickupExpiresAt 过期后无后台自动过期取消任务，永久停留 READY 直至延期或售后退款
+      status: DEFINED
+      target: CANCELLED | RECEIVED
+      mechanism: ReliabilityJobs.expire 扫描超过 pickupExpiresAt 且无在途售后的自提单，零核销自动取消（CANCELLED）或按实收收敛（RECEIVED）并释放订单未提配额
     abandon:
       status: DEFINED
       target: CANCELLED | RECEIVED

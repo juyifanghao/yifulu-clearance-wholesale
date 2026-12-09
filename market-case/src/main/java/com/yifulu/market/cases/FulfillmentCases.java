@@ -163,7 +163,7 @@ public final class FulfillmentCases {
                 quantities, Map.of(), details.carrier(), details.trackingNo(), details.pickupLocation(),
                 pickupExpiresAt, details.pickupCodeHash(), initialState.name(),
                 owner.mode(), owner.supplierId(), dispatchId, trackingSource, details.carrierCode(),
-                externalShipmentNo, 0, "", "", Map.of(), Set.of());
+                externalShipmentNo, 0, "", "", Map.of(), Set.of(), runtime.now());
         recording.insertShipment(shipment);
         tx.save(shippedOrder, order.version());
         eventJournal.emit(tx, actor,
@@ -241,19 +241,7 @@ public final class FulfillmentCases {
                                     && entry.getValue() != null
                                     && entry.getValue() > currentShipment.received().getOrDefault(entry.getKey(), 0)))
                         throw new BusinessException(TradeErrorCode.ORDER_NOT_ACTIVE);
-                    Shipment.Receipt receiptResult = currentShipment.receive(command.cumulative());
-                    if (receiptResult.shipment() == currentShipment)
-                        return currentShipment;
-                    TradeOrder updatedOrder = order.receiveDelta(
-                            receiptResult.delta(),
-                            currentShipment.id(),
-                            currentShipment.quantities(),
-                            currentShipment.received(),
-                            receiptResult.shipment().inTransitRefunded());
-                    tx.save(updatedOrder, order.version());
-                    tx.save(receiptResult.shipment(), currentShipment.version());
-                    eventJournal.emit(tx, buyer, OutboxEventType.GOODS_RECEIVED, receiptResult.shipment());
-                    return receiptResult.shipment();
+                    return applyExpressReceipt(tx, eventJournal, buyer, order, currentShipment, command.cumulative());
                 });
     }
 
@@ -318,5 +306,29 @@ public final class FulfillmentCases {
 
     public Shipment pickup(Actor pickupOperator, String key, ScalarRequests.Pickup command) {
         return pickupHandoverFlow.pickup(pickupOperator, key, command);
+    }
+
+    /** 快递包裹签收落账共享逻辑（供买家手动签收与超时自动确认收货共用，保证订单完成推进口径一致）。 */
+    static Shipment applyExpressReceipt(
+            Repository tx,
+            EventJournal eventJournal,
+            Actor actor,
+            TradeOrder order,
+            Shipment currentShipment,
+            Map<String, Integer> cumulative) {
+        Shipment.Receipt receiptResult = currentShipment.receive(cumulative);
+        if (receiptResult.shipment() == currentShipment) {
+            return currentShipment;
+        }
+        TradeOrder updatedOrder = order.receiveDelta(
+                receiptResult.delta(),
+                currentShipment.id(),
+                currentShipment.quantities(),
+                currentShipment.received(),
+                receiptResult.shipment().inTransitRefunded());
+        tx.save(updatedOrder, order.version());
+        tx.save(receiptResult.shipment(), currentShipment.version());
+        eventJournal.emit(tx, actor, OutboxEventType.GOODS_RECEIVED, receiptResult.shipment());
+        return receiptResult.shipment();
     }
 }

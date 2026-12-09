@@ -361,7 +361,7 @@ public interface ShipmentMapper {
                 #{pickupLocationEnc}, #{pickupExpiresAt}, #{pickupHash}, #{state}, #{fulfillmentMode},
                 #{supplierId}, #{dispatchId}, #{trackingSource}, #{carrierCode}, #{externalShipmentNo},
                 #{trackingCorrectionCount}, #{previousCarrier}, #{previousTrackingNo},
-                UTC_TIMESTAMP(3), UTC_TIMESTAMP(3)
+                COALESCE(#{createdAt}, UTC_TIMESTAMP(3)), UTC_TIMESTAMP(3)
             )
             """)
     int insertShipment(
@@ -385,7 +385,8 @@ public interface ShipmentMapper {
             @Param("externalShipmentNo") String externalShipmentNo,
             @Param("trackingCorrectionCount") int trackingCorrectionCount,
             @Param("previousCarrier") String previousCarrier,
-            @Param("previousTrackingNo") String previousTrackingNo);
+            @Param("previousTrackingNo") String previousTrackingNo,
+            @Param("createdAt") LocalDateTime createdAt);
 
     /** 写入单条包裹商品明细行。 */
     @Insert("""

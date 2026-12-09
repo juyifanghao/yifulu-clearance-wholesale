@@ -49,7 +49,7 @@ class ReturnShipmentDeadlineIT {
             assertEquals(approved.version() + 1, closed.version());
             assertEquals(1,
                     closed.timeline().stream().filter(e -> e.action().equals("RETURN_TIMEOUT_CLOSED")).count());
-            assertEquals("APPLIED", fixture.get(AfterSalesCase.class, pending.id()).state());
+            assertEquals("DISPUTED", fixture.get(AfterSalesCase.class, pending.id()).state());
             assertEquals(pending.allocation().total(),
                     fixture.get(TradeOrder.class, order.id()).refundBudget().held());
         });

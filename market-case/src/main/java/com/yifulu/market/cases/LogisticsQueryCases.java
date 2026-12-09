@@ -105,7 +105,7 @@ public final class LogisticsQueryCases {
                     shipment.trackingNo(),
                     tail,
                     order.delivery().address(),
-                    order.createdAt(),
+                    shipment.shippedAt() != null ? shipment.shippedAt() : order.createdAt(),
                     shipment.stateEnum() == ShipmentState.RECEIVED);
         });
         require(trackingConfigured(), FulfillmentErrorCode.LOGISTICS_TRACKING_NOT_CONFIGURED);

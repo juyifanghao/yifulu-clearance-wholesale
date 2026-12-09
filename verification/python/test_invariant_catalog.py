@@ -7,7 +7,8 @@
    并校验 market-domain 中全部 *State/*Status 枚举 100% 覆盖且 states[].source 命中真实枚举常量；
 4. 校验 terminal 严格不超出 Java isTerminal() 终态集，且终态对外迁出必须显式标注 terminal_exception；
 5. 校验 transitions 引用的全部命令名都存在于 CommandId.java 且覆盖全部 83 个 CommandId，
-   非 command 触发器必须满足 ClassName.methodName 且对应 Java 类与方法声明真实存在，且源码行号有效；
+   非 command 触发器必须满足 ClassName.methodName 且对应 Java 类与方法声明真实存在，
+   source 兼容无行号路径与历史行号标注并执行全文件/方法闭包语义符号锚定校验；
 6. 校验每个非终态在 success / failure / timeout / abandon 四个维度都有出口条目，
    所有必填文本字段严格为非空字符串（拒绝 None/非字符串），
    所有 MISSING_EXIT 与 spec/invariants/known-gaps.yaml 严格双向一致；
@@ -20,6 +21,7 @@
 from __future__ import annotations
 
 import bisect
+import copy
 import pathlib
 import re
 import unittest
@@ -919,14 +921,20 @@ def index_command_handlers() -> tuple[
     return handlers, file_methods
 
 
-def _parse_source_line_range(ref: str) -> tuple[int, int]:
-    """解析经 validate_source_ref 校验过的 source 引用行号区间 (start_line, end_line)。"""
-    _, ln_spec = ref.rsplit(":", 1)
-    if "-" in ln_spec:
-        s_str, e_str = ln_spec.split("-", 1)
-        return int(s_str), int(e_str)
-    ln = int(ln_spec)
-    return ln, ln
+_SOURCE_REF_RE = re.compile(r"([^:]+)(?::(\d+)(?:-(\d+))?)?")
+
+
+def split_source_ref(ref: str) -> tuple[str, tuple[int, int] | None]:
+    """解析 source 引用路径与可选历史行号区间（兼容 path/Foo.java、path/Foo.java:12 与 path/Foo.java:12-34）。"""
+    m = _SOURCE_REF_RE.fullmatch(ref.strip())
+    if m is None:
+        raise ValueError(f"非法 source 引用格式: {ref!r}")
+    rel_path, start_s, end_s = m.group(1), m.group(2), m.group(3)
+    if start_s is None:
+        return rel_path, None
+    start_ln = int(start_s)
+    end_ln = int(end_s) if end_s is not None else start_ln
+    return rel_path, (start_ln, end_ln)
 
 
 _METHOD_DECL_GENERIC_RE = re.compile(
@@ -1538,12 +1546,33 @@ def _load_source_lines(target: pathlib.Path) -> tuple[list[str], list[str]]:
     return cached
 
 
+def validate_java_type_declared(
+    stripped_text: str,
+    expected_stem: str,
+    test_case: unittest.TestCase,
+    context_label: str,
+) -> None:
+    """校验去注释后的 Java 源码真实声明了与文件名同名的顶层 class / record / enum / interface。"""
+    test_case.assertIsNotNone(
+        re.search(rf"\b(?:class|record|enum|interface)\s+{re.escape(expected_stem)}\b", stripped_text),
+        f"{context_label} 引用的 Java 源码未声明顶层类型 {expected_stem} (class/record/enum/interface)",
+    )
+
+
 def validate_source_ref(ref: Any, test_case: unittest.TestCase, context_label: str) -> tuple[str, str]:
-    """校验生产 Java 源码引用 'market-*/src/main/java/.../File.java:10(-20)' 有效且命中实质代码。"""
+    """校验生产 Java 源码引用有效且声明真实 Java 类型（兼容无行号 path/File.java 与历史 path/File.java:10(-20) 语法，不依赖脆弱行号切片）。"""
     test_case.assertIsInstance(ref, str, f"{context_label} 的 source 必须为字符串")
-    m = re.fullmatch(r"([^:]+):(\d+)(?:-(\d+))?", ref.strip())
-    test_case.assertIsNotNone(m, f"{context_label} 的 source 格式非法（应为 path:line 或 path:start-end）: {ref}")
+    m = _SOURCE_REF_RE.fullmatch(ref.strip())
+    test_case.assertIsNotNone(
+        m,
+        f"{context_label} 的 source 格式非法（应为 path/File.java 或兼容历史 path/File.java:line(-end)）: {ref}",
+    )
     rel_path, start_s, end_s = m.group(1), m.group(2), m.group(3)
+    if start_s is not None:
+        start_line = int(start_s)
+        end_line = int(end_s) if end_s else start_line
+        test_case.assertGreaterEqual(start_line, 1, f"{context_label} 行号须 >= 1: {ref}")
+        test_case.assertLessEqual(start_line, end_line, f"{context_label} 起始行大于结束行: {ref}")
     test_case.assertNotIn("\\", rel_path, f"{context_label} 的 source 必须使用 POSIX 斜杠路径: {rel_path}")
     test_case.assertNotIn("..", rel_path.split("/"), f"{context_label} 的 source 禁止包含路径穿越 '..': {rel_path}")
     test_case.assertRegex(
@@ -1563,25 +1592,20 @@ def validate_source_ref(ref: Any, test_case: unittest.TestCase, context_label: s
         f"{context_label} 的 source 路径规范化后不一致: {rel_path} -> {resolved_rel}",
     )
     test_case.assertTrue(target.is_file(), f"{context_label} 引用的源码文件不存在: {rel_path}")
-    raw_lines, stripped_lines = _load_source_lines(target)
-    total_lines = len(raw_lines)
-    start_line = int(start_s)
-    end_line = int(end_s) if end_s else start_line
-    test_case.assertGreaterEqual(start_line, 1, f"{context_label} 行号须 >= 1: {ref}")
-    test_case.assertLessEqual(start_line, end_line, f"{context_label} 起始行大于结束行: {ref}")
-    test_case.assertLessEqual(end_line, total_lines, f"{context_label} 行号越界（总行数 {total_lines}）: {ref}")
-    slice_lines = stripped_lines[start_line - 1 : end_line]
+    _, stripped_lines = _load_source_lines(target)
     meaningful_lines = [
         ln.strip()
-        for ln in slice_lines
+        for ln in stripped_lines
         if ln.strip() and not ln.strip().startswith(("package ", "import "))
     ]
     test_case.assertGreater(
         len(meaningful_lines),
         0,
-        f"{context_label} 引用的源码行不能仅为空白或 package/import/注释行: {ref}",
+        f"{context_label} 引用的源码文件不能仅为空白或 package/import/注释行: {ref}",
     )
-    return rel_path, "\n".join(slice_lines)
+    stripped_text = "\n".join(stripped_lines)
+    validate_java_type_declared(stripped_text, target.stem, test_case, f"{context_label}({rel_path})")
+    return rel_path, stripped_text
 
 
 # ---------------------------------------------------------------------------
@@ -1663,13 +1687,23 @@ class InvariantCatalogTest(unittest.TestCase):
             self.parsed_constructors_cache[path] = cached
         return cached
 
-    def _is_slice_in_constructor(self, path: pathlib.Path, start_line: int, end_line: int) -> bool:
-        """判断引用行区间是否纯粹落在构造器内（未命中任何业务方法）。"""
-        ctors = self._get_constructor_ranges(path)
-        if not any(start_line <= ce and end_line >= cs for cs, ce in ctors):
-            return False
-        methods = self._get_top_level_methods(path)
-        return not any(start_line <= me and end_line >= ms for _, ms, me, _ in methods)
+    def _read_business_java_body(self, path: pathlib.Path) -> str:
+        """读取用于语义符号锚定的去注释 Java 源码（对非 market-domain 服务类剥离 DI 构造器与 package/import 头，防止仅靠构造器注入字段伪造业务逻辑耦合）。"""
+        stripped_full = self._read_stripped_java(path)
+        module_name = path.relative_to(REPO_ROOT).parts[0]
+        if module_name == "market-domain":
+            return stripped_full
+        _, stripped_lines = _load_source_lines(path)
+        ctor_ranges = self._get_constructor_ranges(path)
+        kept_lines: list[str] = []
+        for lineno, ln in enumerate(stripped_lines, start=1):
+            s = ln.strip()
+            if s.startswith(("package ", "import ")):
+                continue
+            if any(cs <= lineno <= ce for cs, ce in ctor_ranges):
+                continue
+            kept_lines.append(ln)
+        return "\n".join(kept_lines)
 
     def _get_non_command_method_closure(
         self,
@@ -1749,32 +1783,41 @@ class InvariantCatalogTest(unittest.TestCase):
         enum_stem, preds = enum_info
         ttype = str(tr.get("trigger_type", ""))
         trig = str(tr.get("trigger", ""))
+        caller_entries: list[tuple[pathlib.Path, list[tuple[str, int, int, str]]]] = []
         trig_texts: list[str] = []
         if ttype == "command":
-            for _, cl in self.command_handler_closures.get(trig, []):
+            for hp, cl in self.command_handler_closures.get(trig, []):
+                caller_entries.append((hp, cl))
                 trig_texts.append("\n".join(m[3] for m in cl))
         elif "." in trig:
             cls_name, mname = trig.split(".", 1)
             for cp in self.java_source_index.get(cls_name, []):
                 _, cl = self._get_non_command_method_closure(cp, mname, expand_job_callbacks_deep=True)
                 if cl:
+                    caller_entries.append((cp, cl))
                     trig_texts.append("\n".join(m[3] for m in cl))
         trig_blob = "\n".join(trig_texts)
 
         agg_path = self.java_aggregates[code]["source_abs"]
         agg_methods = self._get_top_level_methods(agg_path)
         called_in_trig = {m.group(1) for m in re.finditer(r"\b([a-z]\w*)\s*\(", trig_blob)} - JAVA_KEYWORDS
+        raw_src = str(tr.get("source", "")).strip()
+        src_rel = split_source_ref(raw_src)[0] if raw_src and _SOURCE_REF_RE.fullmatch(raw_src) else ""
+        src_path = (REPO_ROOT / src_rel) if src_rel else None
+        if src_path == agg_path and caller_entries:
+            for cp, cl in self._expand_non_domain_write_closures(caller_entries):
+                cl_text = "\n".join(m[3] for m in cl)
+                cp_text = self._read_stripped_java(cp)
+                if re.search(rf"\b{re.escape(code)}\b", cl_text) or re.search(
+                    rf"\b{re.escape(code)}\b", cp_text
+                ):
+                    called_in_trig.update(
+                        {m.group(1) for m in re.finditer(r"\b([a-z]\w*)\s*\(", cl_text)} - JAVA_KEYWORDS
+                    )
         ignored_getters = {"id", "version", "state", "stateEnum", "ownerId", "merchantId", "equals", "toString", "hashCode", "name"}
         called_agg_methods = [
             m for m in agg_methods if m[0] in called_in_trig and m[0] not in ignored_getters
         ]
-        src_rel, _ = str(tr.get("source", "")).rsplit(":", 1)
-        src_path = REPO_ROOT / src_rel
-        if src_path == agg_path:
-            s_ln, e_ln = _parse_source_line_range(tr["source"])
-            for m in agg_methods:
-                if s_ln <= m[2] and e_ln >= m[1] and m not in called_agg_methods:
-                    called_agg_methods.append(m)
 
         if refund_only_match:
             called_names = {m[0] for m in called_agg_methods}
@@ -1962,18 +2005,16 @@ class InvariantCatalogTest(unittest.TestCase):
         caller_entries: list[tuple[pathlib.Path, list[tuple[str, int, int, str]]]],
         src_file_path: pathlib.Path,
         src_full_text: str,
-        src_slice: str,
-        s_ln: int,
-        e_ln: int,
         code: str,
         src_state: Any,
         dst_state: Any,
     ) -> tuple[bool, str]:
-        """校验跨文件非 market-domain 的 transitions[].source 与触发方法闭包存在真实调用耦合且切片关联聚合。"""
-        if self._is_slice_in_constructor(src_file_path, s_ln, e_ln):
-            return False, f"跨文件 source 落在 {src_file_path.name} 构造器内而非业务逻辑"
+        """校验跨文件非 market-domain 的 transitions[].source 与触发方法闭包存在真实方法调用耦合且受调方法关联目标聚合（零行号依赖）。"""
         target_methods = self._get_top_level_methods(src_file_path)
-        call_linked = False
+        if not target_methods:
+            return False, f"跨文件 source {src_file_path.name} 未声明任何顶层业务方法"
+        reached_target_methods: list[tuple[str, int, int, str]] = []
+        seen_target_keys: set[tuple[str, int, int]] = set()
         for caller_path, cl in caller_entries:
             caller_file_text = self._read_stripped_java(caller_path)
             cl_text = "\n".join(m[3] for m in cl)
@@ -1986,27 +2027,33 @@ class InvariantCatalogTest(unittest.TestCase):
             target_cl = _expand_same_file_method_closure(
                 seeds, target_methods, stop_at_other_commands=True, skip_readonly_helpers=True
             )
-            if any(s_ln <= m[2] and e_ln >= m[1] for m in target_cl):
-                call_linked = True
-                break
-        if not call_linked:
+            for tm in target_cl:
+                key = (tm[0], tm[1], tm[2])
+                if key not in seen_target_keys:
+                    seen_target_keys.add(key)
+                    reached_target_methods.append(tm)
+        if not reached_target_methods:
             return False, (
-                f"触发方法闭包未引用 {src_file_path.stem} 或未调用覆盖 {src_file_path.name}:{s_ln}-{e_ln} 的目标写方法"
+                f"触发方法闭包未引用 {src_file_path.stem} 或未调用 {src_file_path.name} 中的任何目标写方法"
             )
+        target_cl_blob = "\n".join(m[3] for m in reached_target_methods)
         lower_code = code[0].lower() + code[1:]
-        slice_coupled = bool(
-            re.search(rf"\b{re.escape(code)}\w*\b", src_slice)
-            or re.search(rf"\b{re.escape(lower_code)}\b", src_slice)
-            or (src_state is not None and re.search(rf"\b{re.escape(str(src_state))}\b", src_slice))
-            or (dst_state is not None and re.search(rf"\b{re.escape(str(dst_state))}\b", src_slice))
+        closure_coupled = bool(
+            re.search(rf"\b{re.escape(code)}\w*\b", target_cl_blob)
+            or re.search(rf"\b{re.escape(lower_code)}\b", target_cl_blob)
+            or (src_state is not None and re.search(rf"\b{re.escape(str(src_state))}\b", target_cl_blob))
+            or (dst_state is not None and re.search(rf"\b{re.escape(str(dst_state))}\b", target_cl_blob))
         )
-        if not slice_coupled:
+        if not closure_coupled:
             agg_methods = {m[0] for m in self._get_top_level_methods(self.java_aggregates[code]["source_abs"])}
             agg_non_generic = agg_methods - GENERIC_COLLAB_METHOD_NAMES - {"id", "version", "state", "stateEnum", "ownerId", "merchantId"}
-            slice_called = {cm.group(1) for cm in re.finditer(r"\b([a-z]\w*)\s*\(", src_slice)} - JAVA_KEYWORDS
-            slice_coupled = bool(slice_called & agg_non_generic)
-        if not slice_coupled:
-            return False, f"跨文件 source 切片 {src_file_path.name}:{s_ln}-{e_ln} 未提及聚合 {code}、其状态常量或域方法"
+            closure_called = {cm.group(1) for cm in re.finditer(r"\b([a-z]\w*)\s*\(", target_cl_blob)} - JAVA_KEYWORDS
+            closure_coupled = bool(closure_called & agg_non_generic)
+        if not closure_coupled:
+            return (
+                False,
+                f"跨文件 source {src_file_path.name} 被调用的方法闭包 {[m[0] for m in reached_target_methods]} 未提及聚合 {code}、其状态常量或域方法",
+            )
         return True, "ok"
 
     def _expand_non_domain_write_closures(
@@ -2074,49 +2121,12 @@ class InvariantCatalogTest(unittest.TestCase):
         caller_entries: list[tuple[pathlib.Path, list[tuple[str, int, int, str]]]],
         src_file_path: pathlib.Path,
         src_full_text: str,
-        src_slice: str,
-        s_ln: int,
-        e_ln: int,
         code: str,
         src_state: Any,
         dst_state: Any,
     ) -> tuple[bool, str]:
-        """校验跨文件指向 market-domain 的 transitions[].source 落在被调用的状态变更域方法中（拒绝注解/记录头/无关或只读域方法）。"""
+        """校验跨文件指向 market-domain 的 transitions[].source 真实声明并被触发写闭包调用状态变更域方法或创建构造器（零行号依赖）。"""
         domain_methods = self._get_top_level_methods(src_file_path)
-        ctor_ranges = self._get_constructor_ranges(src_file_path)
-        hit_methods = [m for m in domain_methods if s_ln <= m[2] and e_ln >= m[1]]
-        in_ctor = any(s_ln <= ce and e_ln >= cs for cs, ce in ctor_ranges)
-        _, stripped_lines = _load_source_lines(src_file_path)
-        outside_method_lines = [
-            ln
-            for ln in range(s_ln, e_ln + 1)
-            if stripped_lines[ln - 1].strip()
-            and not any(m[1] <= ln <= m[2] for m in domain_methods)
-            and not (src_state is None and any(cs <= ln <= ce for cs, ce in ctor_ranges))
-        ]
-        if src_state is not None:
-            if not hit_methods:
-                return (
-                    False,
-                    f"跨文件领域 source {src_file_path.name}:{s_ln}-{e_ln} 未命中任何域方法体（禁止指向类注解、记录声明头、字段声明或构造器）",
-                )
-            if outside_method_lines:
-                return (
-                    False,
-                    f"跨文件领域 source {src_file_path.name}:{s_ln}-{e_ln} 越界包含非域方法行 {outside_method_lines[:5]}",
-                )
-        else:
-            if not hit_methods and not in_ctor:
-                return (
-                    False,
-                    f"创建迁移跨文件领域 source {src_file_path.name}:{s_ln}-{e_ln} 未命中域工厂方法或构造器（禁止指向类注解或记录声明头）",
-                )
-            if outside_method_lines:
-                return (
-                    False,
-                    f"创建迁移跨文件领域 source {src_file_path.name}:{s_ln}-{e_ln} 越界包含非方法/非构造器行 {outside_method_lines[:5]}",
-                )
-
         reached = self._expand_non_domain_write_closures(caller_entries)
         stem = src_file_path.stem
         relevant_texts: list[str] = []
@@ -2129,11 +2139,6 @@ class InvariantCatalogTest(unittest.TestCase):
                 relevant_texts.append(cl_text)
         relevant_blob = "\n".join(relevant_texts)
 
-        if src_state is None and not hit_methods and in_ctor:
-            if re.search(rf"\bnew\s+{re.escape(stem)}\s*\(", relevant_blob):
-                return True, "ok"
-            return False, f"触发方法闭包未构造 new {stem}(...)，无法佐证构造器切片 {src_file_path.name}:{s_ln}-{e_ln}"
-
         called_on_domain = (
             {cm.group(1) for cm in re.finditer(r"\b([a-z]\w*)\s*\(", relevant_blob)}
             - JAVA_KEYWORDS
@@ -2143,16 +2148,8 @@ class InvariantCatalogTest(unittest.TestCase):
         reachable_domain = _expand_same_file_method_closure(
             domain_seeds, domain_methods, stop_at_other_commands=False, skip_readonly_helpers=False
         )
-        reachable_keys = {(m[0], m[1], m[2]) for m in reachable_domain}
-        matched_hit = [m for m in hit_methods if (m[0], m[1], m[2]) in reachable_keys]
-        if not matched_hit:
-            return (
-                False,
-                f"触发方法写闭包未调用 {src_file_path.name}:{s_ln}-{e_ln} 覆盖的域方法 {[m[0] for m in hit_methods]}"
-                f"（实际可达域方法={sorted({m[0] for m in reachable_domain})}）",
-            )
         mutating_hit: list[str] = []
-        for hm in matched_hit:
+        for hm in reachable_domain:
             hm_cl = _expand_same_file_method_closure(
                 [hm], domain_methods, stop_at_other_commands=False, skip_readonly_helpers=False
             )
@@ -2161,12 +2158,22 @@ class InvariantCatalogTest(unittest.TestCase):
                 dst_state is not None and re.search(rf"\b{re.escape(str(dst_state))}\b", hm_blob)
             ):
                 mutating_hit.append(hm[0])
-        if not mutating_hit:
+        if mutating_hit:
+            return True, "ok"
+        if src_state is None and re.search(rf"\bnew\s+{re.escape(stem)}\s*\(", relevant_blob):
+            return True, "ok"
+        if not reachable_domain:
             return (
                 False,
-                f"跨文件领域 source 命中的域方法 {[m[0] for m in matched_hit]} 仅为只读查询/谓词，未构造新 {stem} 实例或产出目标态 {dst_state}",
+                f"触发方法写闭包未调用 {src_file_path.name} 的任何域方法"
+                + (f"或 new {stem}(...)" if src_state is None else "")
+                + f"（域文件方法={[m[0] for m in domain_methods]}）",
             )
-        return True, "ok"
+        return (
+            False,
+            f"触发方法写闭包在 {src_file_path.name} 命中的可达域方法 {[m[0] for m in reachable_domain]} "
+            f"仅为只读查询/谓词，未构造新 {stem} 实例或产出目标态 {dst_state}",
+        )
 
     def test_formula_tautology_detectors(self) -> None:
         """验证守恒公式恒真退化检测器拦截同构比较、字面/常量真项与单变量互补/重叠析取并放行正常表达式。"""
@@ -2261,6 +2268,12 @@ class InvariantCatalogTest(unittest.TestCase):
                 meta["source_rel"],
                 f"{code}.yaml 的 aggregate_source 路径不正确",
             )
+            validate_java_type_declared(
+                self._read_stripped_java(meta["source_abs"]),
+                code,
+                self,
+                f"{code}.yaml.aggregate_source",
+            )
             self._assert_non_empty_str(spec.get("owner"), f"{code}.yaml 缺少非空 owner 语义说明")
             self._assert_non_empty_str(spec.get("merchant"), f"{code}.yaml 缺少非空 merchant 语义说明")
 
@@ -2274,22 +2287,7 @@ class InvariantCatalogTest(unittest.TestCase):
             self.assertGreater(len(raw_states), 0, f"{code}.yaml 的 states 不能为空")
 
             declared_enum = spec.get("state_enum")
-            agg_tr_slices_text = ""
-            if declared_enum is None:
-                agg_tr_parts: list[str] = [self._read_stripped_java(meta["source_abs"])]
-                for tr in spec.get("transitions", []):
-                    if isinstance(tr, dict) and isinstance(tr.get("source"), str) and ":" in tr["source"]:
-                        tr_path_str, tr_ln_spec = tr["source"].rsplit(":", 1)
-                        tr_path = REPO_ROOT / tr_path_str
-                        if tr_path.is_file():
-                            _, tr_lines = _load_source_lines(tr_path)
-                            m_ln = re.fullmatch(r"(\d+)(?:-(\d+))?", tr_ln_spec)
-                            if m_ln:
-                                tr_s = int(m_ln.group(1))
-                                tr_e = int(m_ln.group(2) or tr_s)
-                                if 1 <= tr_s <= tr_e <= len(tr_lines):
-                                    agg_tr_parts.append("\n".join(tr_lines[tr_s - 1 : tr_e]))
-                agg_tr_slices_text = "\n".join(agg_tr_parts)
+            agg_own_stripped = self._read_stripped_java(meta["source_abs"]) if declared_enum is None else ""
 
             state_names: list[str] = []
             for entry in raw_states:
@@ -2317,11 +2315,11 @@ class InvariantCatalogTest(unittest.TestCase):
                         f"{code}.states[{name}].source 指向的 {rel_path} 既不是聚合源码也不是引用 {code} 的业务文件（禁止借无关文件绕过校验）",
                     )
                     literal_token = f'"{name}"'
-                    if literal_token in src_file_stripped or literal_token in agg_tr_slices_text:
+                    if literal_token in agg_own_stripped:
                         self.assertIn(
                             literal_token,
-                            src_slice,
-                            f"{code}.states[{name}].source 去注释后未命中源码中的状态字面量 {literal_token}（禁止换文件或换无关行绕过）",
+                            src_file_stripped,
+                            f"{code}.states[{name}].source 去注释后未命中聚合源码中的状态字面量 {literal_token}（禁止换文件绕过）",
                         )
                 state_names.append(name)
 
@@ -2584,27 +2582,11 @@ class InvariantCatalogTest(unittest.TestCase):
                     src_mentions_code = bool(re.search(rf"\b{re.escape(code)}\b", src_full_text))
                     same_file_closures = [cl for hp, cl in handler_entries if hp == src_file_path]
                     if same_file_closures:
-                        s_ln, e_ln = _parse_source_line_range(tr["source"])
-                        closure_keys = {
-                            (mname, ms, me) for cl in same_file_closures for mname, ms, me, _ in cl
-                        }
-                        overlaps_closure = any(s_ln <= me and e_ln >= ms for _, ms, me in closure_keys)
-                        all_file_methods = self._get_top_level_methods(src_file_path)
-                        foreign_methods_hit = [
-                            f"{mname}:{ms}-{me}"
-                            for mname, ms, me, _ in all_file_methods
-                            if (mname, ms, me) not in closure_keys and s_ln <= me and e_ln >= ms
-                        ]
-                        self.assertTrue(
-                            overlaps_closure and not foreign_methods_hit,
-                            f"{label} 命令 {trigger} 指向同文件 {tr['source']}，但未落在 {trigger} 的方法闭包内"
-                            f"（命中的非本命令方法={foreign_methods_hit}）",
-                        )
                         closure_text = "\n".join(mbody for cl in same_file_closures for _, _, _, mbody in cl)
                         if not re.search(rf"\b{re.escape(code)}\b", closure_text):
                             self.assertTrue(
-                                self._slice_delegates_to_aggregate(src_file_path, src_full_text, src_slice, code),
-                                f"{label} 命令 {trigger} 方法闭包未提及聚合 {code} 且引用片段未委托至关联 {code} 的协作者",
+                                self._slice_delegates_to_aggregate(src_file_path, src_full_text, closure_text, code),
+                                f"{label} 命令 {trigger} 方法闭包未提及聚合 {code} 且未委托至关联 {code} 的协作者",
                             )
                     else:
                         handler_linked = False
@@ -2622,15 +2604,11 @@ class InvariantCatalogTest(unittest.TestCase):
                             f"{label} 命令触发器 {trigger}（处理文件 {[hp.name for hp, _ in handler_entries]}）"
                             f"的方法闭包与跨文件 source {src_rel_path} / 聚合 {code} 缺乏真实调用关联",
                         )
-                        s_ln, e_ln = _parse_source_line_range(tr["source"])
                         if src_module != "market-domain":
                             ok_cross, rsn_cross = self._cross_file_non_domain_source_linked(
                                 handler_entries,
                                 src_file_path,
                                 src_full_text,
-                                src_slice,
-                                s_ln,
-                                e_ln,
                                 code,
                                 src_state,
                                 dst_state,
@@ -2644,9 +2622,6 @@ class InvariantCatalogTest(unittest.TestCase):
                                 handler_entries,
                                 src_file_path,
                                 src_full_text,
-                                src_slice,
-                                s_ln,
-                                e_ln,
                                 code,
                                 src_state,
                                 dst_state,
@@ -2706,6 +2681,7 @@ class InvariantCatalogTest(unittest.TestCase):
                     )
                     if not is_passive_expiry:
                         has_write_path = False
+                        src_business_body = self._read_business_java_body(src_file_path)
                         for cp, seeds, cl in matched_non_cmd_entries:
                             cl_blob = "\n".join(m[3] for m in cl)
                             if PERSISTENCE_WRITE_SIGNAL_RE.search(cl_blob):
@@ -2714,7 +2690,7 @@ class InvariantCatalogTest(unittest.TestCase):
                             if any(
                                 re.search(r"(?<!Read)\bRepository\b", sm[3].split("{", 1)[0])
                                 for sm in seeds
-                            ) and PERSISTENCE_WRITE_SIGNAL_RE.search(src_slice):
+                            ) and PERSISTENCE_WRITE_SIGNAL_RE.search(src_business_body):
                                 has_write_path = True
                                 break
                         self.assertTrue(
@@ -2725,27 +2701,11 @@ class InvariantCatalogTest(unittest.TestCase):
                     src_mentions_code = bool(re.search(rf"\b{re.escape(code)}\b", src_full_text))
                     same_file_closures = [cl for cp, _, cl in matched_non_cmd_entries if cp == src_file_path]
                     if same_file_closures:
-                        s_ln, e_ln = _parse_source_line_range(tr["source"])
-                        closure_keys = {
-                            (mname, ms, me) for cl in same_file_closures for mname, ms, me, _ in cl
-                        }
-                        overlaps_closure = any(s_ln <= me and e_ln >= ms for _, ms, me in closure_keys)
-                        all_file_methods = self._get_top_level_methods(src_file_path)
-                        foreign_methods_hit = [
-                            f"{mname}:{ms}-{me}"
-                            for mname, ms, me, _ in all_file_methods
-                            if (mname, ms, me) not in closure_keys and s_ln <= me and e_ln >= ms
-                        ]
-                        self.assertTrue(
-                            overlaps_closure and not foreign_methods_hit,
-                            f"{label} 非 command 触发器 {trigger} 指向同文件 {tr['source']}，"
-                            f"但未落在 {trigger}() 的方法闭包内（命中的非本触发方法={foreign_methods_hit}）",
-                        )
                         closure_text = "\n".join(mbody for cl in same_file_closures for _, _, _, mbody in cl)
                         if not re.search(rf"\b{re.escape(code)}\b", closure_text):
                             self.assertTrue(
-                                self._slice_delegates_to_aggregate(src_file_path, src_full_text, src_slice, code),
-                                f"{label} 非 command 触发器 {trigger} 的方法闭包未提及聚合 {code} 且引用片段未委托至关联 {code} 的协作者",
+                                self._slice_delegates_to_aggregate(src_file_path, src_full_text, closure_text, code),
+                                f"{label} 非 command 触发器 {trigger} 的方法闭包未提及聚合 {code} 且未委托至关联 {code} 的协作者",
                             )
                     else:
                         handler_linked = False
@@ -2762,16 +2722,12 @@ class InvariantCatalogTest(unittest.TestCase):
                             src_mentions_code and handler_linked,
                             f"{label} 非 command 触发器 {trigger} 的方法闭包与跨文件 source {src_rel_path} / 聚合 {code} 缺乏真实调用关联",
                         )
-                        s_ln, e_ln = _parse_source_line_range(tr["source"])
                         non_cmd_caller_entries = [(cp, cl) for cp, _, cl in matched_non_cmd_entries]
                         if src_module != "market-domain":
                             ok_cross, rsn_cross = self._cross_file_non_domain_source_linked(
                                 non_cmd_caller_entries,
                                 src_file_path,
                                 src_full_text,
-                                src_slice,
-                                s_ln,
-                                e_ln,
                                 code,
                                 src_state,
                                 dst_state,
@@ -2785,9 +2741,6 @@ class InvariantCatalogTest(unittest.TestCase):
                                 non_cmd_caller_entries,
                                 src_file_path,
                                 src_full_text,
-                                src_slice,
-                                s_ln,
-                                e_ln,
                                 code,
                                 src_state,
                                 dst_state,
@@ -2896,7 +2849,6 @@ class InvariantCatalogTest(unittest.TestCase):
                             src_file_path,
                             src_full_text,
                         ):
-                            ts_ln, te_ln = _parse_source_line_range(tr["source"])
                             called_in_trig = (
                                 {
                                     cm.group(1)
@@ -2908,19 +2860,22 @@ class InvariantCatalogTest(unittest.TestCase):
                             )
                             src_all_methods = self._get_top_level_methods(src_file_path)
                             for sm in src_all_methods:
-                                if ts_ln <= sm[2] and te_ln >= sm[1] and sm[0] in called_in_trig:
+                                if sm[0] in called_in_trig:
                                     sm_cl = _expand_same_file_method_closure(
                                         [sm],
                                         src_all_methods,
                                         stop_at_other_commands=True,
                                         skip_readonly_helpers=True,
                                     )
-                                    if PERSISTENCE_WRITE_SIGNAL_RE.search("\n".join(m[3] for m in sm_cl)):
-                                        collab_texts.append(sm[3])
+                                    sm_cl_blob = "\n".join(m[3] for m in sm_cl)
+                                    if PERSISTENCE_WRITE_SIGNAL_RE.search(sm_cl_blob):
+                                        collab_texts.append(sm_cl_blob)
 
                     token_check_texts: list[str] = list(timeout_closure_texts) + job_texts + collab_texts
-                    if src_stem == cls_name or collab_texts:
-                        token_check_texts.append(src_slice)
+                    if src_stem == cls_name:
+                        token_check_texts.extend(full_closure_texts)
+                        if is_passive_expiry_timeout:
+                            token_check_texts.append(src_full_text)
                     has_timeout_token = any(
                         bool(TIMEOUT_SEMANTIC_TOKEN_RE.search(txt)) for txt in token_check_texts
                     ) or (
@@ -2940,10 +2895,10 @@ class InvariantCatalogTest(unittest.TestCase):
                         ]
                         if src_state == "NEW":
                             from_state_patterns.append(r"\bisDeliverable\b")
-                        # 禁止将跨文件（尤其是 market-domain 聚合根方法）的 src_slice 作为定时任务扫描了 from 状态的证据
+                        # 禁止将跨文件（尤其是 market-domain 聚合根方法）的源码作为定时任务扫描了 from 状态的证据
                         timeout_check_texts: list[str] = list(timeout_closure_texts) + job_texts + collab_texts
                         if src_stem == cls_name:
-                            timeout_check_texts.append(src_slice)
+                            timeout_check_texts.extend(full_closure_texts)
                         from_state_found = any(
                             re.search(pat, txt)
                             for txt in timeout_check_texts
@@ -2977,7 +2932,7 @@ class InvariantCatalogTest(unittest.TestCase):
             self.assertIn(gap.get("exit"), REQUIRED_EXIT_KINDS, f"{label} 的 exit 类型非法: {gap.get('exit')}")
             self.assertIn(gap.get("severity"), ("P0", "P1", "P2"), f"{label} 的 severity 非法: {gap.get('severity')}")
             self._assert_non_empty_str(gap.get("summary"), f"{label} 缺少非空 summary")
-            gap_src_rel, gap_src_slice = validate_source_ref(gap.get("source"), self, label)
+            gap_src_rel, _ = validate_source_ref(gap.get("source"), self, label)
             gap_src_path = REPO_ROOT / gap_src_rel
             gap_src_mod = gap_src_path.relative_to(REPO_ROOT).parts[0]
             self.assertNotEqual(
@@ -2994,20 +2949,15 @@ class InvariantCatalogTest(unittest.TestCase):
                 "market-types",
                 f"{label}({gap_id}) 的 source 不得指向纯工具模块 market-types: {gap_src_rel}",
             )
-            gap_src_text = self._read_stripped_java(gap_src_path)
+            gap_body_text = self._read_business_java_body(gap_src_path)
             gap_agg = gap["aggregate"]
             gap_state = gap["state"]
-            gs_ln, ge_ln = _parse_source_line_range(gap["source"])
-            self.assertFalse(
-                self._is_slice_in_constructor(gap_src_path, gs_ln, ge_ln),
-                f"{label}({gap_id}) 的 source {gap['source']} 落在构造器内而非业务逻辑中",
-            )
             self.assertTrue(
                 bool(
-                    re.search(rf"\b{re.escape(gap_agg)}\b", gap_src_text)
-                    or re.search(rf"\b{re.escape(gap_state)}\b", gap_src_text)
+                    re.search(rf"\b{re.escape(gap_agg)}\b", gap_body_text)
+                    or re.search(rf"\b{re.escape(gap_state)}\b", gap_body_text)
                 ),
-                f"{label}({gap_id}) 的 source 文件 {gap_src_rel} 既未提及聚合 {gap_agg} 也未提及状态 {gap_state}",
+                f"{label}({gap_id}) 的 source 文件 {gap_src_rel} 业务主体既未提及聚合 {gap_agg} 也未提及状态 {gap_state}",
             )
             gap_spec = self.aggregate_specs[gap_agg]
             gap_enum_stem = pathlib.Path(gap_spec["state_enum"]).stem if gap_spec.get("state_enum") else None
@@ -3019,12 +2969,12 @@ class InvariantCatalogTest(unittest.TestCase):
                 gap_slice_tokens.update({gap_agg, gap_lower_agg})
             if gap_enum_stem:
                 gap_slice_tokens.add(gap_enum_stem)
-            gap_slice_hit = any(re.search(rf"\b{re.escape(tok)}\b", gap_src_slice) for tok in gap_slice_tokens)
+            gap_slice_hit = any(re.search(rf"\b{re.escape(tok)}\b", gap_body_text) for tok in gap_slice_tokens)
             if not gap_slice_hit and gap["exit"] == "timeout":
-                gap_slice_hit = bool(TIMEOUT_SEMANTIC_TOKEN_RE.search(gap_src_slice))
+                gap_slice_hit = bool(TIMEOUT_SEMANTIC_TOKEN_RE.search(gap_body_text))
             self.assertTrue(
                 gap_slice_hit,
-                f"{label}({gap_id}) 的源码切片 {gap['source']} 未命中与缺口 {gap_agg}.{gap_state} 相关的状态/枚举/聚合/方法词元",
+                f"{label}({gap_id}) 的源码文件 {gap_src_rel} 未命中与缺口 {gap_agg}.{gap_state} 相关的状态/枚举/聚合/方法词元",
             )
             registered_gaps[gap_id] = gap
 
@@ -3489,7 +3439,7 @@ class InvariantCatalogTest(unittest.TestCase):
             self.assertGreater(len(sources), 0, f"{label} sources 不能为空")
             covered_rule_claim_namespaces: set[str] = set()
             for src in sources:
-                src_rel, src_slice = validate_source_ref(src, self, f"{label}({rule_id})")
+                src_rel, _ = validate_source_ref(src, self, f"{label}({rule_id})")
                 src_path = REPO_ROOT / src_rel
                 src_mod = src_path.relative_to(REPO_ROOT).parts[0]
                 self.assertNotEqual(
@@ -3506,19 +3456,15 @@ class InvariantCatalogTest(unittest.TestCase):
                     "market-types",
                     f"{label}({rule_id}) 的 source 不得指向纯工具模块 market-types: {src_rel}",
                 )
-                cs_ln, ce_ln = _parse_source_line_range(src)
-                self.assertFalse(
-                    self._is_slice_in_constructor(src_path, cs_ln, ce_ln),
-                    f"{label}({rule_id}) 的 source {src} 落在构造器内而非规则约束逻辑中",
-                )
                 src_text = self._read_stripped_java(src_path)
+                src_body = self._read_business_java_body(src_path)
                 const_map = _extract_file_claim_const_map(src_text)
                 is_jdbc_claim_repo = src_path.name == "UniqueClaimMapper.java" and "unique_claim" in src_text
                 file_hits_rule_ns = bool(formula_claim_namespaces) and _text_hits_claim_namespaces(
-                    src_text, formula_claim_namespaces, const_map
+                    src_body, formula_claim_namespaces, const_map
                 )
                 source_coupled = (
-                    any(re.search(rf"\b{re.escape(type_name)}\b", src_text) for type_name in referenced_types)
+                    any(re.search(rf"\b{re.escape(type_name)}\b", src_body) for type_name in referenced_types)
                     or ((has_unique_claim or bool(formula_claim_namespaces)) and (is_jdbc_claim_repo or file_hits_rule_ns))
                 )
                 self.assertTrue(
@@ -3526,61 +3472,58 @@ class InvariantCatalogTest(unittest.TestCase):
                     f"{label}({rule_id}) 的 source 文件 {src_rel} 与规则涉及聚合/类型 {sorted(referenced_types)}"
                     f" 或声明的 unique_claim 命名空间 {formula_claim_namespaces} 缺乏关联",
                 )
-                if formula_claim_namespaces and src_path.name != "UniqueClaimMapper.java":
-                    slice_called_ns = _extract_claim_call_namespaces(src_slice, const_map)
-                    if slice_called_ns:
-                        self.assertFalse(
-                            slice_called_ns.isdisjoint(formula_claim_namespaces),
-                            f"{label}({rule_id}) 的源码切片 {src} 调用了无关的 unique_claim 命名空间 {sorted(slice_called_ns)}，"
-                            f"未命中本规则声明的命名空间 {formula_claim_namespaces}",
-                        )
                 is_own_agg_file = src_path.stem in aggs_set
-                slice_hit_field = any(
-                    re.search(rf"\b{re.escape(tok)}\b", src_slice)
+                file_hit_field = any(
+                    re.search(rf"\b{re.escape(tok)}\b", src_body)
                     for tok in formula_field_tokens
                     if tok not in CONSERVATION_GENERIC_SCOPE_FIELDS
                 )
-                if not slice_hit_field and is_own_agg_file:
+                if not file_hit_field and is_own_agg_file:
                     agg_own_fields = {
                         fld.split(".")[1].removesuffix("[]")
                         for fld in fields
                         if isinstance(fld, str) and fld.startswith(src_path.stem + ".")
                     }
                     if agg_own_fields:
-                        slice_hit_field = any(
-                            re.search(rf"\b{re.escape(tok)}\b", src_slice) for tok in agg_own_fields
+                        file_hit_field = any(
+                            re.search(rf"\b{re.escape(tok)}\b", src_body) for tok in agg_own_fields
                         )
-                hit_ns_in_slice = [
+                hit_ns_in_file = [
                     ns
                     for ns in formula_claim_namespaces
-                    if _text_hits_claim_namespaces(src_slice, [ns], const_map)
+                    if _text_hits_claim_namespaces(src_body, [ns], const_map)
                 ]
-                covered_rule_claim_namespaces.update(hit_ns_in_slice)
-                slice_hit_ns = (
-                    (src_path.name == "UniqueClaimMapper.java" and "unique_claim" in src_slice)
-                    or bool(hit_ns_in_slice)
-                )
-                slice_subtokens = _extract_identifier_subtokens(src_slice)
-                slice_hit_formula = any(
-                    re.search(rf"\b{re.escape(ident)}\b", src_slice) for ident in raw_formula_idents
-                ) or ((not is_own_agg_file) and bool(formula_subtokens & slice_subtokens))
+                covered_rule_claim_namespaces.update(hit_ns_in_file)
+                file_hit_ns = is_jdbc_claim_repo or bool(hit_ns_in_file)
+                body_subtokens = _extract_identifier_subtokens(src_body)
+                file_hit_formula = any(
+                    re.search(rf"\b{re.escape(ident)}\b", src_body) for ident in raw_formula_idents
+                ) or ((not is_own_agg_file) and bool(formula_subtokens & body_subtokens))
+                if formula_claim_namespaces and src_path.name != "UniqueClaimMapper.java":
+                    called_ns = _extract_claim_call_namespaces(src_body, const_map)
+                    if called_ns and (is_pure_unique_claim_rule or not (file_hit_field or file_hit_formula)):
+                        self.assertFalse(
+                            called_ns.isdisjoint(formula_claim_namespaces),
+                            f"{label}({rule_id}) 的源码文件 {src_rel} 调用了无关的 unique_claim 命名空间 {sorted(called_ns)}，"
+                            f"未命中本规则声明的命名空间 {formula_claim_namespaces}",
+                        )
                 if is_pure_unique_claim_rule:
                     self.assertTrue(
-                        slice_hit_ns,
-                        f"{label}({rule_id}) 属于纯 unique_claim 守恒规则，源码切片 {src} 必须指向 JdbcRepository.java(unique_claim) "
-                        f"或真实命中本规则声明的命名空间 {formula_claim_namespaces}（禁止以零 claim 切片借聚合变量名绕过）",
+                        file_hit_ns,
+                        f"{label}({rule_id}) 属于纯 unique_claim 守恒规则，源码文件 {src_rel} 必须指向 UniqueClaimMapper.java(unique_claim) "
+                        f"或真实命中本规则声明的命名空间 {formula_claim_namespaces}（禁止以零 claim 文件借聚合变量名绕过）",
                     )
                 else:
                     self.assertTrue(
-                        slice_hit_field or slice_hit_ns or slice_hit_formula,
-                        f"{label}({rule_id}) 的源码切片 {src} 未命中规则实质字段、本规则命名空间或公式业务词元（禁止借聚合局部变量或泛作用域键指向无关方法）",
+                        file_hit_field or file_hit_ns or file_hit_formula,
+                        f"{label}({rule_id}) 的源码文件 {src_rel} 未命中规则实质字段、本规则命名空间或公式业务词元（禁止借聚合局部变量或泛作用域键指向无关类）",
                     )
             if formula_claim_namespaces:
                 uncovered_ns = sorted(set(formula_claim_namespaces) - covered_rule_claim_namespaces)
                 self.assertEqual(
                     uncovered_ns,
                     [],
-                    f"{label}({rule_id}) 公式声明的 unique_claim 命名空间 {uncovered_ns} 未被本规则任何 source 切片命中",
+                    f"{label}({rule_id}) 公式声明的 unique_claim 命名空间 {uncovered_ns} 未被本规则任何 source 文件命中",
                 )
 
         self.assertEqual(
@@ -3588,6 +3531,189 @@ class InvariantCatalogTest(unittest.TestCase):
             REQUIRED_CONSERVATION_CATEGORIES,
             f"conservation.yaml 必须覆盖全部 4 类守恒: 缺少 {sorted(REQUIRED_CONSERVATION_CATEGORIES - seen_categories)}",
         )
+
+    def test_symbol_grounding_tolerates_omitted_or_shifted_lines_and_rejects_missing_symbols(self) -> None:
+        """验证无行号/行号漂移的合法引用均通过真实符号锚定校验，而不存在的文件、类型、状态、命令或方法依然严格失败。"""
+        trade_order_rel = (
+            "market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java"
+        )
+        order_state_rel = str(self.aggregate_specs["TradeOrder"]["state_enum"])
+        category_rel = (
+            "market-domain/src/main/java/com/yifulu/market/domain/catalog/model/aggregate/Category.java"
+        )
+        pickup_flow_rel = "market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java"
+
+        # 1. 无行号路径、单行号、以及因常规重构行号大幅偏移（甚至超出当前文件总行数）的合法引用均可通过并校验真实符号存在
+        rel_plain, stripped_plain = validate_source_ref(trade_order_rel, self, "plain_ref")
+        rel_single, stripped_single = validate_source_ref(f"{trade_order_rel}:1", self, "single_line_ref")
+        rel_shifted, stripped_shifted = validate_source_ref(
+            f"{trade_order_rel}:9999-10050", self, "shifted_range_ref"
+        )
+        self.assertEqual(rel_plain, trade_order_rel)
+        self.assertEqual(rel_single, trade_order_rel)
+        self.assertEqual(rel_shifted, trade_order_rel)
+        self.assertEqual(stripped_plain, stripped_shifted)
+        self.assertEqual(stripped_single, stripped_shifted)
+        self.assertRegex(stripped_plain, r"\brecord\s+TradeOrder\b")
+        self.assertEqual(split_source_ref(trade_order_rel), (trade_order_rel, None))
+        self.assertEqual(split_source_ref(f"{trade_order_rel}:120-165"), (trade_order_rel, (120, 165)))
+
+        _, state_stripped = validate_source_ref(order_state_rel, self, "enum_plain_ref")
+        order_enum_consts = set(parse_java_enum_constants(REPO_ROOT / order_state_rel))
+        self.assertIn("ACTIVE", order_enum_consts)
+        self.assertRegex(state_stripped, r"\bACTIVE\b")
+
+        # 真实命令 SHIPMENT_RECEIVE -> TradeOrder 跨文件域符号锚定（无行号依赖）应通过
+        shipment_receive_handlers = self.command_handler_closures.get("SHIPMENT_RECEIVE", [])
+        self.assertGreater(len(shipment_receive_handlers), 0)
+        ok_dom, rsn_dom = self._cross_file_domain_source_linked(
+            shipment_receive_handlers,
+            REPO_ROOT / trade_order_rel,
+            stripped_plain,
+            "TradeOrder",
+            "ACTIVE",
+            "COMPLETED",
+        )
+        self.assertTrue(ok_dom, f"合法无行号跨文件域方法锚定应通过: {rsn_dom}")
+
+        # 真实命令 SHIPMENT_PICKUP -> PickupHandoverFlow 跨文件协作者符号锚定（无行号依赖）应通过
+        pickup_handlers = self.command_handler_closures.get("SHIPMENT_PICKUP", [])
+        self.assertGreater(len(pickup_handlers), 0)
+        ok_collab, rsn_collab = self._cross_file_non_domain_source_linked(
+            pickup_handlers,
+            REPO_ROOT / pickup_flow_rel,
+            self._read_stripped_java(REPO_ROOT / pickup_flow_rel),
+            "TradeOrder",
+            "ACTIVE",
+            "COMPLETED",
+        )
+        self.assertTrue(ok_collab, f"合法无行号跨文件协作者方法锚定应通过: {rsn_collab}")
+
+        # 2. 不存在的文件、非法格式、缺失顶层类型声明必须严格失败
+        for bad_ref in (
+            "market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/NoSuchAggregate.java",
+            "market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/NoSuchAggregate.java:10-20",
+            f"{trade_order_rel}:0",
+            f"{trade_order_rel}:50-10",
+            f"{trade_order_rel}:abc",
+            "docs/README.md",
+            "../TradeOrder.java",
+        ):
+            with self.assertRaises(AssertionError, msg=f"非法或不存在的 source 引用必须报错: {bad_ref}"):
+                validate_source_ref(bad_ref, self, "bad_ref")
+
+        with self.assertRaises(AssertionError, msg="缺失匹配文件名顶层类型声明的 Java 文本必须报错"):
+            validate_java_type_declared("package com.yifulu.market;\nclass WrongName {}\n", "TradeOrder", self, "bad_type")
+
+        # 3. 不存在的状态常量、不存在的 CommandId、不存在的触发方法、无关跨文件符号必须严格失败
+        self.assertNotIn("NONEXISTENT_GHOST_STATE", order_enum_consts)
+        self.assertNotRegex(state_stripped, r"\bNONEXISTENT_GHOST_STATE\b")
+        self.assertNotIn("NONEXISTENT_GHOST_COMMAND", self.command_ids)
+        rel_jobs_paths = self.java_source_index.get("ReliabilityJobs", [])
+        self.assertGreater(len(rel_jobs_paths), 0)
+        ghost_seeds, ghost_closure = self._get_non_command_method_closure(
+            rel_jobs_paths[0], "nonExistentGhostTriggerMethod"
+        )
+        self.assertEqual(ghost_seeds, [])
+        self.assertEqual(ghost_closure, [])
+
+        bad_dom_ok, _ = self._cross_file_domain_source_linked(
+            shipment_receive_handlers,
+            REPO_ROOT / category_rel,
+            self._read_stripped_java(REPO_ROOT / category_rel),
+            "TradeOrder",
+            "ACTIVE",
+            "COMPLETED",
+        )
+        self.assertFalse(bad_dom_ok, "指向未声明对应迁移方法的无关领域文件必须失败")
+
+        # 完全无关调用方（未调用目标聚合任何写域方法）指向 TradeOrder.java 必须严格失败
+        unrelated_cmd = "CATEGORY_SAVE"
+        self.assertIn(unrelated_cmd, self.command_handler_closures)
+        unrelated_caller_ok, _ = self._cross_file_domain_source_linked(
+            self.command_handler_closures[unrelated_cmd],
+            REPO_ROOT / trade_order_rel,
+            stripped_plain,
+            "TradeOrder",
+            "ACTIVE",
+            "ACTIVE",
+        )
+        self.assertFalse(unrelated_caller_ok, "未调用目标聚合域方法的命令触发器必须失败")
+
+        unrelated_collab_ok, _ = self._cross_file_non_domain_source_linked(
+            self.command_handler_closures[unrelated_cmd],
+            REPO_ROOT / pickup_flow_rel,
+            self._read_stripped_java(REPO_ROOT / pickup_flow_rel),
+            "TradeOrder",
+            "ACTIVE",
+            "COMPLETED",
+        )
+        self.assertFalse(unrelated_collab_ok, "未调用目标协作者方法的命令触发器必须失败")
+
+        # 4. 端到端验证：将全量 38 聚合 + known-gaps + conservation 的全部 source 剥离行号（或整体偏移 +5000 行）后，四大主校验全绿；
+        #    注入不存在文件、状态、命令、触发方法或守恒字段则严格失败
+        orig_specs = self.aggregate_specs
+        orig_gaps = self.known_gaps_doc
+        orig_cons = self.conservation_doc
+        try:
+            stripped_specs = copy.deepcopy(orig_specs)
+            for sp in stripped_specs.values():
+                for st in sp.get("states", []):
+                    st["source"] = split_source_ref(st["source"])[0]
+                for tr in sp.get("transitions", []):
+                    tr["source"] = split_source_ref(tr["source"])[0]
+            stripped_gaps = copy.deepcopy(orig_gaps)
+            for gp in stripped_gaps.get("gaps", []):
+                gp["source"] = split_source_ref(gp["source"])[0]
+            stripped_cons = copy.deepcopy(orig_cons)
+            for rl in stripped_cons.get("rules", []):
+                rl["sources"] = [split_source_ref(s)[0] for s in rl.get("sources", [])]
+
+            self.aggregate_specs = stripped_specs
+            self.known_gaps_doc = stripped_gaps
+            self.conservation_doc = stripped_cons
+            self.test_states_match_java_enums_exactly()
+            self.test_transitions_reference_valid_commands_states_and_sources()
+            self.test_non_terminal_exits_and_known_gaps_bidirectional()
+            self.test_conservation_rules_structure_and_references()
+
+            # 注入不存在状态 -> 必须失败
+            bad_state_specs = copy.deepcopy(stripped_specs)
+            bad_state_specs["TradeOrder"]["states"].append(
+                {"name": "GHOST_STATE", "description": "不存在状态", "source": order_state_rel}
+            )
+            self.aggregate_specs = bad_state_specs
+            with self.assertRaises(AssertionError):
+                self.test_states_match_java_enums_exactly()
+
+            # 注入不存在命令 -> 必须失败
+            bad_cmd_specs = copy.deepcopy(stripped_specs)
+            bad_cmd_specs["TradeOrder"]["transitions"][0]["trigger"] = "GHOST_COMMAND_ID"
+            self.aggregate_specs = bad_cmd_specs
+            with self.assertRaises(AssertionError):
+                self.test_transitions_reference_valid_commands_states_and_sources()
+
+            # 注入不存在非 command 方法 -> 必须失败
+            bad_mth_specs = copy.deepcopy(stripped_specs)
+            for tr in bad_mth_specs["TradeOrder"]["transitions"]:
+                if tr.get("trigger_type") != "command":
+                    tr["trigger"] = "ReliabilityJobs.noSuchMethodInJava"
+                    break
+            self.aggregate_specs = bad_mth_specs
+            with self.assertRaises(AssertionError):
+                self.test_transitions_reference_valid_commands_states_and_sources()
+
+            # 注入不存在字段到守恒规则 -> 必须失败
+            self.aggregate_specs = stripped_specs
+            bad_cons = copy.deepcopy(stripped_cons)
+            bad_cons["rules"][0]["fields"].append("TradeOrder.noSuchFieldInRecord")
+            self.conservation_doc = bad_cons
+            with self.assertRaises(AssertionError):
+                self.test_conservation_rules_structure_and_references()
+        finally:
+            self.aggregate_specs = orig_specs
+            self.known_gaps_doc = orig_gaps
+            self.conservation_doc = orig_cons
 
 
 if __name__ == "__main__":

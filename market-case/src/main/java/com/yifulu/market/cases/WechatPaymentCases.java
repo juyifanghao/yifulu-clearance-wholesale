@@ -448,7 +448,7 @@ public final class WechatPaymentCases {
                                         PermissionCatalog.PLATFORM_PAYMENT_VERIFY),
                                 CommonErrorCode.MAKER_CHECKER_REQUIRED);
                     }
-                    require(refundOrder.isAbnormal(), PaymentErrorCode.REFUND_NOT_ABNORMAL);
+                    require(canResolveOffline(refundOrder), PaymentErrorCode.REFUND_NOT_ABNORMAL);
                     if (runtime.settings().liveMode())
                         require(refundedAt != null, PaymentErrorCode.INVALID_REFUND_TIME);
                     if (refundedAt != null) {
@@ -635,5 +635,20 @@ public final class WechatPaymentCases {
 
     public Map<String, Integer> sweep() {
         return compensationSweep.get();
+    }
+
+    private volatile Duration unknownOfflineResolveAfter = RefundOrder.DEFAULT_UNKNOWN_OFFLINE_RESOLVE_AFTER;
+
+    public WechatPaymentCases withUnknownOfflineResolveAfter(Duration window) {
+        Objects.requireNonNull(window, "window");
+        if (window.isNegative() || window.isZero()) {
+            throw new IllegalArgumentException("unknownOfflineResolveAfter must be positive");
+        }
+        this.unknownOfflineResolveAfter = window;
+        return this;
+    }
+
+    private boolean canResolveOffline(RefundOrder refundOrder) {
+        return refundOrder.isEligibleForOfflineResolution(runtime.now(), unknownOfflineResolveAfter);
     }
 }
