@@ -43,8 +43,8 @@ import com.yifulu.market.infrastructure.mybatis.trade.MyBatisQuotationRelational
 import com.yifulu.market.infrastructure.mybatis.trade.MyBatisTradeOrderRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeMyBatisSupport;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeOrderMapper;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.trade.TradeSqlExceptionTranslator;
-import com.yifulu.market.infrastructure.mybatis.trade.TradeTransactionManager;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.zaxxer.hikari.HikariDataSource;
@@ -106,13 +106,13 @@ class TradeCartCheckoutRelationalMySqlIT {
                 // 1) Flyway V1-V4 迁移 + 受控 MyBatis Configuration Guard 校验
                 TradeMysqlTestSupport.migrateV2(rawPool);
                 var countingDataSource = new TradeMysqlTestSupport.StatementCountingDataSource(rawPool);
-                SqlSessionFactory sessionFactory = MyBatisConfigurationGuard.buildGuardedSessionFactory(
+                SqlSessionFactory sessionFactory = MyBatisConfigurationGuard.buildSpringSessionFactory(
                         countingDataSource, TradeMyBatisSupport.allMappers());
                 MyBatisConfigurationGuard.verify(sessionFactory);
 
                 FieldCryptoSupport crypto = TradeMysqlTestSupport.createCryptoSupport();
                 Clock fixedClock = Clock.fixed(baseNow, ZoneOffset.UTC);
-                var txManager = new TradeTransactionManager(sessionFactory);
+                SpringMyBatisTx txManager = SpringMyBatisTx.of(sessionFactory);
                 var cartRepo = new MyBatisCartRelationalRepository(txManager, fixedClock);
                 var quotationRepo = new MyBatisQuotationRelationalRepository(txManager, crypto, fixedClock);
                 var appointmentRepo = new MyBatisAppointmentRelationalRepository(txManager, crypto, fixedClock);
@@ -320,7 +320,7 @@ class TradeCartCheckoutRelationalMySqlIT {
 
     private static void verifyCheckoutQuoteRoundTripCryptoAndLocking(
             MyBatisCheckoutQuoteRelationalRepository quoteRepo,
-            TradeTransactionManager txManager,
+            SpringMyBatisTx txManager,
             DataSource rawPool,
             TradeMysqlTestSupport.SeedRefs refs) throws Exception {
         // 场景 1：SHIP + 满长中文密文 + 双行（自营仓 + 供应商代发含内部成本）+ 空 pickupPointPhone
@@ -544,7 +544,7 @@ class TradeCartCheckoutRelationalMySqlIT {
     private static void verifyConcurrentCheckoutQuoteConsumption(
             MyBatisCheckoutQuoteRelationalRepository quoteRepo,
             MyBatisTradeOrderRelationalRepository orderRepo,
-            TradeTransactionManager txManager,
+            SpringMyBatisTx txManager,
             TradeMysqlTestSupport.SeedRefs refs) throws Exception {
         String quoteId = "cq_race_8t";
         CheckoutQuote quote = TradeMysqlTestSupport.buildSampleQuote(
@@ -899,7 +899,7 @@ class TradeCartCheckoutRelationalMySqlIT {
     private static void verifyForUpdateGuardsAndOrderRowLock(
             MyBatisCheckoutQuoteRelationalRepository quoteRepo,
             MyBatisTradeOrderRelationalRepository orderRepo,
-            TradeTransactionManager txManager,
+            SpringMyBatisTx txManager,
             TradeMysqlTestSupport.SeedRefs refs) throws Exception {
         // 1) 无活跃写事务或处于只读快照内调用 findByIdForUpdate 必须 fail-fast 抛出 IllegalStateException
         assertThrows(IllegalStateException.class, () -> quoteRepo.findByIdForUpdate("cq_rt_pickup"));
@@ -1069,10 +1069,10 @@ class TradeCartCheckoutRelationalMySqlIT {
         String affectedRowsUrl = tempJdbcUrl + "&useAffectedRows=true";
         try (HikariDataSource uarPool = TradeMysqlTestSupport.createPool(
                 affectedRowsUrl, target.user(), target.password())) {
-            SqlSessionFactory uarFactory = MyBatisConfigurationGuard.buildGuardedSessionFactory(
+            SqlSessionFactory uarFactory = MyBatisConfigurationGuard.buildSpringSessionFactory(
                     uarPool, TradeMyBatisSupport.allMappers());
             var uarOrderRepo = new MyBatisTradeOrderRelationalRepository(
-                    new TradeTransactionManager(uarFactory), crypto, fixedClock);
+                    SpringMyBatisTx.of(uarFactory), crypto, fixedClock);
 
             OrderLine line1 = new OrderLine(
                     "line_u1", "lst_u1", "stk_u1", 1L, "useAffectedRows 测试行 1",
@@ -1122,7 +1122,7 @@ class TradeCartCheckoutRelationalMySqlIT {
 
     private static void verifyOrderForUpdateNoStaleL1CacheLostUpdate(
             MyBatisTradeOrderRelationalRepository orderRepo,
-            TradeTransactionManager txManager,
+            SpringMyBatisTx txManager,
             TradeMysqlTestSupport.SeedRefs refs,
             Instant baseNow) {
         String orderId = "ord_l1_ship_01";
@@ -1161,7 +1161,7 @@ class TradeCartCheckoutRelationalMySqlIT {
 
     private static void verifyCheckoutQuoteNoStaleL1CacheConsumedRead(
             MyBatisCheckoutQuoteRelationalRepository quoteRepo,
-            TradeTransactionManager txManager,
+            SpringMyBatisTx txManager,
             TradeMysqlTestSupport.SeedRefs refs,
             Instant baseNow) {
         String quoteId = "cq_l1_cache_01";
@@ -1184,7 +1184,7 @@ class TradeCartCheckoutRelationalMySqlIT {
 
     private static void verifyCartNoStaleL1CacheCrossLookup(
             MyBatisCartRelationalRepository cartRepo,
-            TradeTransactionManager txManager,
+            SpringMyBatisTx txManager,
             TradeMysqlTestSupport.SeedRefs refs) {
         String owner = TradeMysqlTestSupport.userId(14);
         String cartId = "cart_l1_cache_01";

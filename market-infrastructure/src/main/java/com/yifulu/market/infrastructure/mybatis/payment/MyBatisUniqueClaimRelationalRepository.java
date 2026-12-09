@@ -1,7 +1,7 @@
 package com.yifulu.market.infrastructure.mybatis.payment;
 
 import com.yifulu.market.domain.shared.adapter.repository.UniqueClaimRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Instant;
@@ -25,11 +25,14 @@ import org.apache.ibatis.session.SqlSessionFactory;
 public final class MyBatisUniqueClaimRelationalRepository implements UniqueClaimRelationalRepository {
     private static final List<String> UNIQUE_CLAIM_HINTS = List.of("unique_claim", "primary");
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
 
     public MyBatisUniqueClaimRelationalRepository(SqlSessionFactory sessionFactory) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisUniqueClaimRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     @Override
@@ -39,7 +42,7 @@ public final class MyBatisUniqueClaimRelationalRepository implements UniqueClaim
         String owner = PaymentSqlErrors.requireNonBlank(ownerId, "ownerId");
         Objects.requireNonNull(createdAt, "createdAt");
         try {
-            return PaymentSqlSessionContext.executeWrite(sessionFactory, session -> {
+            return tx.inRepeatableReadTransaction(session -> {
                 UniqueClaimMapper mapper = session.getMapper(UniqueClaimMapper.class);
                 try {
                     mapper.insertUniqueClaim(ns, key, owner, PaymentSqlErrors.toUtcDateTime(createdAt));
@@ -70,7 +73,7 @@ public final class MyBatisUniqueClaimRelationalRepository implements UniqueClaim
         if (ns == null || key == null) {
             return Optional.empty();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             UniqueClaimRow row = session.getMapper(UniqueClaimMapper.class).selectByPrimaryKey(ns, key);
             if (row == null || !ns.equals(row.claimNamespace()) || !key.equals(row.claimKey())) {
                 return Optional.empty();
@@ -86,7 +89,7 @@ public final class MyBatisUniqueClaimRelationalRepository implements UniqueClaim
         if (ns == null || owner == null) {
             return List.of();
         }
-        return PaymentSqlSessionContext.executeSingleRead(sessionFactory, session -> {
+        return tx.inSingleRead(session -> {
             List<UniqueClaimOwnerRow> rows = session.getMapper(UniqueClaimMapper.class).selectByOwner(ns, owner);
             var keys = new ArrayList<String>(rows.size());
             for (UniqueClaimOwnerRow row : rows) {
@@ -104,7 +107,7 @@ public final class MyBatisUniqueClaimRelationalRepository implements UniqueClaim
         String key = PaymentSqlErrors.requireNonBlank(claimKey, "claimKey");
         String owner = PaymentSqlErrors.requireNonBlank(expectedOwnerId, "expectedOwnerId");
         try {
-            return PaymentSqlSessionContext.executeWrite(sessionFactory, session -> {
+            return tx.inRepeatableReadTransaction(session -> {
                 UniqueClaimMapper mapper = session.getMapper(UniqueClaimMapper.class);
                 UniqueClaimRow existing = mapper.selectByPrimaryKeyForUpdate(ns, key);
                 if (existing == null

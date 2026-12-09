@@ -11,7 +11,7 @@ import com.yifulu.market.domain.identity.model.valobj.SupplierScope;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
@@ -27,9 +27,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
-import org.apache.ibatis.session.TransactionIsolationLevel;
 
 /**
  * {@link RbacRelationalRepository} 的受控原生 MyBatis 实现。
@@ -48,7 +46,7 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
             .filter(code -> code.startsWith(RoleScopeType.MERCHANT.permissionPrefix()))
             .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
     private final Clock clock;
 
@@ -56,24 +54,31 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport,
             Clock clock) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport, clock);
+    }
+
+    public MyBatisRbacRelationalRepository(
+            SpringMyBatisTx tx,
+            FieldCryptoSupport cryptoSupport,
+            Clock clock) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         this.clock = Objects.requireNonNull(clock, "clock");
-        MyBatisConfigurationGuard.verify(this.sessionFactory);
     }
 
     @Override
     public RoleDefinition insertRoleDefinition(RoleDefinition role) {
         Objects.requireNonNull(role, "role");
         LocalDateTime now = IdentityMyBatisSupport.toUtcDateTime(clock.instant());
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            RbacMapper mapper = session.getMapper(RbacMapper.class);
-            mapper.insertRoleDefinition(
-                    role.id(), role.version(), role.scopeType(), role.scopeId(),
-                    role.code(), role.name(), role.enabled(), now, now);
-            insertRolePermissions(mapper, role.id(), role.permissions());
-            session.commit();
-            return role;
+        try {
+            return tx.inWriteTransaction(session -> {
+                RbacMapper mapper = session.getMapper(RbacMapper.class);
+                mapper.insertRoleDefinition(
+                        role.id(), role.version(), role.scopeType(), role.scopeId(),
+                        role.code(), role.name(), role.enabled(), now, now);
+                insertRolePermissions(mapper, role.id(), role.permissions());
+                return role;
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -83,20 +88,20 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
     public RoleDefinition updateRoleDefinitionWithOptimisticLock(RoleDefinition role, long expectedVersion) {
         Objects.requireNonNull(role, "role");
         LocalDateTime now = IdentityMyBatisSupport.toUtcDateTime(clock.instant());
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            RbacMapper mapper = session.getMapper(RbacMapper.class);
-            int updated = mapper.updateRoleDefinitionOptimistic(
-                    role.id(), role.name(), role.enabled(), now, expectedVersion);
-            if (updated != 1) {
-                session.rollback();
-                throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
-            }
-            mapper.deleteRolePermissions(role.id());
-            insertRolePermissions(mapper, role.id(), role.permissions());
-            session.commit();
-            return new RoleDefinition(
-                    role.id(), expectedVersion + 1, role.scopeType(), role.scopeId(),
-                    role.code(), role.name(), role.permissions(), role.enabled());
+        try {
+            return tx.inWriteTransaction(session -> {
+                RbacMapper mapper = session.getMapper(RbacMapper.class);
+                int updated = mapper.updateRoleDefinitionOptimistic(
+                        role.id(), role.name(), role.enabled(), now, expectedVersion);
+                if (updated != 1) {
+                    throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
+                }
+                mapper.deleteRolePermissions(role.id());
+                insertRolePermissions(mapper, role.id(), role.permissions());
+                return new RoleDefinition(
+                        role.id(), expectedVersion + 1, role.scopeType(), role.scopeId(),
+                        role.code(), role.name(), role.permissions(), role.enabled());
+            });
         } catch (BusinessException ex) {
             throw ex;
         } catch (RuntimeException ex) {
@@ -107,11 +112,13 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
     @Override
     public Optional<RoleDefinition> findRoleDefinitionById(String roleId) {
         String normalizedRoleId = Checks.text(roleId, "ROLE_ID", 80);
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            List<RoleDefinitionFlatRow> rows = session.getMapper(RbacMapper.class)
-                    .selectRoleDefinitionById(normalizedRoleId);
-            List<RoleDefinition> aggregated = aggregateRoleDefinitions(rows);
-            return aggregated.isEmpty() ? Optional.empty() : Optional.of(aggregated.get(0));
+        try {
+            return tx.inSingleRead(session -> {
+                List<RoleDefinitionFlatRow> rows = session.getMapper(RbacMapper.class)
+                        .selectRoleDefinitionById(normalizedRoleId);
+                List<RoleDefinition> aggregated = aggregateRoleDefinitions(rows);
+                return aggregated.isEmpty() ? Optional.empty() : Optional.of(aggregated.get(0));
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -121,10 +128,12 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
     public List<RoleDefinition> findRoleDefinitionsByScope(RoleScopeType scopeType, String scopeId) {
         Objects.requireNonNull(scopeType, "scopeType");
         String normalizedScopeId = scopeType.normalizeScopeId(scopeId);
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            List<RoleDefinitionFlatRow> rows = session.getMapper(RbacMapper.class)
-                    .selectRoleDefinitionsByScope(scopeType.name(), normalizedScopeId);
-            return aggregateRoleDefinitions(rows);
+        try {
+            return tx.inSingleRead(session -> {
+                List<RoleDefinitionFlatRow> rows = session.getMapper(RbacMapper.class)
+                        .selectRoleDefinitionsByScope(scopeType.name(), normalizedScopeId);
+                return aggregateRoleDefinitions(rows);
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -134,12 +143,13 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
     public RoleBinding insertRoleBinding(RoleBinding binding) {
         Objects.requireNonNull(binding, "binding");
         LocalDateTime now = IdentityMyBatisSupport.toUtcDateTime(clock.instant());
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            session.getMapper(RbacMapper.class).insertRoleBinding(
-                    binding.id(), binding.version(), binding.ownerId(), binding.scopeType(),
-                    binding.scopeId(), binding.roleId(), binding.enabled(), now, now);
-            session.commit();
-            return binding;
+        try {
+            return tx.inWriteTransaction(session -> {
+                session.getMapper(RbacMapper.class).insertRoleBinding(
+                        binding.id(), binding.version(), binding.ownerId(), binding.scopeType(),
+                        binding.scopeId(), binding.roleId(), binding.enabled(), now, now);
+                return binding;
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -149,17 +159,17 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
     public RoleBinding updateRoleBindingWithOptimisticLock(RoleBinding binding, long expectedVersion) {
         Objects.requireNonNull(binding, "binding");
         LocalDateTime now = IdentityMyBatisSupport.toUtcDateTime(clock.instant());
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            int updated = session.getMapper(RbacMapper.class)
-                    .updateRoleBindingOptimistic(binding.id(), binding.enabled(), now, expectedVersion);
-            if (updated != 1) {
-                session.rollback();
-                throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
-            }
-            session.commit();
-            return new RoleBinding(
-                    binding.id(), expectedVersion + 1, binding.ownerId(),
-                    binding.scopeType(), binding.scopeId(), binding.roleId(), binding.enabled());
+        try {
+            return tx.inWriteTransaction(session -> {
+                int updated = session.getMapper(RbacMapper.class)
+                        .updateRoleBindingOptimistic(binding.id(), binding.enabled(), now, expectedVersion);
+                if (updated != 1) {
+                    throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
+                }
+                return new RoleBinding(
+                        binding.id(), expectedVersion + 1, binding.ownerId(),
+                        binding.scopeType(), binding.scopeId(), binding.roleId(), binding.enabled());
+            });
         } catch (BusinessException ex) {
             throw ex;
         } catch (RuntimeException ex) {
@@ -170,9 +180,11 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
     @Override
     public Optional<RoleBinding> findRoleBindingById(String bindingId) {
         String normalizedBindingId = Checks.text(bindingId, "BINDING_ID", 80);
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            RoleBindingRow row = session.getMapper(RbacMapper.class).selectRoleBindingById(normalizedBindingId);
-            return Optional.ofNullable(row).map(MyBatisRbacRelationalRepository::toRoleBinding);
+        try {
+            return tx.inSingleRead(session -> {
+                RoleBindingRow row = session.getMapper(RbacMapper.class).selectRoleBindingById(normalizedBindingId);
+                return Optional.ofNullable(row).map(MyBatisRbacRelationalRepository::toRoleBinding);
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -181,10 +193,12 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
     @Override
     public List<RoleBinding> findActiveRoleBindingsByUser(String userId) {
         String normalizedUserId = Checks.text(userId, "USER_ID", 80);
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            List<RoleBindingRow> rows = session.getMapper(RbacMapper.class)
-                    .selectActiveRoleBindingsByUser(normalizedUserId);
-            return toRoleBindings(rows);
+        try {
+            return tx.inSingleRead(session -> {
+                List<RoleBindingRow> rows = session.getMapper(RbacMapper.class)
+                        .selectActiveRoleBindingsByUser(normalizedUserId);
+                return toRoleBindings(rows);
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -194,10 +208,12 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
     public List<RoleBinding> findRoleBindingsByScope(RoleScopeType scopeType, String scopeId) {
         Objects.requireNonNull(scopeType, "scopeType");
         String normalizedScopeId = scopeType.normalizeScopeId(scopeId);
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            List<RoleBindingRow> rows = session.getMapper(RbacMapper.class)
-                    .selectRoleBindingsByScope(scopeType.name(), normalizedScopeId);
-            return toRoleBindings(rows);
+        try {
+            return tx.inSingleRead(session -> {
+                List<RoleBindingRow> rows = session.getMapper(RbacMapper.class)
+                        .selectRoleBindingsByScope(scopeType.name(), normalizedScopeId);
+                return toRoleBindings(rows);
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -212,9 +228,12 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
     public Optional<PermissionRevision> findPermissionRevision(RoleScopeType scopeType, String scopeId) {
         Objects.requireNonNull(scopeType, "scopeType");
         String revisionId = PermissionRevision.keyOf(scopeType, scopeId);
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            PermissionRevisionRow row = session.getMapper(RbacMapper.class).selectPermissionRevisionById(revisionId);
-            return Optional.ofNullable(row).map(MyBatisRbacRelationalRepository::toPermissionRevision);
+        try {
+            return tx.inSingleRead(session -> {
+                PermissionRevisionRow row = session.getMapper(RbacMapper.class)
+                        .selectPermissionRevisionById(revisionId);
+                return Optional.ofNullable(row).map(MyBatisRbacRelationalRepository::toPermissionRevision);
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -246,54 +265,31 @@ public final class MyBatisRbacRelationalRepository implements RbacRelationalRepo
     public Optional<RelationalAccessContext> loadAccessContext(String userId) {
         String normalizedUserId = Checks.text(userId, "USER_ID", 80);
         String platformRevId = PermissionRevision.keyOf(RoleScopeType.PLATFORM, "");
-        AccessUserRow userRow;
-        List<AccessBindingDetailRow> bindingRows;
-        List<OwnedMerchantAccessRow> ownedRows;
-        List<ActiveSupplierAccessRow> supplierRows;
-        try (SqlSession session = sessionFactory.openSession(TransactionIsolationLevel.REPEATABLE_READ)) {
-            Throwable primaryFailure = null;
-            try {
+        try {
+            return tx.inReadSnapshot(session -> {
                 RbacMapper mapper = session.getMapper(RbacMapper.class);
-                userRow = mapper.selectAccessUserWithPlatformRevision(normalizedUserId, platformRevId);
+                AccessUserRow userRow = mapper.selectAccessUserWithPlatformRevision(normalizedUserId, platformRevId);
                 if (userRow == null) {
                     return Optional.empty();
                 }
-                bindingRows = mapper.selectActiveAccessBindingsByUser(normalizedUserId);
-                ownedRows = mapper.selectOwnedMerchantsByUser(normalizedUserId);
-                supplierRows = mapper.selectActiveSuppliersByUser(normalizedUserId);
-            } catch (RuntimeException ex) {
-                primaryFailure = ex;
-                throw ex;
-            } finally {
-                endReadOnlySnapshot(session, primaryFailure);
-            }
+                List<AccessBindingDetailRow> bindingRows = mapper.selectActiveAccessBindingsByUser(normalizedUserId);
+                List<OwnedMerchantAccessRow> ownedRows = mapper.selectOwnedMerchantsByUser(normalizedUserId);
+                List<ActiveSupplierAccessRow> supplierRows = mapper.selectActiveSuppliersByUser(normalizedUserId);
+                return Optional.of(assembleAccessContext(userRow, bindingRows, ownedRows, supplierRows));
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
-        }
-        return Optional.of(assembleAccessContext(userRow, bindingRows, ownedRows, supplierRows));
-    }
-
-    private static void endReadOnlySnapshot(SqlSession session, Throwable primaryFailure) {
-        try {
-            session.rollback(true);
-        } catch (RuntimeException rollbackEx) {
-            if (primaryFailure != null) {
-                primaryFailure.addSuppressed(rollbackEx);
-            } else {
-                throw rollbackEx;
-            }
         }
     }
 
     private PermissionRevision executeSingleBumpAttempt(
             String revisionId, String scopeType, String scopeId, LocalDateTime utcUpdatedAt) {
-        try (SqlSession session = sessionFactory.openSession(false)) {
+        return tx.inWriteTransaction(session -> {
             RbacMapper mapper = session.getMapper(RbacMapper.class);
             mapper.upsertBumpPermissionRevision(revisionId, scopeType, scopeId, utcUpdatedAt);
             PermissionRevisionRow row = mapper.selectPermissionRevisionById(revisionId);
-            session.commit();
             return toPermissionRevision(Objects.requireNonNull(row, "permission_revision row"));
-        }
+        });
     }
 
     private static void pauseBriefly(int attempt) {

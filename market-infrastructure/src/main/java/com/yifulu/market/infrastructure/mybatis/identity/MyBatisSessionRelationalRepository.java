@@ -2,7 +2,7 @@ package com.yifulu.market.infrastructure.mybatis.identity;
 
 import com.yifulu.market.domain.identity.adapter.repository.SessionRelationalRepository;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
@@ -12,7 +12,6 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.Optional;
-import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
@@ -21,13 +20,16 @@ import org.apache.ibatis.session.SqlSessionFactory;
 public final class MyBatisSessionRelationalRepository implements SessionRelationalRepository {
     private static final int MAX_DELETE_BATCH = 10_000;
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final Clock clock;
 
     public MyBatisSessionRelationalRepository(SqlSessionFactory sessionFactory, Clock clock) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
+        this(SpringMyBatisTx.of(sessionFactory), clock);
+    }
+
+    public MyBatisSessionRelationalRepository(SpringMyBatisTx tx, Clock clock) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.clock = Objects.requireNonNull(clock, "clock");
-        MyBatisConfigurationGuard.verify(this.sessionFactory);
     }
 
     @Override
@@ -38,9 +40,11 @@ public final class MyBatisSessionRelationalRepository implements SessionRelation
     @Override
     public Optional<Session> findById(String sessionId) {
         String normalizedSessionId = Checks.text(sessionId, "SESSION_ID", 64);
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            UserSessionRow row = session.getMapper(UserSessionMapper.class).selectById(normalizedSessionId);
-            return Optional.ofNullable(row).map(MyBatisSessionRelationalRepository::toDomain);
+        try {
+            return tx.inSingleRead(session -> {
+                UserSessionRow row = session.getMapper(UserSessionMapper.class).selectById(normalizedSessionId);
+                return Optional.ofNullable(row).map(MyBatisSessionRelationalRepository::toDomain);
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -54,18 +58,19 @@ public final class MyBatisSessionRelationalRepository implements SessionRelation
         Instant truncatedExpiresAt = Objects.requireNonNull(target.expiresAt(), "expiresAt")
                 .truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime now = IdentityMyBatisSupport.toUtcDateTime(clock.instant());
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            session.getMapper(UserSessionMapper.class).insert(
-                    normalizedSessionId,
-                    target.version(),
-                    normalizedOwnerId,
-                    IdentityMyBatisSupport.toUtcDateTime(truncatedExpiresAt),
-                    target.revoked(),
-                    now,
-                    now);
-            session.commit();
-            return new Session(normalizedSessionId, target.version(), normalizedOwnerId, truncatedExpiresAt,
-                    target.revoked());
+        try {
+            return tx.inWriteTransaction(session -> {
+                session.getMapper(UserSessionMapper.class).insert(
+                        normalizedSessionId,
+                        target.version(),
+                        normalizedOwnerId,
+                        IdentityMyBatisSupport.toUtcDateTime(truncatedExpiresAt),
+                        target.revoked(),
+                        now,
+                        now);
+                return new Session(normalizedSessionId, target.version(), normalizedOwnerId, truncatedExpiresAt,
+                        target.revoked());
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -78,20 +83,20 @@ public final class MyBatisSessionRelationalRepository implements SessionRelation
         Instant truncatedExpiresAt = Objects.requireNonNull(target.expiresAt(), "expiresAt")
                 .truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime now = IdentityMyBatisSupport.toUtcDateTime(clock.instant());
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            int updated = session.getMapper(UserSessionMapper.class).updateOptimistic(
-                    normalizedSessionId,
-                    IdentityMyBatisSupport.toUtcDateTime(truncatedExpiresAt),
-                    target.revoked(),
-                    now,
-                    expectedVersion);
-            if (updated != 1) {
-                session.rollback();
-                throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
-            }
-            session.commit();
-            return new Session(normalizedSessionId, expectedVersion + 1, target.ownerId(), truncatedExpiresAt,
-                    target.revoked());
+        try {
+            return tx.inWriteTransaction(session -> {
+                int updated = session.getMapper(UserSessionMapper.class).updateOptimistic(
+                        normalizedSessionId,
+                        IdentityMyBatisSupport.toUtcDateTime(truncatedExpiresAt),
+                        target.revoked(),
+                        now,
+                        expectedVersion);
+                if (updated != 1) {
+                    throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
+                }
+                return new Session(normalizedSessionId, expectedVersion + 1, target.ownerId(), truncatedExpiresAt,
+                        target.revoked());
+            });
         } catch (BusinessException ex) {
             throw ex;
         } catch (RuntimeException ex) {
@@ -103,11 +108,9 @@ public final class MyBatisSessionRelationalRepository implements SessionRelation
     public int revokeAllActiveAndExpiredByUserId(String userId) {
         String normalizedUserId = Checks.text(userId, "USER_ID", 80);
         LocalDateTime now = IdentityMyBatisSupport.toUtcDateTime(clock.instant());
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            int revokedCount = session.getMapper(UserSessionMapper.class)
-                    .revokeAllActiveAndExpiredByUserId(normalizedUserId, now);
-            session.commit();
-            return revokedCount;
+        try {
+            return tx.inWriteTransaction(session -> session.getMapper(UserSessionMapper.class)
+                    .revokeAllActiveAndExpiredByUserId(normalizedUserId, now));
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -120,10 +123,9 @@ public final class MyBatisSessionRelationalRepository implements SessionRelation
             throw new IllegalArgumentException("limit 必须在 1.." + MAX_DELETE_BATCH + " 之间");
         }
         LocalDateTime utcCutoff = IdentityMyBatisSupport.toUtcDateTime(cutoff);
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            int deleted = session.getMapper(UserSessionMapper.class).deleteExpiredBefore(utcCutoff, limit);
-            session.commit();
-            return deleted;
+        try {
+            return tx.inWriteTransaction(session -> session.getMapper(UserSessionMapper.class)
+                    .deleteExpiredBefore(utcCutoff, limit));
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }

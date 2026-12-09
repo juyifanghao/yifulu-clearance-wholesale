@@ -48,18 +48,19 @@ public final class RelationalEngineMappers {
         return ALL_MAPPERS;
     }
 
-    /** 构建并校验覆盖全 38 个聚合与 61 张关系表的受控 {@link SqlSessionFactory}。 */
+    /** 构建并校验覆盖全 38 个聚合与 61 张关系表的受控 Spring 托管 {@link SqlSessionFactory}。 */
     public static SqlSessionFactory buildGuardedSessionFactory(DataSource dataSource) {
-        SqlSessionFactory factory = MyBatisConfigurationGuard.buildGuardedSessionFactory(dataSource, ALL_MAPPERS);
-        MyBatisConfigurationGuard.verify(factory);
-        return factory;
+        return buildSpringSessionFactory(dataSource);
+    }
+
+    /** 构建并校验覆盖全 38 个聚合与 61 张关系表的受控 Spring 托管 {@link SqlSessionFactory}。 */
+    public static SqlSessionFactory buildSpringSessionFactory(DataSource dataSource) {
+        return MyBatisConfigurationGuard.buildSpringSessionFactory(dataSource, ALL_MAPPERS);
     }
 
     /** 仅注册新增引擎 Mapper 的受控 {@link SqlSessionFactory}（供 EXPLAIN 补偿门禁使用）。 */
     public static SqlSessionFactory buildEngineOnlySessionFactory(DataSource dataSource) {
-        SqlSessionFactory factory = MyBatisConfigurationGuard.buildGuardedSessionFactory(dataSource, ENGINE_MAPPERS);
-        MyBatisConfigurationGuard.verify(factory);
-        return factory;
+        return MyBatisConfigurationGuard.buildSpringSessionFactory(dataSource, ENGINE_MAPPERS);
     }
 
     private static List<Class<?>> buildAllMappers() {

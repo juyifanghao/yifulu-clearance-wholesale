@@ -4,7 +4,7 @@ import com.yifulu.market.domain.aftersales.adapter.repository.AfterSalesCaseRela
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -33,11 +33,14 @@ import org.apache.ibatis.session.SqlSessionFactory;
  * </ul>
  */
 public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSalesCaseRelationalRepository {
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
 
     public MyBatisAfterSalesCaseRelationalRepository(SqlSessionFactory sessionFactory) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory));
+    }
+
+    public MyBatisAfterSalesCaseRelationalRepository(SpringMyBatisTx tx) {
+        this.tx = Objects.requireNonNull(tx, "tx");
     }
 
     @Override
@@ -46,7 +49,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
             return Optional.empty();
         }
         String normalizedId = caseId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             AfterSalesCaseRow row = mapper.selectById(normalizedId);
             return row == null ? Optional.empty() : Optional.of(hydrateSingle(mapper, row, false));
@@ -59,7 +62,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
             return Optional.empty();
         }
         String normalizedId = caseId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             AfterSalesCaseRow row = mapper.selectByIdForUpdate(normalizedId);
             return row == null ? Optional.empty() : Optional.of(hydrateSingle(mapper, row, true));
@@ -73,7 +76,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         }
         String normalizedId = caseId.strip();
         String normalizedMerchant = merchantId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             AfterSalesCaseRow row = mapper.selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             return row == null ? Optional.empty() : Optional.of(hydrateSingle(mapper, row, false));
@@ -87,7 +90,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         }
         String normalizedId = caseId.strip();
         String normalizedOwner = ownerId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             AfterSalesCaseRow row = mapper.selectByIdAndOwnerId(normalizedId, normalizedOwner);
             return row == null ? Optional.empty() : Optional.of(hydrateSingle(mapper, row, false));
@@ -100,7 +103,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
             return List.of();
         }
         String normalizedOrder = orderId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             return hydrateBatch(mapper, mapper.selectByOrderId(normalizedOrder));
         });
@@ -112,7 +115,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         String normalizedMerchant = FulfillmentSqlErrors.requireNonBlank(merchantId, "merchantId");
         int pageSize = FulfillmentSqlErrors.requirePageLimit(limit);
         FulfillmentSqlErrors.validateKeysetCursor(cursorCreatedAt, cursorId);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             List<AfterSalesCaseRow> rows = queryMerchantPage(
                     mapper, normalizedMerchant, state, cursorCreatedAt, cursorId, pageSize + 1);
@@ -126,7 +129,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         String normalizedOwner = FulfillmentSqlErrors.requireNonBlank(ownerId, "ownerId");
         int pageSize = FulfillmentSqlErrors.requirePageLimit(limit);
         FulfillmentSqlErrors.validateKeysetCursor(cursorCreatedAt, cursorId);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             List<AfterSalesCaseRow> rows = queryOwnerPage(
                     mapper, normalizedOwner, state, cursorCreatedAt, cursorId, pageSize + 1);
@@ -139,7 +142,7 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(now, "now");
         int maxRows = FulfillmentSqlErrors.requirePageLimit(limit);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
             List<AfterSalesCaseRow> rows = mapper.selectDueForTimeout(
                     state.name(), FulfillmentSqlErrors.toUtcDateTime(now), maxRows);
@@ -153,8 +156,8 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         rejectLegacyFields(afterSalesCase);
         FulfillmentSqlErrors.requireInitialVersion(afterSalesCase.version());
         LocalDateTime createdAtUtc = FulfillmentSqlErrors.toUtcDateTime(afterSalesCase.createdAt());
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
                     mapper.insertCase(
@@ -185,8 +188,8 @@ public final class MyBatisAfterSalesCaseRelationalRepository implements AfterSal
         Objects.requireNonNull(afterSalesCase, "afterSalesCase");
         rejectLegacyFields(afterSalesCase);
         FulfillmentSqlErrors.requireNextVersion(afterSalesCase.version(), expectedVersion);
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     AfterSalesCaseMapper mapper = session.getMapper(AfterSalesCaseMapper.class);
                     int updated = mapper.updateCaseOptimistic(

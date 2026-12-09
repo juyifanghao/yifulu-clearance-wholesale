@@ -5,7 +5,7 @@ import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccountLifecycleState;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
@@ -28,7 +27,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
 public final class MyBatisUserAccountRelationalRepository implements UserAccountRelationalRepository {
     private static final int MAX_PAGE_SIZE = 200;
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
     private final Clock clock;
 
@@ -36,18 +35,26 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport,
             Clock clock) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport, clock);
+    }
+
+    public MyBatisUserAccountRelationalRepository(
+            SpringMyBatisTx tx,
+            FieldCryptoSupport cryptoSupport,
+            Clock clock) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         this.clock = Objects.requireNonNull(clock, "clock");
-        MyBatisConfigurationGuard.verify(this.sessionFactory);
     }
 
     @Override
     public Optional<UserAccount> findById(String userId) {
         String normalizedUserId = Checks.text(userId, "USER_ID", 80);
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            UserAccountRow row = session.getMapper(UserAccountMapper.class).selectById(normalizedUserId);
-            return Optional.ofNullable(row).map(this::toDomain);
+        try {
+            return tx.inSingleRead(session -> {
+                UserAccountRow row = session.getMapper(UserAccountMapper.class).selectById(normalizedUserId);
+                return Optional.ofNullable(row).map(this::toDomain);
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -57,9 +64,11 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
     public Optional<UserAccount> findByLogin(String login) {
         String normalizedLogin = Checks.text(login, "LOGIN", 100);
         String loginBidx = cryptoSupport.blindIndex(BlindIndexScope.LOGIN, normalizedLogin);
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            UserAccountRow row = session.getMapper(UserAccountMapper.class).selectByLoginBlindIndex(loginBidx);
-            return Optional.ofNullable(row).map(this::toDomain);
+        try {
+            return tx.inSingleRead(session -> {
+                UserAccountRow row = session.getMapper(UserAccountMapper.class).selectByLoginBlindIndex(loginBidx);
+                return Optional.ofNullable(row).map(this::toDomain);
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -69,9 +78,11 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
     public Optional<UserAccount> findByWechatOpenId(String openId) {
         String normalizedOpenId = Checks.text(openId, "OPENID", 160);
         String openIdBidx = cryptoSupport.blindIndex(BlindIndexScope.OPEN_ID, normalizedOpenId);
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            UserAccountRow row = session.getMapper(UserAccountMapper.class).selectByOpenIdBlindIndex(openIdBidx);
-            return Optional.ofNullable(row).map(this::toDomain);
+        try {
+            return tx.inSingleRead(session -> {
+                UserAccountRow row = session.getMapper(UserAccountMapper.class).selectByOpenIdBlindIndex(openIdBidx);
+                return Optional.ofNullable(row).map(this::toDomain);
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -87,14 +98,16 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
             throw new IllegalArgumentException("offset 不能为负数");
         }
         boolean enabled = state == AccountLifecycleState.ACTIVE;
-        try (SqlSession session = sessionFactory.openSession(true)) {
-            List<UserAccountRow> rows = session.getMapper(UserAccountMapper.class)
-                    .selectByEnabledPage(enabled, limit, offset);
-            var accounts = new ArrayList<UserAccount>(rows.size());
-            for (UserAccountRow row : rows) {
-                accounts.add(toDomain(row));
-            }
-            return List.copyOf(accounts);
+        try {
+            return tx.inSingleRead(session -> {
+                List<UserAccountRow> rows = session.getMapper(UserAccountMapper.class)
+                        .selectByEnabledPage(enabled, limit, offset);
+                var accounts = new ArrayList<UserAccount>(rows.size());
+                for (UserAccountRow row : rows) {
+                    accounts.add(toDomain(row));
+                }
+                return List.copyOf(accounts);
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -105,27 +118,28 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
         Objects.requireNonNull(account, "account");
         EncryptedIdentity encrypted = encryptIdentity(account);
         LocalDateTime now = IdentityMyBatisSupport.toUtcDateTime(clock.instant());
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            session.getMapper(UserAccountMapper.class).insert(
-                    account.id(),
-                    account.version(),
-                    encrypted.loginEnc(),
-                    encrypted.loginBidx(),
-                    normalizePasswordHash(account.passwordHash()),
-                    encrypted.openIdEnc(),
-                    encrypted.openIdBidx(),
-                    account.enabled(),
-                    now,
-                    now);
-            session.commit();
-            return new UserAccount(
-                    account.id(),
-                    account.version(),
-                    account.login(),
-                    normalizePasswordHash(account.passwordHash()),
-                    normalizeOpenIdForDomain(account.openId()),
-                    Set.of(),
-                    account.enabled());
+        try {
+            return tx.inWriteTransaction(session -> {
+                session.getMapper(UserAccountMapper.class).insert(
+                        account.id(),
+                        account.version(),
+                        encrypted.loginEnc(),
+                        encrypted.loginBidx(),
+                        normalizePasswordHash(account.passwordHash()),
+                        encrypted.openIdEnc(),
+                        encrypted.openIdBidx(),
+                        account.enabled(),
+                        now,
+                        now);
+                return new UserAccount(
+                        account.id(),
+                        account.version(),
+                        account.login(),
+                        normalizePasswordHash(account.passwordHash()),
+                        normalizeOpenIdForDomain(account.openId()),
+                        Set.of(),
+                        account.enabled());
+            });
         } catch (RuntimeException ex) {
             throw IdentityMyBatisSupport.translatePersistenceError(ex);
         }
@@ -137,30 +151,30 @@ public final class MyBatisUserAccountRelationalRepository implements UserAccount
         EncryptedIdentity encrypted = encryptIdentity(account);
         LocalDateTime now = IdentityMyBatisSupport.toUtcDateTime(clock.instant());
         String passwordHash = normalizePasswordHash(account.passwordHash());
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            int updated = session.getMapper(UserAccountMapper.class).updateOptimistic(
-                    account.id(),
-                    encrypted.loginEnc(),
-                    encrypted.loginBidx(),
-                    passwordHash,
-                    encrypted.openIdEnc(),
-                    encrypted.openIdBidx(),
-                    account.enabled(),
-                    now,
-                    expectedVersion);
-            if (updated != 1) {
-                session.rollback();
-                throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
-            }
-            session.commit();
-            return new UserAccount(
-                    account.id(),
-                    expectedVersion + 1,
-                    account.login(),
-                    passwordHash,
-                    normalizeOpenIdForDomain(account.openId()),
-                    Set.of(),
-                    account.enabled());
+        try {
+            return tx.inWriteTransaction(session -> {
+                int updated = session.getMapper(UserAccountMapper.class).updateOptimistic(
+                        account.id(),
+                        encrypted.loginEnc(),
+                        encrypted.loginBidx(),
+                        passwordHash,
+                        encrypted.openIdEnc(),
+                        encrypted.openIdBidx(),
+                        account.enabled(),
+                        now,
+                        expectedVersion);
+                if (updated != 1) {
+                    throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
+                }
+                return new UserAccount(
+                        account.id(),
+                        expectedVersion + 1,
+                        account.login(),
+                        passwordHash,
+                        normalizeOpenIdForDomain(account.openId()),
+                        Set.of(),
+                        account.enabled());
+            });
         } catch (BusinessException ex) {
             throw ex;
         } catch (RuntimeException ex) {

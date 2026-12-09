@@ -27,7 +27,7 @@ import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.trade.model.valobj.RefundBudget;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentSessionContext;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.ErrorCode;
@@ -298,7 +298,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
                 return null;
             });
 
-            FulfillmentSessionContext.inTransaction(sessionFactory, () -> {
+            SpringMyBatisTx.of(sessionFactory).executeInRepeatableReadTransaction(() -> {
                 AfterSalesCase snap1 = afterSalesRepo.findById(caseId).orElseThrow();
                 assertEquals(0L, snap1.version());
                 assertEquals(1, snap1.timeline().size());
@@ -347,7 +347,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
                 return null;
             });
 
-            FulfillmentSessionContext.inTransaction(sessionFactory, () -> {
+            SpringMyBatisTx.of(sessionFactory).executeInRepeatableReadTransaction(() -> {
                 Shipment snap1 = shipmentRepo.findById(shipmentId).orElseThrow();
                 assertEquals(0L, snap1.version());
                 assertTrue(snap1.received().isEmpty());
@@ -393,7 +393,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
                 return null;
             });
 
-            FulfillmentSessionContext.inTransaction(sessionFactory, () -> {
+            SpringMyBatisTx.of(sessionFactory).executeInRepeatableReadTransaction(() -> {
                 InvoiceRequest snap1 = invoiceReqRepo.findById(reqId).orElseThrow();
                 assertEquals(0L, snap1.version());
                 assertTrue(snap1.history().isEmpty());
@@ -451,7 +451,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
                 return null;
             });
 
-            FulfillmentSessionContext.inTransaction(sessionFactory, () -> {
+            SpringMyBatisTx.of(sessionFactory).executeInRepeatableReadTransaction(() -> {
                 InvoiceRequest snap1 = invoiceReqRepo.findById(reqId).orElseThrow();
                 assertEquals(3L, snap1.version());
                 assertEquals(InvoiceRequestState.RED_FLUSH_PENDING_VERIFICATION.name(), snap1.state());
@@ -523,7 +523,7 @@ public final class FulfillmentConcurrencyAndLockSuite {
                 return null;
             });
 
-            FulfillmentSessionContext.inTransaction(sessionFactory, () -> {
+            SpringMyBatisTx.of(sessionFactory).executeInRepeatableReadTransaction(() -> {
                 FulfillmentDispatch snap1 = dispatchRepo.findById(dispatchId).orElseThrow();
                 assertEquals(0L, snap1.version());
                 assertTrue(snap1.shipped().isEmpty());

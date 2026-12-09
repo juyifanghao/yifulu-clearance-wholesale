@@ -49,7 +49,7 @@ import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
-import com.yifulu.market.infrastructure.mybatis.trade.TradeTransactionManager;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import java.lang.reflect.Proxy;
@@ -61,10 +61,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import javax.sql.DataSource;
+import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
+import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 
 /**
  * {@link AggregateAdapterRegistry} 与 5 个子域持久化适配器的限界上下文隔离及 O(1) 路由单元测试。
@@ -286,7 +289,22 @@ class AggregateAdapterRegistryUnitTest {
         BlindIndexHasher hasher = BlindIndexHasher.create(HexFormat.of().parseHex(HMAC_KEY_HEX), cipher);
         var crypto = new FieldCryptoSupport(cipher, hasher);
 
-        Configuration config = new Configuration();
+        DataSource dummyDataSource = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> {
+                    if (method.getDeclaringClass() == Object.class) {
+                        return switch (method.getName()) {
+                            case "equals" -> proxy == args[0];
+                            case "hashCode" -> System.identityHashCode(proxy);
+                            case "toString" -> "StubDataSource";
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        };
+                    }
+                    throw new UnsupportedOperationException("Unexpected DataSource call: " + method.getName());
+                });
+        Configuration config = new Configuration(
+                new Environment("unit-test", new SpringManagedTransactionFactory(), dummyDataSource));
         MyBatisConfigurationGuard.enforceDefaults(config);
         SqlSessionFactory stubFactory = (SqlSessionFactory) Proxy.newProxyInstance(
                 SqlSessionFactory.class.getClassLoader(),
@@ -297,16 +315,15 @@ class AggregateAdapterRegistryUnitTest {
                     }
                     throw new UnsupportedOperationException("Unexpected SqlSessionFactory call: " + method.getName());
                 });
-        var boundFactory = new TransactionBoundSqlSessionFactory(stubFactory);
-        var tradeTxManager = new TradeTransactionManager(boundFactory);
+        SpringMyBatisTx tx = SpringMyBatisTx.of(stubFactory);
         var batchHydrator = new RelationalBatchHydrator(crypto);
         Clock clock = Clock.systemUTC();
 
-        var identityMerchant = new IdentityMerchantAggregateAdapter(boundFactory, crypto, clock, batchHydrator);
+        var identityMerchant = new IdentityMerchantAggregateAdapter(tx, crypto, clock, batchHydrator);
         var catalogInventory = new CatalogInventoryAggregateAdapter(batchHydrator);
-        var tradePayment = new TradePaymentAggregateAdapter(boundFactory, tradeTxManager, crypto, clock, batchHydrator);
-        var fulfillmentInvoice = new FulfillmentInvoiceAggregateAdapter(boundFactory, crypto, batchHydrator);
-        var operationsInfrastructure = new OperationsInfrastructureAdapter(boundFactory, crypto, clock, batchHydrator);
+        var tradePayment = new TradePaymentAggregateAdapter(tx, crypto, clock, batchHydrator);
+        var fulfillmentInvoice = new FulfillmentInvoiceAggregateAdapter(tx, crypto, batchHydrator);
+        var operationsInfrastructure = new OperationsInfrastructureAdapter(tx, crypto, clock, batchHydrator);
         var registry = new AggregateAdapterRegistry(List.of(
                 identityMerchant,
                 catalogInventory,

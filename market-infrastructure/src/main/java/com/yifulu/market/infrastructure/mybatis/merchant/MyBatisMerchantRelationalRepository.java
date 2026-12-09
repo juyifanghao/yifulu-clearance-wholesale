@@ -7,7 +7,7 @@ import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -21,7 +21,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
@@ -38,14 +37,19 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
     private static final String COL_PAYEE_REF = "payee_ref_enc";
     private static final List<String> UNIQUE_CLAIM_HINTS = List.of("unique_claim", "payee_ref_bidx");
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisMerchantRelationalRepository(
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisMerchantRelationalRepository(
+            SpringMyBatisTx tx,
+            FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -54,14 +58,14 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
         if (merchantId == null || merchantId.isBlank()) {
             return Optional.empty();
         }
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inReadSnapshot(session -> {
             MerchantMapper mapper = session.getMapper(MerchantMapper.class);
             MerchantRow row = mapper.selectById(merchantId.strip());
             if (row == null) {
                 return Optional.empty();
             }
             return Optional.of(toDomain(row, loadCategories(mapper, row.id())));
-        }
+        });
     }
 
     @Override
@@ -69,14 +73,14 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
         if (ownerUserId == null || ownerUserId.isBlank()) {
             return Optional.empty();
         }
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inReadSnapshot(session -> {
             MerchantMapper mapper = session.getMapper(MerchantMapper.class);
             MerchantRow row = mapper.selectByOwnerId(ownerUserId.strip());
             if (row == null) {
                 return Optional.empty();
             }
             return Optional.of(toDomain(row, loadCategories(mapper, row.id())));
-        }
+        });
     }
 
     @Override
@@ -86,7 +90,7 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
         }
         String expectedNormalized = BlindIndexScope.PAYEE_REF.normalize(normalizedPayeeRef);
         String payeeBidx = cryptoSupport.blindIndex(BlindIndexScope.PAYEE_REF, normalizedPayeeRef);
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inReadSnapshot(session -> {
             MerchantMapper mapper = session.getMapper(MerchantMapper.class);
             List<MerchantRow> rows = mapper.selectByPayeeRefBidx(payeeBidx);
             MerchantRow matched = selectMatchingPayeeRow(rows, expectedNormalized);
@@ -94,7 +98,7 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
                 return Optional.empty();
             }
             return Optional.of(toDomain(matched, loadCategories(mapper, matched.id())));
-        }
+        });
     }
 
     @Override
@@ -102,8 +106,8 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
         Objects.requireNonNull(merchant, "merchant");
         MerchantSqlErrors.requireInitialVersion(merchant.version());
         EncryptedMerchantFields enc = encryptFields(merchant);
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            try {
+        try {
+            tx.inWriteTransaction(session -> {
                 MerchantMapper mapper = session.getMapper(MerchantMapper.class);
                 mapper.insertMerchant(
                         merchant.id(),
@@ -118,12 +122,11 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
                         merchant.sellerType().name());
                 syncPayeeUniqueClaim(mapper, merchant, enc.payeeRefBidx());
                 writeCategories(mapper, merchant.id(), merchant.categories(), false);
-                session.commit();
-            } catch (RuntimeException ex) {
-                session.rollback();
-                throw MerchantSqlErrors.translate(
-                        ex, PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT, UNIQUE_CLAIM_HINTS);
-            }
+                return null;
+            });
+        } catch (RuntimeException ex) {
+            throw MerchantSqlErrors.translate(
+                    ex, PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT, UNIQUE_CLAIM_HINTS);
         }
     }
 
@@ -132,8 +135,8 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
         Objects.requireNonNull(merchant, "merchant");
         MerchantSqlErrors.requireNextVersion(merchant.version(), expectedVersion);
         EncryptedMerchantFields enc = encryptFields(merchant);
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            try {
+        try {
+            tx.inWriteTransaction(session -> {
                 MerchantMapper mapper = session.getMapper(MerchantMapper.class);
                 int updated = mapper.updateMerchantOptimistic(
                         merchant.id(),
@@ -148,12 +151,11 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
                 syncPayeeUniqueClaim(mapper, merchant, enc.payeeRefBidx());
                 writeCategories(mapper, merchant.id(), merchant.categories(), true);
-                session.commit();
-            } catch (RuntimeException ex) {
-                session.rollback();
-                throw MerchantSqlErrors.translate(
-                        ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, UNIQUE_CLAIM_HINTS);
-            }
+                return null;
+            });
+        } catch (RuntimeException ex) {
+            throw MerchantSqlErrors.translate(
+                    ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, UNIQUE_CLAIM_HINTS);
         }
     }
 
@@ -162,7 +164,7 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
         Objects.requireNonNull(state, "state");
         int pageSize = MerchantSqlErrors.requirePageLimit(limit);
         String afterId = cursorId == null ? "" : cursorId;
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inReadSnapshot(session -> {
             MerchantMapper mapper = session.getMapper(MerchantMapper.class);
             List<MerchantRow> fetched = mapper.selectByStateKeyset(state.name(), afterId, pageSize + 1);
             if (fetched.isEmpty()) {
@@ -177,7 +179,7 @@ public final class MyBatisMerchantRelationalRepository implements MerchantRelati
             }
             String nextCursor = hasMore ? pageRows.get(pageRows.size() - 1).id() : null;
             return new KeysetPage<>(items, nextCursor, hasMore);
-        }
+        });
     }
 
     private EncryptedMerchantFields encryptFields(Merchant merchant) {

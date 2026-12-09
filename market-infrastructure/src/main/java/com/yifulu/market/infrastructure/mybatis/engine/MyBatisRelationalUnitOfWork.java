@@ -7,9 +7,7 @@ import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
-import com.yifulu.market.infrastructure.mybatis.fulfillment.FulfillmentSessionContext;
-import com.yifulu.market.infrastructure.mybatis.operations.OperationsWriteTx;
-import com.yifulu.market.infrastructure.mybatis.trade.TradeTransactionManager;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.DatabaseRetryableConflict;
@@ -24,20 +22,25 @@ import java.util.function.Function;
 import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
-import org.apache.ibatis.session.TransactionIsolationLevel;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * 阶段 2 关系型主引擎统一工作单元（实现 {@link CatalogUnitOfWork}）。
+ * 阶段 2 关系型主引擎统一工作单元（基于原生 Spring {@link DataSourceTransactionManager} +
+ * {@link org.springframework.transaction.support.TransactionTemplate} + {@link SqlSessionTemplate}）。
  *
- * <p>核心语义与原 {@code JdbcUnitOfWork} 严格等价，但全面直连 V1–V4 61 张关系表，零 {@code aggregate_snapshot}：
+ * <p>与原生 Spring {@code @Mapper} / {@code @Transactional} 共享同一个事务 JDBC 连接，同时严格保持：
  * <ul>
- *   <li>{@link #transact(Function)}：在单次 {@code SqlSession}（{@code autoCommit=false}、{@code READ_COMMITTED}）
- *       内原子执行跨 38 聚合的读写与行锁操作；MySQL 死锁（1213）自动退避重试最多 3 次，锁等待超时（1205）
- *       映射为 {@link DatabaseRetryableConflict}，外键/唯一约束冲突映射为受控 {@link BusinessException}；</li>
- *   <li>{@link #readOnly(Function)} / {@link #readCatalog(Function)}：在单次 {@code REPEATABLE_READ}
- *       只读快照事务内执行，结束时强制 {@code rollback(true)} 释放 MVCC 快照，杜绝跨查询撕裂读；</li>
- *   <li>强制通过 {@link MyBatisConfigurationGuard#verify(SqlSessionFactory)}（全局 {@code LocalCacheScope.STATEMENT}
- *       + 关闭二级缓存 + 零隐式插件）。</li>
+ *   <li>{@link #transact(Function)}：使用 {@code PROPAGATION_REQUIRED + ISOLATION_READ_COMMITTED}，外层保留
+ *       MySQL 1213 死锁受控退避重试（最多 3 次、退避 {@code 15ms * attempt}、仅在 {@code cleanupFailures == 0} 时重试），
+ *       1205 锁等待超时与耗尽 1213 翻译为 {@link DatabaseRetryableConflict}，SQLState {@code 23*} 翻译为
+ *       {@code DATABASE_CONSTRAINT_CONFLICT}，不确定提交失败翻译为受控 {@link IllegalStateException}；</li>
+ *   <li>{@link #readOnly(Function)} / {@link #readCatalog(Function)}：使用
+ *       {@code PROPAGATION_REQUIRED + ISOLATION_REPEATABLE_READ + readOnly=true}，退出时强制回滚释放 MVCC 快照；</li>
+ *   <li>强制通过 {@link MyBatisConfigurationGuard#verify(SqlSessionFactory)}（锁死 {@code LocalCacheScope.STATEMENT}
+ *       与 {@code cacheEnabled=false}）。</li>
  * </ul>
  */
 public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
@@ -46,9 +49,7 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
     private static final int MYSQL_LOCK_WAIT_TIMEOUT_CODE = 1205;
 
     private final DataSource dataSource;
-    private final SqlSessionFactory realSessionFactory;
-    private final TransactionBoundSqlSessionFactory boundSessionFactory;
-    private final TradeTransactionManager tradeTxManager;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
     private final Clock clock;
     private final AggregateAdapterRegistry registry;
@@ -82,23 +83,48 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
             boolean allowPlaintextRead,
             Clock clock,
             AutoCloseable closer) {
+        this(
+                dataSource,
+                new DataSourceTransactionManager(Objects.requireNonNull(dataSource, "dataSource")),
+                RelationalEngineMappers.buildSpringSessionFactory(dataSource),
+                null,
+                cryptoSupport,
+                fieldCipher,
+                allowPlaintextRead,
+                clock,
+                closer);
+    }
+
+    public MyBatisRelationalUnitOfWork(
+            DataSource dataSource,
+            PlatformTransactionManager transactionManager,
+            SqlSessionFactory sessionFactory,
+            SqlSessionTemplate sqlSessionTemplate,
+            FieldCryptoSupport cryptoSupport,
+            FieldCipher fieldCipher,
+            boolean allowPlaintextRead,
+            Clock clock,
+            AutoCloseable closer) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
-        this.realSessionFactory = RelationalEngineMappers.buildGuardedSessionFactory(dataSource);
-        MyBatisConfigurationGuard.verify(this.realSessionFactory);
-        this.boundSessionFactory = new TransactionBoundSqlSessionFactory(this.realSessionFactory);
-        this.tradeTxManager = new TradeTransactionManager(this.boundSessionFactory);
+        Objects.requireNonNull(transactionManager, "transactionManager");
+        Objects.requireNonNull(sessionFactory, "sessionFactory");
+        MyBatisConfigurationGuard.verify(sessionFactory);
+        SqlSessionTemplate resolvedTemplate = sqlSessionTemplate != null
+                ? sqlSessionTemplate
+                : new SqlSessionTemplate(sessionFactory);
+        this.tx = new SpringMyBatisTx(resolvedTemplate, transactionManager);
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         this.clock = Objects.requireNonNull(clock, "clock");
         var batchHydrator = new RelationalBatchHydrator(this.cryptoSupport);
         this.identityMerchant = new IdentityMerchantAggregateAdapter(
-                this.boundSessionFactory, this.cryptoSupport, this.clock, batchHydrator);
+                this.tx, this.cryptoSupport, this.clock, batchHydrator);
         var catalogInventory = new CatalogInventoryAggregateAdapter(batchHydrator);
         this.tradePayment = new TradePaymentAggregateAdapter(
-                this.boundSessionFactory, this.tradeTxManager, this.cryptoSupport, this.clock, batchHydrator);
+                this.tx, this.cryptoSupport, this.clock, batchHydrator);
         var fulfillmentInvoice = new FulfillmentInvoiceAggregateAdapter(
-                this.boundSessionFactory, this.cryptoSupport, batchHydrator);
+                this.tx, this.cryptoSupport, batchHydrator);
         var operationsInfrastructure = new OperationsInfrastructureAdapter(
-                this.boundSessionFactory, this.cryptoSupport, this.clock, batchHydrator);
+                this.tx, this.cryptoSupport, this.clock, batchHydrator);
         this.registry = new AggregateAdapterRegistry(List.of(
                 this.identityMerchant,
                 catalogInventory,
@@ -110,7 +136,7 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
         this.reconciliationQueries = new RelationalReconciliationQueryAdapter(
                 this.catalogQueries, fulfillmentInvoice);
         this.piiRotation = new RelationalPiiRotationService(
-                this.realSessionFactory,
+                this.tx,
                 Objects.requireNonNull(fieldCipher, "fieldCipher"),
                 allowPlaintextRead);
         this.closer = closer;
@@ -118,7 +144,17 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
 
     /** 暴露已通过配置守卫校验的底层 {@link SqlSessionFactory}（供集成测试与 EXPLAIN 门禁校验）。 */
     public SqlSessionFactory sessionFactory() {
-        return realSessionFactory;
+        return tx.sessionFactory();
+    }
+
+    /** 暴露共享 Spring 托管 {@link SqlSessionTemplate}（与未来原生 {@code @Mapper} 共享同一事务连接）。 */
+    public SqlSessionTemplate sqlSessionTemplate() {
+        return tx.sqlSession();
+    }
+
+    /** 暴露共享 Spring {@link PlatformTransactionManager}。 */
+    public PlatformTransactionManager transactionManager() {
+        return tx.transactionManager();
     }
 
     /** 暴露本工作单元装配的字段加解密与盲索引支持对象（供集成测试验证密钥轮换前后盲索引一致性）。 */
@@ -129,39 +165,50 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
     @Override
     public <T> T transact(Function<Repository, T> work) {
         Objects.requireNonNull(work, "work");
+        boolean joinedOuterTx = TransactionSynchronizationManager.isActualTransactionActive();
         for (int attempt = 1;; attempt++) {
             boolean retryDeadlock = false;
-            boolean committed = false;
-            try (SqlSession realSession = realSessionFactory.openSession(TransactionIsolationLevel.READ_COMMITTED)) {
-                prepareWritableConnection(realSession);
-                T result;
-                try {
-                    result = runBoundWriteSession(realSession, work);
-                } catch (RuntimeException | Error transactionFailure) {
-                    rollbackQuietly(realSession, transactionFailure);
-                    RuntimeException translated = translateIfNeeded(transactionFailure, attempt);
-                    retryDeadlock = isDeadlockConflict(transactionFailure) || isDeadlockConflict(translated);
-                    if (translated != null) {
-                        throw translated;
+            Throwable[] workFailure = {null};
+            boolean[] workSucceeded = {false};
+            try {
+                return tx.writeTxTemplate().execute(status -> {
+                    try {
+                        T result = work.apply(newRepository(tx.sqlSession(), true));
+                        workSucceeded[0] = true;
+                        return result;
+                    } catch (RuntimeException | Error ex) {
+                        workFailure[0] = ex;
+                        throw ex;
                     }
-                    throw transactionFailure;
-                }
-                try {
-                    realSession.commit(true);
-                } catch (RuntimeException commitFailure) {
-                    retryDeadlock = isDeadlockConflict(commitFailure);
-                    RuntimeException failure = translateCommitFailure(commitFailure, attempt);
-                    rollbackQuietly(realSession, failure);
-                    throw failure;
-                }
-                committed = true;
-                return result;
-            } catch (RuntimeException failure) {
-                if (committed) {
-                    throw new IllegalStateException("事务已提交，但关闭底层数据库连接失败", failure);
+                });
+            } catch (RuntimeException txFailure) {
+                RuntimeException failure;
+                if (workSucceeded[0]) {
+                    retryDeadlock = isDeadlockConflict(txFailure);
+                    failure = translateCommitFailure(txFailure, attempt);
+                } else if (workFailure[0] != null) {
+                    Throwable primary = workFailure[0];
+                    if (primary instanceof Error error) {
+                        if (txFailure != primary) {
+                            error.addSuppressed(txFailure);
+                        }
+                        throw error;
+                    }
+                    RuntimeException translated = translateIfNeeded(primary, attempt);
+                    retryDeadlock = isDeadlockConflict(primary) || isDeadlockConflict(translated);
+                    failure = translated != null
+                            ? translated
+                            : (primary instanceof RuntimeException runtime ? runtime : txFailure);
+                    if (txFailure != primary) {
+                        failure.addSuppressed(txFailure);
+                    }
+                } else {
+                    RuntimeException translated = translateIfNeeded(txFailure, attempt);
+                    retryDeadlock = isDeadlockConflict(txFailure) || isDeadlockConflict(translated);
+                    failure = translated != null ? translated : txFailure;
                 }
                 int cleanupFailures = recordTransactionExit(failure, attempt);
-                if (!retryDeadlock || cleanupFailures != 0 || attempt >= MAX_DEADLOCK_RETRIES
+                if (joinedOuterTx || !retryDeadlock || cleanupFailures != 0 || attempt >= MAX_DEADLOCK_RETRIES
                         || !backoffDeadlock(attempt)) {
                     throw failure;
                 }
@@ -217,54 +264,28 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
         }
     }
 
-    private <T> T runBoundWriteSession(SqlSession realSession, Function<Repository, T> work) {
-        SqlSession nonClosing = new NonClosingSqlSession(realSession);
-        boundSessionFactory.bind(realSession);
-        try {
-            return tradeTxManager.executeInWriteTransaction(() -> OperationsWriteTx.inWriteTransaction(
-                    boundSessionFactory,
-                    () -> FulfillmentSessionContext.withSession(
-                            boundSessionFactory,
-                            nonClosing,
-                            () -> work.apply(newRepository(nonClosing, true)))));
-        } finally {
-            boundSessionFactory.unbind();
-        }
-    }
-
     private <T> T executeReadSnapshot(Function<CatalogReadRepository, T> work) {
-        try (SqlSession realSession = realSessionFactory.openSession(TransactionIsolationLevel.REPEATABLE_READ)) {
-            Connection connection = realSession.getConnection();
-            setReadOnlySafely(connection, true);
-            SqlSession nonClosing = new NonClosingSqlSession(realSession);
-            boundSessionFactory.bind(realSession);
-            try {
-                T result = tradeTxManager.executeInReadSnapshot(() -> FulfillmentSessionContext.withSession(
-                        boundSessionFactory,
-                        nonClosing,
-                        () -> work.apply(newRepository(nonClosing, false))));
-                realSession.rollback(true);
-                return result;
-            } catch (RuntimeException | Error failure) {
-                rollbackQuietly(realSession, failure);
-                RuntimeException translated = translateIfNeeded(failure, 1);
-                if (translated != null) {
-                    throw translated;
+        try {
+            return tx.readSnapshotTxTemplate().execute(status -> {
+                T result = work.apply(newRepository(tx.sqlSession(), false));
+                if (status.isNewTransaction()) {
+                    status.setRollbackOnly();
                 }
-                throw failure;
-            } finally {
-                boundSessionFactory.unbind();
-                setReadOnlySafely(connection, false);
+                return result;
+            });
+        } catch (RuntimeException failure) {
+            RuntimeException translated = translateIfNeeded(failure, 1);
+            RuntimeException effective = translated != null ? translated : failure;
+            if (effective instanceof DatabaseRetryableConflict) {
+                recordTransactionExit(effective, 1);
             }
-        } catch (DatabaseRetryableConflict conflict) {
-            recordTransactionExit(conflict, 1);
-            throw conflict;
+            throw effective;
         }
     }
 
-    private MyBatisRelationalRepository newRepository(SqlSession nonClosing, boolean writable) {
+    private MyBatisRelationalRepository newRepository(SqlSession session, boolean writable) {
         return new MyBatisRelationalRepository(
-                nonClosing,
+                session,
                 registry,
                 identityMerchant,
                 tradePayment,
@@ -273,36 +294,6 @@ public final class MyBatisRelationalUnitOfWork implements CatalogUnitOfWork {
                 reconciliationQueries,
                 clock,
                 writable);
-    }
-
-    private static void prepareWritableConnection(SqlSession session) {
-        try {
-            Connection connection = session.getConnection();
-            if (connection.isReadOnly()) {
-                connection.setReadOnly(false);
-            }
-            if (connection.getAutoCommit()) {
-                connection.setAutoCommit(false);
-            }
-        } catch (SQLException ex) {
-            throw new IllegalStateException("准备关系型写事务连接失败", ex);
-        }
-    }
-
-    private static void setReadOnlySafely(Connection connection, boolean readOnly) {
-        try {
-            connection.setReadOnly(readOnly);
-        } catch (SQLException ignored) {
-            // 部分驱动在连接已失效时忽略只读标记复位
-        }
-    }
-
-    private static void rollbackQuietly(SqlSession session, Throwable primaryFailure) {
-        try {
-            session.rollback(true);
-        } catch (RuntimeException rollbackFailure) {
-            primaryFailure.addSuppressed(rollbackFailure);
-        }
     }
 
     private static RuntimeException translateIfNeeded(Throwable failure, int attempt) {

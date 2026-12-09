@@ -1,6 +1,5 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.cases.kernel.KernelOutcomeScope;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;

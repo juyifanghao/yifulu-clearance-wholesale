@@ -2,8 +2,6 @@ package com.yifulu.market.cases;
 
 import static com.yifulu.market.types.BusinessException.require;
 
-import com.yifulu.market.cases.kernel.KernelOutcomeScope;
-import com.yifulu.market.cases.kernel.OutcomeClassificationInterceptor;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -14,6 +12,7 @@ import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.DatabaseRetryableConflict;
+import com.yifulu.market.types.ErrorCode;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiConsumer;
@@ -22,8 +21,26 @@ import java.util.function.Function;
 
 /** 标准写命令执行内核：统一串联现时鉴权、幂等回执与回放复核、领域动作、审计留痕与事务结论归类。 */
 public final class DefaultCommandKernel implements CommandKernel {
+    private static final String WECHAT_HTTP_PREFIX = "WECHAT_HTTP_";
+    private static final String WECHAT_SHIPPING_HTTP_PREFIX = "WECHAT_SHIPPING_HTTP_";
+    private static final String WECHAT_TOKEN_HTTP_PREFIX = "WECHAT_TOKEN_HTTP_";
+
     static {
         CaseErrorCodeBootstrap.ensureRegistered();
+    }
+
+    /** 传输层未完成类加载前的兜底非确定性错误码，防止超时或内部异常被误判为确定性业务拒绝。 */
+    private enum UnregisteredTransientCode {
+        REQUEST_TIMEOUT, INTERNAL_ERROR;
+
+        private static boolean matches(String code) {
+            for (UnregisteredTransientCode candidate : values()) {
+                if (candidate.name().equals(code)) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     private final CaseRuntime runtime;
@@ -38,8 +55,25 @@ public final class DefaultCommandKernel implements CommandKernel {
         return KernelOutcomeScope.open();
     }
 
+    /** 判断业务异常是否属于可在进入动作阶段后明确判定为 {@code TxOutcome.REJECTED} 的确定性拒绝。 */
     public static boolean isDefiniteActionRejection(BusinessException ex) {
-        return OutcomeClassificationInterceptor.isDefiniteActionRejection(ex);
+        if (ex == null || ex instanceof DatabaseRetryableConflict) {
+            return false;
+        }
+        String code = ex.code();
+        if (code == null || code.isBlank()) {
+            return false;
+        }
+        Optional<ErrorCode> registered = ex.errorCode();
+        if (registered.isPresent()) {
+            return registered.get().definiteRejection();
+        }
+        if (UnregisteredTransientCode.matches(code)) {
+            return false;
+        }
+        return !code.startsWith(WECHAT_HTTP_PREFIX)
+                && !code.startsWith(WECHAT_SHIPPING_HTTP_PREFIX)
+                && !code.startsWith(WECHAT_TOKEN_HTTP_PREFIX);
     }
 
     @Override

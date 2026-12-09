@@ -8,7 +8,7 @@ import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
 import com.yifulu.market.domain.invoice.model.valobj.TaxInvoiceDocument;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -55,13 +55,17 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             "uk_invoice_doc_evidence", CommonErrorCode.UNIQUE_CLAIM_CONFLICT,
             "uk_invoice_doc_sha256", CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisInvoiceRequestRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisInvoiceRequestRelationalRepository(
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -71,7 +75,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             return Optional.empty();
         }
         String normalizedId = requestId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceRequestMapper mapper = session.getMapper(InvoiceRequestMapper.class);
             InvoiceRequestRow row = mapper.selectById(normalizedId);
             return row == null
@@ -86,7 +90,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             return Optional.empty();
         }
         String normalizedId = requestId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceRequestMapper mapper = session.getMapper(InvoiceRequestMapper.class);
             InvoiceRequestRow row = mapper.selectByIdForUpdate(normalizedId);
             if (row == null) {
@@ -104,7 +108,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         }
         String normalizedId = requestId.strip();
         String normalizedMerchant = merchantId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceRequestMapper mapper = session.getMapper(InvoiceRequestMapper.class);
             InvoiceRequestRow row = mapper.selectByIdAndMerchantId(normalizedId, normalizedMerchant);
             return row == null
@@ -120,7 +124,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         }
         String normalizedId = requestId.strip();
         String normalizedOwner = ownerId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceRequestMapper mapper = session.getMapper(InvoiceRequestMapper.class);
             InvoiceRequestRow row = mapper.selectByIdAndOwnerId(normalizedId, normalizedOwner);
             return row == null
@@ -135,7 +139,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             return Optional.empty();
         }
         String normalizedOrder = orderId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceRequestMapper mapper = session.getMapper(InvoiceRequestMapper.class);
             InvoiceRequestRow row = mapper.selectByOrderId(normalizedOrder);
             return row == null
@@ -150,7 +154,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             return Optional.empty();
         }
         String normalizedNo = documentNo.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceDocumentRow row = session.getMapper(InvoiceRequestMapper.class).selectDocumentByNo(normalizedNo);
             return row == null ? Optional.empty() : Optional.of(toArchivedDocument(row));
         });
@@ -162,7 +166,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
             return Optional.empty();
         }
         String normalizedEv = evidenceId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceDocumentRow row = session.getMapper(InvoiceRequestMapper.class)
                     .selectDocumentByEvidenceId(normalizedEv);
             return row == null ? Optional.empty() : Optional.of(toArchivedDocument(row));
@@ -175,7 +179,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         if (normalizedSha == null) {
             return Optional.empty();
         }
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceDocumentRow row = session.getMapper(InvoiceRequestMapper.class)
                     .selectDocumentBySha256(normalizedSha);
             return row == null ? Optional.empty() : Optional.of(toArchivedDocument(row));
@@ -188,7 +192,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         String normalizedMerchant = FulfillmentSqlErrors.requireNonBlank(merchantId, "merchantId");
         int pageSize = FulfillmentSqlErrors.requirePageLimit(limit);
         FulfillmentSqlErrors.validateKeysetCursor(cursorCreatedAt, cursorId);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceRequestMapper mapper = session.getMapper(InvoiceRequestMapper.class);
             List<InvoiceRequestRow> rows = queryMerchantPage(
                     mapper, normalizedMerchant, state, cursorCreatedAt, cursorId, pageSize + 1);
@@ -202,7 +206,7 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         String normalizedOwner = FulfillmentSqlErrors.requireNonBlank(ownerId, "ownerId");
         int pageSize = FulfillmentSqlErrors.requirePageLimit(limit);
         FulfillmentSqlErrors.validateKeysetCursor(cursorCreatedAt, cursorId);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceRequestMapper mapper = session.getMapper(InvoiceRequestMapper.class);
             List<InvoiceRequestRow> rows = queryOwnerPage(
                     mapper, normalizedOwner, state, cursorCreatedAt, cursorId, pageSize + 1);
@@ -217,8 +221,8 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         FulfillmentSqlErrors.requireInitialVersion(request.version());
         Map<String, String> shaMap = fileSha256ByDocumentNo == null ? Map.of() : fileSha256ByDocumentNo;
         EncryptedRequestFields enc = encryptFields(request);
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     InvoiceRequestMapper mapper = session.getMapper(InvoiceRequestMapper.class);
                     mapper.insertRequest(
@@ -265,8 +269,8 @@ public final class MyBatisInvoiceRequestRelationalRepository implements InvoiceR
         FulfillmentSqlErrors.requireNextVersion(request.version(), expectedVersion);
         Map<String, String> shaMap = fileSha256ByDocumentNo == null ? Map.of() : fileSha256ByDocumentNo;
         EncryptedRequestFields enc = encryptFields(request);
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     InvoiceRequestMapper mapper = session.getMapper(InvoiceRequestMapper.class);
                     int updated = mapper.updateRequestOptimistic(

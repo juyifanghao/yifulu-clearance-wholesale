@@ -4,7 +4,7 @@ import com.yifulu.market.domain.fulfillment.adapter.repository.WechatShippingSyn
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.fulfillment.model.valobj.WechatShippingSyncState;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -29,13 +29,17 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
     private static final Map<String, ErrorCode> UNIQUE_ERRORS = Map.of(
             "uk_wx_ship_sync_shipment", CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisWechatShippingSyncRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisWechatShippingSyncRelationalRepository(
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -45,7 +49,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
             return Optional.empty();
         }
         String normalizedId = syncId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             WechatShippingSyncRow row = session.getMapper(WechatShippingSyncMapper.class).selectById(normalizedId);
             return row == null ? Optional.empty() : Optional.of(toDomain(row));
         });
@@ -57,7 +61,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
             return Optional.empty();
         }
         String normalizedId = syncId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             WechatShippingSyncRow row = session.getMapper(WechatShippingSyncMapper.class)
                     .selectByIdForUpdate(normalizedId);
             return row == null ? Optional.empty() : Optional.of(toDomain(row));
@@ -70,7 +74,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
             return Optional.empty();
         }
         String normalizedShipment = shipmentId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             WechatShippingSyncRow row = session.getMapper(WechatShippingSyncMapper.class)
                     .selectByShipmentId(normalizedShipment);
             return row == null ? Optional.empty() : Optional.of(toDomain(row));
@@ -83,7 +87,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
             return List.of();
         }
         String normalizedOrder = orderId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             List<WechatShippingSyncRow> rows = session.getMapper(WechatShippingSyncMapper.class)
                     .selectByOrderId(normalizedOrder);
             return rows.stream().map(this::toDomain).toList();
@@ -95,7 +99,7 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(now, "now");
         int maxRows = FulfillmentSqlErrors.requirePageLimit(limit);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             List<WechatShippingSyncRow> rows = session.getMapper(WechatShippingSyncMapper.class)
                     .selectDueForSync(state.name(), FulfillmentSqlErrors.toUtcDateTime(now), maxRows);
             return rows.stream().map(this::toDomain).toList();
@@ -107,8 +111,8 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
         Objects.requireNonNull(sync, "sync");
         FulfillmentSqlErrors.requireInitialVersion(sync.version());
         String payerOpenIdEnc = encryptPayerOpenId(sync.id(), sync.payerOpenId());
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     session.getMapper(WechatShippingSyncMapper.class).insertSync(
                             sync.id(),
@@ -143,8 +147,8 @@ public final class MyBatisWechatShippingSyncRelationalRepository implements Wech
         Objects.requireNonNull(sync, "sync");
         FulfillmentSqlErrors.requireNextVersion(sync.version(), expectedVersion);
         String payerOpenIdEnc = encryptPayerOpenId(sync.id(), sync.payerOpenId());
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     int updated = session.getMapper(WechatShippingSyncMapper.class).updateSyncOptimistic(
                             sync.id(),

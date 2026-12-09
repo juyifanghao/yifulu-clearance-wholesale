@@ -4,7 +4,7 @@ import com.yifulu.market.domain.invoice.adapter.repository.InvoiceProfileRelatio
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -33,13 +33,17 @@ public final class MyBatisInvoiceProfileRelationalRepository implements InvoiceP
     private static final String COL_REGISTER_ADDRESS = "register_address_enc";
     private static final String COL_REGISTER_PHONE = "register_phone_enc";
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisInvoiceProfileRelationalRepository(
             SqlSessionFactory sessionFactory, FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisInvoiceProfileRelationalRepository(
+            SpringMyBatisTx tx, FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -49,7 +53,7 @@ public final class MyBatisInvoiceProfileRelationalRepository implements InvoiceP
             return Optional.empty();
         }
         String normalizedId = profileId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceProfileRow row = session.getMapper(InvoiceProfileMapper.class).selectById(normalizedId);
             return row == null ? Optional.empty() : Optional.of(toDomain(row));
         });
@@ -62,7 +66,7 @@ public final class MyBatisInvoiceProfileRelationalRepository implements InvoiceP
         }
         String normalizedId = profileId.strip();
         String normalizedOwner = ownerId.strip();
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceProfileRow row = session.getMapper(InvoiceProfileMapper.class).selectByIdAndOwnerId(normalizedId,
                     normalizedOwner);
             return row == null ? Optional.empty() : Optional.of(toDomain(row));
@@ -80,7 +84,7 @@ public final class MyBatisInvoiceProfileRelationalRepository implements InvoiceP
             return List.of();
         }
         String taxIdBidx = cryptoSupport.blindIndex(BlindIndexScope.TAX_ID, expectedNorm);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             List<InvoiceProfileRow> rows = session.getMapper(InvoiceProfileMapper.class).selectByTaxIdBidx(taxIdBidx,
                     maxRows);
             var matched = new ArrayList<InvoiceProfile>(rows.size());
@@ -100,7 +104,7 @@ public final class MyBatisInvoiceProfileRelationalRepository implements InvoiceP
         String normalizedOwner = FulfillmentSqlErrors.requireNonBlank(ownerId, "ownerId");
         int pageSize = FulfillmentSqlErrors.requirePageLimit(limit);
         FulfillmentSqlErrors.validateKeysetCursor(cursorUpdatedAt, cursorId);
-        return FulfillmentSessionContext.readInSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             InvoiceProfileMapper mapper = session.getMapper(InvoiceProfileMapper.class);
             List<InvoiceProfileRow> rows = cursorUpdatedAt == null
                     ? mapper.selectActiveByOwnerFirstPage(normalizedOwner, pageSize + 1)
@@ -118,8 +122,8 @@ public final class MyBatisInvoiceProfileRelationalRepository implements InvoiceP
         Objects.requireNonNull(profile, "profile");
         FulfillmentSqlErrors.requireInitialVersion(profile.version());
         EncryptedProfileFields enc = encryptFields(profile);
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     session.getMapper(InvoiceProfileMapper.class).insertProfile(
                             profile.id(),
@@ -148,8 +152,8 @@ public final class MyBatisInvoiceProfileRelationalRepository implements InvoiceP
         Objects.requireNonNull(profile, "profile");
         FulfillmentSqlErrors.requireNextVersion(profile.version(), expectedVersion);
         EncryptedProfileFields enc = encryptFields(profile);
-        FulfillmentSessionContext.writeInTransaction(
-                sessionFactory,
+        FulfillmentSqlErrors.writeInTransaction(
+                tx,
                 session -> {
                     int updated = session.getMapper(InvoiceProfileMapper.class).updateProfileOptimistic(
                             profile.id(),

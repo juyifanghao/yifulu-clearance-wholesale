@@ -13,6 +13,7 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.mybatis.identity.ActiveSupplierAccessRow;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisRbacRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserAccountRelationalRepository;
@@ -76,19 +77,19 @@ final class IdentityMerchantAggregateAdapter implements SubdomainAggregateAdapte
     private final RelationalBatchHydrator batchHydrator;
 
     IdentityMerchantAggregateAdapter(
-            TransactionBoundSqlSessionFactory boundFactory,
+            SpringMyBatisTx tx,
             FieldCryptoSupport cryptoSupport,
             Clock clock,
             RelationalBatchHydrator batchHydrator) {
-        Objects.requireNonNull(boundFactory, "boundFactory");
+        Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
         Objects.requireNonNull(clock, "clock");
         this.batchHydrator = Objects.requireNonNull(batchHydrator, "batchHydrator");
-        this.users = new MyBatisUserAccountRelationalRepository(boundFactory, cryptoSupport, clock);
-        this.rbac = new MyBatisRbacRelationalRepository(boundFactory, cryptoSupport, clock);
-        this.storefronts = new MyBatisStorefrontRelationalRepository(boundFactory, cryptoSupport);
-        this.pickupPoints = new MyBatisPickupPointRelationalRepository(boundFactory, cryptoSupport);
-        this.suppliers = new MyBatisSupplierRelationalRepository(boundFactory, cryptoSupport);
+        this.users = new MyBatisUserAccountRelationalRepository(tx, cryptoSupport, clock);
+        this.rbac = new MyBatisRbacRelationalRepository(tx, cryptoSupport, clock);
+        this.storefronts = new MyBatisStorefrontRelationalRepository(tx, cryptoSupport);
+        this.pickupPoints = new MyBatisPickupPointRelationalRepository(tx, cryptoSupport);
+        this.suppliers = new MyBatisSupplierRelationalRepository(tx, cryptoSupport);
     }
 
     @Override

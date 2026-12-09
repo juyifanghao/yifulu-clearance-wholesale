@@ -5,7 +5,7 @@ import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.merchant.model.valobj.SupplierState;
 import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -21,7 +21,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
@@ -43,14 +42,19 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
     private static final String COL_NOTE = "note_enc";
     private static final List<String> API_KEY_UNIQUE_HINTS = List.of("uk_supplier_api_key_bidx", "api_key_hash_bidx");
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisSupplierRelationalRepository(
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisSupplierRelationalRepository(
+            SpringMyBatisTx tx,
+            FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -59,11 +63,11 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
         if (supplierId == null || supplierId.isBlank()) {
             return Optional.empty();
         }
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inReadSnapshot(session -> {
             SupplierMapper mapper = session.getMapper(SupplierMapper.class);
             SupplierRow row = mapper.selectById(supplierId.strip());
             return row == null ? Optional.empty() : Optional.of(toDomain(row, loadMembers(mapper, row.id())));
-        }
+        });
     }
 
     @Override
@@ -71,11 +75,11 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
         if (supplierId == null || supplierId.isBlank() || merchantId == null || merchantId.isBlank()) {
             return Optional.empty();
         }
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inReadSnapshot(session -> {
             SupplierMapper mapper = session.getMapper(SupplierMapper.class);
             SupplierRow row = mapper.selectByIdAndMerchantId(supplierId.strip(), merchantId.strip());
             return row == null ? Optional.empty() : Optional.of(toDomain(row, loadMembers(mapper, row.id())));
-        }
+        });
     }
 
     @Override
@@ -85,7 +89,7 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
         }
         String candidateHash = apiKeyHash.strip();
         String bidx = cryptoSupport.blindIndex(BlindIndexScope.API_KEY_HASH, candidateHash);
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inReadSnapshot(session -> {
             SupplierMapper mapper = session.getMapper(SupplierMapper.class);
             SupplierRow row = mapper.selectActiveByApiKeyHashBidx(bidx);
             if (row == null || row.apiKeyHashEnc() == null || !SupplierState.parse(row.state()).isActive()) {
@@ -98,7 +102,7 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
                 return Optional.empty();
             }
             return Optional.of(toDomain(row, loadMembers(mapper, row.id())));
-        }
+        });
     }
 
     @Override
@@ -106,8 +110,8 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
         Objects.requireNonNull(supplier, "supplier");
         MerchantSqlErrors.requireInitialVersion(supplier.version());
         EncryptedSupplierFields enc = encryptFields(supplier);
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            try {
+        try {
+            tx.inWriteTransaction(session -> {
                 SupplierMapper mapper = session.getMapper(SupplierMapper.class);
                 mapper.insertSupplier(
                         supplier.id(),
@@ -122,12 +126,11 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
                         supplier.apiKeyPrefix(),
                         enc.noteEnc());
                 writeMembers(mapper, supplier.id(), supplier.memberUserIds(), false);
-                session.commit();
-            } catch (RuntimeException ex) {
-                session.rollback();
-                throw MerchantSqlErrors.translate(
-                        ex, PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT, API_KEY_UNIQUE_HINTS);
-            }
+                return null;
+            });
+        } catch (RuntimeException ex) {
+            throw MerchantSqlErrors.translate(
+                    ex, PersistenceErrorCode.DUPLICATE_OR_BAD_INSERT, API_KEY_UNIQUE_HINTS);
         }
     }
 
@@ -136,8 +139,8 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
         Objects.requireNonNull(supplier, "supplier");
         MerchantSqlErrors.requireNextVersion(supplier.version(), expectedVersion);
         EncryptedSupplierFields enc = encryptFields(supplier);
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            try {
+        try {
+            tx.inWriteTransaction(session -> {
                 SupplierMapper mapper = session.getMapper(SupplierMapper.class);
                 int updated = mapper.updateSupplierOptimistic(
                         supplier.id(),
@@ -153,12 +156,11 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
                         expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
                 writeMembers(mapper, supplier.id(), supplier.memberUserIds(), true);
-                session.commit();
-            } catch (RuntimeException ex) {
-                session.rollback();
-                throw MerchantSqlErrors.translate(
-                        ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, API_KEY_UNIQUE_HINTS);
-            }
+                return null;
+            });
+        } catch (RuntimeException ex) {
+            throw MerchantSqlErrors.translate(
+                    ex, CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT, API_KEY_UNIQUE_HINTS);
         }
     }
 
@@ -167,13 +169,13 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
         String normalizedMerchantId = MerchantSqlErrors.requireNonBlank(merchantId, "merchantId");
         int maxRows = MerchantSqlErrors.requirePageLimit(limit);
         String normalizedState = (state == null || state.isBlank()) ? null : SupplierState.parse(state).name();
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inReadSnapshot(session -> {
             SupplierMapper mapper = session.getMapper(SupplierMapper.class);
             List<SupplierRow> rows = normalizedState == null
                     ? mapper.selectByMerchantAllStates(normalizedMerchantId, maxRows)
                     : mapper.selectByMerchantAndState(normalizedMerchantId, normalizedState, maxRows);
             return hydrateBatch(mapper, rows);
-        }
+        });
     }
 
     @Override
@@ -181,11 +183,11 @@ public final class MyBatisSupplierRelationalRepository implements SupplierRelati
         if (userId == null || userId.isBlank()) {
             return List.of();
         }
-        try (SqlSession session = sessionFactory.openSession(true)) {
+        return tx.inReadSnapshot(session -> {
             SupplierMapper mapper = session.getMapper(SupplierMapper.class);
             List<SupplierRow> rows = mapper.selectActiveByMemberUserId(userId.strip());
             return hydrateBatch(mapper, rows);
-        }
+        });
     }
 
     private EncryptedSupplierFields encryptFields(Supplier supplier) {

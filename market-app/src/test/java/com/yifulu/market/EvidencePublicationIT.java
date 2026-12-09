@@ -118,6 +118,14 @@ class EvidencePublicationIT {
                 DataSource.class.getClassLoader(),
                 new Class<?>[]{DataSource.class},
                 (proxy, method, args) -> {
+                    if (method.getDeclaringClass() == Object.class) {
+                        return switch (method.getName()) {
+                            case "equals" -> proxy == args[0];
+                            case "hashCode" -> System.identityHashCode(proxy);
+                            case "toString" -> "EvidencePublicationTestDataSource";
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        };
+                    }
                     if ("getConnection".equals(method.getName())) {
                         return factory.open();
                     }

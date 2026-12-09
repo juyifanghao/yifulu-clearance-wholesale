@@ -4,7 +4,7 @@ import com.yifulu.market.domain.operations.adapter.repository.CommandReceiptRela
 import com.yifulu.market.domain.operations.adapter.repository.OperationsKeysetPage;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.lang.reflect.Constructor;
@@ -34,14 +34,19 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
     static final String COL_RESULT = "result_enc";
     private static final Constructor<CommandReceipt> RECEIPT_CONSTRUCTOR = resolveReceiptConstructor();
 
-    private final SqlSessionFactory sessionFactory;
+    private final SpringMyBatisTx tx;
     private final FieldCryptoSupport cryptoSupport;
 
     public MyBatisCommandReceiptRelationalRepository(
             SqlSessionFactory sessionFactory,
             FieldCryptoSupport cryptoSupport) {
-        this.sessionFactory = Objects.requireNonNull(sessionFactory, "sessionFactory");
-        MyBatisConfigurationGuard.verify(sessionFactory);
+        this(SpringMyBatisTx.of(sessionFactory), cryptoSupport);
+    }
+
+    public MyBatisCommandReceiptRelationalRepository(
+            SpringMyBatisTx tx,
+            FieldCryptoSupport cryptoSupport) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.cryptoSupport = Objects.requireNonNull(cryptoSupport, "cryptoSupport");
     }
 
@@ -51,7 +56,7 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
             return Optional.empty();
         }
         String normalizedId = receiptId.strip();
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             CommandReceiptRow row = session.getMapper(CommandReceiptMapper.class).selectById(normalizedId);
             if (row == null || !normalizedId.equals(row.id())) {
                 return Optional.empty();
@@ -67,7 +72,7 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
         }
         String normalizedId = receiptId.strip();
         String normalizedOwner = ownerId.strip();
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             CommandReceiptRow row = session.getMapper(CommandReceiptMapper.class)
                     .selectByIdAndOwnerId(normalizedId, normalizedOwner);
             if (row == null || !normalizedId.equals(row.id()) || !normalizedOwner.equals(row.ownerId())) {
@@ -88,25 +93,22 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
         String resultType = OperationsSqlErrors.requireNonBlank(receipt.resultType(), "resultType");
         String resultJson = Objects.requireNonNull(receipt.resultJson(), "resultJson");
         String resultEnc = cryptoSupport.encryptField(TABLE_NAME, id, COL_RESULT, resultJson);
-        if (OperationsWriteTx.hasActiveWriteSession(sessionFactory)) {
+        if (tx.isInActiveWriteTransaction()) {
             return insertIfAbsentInSession(
-                    OperationsWriteTx.requireActiveWriteSession(sessionFactory),
+                    tx.requireActiveWriteSession(),
                     id, receipt, ownerId, command, fingerprint, resultType, resultEnc);
         }
-        try (SqlSession session = sessionFactory.openSession(false)) {
-            try {
+        try {
+            return Boolean.TRUE.equals(tx.writeTxTemplate().execute(status -> {
                 boolean inserted = insertIfAbsentInSession(
-                        session, id, receipt, ownerId, command, fingerprint, resultType, resultEnc);
-                if (inserted) {
-                    session.commit();
-                } else {
-                    session.rollback(true);
+                        tx.sqlSession(), id, receipt, ownerId, command, fingerprint, resultType, resultEnc);
+                if (!inserted) {
+                    status.setRollbackOnly();
                 }
                 return inserted;
-            } catch (RuntimeException ex) {
-                session.rollback(true);
-                throw OperationsSqlErrors.translate(ex, CommonErrorCode.IDEMPOTENCY_CONFLICT, List.of());
-            }
+            }));
+        } catch (RuntimeException ex) {
+            throw OperationsSqlErrors.translate(ex, CommonErrorCode.IDEMPOTENCY_CONFLICT, List.of());
         }
     }
 
@@ -120,7 +122,7 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
         String resultJson = Objects.requireNonNull(receipt.resultJson(), "resultJson");
         String resultEnc = cryptoSupport.encryptField(TABLE_NAME, id, COL_RESULT, resultJson);
         try {
-            OperationsWriteTx.inWriteUnit(sessionFactory, session -> {
+            tx.inWriteTransaction(session -> {
                 int updated = session.getMapper(CommandReceiptMapper.class)
                         .updateOptimistic(id, ownerId, resultType, resultEnc, expectedVersion);
                 BusinessException.require(updated == 1, CommonErrorCode.VERSION_CONFLICT);
@@ -140,7 +142,7 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
         String normalizedOwner = OperationsSqlErrors.requireNonBlank(ownerId, "ownerId");
         OperationsSqlErrors.requireValidCursorPair(cursorCreatedAt, cursorId);
         int pageSize = OperationsSqlErrors.requirePageLimit(limit);
-        return OperationsWriteTx.inReadSnapshot(sessionFactory, session -> {
+        return tx.inReadSnapshot(session -> {
             CommandReceiptMapper mapper = session.getMapper(CommandReceiptMapper.class);
             List<CommandReceiptRow> fetched = cursorCreatedAt == null
                     ? mapper.selectByOwnerFirstPage(normalizedOwner, pageSize + 1)
@@ -158,7 +160,7 @@ public final class MyBatisCommandReceiptRelationalRepository implements CommandR
         Objects.requireNonNull(cutoff, "cutoff");
         int maxRows = OperationsSqlErrors.requirePageLimit(limit);
         try {
-            return OperationsWriteTx.inWriteUnit(sessionFactory, session -> session
+            return tx.inWriteTransaction(session -> session
                     .getMapper(CommandReceiptMapper.class)
                     .deleteCreatedBefore(OperationsSqlErrors.toUtcDateTime(cutoff), maxRows));
         } catch (RuntimeException ex) {

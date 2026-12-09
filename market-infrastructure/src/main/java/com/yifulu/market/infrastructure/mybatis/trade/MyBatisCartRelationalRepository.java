@@ -2,7 +2,7 @@ package com.yifulu.market.infrastructure.mybatis.trade;
 
 import com.yifulu.market.domain.cart.adapter.repository.CartRelationalRepository;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
-import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import java.time.Clock;
@@ -15,21 +15,20 @@ import org.apache.ibatis.session.SqlSessionFactory;
 
 /** 批发进货车受控原生 MyBatis 仓储适配器（对应 cart 与 cart_item）。 */
 public final class MyBatisCartRelationalRepository implements CartRelationalRepository {
-    private final TradeTransactionManager txManager;
+    private final SpringMyBatisTx tx;
     private final Clock clock;
 
     public MyBatisCartRelationalRepository(SqlSessionFactory sessionFactory) {
-        this(new TradeTransactionManager(sessionFactory), Clock.systemUTC());
+        this(SpringMyBatisTx.of(sessionFactory), Clock.systemUTC());
     }
 
-    public MyBatisCartRelationalRepository(TradeTransactionManager txManager) {
-        this(txManager, Clock.systemUTC());
+    public MyBatisCartRelationalRepository(SpringMyBatisTx tx) {
+        this(tx, Clock.systemUTC());
     }
 
-    public MyBatisCartRelationalRepository(TradeTransactionManager txManager, Clock clock) {
-        this.txManager = Objects.requireNonNull(txManager, "txManager");
+    public MyBatisCartRelationalRepository(SpringMyBatisTx tx, Clock clock) {
+        this.tx = Objects.requireNonNull(tx, "tx");
         this.clock = Objects.requireNonNull(clock, "clock");
-        MyBatisConfigurationGuard.verify(txManager.sessionFactory());
     }
 
     @Override
@@ -37,7 +36,7 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
         if (TradeMyBatisSupport.isBlank(ownerId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             CartMapper mapper = session.getMapper(CartMapper.class);
             CartRow header = mapper.selectCartByOwnerId(ownerId);
             return assembleCart(mapper, header);
@@ -49,7 +48,7 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
         if (TradeMyBatisSupport.isBlank(cartId)) {
             return Optional.empty();
         }
-        return txManager.inReadSnapshot(session -> {
+        return TradeMyBatisSupport.inReadSnapshot(tx, session -> {
             CartMapper mapper = session.getMapper(CartMapper.class);
             CartRow header = mapper.selectCartById(cartId);
             return assembleCart(mapper, header);
@@ -60,7 +59,7 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
     public void insert(Cart cart) {
         Objects.requireNonNull(cart, "cart");
         LocalDateTime now = TradeMyBatisSupport.nowUtc(clock);
-        txManager.inWriteSession(session -> {
+        TradeMyBatisSupport.inWriteSession(tx, session -> {
             CartMapper mapper = session.getMapper(CartMapper.class);
             mapper.insertCart(new CartRow(cart.id(), cart.version(), cart.ownerId(), now));
             insertItemsIfPresent(mapper, cart, now);
@@ -73,7 +72,7 @@ public final class MyBatisCartRelationalRepository implements CartRelationalRepo
         Objects.requireNonNull(cart, "cart");
         TradeMyBatisSupport.requireValidExpectedVersion(expectedVersion);
         LocalDateTime now = TradeMyBatisSupport.nowUtc(clock);
-        txManager.inWriteSession(session -> {
+        TradeMyBatisSupport.inWriteSession(tx, session -> {
             CartMapper mapper = session.getMapper(CartMapper.class);
             int affected = mapper.updateCartOptimistic(cart.id(), now, expectedVersion);
             if (affected == 0) {

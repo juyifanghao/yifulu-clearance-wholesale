@@ -1,9 +1,11 @@
 package com.yifulu.market.app.spring;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -44,20 +46,31 @@ import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
+import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
+import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.trigger.CommandCatalog;
 import com.yifulu.market.types.Codec;
+import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
+import javax.sql.DataSource;
+import org.apache.ibatis.session.LocalCacheScope;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /** 验证 Phase D1 原生 Spring DI Bean 装配图、四个独立协作者实例及安全红线守卫。 */
 class SpringDiAssemblyTest {
@@ -67,6 +80,28 @@ class SpringDiAssemblyTest {
         @Bean
         CatalogUnitOfWork testCatalogUnitOfWork() {
             return new MemoryUnitOfWork();
+        }
+    }
+
+    @Configuration
+    @Import(MarketDefaultPortsSelector.class)
+    static class StubDataSourcePersistenceConfig {
+        @Bean
+        DataSource testDataSource() {
+            return (DataSource) Proxy.newProxyInstance(
+                    DataSource.class.getClassLoader(),
+                    new Class<?>[]{DataSource.class},
+                    (proxy, method, args) -> {
+                        if (method.getDeclaringClass() == Object.class) {
+                            return switch (method.getName()) {
+                                case "equals" -> proxy == args[0];
+                                case "hashCode" -> System.identityHashCode(proxy);
+                                case "toString" -> "SpringDiAssemblyStubDataSource";
+                                default -> throw new UnsupportedOperationException(method.getName());
+                            };
+                        }
+                        throw new UnsupportedOperationException("Unexpected DataSource call: " + method.getName());
+                    });
         }
     }
 
@@ -133,6 +168,41 @@ class SpringDiAssemblyTest {
             assertEquals(actorAuth, runtime.support.authorization());
             assertEquals(eventJournal, runtime.support.journal());
             assertEquals(commandKernel, runtime.support.kernel());
+
+            // 纯内存测试模式下不触发 JDBC / Spring MyBatis Bean 创建，保持零阻断启动
+            assertTrue(ctx.getBeansOfType(DataSource.class).isEmpty());
+            assertTrue(ctx.getBeansOfType(PlatformTransactionManager.class).isEmpty());
+            assertTrue(ctx.getBeansOfType(SqlSessionFactory.class).isEmpty());
+            assertTrue(ctx.getBeansOfType(SqlSessionTemplate.class).isEmpty());
+        }
+    }
+
+    @Test
+    void springPersistenceContextWiresManagedJdbcAndMyBatisBeansSharedByUnitOfWork(@TempDir Path tempDir) {
+        var env = baseEnv(tempDir, false);
+        try (var ctx = new AnnotationConfigApplicationContext()) {
+            ctx.setEnvironment(env);
+            ctx.register(MarketPersistenceConfig.class, StubDataSourcePersistenceConfig.class);
+            ctx.refresh();
+
+            DataSource dataSource = ctx.getBean(DataSource.class);
+            DataSourceTransactionManager txManager = ctx.getBean(DataSourceTransactionManager.class);
+            SqlSessionFactory sessionFactory = ctx.getBean(SqlSessionFactory.class);
+            SqlSessionTemplate sessionTemplate = ctx.getBean(SqlSessionTemplate.class);
+            MyBatisRelationalUnitOfWork uow = assertInstanceOf(
+                    MyBatisRelationalUnitOfWork.class, ctx.getBean(CatalogUnitOfWork.class));
+
+            assertSame(dataSource, txManager.getDataSource());
+            MyBatisConfigurationGuard.verify(sessionFactory);
+            assertFalse(sessionFactory.getConfiguration().isCacheEnabled());
+            assertEquals(LocalCacheScope.STATEMENT, sessionFactory.getConfiguration().getLocalCacheScope());
+            assertInstanceOf(
+                    SpringManagedTransactionFactory.class,
+                    sessionFactory.getConfiguration().getEnvironment().getTransactionFactory());
+            assertSame(sessionFactory, sessionTemplate.getSqlSessionFactory());
+            assertSame(sessionFactory, uow.sessionFactory());
+            assertSame(sessionTemplate, uow.sqlSessionTemplate());
+            assertSame(txManager, uow.transactionManager());
         }
     }
 
