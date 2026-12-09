@@ -63,16 +63,18 @@ class DockerSmokeUnitTests(unittest.TestCase):
             admin_password="Admin!SecretPassword123",
             pickup_secret="a" * 64,
             pii_key_hex="b" * 64,
+            pii_blind_index_key_hex="c" * 64,
         )
         self.assertEqual(env_map["LIVE_MODE"], "true")
-        self.assertEqual(env_map["STORE_BACKEND"], "mysql")
+        self.assertEqual(env_map["STORE_BACKEND"], "mysql-v2")
         self.assertEqual(env_map["TEST_PAYMENTS_ENABLED"], "false")
         self.assertEqual(env_map["WECHAT_PAY_SIMULATOR_ENABLED"], "false")
         self.assertEqual(env_map["WECHAT_SHIPPING_SIMULATOR_ENABLED"], "false")
         self.assertEqual(env_map["PII_ALLOW_PLAINTEXT_READ"], "false")
         self.assertEqual(env_map["PII_ACTIVE_KEY_ID"], "smoke_k1")
         self.assertEqual(env_map["PII_KEYS"], "smoke_k1:" + "b" * 64)
-        self.assertEqual(len(secrets_list), 4)
+        self.assertEqual(env_map["PII_BLIND_INDEX_KEY"], "c" * 64)
+        self.assertEqual(len(secrets_list), 5)
 
         with tempfile.TemporaryDirectory() as tmp:
             env_file = Path(tmp) / "smoke.env"

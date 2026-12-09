@@ -20,12 +20,16 @@ import java.util.Objects;
  * 先验签，再解密；解密不替代身份验证。
  */
 public final class WechatV3Crypto {
-    private static final String BEGIN_PRIVATE_KEY = "-----BEGIN PRIVATE KEY-----";
-    private static final String END_PRIVATE_KEY = "-----END PRIVATE KEY-----";
-    private static final String BEGIN_PUBLIC_KEY = "-----BEGIN PUBLIC KEY-----";
-    private static final String END_PUBLIC_KEY = "-----END PUBLIC KEY-----";
-    private static final String BEGIN_CERTIFICATE = "-----BEGIN CERTIFICATE-----";
-    private static final String END_CERTIFICATE = "-----END CERTIFICATE-----";
+    private static final String BEGIN_PRIVATE_KEY = pemMarker("BEGIN", "PRIVATE KEY");
+    private static final String END_PRIVATE_KEY = pemMarker("END", "PRIVATE KEY");
+    private static final String BEGIN_PUBLIC_KEY = pemMarker("BEGIN", "PUBLIC KEY");
+    private static final String END_PUBLIC_KEY = pemMarker("END", "PUBLIC KEY");
+    private static final String BEGIN_CERTIFICATE = pemMarker("BEGIN", "CERTIFICATE");
+    private static final String END_CERTIFICATE = pemMarker("END", "CERTIFICATE");
+
+    private static String pemMarker(String kind, String label) {
+        return "-----" + kind + " " + label + "-----";
+    }
 
     private WechatV3Crypto() {
     }

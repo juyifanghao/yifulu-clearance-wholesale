@@ -69,11 +69,13 @@ def build_prod_smoke_env(
     pickup_secret: str,
     pii_key_hex: str,
     pii_key_id: str = "smoke_k1",
+    pii_blind_index_key_hex: str | None = None,
 ) -> tuple[dict[str, str], list[str]]:
+    blind_index_key = pii_blind_index_key_hex or secrets.token_hex(32)
     env_map = {
         "PORT": str(port),
         "LIVE_MODE": "true",
-        "STORE_BACKEND": "mysql",
+        "STORE_BACKEND": "mysql-v2",
         "FLYWAY_ENABLED": "true",
         "TEST_PAYMENTS_ENABLED": "false",
         "WECHAT_PAY_SIMULATOR_ENABLED": "false",
@@ -86,6 +88,7 @@ def build_prod_smoke_env(
         "PICKUP_SECRET": pickup_secret,
         "PII_KEYS": f"{pii_key_id}:{pii_key_hex}",
         "PII_ACTIVE_KEY_ID": pii_key_id,
+        "PII_BLIND_INDEX_KEY": blind_index_key,
         "PII_ALLOW_PLAINTEXT_READ": "false",
         "TRUSTED_PROXY_CIDRS": "127.0.0.1/32",
         "FUNDS_APPROVAL_REF": "CI-DOCKER-SMOKE-NOT-FOR-PROD",
@@ -94,7 +97,7 @@ def build_prod_smoke_env(
         "BOOTSTRAP_ADMIN_PASSWORD": admin_password,
         "DISK_MIN_FREE_BYTES": "1024",
     }
-    return env_map, [v for v in (db_password, pickup_secret, pii_key_hex, admin_password) if v]
+    return env_map, [v for v in (db_password, pickup_secret, pii_key_hex, blind_index_key, admin_password) if v]
 
 
 def write_env_file(path: Path, env_map: dict[str, str]) -> None:
@@ -242,6 +245,7 @@ def main(argv: list[str] | None = None) -> int:
         admin_password=admin_password,
         pickup_secret=secrets.token_hex(32),
         pii_key_hex=secrets.token_hex(32),
+        pii_blind_index_key_hex=secrets.token_hex(32),
     )
 
     db_created = False
@@ -335,7 +339,10 @@ def main(argv: list[str] | None = None) -> int:
                     timeout=30,
                 )
                 neg_output = (neg_res.stdout or "") + (neg_res.stderr or "")
-                neg_fail_closed = neg_res.returncode != 0 and "LIVE_MODE=true requires explicit PII_KEYS" in neg_output
+                neg_fail_closed = neg_res.returncode != 0 and (
+                    "LIVE_MODE=true requires explicit PII_KEYS" in neg_output
+                    or "LIVE_MODE=true 必须配置 PII_KEYS" in neg_output
+                )
             except subprocess.TimeoutExpired:
                 neg_fail_closed = False
 
@@ -352,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
                 "browser_security_headers_active": "default-src 'self'" in health_headers.get("content-security-policy", ""),
                 "container_curl_readiness_ok": container_curl_ok,
                 "actuator_probes_up": act_ok,
-                "hikari_pool_started": "yifulu-clearance-wholesale-hikari" in raw_logs,
+                "hikari_pool_started": "yifulu-relational-v2-hikari" in raw_logs,
                 "flyway_migrated": "db.flyway.migrated" in raw_logs,
                 "structured_json_logs": '"@timestamp"' in raw_logs and '"docker-smoke-login-002"' in raw_logs,
                 "no_secrets_leaked_in_logs": not leaked_secrets,
@@ -385,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
                 "### Production Docker Image Smoke Verification\n\n"
                 f"- Image: `{args.image}` (hardened `--read-only`, `--cap-drop ALL`, `--pids-limit 256`, `no-new-privileges`, `UID 10001:10001`, `LIVE_MODE=true`)\n"
                 f"- Checks passed: **{summary['passed']}/{len(checks)}** "
-                "(Flyway V1-V6 cold migration, in-container `curl` readiness probe, admin auth, `/console`, and missing `PII_KEYS` fail-closed guard)",
+                "(Flyway V1-V5 cold migration, in-container `curl` readiness probe, admin auth, `/console`, and missing `PII_KEYS` fail-closed guard)",
             )
             return 0
         finally:
