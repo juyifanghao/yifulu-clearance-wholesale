@@ -108,14 +108,14 @@ transitions:
     trigger: ReliabilityJobs.expire
     timeout_transition: true
     guard: now > expiresAt 且存在微信待付单或已提交待审水单的银行支付单
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:188-212
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:191-217
   - from: PENDING_PAYMENT
     to: CANCELLED
     trigger_type: job
     trigger: ReliabilityJobs.expire
     timeout_transition: true
     guard: now > expiresAt 且无支付单、支付单已关闭、TEST 非 live 或 BANK 无 SUBMITTED 水单
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:188-206
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:191-210
   - from: CLOSING
     to: CANCELLED
     trigger_type: command
@@ -128,7 +128,7 @@ transitions:
     trigger: ReliabilityJobs.expire
     timeout_transition: true
     guard: CLOSING 订单在超期后若支付单已关闭或为无 SUBMITTED 水单的 BANK 支付单，自动释放库存并取消
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:188-206
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:191-210
   - from: CLOSING
     to: CANCELLED
     trigger_type: job
@@ -165,7 +165,7 @@ transitions:
     trigger_type: command
     trigger: SHIPMENT_RECEIVE
     guard: 买家部分确认收货调用 order.receiveDelta(...) 累加 received 后尚未全行对齐（!complete），落库维持 ACTIVE
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:247-253
+    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:312-333
   - from: ACTIVE
     to: COMPLETED
     trigger_type: command
@@ -286,20 +286,21 @@ transitions:
     to: ACTIVE
     trigger_type: job
     trigger: ReliabilityJobs.expire
-    guard: 申诉期或退货寄回超期自动关闭售后并释放冻结预算后，尚未满足整单完结条件，落库维持 ACTIVE
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:241-245
+    guard: 申诉期/退货超期释放预算、部分包裹自动确认收货或过期自提单释放配额后，尚未满足整单完结条件，落库维持 ACTIVE
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:258-415
   - from: COMPLETED
     to: COMPLETED
     trigger_type: job
     trigger: ReliabilityJobs.expire
     guard: 已完成订单的售后因申诉期或退货超期自动关闭并释放冻结预算，落库维持 COMPLETED
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:241-245
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:258-295
   - from: ACTIVE
     to: COMPLETED
     trigger_type: job
     trigger: ReliabilityJobs.expire
-    guard: 申诉期或退货寄回超期自动关闭售后并调用 order.budget(release(...)) 释放冻结预算后，若 pendingAttribution 为空、held == 0 且全行数量已对齐，自动收敛至 COMPLETED
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:241-245
+    timeout_transition: true
+    guard: 快递包裹超时自动确认收货（无在途售后冻结）或超期售后释放预算后，满足整单收货与退款数量对齐条件自动收敛至 COMPLETED
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:297-353
   - from: PAYMENT_EXCEPTION
     to: PAYMENT_EXCEPTION
     trigger_type: command
@@ -363,9 +364,9 @@ exits:
       target: ACTIVE | COMPLETED | CLOSED
       mechanism: 买家通过 AFTERSALES_OPEN 发起售后，退款确认后按比例收敛至 ACTIVE/COMPLETED/CLOSED
     timeout:
-      status: MISSING_EXIT
-      gap_id: GAP-TRADE-01
-      reason: 发货后买家长期不确认收货时缺少自动确认收货超时任务，订单永久停留在 ACTIVE
+      status: DEFINED
+      target: COMPLETED
+      mechanism: ReliabilityJobs.expire 扫描超期未签收的快递包裹（无在途售后冻结）自动确认收货，全量交付对齐后自动推进订单至 COMPLETED
     abandon:
       status: DEFINED
       target: CLOSED

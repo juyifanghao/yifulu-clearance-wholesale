@@ -248,7 +248,7 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
                 Map.of("ln_a", 8, "ln_b", 4), Map.of(), "顺丰速运", "SF-RT-001",
                 null, null, "", ShipmentState.SHIPPED.name(),
                 FulfillmentMode.SUPPLIER_DROPSHIP, "sup_m01_01", "disp_rt_001", "SUPPLIER_PORTAL",
-                "SF", "EXT-RT-001", 0, "", "", Map.of(), Set.of());
+                "SF", "EXT-RT-001", 0, "", "", Map.of(), Set.of(), BASE);
         shipmentRepo.insert(express);
 
         // 拒绝写入已废弃的历史包袱字段 refundCasesBeforeDispatch（与 AfterSalesCase / InvoiceRequest 保持一致）

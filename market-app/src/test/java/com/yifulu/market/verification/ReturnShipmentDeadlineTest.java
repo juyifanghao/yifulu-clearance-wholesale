@@ -25,7 +25,8 @@ class ReturnShipmentDeadlineTest {
                     List.of(fixture.proof(BUYER, "AFTERSALES").id()));
             var late = fixture.after.open(BUYER, fixture.key(), request);
             var timely = fixture.after.open(BUYER, fixture.key(), request);
-            fixture.time.add(Duration.ofDays(10).toSeconds());
+            // Advance 3 days (still within 7-day review window) to prove the 7-day return clock starts at approval, not open.
+            fixture.time.add(Duration.ofDays(3).toSeconds());
             fixture.jobs.expire();
             assertEquals("APPLIED", fixture.get(AfterSalesCase.class, late.id()).state());
             for (var application : List.of(late, timely))

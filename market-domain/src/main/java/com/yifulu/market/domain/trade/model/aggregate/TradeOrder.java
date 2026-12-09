@@ -246,4 +246,36 @@ public record TradeOrder(String id, long version, String ownerId, String merchan
                 .sum();
         return receivedQuantity > 0 && receivedQuantity + refundedInTransit == targetQuantity ? "RECEIVED" : "SHIPPED";
     }
+    /** 自提单超期自动关闭时释放未核销备货配额，维持订单 shipped/received 数量守恒。 */
+    public TradeOrder releaseExpiredPickup(Map<String, Integer> releasedQuantities) {
+        require(stateEnum().isActive() && isPaid(), TradeErrorCode.ORDER_NOT_ACTIVE);
+        require(refundBudget.held() == 0, TradeErrorCode.AFTERSALES_BLOCKS_NEW_SHIPMENT);
+        if (releasedQuantities == null || releasedQuantities.isEmpty()) {
+            return this;
+        }
+        var nextShipped = new TreeMap<>(shipped);
+        boolean changed = false;
+        for (var entry : releasedQuantities.entrySet()) {
+            Integer cut = entry.getValue();
+            if (cut == null || cut <= 0) {
+                continue;
+            }
+            String lineId = entry.getKey();
+            line(lineId);
+            int updated = nextShipped.getOrDefault(lineId, 0) - cut;
+            require(updated >= received.getOrDefault(lineId, 0)
+                    + refundBudget.inTransitRefundedQty().getOrDefault(lineId, 0),
+                    SharedDomainErrorCode.FULFILLMENT_INVARIANT);
+            if (updated == 0) {
+                nextShipped.remove(lineId);
+            } else {
+                nextShipped.put(lineId, updated);
+            }
+            changed = true;
+        }
+        if (!changed) {
+            return this;
+        }
+        return copy(stateEnum(), paymentStateEnum(), nextShipped, received, refundBudget);
+    }
 }

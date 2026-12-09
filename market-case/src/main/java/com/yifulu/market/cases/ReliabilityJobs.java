@@ -15,11 +15,15 @@ import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.fulfillment.model.valobj.ShipmentState;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventState;
+import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.types.BusinessException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.function.Consumer;
 /** 可信调度器入口，不接受客户端操作者伪造。持久化本地通知，不冒充已集成 MQ。 */
 public final class ReliabilityJobs {
@@ -150,8 +154,7 @@ public final class ReliabilityJobs {
         for (TradeOrderState targetState : List.of(TradeOrderState.PENDING_PAYMENT, TradeOrderState.CLOSING)) {
             changed += expireOrdersInState(targetState);
         }
-        expireAfterSales(AfterSalesState.REJECTED);
-        expireAfterSales(AfterSalesState.RETURN_REQUIRED);
+        expireOperationalTimeouts(changed);
         return changed;
     }
 
@@ -219,7 +222,8 @@ public final class ReliabilityJobs {
         }
         return payment.isBank() && !payments.hasSubmittedVoucher(tx, payment);
     }
-    private void expireAfterSales(AfterSalesState targetState) {
+    private int expireAfterSales(AfterSalesState targetState) {
+        int transitioned = 0;
         String afterId = null;
         do {
             final String after = afterId;
@@ -231,38 +235,214 @@ public final class ReliabilityJobs {
                     .filter(afterSalesCase -> afterSalesCase.windowExpired(runtime.now()))
                     .map(AfterSalesCase::id)
                     .toList();
-            for (String id : ids)
-                try {
-                    JobProgress.advanced();
-                    runtime.uow().transact(tx -> {
-                        var peek = tx.get(AfterSalesCase.class, id);
-                        var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
-                        var afterSalesCase = tx.getForUpdate(AfterSalesCase.class, id);
-                        if (afterSalesCase.stateEnum() == targetState
-                                && afterSalesCase.windowExpired(runtime.now())) {
-                            tx.save(order.budget(order.refundBudget().release(afterSalesCase.allocation())),
-                                    order.version());
-                            var entry = AfterSalesCase.TimelineEntry.of(
-                                    runtime.now(),
-                                    SYSTEM.userId(),
-                                    AfterSalesActorRole.SYSTEM,
-                                    targetState == AfterSalesState.REJECTED
-                                            ? AfterSalesTimelineAction.APPEAL_TIMEOUT_CLOSED
-                                            : AfterSalesTimelineAction.RETURN_TIMEOUT_CLOSED,
-                                    AfterSalesState.CLOSED,
-                                    targetState == AfterSalesState.REJECTED
-                                            ? "申诉期届满自动关闭并释放退款预算"
-                                            : "同意退货后七天未寄回，关闭售后并释放退款预算");
-                            var closed = afterSalesCase.withdraw(entry);
-                            tx.save(closed, afterSalesCase.version());
-                            eventJournal.emit(tx, SYSTEM, OutboxEventType.AFTER_SALES_CLOSED, closed);
-                        }
-                        return null;
-                    });
-                } catch (RuntimeException error) {
-                    runtime.log().error("job.expire.aftersales_failed", Map.of("afterSalesId", id), error);
+            for (String id : ids) {
+                JobProgress.advanced();
+                if (tryExpireAfterSales(id, targetState)) {
+                    transitioned++;
                 }
+            }
             afterId = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (afterId != null);
+        return transitioned;
+    }
+
+    private boolean tryExpireAfterSales(String afterSalesId, AfterSalesState targetState) {
+        try {
+            return runtime.uow().transact(tx -> expireAfterSalesInTransaction(tx, afterSalesId, targetState));
+        } catch (RuntimeException error) {
+            runtime.log().error("job.expire.aftersales_failed", Map.of("afterSalesId", afterSalesId), error);
+            return false;
+        }
+    }
+
+    private boolean expireAfterSalesInTransaction(Repository tx, String afterSalesId, AfterSalesState targetState) {
+        var peek = tx.get(AfterSalesCase.class, afterSalesId);
+        var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+        var afterSalesCase = tx.getForUpdate(AfterSalesCase.class, afterSalesId);
+        Instant now = runtime.now();
+        if (afterSalesCase.stateEnum() != targetState || !afterSalesCase.windowExpired(now)) {
+            return false;
+        }
+        if (targetState == AfterSalesState.APPLIED) {
+            var entry = AfterSalesCase.TimelineEntry.of(
+                    now,
+                    SYSTEM.userId(),
+                    AfterSalesActorRole.SYSTEM,
+                    AfterSalesTimelineAction.BUYER_DISPUTED,
+                    AfterSalesState.DISPUTED,
+                    REVIEW_TIMEOUT_ESCALATION_NOTE);
+            var escalated = afterSalesCase.escalateReviewTimeout(REVIEW_TIMEOUT_ESCALATION_NOTE, entry);
+            tx.save(escalated, afterSalesCase.version());
+            eventJournal.emit(tx, SYSTEM, OutboxEventType.TRADE_DISPUTE_OPENED, escalated);
+            return true;
+        }
+        tx.save(order.budget(order.refundBudget().release(afterSalesCase.allocation())), order.version());
+        var entry = AfterSalesCase.TimelineEntry.of(
+                now,
+                SYSTEM.userId(),
+                AfterSalesActorRole.SYSTEM,
+                targetState == AfterSalesState.REJECTED
+                        ? AfterSalesTimelineAction.APPEAL_TIMEOUT_CLOSED
+                        : AfterSalesTimelineAction.RETURN_TIMEOUT_CLOSED,
+                AfterSalesState.CLOSED,
+                targetState == AfterSalesState.REJECTED
+                        ? "申诉期届满自动关闭并释放退款预算"
+                        : "同意退货后七天未寄回，关闭售后并释放退款预算");
+        var closed = afterSalesCase.withdraw(entry);
+        tx.save(closed, afterSalesCase.version());
+        eventJournal.emit(tx, SYSTEM, OutboxEventType.AFTER_SALES_CLOSED, closed);
+        return true;
+    }
+
+    private int autoConfirmExpressShipments(ShipmentState targetState) {
+        int confirmed = 0;
+        String afterId = null;
+        do {
+            final String after = afterId;
+            var page = runtime.uow().readOnly(
+                    tx -> tx.query(Shipment.class,
+                            new Repository.Query(null, null, targetState.name(), after, 100)));
+            JobProgress.advanced();
+            Instant now = runtime.now();
+            var ids = page.stream()
+                    .filter(shipment -> shipment.method() == DeliveryMethod.SHIP
+                            && (shipment.shippedAt() == null
+                                    || shipment.autoConfirmReceiptDue(now, null, expressAutoConfirmAfter)))
+                    .map(Shipment::id)
+                    .toList();
+            for (String id : ids) {
+                JobProgress.advanced();
+                if (tryAutoConfirmExpressShipment(id, targetState)) {
+                    confirmed++;
+                }
+            }
+            afterId = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (afterId != null);
+        return confirmed;
+    }
+
+    private boolean tryAutoConfirmExpressShipment(String shipmentId, ShipmentState targetState) {
+        try {
+            return runtime.uow().transact(tx -> autoConfirmExpressShipmentInTransaction(tx, shipmentId, targetState));
+        } catch (RuntimeException error) {
+            runtime.log().error("job.expire.shipment_autoconfirm_failed", Map.of("shipmentId", shipmentId), error);
+            return false;
+        }
+    }
+
+    private boolean autoConfirmExpressShipmentInTransaction(
+            Repository tx, String shipmentId, ShipmentState targetState) {
+        var peek = tx.get(Shipment.class, shipmentId);
+        var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+        var shipment = tx.getForUpdate(Shipment.class, shipmentId);
+        Instant now = runtime.now();
+        if (shipment.stateEnum() != targetState
+                || !shipment.autoConfirmReceiptDue(now, order.createdAt(), expressAutoConfirmAfter)) {
+            return false;
+        }
+        if (order.stateEnum() != TradeOrderState.ACTIVE
+                || !order.isPaid()
+                || order.refundBudget().held() > 0
+                || !order.refundBudget().pendingAttribution().isEmpty()
+                || !AfterSalesCases.listOpenCasesForOrder(tx, order).isEmpty()) {
+            return false;
+        }
+        Shipment updated = FulfillmentCases.applyExpressReceipt(
+                tx, eventJournal, SYSTEM, order, shipment, shipment.fullReceivableCumulative());
+        return updated != shipment;
+    }
+
+    private int expireReadyPickups() {
+        int expiredCount = 0;
+        String afterId = null;
+        do {
+            final String after = afterId;
+            var page = runtime.uow().readOnly(
+                    tx -> tx.query(Shipment.class,
+                            new Repository.Query(null, null, ShipmentState.READY.name(), after, 100)));
+            JobProgress.advanced();
+            Instant now = runtime.now();
+            var ids = page.stream()
+                    .filter(shipment -> shipment.pickupExpired(now))
+                    .map(Shipment::id)
+                    .toList();
+            for (String id : ids) {
+                JobProgress.advanced();
+                if (tryExpireReadyPickup(id)) {
+                    expiredCount++;
+                }
+            }
+            afterId = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (afterId != null);
+        return expiredCount;
+    }
+
+    private boolean tryExpireReadyPickup(String shipmentId) {
+        try {
+            return runtime.uow().transact(tx -> expireReadyPickupInTransaction(tx, shipmentId));
+        } catch (RuntimeException error) {
+            runtime.log().error("job.expire.pickup_failed", Map.of("shipmentId", shipmentId), error);
+            return false;
+        }
+    }
+
+    private boolean expireReadyPickupInTransaction(Repository tx, String shipmentId) {
+        var peek = tx.get(Shipment.class, shipmentId);
+        var order = tx.getForUpdate(TradeOrder.class, peek.orderId());
+        var shipment = tx.getForUpdate(Shipment.class, shipmentId);
+        Instant now = runtime.now();
+        if (shipment.stateEnum() != ShipmentState.READY || !shipment.pickupExpired(now)) {
+            return false;
+        }
+        if (order.stateEnum() != TradeOrderState.ACTIVE
+                || !order.isPaid()
+                || order.refundBudget().held() > 0
+                || !order.refundBudget().pendingAttribution().isEmpty()
+                || !AfterSalesCases.listOpenCasesForOrder(tx, order).isEmpty()) {
+            return false;
+        }
+        var outstanding = shipment.outstandingPickupQuantities();
+        Shipment expired = shipment.expirePickup(now);
+        TradeOrder updatedOrder = order.releaseExpiredPickup(outstanding);
+        if (updatedOrder != order) {
+            tx.save(updatedOrder, order.version());
+        }
+        tx.save(expired, shipment.version());
+        eventJournal.emit(tx, SYSTEM,
+                expired.isCancelled() ? OutboxEventType.PICKUP_CANCELLED : OutboxEventType.GOODS_RECEIVED,
+                expired);
+        return true;
+    }
+
+    private static final String REVIEW_TIMEOUT_ESCALATION_NOTE = "商家审核超时未处理，系统自动升级平台仲裁";
+    private volatile Duration expressAutoConfirmAfter = Shipment.DEFAULT_AUTO_CONFIRM_RECEIPT_AFTER;
+
+    public ReliabilityJobs withExpressAutoConfirmAfter(Duration timeout) {
+        Objects.requireNonNull(timeout, "timeout");
+        if (timeout.isNegative() || timeout.isZero()) {
+            throw new IllegalArgumentException("expressAutoConfirmAfter must be positive");
+        }
+        this.expressAutoConfirmAfter = timeout;
+        return this;
+    }
+
+    private void expireOperationalTimeouts(int ordersExpired) {
+        int afterSalesChanged = 0;
+        for (AfterSalesState targetState : List.of(
+                AfterSalesState.APPLIED, AfterSalesState.REJECTED, AfterSalesState.RETURN_REQUIRED)) {
+            afterSalesChanged += expireAfterSales(targetState);
+        }
+        int shipmentsAutoConfirmed = 0;
+        for (ShipmentState targetState : List.of(ShipmentState.SHIPPED, ShipmentState.PARTIALLY_RECEIVED)) {
+            shipmentsAutoConfirmed += autoConfirmExpressShipments(targetState);
+        }
+        int pickupsExpired = expireReadyPickups();
+        if (afterSalesChanged > 0 || shipmentsAutoConfirmed > 0 || pickupsExpired > 0) {
+            runtime.log().info("job.expire.summary", Map.of(
+                    "ordersExpired", ordersExpired,
+                    "afterSalesTransitioned", afterSalesChanged,
+                    "shipmentsAutoConfirmed", shipmentsAutoConfirmed,
+                    "pickupsExpired", pickupsExpired));
+        }
     }
 }
