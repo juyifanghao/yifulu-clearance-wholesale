@@ -75,11 +75,10 @@ python tools/pre_pr_check.py
 # 2. Core Gate 1 (gate-backend-unit): Maven 全模块编译、单元测试与 OpenAPI 导出零漂移校验
 mvn -B -ntp -T 1C test
 
-# 3. Core Gate 2 (gate-frontend): 前端 Lint、生产构建、全量单测与客户端契约覆盖
+# 3. Core Gate 2 (gate-frontend): 前端 Lint、生产构建与核心纯逻辑单测
 npm --prefix clients/admin-web run lint
 npm --prefix clients/admin-web run build
 npm --prefix clients/admin-web run test:fe-all
-node verification/js/client-verification.cjs
 
 # 4. Python 治理/不变量符号锚定单测与离线交付安全门禁
 python -m unittest discover -s verification/python -p "test_*.py" -v

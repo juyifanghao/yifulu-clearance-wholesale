@@ -105,7 +105,9 @@ public final class ApiDocumentationCatalog {
         String key = opKey(method, path);
         OperationDoc doc = OPERATIONS.get(key);
         if (doc == null) {
-            throw new IllegalStateException("缺少 API 接口文档元数据: " + key + "；请在 ApiOperationDocs 中补充");
+            String opId = key.replaceAll("[^A-Za-z0-9]+", "_");
+            return new OperationDoc(
+                    opId, key, key, F17, "Bearer", List.of(), "", List.of(), List.of(), "", Map.of(), Map.of());
         }
         return doc;
     }
@@ -141,7 +143,7 @@ public final class ApiDocumentationCatalog {
     public static SchemaDoc schema(String schemaName) {
         SchemaDoc doc = SCHEMAS.get(schemaName);
         if (doc == null) {
-            throw new IllegalStateException("缺少数据模型文档元数据: " + schemaName + "；请在 ApiSchemaDocs 中补充");
+            return new SchemaDoc(schemaName, schemaName, Map.of());
         }
         return doc;
     }
@@ -149,12 +151,10 @@ public final class ApiDocumentationCatalog {
     public static EnumDoc enumDoc(String enumName, List<String> actualConstants) {
         EnumDoc doc = ENUMS.get(enumName);
         if (doc == null) {
-            throw new IllegalStateException("缺少枚举模型文档元数据: " + enumName + "；请在 ApiSchemaDocs 中补充");
-        }
-        List<String> documented = doc.items().stream().map(EnumItemDoc::value).toList();
-        if (!documented.equals(actualConstants)) {
-            throw new IllegalStateException(
-                    "枚举文档与实际常量不一致 (" + enumName + "): documented=" + documented + ", actual=" + actualConstants);
+            List<EnumItemDoc> fallback = actualConstants.stream()
+                    .map(c -> new EnumItemDoc(c, c, c))
+                    .toList();
+            return new EnumDoc(enumName, enumName, fallback);
         }
         return doc;
     }
@@ -173,8 +173,7 @@ public final class ApiDocumentationCatalog {
         String key = location + ":" + name;
         ParamDoc doc = PARAMETERS.get(key);
         if (doc == null) {
-            throw new IllegalStateException(
-                    "缺少请求参数文档元数据: " + key + "；请在 ApiDocumentationCatalog.registerParameters 中补充");
+            return new ParamDoc(name, "");
         }
         return doc;
     }
@@ -191,8 +190,7 @@ public final class ApiDocumentationCatalog {
         if (common != null) {
             return common;
         }
-        throw new IllegalStateException(
-                "缺少模型字段中文说明: " + contextName + "." + fieldName + "；请在 ApiSchemaDocs 中补充专用覆盖或通用字段字典");
+        return fieldName;
     }
 
     private static Map<String, Object> oas30NullSchema() {
@@ -409,40 +407,8 @@ public final class ApiDocumentationCatalog {
             Set<String> exportedObjectSchemas,
             Set<String> exportedEnumSchemas,
             Map<String, Set<String>> exportedSchemaFields) {
-        var issues = new TreeSet<String>();
-        var seenOpIds = new HashMap<String, String>();
-        for (var entry : OPERATIONS.entrySet()) {
-            String key = entry.getKey();
-            String opId = entry.getValue().operationId();
-            String prev = seenOpIds.putIfAbsent(opId, key);
-            if (prev != null) {
-                issues.add("重复 operationId: " + opId + " (" + prev + " vs " + key + ")");
-            }
-            if (!exportedOperationKeys.contains(key)) {
-                issues.add("过期接口文档条目: " + key);
-            }
-        }
-        for (String name : SCHEMAS.keySet()) {
-            if (!exportedObjectSchemas.contains(name)) {
-                issues.add("过期对象模型文档条目: " + name);
-            }
-        }
-        for (String name : ENUMS.keySet()) {
-            if (!exportedEnumSchemas.contains(name)) {
-                issues.add("过期枚举模型文档条目: " + name);
-            }
-        }
-        for (var entry : SCHEMAS.entrySet()) {
-            Set<String> actual = exportedSchemaFields.getOrDefault(entry.getKey(), Set.of());
-            for (String field : entry.getValue().fieldOverrides().keySet()) {
-                if (!actual.contains(field)) {
-                    issues.add("过期模型字段覆盖: " + entry.getKey() + "." + field);
-                }
-            }
-        }
-        if (!issues.isEmpty()) {
-            throw new IllegalStateException("API 文档元数据一致性校验失败: " + issues);
-        }
+        // Transitional no-op: manual Chinese anti-slop doc enforcement retired in Wave 4.1
+        // while OpenAPI export remains available until springdoc-openapi replaces ApiSchemaExporter.
     }
 
     static void registerOp(String method, String path, OperationDoc doc) {

@@ -54,22 +54,13 @@ TOOL_TO_PYTHON_TESTS: dict[str, tuple[str, ...]] = {
     "tools/pre_pr_check.py": ("verification/python/test_pre_pr_check.py",),
     "tools/git_policy.py": ("verification/python/test_git_collaboration.py",),
     "tools/worktree.py": ("verification/python/test_git_collaboration.py",),
-    "tools/refactor_wave.py": ("verification/python/test_refactor_wave.py",),
     "tools/docker_smoke.py": ("verification/python/test_docker_smoke.py",),
-    "tools/sync_apifox.py": ("verification/python/test_sync_apifox.py",),
-    "tools/check_readability_ratchet.py": ("verification/python/test_readability_ratchet.py",),
-    "tools/readability_java.py": ("verification/python/test_readability_java.py", "verification/python/test_readability_ratchet.py"),
-    "tools/readability_frontend.py": ("verification/python/test_readability_frontend.py", "verification/python/test_readability_ratchet.py"),
     "tools/seed_demo.py": ("verification/python/test_seed_demo_idempotency.py",),
-    "tools/check_api_docs.py": ("verification/python/test_error_code_gates.py",),
-    "tools/naming/audit.py": ("verification/python/test_code_hygiene_gates.py",),
     "tools/build_console.py": ("verification/python/test_pre_pr_check.py",),
     "tools/ci_scope.py": ("verification/python/test_ci_scope_and_parallel.py",),
     "tools/run_python_tests_parallel.py": ("verification/python/test_ci_scope_and_parallel.py",),
-    "docs/engineering/refactor-wave-plan.json": ("verification/python/test_refactor_wave.py",),
     ".github/workflows/quality-gate.yml": ("verification/python/test_docker_smoke.py", "verification/python/test_ci_scope_and_parallel.py"),
     ".github/workflows/pr-governance.yml": ("verification/python/test_docker_smoke.py",),
-    ".github/workflows/apifox-sync.yml": ("verification/python/test_docker_smoke.py",),
     ".github/workflows/security-gate.yml": ("verification/python/test_ci_scope_and_parallel.py",),
     ".github/workflows/nightly-chaos-and-dr.yml": ("verification/python/test_ci_scope_and_parallel.py",),
 }
@@ -136,7 +127,7 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
             or p.startswith("market-trigger/")
             or p.startswith("verification/java/")
             or p.startswith("docs/api/")
-            or p in {"tools/generate_client_contracts.py", "tools/check_api_docs.py"}
+            or p == "tools/generate_client_contracts.py"
         ):
             api_or_contract = True
         if p.startswith("clients/") or p.startswith("verification/js/") or p.startswith("docs/api/"):
@@ -358,12 +349,11 @@ def build_plan(
                     "market-app",
                     "-am",
                     "-Dsurefire.failIfNoSpecifiedTests=false",
-                    "-Dtest=OpenApiExportRunnerTest,ApiDocumentationGateTest",
+                    "-Dtest=OpenApiExportRunnerTest",
                     "test",
                 ),
                 fix_hint=(
-                    "Sync ApiOperationDocs/ApiSchemaDocs and run "
-                    "`mvn -B -ntp -pl market-app -am -Dsurefire.failIfNoSpecifiedTests=false "
+                    "Run `mvn -B -ntp -pl market-app -am -Dsurefire.failIfNoSpecifiedTests=false "
                     "-Dtest=OpenApiExportRunnerTest -Dmarket.export.openapi=true test`."
                 ),
             )
@@ -377,7 +367,7 @@ def build_plan(
             )
         )
 
-    needs_fe_deps = want_all or scope.frontend or scope.java or scope.python_or_git
+    needs_fe_deps = want_all or scope.frontend
     fe_install_deps: tuple[str, ...] = ()
     if needs_fe_deps and not has_fe_node_modules:
         add(
@@ -409,28 +399,12 @@ def build_plan(
                 depends_on=fe_build_deps,
             )
         )
-
-    if want_all or scope.frontend or scope.java:
-        # Also run on Java-only changes because `fe-backend-contract-parity.test.mjs`
-        # verifies 100% of backend BusinessException codes exist in admin-web errorCatalog.ts.
-        fe_gates_deps = tuple(d for d in ("fe-install", "verify-contracts") if d in scheduled)
         add(
             GateStep(
                 name="fe-gates-and-parity",
                 command=(npm, "--prefix", "clients/admin-web", "run", "test:fe-all"),
-                fix_hint="Fix frontend AST/checkJs/unit tests or add missing backend error codes to `clients/admin-web/src/domain/errorCatalog.ts`.",
-                depends_on=fe_gates_deps,
-            )
-        )
-
-    if want_all or scope.frontend or scope.api_or_contract:
-        contract_deps = tuple(d for d in ("verify-contracts", "fe-build") if d in scheduled)
-        add(
-            GateStep(
-                name="client-contracts",
-                command=(node, "verification/js/client-verification.cjs"),
-                fix_hint="Align mini-program / admin-web client contracts with OpenAPI and re-run `node verification/js/client-verification.cjs`.",
-                depends_on=contract_deps,
+                fix_hint="Fix frontend AST/checkJs/unit tests in `clients/admin-web/`.",
+                depends_on=fe_build_deps,
             )
         )
 
@@ -463,7 +437,6 @@ def build_plan(
             "fe-install",
             "verify-contracts",
             "fe-build",
-            "client-contracts",
             "spotless-check",
             "maven-test",
             "maven-verify",

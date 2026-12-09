@@ -15,7 +15,7 @@ import pre_pr_check  # noqa: E402
 
 class PrePrCheckTest(unittest.TestCase):
     def test_docs_only_change_runs_minimal_fast_gates(self) -> None:
-        scope = pre_pr_check.classify_changes(["docs/engineering/coding-and-api-conventions.md", "AGENTS.md"])
+        scope = pre_pr_check.classify_changes(["docs/README.md", "AGENTS.md"])
         self.assertFalse(scope.java)
         self.assertFalse(scope.frontend)
         self.assertFalse(scope.api_or_contract)
@@ -24,7 +24,7 @@ class PrePrCheckTest(unittest.TestCase):
         names = [s.name for s in pre_pr_check.build_plan(scope)]
         self.assertEqual(names, ["worktree-overlap", "delivery-and-migration-lock"])
 
-    def test_java_only_change_still_triggers_fe_error_parity_and_generated_drift(self) -> None:
+    def test_java_only_change_triggers_maven_and_generated_drift_without_fe_checks(self) -> None:
         scope = pre_pr_check.classify_changes([
             "market-case/src/main/java/com/yifulu/market/cases/OrderCases.java",
         ])
@@ -35,12 +35,12 @@ class PrePrCheckTest(unittest.TestCase):
         self.assertIn("spotless-check", names)
         self.assertIn("verify-contracts", names)
         self.assertIn("generated-zero-drift", names)
-        self.assertIn("fe-gates-and-parity", names)
+        self.assertNotIn("fe-gates-and-parity", names)
         self.assertIn("maven-test", names)
         self.assertNotIn("fe-build", names)
         self.assertLess(names.index("verify-contracts"), names.index("generated-zero-drift"))
 
-    def test_api_dto_change_triggers_client_contracts_and_verify(self) -> None:
+    def test_api_dto_change_triggers_verify_contracts_and_zero_drift(self) -> None:
         scope = pre_pr_check.classify_changes([
             "market-api/src/main/java/com/yifulu/market/api/dto/TradeOrderResponseDTO.java",
         ])
@@ -50,9 +50,9 @@ class PrePrCheckTest(unittest.TestCase):
         names = [s.name for s in pre_pr_check.build_plan(scope)]
         self.assertIn("verify-contracts", names)
         self.assertIn("generated-zero-drift", names)
-        self.assertIn("client-contracts", names)
+        self.assertNotIn("client-contracts", names)
 
-    def test_frontend_change_skips_maven_and_runs_fe_build_gates_and_contracts(self) -> None:
+    def test_frontend_change_skips_maven_and_runs_fe_build_and_unit_tests(self) -> None:
         scope = pre_pr_check.classify_changes([
             "clients/admin-web/src/pages/merchant/InquiriesPage.tsx",
         ])
@@ -64,7 +64,7 @@ class PrePrCheckTest(unittest.TestCase):
         self.assertNotIn("maven-test", names)
         self.assertIn("fe-build", names)
         self.assertIn("fe-gates-and-parity", names)
-        self.assertIn("client-contracts", names)
+        self.assertNotIn("client-contracts", names)
 
     def test_migration_and_tools_changes_trigger_python_and_delivery_gates(self) -> None:
         scope = pre_pr_check.classify_changes(["db/migration/V5__catalog_source_keys.sql", "tools/pre_pr_check.py"])
@@ -116,11 +116,15 @@ class PrePrCheckTest(unittest.TestCase):
                 pre_pr_check.shutil.which = orig_which  # type: ignore[assignment]
 
 
-    def test_fresh_worktree_missing_node_modules_schedules_fe_install(self) -> None:
-        scope = pre_pr_check.classify_changes(["market-case/src/main/java/com/yifulu/market/cases/OrderCases.java"])
-        names = [s.name for s in pre_pr_check.build_plan(scope, has_fe_node_modules=False)]
-        self.assertIn("fe-install", names)
-        self.assertLess(names.index("fe-install"), names.index("fe-gates-and-parity"))
+    def test_fresh_worktree_missing_node_modules_schedules_fe_install_for_frontend_only(self) -> None:
+        fe_scope = pre_pr_check.classify_changes(["clients/admin-web/src/pages/Products.tsx"])
+        fe_names = [s.name for s in pre_pr_check.build_plan(fe_scope, has_fe_node_modules=False)]
+        self.assertIn("fe-install", fe_names)
+        self.assertLess(fe_names.index("fe-install"), fe_names.index("fe-gates-and-parity"))
+
+        java_scope = pre_pr_check.classify_changes(["market-case/src/main/java/com/yifulu/market/cases/OrderCases.java"])
+        java_names = [s.name for s in pre_pr_check.build_plan(java_scope, has_fe_node_modules=False)]
+        self.assertNotIn("fe-install", java_names)
 
         doc_scope = pre_pr_check.classify_changes(["docs/README.md"])
         doc_names = [s.name for s in pre_pr_check.build_plan(doc_scope, has_fe_node_modules=False)]
@@ -131,15 +135,16 @@ class PrePrCheckTest(unittest.TestCase):
         tools_scope = pre_pr_check.classify_changes(["tools/pre_pr_check.py"])
         plan = pre_pr_check.build_plan(tools_scope, has_fe_node_modules=False, base_ref="origin/main")
         names = [s.name for s in plan]
-        self.assertIn("fe-install", names)
+        self.assertNotIn("fe-install", names)
         self.assertIn("python-tests", names)
         self.assertNotIn("readability-ratchet", names)
         self.assertNotIn("baseline-counts", names)
-        self.assertLess(names.index("fe-install"), names.index("python-tests"))
+        self.assertNotIn("client-contracts", names)
 
         java_plan = pre_pr_check.build_plan(pre_pr_check.classify_changes(["market-case/src/main/java/Foo.java"]))
         verify_step = next(s for s in java_plan if s.name == "verify-contracts")
-        self.assertIn("OpenApiExportRunnerTest,ApiDocumentationGateTest", " ".join(verify_step.command))
+        self.assertIn("OpenApiExportRunnerTest", " ".join(verify_step.command))
+        self.assertNotIn("ApiDocumentationGateTest", " ".join(verify_step.command))
         self.assertNotIn("tools/verify.py", " ".join(verify_step.command))
 
     def test_l1_tier_targets_touched_maven_modules_fe_fast_checks_and_python_tests(self) -> None:
@@ -241,8 +246,8 @@ class PrePrCheckTest(unittest.TestCase):
         self.assertIn("verify-contracts", l2_by_name["fe-build"].depends_on)
         self.assertIn("verify-contracts", l2_by_name["fe-gates-and-parity"].depends_on)
         self.assertIn("fe-build", l2_by_name["maven-test"].depends_on)
-        self.assertIn("client-contracts", l2_by_name["delivery-and-migration-lock"].depends_on)
         self.assertIn("fe-build", l2_by_name["delivery-and-migration-lock"].depends_on)
+        self.assertNotIn("client-contracts", l2_by_name)
 
         l3_by_name = {s.name: s for s in pre_pr_check.build_plan(both_scope, tier="l3")}
         self.assertIn("http-acceptance", l3_by_name["delivery-and-migration-lock"].depends_on)

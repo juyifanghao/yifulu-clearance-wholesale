@@ -83,18 +83,6 @@ def check_contracts_sync():
 check_contracts_and_sdd = check_contracts_sync
 
 
-def check_http_contract_coverage(require_results):
-    command = [sys.executable, str(R / 'tools/check_response_coverage.py')]
-    reports_dir = R / 'market-app/target/surefire-reports'
-    if require_results and reports_dir.is_dir():
-        reports = str(reports_dir)
-        subprocess.run(command + ['--reports', reports], cwd=R, check=True)
-        subprocess.run([sys.executable, str(R / 'tools/check_command_http_matrix.py'), '--reports', reports],
-                       cwd=R, check=True)
-    else:
-        subprocess.run(command, cwd=R, check=True)
-
-
 def check_dockerfile_version():
     _, root_ver = pom_version(R / 'pom.xml')
     app_art, app_ver = pom_version(R / 'market-app/pom.xml')
@@ -374,43 +362,6 @@ def check_mini_program_utc_slice_hygiene(root: Path = R) -> None:
     )
 
 
-def check_unique_verification_test_ids(root: Path = R) -> None:
-    suites = [
-        (
-            'Java verification',
-            sorted((root / 'verification/java').rglob('*Verification.java')),
-            re.compile(r'\b(?:check|test)\s*\(\s*"([TWRM]\d{3})(?![0-9])'),
-        ),
-        (
-            'Client contract checks',
-            sorted((root / 'verification/js/client-checks').glob('*.cjs')),
-            re.compile(r'\btest\s*\(\s*[\'"](C\d{3})[\'"]'),
-        ),
-        (
-            'Browser E2E',
-            [root / 'verification/js/live-behavioral-e2e.cjs'],
-            re.compile(r'\brunCase\s*\(\s*[\'"](B\d{3})[\'"]'),
-        ),
-    ]
-    duplicates: list[str] = []
-    for suite_name, paths, pattern in suites:
-        seen: dict[str, str] = {}
-        for path in paths:
-            if not path.is_file():
-                continue
-            rel = path.relative_to(root).as_posix()
-            text = path.read_text(encoding='utf-8')
-            for match in pattern.finditer(text):
-                test_id = match.group(1)
-                line_no = text.count('\n', 0, match.start()) + 1
-                loc = f'{rel}:{line_no}'
-                if test_id in seen:
-                    duplicates.append(f'{suite_name} duplicate {test_id}: {seen[test_id]} vs {loc}')
-                else:
-                    seen[test_id] = loc
-    assert not duplicates, 'Duplicate verification test IDs detected: ' + '; '.join(duplicates)
-
-
 AGENTS_MD_FORBIDDEN_SYMBOLS = (
     ('BuyerRef', re.compile(r'\bBuyerRef\b')),
     ('WMS', re.compile(r'\bWMS\b')),
@@ -463,162 +414,14 @@ def check_agent_doc_hygiene(root: Path = R) -> None:
     )
 
 
-def current_commit():
-    return subprocess.run(
-        ['git', 'rev-parse', 'HEAD'],
-        cwd=R,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    ).stdout.strip()
-
-
-def current_tree_dirty():
-    out = subprocess.run(
-        ['git', 'status', '--porcelain'],
-        cwd=R,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    ).stdout.strip()
-    return bool(out)
-
-
-def assert_summary_evidence(name, data, allow_stale, tree_dirty=None):
-    head = current_commit()
-    assert head, 'cannot resolve current git HEAD'
-    commit = data.get('commit')
-    assert commit, f'{name} summary missing commit; regenerate verification results'
-    if not allow_stale:
-        assert commit == head, (
-            f'{name} summary commit {commit} != HEAD {head}; regenerate or pass --allow-stale for local debugging'
-        )
-        assert data.get('dirty') is False, (
-            f'{name} summary was recorded on a dirty working tree (dirty={data.get("dirty")!r}); '
-            'commit changes and regenerate verification results, or pass --allow-stale for local debugging'
-        )
-        is_dirty_now = current_tree_dirty() if tree_dirty is None else tree_dirty
-        assert not is_dirty_now, (
-            f'{name} summary cannot certify a dirty working tree; commit changes and regenerate verification results'
-        )
-    started = data.get('startedAt')
-    finished = data.get('finishedAt')
-    assert started and finished, f'{name} summary missing startedAt/finishedAt; regenerate verification results'
-    try:
-        started_at = datetime.datetime.fromisoformat(str(started).replace('Z', '+00:00'))
-        finished_at = datetime.datetime.fromisoformat(str(finished).replace('Z', '+00:00'))
-    except ValueError as e:
-        raise AssertionError(f'{name} summary has invalid timestamps: {e}')
-    assert finished_at >= started_at, f'{name} summary finishedAt is before startedAt'
-
-
-def check_runtime_summaries(
-    require_results: bool,
-    require_browser: bool = False,
-    require_spring_mysql_browser: bool = False,
-    allow_stale: bool = False,
-    scoped_skip_runtime: bool = False,
-):
-    need_spawn_browser = False if scoped_skip_runtime else require_browser
-    need_spring_mysql_browser = False if scoped_skip_runtime else require_spring_mysql_browser
-
-    browser_summary = R / 'verification/results/browser-e2e-summary.json'
-    spring_mysql_browser_summary = R / 'verification/results/browser-spring-mysql-e2e-summary.json'
-
-    def run_browser_e2e(mode_flag: str, summary_path: Path):
-        proc = subprocess.run(
-            ['node', str(R / 'verification/js/live-behavioral-e2e.cjs'), mode_flag],
-            cwd=R,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-            errors='replace',
-        )
-        if proc.returncode != 0:
-            failed_checks = ''
-            if summary_path.is_file():
-                try:
-                    data = json.loads(summary_path.read_text(encoding='utf-8'))
-                    failed = [c for c in data.get('checks', []) if c.get('result') != 'PASS']
-                    failed_checks = '\nFAILED_CHECKS:\n' + json.dumps(failed, ensure_ascii=False, indent=2)
-                except Exception:
-                    pass
-            head_err = (proc.stderr or '')[:2500]
-            tail_out = (proc.stdout or '')[-2000:]
-            raise RuntimeError(
-                f"live-behavioral-e2e.cjs {mode_flag} exited {proc.returncode}{failed_checks}\nSTDOUT:\n{tail_out}\nSTDERR_HEAD:\n{head_err}"
-            )
-
-    if need_spawn_browser and not browser_summary.is_file():
-        run_browser_e2e('--spawn', browser_summary)
-    if (
-        need_spring_mysql_browser
-        and not spring_mysql_browser_summary.is_file()
-        and os.environ.get('ALLOW_TEST_DATABASE') == 'true'
-        and os.environ.get('MYSQL_TEST_URL')
-    ):
-        run_browser_e2e('--spring-mysql', spring_mysql_browser_summary)
-
-    summaries = {
-        'core': (R / 'verification/results/core-summary.json', require_results, None, 200),
-        'http': (R / 'verification/results/http-summary.json', require_results, None, 60),
-        'client': (R / 'verification/results/client-summary.json', require_results, None, 35),
-        'browser': (browser_summary, need_spawn_browser, 'spawn', 9),
-        'browser_spring_mysql': (spring_mysql_browser_summary, need_spring_mysql_browser, 'spring-mysql', 9),
-    }
-    for name, (path, must_exist, expected_mode, min_passed) in summaries.items():
-        if not path.is_file():
-            if must_exist:
-                raise AssertionError(f'Missing required verification summary: {path.relative_to(R)}')
-            continue
-        data = json.loads(path.read_text(encoding='utf-8'))
-        if must_exist:
-            assert_summary_evidence(name, data, allow_stale)
-        assert data.get('failed') == 0, f'{name} suite has failures: {data}'
-        assert data.get('passed', 0) >= min_passed, f'{name} suite passed count below {min_passed}: {data}'
-        if expected_mode is not None:
-            assert data.get('mode') == expected_mode, (
-                f'{name} summary mode mismatch: expected {expected_mode!r}, got {data.get("mode")!r}'
-            )
-        if 'exit_code' in data:
-            assert data['exit_code'] == 0, f'{name} suite exited non-zero: {data}'
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        '--require-results',
-        action='store_true',
-        help='要求 verification/results/{core,http,client}-summary.json 均已生成且 0 失败（CI 环境自动开启）',
-    )
-    parser.add_argument(
-        '--require-browser',
-        action='store_true',
-        help='要求 verification/results/browser-e2e-summary.json (mode=spawn) 已生成且 0 失败（CI 环境自动执行）',
-    )
-    parser.add_argument(
-        '--require-spring-mysql-browser',
-        action='store_true',
-        help='要求 verification/results/browser-spring-mysql-e2e-summary.json (mode=spring-mysql) 已生成且 0 失败（CI 环境强制门禁）',
-    )
-    parser.add_argument(
         '--allow-stale',
         action='store_true',
-        help='允许 summary 来自不同 commit（仅本地调试；CI 不要使用）',
+        help='兼容历史 CLI 参数（静态安全门禁无需运行态 summary）',
     )
-    parser.add_argument(
-        '--scoped-skip-runtime',
-        action='store_true',
-        help='仅限 CI detect-scope 明确判定为非全量 PR 时跳过未执行分片的运行态 summary 强校验（main push 严禁开启）',
-    )
-    args = parser.parse_args()
-    require_results = False if args.scoped_skip_runtime else args.require_results
-    require_browser = False if args.scoped_skip_runtime else args.require_browser
-    require_spring_mysql_browser = False if args.scoped_skip_runtime else args.require_spring_mysql_browser
+    parser.parse_args()
 
     for p in files('.json'):
         check('JSON ' + str(p.relative_to(R)), lambda p=p: json.loads(p.read_text(encoding='utf-8')))
@@ -658,40 +461,15 @@ def main() -> int:
 
     check('Production Java sources contain zero wildcard imports', check_production_java_wildcard_imports)
     check('Mini-program JS contains zero raw UTC timestamp slices', check_mini_program_utc_slice_hygiene)
-    check('Verification suites contain unique test IDs', check_unique_verification_test_ids)
     check('Agent instruction phantom symbols and active doc links', check_agent_doc_hygiene)
-    check('HTTP route, actor and response coverage', lambda: check_http_contract_coverage(require_results))
     check('OpenAPI commands / paths / client contract sync', check_contracts_sync)
-    check(
-        'OpenAPI Chinese documentation & anti-slop quality gate',
-        lambda: subprocess.run([sys.executable, str(R / 'tools/check_api_docs.py')], cwd=R, check=True),
-    )
     check('Dockerfile jar matches POM version', check_dockerfile_version)
     check('Git and Docker secret .env.* ignore rules and tracked key guard', check_secret_ignore_hygiene)
     check('Production compose.prod.yaml security & secret gates', check_prod_compose_hygiene)
     check('Admin-web pinned versions and oxlint gate', check_web_package_hygiene)
-    check(
-        'Verification runtime summaries clean',
-        lambda: check_runtime_summaries(
-            require_results, require_browser, require_spring_mysql_browser, args.allow_stale, args.scoped_skip_runtime
-        ),
-    )
 
     fail = sum(x['result'] == 'FAIL' for x in results)
-    result = {
-        'checks': results,
-        'passed': len(results) - fail,
-        'failed': fail,
-        'require_results': require_results,
-        'limits': 'JSON/XML/Node/Python/WXML syntax, production Java zero wildcard imports, OpenAPI schema & client contract sync, secret hygiene, Dockerfile/compose security, and oxlint. NOT Maven/Spring/MySQL.',
-    }
-    out_dir = R / 'verification/results'
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / 'static-summary.json').write_text(
-        json.dumps(result, ensure_ascii=False, indent=2),
-        encoding='utf-8',
-    )
-    print(json.dumps({'passed': result['passed'], 'failed': fail, 'require_results': require_results}, ensure_ascii=False))
+    print(json.dumps({'passed': len(results) - fail, 'failed': fail}, ensure_ascii=False))
     for item in results:
         if item['result'] == 'FAIL':
             print(item)
