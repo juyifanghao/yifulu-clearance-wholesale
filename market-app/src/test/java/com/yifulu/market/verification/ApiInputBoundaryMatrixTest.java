@@ -177,7 +177,7 @@ public class ApiInputBoundaryMatrixTest {
             assertEquals(80, commandTypes.size(), "Expected all 80 registered commands in CommandCatalog");
 
             long initialReceipts = env.f.count(CommandReceipt.class);
-            List<Actor> actors = List.of(CoreVerification.ADMIN, CoreVerification.SELLER, CoreVerification.BUYER);
+            List<Actor> actors = List.of(MarketTestWorld.ADMIN, MarketTestWorld.SELLER, MarketTestWorld.BUYER);
             int commandChecks = 0;
 
             for (String commandName : commandTypes.keySet()) {
@@ -252,12 +252,12 @@ public class ApiInputBoundaryMatrixTest {
             assertEquals(80, commandTypes.size());
 
             List<Actor> matrixActors = List.of(
-                    CoreVerification.ADMIN,
-                    CoreVerification.REVIEWER,
-                    CoreVerification.FINANCE,
-                    CoreVerification.SUPPORT,
-                    CoreVerification.SELLER,
-                    CoreVerification.BUYER,
+                    MarketTestWorld.ADMIN,
+                    MarketTestWorld.REVIEWER,
+                    MarketTestWorld.FINANCE,
+                    MarketTestWorld.SUPPORT,
+                    MarketTestWorld.SELLER,
+                    MarketTestWorld.BUYER,
                     env.supplierOperator);
 
             int listSetNullElementChecks = 0;
@@ -278,7 +278,7 @@ public class ApiInputBoundaryMatrixTest {
                     if (mutation.kind() == MutationKind.COLLECTION_NULL_ELEMENT) {
                         long receiptsBefore = env.f.count(CommandReceipt.class);
                         env.lastInternalError = null;
-                        Response res = env.postCommandJson(CoreVerification.ADMIN, commandName, mutation.payload());
+                        Response res = env.postCommandJson(MarketTestWorld.ADMIN, commandName, mutation.payload());
                         if (res.status() != 422) {
                             violations.add(commandName + " [" + mutation.description() + "] expected 422, got "
                                     + res.status() + ": " + env.bodyString(res) + env.formatLastError());
@@ -479,7 +479,7 @@ public class ApiInputBoundaryMatrixTest {
             Class<?> dtoType) {}
 
     private static final class SeededMatrixEnvironment implements AutoCloseable {
-        final CoreVerification.Fixture f;
+        final MarketTestWorld f;
         final ApiRouter router;
         final Map<Actor, String> tokens = new HashMap<>();
         final AtomicInteger ipCounter = new AtomicInteger(1);
@@ -519,8 +519,8 @@ public class ApiInputBoundaryMatrixTest {
         final String ordinaryUserId;
 
         SeededMatrixEnvironment(Path simFile) {
-            this.f = new CoreVerification.Fixture();
-            var wxSim = WechatVerification.sim(f, simFile);
+            this.f = new MarketTestWorld();
+            var wxSim = f.wechatSimulator(simFile);
             var capturingLog = new DiagnosticLogPort() {
                 @Override
                 public void info(String event, Map<String, Object> fields) {
@@ -560,13 +560,13 @@ public class ApiInputBoundaryMatrixTest {
             this.supplierOperator = new Actor(supplierReg.userId());
             tokens.put(supplierOperator, supplierReg.token());
 
-            this.productImageId = f.proof(CoreVerification.SELLER, "PRODUCT").id();
-            this.qualificationEvidenceId = f.proof(CoreVerification.OTHER, "QUALIFICATION").id();
-            this.buyerAfterSalesEvidenceId = f.proof(CoreVerification.BUYER, "AFTERSALES").id();
-            this.buyerPaymentEvidenceId = f.proof(CoreVerification.BUYER, "PAYMENT").id();
-            this.financeInvoicePdfId = f.invoicePdf(CoreVerification.FINANCE).id();
+            this.productImageId = f.proof(MarketTestWorld.SELLER, "PRODUCT").id();
+            this.qualificationEvidenceId = f.proof(MarketTestWorld.OTHER, "QUALIFICATION").id();
+            this.buyerAfterSalesEvidenceId = f.proof(MarketTestWorld.BUYER, "AFTERSALES").id();
+            this.buyerPaymentEvidenceId = f.proof(MarketTestWorld.BUYER, "PAYMENT").id();
+            this.financeInvoicePdfId = f.invoicePdf(MarketTestWorld.FINANCE).id();
 
-            PickupPoint point = f.merchantCases.createPickupPoint(CoreVerification.SELLER, f.key(),
+            PickupPoint point = f.merchantCases.createPickupPoint(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.PickupPointCreate(f.merchant.id(), "主自提点", "杭州市滨江区1号", "13800001111",
                             "09:00-18:00"));
             this.pickupPointId = point.id();
@@ -574,7 +574,7 @@ public class ApiInputBoundaryMatrixTest {
             // Editable (unreviewed) lot & offer for revise / reprice deep path execution
             var editDisclosure = new Disclosure("USED_EQUIPMENT", "轻微划痕", 2022, "杭州仓",
                     List.of(productImageId), "当面交接", "按规则", "v1");
-            ClearanceLot editLot = f.listings.clearance(CoreVerification.SELLER, f.key(),
+            ClearanceLot editLot = f.listings.clearance(MarketTestWorld.SELLER, f.key(),
                     new Commands.ClearanceCreate(
                             f.merchant.id(), "待修订清仓批次", "EQUIPMENT", "PIECE",
                             List.of(new ClearanceLot.AssetLine("ASSET-EDIT-1", "测试设备", 5, "台")),
@@ -582,7 +582,7 @@ public class ApiInputBoundaryMatrixTest {
                             200L, f.time.instant().plusSeconds(86400)));
             this.editableLotId = editLot.id();
 
-            WholesaleOffer editOffer = f.listings.wholesale(CoreVerification.SELLER, f.key(),
+            WholesaleOffer editOffer = f.listings.wholesale(MarketTestWorld.SELLER, f.key(),
                     new Commands.WholesaleCreate(
                             f.merchant.id(), "spu-edit", "SKU-EDIT-1", "待修订批发品", "GENERAL", "件",
                             1, 1, List.of(new WholesaleOffer.Tier(1, 1000L)), "",
@@ -596,30 +596,30 @@ public class ApiInputBoundaryMatrixTest {
             WholesaleOffer pubOffer = f.offer(1, 1, 100);
             this.publishedOfferId = pubOffer.id();
 
-            Quotation quoteReq = f.quotations.requestQuote(CoreVerification.BUYER, f.key(),
+            Quotation quoteReq = f.quotations.requestQuote(MarketTestWorld.BUYER, f.key(),
                     new ScalarRequests.QuoteRequest(publishedLotId, 1, "诚心询价"));
             this.quotationId = quoteReq.id();
 
-            Appointment appt = f.appointments.appointment(CoreVerification.BUYER, f.key(),
+            Appointment appt = f.appointments.appointment(MarketTestWorld.BUYER, f.key(),
                     new ScalarRequests.AppointmentCreate(publishedLotId, f.time.instant().plusSeconds(3600), "预约看货"));
             this.appointmentId = appt.id();
 
-            CheckoutQuote checkoutQuote = f.preview(CoreVerification.BUYER, publishedOfferId, 2);
+            CheckoutQuote checkoutQuote = f.preview(MarketTestWorld.BUYER, publishedOfferId, 2);
             this.checkoutQuoteId = checkoutQuote.id();
 
             // Unpaid order + BANK payment + submitted voucher
             TradeOrder unpaidOrder = f.order(publishedOfferId, 2);
             this.unpaidOrderId = unpaidOrder.id();
-            PaymentOrder bankPay = f.pay.create(CoreVerification.BUYER, f.key(),
+            PaymentOrder bankPay = f.pay.create(MarketTestWorld.BUYER, f.key(),
                     new ScalarRequests.PaymentCreate(unpaidOrderId, "BANK"));
             this.bankPaymentId = bankPay.id();
-            PaymentVoucher voucher = f.pay.voucher(CoreVerification.BUYER, f.key(),
+            PaymentVoucher voucher = f.pay.voucher(MarketTestWorld.BUYER, f.key(),
                     new ScalarRequests.VoucherSubmit(bankPaymentId, List.of(buyerPaymentEvidenceId), "银行水单"));
             this.voucherId = voucher.id();
 
             // WeChat payment order
             TradeOrder wxOrder = f.order(publishedOfferId, 1);
-            PaymentOrder wxPay = wxSim.pay().create(CoreVerification.BUYER, f.key(),
+            PaymentOrder wxPay = wxSim.pay().create(MarketTestWorld.BUYER, f.key(),
                     new ScalarRequests.PaymentCreate(wxOrder.id(), "WECHAT"));
             this.wechatPaymentId = wxPay.id();
 
@@ -631,50 +631,50 @@ public class ApiInputBoundaryMatrixTest {
             Shipment shipped = f.ship(paidOrder, 2);
             this.shipmentId = shipped.id();
 
-            CheckoutQuote pickupQuote = f.checkout.preview(CoreVerification.BUYER, f.key(),
+            CheckoutQuote pickupQuote = f.checkout.preview(MarketTestWorld.BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(publishedOfferId, 1, "")),
-                            CoreVerification.delivery("PICKUP"), pickupPointId, false));
-            TradeOrder pickupOrder = f.checkout.place(CoreVerification.BUYER, f.key(),
+                            MarketTestWorld.delivery("PICKUP"), pickupPointId, false));
+            TradeOrder pickupOrder = f.checkout.place(MarketTestWorld.BUYER, f.key(),
                     new ScalarRequests.PlaceOrder(pickupQuote.id()));
             f.paid(pickupOrder);
-            Shipment pickupShip = f.fulfill.ship(CoreVerification.SELLER, f.key(),
+            Shipment pickupShip = f.fulfill.ship(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.Ship(pickupOrder.id(), Map.of(pickupOrder.lines().get(0).lineId(), 1),
                             "", "", "主自提点", f.time.instant().plusSeconds(7200)));
             this.pickupShipmentId = pickupShip.id();
 
             var afterCase = f.refund(paidOrder, 1);
             this.afterSalesId = afterCase.id();
-            f.after.review(CoreVerification.SELLER, f.key(),
+            f.after.review(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.AfterSalesReview(afterSalesId, true, "同意退款"));
-            RefundOrder refund = f.after.requestRefund(CoreVerification.FINANCE, f.key(),
+            RefundOrder refund = f.after.requestRefund(MarketTestWorld.FINANCE, f.key(),
                     new ScalarRequests.AfterSalesId(afterSalesId));
             this.refundId = refund.id();
 
             var invOrder = f.order(publishedOfferId, 1);
             f.paid(invOrder);
-            var profile = f.invoices.saveProfile(CoreVerification.BUYER, f.key(),
+            var profile = f.invoices.saveProfile(MarketTestWorld.BUYER, f.key(),
                     new ScalarRequests.InvoiceProfileSave(null, "NORMAL", "ENTERPRISE", "测试采购有限公司",
                             "91330100MA27123456", "buyer@example.com", "", "", "", ""));
             this.invoiceProfileId = profile.id();
-            var invReq = f.invoices.request(CoreVerification.BUYER, f.key(),
+            var invReq = f.invoices.request(MarketTestWorld.BUYER, f.key(),
                     ScalarRequests.InvoiceRequestCreate.fromProfile(invOrder.id(), invoiceProfileId));
             this.invoiceId = invReq.id();
 
             // Supplier + dropship dispatch + active API key
-            Supplier supplier = f.suppliers.create(CoreVerification.SELLER, f.key(),
+            Supplier supplier = f.suppliers.create(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.SupplierCreate(f.merchant.id(), "矩阵测试供应商", "张厂长", "13900002222", "备注"));
             this.supplierId = supplier.id();
-            f.suppliers.setMembers(CoreVerification.SELLER, f.key(),
+            f.suppliers.setMembers(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.SupplierMembersSet(supplierId, Set.of(supplierOperator.userId())));
-            this.supplierApiKey = f.suppliers.rotateApiKey(CoreVerification.SELLER, supplierId).apiKey();
+            this.supplierApiKey = f.suppliers.rotateApiKey(MarketTestWorld.SELLER, supplierId).apiKey();
 
-            WholesaleOffer dropshipOffer = f.listings.wholesale(CoreVerification.SELLER, f.key(),
+            WholesaleOffer dropshipOffer = f.listings.wholesale(MarketTestWorld.SELLER, f.key(),
                     new Commands.WholesaleCreate(
                             f.merchant.id(), "spu-ds", "SKU-DS-1", "代发批发品", "GENERAL", "件",
                             1, 1, List.of(new WholesaleOffer.Tier(1, 1500L)), "",
                             Set.of(DeliveryMethod.SHIP), 0L, "代发说明", List.of(productImageId),
                             30, Map.of(), "SUPPLIER_DROPSHIP", supplierId, "SUP-SKU-1", 1000L));
-            f.listings.reviewListing(CoreVerification.REVIEWER, f.key(),
+            f.listings.reviewListing(MarketTestWorld.REVIEWER, f.key(),
                     new ScalarRequests.ListingReview(dropshipOffer.id(), dropshipOffer.version(), true, "代发通过"));
             TradeOrder dropshipOrder = f.order(dropshipOffer.id(), 2);
             f.paid(dropshipOrder);
@@ -683,7 +683,7 @@ public class ApiInputBoundaryMatrixTest {
                     tx -> tx.query(FulfillmentDispatch.class, Repository.Query.all()));
             this.dispatchId = dispatches.get(0).id();
 
-            RoleDefinition customRole = f.authorization.create(CoreVerification.SELLER, f.key(),
+            RoleDefinition customRole = f.authorization.create(MarketTestWorld.SELLER, f.key(),
                     new ScalarRequests.RoleCreate("MERCHANT", f.merchant.id(), "MATRIX_CUSTOM_ROLE", "矩阵自定义岗",
                             Set.of(PermissionCatalog.MERCHANT_ORDER_READ)));
             this.customRoleId = customRole.id();
@@ -735,10 +735,10 @@ public class ApiInputBoundaryMatrixTest {
         }
 
         List<DedicatedPostTarget> dedicatedPostTargets() {
-            String adminBearer = "Bearer " + tokenFor(CoreVerification.ADMIN);
-            String buyerBearer = "Bearer " + tokenFor(CoreVerification.BUYER);
-            String sellerBearer = "Bearer " + tokenFor(CoreVerification.SELLER);
-            String financeBearer = "Bearer " + tokenFor(CoreVerification.FINANCE_CHECKER);
+            String adminBearer = "Bearer " + tokenFor(MarketTestWorld.ADMIN);
+            String buyerBearer = "Bearer " + tokenFor(MarketTestWorld.BUYER);
+            String sellerBearer = "Bearer " + tokenFor(MarketTestWorld.SELLER);
+            String financeBearer = "Bearer " + tokenFor(MarketTestWorld.FINANCE_CHECKER);
 
             var targets = new ArrayList<DedicatedPostTarget>();
             for (SpecialContract sc : SpecialContract.values()) {
@@ -955,7 +955,7 @@ public class ApiInputBoundaryMatrixTest {
                 case "state" -> "ACTIVE";
                 case "thresholdType" -> "QUANTITY";
                 case "mediaType" -> "image/png";
-                case "base64" -> CoreVerification.PNG;
+                case "base64" -> MarketTestWorld.PNG;
                 case "purpose" -> "PRODUCT";
                 case "confirmation" -> "NOPE";
                 case "invoiceType" -> "NORMAL";

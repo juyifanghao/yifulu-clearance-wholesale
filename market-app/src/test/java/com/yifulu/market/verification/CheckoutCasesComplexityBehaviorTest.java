@@ -24,9 +24,9 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.REVIEWER;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.REVIEWER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,7 +36,7 @@ class CheckoutCasesComplexityBehaviorTest {
 
     @Test
     void mixedBatchPreviewSortsDeterministicallyAndPlaceLocksInventoryInAscendingStockIdOrder() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var policy = f.listings.mixed(SELLER, f.key(),
                     new ScalarRequests.MixedCreate(f.merchant.id(), "QUANTITY", 10, true, "件"));
             String img = f.proof(SELLER, "PRODUCT").id();
@@ -60,7 +60,7 @@ class CheckoutCasesComplexityBehaviorTest {
             BusinessException singleSkuRejected = assertThrows(BusinessException.class, () -> f.checkout.preview(
                     BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(descending.get(0).id(), 5, "")),
-                            CoreVerification.delivery("SHIP"), null, false)));
+                            MarketTestWorld.delivery("SHIP"), null, false)));
             assertEquals("BELOW_MINIMUM", singleSkuRejected.code());
 
             var lockedStockOrder = new ArrayList<String>();
@@ -70,7 +70,7 @@ class CheckoutCasesComplexityBehaviorTest {
                     List.of(
                             new Commands.Selection(descending.get(0).id(), 5, ""),
                             new Commands.Selection(descending.get(1).id(), 5, "")),
-                    CoreVerification.delivery("SHIP"), null, false));
+                    MarketTestWorld.delivery("SHIP"), null, false));
             List<String> expectedSortedListingIds = List.of(listingA.id(), listingB.id()).stream().sorted().toList();
             assertEquals(expectedSortedListingIds, quote.lines().stream().map(OrderLine::listingId).toList());
             assertEquals(5L * 1200L + 5L * 2000L, quote.goodsCents());
@@ -89,7 +89,7 @@ class CheckoutCasesComplexityBehaviorTest {
 
     @Test
     void placeLocksInventoryInAscendingStockIdOrderEvenWhenQuoteLinesHaveDescendingStockIds() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             String img = f.proof(SELLER, "PRODUCT").id();
             var offerA = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
                     f.merchant.id(), "spu-rev-a", "SKU-REV-A", "逆序锁序商品A", "GENERAL", "件",
@@ -122,7 +122,7 @@ class CheckoutCasesComplexityBehaviorTest {
                     List.of(
                             new Commands.Selection(secondListingId, 3, ""),
                             new Commands.Selection(firstListingId, 2, "")),
-                    CoreVerification.delivery("SHIP"), null, false));
+                    MarketTestWorld.delivery("SHIP"), null, false));
             // preview 按 listingId 升序输出，导致 quote.lines() 中的 stockId 为降序 [stk_z_high, stk_a_low]
             assertEquals(List.of(firstListingId, secondListingId),
                     quote.lines().stream().map(OrderLine::listingId).toList());
@@ -140,7 +140,7 @@ class CheckoutCasesComplexityBehaviorTest {
 
     @Test
     void pickupEligibilityAndStorefrontFallbackHoldIdenticallyAcrossPreviewAndPlace() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 20);
             f.merchantCases.saveStorefront(SELLER, f.key(),
                     new ScalarRequests.StorefrontSave(f.merchant.id(), "自提测试店", "", "", "400-100-2000", "总仓自提地址"));
@@ -190,7 +190,7 @@ class CheckoutCasesComplexityBehaviorTest {
 
     @Test
     void clearanceRejectsFromCartAndClampsQuoteExpiryToQuotationDeadline() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             ClearanceLot lot = f.lot("PIECE", 6);
             var wholesale = f.offer(1, 1, 10);
             // 先把合法批发项放入进货车，再试图用 fromCart=true 结算清仓批次
@@ -198,7 +198,7 @@ class CheckoutCasesComplexityBehaviorTest {
             BusinessException clearanceFromCart = assertThrows(BusinessException.class, () -> f.checkout.preview(
                     BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 1, "")),
-                            CoreVerification.delivery("SHIP"), null, true)));
+                            MarketTestWorld.delivery("SHIP"), null, true)));
             assertEquals("CART_CHANGED_REPREVIEW", clearanceFromCart.code());
 
             var req = f.quotations.requestQuote(BUYER, f.key(),
@@ -210,13 +210,13 @@ class CheckoutCasesComplexityBehaviorTest {
 
             CheckoutQuote quote1 = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 2, issued.id())),
-                            CoreVerification.delivery("SHIP"), null, false));
+                            MarketTestWorld.delivery("SHIP"), null, false));
             assertEquals(tighterDeadline, quote1.expiresAt());
             assertEquals(78000L, quote1.goodsCents());
 
             CheckoutQuote quote2 = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 2, issued.id())),
-                            CoreVerification.delivery("SHIP"), null, false));
+                            MarketTestWorld.delivery("SHIP"), null, false));
 
             TradeOrder placed = f.checkout.place(BUYER, f.key(), new ScalarRequests.PlaceOrder(quote1.id()));
             assertEquals(78000L, placed.goodsCents());

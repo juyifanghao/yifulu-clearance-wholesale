@@ -5,7 +5,7 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClearanceRefundStockConservationTest {
@@ -20,7 +20,7 @@ class ClearanceRefundStockConservationTest {
     }
 
     private static void assertKeptPieceCannotReplenish(boolean received) {
-        try (var fixture = new Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             var lot = fixture.lot("PIECE", 2);
             var order = fixture.order(lot.id(), 1);
             fixture.paid(order);

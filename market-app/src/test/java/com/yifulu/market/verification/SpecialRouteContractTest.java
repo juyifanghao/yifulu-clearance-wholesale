@@ -20,11 +20,11 @@ import java.nio.file.Path;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SpecialRouteContractTest {
-    private final Fixture f = new Fixture();
+    private final MarketTestWorld f = new MarketTestWorld();
     private final ApiRouter router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases,
             f.query, f.jobs, f.commands);
     private final String shop = f.merchant.id();
@@ -710,7 +710,7 @@ class SpecialRouteContractTest {
 
     @Test
     void wechatOwnerAndVerifierReceiveOnlyTheirPaymentViews() {
-        var sim = WechatVerification.sim(f, directory.resolve("sim.json"));
+        var sim = f.wechatSimulator(directory.resolve("sim.json"));
         router.enableWechat(sim.wx());
         var owner = user("payment_owner");
         var other = user("payment_outsider");

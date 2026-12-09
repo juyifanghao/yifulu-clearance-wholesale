@@ -32,7 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ReceiptRecoveryAuthorizationTest {
@@ -128,7 +128,7 @@ class ReceiptRecoveryAuthorizationTest {
         conflict.addSuppressed(new SQLException("private-cleanup-example", "08006"));
         conflict.recordTransactionExit(1, 1);
         var db = new ContendedStore(conflict);
-        try (var f = new Fixture(db, Settings.local())) {
+        try (var f = new MarketTestWorld(db, Settings.local())) {
             var messages = new ArrayList<String>();
             var support = new CaseSupport(db, f.json, f.s.security, f.time, f.s.settings,
                     new StructuredJsonLogger(f.time, messages::add));
@@ -180,7 +180,7 @@ class ReceiptRecoveryAuthorizationTest {
     }
 
     private void verifyCommandRecovery(UserChange change, ContendedStore db) throws Exception {
-        try (var f = new Fixture(db, Settings.local())) {
+        try (var f = new MarketTestWorld(db, Settings.local())) {
             var user = f.identity.register("receipt_finance", "ContractPass#1234");
             var actor = new Actor(user.userId());
             f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(actor.userId(), Set.of("FINANCE")));
@@ -210,7 +210,7 @@ class ReceiptRecoveryAuthorizationTest {
     @ValueSource(booleans = {false, true})
     void arbitrationRecoveryChecksTheWinningReviewRoleAfterTheDisputeEnds(boolean revoke) throws Exception {
         var db = new ContendedStore();
-        try (var f = new Fixture(db, Settings.local())) {
+        try (var f = new MarketTestWorld(db, Settings.local())) {
             var arbitrator = new Actor(f.identity.register("receipt_arbitrator", "ContractPass#1234").userId());
             f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(arbitrator.userId(), Set.of("SUPPORT")));
             var order = f.order(f.offer(1, 1, 2).id(), 1);
@@ -247,7 +247,7 @@ class ReceiptRecoveryAuthorizationTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void reviewReceiptWrittenBeforeTimelinesStillRequiresItsOriginalReviewRole(boolean arbitration) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var order = f.order(f.offer(1, 1, 2).id(), 1);
             f.paid(order);
             var after = f.refund(order, 1);
@@ -287,7 +287,7 @@ class ReceiptRecoveryAuthorizationTest {
     @Test
     void committedBindingRemainsReadableWhenTargetIsDisabled() throws Exception {
         var db = new ContendedStore();
-        try (var f = new Fixture(db, Settings.local())) {
+        try (var f = new MarketTestWorld(db, Settings.local())) {
             var role = f.authorization.create(ADMIN, f.key(),
                     new ScalarRequests.RoleCreate("PLATFORM", "", "RECEIPT_TEST",
                             "binding", Set.of("platform.catalog.manage")));
@@ -313,7 +313,7 @@ class ReceiptRecoveryAuthorizationTest {
 
     @Test
     void bindingReplayChecksCommittedMerchantEvenWhenActorManagesRequestedMerchant() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var original = f.merchant.id();
             var other = f.merchantCases.apply(OTHER, f.key(), new ScalarRequests.MerchantApply("second merchant",
                     f.proof(OTHER, "QUALIFICATION").id(), Set.of("GENERAL")));
@@ -356,7 +356,7 @@ class ReceiptRecoveryAuthorizationTest {
                 return super.readOnly(work);
             }
         };
-        try (var f = new Fixture(db, Settings.local())) {
+        try (var f = new MarketTestWorld(db, Settings.local())) {
             var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(f.merchant.id(),
                     "fixture supplier", "", "", ""));
             String key = f.suppliers.rotateApiKey(SELLER, supplier.id()).apiKey();
@@ -371,7 +371,7 @@ class ReceiptRecoveryAuthorizationTest {
         }
     }
 
-    private static FulfillmentDispatch paidSupplierDispatch(Fixture f, String supplierId) {
+    private static FulfillmentDispatch paidSupplierDispatch(MarketTestWorld f, String supplierId) {
         var image = f.proof(SELLER, "PRODUCT");
         var offer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(f.merchant.id(),
                 "spu", "sku", "fixture product", "GENERAL", "unit", 1, 1, List.of(new WholesaleOffer.Tier(1, 100)),
@@ -388,7 +388,7 @@ class ReceiptRecoveryAuthorizationTest {
     @Test
     void missingDispatchClaimReplaysOriginalErpShipmentAfterConflictAndOnRetry() throws Exception {
         var db = new ContendedStore();
-        try (var f = new Fixture(db, Settings.local())) {
+        try (var f = new MarketTestWorld(db, Settings.local())) {
             var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(f.merchant.id(),
                     "fixture supplier", "", "", ""));
             String key = f.suppliers.rotateApiKey(SELLER, supplier.id()).apiKey();
@@ -435,7 +435,7 @@ class ReceiptRecoveryAuthorizationTest {
     @EnumSource(SupplierChange.class)
     void shipmentRecoveryUsesCurrentSupplierAndCredential(SupplierChange change) throws Exception {
         var db = new ContendedStore();
-        try (var f = new Fixture(db, Settings.local())) {
+        try (var f = new MarketTestWorld(db, Settings.local())) {
             var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(f.merchant.id(),
                     "fixture supplier", "", "", ""));
             var key = f.suppliers.rotateApiKey(SELLER, supplier.id()).apiKey();
@@ -473,7 +473,7 @@ class ReceiptRecoveryAuthorizationTest {
     void supplierApiHttpRoutePreservesAuthDisableCrossSupplierAndRecoveryEquivalence(SupplierChange change)
             throws Exception {
         var db = new ContendedStore();
-        try (var f = new Fixture(db, Settings.local())) {
+        try (var f = new MarketTestWorld(db, Settings.local())) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             var supplier = f.suppliers.create(SELLER, f.key(),

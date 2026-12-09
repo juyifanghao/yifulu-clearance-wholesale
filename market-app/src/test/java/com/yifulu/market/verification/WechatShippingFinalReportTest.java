@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static com.yifulu.market.verification.WechatShippingAcknowledgementTest.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -23,12 +23,17 @@ class WechatShippingFinalReportTest {
     @ParameterizedTest
     @EnumSource(Scenario.class)
     void queuedFinalCannotRepeatUnknownPartial(Scenario scenario) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             verify(f, scenario);
         }
     }
 
-    static void verify(Fixture f, Scenario scenario) {
+    /** Temporary IT bridge for WechatSplitDeliveryIT until ITs migrate to MarketTestWorld. */
+    static void verify(CoreVerification.Fixture legacy, Scenario scenario) {
+        verify(new MarketTestWorld(legacy.db), scenario);
+    }
+
+    static void verify(MarketTestWorld f, Scenario scenario) {
         var order = f.order(f.offer(1, 1, 8).id(), 3);
         f.paid(order);
         var a = entry(f, f.ship(order, 1));

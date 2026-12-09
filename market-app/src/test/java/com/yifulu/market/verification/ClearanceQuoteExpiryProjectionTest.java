@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -24,7 +24,7 @@ class ClearanceQuoteExpiryProjectionTest {
 
     @Test
     void expiredIssuedAndAcceptedQuotesExposeExpiredProjectionWhileConsumedStaysConsumed() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var lot = f.lot("PIECE", 10);
             var q2 = f.quotations.requestQuote(BUYER, f.key(), new ScalarRequests.QuoteRequest(lot.id(), 2, "Q2"));
             var q4 = f.quotations.requestQuote(BUYER, f.key(), new ScalarRequests.QuoteRequest(lot.id(), 2, "Q4"));
@@ -96,7 +96,7 @@ class ClearanceQuoteExpiryProjectionTest {
 
     @Test
     void suspendedAndRevisedLotInvalidatesBoundQuotesAndExcludesFromPendingDashboardCount() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var lot = f.lot("PIECE", 6);
             var qReq = f.quotations.requestQuote(BUYER, f.key(),
                     new ScalarRequests.QuoteRequest(lot.id(), 2, "request"));
@@ -153,7 +153,7 @@ class ClearanceQuoteExpiryProjectionTest {
 
     @Test
     void expiredClearanceLotExposesExpiredStateAndExcludesFromPublishedDashboardMetrics() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var photo = f.proof(SELLER, "PRODUCT");
             var lot = f.listings.clearance(SELLER, f.key(), new Commands.ClearanceCreate(
                     f.merchant.id(), "短效清仓批次", "EQUIPMENT", "PIECE",
@@ -198,7 +198,7 @@ class ClearanceQuoteExpiryProjectionTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Map<String, Object>> queryEnrichedById(Fixture f, ApiRouter router, Actor actor,
+    private static Map<String, Map<String, Object>> queryEnrichedById(MarketTestWorld f, ApiRouter router, Actor actor,
             String view, String scope, String merchantId) {
         String token = f.s.security.token();
         f.db.transact(tx -> {

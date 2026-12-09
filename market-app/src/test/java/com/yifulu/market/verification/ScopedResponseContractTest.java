@@ -11,7 +11,7 @@ import com.yifulu.market.trigger.ApiRouter;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ScopedResponseContractTest {
@@ -20,7 +20,7 @@ class ScopedResponseContractTest {
 
     @Test
     void supplierCommandsHonorTenantAndCurrentBindingEvenAfterSuccess() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var staff = f.identity.register("profile_manager", "ContractPass#1234");
             var reader = f.identity.register("profile_reader", "ContractPass#1234");
             var other = f.identity.register("other_shop_owner", "ContractPass#1234");
@@ -117,7 +117,7 @@ class ScopedResponseContractTest {
 
     @Test
     void invoiceProfileDetailAndWriteHonorDifferentAuthorities() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var buyer = f.identity.register("profile_holder", "ContractPass#1234");
             var admin = f.identity.register("profile_admin", "ContractPass#1234");
             String adminRole = f.query.list(ADMIN, "roles", "platform", null, null, null).items().stream()
@@ -172,7 +172,7 @@ class ScopedResponseContractTest {
 
     @Test
     void merchantViewsFilterTwoPublishedCatalogsAndRecheckRemovedMembership() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             var staff = f.identity.register("catalog_staff", "ContractPass#1234");
@@ -253,7 +253,7 @@ class ScopedResponseContractTest {
         return (Map<?, ?>) items.get(0);
     }
 
-    private static Request command(Fixture f, String token, String name, Object payload) {
+    private static Request command(MarketTestWorld f, String token, String name, Object payload) {
         return new Request("POST", "/api/commands/" + name, Map.of(),
                 Map.of("authorization", "Bearer " + token, "idempotency-key", f.key()), f.json.encode(payload),
                 "local");
@@ -266,17 +266,17 @@ class ScopedResponseContractTest {
                 request.remoteAddress());
     }
 
-    private static Map<?, ?> envelope(Fixture f, ApiRouter router, Request req, int status) {
+    private static Map<?, ?> envelope(MarketTestWorld f, ApiRouter router, Request req, int status) {
         var response = router.handle(req);
         assertEquals(status, response.status(), req.path());
         return (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
     }
 
-    private static Map<?, ?> success(Fixture f, ApiRouter router, Request req) {
+    private static Map<?, ?> success(MarketTestWorld f, ApiRouter router, Request req) {
         return (Map<?, ?>) envelope(f, router, req, 200).get("data");
     }
 
-    private static void denied(Fixture f, ApiRouter router, Request req, int status, String code) {
+    private static void denied(MarketTestWorld f, ApiRouter router, Request req, int status, String code) {
         var error = envelope(f, router, req, status);
         assertEquals(code, error.get("code"), req.path());
         assertFalse(error.containsKey("data"), req.path());

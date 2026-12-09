@@ -21,13 +21,13 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CommandActorMatrixTest {
 
     private static final class Scenario implements AutoCloseable {
-        final Fixture f = new Fixture();
+        final MarketTestWorld f = new MarketTestWorld();
         ApiRouter router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                 f.commands);
         final String shop = f.merchant.id();

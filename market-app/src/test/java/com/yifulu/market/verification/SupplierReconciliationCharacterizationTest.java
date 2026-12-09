@@ -1,8 +1,8 @@
 package com.yifulu.market.verification;
 
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.REVIEWER;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.REVIEWER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -79,7 +79,7 @@ public class SupplierReconciliationCharacterizationTest {
 
     @Test
     void missingSupplierCostPreservesNullableKeysAsNullAcrossServiceHttpJsonAndCsv() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(
                     f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
             var staff = f.identity.register("rec_char_staff", "SafePass#1234");

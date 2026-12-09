@@ -1,10 +1,9 @@
 package com.yifulu.market.verification;
 
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.Fixture;
-import static com.yifulu.market.verification.CoreVerification.PNG;
-import static com.yifulu.market.verification.CoreVerification.REVIEWER;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.PNG;
+import static com.yifulu.market.verification.MarketTestWorld.REVIEWER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -65,7 +64,7 @@ class StorefrontAndQuotationBugfixTest {
 
     @Test
     void clearanceRequestQuoteRejectsOverStockReservedSoldOutAndTakeAllSold() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var pieceLot = f.lot("PIECE", 3);
             assertErrorCode(InventoryErrorCode.OUT_OF_STOCK,
                     () -> f.quotations.requestQuote(BUYER, f.key(), new QuoteRequest(pieceLot.id(), 4, "超库存")));
@@ -91,7 +90,7 @@ class StorefrontAndQuotationBugfixTest {
 
     @Test
     void clearanceIssueAndAcceptQuoteRejectWhenStockDropsBelowQuoteQuantity() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var lot = f.lot("PIECE", 5);
             var qForIssue = f.quotations.requestQuote(BUYER, f.key(), new QuoteRequest(lot.id(), 4, "议价4件"));
             var qForAccept = f.quotations.requestQuote(BUYER, f.key(), new QuoteRequest(lot.id(), 3, "议价3件"));
@@ -118,7 +117,7 @@ class StorefrontAndQuotationBugfixTest {
 
     @Test
     void wholesaleAvailabilityReflectsEffectiveMinimumInCatalogDetailAndSiblingSkus() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             String shop = f.merchant.id();
             var waivePolicy = f.listings.mixed(SELLER, f.key(), new MixedCreate(shop, "QUANTITY", 10, true, "件"));
             var strictPolicy = f.listings.mixed(SELLER, f.key(), new MixedCreate(shop, "QUANTITY", 10, false, "件"));
@@ -164,7 +163,7 @@ class StorefrontAndQuotationBugfixTest {
 
     @Test
     void cartChangeAndBatchChangeRejectOverStockWhileAllowingRemoveAndDeselect() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offer = f.offer(2, 1, 5);
 
             // 单条加车超库存拦截
@@ -210,7 +209,7 @@ class StorefrontAndQuotationBugfixTest {
 
     @Test
     void publicShopLogoRouteEnforcesActiveMerchantProductEvidenceAndPathBounds() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             String shopA = f.merchant.id();
@@ -278,7 +277,7 @@ class StorefrontAndQuotationBugfixTest {
     }
 
     private static WholesaleOffer publishSiblingOffer(
-            Fixture f, String spuId, String skuCode, int minQty, int step, int stock, String mixedGroupId) {
+            MarketTestWorld f, String spuId, String skuCode, int minQty, int step, int stock, String mixedGroupId) {
         var img = f.proof(SELLER, "PRODUCT");
         var offer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
                 f.merchant.id(), spuId, skuCode, "批发商品-" + skuCode, "GENERAL", "件",
@@ -324,7 +323,7 @@ class StorefrontAndQuotationBugfixTest {
         assertSame(expected, ex.errorCode().orElseThrow());
     }
 
-    private static BlobPort readOnlyBlobPort(Fixture f) {
+    private static BlobPort readOnlyBlobPort(MarketTestWorld f) {
         return new BlobPort() {
             public String store(String id, byte[] b) {
                 throw new UnsupportedOperationException();

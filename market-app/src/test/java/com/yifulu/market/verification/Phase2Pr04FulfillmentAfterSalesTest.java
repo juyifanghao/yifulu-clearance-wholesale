@@ -30,7 +30,7 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Phase2Pr04FulfillmentAfterSalesTest {
@@ -40,7 +40,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
         assertEquals(expectedCode, ex.code());
     }
 
-    private static String issueToken(Fixture f, Actor actor) {
+    private static String issueToken(MarketTestWorld f, Actor actor) {
         String token = f.s.security.token();
         f.db.transact(tx -> {
             tx.save(new Session(f.s.security.hash(token), 0, actor.userId(),
@@ -52,7 +52,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
 
     @Test
     void activeAfterSalesBlocksExpressReceiptAndPostReceiptRefundOnlyPreservesUnshippedAndInTransitPools() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             String buyerTok = issueToken(f, BUYER);
@@ -142,7 +142,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
 
     @Test
     void clearanceTakeAllPostReceiptRefundOnlyGrantsZeroRestockQuotaWhileReturnRefundAutoSuspendsListingOnRestock() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             // 1. TAKE_ALL lot: post-receipt REFUND_ONLY (goods kept by buyer) MUST grant 0 refundRestockQuota!
             var lot1 = f.lot("TAKE_ALL", 3);
             var ord1 = f.order(lot1.id(), 1);
@@ -190,7 +190,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
 
     @Test
     void partialUnshippedRefundUpdatesSupplierDispatchAndWaybillIssueEnforcesActiveUnheldIdempotentGuard() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var waybillCalls = new AtomicInteger();
             var cancelledWaybills = new ArrayList<String>();
             WaybillPort waybillPort = new WaybillPort() {
@@ -286,7 +286,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
 
     @Test
     void wechatShippingSyncFinalizesAfterUnshippedRefundGuardsConcurrentTrackingCorrectionAndHandlesPickupProperly() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var uploads = new ArrayList<WechatShippingPort.UploadCommand>();
             Runnable[] duringFirstUpload = {null};
             WechatShippingPort shipPort = new WechatShippingPort() {
@@ -438,7 +438,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
 
     @Test
     void expiredPickupCanBeExtendedEarliestPickupCancelledFirstReturnRequiredExpiresAndApprovedCanWithdraw() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             var pickupOffer = f.listings.wholesale(SELLER, f.key(), new WholesaleCreate(
@@ -515,7 +515,7 @@ class Phase2Pr04FulfillmentAfterSalesTest {
 
     @Test
     void multiStepUnshippedRefundRecoversFreightZeroFreightToleratesIncludeFreightAndFulfillmentAndReturnTrackingConverge() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offerWithFreight = f.listings.wholesale(SELLER, f.key(), new WholesaleCreate(
                     f.merchant.id(), "spu-fr-04", "sku-fr-04", "带运费大件", "GENERAL", "件", 1, 1,
                     List.of(new WholesaleOffer.Tier(1, 1000)), "", Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP),

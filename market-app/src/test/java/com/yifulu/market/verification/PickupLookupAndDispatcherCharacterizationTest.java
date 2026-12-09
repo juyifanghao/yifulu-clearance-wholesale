@@ -14,10 +14,9 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.Fixture;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
-import static com.yifulu.market.verification.CoreVerification.delivery;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.delivery;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,7 +29,7 @@ class PickupLookupAndDispatcherCharacterizationTest {
 
     @Test
     void pickupLookupHttpRoutePreservesExactJsonKeysPartialAndCompletingStatesAndAuthGuards() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(
                     f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
             var clerk = f.identity.register("w312b_pickup_clerk", "StrongPass!12345");
@@ -110,7 +109,7 @@ class PickupLookupAndDispatcherCharacterizationTest {
 
     @Test
     void supplierReconciliationRoutePreservesJsonCsvHeadersAndInstantValidation() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(
                     f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
             var staff = f.identity.register("w312b_recon_staff", "StrongPass!12345");

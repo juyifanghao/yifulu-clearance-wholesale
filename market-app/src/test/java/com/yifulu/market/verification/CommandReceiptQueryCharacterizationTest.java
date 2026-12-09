@@ -1,12 +1,12 @@
 package com.yifulu.market.verification;
 
-import static com.yifulu.market.verification.CoreVerification.ADMIN;
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.PNG;
-import static com.yifulu.market.verification.CoreVerification.REVIEWER;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
-import static com.yifulu.market.verification.CoreVerification.SUPPORT;
-import static com.yifulu.market.verification.CoreVerification.delivery;
+import static com.yifulu.market.verification.MarketTestWorld.ADMIN;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.PNG;
+import static com.yifulu.market.verification.MarketTestWorld.REVIEWER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.SUPPORT;
+import static com.yifulu.market.verification.MarketTestWorld.delivery;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -57,7 +57,7 @@ class CommandReceiptQueryCharacterizationTest {
 
     @Test
     void allHttpCommandsAreRegisteredAndExposeExactNineKeyResponseShape() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(
                     f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
             int httpCommandCount = 0;
@@ -145,7 +145,7 @@ class CommandReceiptQueryCharacterizationTest {
 
     @Test
     void platformAdminAndRoleScopeModesEnforceAdminAndMerchantStaffAuthority() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var admin2 = new Actor(f.identity.register("char_admin2", PASSWORD).userId());
             RoleDefinition adminRole = f.db
                     .readOnly(tx -> tx.query(RoleDefinition.class, Repository.Query.all()))
@@ -213,7 +213,7 @@ class CommandReceiptQueryCharacterizationTest {
 
     @Test
     void listingReviewSuspendResubmitAndEvidenceModesEnforceSceneAndPurposePermissions() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             // Prepare clearance lot listing for LISTING_REVIEW / LISTING_SUSPEND / LISTING_RESUBMIT
             var lot = f.listings.clearance(SELLER, f.key(), new Commands.ClearanceCreate(
                     f.merchant.id(),
@@ -300,7 +300,7 @@ class CommandReceiptQueryCharacterizationTest {
 
     @Test
     void supplierOwnerAndMerchantOrPlatformModesEnforceRevocationAndTypeConflict() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             // Create dropship supplier + member
             var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(
                     f.merchant.id(), "Char Supplier", "Alice", "13800001111", "note"));

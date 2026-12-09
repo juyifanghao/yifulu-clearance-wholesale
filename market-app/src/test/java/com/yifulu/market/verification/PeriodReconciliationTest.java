@@ -4,13 +4,13 @@ import com.yifulu.market.api.dto.ScalarRequests.*;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PeriodReconciliationTest {
     @Test
     void nextDayReversalPreservesClosedDayException() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var start = f.time.instant();
             var end = start.plusSeconds(86400);
             var order = f.order(f.offer(1, 1, 4).id(), 1);

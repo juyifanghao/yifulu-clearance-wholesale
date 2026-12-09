@@ -15,10 +15,9 @@ import java.time.Instant;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.FINANCE;
-import static com.yifulu.market.verification.CoreVerification.Fixture;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.FINANCE;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -39,7 +38,7 @@ class AccountDeletionRefundObligationTest {
 
     @Test
     void buyerWithCancelledRefundOrderCanDeleteAccountOnceAllObligationsAreTerminal() {
-        try (var fixture = new Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             var listing = fixture.offer(1, 1, 10);
             var order = fixture.order(listing.id(), 2);
             fixture.paid(order);
@@ -75,7 +74,7 @@ class AccountDeletionRefundObligationTest {
     @Test
     void accountDeletionBlocksEveryActiveRefundStateAndAllowsEveryTerminalRefundState() {
         for (RefundOrderState state : RefundOrderState.values()) {
-            try (var fixture = new Fixture()) {
+            try (var fixture = new MarketTestWorld()) {
                 Instant now = fixture.time.instant();
                 RefundOrder refund = buildRefundInState(state, BUYER.userId(), fixture.merchant.id(), now);
                 fixture.db.transact(tx -> {

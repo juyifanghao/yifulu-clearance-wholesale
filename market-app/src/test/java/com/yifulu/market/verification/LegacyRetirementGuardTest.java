@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 验证 Legacy/Historical 兼容层退役后的显式鉴权+业务拒绝守卫与现代售后无过渡字段落库。 */
@@ -20,7 +20,7 @@ class LegacyRetirementGuardTest {
 
     @Test
     void retiredLegacyCommandsEnforceAuthAndMakerCheckerThenRejectWithoutMutatingState() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 10);
             var order = f.order(offer.id(), 2);
             f.paid(order);

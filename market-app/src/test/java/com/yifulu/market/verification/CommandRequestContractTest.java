@@ -27,13 +27,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CommandRequestContractTest {
     @Test
     void everyRegisteredRequestPreservesItsPublishedWireShapeAndHasNoDomainInputs() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var mapped = new TreeSet<String>();
             for (var spec : f.commands.commands()) {
                 if (spec.type() != spec.publishedType()) {
@@ -82,7 +82,7 @@ class CommandRequestContractTest {
 
     @Test
     void allNineHttpRequestsReuseReceiptsWrittenWithTheOriginalCaseCommands() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var http = new Http(f);
             var pending = f.merchantCases.apply(OTHER, f.key(), new ScalarRequests.MerchantApply("申请方",
                     f.proof(OTHER, "QUALIFICATION").id(), Set.of("GENERAL")));
@@ -128,11 +128,11 @@ class CommandRequestContractTest {
     }
 
     private static final class Http {
-        final Fixture f;
+        final MarketTestWorld f;
         final ApiRouter router;
         final Map<Actor, String> tokens = new HashMap<>();
 
-        Http(Fixture f) {
+        Http(MarketTestWorld f) {
             this.f = f;
             this.router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
@@ -172,7 +172,7 @@ class CommandRequestContractTest {
 
     @Test
     void freshPreviewWithLegacyOmissionsAndWhitespaceReplaysThroughTheCase() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var http = new Http(f);
             String id = f.offer(1, 1, 4).id();
             String wire = f.json.encode(Map.of(
@@ -226,7 +226,7 @@ class CommandRequestContractTest {
         try (var seed = resource("e347345-replay-store.json")) {
             replayDb = loadReplayStore(seed, codec);
         }
-        try (var f = new Fixture(replayDb);
+        try (var f = new MarketTestWorld(replayDb);
                 var stream = resource("e347345-replay-http.json")) {
             var samples = new ObjectMapper().readValue(stream, HistoricalRequest[].class);
             var receipts = f.db.readOnly(tx -> tx.query(CommandReceipt.class, Repository.Query.all()));
@@ -257,7 +257,7 @@ class CommandRequestContractTest {
 
     @Test
     void scalarCommandsKeepTheirHistoricalFirstErrorsAndPublishedNames() throws Exception {
-        try (var f = new Fixture();
+        try (var f = new MarketTestWorld();
                 var stream = resource("743f401-scalar-errors.csv");
                 var reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
             var http = new Http(f);
@@ -289,7 +289,7 @@ class CommandRequestContractTest {
 
     @Test
     void strictInputAndNestedConstructorErrorsSurviveTheHttpBoundary() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var h = new Http(f);
             long receipts = f.count(CommandReceipt.class);
             h.rejected("merchant.review", "{\"approve\":true,\"sellerType\":\"factory\"}", "INVALID_SELLER_TYPE");
@@ -349,7 +349,7 @@ class CommandRequestContractTest {
     @ParameterizedTest
     @MethodSource("doubleFaults")
     void reportsHistoricalFirstErrorWhenTwoFieldsAreInvalid(ErrorPair pair) {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var http = new Http(f);
             long before = f.count(CommandReceipt.class);
             http.rejected(pair.route(), f.json.encode(pair.body()), pair.firstCode());

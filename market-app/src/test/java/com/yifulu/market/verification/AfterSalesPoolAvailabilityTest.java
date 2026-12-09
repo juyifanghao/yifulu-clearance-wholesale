@@ -16,13 +16,13 @@ import java.time.Duration;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AfterSalesPoolAvailabilityTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private static String issueToken(Fixture f, Actor actor) {
+    private static String issueToken(MarketTestWorld f, Actor actor) {
         String token = f.s.security.token();
         f.db.transact(tx -> {
             tx.save(new Session(f.s.security.hash(token), 0, actor.userId(),
@@ -32,7 +32,8 @@ class AfterSalesPoolAvailabilityTest {
         return token;
     }
 
-    private static JsonNode getPools(ApiRouter router, Fixture f, String token, String orderId, int expectedStatus) {
+    private static JsonNode getPools(ApiRouter router, MarketTestWorld f, String token, String orderId,
+            int expectedStatus) {
         var response = router.handle(new Request("GET", "/api/orders/" + orderId + "/aftersales-pools",
                 Map.of(), Map.of("authorization", "Bearer " + token), "", "local"));
         String body = new String(response.body(), StandardCharsets.UTF_8);
@@ -42,7 +43,7 @@ class AfterSalesPoolAvailabilityTest {
 
     @Test
     void issue135SplitFulfillmentMultiPoolOccupancyAndLifecycleTransitions() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             String buyerTok = issueToken(f, BUYER);
@@ -131,7 +132,7 @@ class AfterSalesPoolAvailabilityTest {
 
     @Test
     void multiShipmentPickupNonDivisibleAndAuthorizationBoundaries() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             String buyerTok = issueToken(f, BUYER);
@@ -190,7 +191,7 @@ class AfterSalesPoolAvailabilityTest {
                     new QuoteIssue(qReq.id(), 1000L, f.time.instant().plusSeconds(3600)));
             var qAcc = f.quotations.acceptQuote(BUYER, f.key(), new QuoteId(qIss.id()));
             var ndPrev = f.checkout.preview(BUYER, f.key(),
-                    new Preview(List.of(new Selection(lot.id(), 3, qAcc.id())), CoreVerification.delivery("PICKUP")));
+                    new Preview(List.of(new Selection(lot.id(), 3, qAcc.id())), MarketTestWorld.delivery("PICKUP")));
             var ndOrd = f.checkout.place(BUYER, f.key(), new PlaceOrder(ndPrev.id()));
             f.paid(ndOrd);
             String ndLine = ndOrd.lines().get(0).lineId();

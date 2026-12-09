@@ -12,8 +12,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.ADMIN;
-import static com.yifulu.market.verification.CoreVerification.Fixture;
+import static com.yifulu.market.verification.MarketTestWorld.ADMIN;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -29,12 +28,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 class UserDisableSessionRevocationTest {
     private static final String PASSWORD = "DisableSession#1234";
-    private Fixture f;
+    private MarketTestWorld f;
     private ApiRouter router;
 
     @BeforeEach
     void setUp() {
-        f = new Fixture();
+        f = new MarketTestWorld();
         router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
     }
 

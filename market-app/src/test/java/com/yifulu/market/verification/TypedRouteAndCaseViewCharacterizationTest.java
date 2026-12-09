@@ -25,10 +25,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.Fixture;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
-import static com.yifulu.market.verification.CoreVerification.delivery;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.delivery;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -46,7 +45,7 @@ class TypedRouteAndCaseViewCharacterizationTest {
 
     @Test
     void readPageHttpProjectionPreservesNullAndNonNullNextCursorKeys() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             var response = router.handle(new Request("GET", "/api/catalog", Map.of(), Map.of(), "", "127.0.0.1"));
@@ -78,7 +77,7 @@ class TypedRouteAndCaseViewCharacterizationTest {
                 Duration.ofMinutes(30), Duration.ofMinutes(5), Duration.ofDays(7),
                 Duration.ofHours(72), Duration.ofHours(24));
         assertNull(disabledSettings.bankPayeeDisclosure());
-        try (var f = new Fixture(new MemoryUnitOfWork(), disabledSettings)) {
+        try (var f = new MarketTestWorld(new MemoryUnitOfWork(), disabledSettings)) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             var res = router.handle(new Request("GET", "/api/health", Map.of(), Map.of(), "", "127.0.0.1"));
@@ -102,7 +101,7 @@ class TypedRouteAndCaseViewCharacterizationTest {
         assertEquals("571988880099", disclosure.accountNo());
         assertFalse(disclosure.simulated());
 
-        try (var f = new Fixture(new MemoryUnitOfWork(), liveSettings)) {
+        try (var f = new MarketTestWorld(new MemoryUnitOfWork(), liveSettings)) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             var res = router.handle(new Request("GET", "/api/health", Map.of(), Map.of(), "", "127.0.0.1"));
@@ -132,7 +131,7 @@ class TypedRouteAndCaseViewCharacterizationTest {
         assertFalse(partiallyEncrypted.fullyEncrypted());
         assertTrue(partiallyEncrypted.allowPlaintextRead());
 
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             var ownerSession = f.identity.register("b4a_sup_owner", "StrongPass!12345");
@@ -165,7 +164,7 @@ class TypedRouteAndCaseViewCharacterizationTest {
 
     @Test
     void pickupLookupPreservesResponseShapeInvalidCodeAndExpirySemantics() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             String offerId = f.offer(1, 1, 5).id();
             var quote = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(offerId, 2, "")), delivery("PICKUP")));

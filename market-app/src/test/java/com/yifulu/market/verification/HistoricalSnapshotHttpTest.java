@@ -12,7 +12,7 @@ import com.yifulu.market.trigger.ApiRouter;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HistoricalSnapshotHttpTest {
@@ -27,7 +27,7 @@ class HistoricalSnapshotHttpTest {
 
     @Test
     void orderListAndDetailProjectTheSamePublicHistoryAndKeepRoleSpecificLineFields() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var line = new OrderLine("l", "listing", "stock", 1, "archive", 1, 400, "TIER", HISTORY, "",
                     FulfillmentMode.SUPPLIER_DROPSHIP, "supplier", "sku", 125L);
             var order = new TradeOrder("archive-order", 0, BUYER.userId(), f.merchant.id(), "WHOLESALE", List.of(line),
@@ -62,7 +62,7 @@ class HistoricalSnapshotHttpTest {
 
     @Test
     void reviewListAndDetailKeepApprovedListingEvidenceInsideTheExistingAccessScope() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var review = new ReviewRecord("archive-review", 0, REVIEWER.userId(), f.merchant.id(), "WHOLESALE_LISTING",
                     "listing", 0, "APPROVED", "accepted", HISTORY, f.time.instant());
             f.db.transact(tx -> {
@@ -93,11 +93,11 @@ class HistoricalSnapshotHttpTest {
                 .filter(item -> id.equals(item.get("id"))).findFirst().orElseThrow();
     }
 
-    private static ApiRouter router(Fixture f) {
+    private static ApiRouter router(MarketTestWorld f) {
         return new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
     }
 
-    private static String session(Fixture f, Actor actor) {
+    private static String session(MarketTestWorld f, Actor actor) {
         String token = f.s.security.token();
         f.db.transact(tx -> {
             tx.save(new Session(f.s.security.hash(token), 0, actor.userId(), f.time.instant().plusSeconds(300), false),
@@ -107,7 +107,8 @@ class HistoricalSnapshotHttpTest {
         return token;
     }
 
-    private static Map<?, ?> data(Fixture f, ApiRouter router, String token, String path, Map<String, String> query,
+    private static Map<?, ?> data(MarketTestWorld f, ApiRouter router, String token, String path,
+            Map<String, String> query,
             int expectedStatus) {
         var response = router
                 .handle(new Request("GET", path, query, Map.of("authorization", "Bearer " + token), "", "local"));

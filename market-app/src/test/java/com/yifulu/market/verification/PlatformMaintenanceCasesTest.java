@@ -4,13 +4,13 @@ import com.yifulu.market.cases.PlatformMaintenanceCases;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.shared.Repository;
 import org.junit.jupiter.api.Test;
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlatformMaintenanceCasesTest {
     @Test
     void directUseCaseReportsAndAuditsEffectiveLimits() {
-        try (var fixture = new Fixture()) {
+        try (var fixture = new MarketTestWorld()) {
             var maintenance = new PlatformMaintenanceCases(fixture.s);
             assertEquals(1, maintenance.reencrypt(ADMIN, 0).batchLimit());
             assertEquals(1000, maintenance.reencrypt(ADMIN, 1001).batchLimit());

@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
-import static com.yifulu.market.verification.CoreVerification.*;
+import static com.yifulu.market.verification.MarketTestWorld.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -77,7 +77,7 @@ class RoleBindingMemberEnrichmentTest {
             }
         };
 
-        try (var f = new Fixture(countingDb)) {
+        try (var f = new MarketTestWorld(countingDb)) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases,
                     f.query, f.jobs, f.commands);
 
@@ -361,7 +361,8 @@ class RoleBindingMemberEnrichmentTest {
         }
     }
 
-    private static Map<?, ?> okData(Fixture f, ApiRouter router, String token, String path, Map<String, String> query) {
+    private static Map<?, ?> okData(MarketTestWorld f, ApiRouter router, String token, String path,
+            Map<String, String> query) {
         var headers = token == null ? Map.<String, String>of() : Map.of("authorization", "Bearer " + token);
         var response = router.handle(new Request("GET", path, query, headers, "", "local"));
         assertEquals(200, response.status(), path + " " + query);
@@ -370,7 +371,7 @@ class RoleBindingMemberEnrichmentTest {
         return assertInstanceOf(Map.class, body.get("data"));
     }
 
-    private static void assertDenied(Fixture f, ApiRouter router, String token, String path,
+    private static void assertDenied(MarketTestWorld f, ApiRouter router, String token, String path,
             Map<String, String> query, int expectedStatus, String expectedCode) {
         var headers = token == null ? Map.<String, String>of() : Map.of("authorization", "Bearer " + token);
         var response = router.handle(new Request("GET", path, query, headers, "", "local"));

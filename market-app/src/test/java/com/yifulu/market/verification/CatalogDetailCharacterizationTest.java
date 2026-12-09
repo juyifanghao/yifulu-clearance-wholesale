@@ -1,8 +1,7 @@
 package com.yifulu.market.verification;
 
-import static com.yifulu.market.verification.CoreVerification.Fixture;
-import static com.yifulu.market.verification.CoreVerification.REVIEWER;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.REVIEWER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -69,7 +68,7 @@ class CatalogDetailCharacterizationTest {
     @Test
     @SuppressWarnings("unchecked")
     void clearanceAndWholesaleListAndDetailLockPhysicalAbsenceOfConditionalKeysAndHttpParity() {
-        try (var f = new Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
             var enabledPoint = f.merchantCases.createPickupPoint(SELLER, f.key(),
@@ -175,7 +174,7 @@ class CatalogDetailCharacterizationTest {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> getData(
-            Fixture f, ApiRouter router, String path, Map<String, String> query) {
+            MarketTestWorld f, ApiRouter router, String path, Map<String, String> query) {
         var response = router.handle(new Request("GET", path, query, Map.of(), "", "127.0.0.1"));
         assertEquals(200, response.status(), path);
         var envelope = (Map<String, Object>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));

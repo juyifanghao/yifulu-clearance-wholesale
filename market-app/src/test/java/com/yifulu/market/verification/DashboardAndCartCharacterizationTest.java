@@ -1,10 +1,10 @@
 package com.yifulu.market.verification;
 
-import static com.yifulu.market.verification.CoreVerification.ADMIN;
-import static com.yifulu.market.verification.CoreVerification.BUYER;
-import static com.yifulu.market.verification.CoreVerification.FINANCE;
-import static com.yifulu.market.verification.CoreVerification.REVIEWER;
-import static com.yifulu.market.verification.CoreVerification.SELLER;
+import static com.yifulu.market.verification.MarketTestWorld.ADMIN;
+import static com.yifulu.market.verification.MarketTestWorld.BUYER;
+import static com.yifulu.market.verification.MarketTestWorld.FINANCE;
+import static com.yifulu.market.verification.MarketTestWorld.REVIEWER;
+import static com.yifulu.market.verification.MarketTestWorld.SELLER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -112,7 +112,7 @@ class DashboardAndCartCharacterizationTest {
     @Test
     @SuppressWarnings("unchecked")
     void dashboardPermissionMatrixPhysicallyOmitsUnauthorizedKeysAcrossServiceAndHttp() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             seedRichDashboardData(f);
             var router = new ApiRouter(
                     f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
@@ -223,7 +223,7 @@ class DashboardAndCartCharacterizationTest {
     @Test
     @SuppressWarnings("unchecked")
     void cartViewProjectorCharacterizationLocksAllStatusesKeyShapesAndHttpParity() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(
                     f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs, f.commands);
             String shop = f.merchant.id();
@@ -389,7 +389,7 @@ class DashboardAndCartCharacterizationTest {
     @SuppressWarnings("unchecked")
     void cartViewProjectorAndCheckoutKeepWaivedMixedBatchOddStepMonotonicForIssue398() {
         // Issue #398 (修复 F-LC-01): 免单款起批混批达标后，奇步长商品按单款起批量及步进序列仍为合法数量且可结算
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             String shop = f.merchant.id();
             var mix = f.listings.mixed(
                     SELLER, f.key(), new ScalarRequests.MixedCreate(shop, "QUANTITY", 6, true, "件"));
@@ -436,7 +436,7 @@ class DashboardAndCartCharacterizationTest {
                 "merchantId", "sellerType", "legalName", "shopName", "logoRef",
                 "intro", "servicePhone", "pickupAddress", "categories", "pickupPoints");
         var pointKeys = Set.of("id", "merchantId", "name", "address", "contactPhone", "businessHours");
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
                     f.commands);
 
@@ -491,7 +491,7 @@ class DashboardAndCartCharacterizationTest {
 
     @Test
     void projectedTradePathPreservesStateMappingsAndPhysicalAbsenceOfUnauthorizedKeys() {
-        try (var f = new CoreVerification.Fixture()) {
+        try (var f = new MarketTestWorld()) {
             Actor orderOnly = new Actor(f.identity.register("proj_order_only", PASSWORD).userId());
             var orderRole = f.authorization.create(ADMIN, f.key(),
                     new ScalarRequests.RoleCreate("PLATFORM", "", "PROJ_ORD", "proj ord",
@@ -614,7 +614,7 @@ class DashboardAndCartCharacterizationTest {
         };
     }
 
-    private static void seedRichDashboardData(CoreVerification.Fixture f) {
+    private static void seedRichDashboardData(MarketTestWorld f) {
         String shop = f.merchant.id();
         var offer = f.offer(1, 1, 5);
         var lot = f.lot("PIECE", 4);
