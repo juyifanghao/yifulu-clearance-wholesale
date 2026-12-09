@@ -216,7 +216,7 @@ class RelationalFoundationMySqlIT {
         String otherOrderId = "ord_0002";
         String targetPhone = "13857409988";
         String targetPhoneBidx = crypto.blindIndex(BlindIndexScope.PHONE, targetPhone);
-        String targetRevokedSessionId = String.format(Locale.ROOT, "%064x", 1);
+        String targetRevokedSessionId = String.format(Locale.ROOT, "%064x", 60);
 
         try (Connection conn = dataSource.getConnection()) {
             conn.setAutoCommit(false);
@@ -514,15 +514,18 @@ class RelationalFoundationMySqlIT {
 
     private static void seedRevokedSessions(Connection conn, LocalDateTime now) throws SQLException {
         Timestamp tsNow = Timestamp.valueOf(now);
-        Timestamp tsExpired = Timestamp.valueOf(now.minusDays(1));
         try (PreparedStatement ps = conn.prepareStatement("""
                 INSERT INTO user_session (id, version, user_id, expires_at, revoked, created_at, updated_at)
                 VALUES (?, 0, ?, ?, 1, ?, ?)
                 """)) {
             for (int idx = 1; idx <= 60; idx++) {
+                // 前 10 条为已过期会话（供 deleteExpiredBefore 命中 range 索引扫描），其余 50 条为未过期会话（保证低选择率与点查存活）
+                LocalDateTime expiresAt = idx <= 10
+                        ? now.minusDays(2).plusMinutes(idx)
+                        : now.plusDays(1).plusMinutes(idx);
                 ps.setString(1, String.format(Locale.ROOT, "%064x", idx));
                 ps.setString(2, String.format(Locale.ROOT, "u_%03d", idx));
-                ps.setTimestamp(3, tsExpired);
+                ps.setTimestamp(3, Timestamp.valueOf(expiresAt));
                 ps.setTimestamp(4, tsNow);
                 ps.setTimestamp(5, tsNow);
                 ps.addBatch();
