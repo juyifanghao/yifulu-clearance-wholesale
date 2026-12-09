@@ -38,3 +38,12 @@ management:
           include: readinessState,marketStorage,marketDisk,marketScheduler
         liveness:
           include: livenessState,marketScheduler
+springdoc:
+  api-docs:
+    enabled: ${SPRINGDOC_ENABLED:false}
+    version: openapi_3_0
+  swagger-ui:
+    enabled: ${SPRINGDOC_ENABLED:false}
+  paths-to-match:
+    - /api/**
+  writer-with-order-by-keys: true

@@ -19,7 +19,34 @@ class DedicatedHttpContractTest {
                 .filter(c -> c.isAssignableTo(com.yifulu.market.api.dto.HttpData.class) && !c.isInterface())
                 .toList();
         assertFalse(models.isEmpty());
-        models.forEach(model -> CommandContractVerification.verifyType(model.reflect()));
+        models.forEach(model -> verifyClosedHttpType(model.reflect()));
+    }
+
+    private static void verifyClosedHttpType(java.lang.reflect.Type type) {
+        if (type instanceof java.lang.reflect.ParameterizedType parameterized) {
+            java.lang.reflect.Type[] args = parameterized.getActualTypeArguments();
+            if (parameterized.getRawType() == Map.class && args[0] == String.class) {
+                verifyClosedHttpType(args[1]);
+                return;
+            }
+            if (parameterized.getRawType() == List.class || parameterized.getRawType() == Set.class) {
+                verifyClosedHttpType(args[0]);
+                return;
+            }
+        }
+        if (type instanceof Class<?> c) {
+            if (Set.of(String.class, java.time.Instant.class, long.class, int.class, boolean.class,
+                    Long.class, Integer.class, Boolean.class).contains(c)) {
+                return;
+            }
+            if (c.isRecord() && c.getPackageName().equals("com.yifulu.market.api.dto")) {
+                for (var component : c.getRecordComponents()) {
+                    verifyClosedHttpType(component.getGenericType());
+                }
+                return;
+            }
+        }
+        throw new AssertionError("Unpublished HTTP response type: " + type);
     }
 
     @Test
