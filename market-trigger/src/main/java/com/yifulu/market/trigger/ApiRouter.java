@@ -32,7 +32,7 @@ import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** 无框架路由内核；Spring MVC 与 JDK 验收服务器使用同一鉴权、命令和查询实现。 */
+/** 无框架 HTTP 执行内核；由 Spring MVC 控制器按端点直接调用，同时保留无框架 {@link #handle(Request)} 门面供单元测试复用。 */
 public final class ApiRouter {
     public static final int DEFAULT_MAX_BODY_BYTES = HttpStatusMapper.DEFAULT_MAX_BODY_BYTES;
     public static final int RECONCILE_MAX_BODY_BYTES = HttpStatusMapper.RECONCILE_MAX_BODY_BYTES;
@@ -61,6 +61,82 @@ public final class ApiRouter {
                 return true;
             }
         };
+    }
+
+    @FunctionalInterface
+    public interface RouteOperation {
+        Response execute(ExecutionContext ctx);
+    }
+
+    @FunctionalInterface
+    public interface AuthenticatedOperation {
+        Response execute(Actor actor, ExecutionContext ctx);
+    }
+
+    public static final class ExecutionContext {
+        private final Request request;
+        private final String requestId;
+        private final long startNanos;
+        private final boolean commandWrite;
+        private final boolean routePreflighted;
+        private final Supplier<CommandExecutionOutcome> txOutcomeSupplier;
+        private String actorId = "anonymous";
+        private boolean logAccess = true;
+
+        private ExecutionContext(
+                Request request,
+                String requestId,
+                long startNanos,
+                boolean commandWrite,
+                boolean routePreflighted,
+                Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
+            this.request = request;
+            this.requestId = requestId;
+            this.startNanos = startNanos;
+            this.commandWrite = commandWrite;
+            this.routePreflighted = routePreflighted;
+            this.txOutcomeSupplier = txOutcomeSupplier;
+        }
+
+        public Request request() {
+            return request;
+        }
+
+        public String requestId() {
+            return requestId;
+        }
+
+        public long startNanos() {
+            return startNanos;
+        }
+
+        public boolean commandWrite() {
+            return commandWrite;
+        }
+
+        public boolean routePreflighted() {
+            return routePreflighted;
+        }
+
+        public Supplier<CommandExecutionOutcome> txOutcomeSupplier() {
+            return txOutcomeSupplier;
+        }
+
+        public String actorId() {
+            return actorId;
+        }
+
+        void actorId(String actorId) {
+            this.actorId = actorId;
+        }
+
+        void skipAccessLog() {
+            this.logAccess = false;
+        }
+
+        boolean shouldLogAccess() {
+            return logAccess;
+        }
     }
 
     private final ReadOnlyCaseRuntime runtime;
@@ -281,6 +357,30 @@ public final class ApiRouter {
                 TransportErrorCode.INVALID_REQUEST.code(), "http.invalid_request");
     }
 
+    public Response notFound(String method, String path, Map<String, String> headers, String clientIp) {
+        long startNanos = System.nanoTime();
+        Map<String, String> safeHeaders = headers == null ? Map.of() : headers;
+        String requestId = HttpStatusMapper.resolveRequestId(safeHeaders);
+        var synthetic = new Request(method, path, Map.of(), safeHeaders, "", clientIp);
+        String code = CommonErrorCode.NOT_FOUND.code();
+        runtime.log().info("http.request", requestFields(requestId, synthetic, "anonymous", 404, code, startNanos));
+        return buildErrorResponse(HttpStatusMapper.isCommandWriteRoute(method, path), 404, code, requestId,
+                TxOutcome.UNKNOWN);
+    }
+
+    public Response internalError(String method, String path, Map<String, String> headers, String clientIp,
+            Throwable unexpected) {
+        long startNanos = System.nanoTime();
+        Map<String, String> safeHeaders = headers == null ? Map.of() : headers;
+        String requestId = HttpStatusMapper.resolveRequestId(safeHeaders);
+        var synthetic = new Request(method, path, Map.of(), safeHeaders, "", clientIp);
+        String code = TransportErrorCode.INTERNAL_ERROR.code();
+        runtime.log().error("http.internal_error",
+                requestFields(requestId, synthetic, "anonymous", 500, code, startNanos), unexpected);
+        return buildErrorResponse(HttpStatusMapper.isCommandWriteRoute(method, path), 500, code, requestId,
+                TxOutcome.UNKNOWN);
+    }
+
     private Response earlyError(String method, String path, Map<String, String> headers, String clientIp,
             String actorId, int httpStatus, String code, String logEvent) {
         long startNanos = System.nanoTime();
@@ -300,17 +400,31 @@ public final class ApiRouter {
     }
 
     public Response handle(Request request, boolean routePreflighted) {
+        return execute(request, routePreflighted, this::dispatchLegacyPath);
+    }
+
+    public Response execute(Request request, boolean routePreflighted, RouteOperation operation) {
         String requestId = HttpStatusMapper.resolveRequestId(request);
         long startNanos = System.nanoTime();
-        String[] actorRef = {"anonymous"};
         boolean commandWrite = HttpStatusMapper.isCommandWriteRoute(request.method(), request.path());
         try (var txScope = CaseSupport.openCommandOutcomeScope()) {
+            var ctx = new ExecutionContext(request, requestId, startNanos, commandWrite, routePreflighted,
+                    txScope::outcome);
             try {
-                return dispatchWithinScope(
-                        request, requestId, startNanos, commandWrite, routePreflighted, actorRef, txScope::outcome);
+                int maxBytes = maxBodyBytes(request.method(), request.path());
+                if (HttpStatusMapper.exceedsUtf8Bytes(request.body(), maxBytes)) {
+                    String payloadLargeCode = TransportErrorCode.REQUEST_TOO_LARGE.code();
+                    runtime.log().warn("http.payload_too_large",
+                            requestFields(requestId, request, ctx.actorId(), 413, payloadLargeCode, startNanos));
+                    return buildErrorResponse(commandWrite, 413, payloadLargeCode, requestId, TxOutcome.UNKNOWN);
+                }
+                Response response = operation.execute(ctx);
+                return ctx.shouldLogAccess()
+                        ? completeSuccess(request, ctx.actorId(), requestId, startNanos, response)
+                        : HttpStatusMapper.withRequestId(response, requestId);
             } catch (BusinessException requestFailure) {
                 int statusCode = HttpStatusMapper.httpStatus(requestFailure);
-                var fields = requestFields(requestId, request, actorRef[0], statusCode, requestFailure.code(),
+                var fields = requestFields(requestId, request, ctx.actorId(), statusCode, requestFailure.code(),
                         startNanos);
                 logRejection(requestFailure, statusCode, fields);
                 return buildErrorResponse(commandWrite, statusCode, requestFailure.code(), requestId,
@@ -318,49 +432,223 @@ public final class ApiRouter {
             } catch (IllegalArgumentException invalidArg) {
                 String invalidRequestCode = TransportErrorCode.INVALID_REQUEST.code();
                 runtime.log().warn("http.invalid_request",
-                        requestFields(requestId, request, actorRef[0], 400, invalidRequestCode, startNanos));
+                        requestFields(requestId, request, ctx.actorId(), 400, invalidRequestCode, startNanos));
                 return buildErrorResponse(commandWrite, 400, invalidRequestCode, requestId, TxOutcome.UNKNOWN);
             } catch (RuntimeException unexpected) {
                 String internalCode = TransportErrorCode.INTERNAL_ERROR.code();
-                var fields = requestFields(requestId, request, actorRef[0], 500, internalCode, startNanos);
+                var fields = requestFields(requestId, request, ctx.actorId(), 500, internalCode, startNanos);
                 runtime.log().error("http.internal_error", fields, unexpected);
                 return buildErrorResponse(commandWrite, 500, internalCode, requestId, TxOutcome.UNKNOWN);
             }
         }
     }
 
-    private Response dispatchWithinScope(
-            Request request,
-            String requestId,
-            long startNanos,
-            boolean commandWrite,
-            boolean routePreflighted,
-            String[] actorRef,
-            Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
-        int maxBytes = maxBodyBytes(request.method(), request.path());
-        if (HttpStatusMapper.exceedsUtf8Bytes(request.body(), maxBytes)) {
-            String payloadLargeCode = TransportErrorCode.REQUEST_TOO_LARGE.code();
-            runtime.log().warn("http.payload_too_large",
-                    requestFields(requestId, request, actorRef[0], 413, payloadLargeCode, startNanos));
-            return buildErrorResponse(commandWrite, 413, payloadLargeCode, requestId, TxOutcome.UNKNOWN);
+    public Response executeAuthenticated(Request request, boolean routePreflighted, AuthenticatedOperation operation) {
+        return execute(request, routePreflighted, ctx -> {
+            Actor actor = authenticate(ctx);
+            return operation.execute(actor, ctx);
+        });
+    }
+
+    private Actor authenticate(ExecutionContext ctx) {
+        Actor actor = identity.authenticate(HttpStatusMapper.bearerToken(ctx.request()));
+        ctx.actorId(actor.userId());
+        return actor;
+    }
+
+    // ---- Typed Endpoint Operations (invoked directly by Spring MVC controllers & shared with handle()) ----
+
+    public Response health(ExecutionContext ctx) {
+        ctx.skipAccessLog();
+        return publicRoutes.health(ctx.requestId(), ctx.startNanos());
+    }
+
+    public Response categories(String scene, ExecutionContext ctx) {
+        return publicRoutes.categories(scene, ctx.requestId());
+    }
+
+    public Response shop(String merchantId, ExecutionContext ctx) {
+        return publicRoutes.shop(merchantId, ctx.requestId());
+    }
+
+    public Response shopLogo(String merchantId) {
+        return publicRoutes.shopLogo(merchantId);
+    }
+
+    public Response catalog(String scene, String category, String saleMode, String spuId, String q,
+            String merchantId, String cursor, ExecutionContext ctx) {
+        return publicRoutes.catalog(scene, category, saleMode, spuId, q, merchantId, cursor, ctx.requestId());
+    }
+
+    public Response catalogDetail(String listingId, ExecutionContext ctx) {
+        return publicRoutes.catalogDetail(listingId, ctx.requestId());
+    }
+
+    public Response publicMedia(String listingId, String evidenceId) {
+        return publicRoutes.publicMedia(listingId, evidenceId);
+    }
+
+    public Response register(ExecutionContext ctx) {
+        Request req = ctx.request();
+        return publicRoutes.register(req.headers(), req.body(), req.remoteAddress(), ctx.requestId());
+    }
+
+    public Response login(ExecutionContext ctx) {
+        Request req = ctx.request();
+        return publicRoutes.login(req.body(), req.remoteAddress(), ctx.requestId());
+    }
+
+    public Response wechatLogin(ExecutionContext ctx) {
+        Request req = ctx.request();
+        return publicRoutes.wechatLogin(req.body(), req.remoteAddress(), ctx.requestId());
+    }
+
+    public Response logout(ExecutionContext ctx) {
+        Request req = ctx.request();
+        return publicRoutes.logout(req.headers(), req.remoteAddress(), ctx.requestId());
+    }
+
+    public Response executeCommand(String commandName, Actor actor, ExecutionContext ctx) {
+        return dispatchCommand(commandName, ctx.request(), actor, ctx.requestId(), ctx.routePreflighted(),
+                ctx.txOutcomeSupplier());
+    }
+
+    public Response me(Actor actor, ExecutionContext ctx) {
+        return specialRoutes.me(actor, ctx.requestId());
+    }
+
+    public Response dashboard(Actor actor, String scope, String merchantId, String window, ExecutionContext ctx) {
+        return specialRoutes.dashboard(actor, scope, merchantId, window, ctx.requestId());
+    }
+
+    public Response cart(Actor actor, ExecutionContext ctx) {
+        return specialRoutes.cart(actor, ctx.requestId());
+    }
+
+    public Response commandReceipt(Actor actor, String command, String key, String quoteId, ExecutionContext ctx) {
+        return specialRoutes.commandReceipt(actor, command, key, quoteId, ctx.requestId());
+    }
+
+    public Response query(Actor actor, String scope, String view, String merchantId, String supplierId,
+            String cursor, String state, String orderId, String enrich, ExecutionContext ctx) {
+        return specialRoutes.query(actor, scope, view, merchantId, supplierId, cursor, state, orderId, enrich,
+                ctx.requestId());
+    }
+
+    public Response supplierReconciliation(Actor actor, String merchantId, String supplierId, String from,
+            String to, String format, ExecutionContext ctx) {
+        return specialRoutes.supplierReconciliation(actor, merchantId, supplierId, from, to, format, ctx.requestId());
+    }
+
+    public Response resource(Actor actor, String view, String id, ExecutionContext ctx) {
+        return specialRoutes.resource(actor, view, id, ctx.requestId());
+    }
+
+    public Response afterSalesPools(Actor actor, String orderId, ExecutionContext ctx) {
+        return specialRoutes.afterSalesPools(actor, orderId, ctx.requestId());
+    }
+
+    public Response orderMedia(Actor actor, String orderId, String evidenceId) {
+        return specialRoutes.orderMedia(actor, orderId, evidenceId);
+    }
+
+    public Response evidence(Actor actor, String id) {
+        return specialRoutes.evidence(actor, id);
+    }
+
+    public Response wechatNotify(String accountKey, ExecutionContext ctx) {
+        Request req = ctx.request();
+        return publicRoutes.wechatNotify(accountKey, req.headers(), req.body());
+    }
+
+    public Response wechatSimulatePay(ExecutionContext ctx) {
+        if (!publicRoutes.isWechatSimulatorEnabled()) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
-        var publicResult = publicRoutes.dispatch(request, requestId, startNanos,
-                resolvedActor -> actorRef[0] = resolvedActor);
+        Actor actor = authenticate(ctx);
+        return specialRoutes.wechatSimulatePay(actor, ctx.request().body(), ctx.requestId());
+    }
+
+    public Response wechatPrepay(Actor actor, ExecutionContext ctx) {
+        return specialRoutes.wechatPrepay(actor, ctx.request().body(), ctx.requestId());
+    }
+
+    public Response wechatQuery(Actor actor, ExecutionContext ctx) {
+        return specialRoutes.wechatQuery(actor, ctx.request().body(), ctx.requestId());
+    }
+
+    public Response wechatClose(Actor actor, ExecutionContext ctx) {
+        return specialRoutes.wechatClose(actor, ctx.request().body(), ctx.requestId());
+    }
+
+    public Response wechatRefund(Actor actor, ExecutionContext ctx) {
+        return specialRoutes.wechatRefund(actor, ctx.request().body(), ctx.requestId());
+    }
+
+    public Response wechatResolveAbnormalRefund(Actor actor, ExecutionContext ctx) {
+        Request req = ctx.request();
+        return specialRoutes.wechatResolveAbnormalRefund(actor, req.headers(), req.body(), ctx.requestId(),
+                ctx.txOutcomeSupplier());
+    }
+
+    public Response supplierApiShipment(ExecutionContext ctx) {
+        Request req = ctx.request();
+        return publicRoutes.supplierApiShipment(req.headers(), req.body(), req.remoteAddress(), ctx.requestId(),
+                ctx::actorId);
+    }
+
+    public Response rotateSupplierApiKey(Actor actor, String supplierId, ExecutionContext ctx) {
+        return specialRoutes.rotateSupplierApiKey(actor, supplierId, ctx.requestId());
+    }
+
+    public Response lookupPickupCode(Actor actor, ExecutionContext ctx) {
+        Request req = ctx.request();
+        return specialRoutes.lookupPickupCode(actor, req.body(), req.remoteAddress(), ctx.requestId());
+    }
+
+    public Response pickupCode(Actor actor, String shipmentId, ExecutionContext ctx) {
+        return specialRoutes.pickupCode(actor, shipmentId, ctx.requestId());
+    }
+
+    public Response shipmentTracking(Actor actor, String shipmentId, ExecutionContext ctx) {
+        return specialRoutes.shipmentTracking(actor, shipmentId, ctx.requestId());
+    }
+
+    public Response issueWaybill(Actor actor, ExecutionContext ctx) {
+        Request req = ctx.request();
+        return specialRoutes.issueWaybill(actor, req.headers(), req.body(), ctx.requestId(), ctx.txOutcomeSupplier());
+    }
+
+    public Response adminRunJobs(Actor actor, ExecutionContext ctx) {
+        return specialRoutes.adminRunJobs(actor, ctx.requestId());
+    }
+
+    public Response adminPiiEncryptionStatus(Actor actor, ExecutionContext ctx) {
+        return specialRoutes.adminPiiEncryptionStatus(actor, ctx.requestId());
+    }
+
+    public Response adminReencryptPii(Actor actor, String batchLimitQuery, ExecutionContext ctx) {
+        return specialRoutes.adminReencryptPii(actor, batchLimitQuery, ctx.request().body(), ctx.requestId());
+    }
+
+    private Response dispatchLegacyPath(ExecutionContext ctx) {
+        Request request = ctx.request();
+        var publicResult = publicRoutes.dispatch(request, ctx.requestId(), ctx.startNanos(), ctx::actorId);
         if (publicResult != null) {
-            return publicResult.logRequest()
-                    ? completeSuccess(request, actorRef[0], requestId, startNanos, publicResult.response())
-                    : HttpStatusMapper.withRequestId(publicResult.response(), requestId);
+            if (!publicResult.logRequest()) {
+                ctx.skipAccessLog();
+            }
+            return publicResult.response();
         }
-        Actor actor = identity.authenticate(HttpStatusMapper.bearerToken(request));
-        actorRef[0] = actor.userId();
+        Actor actor = authenticate(ctx);
         if ("POST".equals(request.method()) && request.path().startsWith("/api/commands/")) {
-            Response commandResponse = dispatchCommand(request, actor, requestId, routePreflighted, txOutcomeSupplier);
-            return completeSuccess(request, actorRef[0], requestId, startNanos, commandResponse);
+            return dispatchCommand(request.path().substring(14), request, actor, ctx.requestId(),
+                    ctx.routePreflighted(), ctx.txOutcomeSupplier());
         }
-        Response specialResponse = specialRoutes.dispatchAuthenticated(request, actor, requestId, commandWrite,
-                txOutcomeSupplier);
+        Response specialResponse = specialRoutes.dispatchAuthenticated(request, actor, ctx.requestId(),
+                ctx.commandWrite(), ctx.txOutcomeSupplier());
         if (specialResponse != null) {
-            return completeSuccess(request, actorRef[0], requestId, startNanos, specialResponse);
+            return specialResponse;
         }
         throw new BusinessException(CommonErrorCode.NOT_FOUND);
     }
@@ -374,9 +662,8 @@ public final class ApiRouter {
                 requestId);
     }
 
-    private Response dispatchCommand(Request request, Actor actor, String requestId, boolean routePreflighted,
-            Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
-        String commandName = request.path().substring(14);
+    private Response dispatchCommand(String commandName, Request request, Actor actor, String requestId,
+            boolean routePreflighted, Supplier<CommandExecutionOutcome> txOutcomeSupplier) {
         var handler = handlers.get(commandName);
         if (handler == null) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);

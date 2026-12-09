@@ -102,12 +102,34 @@ class ArchitectureTest {
             .should()
             .dependOnClassesThat()
             .resideInAnyPackage(
-                    "org.springframework..",
                     "org.slf4j..",
                     "ch.qos.logback..",
                     "org.flywaydb..",
+                    "com.zaxxer..",
                     "com.yifulu.market.infrastructure..",
                     "com.yifulu.market.app..");
+
+    @ArchTest
+    static final ArchRule trigger_core_remains_framework_free = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market.trigger..")
+            .and()
+            .resideOutsideOfPackage("com.yifulu.market.trigger.http..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAnyPackage("org.springframework..", "jakarta.servlet..");
+
+    @ArchTest
+    static final ArchRule trigger_http_adapters_only_use_web_spring_packages = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market.trigger.http..")
+            .should()
+            .dependOnClassesThat(
+                    resideInAnyPackage("org.springframework..")
+                            .and(com.tngtech.archunit.base.DescribedPredicate.not(resideInAnyPackage(
+                                    "org.springframework.web..",
+                                    "org.springframework.http..",
+                                    "org.springframework.stereotype.."))));
 
     @ArchTest
     static final ArchRule infrastructure_does_not_depend_inward_on_application = noClasses()

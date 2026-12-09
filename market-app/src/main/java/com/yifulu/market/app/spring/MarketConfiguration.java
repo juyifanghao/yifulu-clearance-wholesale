@@ -6,6 +6,8 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.trigger.TrustedProxyResolver;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.util.Collections;
@@ -154,6 +156,16 @@ public class MarketConfiguration {
         if (v == null || v.isBlank())
             throw new IllegalArgumentException("Missing " + key);
         return v;
+    }
+
+    @Bean
+    ApiRouter apiRouter(RuntimeWiring runtime) {
+        return runtime.router;
+    }
+
+    @Bean
+    TrustedProxyResolver trustedProxyResolver(RuntimeWiring runtime) {
+        return runtime.proxyResolver;
     }
 
     @Bean
