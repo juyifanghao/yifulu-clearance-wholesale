@@ -77,7 +77,7 @@ class PaymentExpiryErrorCodeTest {
         Repository repo() {
             return (Repository) Proxy.newProxyInstance(
                     Repository.class.getClassLoader(),
-                    new Class<?>[] { Repository.class },
+                    new Class<?>[]{Repository.class},
                     (proxy, method, args) -> switch (method.getName()) {
                         case "get", "getForUpdate" -> {
                             Class<?> cls = (Class<?>) args[0];
@@ -120,7 +120,7 @@ class PaymentExpiryErrorCodeTest {
             Repository r = repo();
             return (CommandKernel) Proxy.newProxyInstance(
                     CommandKernel.class.getClassLoader(),
-                    new Class<?>[] { CommandKernel.class },
+                    new Class<?>[]{CommandKernel.class},
                     (proxy, method, args) -> {
                         if ("write".equals(method.getName())) {
                             @SuppressWarnings("unchecked")
@@ -140,7 +140,7 @@ class PaymentExpiryErrorCodeTest {
             UserAccount buyer = buyerAccount();
             return (ActorAuthorization) Proxy.newProxyInstance(
                     ActorAuthorization.class.getClassLoader(),
-                    new Class<?>[] { ActorAuthorization.class },
+                    new Class<?>[]{ActorAuthorization.class},
                     (proxy, method, args) -> switch (method.getName()) {
                         case "user", "lockActiveUser" -> buyer;
                         case "owner" -> null;
@@ -152,7 +152,7 @@ class PaymentExpiryErrorCodeTest {
         EventJournal events() {
             return (EventJournal) Proxy.newProxyInstance(
                     EventJournal.class.getClassLoader(),
-                    new Class<?>[] { EventJournal.class },
+                    new Class<?>[]{EventJournal.class},
                     (proxy, method, args) -> null);
         }
 
@@ -162,7 +162,7 @@ class PaymentExpiryErrorCodeTest {
             CommandValidation validation = new CommandValidation(new AccessPolicy(Clock.systemUTC()), settings);
             return (CaseRuntime) Proxy.newProxyInstance(
                     CaseRuntime.class.getClassLoader(),
-                    new Class<?>[] { CaseRuntime.class },
+                    new Class<?>[]{CaseRuntime.class},
                     (proxy, method, args) -> switch (method.getName()) {
                         case "now" -> now.get();
                         case "uow" -> u;
@@ -177,7 +177,7 @@ class PaymentExpiryErrorCodeTest {
             Class<?> iface = simulator ? WechatPaySimulatorPort.class : WechatPayPort.class;
             return (WechatPayPort) Proxy.newProxyInstance(
                     iface.getClassLoader(),
-                    new Class<?>[] { iface },
+                    new Class<?>[]{iface},
                     (proxy, method, args) -> switch (method.getName()) {
                         case "configured" -> true;
                         default -> null;
@@ -296,7 +296,8 @@ class PaymentExpiryErrorCodeTest {
         // Live WeChat mode rejects <60s left before expiry as ORDER_EXPIRED
         var livePort = h.wechatPort(false);
         var livePayments = new PaymentCases(h.kernel(), h.auth(), h.events(), h.runtime(), livePort, r -> null);
-        var liveWx = new WechatPaymentCases(h.kernel(), h.auth(), h.events(), h.runtime(), livePayments, null, livePort);
+        var liveWx = new WechatPaymentCases(h.kernel(), h.auth(), h.events(), h.runtime(), livePayments, null,
+                livePort);
         h.now.set(EXPIRES_AT.minusSeconds(30));
         BusinessException liveNearExpired = assertThrows(BusinessException.class,
                 () -> liveWx.prepare(BUYER, payNearExpiry.id()));
