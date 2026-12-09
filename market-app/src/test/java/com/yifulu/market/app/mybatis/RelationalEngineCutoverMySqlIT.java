@@ -25,6 +25,7 @@ import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
 import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
+import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineQueryMapper;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserAccountRelationalRepository;
 import com.yifulu.market.infrastructure.persistence.PersistenceErrorCode;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
@@ -176,6 +177,24 @@ class RelationalEngineCutoverMySqlIT {
             recreateTempDatabase(admin, tempDb);
             try {
                 runPiiSecurityRegressionSuite(tempJdbcUrl, target.user(), target.password());
+            } finally {
+                dropTempDatabaseQuietly(admin, tempDb);
+            }
+        }
+    }
+
+    @Test
+    void pendingShipmentsExcludesPureDropshipAndShippedMixedOrdersOnRealMysql() throws Exception {
+        MysqlTarget target = resolveMysqlTarget();
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String tempDb = TEMP_DB_PREFIX + "ship_" + suffix + "_test";
+        String tempJdbcUrl = RelationalEngineFactory.ensureUtcJdbcUrl(
+                target.prefixUrl() + tempDb + target.querySuffix());
+
+        try (Connection admin = DriverManager.getConnection(target.adminJdbcUrl(), target.user(), target.password())) {
+            recreateTempDatabase(admin, tempDb);
+            try {
+                runPendingShipmentsRegressionSuite(tempJdbcUrl, target.user(), target.password());
             } finally {
                 dropTempDatabaseQuietly(admin, tempDb);
             }
@@ -514,6 +533,7 @@ class RelationalEngineCutoverMySqlIT {
                     LocalDateTime.ofInstant(explainNow.minusSeconds(3600), ZoneOffset.UTC),
                     LocalDateTime.ofInstant(explainNow.plusSeconds(3600), ZoneOffset.UTC));
             assertEquals(67, explainReport.statements().size(), "全部 67 条引擎新增与批量水合/下推语句必须逐一通过 EXPLAIN 门禁");
+            assertPendingShipmentsExplainPlans(explainReport);
         }
     }
 
@@ -644,6 +664,193 @@ class RelationalEngineCutoverMySqlIT {
                 assertEquals(AggregateEnvelopeCipher.PLAINTEXT_FORBIDDEN_CODE, gateBlocked.getMessage());
             }
         }
+    }
+
+    private void runPendingShipmentsRegressionSuite(String jdbcUrl, String user, String password) throws Exception {
+        Path dataDir = Files.createDirectories(tempDir.resolve("pending-shipments-data"));
+        Map<String, String> env = buildBaseEnv(jdbcUrl, user, password, dataDir, "k1:" + KEY_1_HEX, "k1");
+
+        try (HikariDataSource pool = createPool(jdbcUrl, user, password)) {
+            MigrateResult migrateResult = MarketFlywayMigrator.migrateIfEnabled(pool, env, SILENT_LOG);
+            assertNotNull(migrateResult);
+            assertEquals(5, migrateResult.migrationsExecuted);
+
+            MyBatisRelationalUnitOfWork uow = RelationalEngineFactory.createUnitOfWork(pool, env);
+            try (RuntimeWiring runtime = new RuntimeWiring(env, pool, null, SILENT_LOG, uow, null)) {
+                String adminToken = login(runtime, ADMIN_LOGIN, ADMIN_PASSWORD);
+                String merchantToken = register(runtime, "ship_mch_388", "MerchantPass!2026");
+                String buyerToken = register(runtime, "ship_buy_388", "BuyerPass!2026");
+
+                String qualEvId = uploadEvidence(runtime, merchantToken, "QUALIFICATION", "image/png", SAMPLE_PNG);
+                String merchantId = str(postCommandOk(runtime, "merchant.apply", merchantToken, Map.of(
+                        "legalName", "仓发与代发混合测试商行",
+                        "qualificationRef", qualEvId,
+                        "categories", List.of("GENERAL"))).get("id"));
+                postCommandOk(runtime, "merchant.review", adminToken, Map.of(
+                        "merchantId", merchantId,
+                        "approve", true,
+                        "reason", "回归测试",
+                        "payeeRef", "PAYEE-388-001",
+                        "sellerType", "SELF_OPERATED"));
+                postCommandOk(runtime, "category.save", adminToken, Map.of(
+                        "code", "GENERAL",
+                        "name", "日用百货",
+                        "parentCode", "",
+                        "scenes", List.of("CLEARANCE", "WHOLESALE"),
+                        "sortOrder", 1,
+                        "enabled", true));
+                String supplierId = str(postCommandOk(runtime, "supplier.create", merchantToken, Map.of(
+                        "merchantId", merchantId,
+                        "name", "华东代发供应商",
+                        "contactName", "王经理",
+                        "contactPhone", "13800138388",
+                        "note", "")).get("id"));
+                String productImgId = uploadEvidence(runtime, merchantToken, "PRODUCT", "image/png", SAMPLE_PNG);
+
+                String warehouseListingId = createApprovedWholesaleListing(
+                        runtime, merchantToken, adminToken, merchantId, productImgId,
+                        "SKU-WH-388", "COMPANY_WAREHOUSE", null);
+                String dropshipListingId = createApprovedWholesaleListing(
+                        runtime, merchantToken, adminToken, merchantId, productImgId,
+                        "SKU-DS-388", "SUPPLIER_DROPSHIP", supplierId);
+
+                // 2 笔公司仓待发货 ACTIVE 订单 + 1 笔纯代发 ACTIVE 订单
+                placeAndPayWholesaleOrder(
+                        runtime, buyerToken, adminToken,
+                        List.of(Map.of("listingId", warehouseListingId, "quantity", 2)), 20000L, "PAYEE-388-001");
+                placeAndPayWholesaleOrder(
+                        runtime, buyerToken, adminToken,
+                        List.of(Map.of("listingId", warehouseListingId, "quantity", 1)), 10000L, "PAYEE-388-001");
+                placeAndPayWholesaleOrder(
+                        runtime, buyerToken, adminToken,
+                        List.of(Map.of("listingId", dropshipListingId, "quantity", 2)), 20000L, "PAYEE-388-001");
+
+                // 1 笔混合履约订单：公司仓行全额发完，仅代发行未发（订单仍为 ACTIVE，不得计入 pendingShipments）
+                Map<String, Object> mixedOrder = placeAndPayWholesaleOrder(
+                        runtime, buyerToken, adminToken,
+                        List.of(
+                                Map.of("listingId", warehouseListingId, "quantity", 1),
+                                Map.of("listingId", dropshipListingId, "quantity", 1)),
+                        20000L,
+                        "PAYEE-388-001");
+                postCommandOk(runtime, "shipment.create", merchantToken, Map.of(
+                        "orderId", str(mixedOrder.get("id")),
+                        "quantities", Map.of(warehouseListingId, 1),
+                        "carrier", "圆通速递",
+                        "trackingNo", "YT388000001"));
+
+                Map<String, Object> merchantDash = getOk(
+                        runtime, "/api/dashboard?scope=merchant&merchantId=" + merchantId, merchantToken);
+                assertEquals(2L, ((Number) merchantDash.get("pendingShipments")).longValue());
+
+                Instant now = Instant.now();
+                Instant start = now.minusSeconds(3600);
+                ReadRepository.TradeDashboardSummary merchantSummary = uow.readOnly(
+                        tx -> tx.summarizeTradeDashboard(merchantId, start, now, false, true, false)).orElseThrow();
+                assertEquals(2L, merchantSummary.pendingShipments());
+                ReadRepository.TradeDashboardSummary platformSummary = uow.readOnly(
+                        tx -> tx.summarizeTradeDashboard(null, start, now, false, true, false)).orElseThrow();
+                assertEquals(2L, platformSummary.pendingShipments());
+            }
+        }
+    }
+
+    private static String createApprovedWholesaleListing(
+            RuntimeWiring runtime,
+            String merchantToken,
+            String adminToken,
+            String merchantId,
+            String productImgId,
+            String skuCode,
+            String fulfillmentMode,
+            String supplierId) {
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("merchantId", merchantId);
+        payload.put("spuId", "SPU-" + skuCode);
+        payload.put("skuCode", skuCode);
+        payload.put("title", "测试商品-" + skuCode);
+        payload.put("category", "GENERAL");
+        payload.put("unit", "件");
+        payload.put("minOrderQty", 1);
+        payload.put("purchaseStep", 1);
+        payload.put("tiers", List.of(Map.of("threshold", 1, "unitPriceCents", 10000)));
+        payload.put("stock", 50);
+        payload.put("deliveryMethods", List.of("SHIP"));
+        payload.put("deliveryFeeCents", 0);
+        payload.put("images", List.of(productImgId));
+        payload.put("specs", Map.of("规格", "标准"));
+        payload.put("description", "Issue #388 回归测试商品");
+        payload.put("fulfillmentMode", fulfillmentMode);
+        if (supplierId != null) {
+            payload.put("supplierId", supplierId);
+            payload.put("supplierSkuCode", "SUP-" + skuCode);
+            payload.put("supplierCostCents", 6000);
+        }
+        String listingId = str(postCommandOk(runtime, "wholesale.create", merchantToken, payload).get("id"));
+        postCommandOk(runtime, "listing.review", adminToken, Map.of(
+                "listingId", listingId,
+                "approve", true,
+                "reason", "回归测试上架",
+                "expectedContentVersion", 0));
+        return listingId;
+    }
+
+    private static Map<String, Object> placeAndPayWholesaleOrder(
+            RuntimeWiring runtime,
+            String buyerToken,
+            String adminToken,
+            List<Map<String, Object>> selections,
+            long amountCents,
+            String payeeRef) {
+        Map<String, Object> preview = postCommandOk(runtime, "checkout.preview", buyerToken, Map.of(
+                "fromCart", false,
+                "selections", selections,
+                "delivery", Map.of(
+                        "method", "SHIP",
+                        "receiver", "测试买家",
+                        "phone", "13900139388",
+                        "address", "杭州市西湖区文三路388号")));
+        Map<String, Object> order = postCommandOk(runtime, "order.place", buyerToken, Map.of(
+                "checkoutQuoteId", str(preview.get("id"))));
+        String paymentId = str(postCommandOk(runtime, "payment.create", buyerToken, Map.of(
+                "orderId", str(order.get("id")),
+                "channel", "TEST")).get("id"));
+        postCommandOk(runtime, "payment.testConfirm", adminToken, Map.of(
+                "paymentId", paymentId,
+                "amountCents", amountCents,
+                "payeeRef", payeeRef,
+                "providerTradeNo", "TEST-388-" + UUID.randomUUID()));
+        return order;
+    }
+
+    private static void assertPendingShipmentsExplainPlans(MyBatisExplainGate.ExplainReport explainReport) {
+        String prefix = RelationalEngineQueryMapper.class.getName() + ".";
+        assertPendingShipmentPlan(
+                explainReport.requireStatement(prefix + "countPendingShipmentsPlatform"),
+                "ix_trade_order_state_freight_held");
+        assertPendingShipmentPlan(
+                explainReport.requireStatement(prefix + "countPendingShipmentsByMerchant"),
+                "ix_trade_order_merchant_state_freight_held");
+    }
+
+    private static void assertPendingShipmentPlan(
+            MyBatisExplainGate.StatementExplainResult result,
+            String expectedOrderKey) {
+        List<MyBatisExplainGate.TableAccessPlan> plans = result.tablePlans();
+        assertEquals(3, plans.size(), result.statementId() + " EXPLAIN 应包含 o/l/l2 三个表访问节点: " + result.rawJson());
+        MyBatisExplainGate.TableAccessPlan orderPlan = plans.get(0);
+        assertEquals("o", orderPlan.tableName());
+        assertEquals("ref", orderPlan.accessType().toLowerCase(Locale.ROOT));
+        assertEquals(expectedOrderKey, orderPlan.key());
+        MyBatisExplainGate.TableAccessPlan linePlan = plans.get(1);
+        assertEquals("l", linePlan.tableName());
+        assertEquals("ref", linePlan.accessType().toLowerCase(Locale.ROOT));
+        assertEquals("ix_order_line_pending_ship", linePlan.key());
+        MyBatisExplainGate.TableAccessPlan heldSubqueryPlan = plans.get(2);
+        assertEquals("l2", heldSubqueryPlan.tableName());
+        assertEquals("ref", heldSubqueryPlan.accessType().toLowerCase(Locale.ROOT));
+        assertEquals("ix_order_line_pending_ship", heldSubqueryPlan.key());
+        assertTrue(heldSubqueryPlan.usingIndex(), result.statementId() + " l2 子查询应保持覆盖索引");
     }
 
     private static int rotateAllBatches(RuntimeWiring runtime) {

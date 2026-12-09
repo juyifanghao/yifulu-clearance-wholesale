@@ -73,8 +73,8 @@ public final class RelationalEngineExplainFixtures {
                             "INSERT INTO trade_order (id, version, owner_id, merchant_id, scene, goods_cents, freight_cents, total_cents, delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc, payee_ref_enc, state, payment_state, created_at, expires_at)"
                                     + " VALUES (?, 0, ?, ?, 'WHOLESALE', 1000, 0, 1000, 'SHIP', 'v1:k2:s', 'v1:k2:s', ?, 'v1:k2:s', 'v1:k2:s', ?, 'UNPAID', ?, ?)");
                     PreparedStatement insertOrderLine = conn.prepareStatement(
-                            "INSERT INTO trade_order_line (order_id, line_id, listing_id, stock_id, content_version, title, quantity, goods_cents, disclosure_snapshot)"
-                                    + " VALUES (?, 'line-1', ?, ?, 0, 'Seed', 1, 1000, '{}')");
+                            "INSERT INTO trade_order_line (order_id, line_id, listing_id, stock_id, content_version, title, quantity, goods_cents, disclosure_snapshot, fulfillment_mode)"
+                                    + " VALUES (?, 'line-1', ?, ?, 0, 'Seed', 1, 1000, '{}', ?)");
                     PreparedStatement insertPay = conn.prepareStatement(
                             "INSERT INTO payment_order (id, version, owner_id, merchant_id, order_id, channel, payee_ref_enc, payee_ref_bidx, amount_cents, refunded_cents, state, paid_at)"
                                     + " VALUES (?, 0, ?, ?, ?, 'TEST', 'v1:k2:s', ?, 1000, 0, ?, ?)");
@@ -134,6 +134,7 @@ public final class RelationalEngineExplainFixtures {
                     insertOrderLine.setString(1, orderId);
                     insertOrderLine.setString(2, listingId);
                     insertOrderLine.setString(3, stockId);
+                    insertOrderLine.setString(4, index % 2 == 0 ? "COMPANY_WAREHOUSE" : "SUPPLIER_DROPSHIP");
                     insertOrderLine.addBatch();
 
                     insertPay.setString(1, "pay_exp_" + index);
