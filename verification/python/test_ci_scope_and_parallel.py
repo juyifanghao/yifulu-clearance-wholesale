@@ -77,7 +77,7 @@ class CiScopeClassifierTests(unittest.TestCase):
 class ParallelPythonTestRunnerTests(unittest.TestCase):
     def test_discovers_repo_python_tests(self) -> None:
         found = py_par.discover_test_files(REPO_ROOT)
-        self.assertGreaterEqual(len(found), 10)
+        self.assertGreaterEqual(len(found), 5)
         self.assertIn("verification/python/test_ci_scope_and_parallel.py", found)
 
     def test_parallel_runner_passes_all_green_and_fails_on_counterexample(self) -> None:

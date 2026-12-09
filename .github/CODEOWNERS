@@ -12,7 +12,6 @@
 /clients/admin-web/src/domain/ @ProfessorZJH
 /docs/api/openapi.json @ProfessorZJH
 /docs/api/command-registry.json @ProfessorZJH
-/docs/api/baseline.json @ProfessorZJH
 /clients/admin-web/src/generated/ @ProfessorZJH
 /clients/mini-program/generated/ @ProfessorZJH
 /db/migration/ @ProfessorZJH
@@ -26,10 +25,4 @@
 /.githooks/ @ProfessorZJH
 /tools/git_policy.py @ProfessorZJH
 /tools/worktree.py @ProfessorZJH
-/tools/readability-ratchet.json @ProfessorZJH
-/tools/check_readability_ratchet.py @ProfessorZJH
-/tools/readability_frontend.py @ProfessorZJH
-/tools/readability_java.py @ProfessorZJH
-/tools/readability/ @ProfessorZJH
-/clients/admin-web/scripts/collect-readability.mjs @ProfessorZJH
 /AGENTS.md @ProfessorZJH

@@ -63,8 +63,8 @@
 
 以下两类目录由仓库自动化脚本与 CI 门禁强制校验路径与计数，保持原位不动：
 
-- **自动导出 API 契约（`docs/api/`）**：[api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)、[api/command-registry.json](api/command-registry.json)、[api/baseline.json](api/baseline.json)、[api/read-visibility.md](api/read-visibility.md)、[api/request-contracts.md](api/request-contracts.md)、[api/apifox-governance.md](api/apifox-governance.md)。由 Maven `OpenApiExportRunnerTest` 从实时 Java 路由与 DTO 自动导出并核验（当前 **80 个写命令 / 117 条路径 / 170 个 Schema**），禁止手工编辑生成 JSON/CSV。
-- **专项系统设计文档（`docs/sdd/SDD-000`～`SDD-016`）**：共 17 份连续编号规范（`tools/check_delivery.py` 与 `tools/generate_baseline.py` 强制校验数量与编号连续性）。其中 `SDD-000`～`014` 为现行核心工程契约；[SDD-015](sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md) 与 [SDD-016](sdd/SDD-016-P0付款验收结算与费用契约-vNext.md) 为未签收的综合 B2B 长期候选设计稿，禁止擅自实现。
+- **自动导出 API 契约（`docs/api/`）**：[api/README.md](api/README.md)、[api/openapi.json](api/openapi.json)、[api/command-registry.json](api/command-registry.json)、[api/read-visibility.md](api/read-visibility.md)、[api/request-contracts.md](api/request-contracts.md)。由 Maven `OpenApiExportRunnerTest` 从实时 Java 路由与 DTO 自动导出并核验，禁止手工编辑生成 JSON。
+- **专项系统设计文档（`docs/sdd/SDD-000`～`SDD-016`）**：共 17 份连续编号规范。其中 `SDD-000`～`014` 为现行核心工程契约；[SDD-015](sdd/SDD-015-综合B2B领域边界与数据迁移-vNext.md) 与 [SDD-016](sdd/SDD-016-P0付款验收结算与费用契约-vNext.md) 为未签收的综合 B2B 长期候选设计稿，禁止擅自实现。
 - **只读引用保留的 vNext 候选设计（`docs/baseline/06`～`07`）**：[06-b2b-p0-prd-vnext-dev-baseline.md](baseline/06-b2b-p0-prd-vnext-dev-baseline.md) 与 [07-pr00-requirements-interfaces-domain-acceptance-matrix.md](baseline/07-pr00-requirements-interfaces-domain-acceptance-matrix.md) 因只读目录 `docs/api/README.md` 存在直接相对链接而原位保留，已在顶部明确标注 `历史快照 / 长期候选未签收`。
 
 ---

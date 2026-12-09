@@ -15,7 +15,7 @@ import pre_pr_check  # noqa: E402
 
 class PrePrCheckTest(unittest.TestCase):
     def test_docs_only_change_runs_minimal_fast_gates(self) -> None:
-        scope = pre_pr_check.classify_changes(["docs/engineering/coding-and-api-conventions.md", "AGENTS.md"])
+        scope = pre_pr_check.classify_changes(["docs/README.md", "AGENTS.md"])
         self.assertFalse(scope.java)
         self.assertFalse(scope.frontend)
         self.assertFalse(scope.api_or_contract)
@@ -139,7 +139,8 @@ class PrePrCheckTest(unittest.TestCase):
 
         java_plan = pre_pr_check.build_plan(pre_pr_check.classify_changes(["market-case/src/main/java/Foo.java"]))
         verify_step = next(s for s in java_plan if s.name == "verify-contracts")
-        self.assertIn("OpenApiExportRunnerTest,ApiDocumentationGateTest", " ".join(verify_step.command))
+        self.assertIn("OpenApiExportRunnerTest", " ".join(verify_step.command))
+        self.assertNotIn("ApiDocumentationGateTest", " ".join(verify_step.command))
         self.assertNotIn("tools/verify.py", " ".join(verify_step.command))
 
     def test_l1_tier_targets_touched_maven_modules_fe_fast_checks_and_python_tests(self) -> None:

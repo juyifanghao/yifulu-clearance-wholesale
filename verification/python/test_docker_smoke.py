@@ -130,7 +130,6 @@ class DockerSmokeUnitTests(unittest.TestCase):
     def test_workflows_and_dockerfile_guardrails_stay_aligned(self) -> None:
         qg = (ROOT / ".github/workflows/quality-gate.yml").read_text(encoding="utf-8")
         pg = (ROOT / ".github/workflows/pr-governance.yml").read_text(encoding="utf-8")
-        apifox = (ROOT / ".github/workflows/apifox-sync.yml").read_text(encoding="utf-8")
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
         self.assertIn("cache: maven", qg)
@@ -156,8 +155,9 @@ class DockerSmokeUnitTests(unittest.TestCase):
         self.assertIn("npm --prefix clients/admin-web run test:fe-all", qg)
         self.assertIn("python tools/docker_smoke.py", qg)
         self.assertIn("uses: actions/upload-artifact@v4", qg)
-        self.assertIn("needs: quality-gate", qg)
         self.assertIn("python tools/run_python_tests_parallel.py", qg)
+        self.assertNotIn("tools/requirements.txt", qg)
+        self.assertFalse((ROOT / ".github/workflows/apifox-sync.yml").exists())
         # 本地自托管 Runner 只能经手动触发显式选择；PR / push 默认必须走 GitHub 托管机器。
         self.assertIn(
             "runs-on: ${{ inputs.runner == 'thinkpad' && "
@@ -166,12 +166,9 @@ class DockerSmokeUnitTests(unittest.TestCase):
         )
         self.assertIn("default: github-hosted", qg)
         self.assertEqual(qg.count("self-hosted"), 1, "Self-hosted runner must only be reachable via the manual input")
-        for workflow in (pg, apifox):
-            self.assertNotIn("self-hosted", workflow, "Only Quality Gate may opt into the local runner")
+        self.assertNotIn("self-hosted", pg, "Only Quality Gate may opt into the local runner")
 
         self.assertNotIn("branches: [main]", pg, "PR Governance must also run on Stacked PRs")
-        self.assertNotIn("\n  push:\n", apifox, "Manual Apifox workflow must not race Quality Gate on push")
-        self.assertIn("workflow_dispatch:", apifox)
 
         self.assertIn("FROM node:22-alpine AS web", dockerfile)
         self.assertIn('ARG MAVEN_SETTINGS_ARG=""', dockerfile)

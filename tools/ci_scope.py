@@ -37,7 +37,6 @@ FULL_TRIGGER_PREFIXES = (
     "tools/check_delivery.py",
     "tools/ci_scope.py",
     "tools/build_console.py",
-    "tools/requirements.txt",
 )
 
 JAVA_PREFIXES = (
@@ -45,9 +44,6 @@ JAVA_PREFIXES = (
     "verification/java/",
     "docs/api/",
     "tools/generate_client_contracts.py",
-    "tools/check_api_docs.py",
-    "tools/check_response_coverage.py",
-    "tools/check_command_http_matrix.py",
 )
 
 FRONTEND_PREFIXES = (
@@ -73,7 +69,6 @@ DOCS_ONLY_PREFIXES = (
     ".github/pull_request_template.md",
     ".github/CODEOWNERS",
     ".github/workflows/pr-governance.yml",
-    ".github/workflows/apifox-sync.yml",
     ".github/workflows/security-gate.yml",
     ".github/workflows/nightly-chaos-and-dr.yml",
     ".gitleaks.toml",
