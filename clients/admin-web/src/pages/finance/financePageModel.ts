@@ -2,7 +2,6 @@ import { resolveFinanceMerchantSearchName } from "../../domain/financeMerchant";
 import { shouldPreferVoucher } from "../../domain/voucherSelection";
 import type {
   DashboardSummary,
-  HealthStatus,
   Order,
   PlatformInvoiceItem,
   PlatformPaymentItem,
@@ -19,19 +18,6 @@ export type FinanceTab =
   | "invoices"
   | "wechatShipping";
 
-export interface FinanceDatasetState {
-  overview: DashboardSummary | null;
-  health: HealthStatus | null;
-  payments: PlatformPaymentItem[];
-  vouchers: PlatformVoucherItem[];
-  refunds: PlatformRefundItem[];
-  reconciliations: PlatformReconciliationItem[];
-  invoices: PlatformInvoiceItem[];
-  wechatShippings: WechatShippingSyncItem[];
-  remoteOrderStates: Record<string, string>;
-  nextCursors: Partial<Record<FinanceTab, string | null>>;
-}
-
 export interface FinanceTotalsSummary {
   pendingPayments?: number;
   pendingRefunds?: number;
@@ -43,26 +29,19 @@ export interface FinanceTotalsSummary {
   netPaidCents?: number;
 }
 
-export const createInitialFinanceDataset = (): FinanceDatasetState => ({
-  overview: null,
-  health: null,
-  payments: [],
-  vouchers: [],
-  refunds: [],
-  reconciliations: [],
-  invoices: [],
-  wechatShippings: [],
-  remoteOrderStates: {},
-  nextCursors: {},
-});
-
 export function buildOrderStateById(
   orders: Order[],
-  remoteOrderStates: Record<string, string>,
+  remoteOrderStates?: Readonly<Record<string, string>>,
 ): Map<string, string> {
   const map = new Map<string, string>();
-  for (const o of orders) if (o.id && o.state) map.set(o.id, o.state);
-  for (const [oid, st] of Object.entries(remoteOrderStates)) map.set(oid, st);
+  for (const o of orders) {
+    if (o.id && o.state) map.set(o.id, o.state);
+  }
+  if (remoteOrderStates) {
+    for (const [oid, st] of Object.entries(remoteOrderStates)) {
+      map.set(oid, st);
+    }
+  }
   return map;
 }
 
@@ -97,9 +76,9 @@ export function buildLatestVoucherByPayment(
 }
 
 export function computeFinanceTotals(
-  overview: DashboardSummary | null,
+  overview: DashboardSummary | null | undefined,
 ): FinanceTotalsSummary | null {
-  return overview;
+  return overview ?? null;
 }
 
 export function filterFinanceViews({
@@ -125,7 +104,9 @@ export function filterFinanceViews({
 }) {
   const qLower = query.trim().toLowerCase();
   const visiblePayments = payments.filter((p) => {
-    if (channelFilter !== "全部渠道" && p.channel !== channelFilter) return false;
+    if (channelFilter !== "全部渠道" && p.channel !== channelFilter) {
+      return false;
+    }
     if (!qLower) return true;
     const mName = resolveFinanceMerchantSearchName(p, merchantNames);
     return `${p.id}${p.orderId}${p.merchantId}${mName}${p.payeeRef}${p.providerTradeNo ?? ""}`

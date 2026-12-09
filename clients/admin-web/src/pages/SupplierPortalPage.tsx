@@ -1,37 +1,44 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useOverlayLayer } from "../components/Overlays";
 import { Icon } from "../components/ui";
-import { api } from "../services/api";
-import type { FulfillmentDispatchItem, HealthStatus, LiveUser, SupplierShipmentItem, ToastMessage, Workspace } from "../types";
-import { classifyQueryError, useRequestEpoch } from "../utils/useRequestEpoch";
-import { formatMerchantError, isAbortError, resolveCarrierCode } from "./merchant/merchantApi";
-import { loadSupplierDispatchesPage, loadSupplierShipmentsPage } from "./merchant/api/merchantSupplierApi";
+import {
+  flattenInfinitePages,
+  useIssueSupplierWaybillMutation,
+  useSupplierCorrectTrackingMutation,
+  useSupplierDispatchesQuery,
+  useSupplierHealthQuery,
+  useSupplierShipDispatchMutation,
+  useSupplierShipmentTrackingQuery,
+  useSupplierShipmentsQuery,
+} from "../queries/supplierQueries";
+import { formatClientError } from "../services/httpClient";
+import type {
+  FulfillmentDispatchItem,
+  LiveUser,
+  SupplierShipmentItem,
+  ToastMessage,
+  Workspace,
+} from "../types";
+import { classifyQueryError } from "../utils/useRequestEpoch";
+import { resolveCarrierCode } from "./merchant/merchantApi";
 import { copyTextToClipboard } from "./merchant/shared";
 import { SupplierCorrectTrackingModal } from "./supplier/SupplierCorrectTrackingModal";
 import { SupplierPortalContentCard } from "./supplier/SupplierPortalTables";
 import { SupplierPortalHeader, SupplierPortalToolbar } from "./supplier/SupplierPortalToolbar";
 import { SupplierShipModal } from "./supplier/SupplierShipModal";
 import {
-  EMPTY_PORTAL_DATA_FIELDS,
   INITIAL_CORRECT_MODAL_STATE,
   INITIAL_SHIP_MODAL_STATE,
   INITIAL_VIEW_STATE,
-  createInitialPortalDataState,
   createOpenCorrectModalState,
   createOpenShipModalState,
-  createSupplierWriteGate,
   exportPortalStatementCsv,
   filterSupplierDispatches,
   filterSupplierShipments,
   formatDispatchReceiverText,
-  mergeUniqueById,
   validateDispatchShipQuantities,
   type CorrectModalState,
-  type PortalDataState,
   type PortalViewState,
   type ShipModalState,
-  type SubmitState,
-  type SupplierWriteGate,
 } from "./supplier/supplierPortalModel";
 
 export function SupplierPortalPage({
@@ -50,63 +57,107 @@ export function SupplierPortalPage({
   const suppliers = useMemo(() => liveUser.suppliers ?? [], [liveUser.suppliers]);
   const [selectedSupplierId, setSelectedSupplierId] = useState(() => suppliers[0]?.id ?? "");
   const [view, setView] = useState<PortalViewState>(INITIAL_VIEW_STATE);
-  const [portal, setPortal] = useState<PortalDataState>(() =>
-    createInitialPortalDataState(true),
-  );
   const [shipState, setShipState] = useState<ShipModalState>(INITIAL_SHIP_MODAL_STATE);
   const [correctState, setCorrectState] = useState<CorrectModalState>(INITIAL_CORRECT_MODAL_STATE);
-  const [submitState, setSubmitState] = useState<SubmitState>({ busy: false, modalError: "" });
-  const [health, setHealth] = useState<HealthStatus | null>(null);
-  const shipModalRef = useRef<HTMLDivElement | null>(null);
-  const correctModalRef = useRef<HTMLDivElement | null>(null);
+  const [trackingTarget, setTrackingTarget] = useState<SupplierShipmentItem | null>(null);
+  const [modalError, setModalError] = useState("");
   const copyTimerRef = useRef<number | null>(null);
-  const gateRef = useRef<SupplierWriteGate | null>(null);
-  const getGate = useCallback(() => (gateRef.current ??= createSupplierWriteGate()), []);
 
-  useEffect(() => {
-    const gate = getGate();
-    gate.activate();
-    return () => {
-      gate.dispose();
+  useEffect(
+    () => () => {
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = null;
-    };
-  }, [getGate]);
-
-  useEffect(() => {
-    getGate().syncContext(selectedSupplierId, shipState.item?.id ?? null);
-  }, [getGate, selectedSupplierId, shipState.item]);
-
-  const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } =
-    useRequestEpoch(selectedSupplierId);
-  const setLoadingMore = useCallback(
-    (loadingMore: boolean) => setPortal((prev) => ({ ...prev, loadingMore })),
+    },
     [],
   );
 
   useEffect(() => {
-    resetLoadMore();
-  }, [view.tab, resetLoadMore]);
-
-  const patchView = (patch: Partial<PortalViewState>) => setView((prev) => ({ ...prev, ...patch }));
-  const patchShip = (patch: Partial<ShipModalState>) => setShipState((prev) => ({ ...prev, ...patch }));
-  const patchCorrect = (patch: Partial<CorrectModalState>) =>
-    setCorrectState((prev) => ({ ...prev, ...patch }));
-
-  useEffect(() => {
     if (suppliers.length > 0 && !suppliers.some((s) => s.id === selectedSupplierId)) {
-      setSelectedSupplierId(suppliers[0].id);
+      setSelectedSupplierId(suppliers[0]?.id ?? "");
     }
   }, [selectedSupplierId, suppliers]);
 
-  // Immediately clear cross-tenant state and close modals on supplier switch
   useEffect(() => {
-    getGate().resetTenant();
-    setPortal((prev) => ({ ...prev, ...EMPTY_PORTAL_DATA_FIELDS, loadError: null }));
-    setShipState((prev) => ({ ...prev, item: null, dirtyConfirm: false, waybillBusy: false, issuedWaybill: null }));
-    setCorrectState((prev) => ({ ...prev, item: null, dirtyConfirm: false }));
-    setSubmitState({ busy: false, modalError: "" });
-  }, [getGate, selectedSupplierId]);
+    setShipState(INITIAL_SHIP_MODAL_STATE);
+    setCorrectState(INITIAL_CORRECT_MODAL_STATE);
+    setTrackingTarget(null);
+    setModalError("");
+  }, [selectedSupplierId]);
+
+  const patchView = (patch: Partial<PortalViewState>) => setView((p) => ({ ...p, ...patch }));
+  const patchShip = (patch: Partial<ShipModalState>) => setShipState((p) => ({ ...p, ...patch }));
+  const patchCorrect = (patch: Partial<CorrectModalState>) =>
+    setCorrectState((p) => ({ ...p, ...patch }));
+
+  const healthQuery = useSupplierHealthQuery();
+  const dispatchesQuery = useSupplierDispatchesQuery(liveUser.id, selectedSupplierId);
+  const shipmentsQuery = useSupplierShipmentsQuery(liveUser.id, selectedSupplierId);
+  const trackingQuery = useSupplierShipmentTrackingQuery(
+    liveUser.id,
+    selectedSupplierId,
+    trackingTarget?.id ?? null,
+  );
+
+  const dispatches = useMemo(
+    () => flattenInfinitePages(dispatchesQuery.data?.pages),
+    [dispatchesQuery.data?.pages],
+  );
+  const shipments = useMemo(
+    () => flattenInfinitePages(shipmentsQuery.data?.pages),
+    [shipmentsQuery.data?.pages],
+  );
+
+  const rawError = dispatchesQuery.error ?? shipmentsQuery.error;
+  const loadError = useMemo(
+    () =>
+      rawError ? classifyQueryError(rawError, "读取代发派单与包裹记录失败，请稍后重试") : null,
+    [rawError],
+  );
+  const loading =
+    Boolean(selectedSupplierId) &&
+    (dispatchesQuery.isLoading ||
+      shipmentsQuery.isLoading ||
+      (dispatchesQuery.isRefetching && dispatches.length === 0));
+
+  const handleRefresh = useCallback(() => {
+    if (!selectedSupplierId) return;
+    void Promise.all([dispatchesQuery.refetch(), shipmentsQuery.refetch()]);
+  }, [selectedSupplierId, dispatchesQuery, shipmentsQuery]);
+
+  const waybillMutation = useIssueSupplierWaybillMutation({
+    onSuccess: (res, vars) => {
+      setShipState((prev) =>
+        prev.item?.id === vars.dispatchId
+          ? { ...prev, trackingNo: res.trackingNo, issuedWaybill: res }
+          : prev,
+      );
+      onNotify(
+        res.provider === "SIMULATOR"
+          ? `已生成模拟电子面单 ${res.trackingNo}`
+          : `已获取电子面单 ${res.trackingNo}`,
+        "success",
+      );
+    },
+    onError: (cause) =>
+      setModalError(formatClientError(cause, "supplier", "获取电子面单失败，请手动输入运单号")),
+  });
+
+  const shipMutation = useSupplierShipDispatchMutation(liveUser.id, selectedSupplierId, {
+    onSuccess: () => {
+      onNotify("代发包裹已成功录入并发货", "success");
+      setShipState(INITIAL_SHIP_MODAL_STATE);
+      setModalError("");
+    },
+    onError: (cause) => setModalError(formatClientError(cause, "supplier", "代发录单发货失败")),
+  });
+
+  const correctMutation = useSupplierCorrectTrackingMutation(liveUser.id, selectedSupplierId, {
+    onSuccess: () => {
+      onNotify("物流单号更正成功", "success");
+      setCorrectState(INITIAL_CORRECT_MODAL_STATE);
+      setModalError("");
+    },
+    onError: (cause) => setModalError(formatClientError(cause, "supplier", "更正物流单号失败")),
+  });
 
   const shipDirty = Boolean(shipState.item && shipState.trackingNo.trim().length > 0);
   const correctDirty = Boolean(
@@ -117,241 +168,104 @@ export function SupplierPortalPage({
   );
 
   const requestCloseShipModal = useCallback(() => {
-    if (submitState.busy) return;
+    if (shipMutation.isPending || waybillMutation.isPending) return;
     if (shipDirty) {
       setShipState((prev) => ({ ...prev, dirtyConfirm: true }));
       return;
     }
-    getGate().resetWaybill();
-    setShipState((prev) => ({ ...prev, item: null, dirtyConfirm: false, waybillBusy: false }));
-  }, [getGate, submitState.busy, shipDirty]);
+    setShipState(INITIAL_SHIP_MODAL_STATE);
+    setModalError("");
+  }, [shipMutation.isPending, waybillMutation.isPending, shipDirty]);
 
   const requestCloseCorrectModal = useCallback(() => {
-    if (submitState.busy) return;
-    setCorrectState((prev) => (correctDirty ? { ...prev, dirtyConfirm: true } : { ...prev, item: null, dirtyConfirm: false }));
-  }, [submitState.busy, correctDirty]);
-
-  useOverlayLayer(Boolean(shipState.item), { onEscape: requestCloseShipModal, containerRef: shipModalRef, trapFocus: true });
-  useOverlayLayer(Boolean(correctState.item), { onEscape: requestCloseCorrectModal, containerRef: correctModalRef, trapFocus: true });
-
-  const loadPortalData = useCallback(async () => {
-    if (!selectedSupplierId) {
-      setPortal((prev) => ({ ...prev, loading: false }));
+    if (correctMutation.isPending) return;
+    if (correctDirty) {
+      setCorrectState((prev) => ({ ...prev, dirtyConfirm: true }));
       return;
     }
-    const { epoch, signal } = nextEpoch();
-    setPortal((prev) => ({ ...prev, loading: true, loadError: null }));
-    try {
-      const [dispPage, shipPage] = await Promise.all([
-        loadSupplierDispatchesPage(selectedSupplierId, { signal }),
-        loadSupplierShipmentsPage(selectedSupplierId, { signal }),
-      ]);
-      if (!isCurrent(epoch)) return;
-      resetLoadMore();
-      setPortal((prev) => ({
-        ...prev,
-        dispatches: dispPage.items,
-        dispatchesNextCursor: dispPage.nextCursor,
-        shipments: shipPage.items,
-        shipmentsNextCursor: shipPage.nextCursor,
-        loadError: null,
-      }));
-    } catch (cause) {
-      if (isAbortError(cause) || !isCurrent(epoch)) return;
-      setPortal((prev) => ({
-        ...prev,
-        ...EMPTY_PORTAL_DATA_FIELDS,
-        loadError: classifyQueryError(cause, "读取代发派单与包裹记录失败，请稍后重试"),
-      }));
-    } finally {
-      if (isCurrent(epoch)) setPortal((prev) => ({ ...prev, loading: false }));
-    }
-  }, [selectedSupplierId, nextEpoch, isCurrent, resetLoadMore]);
-
-  useEffect(() => {
-    void loadPortalData();
-  }, [loadPortalData]);
-
-  useEffect(() => {
-    let active = true;
-    void api.health().then((h) => { if (active) setHealth(h); }).catch(() => {});
-    return () => { active = false; };
-  }, []);
-
-  const handleLoadMoreDispatches = () => {
-    if (!portal.dispatchesNextCursor || portal.loading || !selectedSupplierId) return;
-    const activeId = selectedSupplierId;
-    const cursor = portal.dispatchesNextCursor;
-    return runLoadMore(
-      setLoadingMore,
-      async ({ signal, isCurrent: isLoadMoreCurrent }) => {
-        const next = await loadSupplierDispatchesPage(activeId, { cursor, signal });
-        if (!isLoadMoreCurrent()) return;
-        setPortal((prev) => ({
-          ...prev,
-          dispatches: mergeUniqueById(prev.dispatches, next.items),
-          dispatchesNextCursor: next.nextCursor,
-        }));
-      },
-      (cause) => onNotify(formatMerchantError(cause, "加载更多代发派单失败"), "warning"),
-    );
-  };
-
-  const handleLoadMoreShipments = () => {
-    if (!portal.shipmentsNextCursor || portal.loading || !selectedSupplierId) return;
-    const activeId = selectedSupplierId;
-    const cursor = portal.shipmentsNextCursor;
-    return runLoadMore(
-      setLoadingMore,
-      async ({ signal, isCurrent: isLoadMoreCurrent }) => {
-        const next = await loadSupplierShipmentsPage(activeId, { cursor, signal });
-        if (!isLoadMoreCurrent()) return;
-        setPortal((prev) => ({
-          ...prev,
-          shipments: mergeUniqueById(prev.shipments, next.items),
-          shipmentsNextCursor: next.nextCursor,
-        }));
-      },
-      (cause) => onNotify(formatMerchantError(cause, "加载更多包裹记录失败"), "warning"),
-    );
-  };
+    setCorrectState(INITIAL_CORRECT_MODAL_STATE);
+    setModalError("");
+  }, [correctMutation.isPending, correctDirty]);
 
   const handleCopyAddress = async (d: FulfillmentDispatchItem) => {
     const ok = await copyTextToClipboard(formatDispatchReceiverText(d));
-    if (!getGate().isMounted()) return;
-    if (ok) {
-      patchView({ copiedId: d.id });
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null;
-        if (getGate().isMounted()) patchView({ copiedId: null });
-      }, 1500);
-      onNotify("收件人地址与电话已复制", "success");
-    } else {
+    if (!ok) {
       onNotify("当前环境不支持自动复制，请手动复制", "warning");
+      return;
     }
+    patchView({ copiedId: d.id });
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      patchView({ copiedId: null });
+    }, 1500);
+    onNotify("收件人地址与电话已复制", "success");
   };
 
-  const openShipModal = (item: FulfillmentDispatchItem) => {
-    getGate().resetWaybill();
-    setSubmitState((prev) => ({ ...prev, modalError: "" }));
-    setShipState(createOpenShipModalState(item));
-  };
-
-  const handleIssueDispatchWaybill = async () => {
+  const handleIssueDispatchWaybill = () => {
     const target = shipState.item;
-    if (!target) return;
-    const guard = getGate().beginWaybill(selectedSupplierId, target.id);
-    if (!guard) return;
-    const resolvedCode = resolveCarrierCode(shipState.carrier.trim()) || "SF";
-    setSubmitState((prev) => ({ ...prev, modalError: "" }));
-    patchShip({ waybillBusy: true });
-    try {
-      const shippedTotal = Object.values(target.shipped ?? {}).reduce((t, q) => t + q, 0);
-      const res = await api.issueWaybill(
-        { supplierId: target.supplierId, dispatchId: target.id, carrierCode: resolvedCode },
-        shippedTotal,
-      );
-      if (!guard.isCurrent()) return;
-      patchShip({ trackingNo: res.trackingNo, issuedWaybill: res });
-      onNotify(
-        res.provider === "SIMULATOR" ? `已生成模拟电子面单 ${res.trackingNo}` : `已获取电子面单 ${res.trackingNo}`,
-        "success",
-      );
-    } catch (cause) {
-      if (!guard.isCurrent()) return;
-      setSubmitState((prev) => ({ ...prev, modalError: formatMerchantError(cause, "获取电子面单失败，请手动输入运单号") }));
-    } finally {
-      guard.finish(() => patchShip({ waybillBusy: false }));
-    }
+    if (!target || shipMutation.isLocked()) return;
+    setModalError("");
+    waybillMutation.submit({
+      supplierId: target.supplierId,
+      dispatchId: target.id,
+      carrierCode: resolveCarrierCode(shipState.carrier.trim()) || "SF",
+      shippedQuantity: Object.values(target.shipped ?? {}).reduce((t, q) => t + q, 0),
+    });
   };
 
-  const submitShip = async (event: FormEvent) => {
+  const submitShip = (event: FormEvent) => {
     event.preventDefault();
     const target = shipState.item;
-    if (!target) return;
+    if (!target || waybillMutation.isLocked()) return;
     if (!shipState.carrier.trim() || !shipState.trackingNo.trim()) {
-      setSubmitState((prev) => ({ ...prev, modalError: "请选择快递公司并填写运单号" }));
+      setModalError("请选择快递公司并填写运单号");
       return;
     }
     const { quantities, error } = validateDispatchShipQuantities(target, shipState.lineQtys);
     if (error) {
-      setSubmitState((prev) => ({ ...prev, modalError: error }));
+      setModalError(error);
       return;
     }
-    const guard = getGate().beginSubmit(selectedSupplierId, true);
-    if (!guard) return;
+    setModalError("");
     const resolvedCarrier = shipState.carrier.trim();
-    setSubmitState({ busy: true, modalError: "" });
-    try {
-      await api.runCommand("dispatch.ship", {
-        dispatchId: target.id,
-        carrier: resolvedCarrier,
-        carrierCode: resolveCarrierCode(resolvedCarrier) || null,
-        trackingNo: shipState.trackingNo.trim(),
-        quantities,
-      });
-      if (!guard.isCurrent()) return;
-      onNotify("代发包裹已成功录入并发货", "success");
-      patchShip({ item: null, dirtyConfirm: false });
-      await loadPortalData();
-    } catch (cause) {
-      if (!guard.isCurrent()) return;
-      setSubmitState((prev) => ({ ...prev, modalError: formatMerchantError(cause, "代发录单发货失败") }));
-    } finally {
-      guard.finish(() => setSubmitState((prev) => ({ ...prev, busy: false })));
-    }
+    shipMutation.submit({
+      dispatchId: target.id,
+      carrier: resolvedCarrier,
+      carrierCode: resolveCarrierCode(resolvedCarrier) || null,
+      trackingNo: shipState.trackingNo.trim(),
+      quantities,
+    });
   };
 
-  const openCorrectModal = (item: SupplierShipmentItem) => {
-    setSubmitState((prev) => ({ ...prev, modalError: "" }));
-    setCorrectState(createOpenCorrectModalState(item));
-  };
-
-  const submitCorrectTracking = async (event: FormEvent) => {
+  const submitCorrectTracking = (event: FormEvent) => {
     event.preventDefault();
     const target = correctState.item;
     if (!target) return;
     if (!correctState.carrier.trim() || !correctState.trackingNo.trim() || !correctState.reason.trim()) {
-      setSubmitState((prev) => ({ ...prev, modalError: "请填写快递公司、新运单号及更正原因" }));
+      setModalError("请填写快递公司、新运单号及更正原因");
       return;
     }
-    const guard = getGate().beginSubmit(selectedSupplierId);
-    if (!guard) return;
+    setModalError("");
     const resolvedCarrier = correctState.carrier.trim();
-    setSubmitState({ busy: true, modalError: "" });
-    try {
-      await api.runCommand("shipment.correctTracking", {
-        shipmentId: target.id,
-        carrier: resolvedCarrier,
-        carrierCode: resolveCarrierCode(resolvedCarrier) || null,
-        trackingNo: correctState.trackingNo.trim(),
-        reason: correctState.reason.trim(),
-      });
-      if (!guard.isCurrent()) return;
-      onNotify("物流单号更正成功", "success");
-      patchCorrect({ item: null, dirtyConfirm: false });
-      await loadPortalData();
-    } catch (cause) {
-      if (!guard.isCurrent()) return;
-      setSubmitState((prev) => ({ ...prev, modalError: formatMerchantError(cause, "更正物流单号失败") }));
-    } finally {
-      guard.finish(() => setSubmitState((prev) => ({ ...prev, busy: false })));
-    }
+    correctMutation.submit({
+      shipmentId: target.id,
+      carrier: resolvedCarrier,
+      carrierCode: resolveCarrierCode(resolvedCarrier) || null,
+      trackingNo: correctState.trackingNo.trim(),
+      reason: correctState.reason.trim(),
+    });
   };
 
   const currentSupplier = suppliers.find((s) => s.id === selectedSupplierId);
-  const { loading, loadingMore, loadError, dispatches, shipments } = portal;
   const pendingCount = dispatches.filter((d) => d.state === "PENDING").length;
   const partialCount = dispatches.filter(
     (d) => d.state === "PARTIALLY_SHIPPED" || d.state === "PARTIAL",
   ).length;
   const shippedDispatchCount = dispatches.filter((d) => d.state === "SHIPPED").length;
-  const filteredDispatches = filterSupplierDispatches(dispatches, view.dispatchFilter, view.query);
-  const filteredShipments = filterSupplierShipments(shipments, view.query);
 
   return (
-    <div className="supplier-portal-shell">
+    <div className="supplier-portal-shell min-h-screen bg-canvas-console">
       <SupplierPortalHeader
         currentSupplierName={currentSupplier?.name}
         suppliers={suppliers}
@@ -368,7 +282,7 @@ export function SupplierPortalPage({
         onLogout={onLogout}
       />
 
-      <main className="supplier-portal-main">
+      <main className="supplier-portal-main mx-auto max-w-7xl px-6 py-5">
         <SupplierPortalToolbar
           loading={loading}
           loadError={loadError}
@@ -382,64 +296,91 @@ export function SupplierPortalPage({
             exportPortalStatementCsv(currentSupplier?.name ?? "供应商", dispatches, shipments);
             onNotify("发货对账单 CSV 已导出", "success");
           }}
-          onRefresh={() => void loadPortalData()}
+          onRefresh={handleRefresh}
           onPatchView={patchView}
         />
 
         <SupplierPortalContentCard
           view={view}
           loading={loading}
-          loadingMore={loadingMore}
+          loadingMoreDispatches={dispatchesQuery.isFetchingNextPage}
+          loadingMoreShipments={shipmentsQuery.isFetchingNextPage}
           loadError={loadError}
           dispatches={dispatches}
-          filteredDispatches={filteredDispatches}
+          filteredDispatches={filterSupplierDispatches(dispatches, view.dispatchFilter, view.query)}
           shipments={shipments}
-          filteredShipments={filteredShipments}
-          dispatchesNextCursor={portal.dispatchesNextCursor}
-          shipmentsNextCursor={portal.shipmentsNextCursor}
+          filteredShipments={filterSupplierShipments(shipments, view.query)}
+          hasMoreDispatches={Boolean(dispatchesQuery.hasNextPage)}
+          hasMoreShipments={Boolean(shipmentsQuery.hasNextPage)}
+          trackingTarget={trackingTarget}
+          trackingData={trackingQuery.data}
+          trackingLoading={trackingQuery.isLoading}
+          trackingError={
+            trackingQuery.error
+              ? formatClientError(trackingQuery.error, "supplier", "当前环境暂未开通实时物流轨迹查询")
+              : ""
+          }
           onPatchView={patchView}
-          onRetry={() => void loadPortalData()}
+          onRetry={handleRefresh}
           onCopyAddress={(d) => void handleCopyAddress(d)}
-          onOpenShipModal={openShipModal}
-          onOpenCorrectModal={openCorrectModal}
-          onLoadMoreDispatches={() => void handleLoadMoreDispatches()}
-          onLoadMoreShipments={() => void handleLoadMoreShipments()}
+          onOpenShipModal={(item) => {
+            setModalError("");
+            setShipState(createOpenShipModalState(item));
+          }}
+          onOpenCorrectModal={(item) => {
+            setModalError("");
+            setCorrectState(createOpenCorrectModalState(item));
+          }}
+          onOpenTrackingDrawer={setTrackingTarget}
+          onCloseTrackingDrawer={() => setTrackingTarget(null)}
+          onLoadMoreDispatches={() => {
+            if (dispatchesQuery.hasNextPage && !dispatchesQuery.isFetchingNextPage) {
+              void dispatchesQuery.fetchNextPage();
+            }
+          }}
+          onLoadMoreShipments={() => {
+            if (shipmentsQuery.hasNextPage && !shipmentsQuery.isFetchingNextPage) {
+              void shipmentsQuery.fetchNextPage();
+            }
+          }}
         />
       </main>
 
       <SupplierShipModal
-        modalRef={shipModalRef}
         shipState={shipState}
         shipDirty={shipDirty}
-        busy={submitState.busy}
-        modalError={submitState.modalError}
+        busy={shipMutation.isPending}
+        waybillBusy={waybillMutation.isPending}
+        modalError={modalError}
         copiedId={view.copiedId}
-        health={health}
+        health={healthQuery.data ?? null}
         onPatch={patchShip}
-        onToggleSplitLines={() => setShipState((prev) => ({ ...prev, splitLines: !prev.splitLines }))}
-        onLineQtyChange={(lineId, value) =>
-          setShipState((prev) => ({ ...prev, lineQtys: { ...prev.lineQtys, [lineId]: value } }))
+        onToggleSplitLines={() => setShipState((p) => ({ ...p, splitLines: !p.splitLines }))}
+        onLineQtyChange={(lineId, val) =>
+          setShipState((p) => ({ ...p, lineQtys: { ...p.lineQtys, [lineId]: val } }))
         }
         onCopyAddress={(d) => void handleCopyAddress(d)}
-        onIssueWaybill={() => void handleIssueDispatchWaybill()}
+        onIssueWaybill={handleIssueDispatchWaybill}
         onRequestClose={requestCloseShipModal}
         onDiscardClose={() => {
-          if (submitState.busy) return;
-          getGate().resetWaybill();
-          patchShip({ item: null, dirtyConfirm: false, waybillBusy: false });
+          if (shipMutation.isPending || waybillMutation.isPending) return;
+          setShipState(INITIAL_SHIP_MODAL_STATE);
+          setModalError("");
         }}
         onSubmit={submitShip}
       />
 
       <SupplierCorrectTrackingModal
-        modalRef={correctModalRef}
         correctState={correctState}
         correctDirty={correctDirty}
-        busy={submitState.busy}
-        modalError={submitState.modalError}
+        busy={correctMutation.isPending}
+        modalError={modalError}
         onPatch={patchCorrect}
         onRequestClose={requestCloseCorrectModal}
-        onDiscardClose={() => patchCorrect({ item: null, dirtyConfirm: false })}
+        onDiscardClose={() => {
+          setCorrectState(INITIAL_CORRECT_MODAL_STATE);
+          setModalError("");
+        }}
         onSubmit={submitCorrectTracking}
       />
     </div>

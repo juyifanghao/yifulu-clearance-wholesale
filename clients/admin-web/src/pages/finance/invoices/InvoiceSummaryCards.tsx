@@ -1,10 +1,11 @@
+import { Descriptions, Space, Tag } from "antd";
 import { InvoiceHistory } from "../../../components/InvoiceHistory";
 import { CopyTextButton } from "../../../components/Overlays";
 import { CopyId } from "../../../components/ui";
 import { formatShanghaiDateTime } from "../../../constants/domainLabels";
 import { describeInvoiceSummary } from "../../../domain/invoicePresentation";
 import { formatMoneyFromCents } from "../../../domain/money";
-import { api } from "../../../services/api";
+import { fetchFinanceResource } from "../../../queries/financeQueries";
 import type { PlatformInvoiceItem } from "../../../types";
 
 export function InvoiceSummaryCards({
@@ -27,93 +28,125 @@ export function InvoiceSummaryCards({
   const modalDocSummary = hasArchiveInfo ? describeInvoiceSummary(item) : null;
 
   return (
-    <>
-      <dl className="detail-kv-grid">
-        <div>
-          <dt>关联自营订单</dt>
-          <dd>
-            <CopyId id={item.orderId} />
-          </dd>
-        </div>
-        <div>
-          <dt>可开票金额</dt>
-          <dd>
-            <strong className="price-text">
-              {formatMoneyFromCents(item.amountCents)}
-            </strong>
-          </dd>
-        </div>
-        <div>
-          <dt>发票票种</dt>
-          <dd>
-            <span className={`invoice-type-pill ${isSpecial ? "is-special" : ""}`}>
-              {isSpecial ? "增值税专用发票" : "增值税普通发票"}
-            </span>
-          </dd>
-        </div>
-        <div>
-          <dt>接收电子邮箱</dt>
-          <dd className="copyable-field-row">
-            <span>{item.email || "未填写邮箱"}</span>
-            <CopyTextButton value={item.email} />
-          </dd>
-        </div>
-        <div className="full">
-          <dt>发票抬头名称</dt>
-          <dd className="copyable-field-row">
-            <b>{item.title}</b>
-            <CopyTextButton value={item.title} label="复制抬头" />
-          </dd>
-        </div>
-        <div className="full">
-          <dt>税号</dt>
-          <dd className="copyable-field-row">
-            <b>{item.taxId || "个人抬头无税号"}</b>
-            <CopyTextButton value={item.taxId} label="复制税号" />
-          </dd>
-        </div>
-      </dl>
+    <div className="space-y-4">
+      <Descriptions
+        size="small"
+        bordered
+        column={2}
+        items={[
+          {
+            key: "order",
+            label: "关联自营订单",
+            children: <CopyId id={item.orderId} />,
+          },
+          {
+            key: "amount",
+            label: "可开票金额",
+            children: (
+              <strong>{formatMoneyFromCents(item.amountCents)}</strong>
+            ),
+          },
+          {
+            key: "type",
+            label: "发票票种",
+            children: (
+              <Tag
+                color={isSpecial ? "purple" : "blue"}
+                variant="filled"
+                className="m-0"
+              >
+                {isSpecial ? "增值税专用发票" : "增值税普通发票"}
+              </Tag>
+            ),
+          },
+          {
+            key: "email",
+            label: "接收电子邮箱",
+            children: (
+              <Space size={6} wrap>
+                <span>{item.email || "未填写邮箱"}</span>
+                <CopyTextButton value={item.email} />
+              </Space>
+            ),
+          },
+          {
+            key: "title",
+            label: "发票抬头名称",
+            span: 2,
+            children: (
+              <Space size={6} wrap>
+                <b>{item.title}</b>
+                <CopyTextButton value={item.title} label="复制抬头" />
+              </Space>
+            ),
+          },
+          {
+            key: "taxId",
+            label: "税号",
+            span: 2,
+            children: (
+              <Space size={6} wrap>
+                <b>{item.taxId || "个人抬头无税号"}</b>
+                <CopyTextButton value={item.taxId} label="复制税号" />
+              </Space>
+            ),
+          },
+        ]}
+      />
 
       {(isSpecial ||
         item.bankName ||
         item.bankAccount ||
         item.registerAddress ||
         item.registerPhone) && (
-        <div className="special-vat-box mt-14">
-          <div className="special-vat-head">
-            <b>专票开票信息</b>
-          </div>
-          <dl className="detail-kv-grid">
-            <div>
-              <dt>开户银行</dt>
-              <dd className="copyable-field-row">
-                <span>{item.bankName || "—"}</span>
-                <CopyTextButton value={item.bankName} />
-              </dd>
-            </div>
-            <div>
-              <dt>银行账号</dt>
-              <dd className="copyable-field-row">
-                <span>{item.bankAccount || "—"}</span>
-                <CopyTextButton value={item.bankAccount} />
-              </dd>
-            </div>
-            <div>
-              <dt>企业注册地址</dt>
-              <dd className="copyable-field-row">
-                <span>{item.registerAddress || "—"}</span>
-                <CopyTextButton value={item.registerAddress} />
-              </dd>
-            </div>
-            <div>
-              <dt>企业注册电话</dt>
-              <dd className="copyable-field-row">
-                <span>{item.registerPhone || "—"}</span>
-                <CopyTextButton value={item.registerPhone} />
-              </dd>
-            </div>
-          </dl>
-        </div>
+        <Descriptions
+          size="small"
+          bordered
+          title="专票开票信息"
+          column={2}
+          items={[
+            {
+              key: "bankName",
+              label: "开户银行",
+              children: (
+                <Space size={6} wrap>
+                  <span>{item.bankName || "—"}</span>
+                  <CopyTextButton value={item.bankName} />
+                </Space>
+              ),
+            },
+            {
+              key: "bankAccount",
+              label: "银行账号",
+              children: (
+                <Space size={6} wrap>
+                  <span>{item.bankAccount || "—"}</span>
+                  <CopyTextButton value={item.bankAccount} />
+                </Space>
+              ),
+            },
+            {
+              key: "address",
+              label: "企业注册地址",
+              children: (
+                <Space size={6} wrap>
+                  <span>{item.registerAddress || "—"}</span>
+                  <CopyTextButton value={item.registerAddress} />
+                </Space>
+              ),
+            },
+            {
+              key: "phone",
+              label: "企业注册电话",
+              children: (
+                <Space size={6} wrap>
+                  <span>{item.registerPhone || "—"}</span>
+                  <CopyTextButton value={item.registerPhone} />
+                </Space>
+              ),
+            },
+          ]}
+        />
       )}
 
       {showHistory &&
@@ -121,8 +154,10 @@ export function InvoiceSummaryCards({
           item.redFlushInvoiceNo ||
           Boolean(item.history?.length)) && (
           <InvoiceHistory
-            key={item.id + ":" + item.version}
-            load={() => api.resource<PlatformInvoiceItem>("invoices", item.id)}
+            key={`${item.id}:${item.version}`}
+            load={() =>
+              fetchFinanceResource<PlatformInvoiceItem>("invoices", item.id)
+            }
             download={onOpenEvidencePdf}
             currentState={item.state}
             currentInvoiceNo={item.invoiceNo}
@@ -130,56 +165,76 @@ export function InvoiceSummaryCards({
         )}
 
       {modalDocSummary && (
-        <div className="drawer-sub-section mt-14">
-          <div className="form-section-title">开具与红冲归档记录</div>
-          <dl className="detail-kv-grid">
-            {item.invoiceNo && (
-              <div>
-                <dt>{modalDocSummary.currentBlueLabel}</dt>
-                <dd className="copyable-field-row">
-                  <b>{item.invoiceNo}</b>
-                  <CopyTextButton value={item.invoiceNo} />
-                </dd>
-              </div>
-            )}
-            {item.redFlushInvoiceNo && (
-              <div>
-                <dt>{modalDocSummary.financeRedFlushDetailTerm}</dt>
-                <dd className="copyable-field-row">
-                  <b>{item.redFlushInvoiceNo}</b>
-                  <CopyTextButton value={item.redFlushInvoiceNo} />
-                </dd>
-              </div>
-            )}
-            {item.redFlushedAt && (
-              <div>
-                <dt>
-                  {modalDocSummary.isHistoricalRedFlush
-                    ? "历史红冲登记时间"
-                    : "红冲登记时间"}
-                </dt>
-                <dd>{formatShanghaiDateTime(item.redFlushedAt)}</dd>
-              </div>
-            )}
-            {item.redFlushReason && (
-              <div className="full">
-                <dt>
-                  {modalDocSummary.isHistoricalRedFlush
-                    ? "历史红冲触发原因"
-                    : "红冲触发原因"}
-                </dt>
-                <dd>{item.redFlushReason}</dd>
-              </div>
-            )}
-            {item.rejectReason && (
-              <div className="full">
-                <dt>最近驳回原因</dt>
-                <dd>{item.rejectReason}</dd>
-              </div>
-            )}
-          </dl>
-        </div>
+        <Descriptions
+          size="small"
+          bordered
+          title="开具与红冲归档记录"
+          column={2}
+          items={[
+            ...(item.invoiceNo
+              ? [
+                  {
+                    key: "blueNo",
+                    label: modalDocSummary.currentBlueLabel,
+                    children: (
+                      <Space size={6} wrap>
+                        <b>{item.invoiceNo}</b>
+                        <CopyTextButton value={item.invoiceNo} />
+                      </Space>
+                    ),
+                  },
+                ]
+              : []),
+            ...(item.redFlushInvoiceNo
+              ? [
+                  {
+                    key: "redNo",
+                    label: modalDocSummary.financeRedFlushDetailTerm,
+                    children: (
+                      <Space size={6} wrap>
+                        <b>{item.redFlushInvoiceNo}</b>
+                        <CopyTextButton value={item.redFlushInvoiceNo} />
+                      </Space>
+                    ),
+                  },
+                ]
+              : []),
+            ...(item.redFlushedAt
+              ? [
+                  {
+                    key: "redAt",
+                    label: modalDocSummary.isHistoricalRedFlush
+                      ? "历史红冲登记时间"
+                      : "红冲登记时间",
+                    children: formatShanghaiDateTime(item.redFlushedAt),
+                  },
+                ]
+              : []),
+            ...(item.redFlushReason
+              ? [
+                  {
+                    key: "redReason",
+                    label: modalDocSummary.isHistoricalRedFlush
+                      ? "历史红冲触发原因"
+                      : "红冲触发原因",
+                    span: 2,
+                    children: item.redFlushReason,
+                  },
+                ]
+              : []),
+            ...(item.rejectReason
+              ? [
+                  {
+                    key: "rejectReason",
+                    label: "最近驳回原因",
+                    span: 2,
+                    children: item.rejectReason,
+                  },
+                ]
+              : []),
+          ]}
+        />
       )}
-    </>
+    </div>
   );
 }

@@ -1,12 +1,13 @@
 import { useState } from "react";
-import { Drawer } from "../../../components/Overlays";
-import { CopyId, Icon, StatusBadge } from "../../../components/ui";
+import { Alert, Button, Descriptions, Drawer, Space } from "antd";
+import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
+import { CopyId } from "../../../components/ui";
 import {
   formatShanghaiDateTime,
   humanizeReconciliationMismatch,
 } from "../../../constants/domainLabels";
 import { resolveFinanceMerchantName } from "../../../domain/financeMerchant";
-import { api } from "../../../services/api";
+import { fetchFinanceResource } from "../../../queries/financeQueries";
 import type {
   PlatformPaymentItem,
   PlatformReconciliationItem,
@@ -30,7 +31,10 @@ function LedgerReference({ mismatch }: { mismatch: string }) {
     setBusy(true);
     try {
       if (isRefund) {
-        const refund = await api.resource<PlatformRefundItem>("refunds", id);
+        const refund = await fetchFinanceResource<PlatformRefundItem>(
+          "refunds",
+          id,
+        );
         setDetails([
           `订单 ${refund.orderId}`,
           `支付单 ${refund.paymentId}`,
@@ -38,7 +42,10 @@ function LedgerReference({ mismatch }: { mismatch: string }) {
           `本地退款金额 ${refund.amountCents} 分`,
         ]);
       } else {
-        const payment = await api.resource<PlatformPaymentItem>("payments", id);
+        const payment = await fetchFinanceResource<PlatformPaymentItem>(
+          "payments",
+          id,
+        );
         setDetails([
           `订单 ${payment.orderId}`,
           `支付流水 ${payment.providerTradeNo || "未登记"}`,
@@ -54,21 +61,29 @@ function LedgerReference({ mismatch }: { mismatch: string }) {
   }
 
   return (
-    <div>
-      <code>{mismatch}</code>
-      {(isPayment || isRefund) && (
-        <button
-          type="button"
-          className="link-button"
-          disabled={busy}
-          onClick={() => void load()}
-        >
-          查看当前账务流水
-        </button>
+    <div className="space-y-1.5 text-dense">
+      <div className="flex flex-wrap items-center gap-2">
+        <code className="rounded bg-canvas-muted px-1.5 py-0.5 text-ink-secondary">
+          {mismatch}
+        </code>
+        {(isPayment || isRefund) && (
+          <Button
+            size="small"
+            type="link"
+            loading={busy}
+            onClick={() => void load()}
+          >
+            查看当前账务流水
+          </Button>
+        )}
+      </div>
+      {details.length > 0 && (
+        <div className="rounded bg-surface px-2.5 py-1.5 text-ink-secondary space-y-0.5">
+          {details.map((detail) => (
+            <div key={detail}>{detail}</div>
+          ))}
+        </div>
       )}
-      {details.map((detail) => (
-        <p key={detail}>{detail}</p>
-      ))}
     </div>
   );
 }
@@ -85,113 +100,138 @@ export function ReconciliationDetailDrawer({
   return (
     <Drawer
       open={Boolean(detailRecon)}
-      width="md"
-      title="渠道对账核对报告"
-      badge={
-        detailRecon ? (
-          <StatusBadge
-            status={
-              detailRecon.mismatches.length === 0
-                ? "账实一致"
-                : `发现差异 (${detailRecon.mismatches.length})`
-            }
-          />
-        ) : null
-      }
-      subtitle={
-        detailRecon
-          ? `对账商家：${resolveFinanceMerchantName(detailRecon, merchantNames)} · 核对时间 ${formatShanghaiDateTime(detailRecon.createdAt)}`
-          : undefined
-      }
+      size="large"
+      destroyOnHidden
       onClose={onClose}
+      title={
+        detailRecon ? (
+          <div>
+            <Space size={8} align="center">
+              <span className="text-base font-semibold text-ink-primary">
+                渠道对账核对报告
+              </span>
+              <ConsoleStatusTag
+                domain="reconciliation"
+                code={
+                  detailRecon.mismatches.length === 0 ? "MATCHED" : "MISMATCH"
+                }
+                labelOverride={
+                  detailRecon.mismatches.length === 0
+                    ? undefined
+                    : `发现差异 (${detailRecon.mismatches.length})`
+                }
+              />
+            </Space>
+            <div className="mt-0.5 text-dense font-normal text-ink-muted">
+              对账商家：{resolveFinanceMerchantName(detailRecon, merchantNames)}{" "}
+              · 核对时间 {formatShanghaiDateTime(detailRecon.createdAt)}
+            </div>
+          </div>
+        ) : (
+          "渠道对账核对报告"
+        )
+      }
       footer={
-        <>
-          <span />
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={onClose}
-          >
-            关闭
-          </button>
-        </>
+        <div className="flex justify-end">
+          <Button onClick={onClose}>关闭</Button>
+        </div>
       }
     >
       {detailRecon && (
-        <>
-          <dl className="detail-kv-grid">
-            <div>
-              <dt>对账批次编号</dt>
-              <dd>
-                <CopyId id={detailRecon.id} />
-              </dd>
-            </div>
-            <div>
-              <dt>对账商家</dt>
-              <dd>
-                {resolveFinanceMerchantName(detailRecon, merchantNames)}
-              </dd>
-            </div>
-            <div>
-              <dt>外部对账单编号</dt>
-              <dd>{detailRecon.sourceReference}</dd>
-            </div>
-            <div>
-              <dt>对账渠道 / 收款账户</dt>
-              <dd>
-                {formatChannel(detailRecon.channel)}
-                {detailRecon.payeeRef ? `（${detailRecon.payeeRef}）` : ""}
-              </dd>
-            </div>
-            <div>
-              <dt>账期时间窗口</dt>
-              <dd>
-                {formatPeriodWindow(
+        <div className="space-y-4">
+          <Descriptions
+            size="small"
+            bordered
+            column={2}
+            items={[
+              {
+                key: "id",
+                label: "对账批次编号",
+                children: <CopyId id={detailRecon.id} />,
+              },
+              {
+                key: "merchant",
+                label: "对账商家",
+                children: resolveFinanceMerchantName(
+                  detailRecon,
+                  merchantNames,
+                ),
+              },
+              {
+                key: "source",
+                label: "外部对账单编号",
+                children: detailRecon.sourceReference,
+              },
+              {
+                key: "channel",
+                label: "对账渠道 / 收款账户",
+                children: `${formatChannel(detailRecon.channel)}${
+                  detailRecon.payeeRef ? `（${detailRecon.payeeRef}）` : ""
+                }`,
+              },
+              {
+                key: "window",
+                label: "账期时间窗口",
+                span: 2,
+                children: formatPeriodWindow(
                   detailRecon.periodStart,
                   detailRecon.periodEnd,
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>本地已入账比对笔数</dt>
-              <dd>
-                <b>{detailRecon.comparedRows} 笔</b>
-                {(typeof detailRecon.comparedPayments === "number" ||
-                  typeof detailRecon.comparedRefunds === "number") && (
-                  <span className="muted-text">
-                    {" "}
-                    （收款{" "}
-                    {detailRecon.comparedPayments ?? detailRecon.comparedRows}{" "}
-                    笔 / 退款 {detailRecon.comparedRefunds ?? 0} 笔）
+                ),
+              },
+              {
+                key: "rows",
+                label: "本地已入账比对笔数",
+                span: 2,
+                children: (
+                  <span>
+                    <b>{detailRecon.comparedRows} 笔</b>
+                    {(typeof detailRecon.comparedPayments === "number" ||
+                      typeof detailRecon.comparedRefunds === "number") && (
+                      <span className="text-ink-muted">
+                        {" "}
+                        （收款{" "}
+                        {detailRecon.comparedPayments ??
+                          detailRecon.comparedRows}{" "}
+                        笔 / 退款 {detailRecon.comparedRefunds ?? 0} 笔）
+                      </span>
+                    )}
                   </span>
-                )}
-              </dd>
-            </div>
-          </dl>
+                ),
+              },
+            ]}
+          />
 
-          <div className="drawer-sub-section">
-            <div className="form-section-title">
+          <div className="space-y-2.5">
+            <div className="text-console font-semibold text-ink-primary">
               比对差异清单（{detailRecon.mismatches.length} 项）
             </div>
             {detailRecon.mismatches.length === 0 ? (
-              <div className="section-tip">
-                <Icon name="check" size={17} />
-                <span>渠道流水与本地账单逐笔核对一致，无差异</span>
-              </div>
+              <Alert
+                type="success"
+                showIcon
+                title="渠道流水与本地账单逐笔核对一致，无差异"
+              />
             ) : (
-              <div className="recon-mismatch-list">
+              <div className="space-y-2.5">
                 {detailRecon.mismatches.map((raw, idx) => {
                   const parsed = humanizeReconciliationMismatch(raw);
                   return (
                     <div
-                      className={`recon-mismatch-card is-${parsed.tone}`}
                       key={`${raw}-${idx}`}
+                      className="space-y-1.5 rounded-lg border border-line bg-canvas-subtle p-3"
                     >
-                      <StatusBadge
-                        status={parsed.tag}
-                        tone={parsed.tone === "red" ? "red" : "orange"}
+                      <ConsoleStatusTag
+                        domain="reconciliation"
+                        code={
+                          parsed.tone === "red"
+                            ? "MISMATCH_RED"
+                            : "MISMATCH_ORANGE"
+                        }
+                        labelOverride={parsed.tag}
                       />
-                      <p>{parsed.detail}</p>
+                      <p className="m-0 text-console text-ink-primary">
+                        {parsed.detail}
+                      </p>
                       <LedgerReference
                         key={detailRecon.id + raw}
                         mismatch={raw}
@@ -202,7 +242,7 @@ export function ReconciliationDetailDrawer({
               </div>
             )}
           </div>
-        </>
+        </div>
       )}
     </Drawer>
   );

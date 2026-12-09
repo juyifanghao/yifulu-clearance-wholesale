@@ -1,15 +1,14 @@
 import { useMemo, useState } from "react";
-import { CopyId, EmptyState, StatusBadge } from "../../components/ui";
-import {
-  INVOICE_STATE_LABEL,
-  isInvoiceRedFlushRequired,
-} from "../../constants/domainLabels";
+import { Button, Empty, Space, Tag, type TableColumnsType } from "antd";
+import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
+import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
+import { CopyId } from "../../components/ui";
+import { isInvoiceRedFlushRequired } from "../../constants/domainLabels";
 import { formatShanghaiDate } from "../../domain/dateTime";
 import { describeInvoiceSummary } from "../../domain/invoicePresentation";
 import { formatMoneyFromCents } from "../../domain/money";
 import { api } from "../../services/api";
 import type { PlatformInvoiceItem, ToastMessage } from "../../types";
-import { useFinanceWriteGuard } from "../../utils/useFinanceWriteGuard";
 import {
   InvoiceActionDrawer,
   requiresAmountCheck,
@@ -21,39 +20,54 @@ const isSpecialInvoice = (invoiceType?: string | null): boolean =>
   invoiceType === "SPECIAL" || invoiceType === "VAT_SPECIAL";
 
 export function InvoicesSection({
+  userId,
   visibleInvoices,
   canReadPayments,
   canVerify,
+  loading = false,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   isMakerCheckerBlocked,
-  onMutated,
+  onFinanceMutated,
   onNotify,
 }: {
+  userId?: string;
   visibleInvoices: PlatformInvoiceItem[];
   canReadPayments: boolean;
   canVerify: boolean;
+  loading?: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   isMakerCheckerBlocked: (ownerId: string, merchantId: string) => boolean;
-  onMutated: () => Promise<void>;
+  onFinanceMutated?: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [stateFilter, setStateFilter] = useState<
-    "ALL" | "REQUESTED" | "RED_FLUSH_REQUIRED" | "ISSUED" | "RED_FLUSHED" | "REJECTED"
+    | "ALL"
+    | "REQUESTED"
+    | "RED_FLUSH_REQUIRED"
+    | "ISSUED"
+    | "RED_FLUSHED"
+    | "REJECTED"
   >("ALL");
   const [invoiceModal, setInvoiceModal] = useState<InvoiceModalState | null>(
     null,
   );
-  const { isMounted } = useFinanceWriteGuard();
 
   const openInvoiceAction = (
     mode: InvoiceActionMode,
     item: PlatformInvoiceItem,
   ) => {
+    const shanghaiDay = formatShanghaiDate().replace(/-/g, "");
     const defaultNo =
       mode === "issue"
-        ? `INV-${formatShanghaiDate().replace(/-/g, "")}-${item.orderId.slice(-6)}`
+        ? `INV-${shanghaiDay}-${item.orderId.slice(-6)}`
         : mode === "redFlush"
           ? requiresAmountCheck(item)
             ? (item.redFlushInvoiceNo ?? "")
-            : `RED-${formatShanghaiDate().replace(/-/g, "")}-${item.orderId.slice(-6)}`
+            : `RED-${shanghaiDay}-${item.orderId.slice(-6)}`
           : "";
     setInvoiceModal({ mode, item, defaultNo });
   };
@@ -62,7 +76,8 @@ export function InvoicesSection({
     if (stateFilter === "ALL") return visibleInvoices;
     if (stateFilter === "RED_FLUSH_REQUIRED") {
       return visibleInvoices.filter(
-        (inv) => isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv),
+        (inv) =>
+          isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv),
       );
     }
     return visibleInvoices.filter(
@@ -77,7 +92,8 @@ export function InvoicesSection({
       requested: visibleInvoices.filter((inv) => inv.state === "REQUESTED")
         .length,
       redFlushRequired: visibleInvoices.filter(
-        (inv) => isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv),
+        (inv) =>
+          isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv),
       ).length,
       issued: visibleInvoices.filter((inv) => inv.state === "ISSUED").length,
       redFlushed: visibleInvoices.filter(
@@ -91,10 +107,6 @@ export function InvoicesSection({
   const openEvidencePdf = async (evidenceId: string, label: string) => {
     try {
       const url = await api.fetchEvidenceObjectUrl(evidenceId);
-      if (!isMounted()) {
-        URL.revokeObjectURL(url);
-        return;
-      }
       const win = window.open(url, "_blank", "noopener,noreferrer");
       if (!win) {
         const link = document.createElement("a");
@@ -106,219 +118,271 @@ export function InvoicesSection({
       }
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (cause) {
-      if (isMounted()) {
-        onNotify(
-          cause instanceof Error ? cause.message : "发票 PDF 加载失败",
-          "warning",
-        );
-      }
+      onNotify(
+        cause instanceof Error ? cause.message : "发票 PDF 加载失败",
+        "warning",
+      );
     }
   };
 
   if (!canReadPayments) {
     return (
-      <EmptyState
-        title="暂无开票记录访问权限"
-        desc="需财务权限方可查看自营开票申请"
-      />
+      <div className="rounded-xl border border-line bg-surface py-10">
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="暂无开票记录访问权限，需财务权限方可查看自营开票申请"
+        />
+      </div>
     );
   }
 
+  const columns: TableColumnsType<PlatformInvoiceItem> = [
+    {
+      title: "开票申请 / 订单",
+      key: "ids",
+      width: 190,
+      render: (_, inv) => (
+        <div className="space-y-1">
+          <div>
+            <CopyId id={inv.id} />
+          </div>
+          <div className="text-dense text-ink-muted">
+            订单 <CopyId id={inv.orderId} />
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "发票抬头 / 税号",
+      key: "title",
+      width: 220,
+      render: (_, inv) => (
+        <div className="space-y-0.5">
+          <div className="font-semibold text-ink-primary">{inv.title}</div>
+          <div className="text-dense text-ink-muted">
+            {inv.buyerKind === "ENTERPRISE" ? "企业抬头" : "个人抬头"}
+            {inv.taxId ? ` · ${inv.taxId}` : ""}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "发票票种 / 邮箱",
+      key: "type",
+      width: 170,
+      render: (_, inv) => {
+        const special = isSpecialInvoice(inv.invoiceType);
+        return (
+          <div className="space-y-0.5">
+            <Tag
+              color={special ? "purple" : "blue"}
+              variant="filled"
+              className="m-0"
+            >
+              {special ? "增值税专票" : "增值税普票"}
+            </Tag>
+            <div className="text-dense text-ink-muted">
+              {inv.email || "未留接收邮箱"}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      title: "开票金额",
+      key: "amount",
+      width: 130,
+      render: (_, inv) => (
+        <strong className="font-semibold text-ink-primary">
+          {formatMoneyFromCents(inv.amountCents)}
+        </strong>
+      ),
+    },
+    {
+      title: "发票号码与备注",
+      key: "invoiceNo",
+      width: 220,
+      render: (_, inv) => {
+        const needsRedFlush =
+          isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv);
+        const docSummary = describeInvoiceSummary(inv);
+        return (
+          <div className="space-y-0.5">
+            <div className="font-medium text-ink-primary">
+              {inv.invoiceNo || "待开票"}
+            </div>
+            {docSummary.financeRedFlushSummary && (
+              <div className="text-dense text-ink-muted">
+                {docSummary.financeRedFlushSummary}
+              </div>
+            )}
+            {inv.rejectReason && (
+              <div className="text-dense text-status-warning-orange">
+                驳回：{inv.rejectReason}
+              </div>
+            )}
+            {inv.redFlushReason && (
+              <div
+                className={
+                  needsRedFlush
+                    ? "text-dense text-status-warning-orange"
+                    : "text-dense text-ink-muted"
+                }
+              >
+                {`${docSummary.financeRedFlushReasonLabel}：${inv.redFlushReason}`}
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: "状态",
+      key: "state",
+      width: 140,
+      render: (_, inv) => (
+        <ConsoleStatusTag
+          domain="invoice"
+          code={
+            requiresAmountCheck(inv)
+              ? "RED_FLUSH_PENDING_VERIFICATION"
+              : inv.state
+          }
+        />
+      ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      width: 260,
+      render: (_, inv) => {
+        const needsRedFlush =
+          isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv);
+        const blocked = isMakerCheckerBlocked(inv.ownerId, inv.merchantId);
+        const disabledReason = !canVerify
+          ? "需财务核验权限"
+          : blocked
+            ? "不能处理本人或所属商家的开票申请"
+            : undefined;
+        return (
+          <Space wrap size={6}>
+            <Button
+              size="small"
+              onClick={() => openInvoiceAction("detail", inv)}
+            >
+              抬头详情
+            </Button>
+            {inv.state === "REQUESTED" && (
+              <>
+                <Button
+                  size="small"
+                  type="primary"
+                  disabled={Boolean(disabledReason)}
+                  title={disabledReason}
+                  onClick={() => openInvoiceAction("issue", inv)}
+                >
+                  上传开票
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  disabled={Boolean(disabledReason)}
+                  title={disabledReason}
+                  onClick={() => openInvoiceAction("reject", inv)}
+                >
+                  驳回
+                </Button>
+              </>
+            )}
+            {needsRedFlush && (
+              <Button
+                size="small"
+                disabled={Boolean(disabledReason)}
+                title={disabledReason}
+                onClick={() => openInvoiceAction("redFlush", inv)}
+              >
+                {requiresAmountCheck(inv) ? "核对红冲金额" : "登记红冲"}
+              </Button>
+            )}
+            {inv.evidenceId && (
+              <Button
+                size="small"
+                onClick={() =>
+                  void openEvidencePdf(
+                    inv.evidenceId ?? "",
+                    `invoice-${inv.invoiceNo || inv.id}`,
+                  )
+                }
+              >
+                查看蓝票
+              </Button>
+            )}
+            {inv.redFlushEvidenceId && (
+              <Button
+                size="small"
+                onClick={() =>
+                  void openEvidencePdf(
+                    inv.redFlushEvidenceId ?? "",
+                    `red-invoice-${inv.redFlushInvoiceNo || inv.id}`,
+                  )
+                }
+              >
+                查看红票
+              </Button>
+            )}
+          </Space>
+        );
+      },
+    },
+  ];
+
+  const subFilterPills = (
+    [
+      { key: "ALL", label: "全部申请", count: visibleInvoices.length },
+      { key: "REQUESTED", label: "待开票", count: countByState.requested },
+      {
+        key: "RED_FLUSH_REQUIRED",
+        label: "待红冲",
+        count: countByState.redFlushRequired,
+      },
+      { key: "ISSUED", label: "已开票", count: countByState.issued },
+      { key: "RED_FLUSHED", label: "已红冲", count: countByState.redFlushed },
+      { key: "REJECTED", label: "已驳回", count: countByState.rejected },
+    ] as const
+  ).map((pill) => (
+    <Button
+      key={pill.key}
+      size="small"
+      type={stateFilter === pill.key ? "primary" : "default"}
+      onClick={() => setStateFilter(pill.key)}
+    >
+      {pill.label}（{pill.count}）
+    </Button>
+  ));
+
   return (
     <>
-      <div className="finance-subfilter-bar">
-        {(
-          [
-            { key: "ALL", label: "全部申请", count: visibleInvoices.length },
-            { key: "REQUESTED", label: "待开票", count: countByState.requested },
-            {
-              key: "RED_FLUSH_REQUIRED",
-              label: "待红冲",
-              count: countByState.redFlushRequired,
-            },
-            { key: "ISSUED", label: "已开票", count: countByState.issued },
-            {
-              key: "RED_FLUSHED",
-              label: "已红冲",
-              count: countByState.redFlushed,
-            },
-            { key: "REJECTED", label: "已驳回", count: countByState.rejected },
-          ] as const
-        ).map((pill) => (
-          <button
-            key={pill.key}
-            type="button"
-            className={`quick-pill ${stateFilter === pill.key ? "is-active" : ""}`}
-            onClick={() => setStateFilter(pill.key)}
-          >
-            {pill.label}（{pill.count}）
-          </button>
-        ))}
-      </div>
-      <div className="data-table finance-invoices-table">
-        <div className="data-thead">
-          <span>开票申请 / 订单</span>
-          <span>发票抬头 / 税号</span>
-          <span>发票票种 / 邮箱</span>
-          <span>开票金额</span>
-          <span>发票号码与备注</span>
-          <span>状态</span>
-          <span>操作</span>
-        </div>
-        {filteredInvoices.map((inv) => {
-          const special = isSpecialInvoice(inv.invoiceType);
-          const needsRedFlush =
-            isInvoiceRedFlushRequired(inv.state) || requiresAmountCheck(inv);
-          const docSummary = describeInvoiceSummary(inv);
-          const blocked = isMakerCheckerBlocked(inv.ownerId, inv.merchantId);
-          const blueEvidenceId = inv.evidenceId;
-          const redEvidenceId = inv.redFlushEvidenceId;
-          const disabledReason = !canVerify
-            ? "需财务核验权限"
-            : blocked
-              ? "不能处理本人或所属商家的开票申请"
-              : undefined;
-          return (
-            <div className="data-tr" key={inv.id}>
-              <span>
-                <CopyId id={inv.id} />
-                <small>
-                  订单 <CopyId id={inv.orderId} />
-                </small>
-              </span>
-              <span>
-                <b>{inv.title}</b>
-                <small>
-                  {inv.buyerKind === "ENTERPRISE" ? "企业抬头" : "个人抬头"}
-                  {inv.taxId ? ` · ${inv.taxId}` : ""}
-                </small>
-              </span>
-              <span>
-                <span
-                  className={`invoice-type-pill ${special ? "is-special" : ""}`}
-                >
-                  {special ? "增值税专票" : "增值税普票"}
-                </span>
-                <small>{inv.email || "未留接收邮箱"}</small>
-              </span>
-              <span>
-                <strong className="price-text">
-                  {formatMoneyFromCents(inv.amountCents)}
-                </strong>
-              </span>
-              <span>
-                <b>{inv.invoiceNo || "待开票"}</b>
-                {docSummary.financeRedFlushSummary && (
-                  <small>{docSummary.financeRedFlushSummary}</small>
-                )}
-                {inv.rejectReason && (
-                  <small className="warning-text">驳回：{inv.rejectReason}</small>
-                )}
-                {inv.redFlushReason && (
-                  <small
-                    className={needsRedFlush ? "warning-text" : "muted-text"}
-                  >
-                    {`${docSummary.financeRedFlushReasonLabel}：${inv.redFlushReason}`}
-                  </small>
-                )}
-              </span>
-              <span>
-                <StatusBadge
-                  status={
-                    requiresAmountCheck(inv)
-                      ? "红冲金额待核"
-                      : (INVOICE_STATE_LABEL[inv.state] ?? inv.state)
-                  }
-                />
-              </span>
-              <span className="row-actions">
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() => openInvoiceAction("detail", inv)}
-                >
-                  抬头详情
-                </button>
-                {inv.state === "REQUESTED" && (
-                  <>
-                    <button
-                      type="button"
-                      className="link-button link-green"
-                      disabled={Boolean(disabledReason)}
-                      title={disabledReason}
-                      onClick={() => openInvoiceAction("issue", inv)}
-                    >
-                      上传开票
-                    </button>
-                    <button
-                      type="button"
-                      className="link-button link-red"
-                      disabled={Boolean(disabledReason)}
-                      title={disabledReason}
-                      onClick={() => openInvoiceAction("reject", inv)}
-                    >
-                      驳回
-                    </button>
-                  </>
-                )}
-                {needsRedFlush && (
-                  <button
-                    type="button"
-                    className="link-button link-orange"
-                    disabled={Boolean(disabledReason)}
-                    title={disabledReason}
-                    onClick={() => openInvoiceAction("redFlush", inv)}
-                  >
-                    {requiresAmountCheck(inv) ? "核对红冲金额" : "登记红冲"}
-                  </button>
-                )}
-                {blueEvidenceId && (
-                  <button
-                    type="button"
-                    className="link-button"
-                    onClick={() =>
-                      void openEvidencePdf(
-                        blueEvidenceId,
-                        `invoice-${inv.invoiceNo || inv.id}`,
-                      )
-                    }
-                  >
-                    查看蓝票
-                  </button>
-                )}
-                {redEvidenceId && (
-                  <button
-                    type="button"
-                    className="link-button"
-                    onClick={() =>
-                      void openEvidencePdf(
-                        redEvidenceId,
-                        `red-invoice-${inv.redFlushInvoiceNo || inv.id}`,
-                      )
-                    }
-                  >
-                    查看红票
-                  </button>
-                )}
-              </span>
-            </div>
-          );
-        })}
-        {filteredInvoices.length === 0 && (
-          <EmptyState
-            title="暂无匹配的自营开票申请"
-            desc="买家对已付自营订单发起开票申请或退款触发红冲后将在此处展示"
-          />
-        )}
-      </div>
+      <ConsoleTableCard<PlatformInvoiceItem>
+        toolbar={subFilterPills}
+        columns={columns}
+        dataSource={filteredInvoices}
+        rowKey="id"
+        loading={loading}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={onLoadMore}
+        emptyTitle="暂无匹配的自营开票申请"
+        emptyDescription="买家对已付自营订单发起开票申请或退款触发红冲后将在此处展示"
+      />
 
       {invoiceModal && (
         <InvoiceActionDrawer
           key={`${invoiceModal.mode}:${invoiceModal.item.id}`}
+          userId={userId}
           modal={invoiceModal}
           isSpecial={isSpecialInvoice(invoiceModal.item.invoiceType)}
           onClose={() => setInvoiceModal(null)}
-          onMutated={onMutated}
+          onFinanceMutated={onFinanceMutated}
           onNotify={onNotify}
           onOpenEvidencePdf={openEvidencePdf}
         />

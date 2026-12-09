@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { CopyId, EmptyState, StatusBadge } from "../../components/ui";
+import { Button, Empty, Tag, type TableColumnsType } from "antd";
+import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
+import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
+import { CopyId } from "../../components/ui";
 import {
   formatShanghaiDateTime,
   humanizeReconciliationMismatch,
@@ -18,115 +21,160 @@ export function ReconciliationSection({
   reconciliations,
   merchantNames,
   canReconcile,
+  loading = false,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
 }: {
   reconciliations: PlatformReconciliationItem[];
   merchantNames: Map<string, string>;
   canReconcile: boolean;
+  loading?: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
 }) {
   const [detailRecon, setDetailRecon] =
     useState<PlatformReconciliationItem | null>(null);
 
   if (!canReconcile) {
     return (
-      <EmptyState
-        title="暂无对账记录查看权限"
-        desc="请联系管理员开通财务对账权限"
-      />
+      <div className="rounded-xl border border-line bg-surface py-10">
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="暂无对账记录查看权限，请联系管理员开通财务对账权限"
+        />
+      </div>
     );
   }
 
+  const columns: TableColumnsType<PlatformReconciliationItem> = [
+    {
+      title: "对账批次",
+      key: "id",
+      width: 150,
+      render: (_, rec) => <CopyId id={rec.id} />,
+    },
+    {
+      title: "对账商家",
+      key: "merchant",
+      width: 170,
+      render: (_, rec) => (
+        <span className="font-semibold text-ink-primary">
+          {resolveFinanceMerchantName(rec, merchantNames)}
+        </span>
+      ),
+    },
+    {
+      title: "外部账单与范围",
+      key: "scope",
+      width: 240,
+      render: (_, rec) => (
+        <div className="space-y-0.5">
+          <div className="text-ink-primary">{rec.sourceReference}</div>
+          <div className="text-dense text-ink-muted">
+            {formatChannel(rec.channel)} ·{" "}
+            {formatPeriodWindow(rec.periodStart, rec.periodEnd)}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "核对笔数",
+      key: "rows",
+      width: 130,
+      render: (_, rec) => {
+        const hasLedgerBreakdown =
+          Boolean(rec.periodStart && rec.periodEnd) ||
+          (rec.comparedRefunds ?? 0) > 0;
+        return (
+          <div className="space-y-0.5">
+            <b className="text-ink-primary">{rec.comparedRows} 笔</b>
+            {hasLedgerBreakdown && (
+              <div className="text-dense text-ink-muted">
+                收 {rec.comparedPayments ?? 0} / 退 {rec.comparedRefunds ?? 0}
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: "核对结论",
+      key: "status",
+      width: 140,
+      render: (_, rec) => (
+        <ConsoleStatusTag
+          domain="reconciliation"
+          code={rec.mismatches.length === 0 ? "MATCHED" : "MISMATCH"}
+          labelOverride={
+            rec.mismatches.length === 0
+              ? undefined
+              : `发现差异 (${rec.mismatches.length})`
+          }
+        />
+      ),
+    },
+    {
+      title: "差异摘要",
+      key: "summary",
+      render: (_, rec) => {
+        const parsedMismatches = rec.mismatches.map(
+          humanizeReconciliationMismatch,
+        );
+        if (parsedMismatches.length === 0) {
+          return <span className="text-dense text-ink-muted">无差异</span>;
+        }
+        return (
+          <div className="space-y-0.5">
+            <Tag color="error" variant="filled" className="m-0">
+              {parsedMismatches[0]?.tag}
+            </Tag>
+            <div className="text-dense text-status-danger">
+              {parsedMismatches[0]?.detail}
+              {parsedMismatches.length > 1
+                ? ` 等 ${parsedMismatches.length} 项`
+                : ""}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      title: "核对时间",
+      key: "createdAt",
+      width: 155,
+      render: (_, rec) => (
+        <span className="text-dense text-ink-muted">
+          {formatShanghaiDateTime(rec.createdAt)}
+        </span>
+      ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      width: 100,
+      render: (_, rec) => (
+        <Button size="small" onClick={() => setDetailRecon(rec)}>
+          查看明细
+        </Button>
+      ),
+    },
+  ];
+
   return (
     <>
-      <div className="data-table finance-recon-table">
-        <div className="data-thead">
-          <span>对账批次</span>
-          <span>对账商家</span>
-          <span>外部账单与范围</span>
-          <span>核对笔数</span>
-          <span>核对结论</span>
-          <span>差异摘要</span>
-          <span>核对时间</span>
-          <span>操作</span>
-        </div>
-        {reconciliations.map((rec) => {
-          const parsedMismatches = rec.mismatches.map(
-            humanizeReconciliationMismatch,
-          );
-          const hasLedgerBreakdown =
-            Boolean(rec.periodStart && rec.periodEnd) ||
-            (rec.comparedRefunds ?? 0) > 0;
-          return (
-            <div className="data-tr" key={rec.id}>
-              <span>
-                <CopyId id={rec.id} />
-              </span>
-              <span>
-                <b>{resolveFinanceMerchantName(rec, merchantNames)}</b>
-              </span>
-              <span className="recon-scope-cell">
-                <span>{rec.sourceReference}</span>
-                <small className="muted-text">
-                  {formatChannel(rec.channel)} ·{" "}
-                  {formatPeriodWindow(rec.periodStart, rec.periodEnd)}
-                </small>
-              </span>
-              <span className="recon-scope-cell">
-                <b>{rec.comparedRows} 笔</b>
-                {hasLedgerBreakdown && (
-                  <small className="muted-text">
-                    收 {rec.comparedPayments ?? 0} / 退{" "}
-                    {rec.comparedRefunds ?? 0}
-                  </small>
-                )}
-              </span>
-              <span>
-                <StatusBadge
-                  status={
-                    rec.mismatches.length === 0
-                      ? "账实一致"
-                      : `发现差异 (${rec.mismatches.length})`
-                  }
-                />
-              </span>
-              <span>
-                {parsedMismatches.length === 0 ? (
-                  <span className="muted-text">无差异</span>
-                ) : (
-                  <span className="recon-mismatch-inline">
-                    <span className="recon-mismatch-tag">
-                      {parsedMismatches[0].tag}
-                    </span>
-                    <small className="danger-text">
-                      {parsedMismatches[0].detail}
-                      {parsedMismatches.length > 1
-                        ? ` 等 ${parsedMismatches.length} 项`
-                        : ""}
-                    </small>
-                  </span>
-                )}
-              </span>
-              <span className="muted-text">
-                {formatShanghaiDateTime(rec.createdAt)}
-              </span>
-              <span className="row-actions">
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() => setDetailRecon(rec)}
-                >
-                  查看明细
-                </button>
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      {reconciliations.length === 0 && (
-        <EmptyState
-          title="暂无渠道对账记录"
-          desc="支持按账期窗口、渠道与收退款双流比对外部账单与本地入账记录"
-        />
-      )}
+      <ConsoleTableCard<PlatformReconciliationItem>
+        columns={columns}
+        dataSource={reconciliations}
+        rowKey="id"
+        loading={loading}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={onLoadMore}
+        emptyTitle="暂无渠道对账记录"
+        emptyDescription="支持按账期窗口、渠道与收退款双流比对外部账单与本地入账记录"
+      />
 
       <ReconciliationDetailDrawer
         detailRecon={detailRecon}

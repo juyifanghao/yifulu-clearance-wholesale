@@ -1,8 +1,17 @@
 import { useState, type FormEvent } from "react";
-import { useFinanceWriteGuard } from "../../../utils/useFinanceWriteGuard";
-import { EvidenceImage } from "../../../components/EvidenceImage";
-import { Drawer, PresetReasonPills } from "../../../components/Overlays";
-import { CopyId, Icon } from "../../../components/ui";
+import {
+  Alert,
+  Button,
+  DatePicker,
+  Descriptions,
+  Drawer,
+  Input,
+  Segmented,
+  Space,
+} from "antd";
+import dayjs from "dayjs";
+import { ConsoleEvidencePreviewGroup } from "../../../components/console/ConsoleEvidenceUpload";
+import { CopyId } from "../../../components/ui";
 import { formatPayeeAccount } from "../../../constants/domainLabels";
 import { resolveFinanceMerchantName } from "../../../domain/financeMerchant";
 import { formatMoneyFromCents } from "../../../domain/money";
@@ -11,7 +20,6 @@ import {
   BANK_REJECT_PRESETS,
   EMPTY_BANK_VERIFICATION_DRAFT,
   buildBankVerificationCommandPayload,
-  isBankVerificationDraftDirty,
   type BankVerificationDraft,
   type BankVerificationTarget,
 } from "./paymentsVerificationModel";
@@ -19,16 +27,20 @@ import {
 export function BankVerificationDrawer({
   target,
   merchantNames,
+  busy,
+  submitError,
   onClose,
   onSubmitVerify,
 }: {
   target: BankVerificationTarget | null;
   merchantNames: Map<string, string>;
+  busy: boolean;
+  submitError: string;
   onClose: () => void;
   onSubmitVerify: (
     payload: CommandsBankVerify,
     target: BankVerificationTarget,
-  ) => Promise<void>;
+  ) => void;
 }) {
   const [draftState, setDraftState] = useState<{
     target: BankVerificationTarget | null;
@@ -41,14 +53,13 @@ export function BankVerificationDrawer({
     target: BankVerificationTarget | null;
     message: string;
   }>({ target: null, message: "" });
-  const [busy, setBusy] = useState(false);
-  const { runExclusive } = useFinanceWriteGuard();
 
   const draft =
     draftState.target === target
       ? draftState.draft
       : (target?.initialDraft ?? EMPTY_BANK_VERIFICATION_DRAFT);
-  const error = errorState.target === target ? errorState.message : "";
+  const localError = errorState.target === target ? errorState.message : "";
+  const displayError = localError || submitError;
 
   const updateDraft = (
     updater: (prev: BankVerificationDraft) => BankVerificationDraft,
@@ -67,10 +78,9 @@ export function BankVerificationDrawer({
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!target) return;
-    const activeTarget = target;
     const validation = buildBankVerificationCommandPayload(
-      activeTarget.payment,
-      activeTarget.voucher,
+      target.payment,
+      target.voucher,
       draft,
     );
     if (!validation.ok) {
@@ -78,146 +88,148 @@ export function BankVerificationDrawer({
       return;
     }
     setError("");
-    void runExclusive(
-      setBusy,
-      async ({ isMounted }) => {
-        await onSubmitVerify(validation.payload, activeTarget);
-        if (isMounted()) onClose();
-      },
-      (cause) => setError(cause instanceof Error ? cause.message : "银行凭证核验失败"),
-    );
+    onSubmitVerify(validation.payload, target);
   };
+
+  const parsedReceivedDate =
+    draft.bankReceivedAt && dayjs(draft.bankReceivedAt).isValid()
+      ? dayjs(draft.bankReceivedAt)
+      : null;
 
   return (
     <Drawer
       open={Boolean(target)}
-      width="lg"
-      dirty={Boolean(
-        target &&
-          isBankVerificationDraftDirty(draft, target.payment.amountCents),
-      )}
-      busy={busy}
-      title="核验银行对公转账水单"
-      subtitle={
-        target
-          ? `收款商家：${resolveFinanceMerchantName(target.payment, merchantNames)} · 应到账 ${formatMoneyFromCents(target.payment.amountCents)}`
-          : undefined
-      }
+      size="large"
+      destroyOnHidden
+      mask={{ closable: !busy }}
+      closable={!busy}
       onClose={() => !busy && onClose()}
+      title={
+        target ? (
+          <div>
+            <div className="text-base font-semibold text-ink-primary">
+              核验银行对公转账水单
+            </div>
+            <div className="text-dense font-normal text-ink-muted">
+              收款商家：{resolveFinanceMerchantName(target.payment, merchantNames)}{" "}
+              · 应到账 {formatMoneyFromCents(target.payment.amountCents)}
+            </div>
+          </div>
+        ) : (
+          "核验银行对公转账水单"
+        )
+      }
       footer={
         target ? (
-          <>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={busy}
-              onClick={onClose}
-            >
+          <div className="flex justify-end gap-2">
+            <Button disabled={busy} onClick={onClose}>
               取消
-            </button>
-            <button
-              type="submit"
+            </Button>
+            <Button
+              type="primary"
+              danger={!draft.bankApprove}
+              htmlType="submit"
               form="bank-verify-form"
-              className={`btn ${draft.bankApprove ? "btn-primary" : "btn-danger"}`}
-              disabled={busy}
+              loading={busy}
             >
               {busy
                 ? "提交核验中…"
                 : draft.bankApprove
                   ? "确认到账并放行订单"
                   : "确认驳回转账水单"}
-            </button>
-          </>
+            </Button>
+          </div>
         ) : null
       }
     >
       {target && (
-        <form id="bank-verify-form" onSubmit={handleSubmit}>
-          <div className="section-tip">
-            <Icon name="shield" size={17} />
-            <span>核对网银实收后确认</span>
-          </div>
+        <form
+          id="bank-verify-form"
+          onSubmit={handleSubmit}
+          className="space-y-4"
+        >
+          <Alert type="info" showIcon title="核对网银实收后确认" />
 
           {target.voucher.evidenceIds.length > 0 && (
-            <div className="mb-14">
-              {target.voucher.evidenceIds.map((evId, idx) => (
-                <EvidenceImage
-                  key={evId}
-                  evidenceId={evId}
-                  alt={`银行转账水单 ${idx + 1}`}
-                  label={`银行回单 ${target.voucher.evidenceIds.length > 1 ? `#${idx + 1}` : ""}`}
-                  className="mb-10"
-                />
-              ))}
-            </div>
+            <ConsoleEvidencePreviewGroup
+              evidenceIds={target.voucher.evidenceIds}
+              labelPrefix="银行回单"
+            />
           )}
 
-          <dl className="detail-kv-grid mb-14">
-            <div>
-              <dt>水单凭证编号</dt>
-              <dd>
-                <CopyId id={target.voucher.id} />
-              </dd>
-            </div>
-            <div>
-              <dt>收款单 / 关联订单</dt>
-              <dd className="inline-badge-dd">
-                <CopyId id={target.payment.id} />
-                <span>/</span>
-                <CopyId id={target.payment.orderId} />
-              </dd>
-            </div>
-            <div>
-              <dt>应到账金额</dt>
-              <dd>
-                <strong className="price-text">
-                  {formatMoneyFromCents(target.payment.amountCents)}
-                </strong>
-              </dd>
-            </div>
-            <div>
-              <dt>收款结算户</dt>
-              <dd className="inline-badge-dd">
-                <span>{formatPayeeAccount(target.payment.payeeRef)}</span>
-                <CopyId id={target.payment.payeeRef} />
-              </dd>
-            </div>
-            <div className="full">
-              <dt>买家汇款附言 / 备注</dt>
-              <dd>{target.voucher.payerNote || "未填写附言"}</dd>
-            </div>
-          </dl>
+          <Descriptions
+            size="small"
+            bordered
+            column={2}
+            items={[
+              {
+                key: "voucher",
+                label: "水单凭证编号",
+                children: <CopyId id={target.voucher.id} />,
+              },
+              {
+                key: "order",
+                label: "收款单 / 关联订单",
+                children: (
+                  <Space size={4}>
+                    <CopyId id={target.payment.id} />
+                    <span>/</span>
+                    <CopyId id={target.payment.orderId} />
+                  </Space>
+                ),
+              },
+              {
+                key: "amount",
+                label: "应到账金额",
+                children: (
+                  <strong className="font-semibold text-ink-primary">
+                    {formatMoneyFromCents(target.payment.amountCents)}
+                  </strong>
+                ),
+              },
+              {
+                key: "payee",
+                label: "收款结算户",
+                children: (
+                  <Space size={6} wrap>
+                    <span>{formatPayeeAccount(target.payment.payeeRef)}</span>
+                    <CopyId id={target.payment.payeeRef} />
+                  </Space>
+                ),
+              },
+              {
+                key: "note",
+                label: "买家汇款附言 / 备注",
+                span: 2,
+                children: target.voucher.payerNote || "未填写附言",
+              },
+            ]}
+          />
 
-          <div className="segmented modal-segmented">
-            <button
-              type="button"
-              className={draft.bankApprove ? "selected" : ""}
-              onClick={() => {
-                updateDraft((prev) => ({ ...prev, bankApprove: true }));
-                setError("");
-              }}
-            >
-              核验到账通过
-            </button>
-            <button
-              type="button"
-              className={!draft.bankApprove ? "selected" : ""}
-              onClick={() => {
-                updateDraft((prev) => ({ ...prev, bankApprove: false }));
-                setError("");
-              }}
-            >
-              驳回转账水单
-            </button>
-          </div>
+          <Segmented<"approve" | "reject">
+            block
+            value={draft.bankApprove ? "approve" : "reject"}
+            onChange={(val) => {
+              updateDraft((prev) => ({
+                ...prev,
+                bankApprove: val === "approve",
+              }));
+              setError("");
+            }}
+            options={[
+              { label: "核验到账通过", value: "approve" },
+              { label: "驳回转账水单", value: "reject" },
+            ]}
+          />
 
           {draft.bankApprove ? (
-            <div className="form-grid mt-14">
-              <label className="form-field">
-                <span>
-                  企业网银回单流水号 <em>*</em>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="text-dense font-medium text-ink-secondary">
+                  企业网银回单流水号{" "}
+                  <em className="not-italic text-status-danger">*</em>
                 </span>
-                <input
+                <Input
                   value={draft.bankReference}
                   onChange={(e) =>
                     updateDraft((prev) => ({
@@ -226,13 +238,16 @@ export function BankVerificationDrawer({
                     }))
                   }
                   placeholder="请输入银行实际入账流水号"
+                  aria-label="企业网银回单流水号"
                 />
               </label>
-              <label className="form-field">
-                <span>
-                  银行实收金额（元） <em>*</em>
+
+              <label className="block space-y-1">
+                <span className="text-dense font-medium text-ink-secondary">
+                  银行实收金额（元）{" "}
+                  <em className="not-italic text-status-danger">*</em>
                 </span>
-                <input
+                <Input
                   value={draft.bankAmountYuan}
                   onChange={(e) =>
                     updateDraft((prev) => ({
@@ -241,27 +256,37 @@ export function BankVerificationDrawer({
                     }))
                   }
                   placeholder="0.00"
+                  aria-label="银行实收金额（元）"
                 />
               </label>
-              <label className="form-field">
-                <span>
-                  银行回单实际到账时间 <em>*</em>
+
+              <div className="space-y-1">
+                <span className="text-dense font-medium text-ink-secondary">
+                  银行回单实际到账时间{" "}
+                  <em className="not-italic text-status-danger">*</em>
                 </span>
-                <input
-                  type="datetime-local"
-                  step={1}
-                  value={draft.bankReceivedAt}
-                  onChange={(e) =>
+                <DatePicker
+                  showTime
+                  format="YYYY-MM-DD HH:mm:ss"
+                  value={parsedReceivedDate}
+                  onChange={(nextDate) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      bankReceivedAt: e.target.value,
+                      bankReceivedAt:
+                        nextDate && !Array.isArray(nextDate)
+                          ? nextDate.format("YYYY-MM-DDTHH:mm:ss")
+                          : "",
                     }))
                   }
+                  className="w-full"
                 />
-              </label>
-              <label className="form-field">
-                <span>财务核对备注（选填）</span>
-                <input
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-dense font-medium text-ink-secondary">
+                  财务核对备注（选填）
+                </span>
+                <Input
                   value={draft.bankNote}
                   onChange={(e) =>
                     updateDraft((prev) => ({
@@ -270,24 +295,35 @@ export function BankVerificationDrawer({
                     }))
                   }
                   placeholder="记录到账银行或核对摘要"
+                  aria-label="财务核对备注"
                 />
               </label>
             </div>
           ) : (
-            <div className="mt-14">
-              <PresetReasonPills
-                options={BANK_REJECT_PRESETS}
-                value={draft.bankNote}
-                onSelect={(reason) =>
-                  updateDraft((prev) => ({ ...prev, bankNote: reason }))
-                }
-                label="常见驳回原因："
-              />
-              <label className="form-field mt-10">
-                <span>
-                  水单驳回说明 <em>*</em>
+            <div className="space-y-2.5">
+              <div className="space-y-1">
+                <span className="text-dense text-ink-muted">常见驳回原因：</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {BANK_REJECT_PRESETS.map((reason) => (
+                    <Button
+                      key={reason}
+                      size="small"
+                      type={draft.bankNote === reason ? "primary" : "default"}
+                      onClick={() =>
+                        updateDraft((prev) => ({ ...prev, bankNote: reason }))
+                      }
+                    >
+                      {reason}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <label className="block space-y-1">
+                <span className="text-dense font-medium text-ink-secondary">
+                  水单驳回说明{" "}
+                  <em className="not-italic text-status-danger">*</em>
                 </span>
-                <textarea
+                <Input.TextArea
                   rows={3}
                   value={draft.bankNote}
                   onChange={(e) =>
@@ -297,16 +333,14 @@ export function BankVerificationDrawer({
                     }))
                   }
                   placeholder="请说明未到账、金额不符或回单不清晰等具体原因，便于买家重传"
+                  aria-label="水单驳回说明"
                 />
               </label>
             </div>
           )}
 
-          {error && (
-            <div className="form-error">
-              <Icon name="alert" size={15} />
-              <span>{error}</span>
-            </div>
+          {displayError && (
+            <Alert type="error" showIcon title={displayError} />
           )}
         </form>
       )}

@@ -1,281 +1,334 @@
+import { useState } from "react";
+import { Button, Space, type TableColumnsType } from "antd";
+import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
+import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
+import { CopyId } from "../../components/ui";
+import {
+  formatShanghaiDateTime,
+  paymentChannelDisplay,
+} from "../../constants/domainLabels";
 import { resolveFinanceMerchantName } from "../../domain/financeMerchant";
 import { formatMoneyFromCents } from "../../domain/money";
-import { useState } from "react";
-import { api } from "../../services/api";
 import type {
   HealthStatus,
   PlatformPaymentItem,
   PlatformRefundItem,
   ToastMessage,
 } from "../../types";
-import { CopyId, EmptyState, StatusBadge } from "../../components/ui";
-import {
-  financeRefundStateDisplay,
-  formatShanghaiDateTime,
-  paymentChannelDisplay,
-} from "../../constants/domainLabels";
-import {
-  AbnormalRefundResolveModal,
-  type AbnormalRefundSubmitPayload,
-} from "./refunds/AbnormalRefundResolveModal";
+import { AbnormalRefundResolveModal } from "./refunds/AbnormalRefundResolveModal";
 import {
   RefundConfirmAndCancelModals,
   type RefundModalTarget,
 } from "./refunds/RefundConfirmAndCancelModals";
 
 export function RefundsSection({
+  userId,
   visibleRefunds,
   paymentById,
   merchantNames,
   health,
   canVerify,
   currentUserId,
+  loading = false,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   isMakerCheckerBlocked,
-  onMutated,
+  onFinanceMutated,
   onNotify,
 }: {
+  userId?: string;
   visibleRefunds: PlatformRefundItem[];
   paymentById: Map<string, PlatformPaymentItem>;
   merchantNames: Map<string, string>;
   health: HealthStatus | null;
   canVerify: boolean;
   currentUserId?: string;
+  loading?: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   isMakerCheckerBlocked: (ownerId: string, merchantId: string) => boolean;
-  onMutated: () => Promise<void>;
+  onFinanceMutated?: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [refundModal, setRefundModal] = useState<RefundModalTarget | null>(null);
-  const [abnormalModal, setAbnormalModal] = useState<RefundModalTarget | null>(null);
-  const [cancelModal, setCancelModal] = useState<PlatformRefundItem | null>(null);
+  const [abnormalModal, setAbnormalModal] = useState<RefundModalTarget | null>(
+    null,
+  );
+  const [cancelModal, setCancelModal] = useState<PlatformRefundItem | null>(
+    null,
+  );
 
-  const openRefundAction = (refund: PlatformRefundItem) => {
-    setRefundModal({ refund, payment: paymentById.get(refund.paymentId) });
-  };
+  const columns: TableColumnsType<PlatformRefundItem> = [
+    {
+      title: "退款单 / 关联订单",
+      key: "ids",
+      width: 210,
+      render: (_, refund) => (
+        <div className="space-y-1">
+          <div>
+            <CopyId id={refund.id} />
+          </div>
+          <div className="text-dense text-ink-muted">
+            订单 <CopyId id={refund.orderId} />
+            {!refund.afterSalesId && refund.id.startsWith("late_")
+              ? " · 迟到款冲正"
+              : ""}
+          </div>
+          {refund.requestedBy && (
+            <div className="text-dense text-ink-muted">
+              申请人 <CopyId id={refund.requestedBy} />
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "所属商家",
+      key: "merchant",
+      width: 190,
+      render: (_, refund) => (
+        <div className="space-y-0.5">
+          <div className="font-semibold text-ink-primary">
+            {resolveFinanceMerchantName(refund, merchantNames)}
+          </div>
+          <div className="text-dense text-ink-muted">
+            收款单 <CopyId id={refund.paymentId} />
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "原付款渠道",
+      key: "channel",
+      width: 170,
+      render: (_, refund) => {
+        const payment = paymentById.get(refund.paymentId);
+        const channel = payment?.channel ?? "UNKNOWN";
+        return (
+          <div className="space-y-0.5">
+            <div className="font-medium text-ink-primary">
+              {paymentChannelDisplay(channel, health?.wechatPaySimulator)}
+            </div>
+            {(channel === "TEST" ||
+              (channel === "WECHAT" && health?.wechatPaySimulator)) && (
+              <div className="text-dense text-status-warning-orange">
+                模拟通道 · 非真实资金
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: "应退金额",
+      key: "amount",
+      width: 130,
+      render: (_, refund) => (
+        <strong className="font-semibold text-ink-primary">
+          {formatMoneyFromCents(refund.amountCents)}
+        </strong>
+      ),
+    },
+    {
+      title: "退款回执单号",
+      key: "receipt",
+      width: 210,
+      render: (_, refund) => (
+        <div className="space-y-0.5">
+          {refund.providerRefundNo ? (
+            <>
+              <CopyId id={refund.providerRefundNo} />
+              <div className="text-dense text-ink-muted">
+                {refund.providerRefundedAt
+                  ? `渠道退回 ${formatShanghaiDateTime(refund.providerRefundedAt)}`
+                  : refund.confirmedAt
+                    ? formatShanghaiDateTime(refund.confirmedAt)
+                    : "已确认"}
+              </div>
+              {refund.providerRefundedAt &&
+                refund.confirmedAt &&
+                formatShanghaiDateTime(refund.providerRefundedAt) !==
+                  formatShanghaiDateTime(refund.confirmedAt) && (
+                  <div className="text-dense text-ink-muted">
+                    入账确认 {formatShanghaiDateTime(refund.confirmedAt)}
+                  </div>
+                )}
+            </>
+          ) : (
+            <span className="text-dense text-ink-muted">待执行退款</span>
+          )}
+          {refund.authorizedBy && (
+            <div className="text-dense text-ink-muted">
+              复核人 <CopyId id={refund.authorizedBy} />
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "状态",
+      key: "state",
+      width: 150,
+      render: (_, refund) => (
+        <ConsoleStatusTag domain="financeRefund" code={refund.state} />
+      ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      width: 240,
+      render: (_, refund) => {
+        const payment = paymentById.get(refund.paymentId);
+        const channel = payment?.channel ?? "UNKNOWN";
+        const isWechat = channel === "WECHAT";
+        const isAbnormal = refund.state === "ABNORMAL";
+        const actionable =
+          refund.state === "REQUESTED" ||
+          refund.state === "EXECUTING" ||
+          refund.state === "UNKNOWN";
+        const blocked = isMakerCheckerBlocked(
+          refund.ownerId,
+          refund.merchantId,
+        );
+        const selfRequestedBlocked = Boolean(
+          currentUserId &&
+            (refund.state === "REQUESTED" || isAbnormal) &&
+            refund.requestedBy &&
+            refund.requestedBy === currentUserId,
+        );
+        const paymentMissing = !payment;
+        const wechatUnavailable =
+          (isWechat || isAbnormal) &&
+          !health?.wechatPayments &&
+          !health?.wechatPaySimulator;
+        const disabledReason = !canVerify
+          ? "需财务核验权限"
+          : paymentMissing
+            ? "正在读取原收款渠道信息，请稍候或刷新账单"
+            : blocked
+              ? "不能确认本人或所属商家的退款"
+              : selfRequestedBlocked
+                ? "本人发起的退款需另一位财务复核"
+                : wechatUnavailable
+                  ? "当前未启用微信退款通道"
+                  : undefined;
 
-  const openAbnormalResolve = (refund: PlatformRefundItem) => {
-    setAbnormalModal({ refund, payment: paymentById.get(refund.paymentId) });
-  };
+        if (isAbnormal) {
+          return (
+            <div className="space-y-1">
+              <Space wrap size={6}>
+                <Button
+                  size="small"
+                  disabled={Boolean(disabledReason)}
+                  title={disabledReason}
+                  onClick={() =>
+                    setAbnormalModal({
+                      refund,
+                      payment: paymentById.get(refund.paymentId),
+                    })
+                  }
+                >
+                  登记线下退款收口
+                </Button>
+                {refund.providerStatus === "CLOSED" && (
+                  <Button
+                    size="small"
+                    disabled={!canVerify || blocked}
+                    onClick={() => setCancelModal(refund)}
+                  >
+                    取消零出金退款
+                  </Button>
+                )}
+              </Space>
+              {selfRequestedBlocked && (
+                <div className="text-dense text-status-warning-orange">
+                  本人发起的退款需另一位财务复核
+                </div>
+              )}
+            </div>
+          );
+        }
 
-  const handleAbnormalResolveSubmit = async (
-    payload: AbnormalRefundSubmitPayload,
-  ) => {
-    await api.resolveWechatAbnormalRefund(payload);
-    await onMutated();
-  };
+        if (actionable) {
+          return (
+            <div className="space-y-1">
+              <Space wrap size={6}>
+                <Button
+                  size="small"
+                  type="primary"
+                  disabled={Boolean(disabledReason)}
+                  title={disabledReason}
+                  onClick={() =>
+                    setRefundModal({
+                      refund,
+                      payment: paymentById.get(refund.paymentId),
+                    })
+                  }
+                >
+                  {isWechat
+                    ? health?.wechatPaySimulator
+                      ? "执行模拟微信退款"
+                      : "执行微信退款"
+                    : "确认退款完成"}
+                </Button>
+                {refund.state === "REQUESTED" && (
+                  <Button
+                    size="small"
+                    disabled={!canVerify || blocked}
+                    onClick={() => setCancelModal(refund)}
+                  >
+                    取消退款单
+                  </Button>
+                )}
+              </Space>
+              {selfRequestedBlocked && (
+                <div className="text-dense text-status-warning-orange">
+                  本人发起的退款需另一位财务复核
+                </div>
+              )}
+            </div>
+          );
+        }
 
-  const openCancelRefund = (refund: PlatformRefundItem) => {
-    setCancelModal(refund);
-  };
+        return <span className="text-dense text-ink-muted">—</span>;
+      },
+    },
+  ];
 
   return (
     <>
-      <div className="data-table finance-refunds-table">
-        <div className="data-thead">
-          <span>退款单 / 关联订单</span>
-          <span>所属商家</span>
-          <span>原付款渠道</span>
-          <span>应退金额</span>
-          <span>退款回执单号</span>
-          <span>状态</span>
-          <span>操作</span>
-        </div>
-        {visibleRefunds.map((refund) => {
-          const payment = paymentById.get(refund.paymentId);
-          const channel = payment?.channel ?? "UNKNOWN";
-          const isWechat = channel === "WECHAT";
-          const isAbnormal = refund.state === "ABNORMAL";
-          const actionable =
-            refund.state === "REQUESTED" ||
-            refund.state === "EXECUTING" ||
-            refund.state === "UNKNOWN";
-          const blocked = isMakerCheckerBlocked(
-            refund.ownerId,
-            refund.merchantId,
-          );
-          const selfRequestedBlocked = Boolean(
-            currentUserId &&
-              (refund.state === "REQUESTED" || isAbnormal) &&
-              refund.requestedBy &&
-              refund.requestedBy === currentUserId,
-          );
-          const paymentMissing = !payment;
-          const wechatUnavailable =
-            (isWechat || isAbnormal) &&
-            !health?.wechatPayments &&
-            !health?.wechatPaySimulator;
-          const disabledReason = !canVerify
-            ? "需财务核验权限"
-            : paymentMissing
-              ? "正在读取原收款渠道信息，请稍候或刷新账单"
-              : blocked
-                ? "不能确认本人或所属商家的退款"
-                : selfRequestedBlocked
-                  ? "本人发起的退款需另一位财务复核"
-                  : wechatUnavailable
-                    ? "当前未启用微信退款通道"
-                    : undefined;
-          return (
-            <div className="data-tr" key={refund.id}>
-              <span>
-                <CopyId id={refund.id} />
-                <small>
-                  订单 <CopyId id={refund.orderId} />
-                  {!refund.afterSalesId && refund.id.startsWith("late_")
-                    ? " · 迟到款冲正"
-                    : ""}
-                </small>
-                {refund.requestedBy && (
-                  <small>
-                    申请人 <CopyId id={refund.requestedBy} />
-                  </small>
-                )}
-              </span>
-              <span>
-                <b>{resolveFinanceMerchantName(refund, merchantNames)}</b>
-                <small>
-                  收款单 <CopyId id={refund.paymentId} />
-                </small>
-              </span>
-              <span>
-                <b>
-                  {paymentChannelDisplay(channel, health?.wechatPaySimulator)}
-                </b>
-                {(channel === "TEST" ||
-                  (isWechat && health?.wechatPaySimulator)) && (
-                  <small className="warning-text">模拟通道 · 非真实资金</small>
-                )}
-              </span>
-              <span>
-                <strong className="price-text">
-                  {formatMoneyFromCents(refund.amountCents)}
-                </strong>
-              </span>
-              <span>
-                {refund.providerRefundNo ? (
-                  <>
-                    <CopyId id={refund.providerRefundNo} />
-                    <small>
-                      {refund.providerRefundedAt
-                        ? `渠道退回 ${formatShanghaiDateTime(refund.providerRefundedAt)}`
-                        : refund.confirmedAt
-                          ? formatShanghaiDateTime(refund.confirmedAt)
-                          : "已确认"}
-                    </small>
-                    {refund.providerRefundedAt &&
-                      refund.confirmedAt &&
-                      formatShanghaiDateTime(refund.providerRefundedAt) !==
-                        formatShanghaiDateTime(refund.confirmedAt) && (
-                        <small>
-                          入账确认{" "}
-                          {formatShanghaiDateTime(refund.confirmedAt)}
-                        </small>
-                      )}
-                  </>
-                ) : (
-                  <span className="muted-text">待执行退款</span>
-                )}
-                {refund.authorizedBy && (
-                  <small>
-                    复核人 <CopyId id={refund.authorizedBy} />
-                  </small>
-                )}
-              </span>
-              <span>
-                <StatusBadge
-                  status={financeRefundStateDisplay(refund.state)}
-                  tone={isAbnormal ? "red" : undefined}
-                />
-              </span>
-              <span className="row-actions finance-refund-actions">
-                {isAbnormal ? (
-                  <>
-                    <button
-                      type="button"
-                      className="link-button link-orange"
-                      disabled={Boolean(disabledReason)}
-                      title={disabledReason}
-                      onClick={() => openAbnormalResolve(refund)}
-                    >
-                      登记线下退款收口
-                    </button>
-                    {refund.providerStatus === "CLOSED" && (
-                      <button
-                        type="button"
-                        className="link-button"
-                        disabled={!canVerify || blocked}
-                        onClick={() => openCancelRefund(refund)}
-                      >
-                        取消零出金退款
-                      </button>
-                    )}
-                    {selfRequestedBlocked && (
-                      <small className="warning-text finance-refund-review-hint">
-                        本人发起的退款需另一位财务复核
-                      </small>
-                    )}
-                  </>
-                ) : actionable ? (
-                  <>
-                    <button
-                      type="button"
-                      className="link-button link-green"
-                      disabled={Boolean(disabledReason)}
-                      title={disabledReason}
-                      onClick={() => openRefundAction(refund)}
-                    >
-                      {isWechat
-                        ? health?.wechatPaySimulator
-                          ? "执行模拟微信退款"
-                          : "执行微信退款"
-                        : "确认退款完成"}
-                    </button>
-                    {refund.state === "REQUESTED" && (
-                      <button
-                        type="button"
-                        className="link-button"
-                        disabled={!canVerify || blocked}
-                        onClick={() => openCancelRefund(refund)}
-                      >
-                        取消退款单
-                      </button>
-                    )}
-                    {selfRequestedBlocked && (
-                      <small className="warning-text finance-refund-review-hint">
-                        本人发起的退款需另一位财务复核
-                      </small>
-                    )}
-                  </>
-                ) : (
-                  <span className="muted-text">—</span>
-                )}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      {visibleRefunds.length === 0 && (
-        <EmptyState
-          title="暂无退款单记录"
-          desc="售后审核通过并生成退款申请单后将在此展示"
-        />
-      )}
+      <ConsoleTableCard<PlatformRefundItem>
+        columns={columns}
+        dataSource={visibleRefunds}
+        rowKey="id"
+        loading={loading}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={onLoadMore}
+        emptyTitle="暂无退款单记录"
+        emptyDescription="售后审核通过并生成退款申请单后将在此展示"
+      />
 
       <RefundConfirmAndCancelModals
+        userId={userId}
         refundModal={refundModal}
         cancelModal={cancelModal}
         merchantNames={merchantNames}
         health={health}
         onCloseRefund={() => setRefundModal(null)}
         onCloseCancel={() => setCancelModal(null)}
-        onMutated={onMutated}
+        onFinanceMutated={onFinanceMutated}
         onNotify={onNotify}
       />
 
       <AbnormalRefundResolveModal
+        userId={userId}
         target={abnormalModal}
         merchantNames={merchantNames}
         onClose={() => setAbnormalModal(null)}
-        onSubmitResolve={handleAbnormalResolveSubmit}
+        onFinanceMutated={onFinanceMutated}
         onNotify={onNotify}
       />
     </>

@@ -1,27 +1,39 @@
 import { useState, type FormEvent } from "react";
-import { ModalDialog } from "../../../components/Overlays";
-import { Icon } from "../../../components/ui";
+import { Alert, Button, DatePicker, Input, Modal, Select, Space } from "antd";
+import dayjs from "dayjs";
 import { formatFinanceMerchantOptionLabel } from "../../../domain/financeMerchant";
-import { api } from "../../../services/api";
+import { useReconcileStatementMutation } from "../../../queries/financeQueries";
+import { formatClientError } from "../../../services/httpClient";
 import type {
   PlatformPaymentItem,
-  PlatformReconciliationItem,
   PlatformRefundItem,
   ToastMessage,
 } from "../../../types";
-import { useFinanceWriteGuard } from "../../../utils/useFinanceWriteGuard";
 import {
   buildPrefillReconcileRows,
   createBlankReconcileRow,
   createInitialReconcileHeader,
-  isRowTouched,
   validateReconcileSubmission,
   type EditableStatementRow,
   type ReconEntryType,
   type ReconcileHeaderState,
 } from "./reconcileStatementModel";
 
+const CHANNEL_OPTIONS = [
+  { label: "全部渠道", value: "" },
+  { label: "微信支付 (WECHAT)", value: "WECHAT" },
+  { label: "对公银行转账 (BANK)", value: "BANK" },
+  { label: "测试通道 (TEST)", value: "TEST" },
+];
+
+const ENTRY_TYPE_OPTIONS: Array<{ label: string; value: ReconEntryType }> = [
+  { label: "收款流水", value: "PAYMENT" },
+  { label: "退款流水", value: "REFUND" },
+  { label: "汇总对账", value: "SUMMARY" },
+];
+
 export function ReconcileStatementModal({
+  userId,
   knownMerchantIds,
   merchantNames,
   payments,
@@ -30,12 +42,13 @@ export function ReconcileStatementModal({
   onCompleted,
   onNotify,
 }: {
+  userId?: string;
   knownMerchantIds: string[];
   merchantNames: Map<string, string>;
   payments: PlatformPaymentItem[];
   refunds?: PlatformRefundItem[];
   onClose: () => void;
-  onCompleted: () => Promise<void>;
+  onCompleted: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [header, setHeader] = useState<ReconcileHeaderState>(() =>
@@ -44,20 +57,25 @@ export function ReconcileStatementModal({
   const [reconRows, setReconRows] = useState<EditableStatementRow[]>(() => [
     createBlankReconcileRow("PAYMENT"),
   ]);
-  const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
-  const { runExclusive } = useFinanceWriteGuard();
 
   const updateHeader = (patch: Partial<ReconcileHeaderState>) =>
     setHeader((prev) => ({ ...prev, ...patch }));
 
-  const isDirty =
-    Boolean(
-      header.periodStart ||
-        header.periodEnd ||
-        header.channel ||
-        header.payeeRef.trim(),
-    ) || reconRows.some(isRowTouched);
+  const reconcileMutation = useReconcileStatementMutation(userId, {
+    onSuccess: (result) => {
+      onCompleted();
+      onNotify(
+        result.mismatches.length === 0
+          ? `对账核对完成（核对 ${result.comparedRows} 笔，账实一致）`
+          : `对账发现 ${result.mismatches.length} 项差异，请点击「查看明细」核查`,
+        result.mismatches.length === 0 ? "success" : "warning",
+      );
+      onClose();
+    },
+    onError: (cause) =>
+      setModalError(formatClientError(cause, "platform", "对账提交失败")),
+  });
 
   const prefillReconcileFromSucceeded = () => {
     const result = buildPrefillReconcileRows(header, payments, refunds);
@@ -79,124 +97,163 @@ export function ReconcileStatementModal({
       return;
     }
     setModalError("");
-    void runExclusive(
-      setActionBusy,
-      async ({ isMounted }) => {
-        const result = await api.runCommand<
-          "finance.reconcile",
-          PlatformReconciliationItem
-        >("finance.reconcile", checked.payload);
-        if (!isMounted()) return;
-        await onCompleted();
-        if (!isMounted()) return;
-        onNotify(
-          result.mismatches.length === 0
-            ? `对账核对完成（核对 ${result.comparedRows} 笔，账实一致）`
-            : `对账发现 ${result.mismatches.length} 项差异，请点击「查看明细」核查`,
-          result.mismatches.length === 0 ? "success" : "warning",
-        );
-        onClose();
-      },
-      (cause) =>
-        setModalError(cause instanceof Error ? cause.message : "对账提交失败"),
-    );
+    reconcileMutation.submit(checked.payload);
   };
 
+  const parsedStart =
+    header.periodStart && dayjs(header.periodStart).isValid()
+      ? dayjs(header.periodStart)
+      : null;
+  const parsedEnd =
+    header.periodEnd && dayjs(header.periodEnd).isValid()
+      ? dayjs(header.periodEnd)
+      : null;
+
   return (
-    <ModalDialog
+    <Modal
       open
-      width="lg"
+      width={880}
+      destroyOnHidden
+      mask={{ closable: !reconcileMutation.isPending }}
+      closable={!reconcileMutation.isPending}
+      onCancel={() => !reconcileMutation.isPending && onClose()}
       title="发起渠道账单核对"
-      dirty={isDirty}
-      busy={actionBusy}
-      onClose={onClose}
+      footer={
+        <Space>
+          <Button disabled={reconcileMutation.isPending} onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            type="primary"
+            htmlType="submit"
+            form="reconcile-statement-form"
+            loading={reconcileMutation.isPending}
+          >
+            {reconcileMutation.isPending ? "比对中…" : "提交对账核对"}
+          </Button>
+        </Space>
+      }
     >
-      <form onSubmit={submitReconcile}>
-        <div className="form-grid">
-          <label className="form-field">
-            <span>
-              对账商家 <em>*</em>
+      <form
+        id="reconcile-statement-form"
+        onSubmit={submitReconcile}
+        className="space-y-4 pt-1"
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              对账商家 <em className="not-italic text-status-danger">*</em>
             </span>
             {knownMerchantIds.length > 0 ? (
-              <select
+              <Select
+                aria-label="对账商家"
                 value={header.merchantId}
-                onChange={(e) => updateHeader({ merchantId: e.target.value })}
-              >
-                {knownMerchantIds.map((id) => (
-                  <option key={id} value={id}>
-                    {formatFinanceMerchantOptionLabel(id, merchantNames)}
-                  </option>
-                ))}
-              </select>
+                onChange={(merchantId) => updateHeader({ merchantId })}
+                options={knownMerchantIds.map((id) => ({
+                  label: formatFinanceMerchantOptionLabel(id, merchantNames),
+                  value: id,
+                }))}
+                className="w-full"
+              />
             ) : (
-              <input
+              <Input
                 value={header.merchantId}
                 onChange={(e) => updateHeader({ merchantId: e.target.value })}
                 placeholder="请输入对账商家编号"
+                aria-label="对账商家编号"
               />
             )}
-          </label>
-          <label className="form-field">
-            <span>
-              外部对账单批次号 <em>*</em>
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              外部对账单批次号{" "}
+              <em className="not-italic text-status-danger">*</em>
             </span>
-            <input
+            <Input
               value={header.sourceRef}
               onChange={(e) => updateHeader({ sourceRef: e.target.value })}
               placeholder="例如：WX-STATEMENT-20261126"
+              aria-label="外部对账单批次号"
             />
           </label>
-          <label className="form-field">
-            <span>账期开始（北京时间，可选，最长 35 天）</span>
-            <input
-              type="datetime-local"
-              value={header.periodStart}
-              onChange={(e) => updateHeader({ periodStart: e.target.value })}
+
+          <div className="space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              账期开始（北京时间，可选，最长 35 天）
+            </span>
+            <DatePicker
+              showTime={{ format: "HH:mm" }}
+              format="YYYY-MM-DD HH:mm"
+              value={parsedStart}
+              onChange={(nextDate) =>
+                updateHeader({
+                  periodStart:
+                    nextDate && !Array.isArray(nextDate)
+                      ? nextDate.format("YYYY-MM-DDTHH:mm")
+                      : "",
+                })
+              }
+              className="w-full"
             />
-          </label>
-          <label className="form-field">
-            <span>账期结束（北京时间，可选，不含结束点）</span>
-            <input
-              type="datetime-local"
-              value={header.periodEnd}
-              onChange={(e) => updateHeader({ periodEnd: e.target.value })}
+          </div>
+
+          <div className="space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              账期结束（北京时间，可选，不含结束点）
+            </span>
+            <DatePicker
+              showTime={{ format: "HH:mm" }}
+              format="YYYY-MM-DD HH:mm"
+              value={parsedEnd}
+              onChange={(nextDate) =>
+                updateHeader({
+                  periodEnd:
+                    nextDate && !Array.isArray(nextDate)
+                      ? nextDate.format("YYYY-MM-DDTHH:mm")
+                      : "",
+                })
+              }
+              className="w-full"
             />
-          </label>
-          <label className="form-field">
-            <span>对账渠道（可选）</span>
-            <select
+          </div>
+
+          <div className="space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              对账渠道（可选）
+            </span>
+            <Select
+              aria-label="对账渠道"
               value={header.channel}
-              onChange={(e) => updateHeader({ channel: e.target.value })}
-            >
-              <option value="">全部渠道</option>
-              <option value="WECHAT">微信支付 (WECHAT)</option>
-              <option value="BANK">对公银行转账 (BANK)</option>
-              <option value="TEST">测试通道 (TEST)</option>
-            </select>
-          </label>
-          <label className="form-field">
-            <span>收款账户引用（可选）</span>
-            <input
+              onChange={(channel) => updateHeader({ channel })}
+              options={CHANNEL_OPTIONS}
+              className="w-full"
+            />
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-dense font-medium text-ink-secondary">
+              收款账户引用（可选）
+            </span>
+            <Input
               value={header.payeeRef}
               onChange={(e) => updateHeader({ payeeRef: e.target.value })}
               placeholder="限定收款商户号或银行账户引用"
+              aria-label="收款账户引用"
             />
           </label>
         </div>
 
-        <div className="form-section-title row-title">
-          <span>外部账单收退款明细</span>
-          <div className="row-actions">
-            <button
-              type="button"
-              className="link-button"
-              onClick={prefillReconcileFromSucceeded}
-            >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+          <span className="text-console font-semibold text-ink-primary">
+            外部账单收退款明细
+          </span>
+          <Space wrap size={6}>
+            <Button size="small" onClick={prefillReconcileFromSucceeded}>
               一键导入已入账流水
-            </button>
-            <button
-              type="button"
-              className="link-button link-blue"
+            </Button>
+            <Button
+              size="small"
               onClick={() =>
                 setReconRows((prev) => [
                   ...prev,
@@ -205,10 +262,9 @@ export function ReconcileStatementModal({
               }
             >
               + 新增收款行
-            </button>
-            <button
-              type="button"
-              className="link-button link-blue"
+            </Button>
+            <Button
+              size="small"
               onClick={() =>
                 setReconRows((prev) => [
                   ...prev,
@@ -217,94 +273,100 @@ export function ReconcileStatementModal({
               }
             >
               + 新增退款行
-            </button>
-          </div>
+            </Button>
+          </Space>
         </div>
 
-        <div className="tier-table">
-          <div className="tier-row tier-head recon-statement-row">
-            <span>流水类型</span>
-            <span>渠道交易流水号</span>
-            <span>渠道退款单号</span>
-            <span>实收金额（元）</span>
-            <span>已退金额（元）</span>
-          </div>
+        <div className="space-y-2 rounded-lg border border-line bg-canvas-subtle p-3">
           {reconRows.map((row, idx) => (
-            <div className="tier-row recon-statement-row" key={idx}>
-              <select
-                value={row.entryType}
-                onChange={(e) => {
-                  const nextType = e.target.value as ReconEntryType;
-                  setReconRows((prev) =>
-                    prev.map((item, i) =>
-                      i === idx
-                        ? {
-                            ...item,
-                            entryType: nextType,
-                            paidYuan:
-                              nextType === "REFUND" ? "0" : item.paidYuan,
-                            refundedYuan:
-                              nextType === "PAYMENT" ? "0" : item.refundedYuan,
-                          }
-                        : item,
-                    ),
-                  );
-                }}
-              >
-                <option value="PAYMENT">收款流水</option>
-                <option value="REFUND">退款流水</option>
-                <option value="SUMMARY">汇总对账</option>
-              </select>
-              <input
-                value={row.providerTradeNo}
-                onChange={(e) =>
-                  setReconRows((prev) =>
-                    prev.map((item, i) =>
-                      i === idx
-                        ? { ...item, providerTradeNo: e.target.value }
-                        : item,
-                    ),
-                  )
-                }
-                placeholder={
-                  row.entryType === "REFUND"
-                    ? "原交易单号（可选）"
-                    : "填写渠道交易流水号"
-                }
-              />
-              <input
-                value={row.providerRefundNo}
-                disabled={row.entryType === "PAYMENT"}
-                onChange={(e) =>
-                  setReconRows((prev) =>
-                    prev.map((item, i) =>
-                      i === idx
-                        ? { ...item, providerRefundNo: e.target.value }
-                        : item,
-                    ),
-                  )
-                }
-                placeholder={
-                  row.entryType === "PAYMENT"
-                    ? "收款行无需填写"
-                    : "填写渠道退款单号"
-                }
-              />
-              <input
-                value={row.paidYuan}
-                disabled={row.entryType === "REFUND"}
-                onChange={(e) =>
-                  setReconRows((prev) =>
-                    prev.map((item, i) =>
-                      i === idx ? { ...item, paidYuan: e.target.value } : item,
-                    ),
-                  )
-                }
-                placeholder="0.00"
-              />
-              <div className="row-actions">
-                <input
-                  className="flex-1"
+            <div
+              key={idx}
+              className="grid grid-cols-1 gap-2 sm:grid-cols-12 items-center"
+            >
+              <div className="sm:col-span-2">
+                <Select<ReconEntryType>
+                  aria-label={`流水类型-${idx + 1}`}
+                  value={row.entryType}
+                  options={ENTRY_TYPE_OPTIONS}
+                  className="w-full"
+                  onChange={(nextType) =>
+                    setReconRows((prev) =>
+                      prev.map((item, i) =>
+                        i === idx
+                          ? {
+                              ...item,
+                              entryType: nextType,
+                              paidYuan:
+                                nextType === "REFUND" ? "0" : item.paidYuan,
+                              refundedYuan:
+                                nextType === "PAYMENT"
+                                  ? "0"
+                                  : item.refundedYuan,
+                            }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <Input
+                  value={row.providerTradeNo}
+                  onChange={(e) =>
+                    setReconRows((prev) =>
+                      prev.map((item, i) =>
+                        i === idx
+                          ? { ...item, providerTradeNo: e.target.value }
+                          : item,
+                      ),
+                    )
+                  }
+                  placeholder={
+                    row.entryType === "REFUND"
+                      ? "原交易单号（可选）"
+                      : "填写渠道交易流水号"
+                  }
+                  aria-label={`渠道交易流水号-${idx + 1}`}
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <Input
+                  value={row.providerRefundNo}
+                  disabled={row.entryType === "PAYMENT"}
+                  onChange={(e) =>
+                    setReconRows((prev) =>
+                      prev.map((item, i) =>
+                        i === idx
+                          ? { ...item, providerRefundNo: e.target.value }
+                          : item,
+                      ),
+                    )
+                  }
+                  placeholder={
+                    row.entryType === "PAYMENT"
+                      ? "收款行无需填写"
+                      : "填写渠道退款单号"
+                  }
+                  aria-label={`渠道退款单号-${idx + 1}`}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Input
+                  value={row.paidYuan}
+                  disabled={row.entryType === "REFUND"}
+                  onChange={(e) =>
+                    setReconRows((prev) =>
+                      prev.map((item, i) =>
+                        i === idx ? { ...item, paidYuan: e.target.value } : item,
+                      ),
+                    )
+                  }
+                  placeholder="实收 0.00"
+                  aria-label={`实收金额-${idx + 1}`}
+                />
+              </div>
+              <div className="sm:col-span-2 flex items-center gap-1.5">
+                <Input
                   value={row.refundedYuan}
                   disabled={row.entryType === "PAYMENT"}
                   onChange={(e) =>
@@ -316,52 +378,33 @@ export function ReconcileStatementModal({
                       ),
                     )
                   }
-                  placeholder="0.00"
+                  placeholder="已退 0.00"
+                  aria-label={`已退金额-${idx + 1}`}
                 />
                 {reconRows.length > 0 && (
-                  <button
-                    type="button"
-                    className="link-button link-red"
+                  <Button
+                    size="small"
+                    danger
+                    type="link"
                     onClick={() =>
                       setReconRows((prev) => prev.filter((_, i) => i !== idx))
                     }
                   >
                     删除
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>
           ))}
           {reconRows.length === 0 && (
-            <div className="empty-inline compact-empty">
+            <div className="py-3 text-center text-dense text-ink-muted">
               当前无外部流水明细，提交后将核查所选账期与渠道内是否存在未登记在账单中的本地收退款单。
             </div>
           )}
         </div>
-        {modalError && (
-          <div className="form-error">
-            <Icon name="alert" size={15} />
-            <span>{modalError}</span>
-          </div>
-        )}
-        <div className="modal-form-actions">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={actionBusy}
-            onClick={onClose}
-          >
-            取消
-          </button>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={actionBusy}
-          >
-            {actionBusy ? "比对中…" : "提交对账核对"}
-          </button>
-        </div>
+
+        {modalError && <Alert type="error" showIcon title={modalError} />}
       </form>
-    </ModalDialog>
+    </Modal>
   );
 }
