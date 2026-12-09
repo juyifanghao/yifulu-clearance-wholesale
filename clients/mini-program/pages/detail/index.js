@@ -16,6 +16,7 @@ const {
   isPrecheckSoldOut,
   resolveAppointmentIso,
 } = require("../../utils/detailModel");
+const { addDetailListingToCart } = require("../../utils/cartBadge");
 const { api, run, form } = ui;
 
 Page({
@@ -365,20 +366,16 @@ Page({
       return Promise.resolve();
     }
     return this.runAvailabilityGuarded(async () => {
-      const nextCart = await api.command("cart.batchChange", {
-        items: [
-          {
-            listingId: this.data.id,
-            delta: Number(this.data.qty),
-            selected: true,
-          },
-        ],
+      const item = Object.assign({}, this.data.item, {
+        id: this.data.id,
+        unitText: this.data.unitText,
       });
-      const cartCount = ui.syncCartBadge(nextCart);
-      this.setData({ sheetOpen: false, cartCount });
-      if (typeof wx.showToast === "function") {
-        wx.showToast({ title: "已加入进货车", icon: "success" });
-      }
+      const res = await addDetailListingToCart(item, Number(this.data.qty));
+      this.setData(
+        res.maxStock
+          ? { sheetOpen: false }
+          : { sheetOpen: false, cartCount: res.cartCount },
+      );
     });
   },
   inquire() {

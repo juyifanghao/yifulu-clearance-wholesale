@@ -1,5 +1,21 @@
 const ui = require("../../utils/ui");
+const {
+  isValidPurchaseQuantity,
+  maxValidPurchaseQuantity,
+  alignPurchaseQuantity,
+} = require("../../utils/catalog");
 const { api, run } = ui;
+
+const UNAVAILABLE_STATUSES = [
+  "UNPUBLISHED",
+  "MERCHANT_INACTIVE",
+  "SCENE_NOT_ENABLED",
+  "SELLER_TYPE_NOT_ENABLED",
+  "CATEGORY_NOT_ALLOWED",
+  "SUPPLIER_DISABLED",
+];
+const DELIVERY_CONFLICT_HINT =
+  "所选商品配送方式冲突（仅快递与仅自提不可合单），请分批勾选结算";
 
 function formatMixed(p) {
   if (p.unitConflict) {
@@ -47,23 +63,39 @@ function formatMixed(p) {
   };
 }
 
-function computeQuickFix(line, minQty, stepQty, unit) {
+function computeQuickFix(line, minQty, stepQty, unit, waived) {
   const code = line.statusCode || "OK";
   const avail = line.available;
+  const minOrderQty = Math.max(1, Number(line.minOrderQty) || minQty || 1);
   if (code === "BELOW_MINIMUM") {
-    const target = line.minOrderQty || minQty || 1;
-    if (avail === undefined || avail === null || avail >= target) {
+    const target = minOrderQty;
+    if (
+      target !== line.quantity &&
+      (avail === undefined || avail === null || avail >= target)
+    ) {
       return { fixQty: target, fixLabel: "调整至 " + target + unit };
     }
   }
   if (code === "INVALID_PURCHASE_STEP") {
-    const target = ui.stepQuantity(line.quantity, 1, minQty, stepQty, avail);
+    if (
+      isValidPurchaseQuantity(line.quantity, minOrderQty, stepQty, waived) &&
+      (avail === undefined || avail === null || line.quantity <= avail)
+    ) {
+      return { fixQty: 0, fixLabel: "" };
+    }
+    const target = alignPurchaseQuantity(
+      line.quantity,
+      minOrderQty,
+      stepQty,
+      avail,
+      waived,
+    );
     if (target > 0 && target !== line.quantity) {
       return { fixQty: target, fixLabel: "调整至 " + target + unit };
     }
   }
   if (code === "OUT_OF_STOCK" && avail !== undefined && avail >= minQty) {
-    const target = minQty + Math.floor((avail - minQty) / stepQty) * stepQty;
+    const target = maxValidPurchaseQuantity(avail, minOrderQty, stepQty, waived);
     if (target > 0 && target !== line.quantity) {
       return { fixQty: target, fixLabel: "改为最大 " + target + unit };
     }
@@ -71,9 +103,25 @@ function computeQuickFix(line, minQty, stepQty, unit) {
   return { fixQty: 0, fixLabel: "" };
 }
 
+function hasDeliveryMethodConflict(lines) {
+  let allowShip = true;
+  let allowPickup = true;
+  let hasConstraint = false;
+  for (const l of lines || []) {
+    if (!l || !l.selected || !l.openable) continue;
+    const methods = Array.isArray(l.deliveryMethods) ? l.deliveryMethods : [];
+    if (!methods.length) continue;
+    hasConstraint = true;
+    if (!methods.includes("SHIP")) allowShip = false;
+    if (!methods.includes("PICKUP")) allowPickup = false;
+  }
+  return hasConstraint && !allowShip && !allowPickup;
+}
+
 function decorateGroup(group) {
-  const mixedList = (group.mixedProgress || []).map(formatMixed);
-  const waiveSkuMinimum = (group.mixedProgress || []).some((p) =>
+  const mixedProgress = group.mixedProgress || [];
+  const mixedList = mixedProgress.map(formatMixed);
+  const waiveSkuMinimum = mixedProgress.some((p) =>
     p.skuMinimumWaived !== undefined
       ? !!p.skuMinimumWaived
       : !!(p.satisfied && p.waiveSkuMinimum),
@@ -81,28 +129,57 @@ function decorateGroup(group) {
   const lines = (group.lines || []).map((line) => {
     const statusCode = line.statusCode || "OK";
     const unit = line.unit || "件";
-    const lineWaived = Boolean(
+    const progress = line.mixedGroupId
+      ? mixedProgress.find((p) => p && p.mixedGroupId === line.mixedGroupId)
+      : null;
+    const linePolicyWaived = Boolean(
+      line.mixedGroupId &&
+        ((progress &&
+          !progress.unitConflict &&
+          (progress.waiveSkuMinimum || progress.skuMinimumWaived)) ||
+          line.waiveSkuMinimum ||
+          line.skuMinimumWaived),
+    );
+    const lineEffectiveWaived = Boolean(
       line.selected &&
         line.mixedGroupId &&
-        (group.mixedProgress || []).some(
-          (p) =>
-            p.mixedGroupId === line.mixedGroupId &&
-            (p.skuMinimumWaived !== undefined
-              ? !!p.skuMinimumWaived
-              : !!(p.satisfied && p.waiveSkuMinimum)),
-        ),
+        progress &&
+        !progress.unitConflict &&
+        (progress.skuMinimumWaived !== undefined
+          ? !!progress.skuMinimumWaived
+          : !!(progress.satisfied && progress.waiveSkuMinimum)),
     );
-    const minQty = lineWaived
-      ? line.purchaseStep || 1
-      : line.minOrderQty || 1;
-    const stepQty = line.purchaseStep || 1;
-    const fix = computeQuickFix(line, minQty, stepQty, unit);
+    const stepQty = Math.max(1, Number(line.purchaseStep) || 1);
+    const minQty = linePolicyWaived
+      ? stepQty
+      : Math.max(1, Number(line.minOrderQty) || 1);
+    const fix = computeQuickFix(
+      line,
+      minQty,
+      stepQty,
+      unit,
+      lineEffectiveWaived,
+    );
+    const openable = !UNAVAILABLE_STATUSES.includes(statusCode);
+    const canPlus =
+      line.available === undefined || line.available === null
+        ? true
+        : line.available >= minQty &&
+          ui.stepQuantity(
+            line.quantity,
+            1,
+            minQty,
+            stepQty,
+            line.available,
+          ) > line.quantity;
     return Object.assign({}, line, {
       listingId: line.listingId,
       title: line.title || "已失效商品",
       specSummary: ui.specText(line.specs),
       unit,
       selected: !!line.selected,
+      lineWaived: linePolicyWaived,
+      lineMinQty: minQty,
       hasPrice: line.unitPriceCents !== undefined && line.unitPriceCents !== null,
       unitPriceText:
         line.unitPriceCents !== undefined && line.unitPriceCents !== null
@@ -124,24 +201,23 @@ function decorateGroup(group) {
       fixQty: fix.fixQty,
       fixLabel: fix.fixLabel,
       canMinus: line.quantity > minQty,
-      canPlus:
-        line.available === undefined ||
-        line.available === null ||
-        line.quantity + stepQty <= line.available,
-      openable: ![
-        "UNPUBLISHED",
-        "MERCHANT_INACTIVE",
-        "SCENE_NOT_ENABLED",
-        "SELLER_TYPE_NOT_ENABLED",
-        "CATEGORY_NOT_ALLOWED",
-        "SUPPLIER_DISABLED",
-      ].includes(statusCode),
+      canPlus,
+      openable,
     });
   });
-  const allSelected = lines.length > 0 && lines.every((l) => l.selected);
+  const selectableLines = lines.filter((l) => l.openable);
+  const hasSelectedUnavailable = lines.some((l) => !l.openable && l.selected);
+  const allSelected =
+    selectableLines.length > 0
+      ? selectableLines.every((l) => l.selected)
+      : hasSelectedUnavailable;
+  const deliveryConflict = hasDeliveryMethodConflict(lines);
+  const canCheckout = !!group.canCheckout && !deliveryConflict;
   let checkoutHint = "";
-  if (!group.canCheckout && group.selectedCount > 0) {
-    if (group.selectedCount > 50) {
+  if (!canCheckout && group.selectedCount > 0) {
+    if (deliveryConflict) {
+      checkoutHint = DELIVERY_CONFLICT_HINT;
+    } else if (group.selectedCount > 50) {
       checkoutHint = "单笔订单最多支持结算 50 款商品，请分批结算";
     } else {
       const problem = lines.find((l) => l.selected && l.statusText);
@@ -157,9 +233,10 @@ function decorateGroup(group) {
     lines,
     mixedViews: mixedList,
     waiveSkuMinimum,
+    deliveryConflict,
     selectedCount: group.selectedCount || 0,
     selectedGoodsText: ui.money(group.selectedGoodsCents || 0),
-    canCheckout: !!group.canCheckout,
+    canCheckout,
     checkoutHint,
   };
 }
@@ -248,7 +325,9 @@ Page({
     const group = this.data.groups.find((g) => g.merchantId === merchantId);
     if (!group || !group.lines.length) return Promise.resolve();
     const nextSelected = !group.allSelected;
-    const targets = group.lines.filter((l) => l.selected !== nextSelected);
+    const targets = nextSelected
+      ? group.lines.filter((l) => l.openable && !l.selected)
+      : group.lines.filter((l) => l.selected);
     if (!targets.length) return Promise.resolve();
     let conflict = false;
     return run(this, async () => {
@@ -275,6 +354,7 @@ Page({
     const id = e.currentTarget.dataset.id;
     const found = this.findContext(id);
     if (!found) return;
+    if (!found.line.openable && !found.line.selected) return Promise.resolve();
     return this.changeLine(id, found.line.quantity, !found.line.selected);
   },
   quickFix(e) {
@@ -288,15 +368,16 @@ Page({
     const delta = Number(e.currentTarget.dataset.delta);
     const found = this.findContext(id);
     if (!found) return;
-    const { group, line } = found;
-    const minQty = group.waiveSkuMinimum
-      ? line.purchaseStep || 1
-      : line.minOrderQty || 1;
+    const { line } = found;
+    const stepQty = Math.max(1, Number(line.purchaseStep) || 1);
+    const minQty = line.lineWaived
+      ? stepQty
+      : Math.max(1, Number(line.minOrderQty) || 1);
     const nextQty = ui.stepQuantity(
       line.quantity,
       delta,
       minQty,
-      line.purchaseStep || 1,
+      stepQty,
       line.available,
     );
     if (nextQty === line.quantity) return;

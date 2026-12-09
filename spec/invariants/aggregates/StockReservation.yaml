@@ -30,57 +30,57 @@ transitions:
     trigger_type: command
     trigger: PAYMENT_CREATE
     guard: 选择对公银行转账时，按 bankVoucherUploadTtl 单调延展 expiresAt（extendDeadline）
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:109-110
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:108-109
   - from: RESERVED
     to: RESERVED
     trigger_type: command
     trigger: PAYMENT_VOUCHER
     guard: 首次提交对公银行水单时，按 bankReservationTtl 单调延展 expiresAt（extendDeadline）
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:155-156
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:153-154
   - from: RESERVED
     to: CONFIRMED
     trigger_type: internal
     trigger: PaymentCases.applyFact
     guard: 支付实收事实在订单有效支付窗内（hold.isReserved() && order.acceptsPaymentAt(paidAt)），同事务扣减 InventoryItem.onHand/reserved 并加 sold
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:410-415
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:408-413
   - from: RESERVED
     to: RELEASED
     trigger_type: internal
     trigger: PaymentCases.applyFact
     guard: 支付实收迟到（!order.acceptsPaymentAt(paidAt)）时释放预占并将订单转入 PAYMENT_EXCEPTION
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:418-422
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:416-420
   - from: RESERVED
     to: RELEASED
     trigger_type: command
     trigger: ORDER_CANCEL
     guard: 无未关闭支付单的待付订单取消时，通过 PaymentCases.cancelAndRelease 释放预占
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:474-483
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:472-481
   - from: RESERVED
     to: RELEASED
     trigger_type: command
     trigger: PAYMENT_CLOSE_UNPAID
     guard: 独立财务确认银行/测试渠道未付关闭时，释放预占并取消订单
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:466-483
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:464-481
   - from: RESERVED
     to: RELEASED
     trigger_type: job
     trigger: ReliabilityJobs.expire
     timeout_transition: true
     guard: 订单超期且无待核验银行水单/非微信待付时，经 PaymentCases.cancelAndRelease 自动释放预占并取消订单
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:474-483
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:472-481
   - from: RESERVED
     to: RELEASED
     trigger_type: job
     trigger: WechatPaymentCases.sweep
     timeout_transition: true
     guard: 微信补偿扫描（WechatPaymentCases.sweep -> WechatCompensationJob.sweep）关单并二次查单确认 CLOSED（或超过 120s 保护窗确认未创建）后经 PaymentCases.cancelAndRelease 释放预占并取消订单
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:474-483
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:472-481
   - from: RESERVED
     to: RELEASED
     trigger_type: endpoint
     trigger: WechatPaymentCases.close
     guard: 买家或平台财务主动调用微信关单接口确权未付后经 PaymentCases.cancelAndRelease 释放预占并取消订单
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:474-483
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:472-481
   - from: RESERVED
     to: RELEASED
     trigger_type: internal

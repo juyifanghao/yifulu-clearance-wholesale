@@ -35,6 +35,7 @@ export interface CheckoutNoticesAndSummaryProps {
   pricingLines: CheckoutLinePricing[];
   method: "SHIP" | "PICKUP";
   fromCart: boolean;
+  deliveryConflict?: boolean;
   previewLoading: boolean;
   submitting: boolean;
   verifyingPending: boolean;
@@ -65,6 +66,7 @@ export function CheckoutNoticesAndSummary({
   pricingLines,
   method,
   fromCart,
+  deliveryConflict = false,
   previewLoading,
   submitting,
   verifyingPending,
@@ -299,7 +301,12 @@ export function CheckoutNoticesAndSummary({
                 按原结算单重试提交
               </button>
             )}
-            <button type="button" className="sf-btn sf-btn-ghost" onClick={onClose}>
+            <button
+              type="button"
+              className="sf-btn sf-btn-ghost"
+              disabled={verifyingPending || submitting}
+              onClick={onClose}
+            >
               暂时收起（保留待确认状态）
             </button>
           </div>
@@ -367,7 +374,7 @@ export function CheckoutNoticesAndSummary({
           <button
             type="button"
             className="sf-btn sf-btn-buy-now sf-btn-submit-order"
-            disabled={submitting || previewLoading || Boolean(pendingHandle)}
+            disabled={submitting || previewLoading || Boolean(pendingHandle) || deliveryConflict}
             onClick={() =>
               primaryAction.mode === "FALLBACK_LISTING"
                 ? onFallbackToListingPrice()

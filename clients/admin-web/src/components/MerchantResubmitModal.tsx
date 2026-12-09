@@ -35,7 +35,7 @@ export function MerchantResubmitModal({
 
   if (!active) return null;
   return (
-    <div className="sf-modal-backdrop" onClick={onClose}>
+    <div className="sf-modal-backdrop sf-root" onClick={onClose}>
       <div
         ref={modalRef}
         tabIndex={-1}

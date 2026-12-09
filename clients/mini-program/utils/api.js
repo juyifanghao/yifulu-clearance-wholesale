@@ -292,10 +292,10 @@ async function all(view, extra = {}) {
   throw new Error("记录较多，仅展示近期记录");
 }
 /**
- * @param {string} purpose
- * @returns {Promise<{id: string, tempFilePath: string}>}
+ * 选择单张本地图片并完成 2MB 与 PNG/JPG 文件头前置校验（不触发任何后端写入命令）。
+ * @returns {Promise<{mediaType: string, base64: string, tempFilePath: string}>}
  */
-async function upload(purpose) {
+async function pickImage() {
   const chosen = await new Promise((resolve, reject) =>
     wx.chooseMedia({
       count: 1,
@@ -314,13 +314,28 @@ async function upload(purpose) {
   if (data[0] === 0x89 && data[1] === 0x50) mediaType = "image/png";
   else if (data[0] === 0xff && data[1] === 0xd8) mediaType = "image/jpeg";
   else throw new Error("仅支持上传 JPG 或 PNG 格式图片");
+  return {
+    mediaType,
+    base64: wx.arrayBufferToBase64(bytes),
+    tempFilePath: file.tempFilePath || "",
+  };
+}
+/**
+ * @param {string} purpose
+ * @param {{mediaType: string, base64: string, tempFilePath?: string}} [prepared]
+ * @returns {Promise<{id: string, tempFilePath: string}>}
+ */
+async function upload(purpose, prepared) {
+  const picked = prepared || (await pickImage());
   /** @type {{id: string}} */
   const uploaded = await command(
     "evidence.upload",
-    { mediaType, base64: wx.arrayBufferToBase64(bytes), purpose },
+    { mediaType: picked.mediaType, base64: picked.base64, purpose },
     "upload." + uid(),
   );
-  return Object.assign({}, uploaded, { tempFilePath: file.tempFilePath || "" });
+  return Object.assign({}, uploaded, {
+    tempFilePath: picked.tempFilePath || "",
+  });
 }
 function cachedOrderMedia(orderId, evidenceId) {
   if (!orderId || !evidenceId) return "";
@@ -404,6 +419,7 @@ module.exports = {
   requireLogin,
   loginRequired,
   all,
+  pickImage,
   upload,
   url,
   cachedOrderMedia,

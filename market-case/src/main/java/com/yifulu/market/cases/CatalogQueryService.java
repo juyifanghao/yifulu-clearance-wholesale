@@ -91,7 +91,8 @@ public final class CatalogQueryService {
             String mixedGroupId,
             boolean purchasable,
             boolean versionChanged,
-            String statusCode) implements CartLineView {}
+            String statusCode,
+            List<String> deliveryMethods) implements CartLineView {}
 
     public record MixedBatchProgressView(
             String mixedGroupId,

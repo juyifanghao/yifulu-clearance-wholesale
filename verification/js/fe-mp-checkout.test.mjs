@@ -1003,3 +1003,76 @@ test("checkout race invariant: _submitting locks edits, loadContext keeps late m
   assert.equal(p3._navCalls.length, 0, "unloaded page must not navigate");
 });
 
+test("#408 & #413 checkout detects delivery conflict, skips preview, blocks submit, and enforces maxlength", async () => {
+  const wxml = fs.readFileSync(
+    path.join(miniRoot, "pages", "checkout", "index.wxml"),
+    "utf8",
+  );
+  assert.match(wxml, /所选商品配送方式冲突（仅快递与仅自提不可合单），请返回进货单分批勾选结算/);
+  assert.match(wxml, /data-field="receiver"[^>]*maxlength="80"/);
+  assert.match(wxml, /data-field="phone"[^>]*maxlength="40"/);
+  assert.match(wxml, /data-field="address"[^>]*maxlength="500"/);
+
+  let previewCalls = 0;
+  let placeCalls = 0;
+  const page = harness.mockPage("checkout", {
+    request: async (url) => {
+      if (url === "/api/catalog/off_ship") {
+        return {
+          id: "off_ship",
+          scene: "WHOLESALE",
+          merchantId: "mer_1",
+          merchantName: "同店商贸",
+          title: "仅快递商品",
+          priceCents: 1000,
+          unit: "件",
+          deliveryMethods: ["SHIP"],
+        };
+      }
+      if (url === "/api/catalog/off_pickup") {
+        return {
+          id: "off_pickup",
+          scene: "WHOLESALE",
+          merchantId: "mer_1",
+          merchantName: "同店商贸",
+          title: "仅自提商品",
+          priceCents: 2000,
+          unit: "件",
+          deliveryMethods: ["PICKUP"],
+        };
+      }
+      if (url === "/api/shops/mer_1") {
+        return { merchantId: "mer_1", shopName: "同店商贸", sellerType: "SELF_OPERATED" };
+      }
+      throw new Error("Unexpected url " + url);
+    },
+    command: async (name) => {
+      if (name === "checkout.preview") previewCalls += 1;
+      if (name === "order.place") placeCalls += 1;
+      return sampleQuote();
+    },
+  });
+  page._storage.set("market.checkout.fromCart", true);
+  page._storage.set("market.checkout.selections", [
+    { listingId: "off_ship", quantity: 2, quotationId: "" },
+    { listingId: "off_pickup", quantity: 2, quotationId: "" },
+  ]);
+  page.setData({ receiver: "张三", phone: "13800138000", address: "杭州市西湖区" });
+
+  await page.loadContext([
+    { listingId: "off_ship", quantity: 2, quotationId: "" },
+    { listingId: "off_pickup", quantity: 2, quotationId: "" },
+  ]);
+
+  assert.equal(page.data.deliveryConflict, true);
+  assert.deepEqual(Array.from(page.data.deliveryMethods), []);
+  assert.equal(page.data.allowShip, false);
+  assert.equal(page.data.allowPickup, false);
+  assert.equal(previewCalls, 0, "deliveryConflict must skip auto checkout.preview");
+
+  await page.preview();
+  await page.submit();
+  assert.equal(previewCalls, 0, "explicit preview must stay blocked on deliveryConflict");
+  assert.equal(placeCalls, 0, "submit must stay blocked on deliveryConflict");
+});
+

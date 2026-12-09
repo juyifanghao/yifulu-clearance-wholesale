@@ -482,13 +482,20 @@ describe("cartDrawerModel 纯函数模型回归", () => {
     );
     assert.equal(
       isLineUnavailable(
-        makeLine({ statusCode: "OUT_OF_STOCK", available: 0 }),
+        makeLine({ statusCode: "OUT_OF_STOCK", purchasable: false, available: 0 }),
+      ),
+      true,
+    );
+    // 现货低于单款起批量(4)无法下调至合法数量 -> 不可用；现货(6) >= 起批量(4)可下调 -> 不锁死
+    assert.equal(
+      isLineUnavailable(
+        makeLine({ statusCode: "OUT_OF_STOCK", purchasable: false, available: 3, minOrderQty: 4 }),
       ),
       true,
     );
     assert.equal(
       isLineUnavailable(
-        makeLine({ statusCode: "OUT_OF_STOCK", available: 3 }),
+        makeLine({ statusCode: "OUT_OF_STOCK", purchasable: false, available: 6, minOrderQty: 4, quantity: 10 }),
       ),
       false,
     );
@@ -518,28 +525,40 @@ describe("cartDrawerModel 纯函数模型回归", () => {
       ],
     });
     assert.equal(minAllowedForLine(waivedGroup, mixedLine), 2);
-    // 未勾选时不得豁免单款起批量
-    assert.equal(
-      minAllowedForLine(waivedGroup, { ...mixedLine, selected: false }),
-      10,
-    );
-    // skuMinimumWaived 显式为 false 时不得豁免
-    const singleSkuGroup = makeGroup({
+    // #399: 混批支持免单款起批时，未达标或仅单款在车内也允许按步长(2)凑单
+    const poolingGroup = makeGroup({
       lines: [mixedLine],
       mixedProgress: [
         {
           mixedGroupId: "mix_a",
           thresholdType: "QUANTITY",
           minimum: 10,
-          current: 12,
-          shortfall: 0,
-          satisfied: true,
+          current: 4,
+          shortfall: 6,
+          satisfied: false,
           waiveSkuMinimum: true,
           skuMinimumWaived: false,
         },
       ],
     });
-    assert.equal(minAllowedForLine(singleSkuGroup, mixedLine), 10);
+    assert.equal(minAllowedForLine(poolingGroup, mixedLine), 2);
+    // 非免单款起批混批组仍保持单款起批量(10)
+    const nonWaiveGroup = makeGroup({
+      lines: [mixedLine],
+      mixedProgress: [
+        {
+          mixedGroupId: "mix_a",
+          thresholdType: "QUANTITY",
+          minimum: 10,
+          current: 4,
+          shortfall: 6,
+          satisfied: false,
+          waiveSkuMinimum: false,
+          skuMinimumWaived: false,
+        },
+      ],
+    });
+    assert.equal(minAllowedForLine(nonWaiveGroup, mixedLine), 10);
 
     assert.equal(computeNextSteppedQty(waivedGroup, mixedLine, "4", 1), 6);
     assert.equal(computeNextSteppedQty(waivedGroup, mixedLine, "12", 1), 12);
@@ -970,3 +989,5 @@ describe("CartDrawer 与 BuyerAddressBookPanel 交互回归", () => {
     );
   });
 });
+
+import "./fe-cart-b04-issues.test.mjs";

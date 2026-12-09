@@ -8,7 +8,6 @@ import type {
   BuyerOrderBucket,
   BuyerShipment,
   CheckoutSelection,
-  InvoiceRequestItem,
   TrackingResultView,
 } from "./storefrontTypes";
 import {
@@ -80,8 +79,9 @@ export function BuyerCenterView({
   onDataChanged?: () => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
-  const { nextEpoch, isCurrent } = useRequestEpoch(userId ?? "buyer-center");
-  const [loadStatus, setLoadStatus] = useState({ loading: true, error: "" });
+  const tabInstanceKey = userId ?? "buyer-center";
+  const { nextEpoch, isCurrent } = useRequestEpoch(tabInstanceKey);
+  const [loadStatus, setLoadStatus] = useState({ loading: true, error: "", loadedKey: "" });
   const [datasets, setDatasets] = useState<BuyerCenterDatasets>(INITIAL_DATASETS);
   const [queryErrors, setQueryErrors] = useState<BuyerCenterQueryErrors>(INITIAL_QUERY_ERRORS);
   const [pickupCodes, setPickupCodes] = useState<Record<string, string>>({});
@@ -160,7 +160,7 @@ export function BuyerCenterView({
 
   const loadAll = useCallback(async () => {
     const { epoch } = nextEpoch();
-    setLoadStatus({ loading: true, error: "" });
+    setLoadStatus({ loading: true, error: "", loadedKey: "" });
     setPickupCodes({});
     try {
       await loadBuyerCenterSnapshot({
@@ -185,10 +185,10 @@ export function BuyerCenterView({
       }));
     } finally {
       if (isCurrent(epoch)) {
-        setLoadStatus((prev) => ({ ...prev, loading: false }));
+        setLoadStatus((prev) => ({ ...prev, loading: false, loadedKey: tabInstanceKey }));
       }
     }
-  }, [isCurrent, nextEpoch]);
+  }, [isCurrent, nextEpoch, tabInstanceKey]);
 
   useEffect(() => {
     void loadAll();
@@ -234,28 +234,11 @@ export function BuyerCenterView({
     }
   }, []);
 
-  const paymentByOrderId = useMemo(
-    () => buildPaymentByOrderMap(payments),
-    [payments],
-  );
-  const latestVoucherByOrderId = useMemo(
-    () => buildLatestVoucherByOrderMap(payments, vouchers),
-    [payments, vouchers],
-  );
-  const bucketCounts = useMemo(
-    () => computeOrderBucketCounts(orders, paymentByOrderId),
-    [orders, paymentByOrderId],
-  );
-  const ordersById = useMemo(() => {
-    const map = new Map<string, BuyerOrder>();
-    for (const order of orders) map.set(order.id, order);
-    return map;
-  }, [orders]);
-  const invoicesByOrder = useMemo(() => {
-    const map = new Map<string, InvoiceRequestItem>();
-    for (const inv of invoices) map.set(inv.orderId, inv);
-    return map;
-  }, [invoices]);
+  const paymentByOrderId = useMemo(() => buildPaymentByOrderMap(payments), [payments]);
+  const latestVoucherByOrderId = useMemo(() => buildLatestVoucherByOrderMap(payments, vouchers), [payments, vouchers]);
+  const bucketCounts = useMemo(() => computeOrderBucketCounts(orders, paymentByOrderId), [orders, paymentByOrderId]);
+  const ordersById = useMemo(() => new Map(orders.map((order) => [order.id, order])), [orders]);
+  const invoicesByOrder = useMemo(() => new Map(invoices.map((inv) => [inv.orderId, inv])), [invoices]);
 
   useEffect(() => {
     setQuoteNowMs(Date.now());
@@ -284,7 +267,13 @@ export function BuyerCenterView({
     appointments,
     quoteNowMs,
   );
-  const tabInstanceKey = userId ?? "buyer-center";
+  const hasHistoricalInquiries = quotes.length > 0 || appointments.length > 0;
+  const readyForCurrentUser = !loading && loadStatus.loadedKey === tabInstanceKey;
+  useEffect(() => {
+    if (!capabilities.clearanceEnabled && readyForCurrentUser && activeTab === "quotes" && !hasHistoricalInquiries) {
+      onTabChange("orders");
+    }
+  }, [activeTab, capabilities.clearanceEnabled, hasHistoricalInquiries, onTabChange, readyForCurrentUser]);
 
   return (
     <div className="sf-buyer-center sf-container">
@@ -310,7 +299,7 @@ export function BuyerCenterView({
       <div className="sf-center-layout">
         <BuyerCenterNav
           activeTab={activeTab}
-          clearanceEnabled={capabilities.clearanceEnabled || activeTab === "quotes"}
+          clearanceEnabled={capabilities.clearanceEnabled || hasHistoricalInquiries}
           pendingOrdersCount={
             bucketCounts.PENDING_PAY +
             bucketCounts.PENDING_RECEIVE +
@@ -368,6 +357,7 @@ export function BuyerCenterView({
               <BuyerInquiriesTab
                 key={tabInstanceKey}
                 actionGateRef={actionGateRef}
+                clearanceEnabled={capabilities.clearanceEnabled}
                 initialInquirySubTab={initialInquirySubTab}
                 quotes={quotes}
                 appointments={appointments}

@@ -245,6 +245,137 @@ function quantityHint(qty, min, step, available, unit) {
   return "";
 }
 
+/**
+ * 校验数量是否满足起批量与步长规则；免单款起批时遵循单调规则：
+ * 既允许 step 的整数倍，也保留原起批量 + step 整数倍。
+ * @param {number} qty
+ * @param {number} minOrderQty
+ * @param {number} purchaseStep
+ * @param {boolean} [waived]
+ * @returns {boolean}
+ */
+function isValidPurchaseQuantity(qty, minOrderQty, purchaseStep, waived) {
+  const q = Number(qty);
+  const min = Math.max(1, Number(minOrderQty) || 1);
+  const step = Math.max(1, Number(purchaseStep) || 1);
+  if (!Number.isInteger(q) || q <= 0) return false;
+  if (q >= min && (q - min) % step === 0) return true;
+  if (waived && q >= step && q % step === 0) return true;
+  return false;
+}
+
+/**
+ * 在不超过 max 的前提下，返回满足起批量/步长规则的最大合法数量；无合法解时返回 0。
+ * @param {number | null | undefined} max
+ * @param {number} minOrderQty
+ * @param {number} purchaseStep
+ * @param {boolean} [waived]
+ * @returns {number}
+ */
+function maxValidPurchaseQuantity(max, minOrderQty, purchaseStep, waived) {
+  if (max === undefined || max === null) return 0;
+  const hi = Math.floor(Number(max));
+  const min = Math.max(1, Number(minOrderQty) || 1);
+  const step = Math.max(1, Number(purchaseStep) || 1);
+  if (!Number.isFinite(hi) || hi <= 0) return 0;
+  let best = 0;
+  if (hi >= min) {
+    best = Math.max(best, min + Math.floor((hi - min) / step) * step);
+  }
+  if (waived && hi >= step) {
+    best = Math.max(best, Math.floor(hi / step) * step);
+  }
+  return best;
+}
+
+/**
+ * 向上对齐至最近的合法采购数量；若超过库存上限则向下截断至最大合法库存，若当前已合法返回原值。
+ * @param {number} qty
+ * @param {number} minOrderQty
+ * @param {number} purchaseStep
+ * @param {number | null | undefined} [max]
+ * @param {boolean} [waived]
+ * @returns {number}
+ */
+function alignPurchaseQuantity(qty, minOrderQty, purchaseStep, max, waived) {
+  const q = Math.floor(Number(qty) || 0);
+  const min = Math.max(1, Number(minOrderQty) || 1);
+  const step = Math.max(1, Number(purchaseStep) || 1);
+  const hasMax =
+    max !== undefined && max !== null && Number.isFinite(Number(max));
+  const hi = hasMax ? Math.floor(Number(max)) : Infinity;
+  if (isValidPurchaseQuantity(q, min, step, waived) && q <= hi) {
+    return q;
+  }
+  const candidates = [];
+  const reg = q <= min ? min : min + Math.ceil((q - min) / step) * step;
+  candidates.push(reg);
+  if (waived) {
+    const wv = q <= step ? step : Math.ceil(q / step) * step;
+    candidates.push(wv);
+  }
+  candidates.sort((a, b) => a - b);
+  const fitting = candidates.find((c) => c <= hi);
+  if (fitting !== undefined) return fitting;
+  return hasMax
+    ? maxValidPurchaseQuantity(hi, min, step, waived)
+    : candidates[0];
+}
+
+/**
+ * 判断批发商品是否适用店铺混批免单款起批策略（含按件数混批时的单位一致性校验）。
+ * @param {any} item
+ * @returns {boolean}
+ */
+function isWholesalePolicyWaived(item) {
+  if (!item || item.scene !== "WHOLESALE") return false;
+  const policy = item.mixedPolicy;
+  if (!policy || !policy.enabled || !policy.waiveSkuMinimum) return false;
+  if (
+    policy.thresholdType === "QUANTITY" &&
+    policy.quantityUnit &&
+    item.unit &&
+    String(policy.quantityUnit).trim() !== String(item.unit).trim()
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 详情页重复加购增量计算：若进货车已有该商品，将合并后的目标数量向上对齐至最近合法步长，
+ * 并受限于可售库存上限，避免奇步长批发品累加后触发 422 INVALID_PURCHASE_STEP。
+ * @param {any} item
+ * @param {number} requestedQty
+ * @param {number} existingQty
+ * @returns {{ status: "ADD" | "MAX_STOCK", delta: number, targetQty: number, adjusted: boolean }}
+ */
+function resolveCartAddDelta(item, requestedQty, existingQty) {
+  const addQty = Math.max(1, Math.floor(Number(requestedQty) || 1));
+  const curQty = Math.max(0, Math.floor(Number(existingQty) || 0));
+  if (curQty <= 0) {
+    return { status: "ADD", delta: addQty, targetQty: addQty, adjusted: false };
+  }
+  const min = Math.max(1, Number(item && item.minOrderQty) || 1);
+  const step = Math.max(1, Number(item && item.purchaseStep) || 1);
+  const waived = isWholesalePolicyWaived(item);
+  const avail =
+    item && item.available !== undefined && item.available !== null
+      ? Number(item.available)
+      : null;
+  const desired = curQty + addQty;
+  const target = alignPurchaseQuantity(desired, min, step, avail, waived);
+  if (target <= curQty) {
+    return { status: "MAX_STOCK", delta: 0, targetQty: curQty, adjusted: false };
+  }
+  return {
+    status: "ADD",
+    delta: target - curQty,
+    targetQty: target,
+    adjusted: target !== desired,
+  };
+}
+
 module.exports = {
   specText,
   matchedTier,
@@ -255,4 +386,9 @@ module.exports = {
   specModel,
   stepQuantity,
   quantityHint,
+  isValidPurchaseQuantity,
+  maxValidPurchaseQuantity,
+  alignPurchaseQuantity,
+  isWholesalePolicyWaived,
+  resolveCartAddDelta,
 };

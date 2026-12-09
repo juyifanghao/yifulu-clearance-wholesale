@@ -615,3 +615,115 @@ test("order pay() trusts authoritative /api/wechat/query SUCCEEDED over client c
   assert.equal(settledPage.data.error, "");
   assert.equal(settledLoads, 1);
 });
+
+test("#409 & #410 order voucher pre-validates note and image before payment.create and blocks expired orders", async () => {
+  const wxml = fs.readFileSync(
+    path.join(miniRoot, "pages", "order", "index.wxml"),
+    "utf8",
+  );
+  assert.match(wxml, /bindinput="onPayerNote"[^>]*maxlength="500"/);
+  assert.match(wxml, /订单支付时效已截止，请重新下单/);
+  assert.match(wxml, /bindtap="pay"[^>]*disabled="\{\{busy \|\| order\.payExpired\}\}"/);
+  assert.match(wxml, /bindtap="voucher"[^>]*disabled="\{\{busy \|\| order\.payExpired\}\}"/);
+
+  const trace = [];
+  let pickBehavior = "CANCEL";
+  let failVoucher = false;
+  let loadCount = 0;
+  const page = harness.mockPage(
+    "order",
+    {
+      pickImage: async () => {
+        trace.push("pickImage");
+        if (pickBehavior === "CANCEL") {
+          throw { errMsg: "chooseMedia:fail cancel" };
+        }
+        if (pickBehavior === "TOO_LARGE") {
+          throw new Error("单张图片不能超过 2MB，请压缩后上传");
+        }
+        return { mediaType: "image/png", base64: "iVBORw==", tempFilePath: "/tmp/v.png" };
+      },
+      command: async (name, body) => {
+        trace.push(["cmd", name, plain(body)]);
+        if (name === "payment.create") {
+          return { id: "pay_bank_1", channel: "BANK", state: "PENDING" };
+        }
+        if (name === "payment.voucher" && failVoucher) {
+          throw new Error("voucher failed");
+        }
+        return { id: "voc_1" };
+      },
+      upload: async (purpose, prepared) => {
+        trace.push(["upload", purpose, Boolean(prepared), page.data.payment && page.data.payment.channel]);
+        return { id: "ev_1" };
+      },
+    },
+    { showToast: (o) => trace.push(["toast", o.title]) },
+  );
+  page.load = async () => {
+    loadCount += 1;
+  };
+  page.setData({
+    id: "ord_bank_1",
+    order: sampleOrder({
+      id: "ord_bank_1",
+      state: "PENDING_PAYMENT",
+      paymentState: "UNPAID",
+      expiresAt: "2099-12-31T23:59:59Z",
+    }),
+  });
+
+  // 1. Payer note > 500 blocks before pickImage & payment.create
+  page.onPayerNote({ detail: { value: "注".repeat(501) } });
+  await page.voucher();
+  assert.equal(page.data.error, "付款户名与转账备注不能超过 500 个字符");
+  assert.equal(trace.length, 0);
+  assert.equal(page.data.payment, null);
+
+  // 2. Cancelling image picker does not lock BANK channel or trigger reload
+  page.onPayerNote({ detail: { value: "对公转账备注" } });
+  pickBehavior = "CANCEL";
+  await page.voucher();
+  assert.deepEqual(trace, ["pickImage"]);
+  assert.equal(page.data.payment, null);
+  assert.equal(loadCount, 0);
+
+  // 3. Invalid image fails before payment.create("BANK")
+  trace.length = 0;
+  pickBehavior = "TOO_LARGE";
+  await page.voucher();
+  assert.deepEqual(trace, ["pickImage"]);
+  assert.equal(page.data.payment, null);
+  assert.match(page.data.error, /2MB/);
+
+  // 4. Valid note + valid image: pickImage -> payment.create (synced immediately!) -> upload -> voucher
+  trace.length = 0;
+  pickBehavior = "OK";
+  failVoucher = true;
+  await page.voucher();
+  assert.equal(trace[0], "pickImage");
+  assert.equal(trace[1][0], "cmd");
+  assert.equal(trace[1][1], "payment.create");
+  assert.deepEqual(trace[2], ["upload", "PAYMENT", true, "BANK"]);
+  assert.equal(page.data.payment.channel, "BANK", "payment must remain synced even if voucher step fails");
+  assert.equal(page.data.error, "voucher failed");
+
+  // 5. Expired PENDING_PAYMENT order blocks pay(), simulatePay(), and voucher()
+  trace.length = 0;
+  page.setData({
+    payment: null,
+    simulator: true,
+    order: sampleOrder({
+      id: "ord_exp_1",
+      state: "PENDING_PAYMENT",
+      paymentState: "UNPAID",
+      expiresAt: "2020-01-01T00:00:00Z",
+    }),
+  });
+  await page.pay();
+  assert.equal(page.data.error, "订单支付时效已截止，请重新下单");
+  assert.equal(page.data.order.payExpired, true);
+  await page.simulatePay();
+  await page.voucher();
+  assert.equal(trace.length, 0, "expired order must never invoke payment commands or pickImage");
+});

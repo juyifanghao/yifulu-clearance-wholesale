@@ -370,6 +370,23 @@ function isWechatPayCancelError(err) {
   return String((err && err.errMsg) || "").toLowerCase().includes("cancel");
 }
 
+/**
+ * 对公水单提交前置校验：校验备注长度（<= 500）与已绑定通道，避免触发无效的 payment.create("BANK")。
+ * @param {string} rawNote
+ * @param {any} payment
+ * @returns {{ ok: boolean, note?: string, error?: string }}
+ */
+function validateBankVoucherSubmission(rawNote, payment) {
+  const note = String(rawNote || "").trim();
+  if (note.length > 500) {
+    return { ok: false, error: "付款户名与转账备注不能超过 500 个字符" };
+  }
+  if (payment && payment.channel !== "BANK") {
+    return { ok: false, error: "当前订单已使用其他付款方式，无法上传转账凭证" };
+  }
+  return { ok: true, note };
+}
+
 module.exports = {
   buildOrderShipments,
   shouldPreferVoucher,
@@ -391,4 +408,5 @@ module.exports = {
   findOrderLine,
   resolveWechatPayOutcome,
   isWechatPayCancelError,
+  validateBankVoucherSubmission,
 };

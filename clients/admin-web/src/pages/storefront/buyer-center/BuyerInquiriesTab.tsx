@@ -31,6 +31,7 @@ import type { KeyedActionGate } from "./buyerCenterGuards";
 
 export function BuyerInquiriesTab({
   actionGateRef,
+  clearanceEnabled = true,
   initialInquirySubTab,
   quotes,
   appointments,
@@ -47,6 +48,7 @@ export function BuyerInquiriesTab({
   onNotify,
 }: {
   actionGateRef: MutableRefObject<KeyedActionGate>;
+  clearanceEnabled?: boolean;
   initialInquirySubTab: BuyerInquirySubTab;
   quotes: BuyerQuote[];
   appointments: BuyerAppointment[];
@@ -190,14 +192,18 @@ export function BuyerInquiriesTab({
           )}
           {quotesError && quotes.length === 0 ? null : quotes.length === 0 ? (
             <div className="sf-state-box">
-              <h3>暂无清仓议价单</h3>
-              <p>在“企业清仓”频道带“可议价”标识的商品详情页可发起出价</p>
+              <h3>{clearanceEnabled ? "暂无清仓议价单" : "暂无议价单记录"}</h3>
+              <p>
+                {clearanceEnabled
+                  ? "在“企业清仓”频道带“可议价”标识的商品详情页可发起出价"
+                  : "当前商城以源头批发直采为主，暂未开放清仓议价频道"}
+              </p>
               <button
                 type="button"
                 className="sf-btn sf-btn-primary"
                 onClick={onBackToMarket}
               >
-                去逛清仓好货
+                {clearanceEnabled ? "去逛清仓好货" : "返回采购商城"}
               </button>
             </div>
           ) : (
@@ -330,13 +336,17 @@ export function BuyerInquiriesTab({
             0 ? (
             <div className="sf-state-box">
               <h3>暂无预约看货记录</h3>
-              <p>在清仓商品详情页点击“预约看货”即可免费预约到仓实地查验</p>
+              <p>
+                {clearanceEnabled
+                  ? "在清仓商品详情页点击“预约看货”即可免费预约到仓实地查验"
+                  : "当前商城暂未开放清仓看货预约，可前往采购商城选购现货商品"}
+              </p>
               <button
                 type="button"
                 className="sf-btn sf-btn-primary"
                 onClick={onBackToMarket}
               >
-                去逛清仓设备
+                {clearanceEnabled ? "去逛清仓设备" : "返回采购商城"}
               </button>
             </div>
           ) : (

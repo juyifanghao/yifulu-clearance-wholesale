@@ -55,7 +55,7 @@ export function CartMerchantGroupCard({
   onFixQty,
   onCheckoutGroup,
 }: CartMerchantGroupCardProps) {
-  const { selectableLines, allGroupSelected, blockedHint } =
+  const { selectableLines, allGroupSelected, canCheckout, blockedHint } =
     computeGroupSelectionSummary(group);
 
   return (
@@ -130,15 +130,15 @@ export function CartMerchantGroupCard({
         <div className="sf-cart-subtotal">
           <span>已选 {group.selectedCount} 款 · 货款小计：</span>
           <PriceDisplay cents={group.selectedGoodsCents} size="md" />
-          {!group.canCheckout && (
+          {!canCheckout && (
             <small className="sf-cart-foot-hint">{blockedHint}</small>
           )}
         </div>
         <button
           type="button"
           className="sf-btn sf-btn-primary"
-          disabled={!group.canCheckout}
-          title={!group.canCheckout ? blockedHint : "单独结算本店商品"}
+          disabled={!canCheckout}
+          title={!canCheckout ? blockedHint : "单独结算本店商品"}
           onClick={() => onCheckoutGroup(group)}
         >
           去结算

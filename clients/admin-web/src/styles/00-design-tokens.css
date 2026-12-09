@@ -256,7 +256,8 @@
 /* ---------- 第三层（3/3）：PC 买家商城主题映射（Storefront · 橙色主色系，保留原作用域） ---------- */
 .sf-root,
 .sf-standalone-auth,
-.sf-floating-market-bar {
+.sf-floating-market-bar,
+.sf-modal-backdrop {
   --sf-brand: var(--color-brand-orange); --sf-brand-hover: var(--color-brand-orange-hover);
   --sf-brand-deep: var(--color-brand-orange-deep); --sf-brand-soft: var(--color-brand-orange-soft);
   --sf-brand-border: var(--color-brand-orange-border);

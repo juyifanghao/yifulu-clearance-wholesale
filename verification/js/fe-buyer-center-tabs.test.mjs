@@ -188,7 +188,7 @@ async function loadModules() {
                 return [
                   `export { BuyerCenterView } from "/@fs/${srcRoot}pages/storefront/BuyerCenterView.tsx";`,
                   `export { storefrontApi } from "/@fs/${srcRoot}pages/storefront/storefrontApi.ts";`,
-                  `export { summarizeBuyerOrderStats } from "/@fs/${srcRoot}domain/buyerOrderView.ts";`,
+                  `export { resolveBuyerOrderStatus, summarizeBuyerOrderStats } from "/@fs/${srcRoot}domain/buyerOrderView.ts";`,
                 ].join("\n");
               }
             },
@@ -202,7 +202,7 @@ async function loadModules() {
   }
 }
 
-const { BuyerCenterView, storefrontApi, summarizeBuyerOrderStats } = await loadModules();
+const { BuyerCenterView, storefrontApi, resolveBuyerOrderStatus, summarizeBuyerOrderStats } = await loadModules();
 
 function mountBuyerCenter(t, props) {
   const { host, doc, container } = createFakeDom();
@@ -1056,5 +1056,64 @@ test("Issue #332: cancelling an unpaid order emits concise buyer toast '订单�
   assert.equal(
     notifications.some((n) => n.text.includes("预占库存")),
     false,
+  );
+});
+
+test("Issue #414-3: cancelling an order that enters CLOSING toasts verification message and renders neutral CLOSING notice", async (t) => {
+  stubFullFixtures(t);
+  t.mock.method(storefrontApi, "cancelOrder", async () => ({
+    id: "ORD-UNPAID",
+    state: "CLOSING",
+    paymentState: "UNPAID",
+  }));
+  const notifications = [];
+
+  const view = mountBuyerCenter(t, {
+    ...baseProps("orders"),
+    onNotify: (text, tone) => {
+      notifications.push({ text, tone });
+    },
+  });
+  await view.render({});
+
+  const cancelBtn = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("取消订单"),
+  );
+  assert.ok(cancelBtn, "cancel order button must render");
+  await act(async () => {
+    getReactProps(cancelBtn).onClick();
+    await flushMicrotasks();
+  });
+  const confirmBtn = walkElements(view.container).find(
+    (el) => el.tagName === "BUTTON" && el.textContent.trim() === "确定",
+  );
+  assert.ok(confirmBtn, "confirm cancel button must render");
+  await act(async () => {
+    await getReactProps(confirmBtn).onClick();
+    await flushMicrotasks();
+  });
+
+  assert.deepEqual(notifications, [
+    { text: "已提交关单核实申请，待财务确认未到账后释放库存", tone: "info" },
+  ]);
+
+  // Also verify neutral CLOSING guidance copy in buyerOrderView
+  const closingStatus = resolveBuyerOrderStatus({
+    id: "ORD-CLS-414",
+    state: "CLOSING",
+    paymentState: "UNPAID",
+    totalCents: 12000,
+    lines: [],
+    shipped: {},
+    received: {},
+  });
+  assert.ok(
+    closingStatus.paymentNotice?.text.includes("订单关闭核实中"),
+    "CLOSING guidance should use neutral verification wording",
+  );
+  assert.equal(
+    closingStatus.paymentNotice?.text.includes("付款期限已过"),
+    false,
+    "CLOSING guidance must not hardcode timeout-only wording",
   );
 });

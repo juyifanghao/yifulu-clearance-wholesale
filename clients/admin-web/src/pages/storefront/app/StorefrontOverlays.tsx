@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef } from "react";
 import type { LiveUser, ToastMessage } from "../../../types";
 import type { StorefrontCapabilities } from "./storefrontCatalogRules";
 import type {
@@ -91,6 +91,16 @@ export function StorefrontOverlays({
   onShopApplied,
   onNotify,
 }: StorefrontOverlaysProps) {
+  const checkoutBusyRef = useRef(false);
+
+  useEffect(() => {
+    if (!checkoutState) checkoutBusyRef.current = false;
+  }, [checkoutState]);
+
+  const handleCheckoutBusyChange = useCallback((busy: boolean) => {
+    checkoutBusyRef.current = busy;
+  }, []);
+
   // Global Escape key handler to close topmost active modal/drawer
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -104,6 +114,10 @@ export function StorefrontOverlays({
         return;
       }
       if (checkoutState) {
+        if (checkoutBusyRef.current) {
+          onNotify("请求正在处理中，请稍候", "info");
+          return;
+        }
         onCloseCheckout();
         return;
       }
@@ -121,6 +135,7 @@ export function StorefrontOverlays({
     onCloseCart,
     onCloseCheckout,
     onCloseOpenShopModal,
+    onNotify,
     openShopModal,
   ]);
 
@@ -161,6 +176,7 @@ export function StorefrontOverlays({
             onOrderCreated={onOrderCreated}
             onOrderPaid={onOrderPaid}
             onViewOrderInCenter={onViewOrderInCenter}
+            onBusyChange={handleCheckoutBusyChange}
             onNotify={onNotify}
           />
         </Suspense>

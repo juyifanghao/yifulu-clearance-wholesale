@@ -516,3 +516,63 @@ test("detail retry tap (bindtap='load') passes tap event object without corrupti
   assert.equal(page.data.item.id, "off_500");
   assert.equal(page.data.canSubmit, true);
 });
+
+test("#401 detail repeat add aligns odd-step wholesale delta and clamps to max stock", async () => {
+  let cartItems = [{ listingId: "off_odd", quantity: 3 }];
+  let available = 50;
+  const commands = [];
+  const toasts = [];
+  const page = harness.mockPage(
+    "detail",
+    {
+      request: async (url) => {
+        if (url === "/api/categories") return [];
+        if (url === "/api/catalog/off_odd") {
+          return createWholesaleFixture({
+            id: "off_odd",
+            minOrderQty: 3,
+            purchaseStep: 2,
+            available,
+            mixedPolicy: null,
+            tiers: [{ threshold: 3, unitPriceCents: 1500 }],
+          });
+        }
+        if (url === "/api/cart") {
+          return { version: 1, items: cartItems };
+        }
+        throw new Error("Unexpected url " + url);
+      },
+      command: async (name, body) => {
+        commands.push([name, plain(body)]);
+        const delta = body.items[0].delta;
+        cartItems = [{ listingId: "off_odd", quantity: cartItems[0].quantity + delta }];
+        return { version: 2, items: cartItems };
+      },
+    },
+    { showToast: (o) => toasts.push(o) },
+  );
+
+  page.onLoad({ id: "off_odd" });
+  await page.load("off_odd");
+  assert.equal(page.data.qty, "3");
+
+  // 3 in cart + 3 requested = 6 (invalid for min=3, step=2) -> aligned up to 7 (delta=4)
+  await page.add();
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0][0], "cart.batchChange");
+  assert.equal(commands[0][1].items[0].delta, 4);
+  assert.match(toasts.at(-1).title, /7/);
+
+  // Stock=6, existing=3, requested=3 -> 7 exceeds stock, clamps down to valid 5 (delta=2)
+  available = 6;
+  cartItems = [{ listingId: "off_odd", quantity: 3 }];
+  await page.load("off_odd");
+  await page.add();
+  assert.equal(commands.length, 2);
+  assert.equal(commands[1][1].items[0].delta, 2);
+
+  // Already at max valid stock (5 of 6) -> no batchChange call, shows max stock toast
+  await page.add();
+  assert.equal(commands.length, 2, "must not send cart.batchChange when already at max valid stock");
+  assert.equal(toasts.at(-1).title, "已达最大可售库存");
+});

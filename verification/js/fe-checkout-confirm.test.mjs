@@ -674,4 +674,233 @@ describe("W2C-07b CheckoutModal Step 1 confirm behavior lock", () => {
     assert.equal(parsed[0]?.receiver, "buyerAddr");
     assert.equal(parsed[0]?.phone, "13957106688");
   });
+
+  test("Issue #408: mixed ship-only and pickup-only items show delivery conflict blocking card without calling previewCheckout", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+    let previewCalls = 0;
+    const returnedMessages = [];
+
+    patchObject(t, storefrontApi, {
+      health: async () => ({ liveMode: false, wechatPaySimulator: true, bankTransfer: true }),
+      loadCatalogDetail: async (id) =>
+        id === "LST-SHIP-ONLY"
+          ? makeDetail({ id, title: "仅快递商品", deliveryMethods: ["SHIP"] })
+          : makeDetail({ id, title: "仅自提商品", deliveryMethods: ["PICKUP"] }),
+      loadBuyerOrders: async () => [],
+      loadShop: async () => makeShop(),
+      previewCheckout: async () => {
+        previewCalls += 1;
+        return makeQuote();
+      },
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-408", login: "buyer408", roles: ["BUYER"] },
+          selections: [
+            { listingId: "LST-SHIP-ONLY", quantity: 2, quotationId: "" },
+            { listingId: "LST-PICKUP-ONLY", quantity: 2, quotationId: "" },
+          ],
+          fromCart: true,
+          onClose: () => {},
+          onReturnToCart: (msg) => returnedMessages.push(msg),
+          onViewOrderInCenter: () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(16);
+    });
+
+    assert.equal(previewCalls, 0, "delivery conflict must NOT invoke checkout.preview");
+    assert.equal(
+      findAll(container, (el) => el.getAttribute("role") === "tablist").length,
+      0,
+      "delivery conflict must NOT render an empty delivery tablist",
+    );
+    const conflictCard = findAll(
+      container,
+      (el) => el.getAttribute("data-testid") === "checkout-delivery-conflict",
+    )[0];
+    assert.ok(conflictCard, "delivery conflict blocking card must render");
+    assert.match(conflictCard.textContent, /所选商品配送方式冲突/);
+
+    const submitBtn = findAll(container, (el) => el.className.includes("sf-btn-submit-order"))[0];
+    assert.equal(submitBtn?.disabled, true, "primary submit button must be disabled on delivery conflict");
+
+    const splitBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("返回进货单拆分结算"),
+    )[0];
+    assert.ok(splitBtn, "return-to-cart split button must render");
+    await act(async () => {
+      getReactProps(splitBtn).onClick();
+      await flushMicrotasks(4);
+    });
+    assert.equal(returnedMessages.length, 1, "split button must invoke onReturnToCart");
+  });
+
+  test("Issue #411 & #413: switching SHIP/PICKUP avoids spurious price-diff banner, keeps maxLength bounds, and preserves real repricing detection", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+    let goodsCents = 23000;
+
+    patchObject(t, storefrontApi, {
+      health: async () => ({ liveMode: false, wechatPaySimulator: true, bankTransfer: true }),
+      loadCatalogDetail: async () => makeDetail(),
+      loadBuyerOrders: async () => [],
+      loadShop: async () => makeShop(),
+      previewCheckout: async (payload) => {
+        const freightCents = payload.delivery.method === "SHIP" ? 1500 : 0;
+        return makeQuote({
+          delivery: payload.delivery,
+          goodsCents,
+          freightCents,
+          totalCents: goodsCents + freightCents,
+        });
+      },
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-411", login: "buyer411", roles: ["BUYER"] },
+          selections: [{ listingId: "LST-CONF-1", quantity: 2, quotationId: "" }],
+          onClose: () => {},
+          onViewOrderInCenter: () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks(14);
+    });
+
+    // Verify Issue #413 SHIP input maxLength attributes (80 / 40 / 500)
+    const shipInputs = findAll(container, (el) => el.tagName === "INPUT");
+    assert.equal(shipInputs[0]?.getAttribute("maxlength"), "80", "receiver input must have maxLength=80");
+    assert.equal(shipInputs[1]?.getAttribute("maxlength"), "40", "phone input must have maxLength=40");
+    assert.equal(shipInputs[2]?.getAttribute("maxlength"), "500", "address input must have maxLength=500");
+
+    // Fill demo address to get initial SHIP quote (23000 + 1500 = 24500)
+    const demoFillBtn = findAll(container, (el) => el.className.includes("sf-demo-fill-chip"))[0];
+    await act(async () => {
+      getReactProps(demoFillBtn).onClick();
+      await flushMicrotasks(14);
+    });
+    assert.equal(findAll(container, (el) => el.className.includes("sf-price-diff-banner")).length, 0);
+
+    // Actively switch to PICKUP (freight drops 1500 -> 0): must NOT trigger price-diff banner
+    const pickupTab = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.getAttribute("role") === "tab" && el.textContent.includes("门店自提"),
+    )[0];
+    assert.ok(pickupTab);
+    await act(async () => {
+      getReactProps(pickupTab).onClick();
+      await flushMicrotasks(14);
+    });
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-price-diff-banner")).length,
+      0,
+      "switching SHIP -> PICKUP must NOT show spurious price-diff banner",
+    );
+    const submitBtnAfterSwitch = findAll(container, (el) => el.className.includes("sf-btn-submit-order"))[0];
+    assert.equal(submitBtnAfterSwitch?.textContent.trim(), "提交订单");
+
+    // Verify Issue #413 PICKUP input maxLength attributes (80 / 40)
+    const pickupInputs = findAll(container, (el) => el.tagName === "INPUT");
+    assert.equal(pickupInputs[0]?.getAttribute("maxlength"), "80", "pickup receiver input must have maxLength=80");
+    assert.equal(pickupInputs[1]?.getAttribute("maxlength"), "40", "pickup phone input must have maxLength=40");
+
+    // External merchant repricing while staying on PICKUP MUST still trigger price-diff notice on blur
+    goodsCents = 26000;
+    await act(async () => {
+      getReactProps(pickupInputs[0]).onBlur();
+      await flushMicrotasks(14);
+    });
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-price-diff-banner")).length,
+      1,
+      "external merchant repricing must still surface price-diff banner",
+    );
+  });
+
+  test("Issue #412: in-flight order submission blocks backdrop click and disables close button", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+    let resolvePlace;
+    const placePromise = new Promise((resolve) => {
+      resolvePlace = resolve;
+    });
+    let closeCalls = 0;
+    const notes = [];
+
+    patchObject(t, storefrontApi, {
+      health: async () => ({ liveMode: false, wechatPaySimulator: true, bankTransfer: true }),
+      loadCatalogDetail: async () => makeDetail(),
+      loadBuyerOrders: async () => [],
+      loadShop: async () => makeShop(),
+      previewCheckout: async (payload) => makeQuote({ delivery: payload.delivery }),
+      placeOrder: () => placePromise,
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-412", login: "buyer412", roles: ["BUYER"] },
+          selections: [{ listingId: "LST-CONF-1", quantity: 2, quotationId: "" }],
+          onClose: () => { closeCalls += 1; },
+          onViewOrderInCenter: () => {},
+          onNotify: (text, tone) => notes.push({ text, tone }),
+        }),
+      );
+      await flushMicrotasks(14);
+    });
+
+    const demoFillBtn = findAll(container, (el) => el.className.includes("sf-demo-fill-chip"))[0];
+    await act(async () => {
+      getReactProps(demoFillBtn).onClick();
+      await flushMicrotasks(14);
+    });
+
+    const submitBtn = findAll(container, (el) => el.className.includes("sf-btn-submit-order"))[0];
+    await act(async () => {
+      getReactProps(submitBtn).onClick();
+      await flushMicrotasks(6);
+    });
+
+    const closeBtn = findAll(container, (el) => el.className.includes("sf-modal-close"))[0];
+    const backdrop = findAll(container, (el) => el.className.includes("sf-modal-backdrop"))[0];
+    assert.equal(closeBtn?.disabled, true, "close button must be disabled while order.place is in flight");
+
+    await act(async () => {
+      getReactProps(backdrop).onClick();
+      await flushMicrotasks(4);
+    });
+    assert.equal(closeCalls, 0, "backdrop click must NOT close modal during in-flight order submission");
+    assert.ok(notes.some((n) => n.text.includes("请求正在处理中")), "blocked close should toast polite info notice");
+
+    // Cleanly settle pending promise
+    await act(async () => {
+      resolvePlace({
+        id: "ORD-412",
+        version: 1,
+        ownerId: "U-412",
+        merchantId: "M-SELF-1",
+        sellerType: "SELF_OPERATED",
+        scene: "WHOLESALE",
+        lines: makeQuote().lines,
+        goodsCents: 23000,
+        freightCents: 0,
+        totalCents: 23000,
+        delivery: { method: "SHIP", receiver: "buyer412", phone: "13957106688", address: "杭州市滨江区江南大道588号企业集采收货处" },
+        state: "PENDING_PAYMENT",
+        paymentState: "UNPAID",
+      });
+      await flushMicrotasks(12);
+    });
+  });
 });

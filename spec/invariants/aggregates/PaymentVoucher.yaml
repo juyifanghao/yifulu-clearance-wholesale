@@ -28,13 +28,13 @@ transitions:
     trigger_type: command
     trigger: PAYMENT_VOUCHER
     guard: 仅自营 BANK 待付支付单、订单在有效支付窗内、1..5 份归属本人且 purpose=PAYMENT 的凭证；首次上传延展核验截止期
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:118-166
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:117-164
   - from: SUBMITTED
     to: VERIFIED
     trigger_type: command
     trigger: PAYMENT_VERIFY_BANK
     guard: 独立财务（非买家、非商家成员）approve=true，校验银行流水号唯一认领与金额/收款方/时间一致；同步关闭同支付单其余 SUBMITTED 水单
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:227-282
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:225-280
   - from: CLOSED
     to: VERIFIED
     trigger_type: command
@@ -48,19 +48,19 @@ transitions:
     trigger_type: command
     trigger: PAYMENT_VERIFY_BANK
     guard: 独立财务 approve=false 且关联支付单尚未确认实收
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:247-275
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:245-273
   - from: SUBMITTED
     to: CLOSED
     trigger_type: command
     trigger: PAYMENT_VERIFY_BANK
     guard: 同支付单另一张水单审核通过时，closeSiblingSubmittedVouchers 自动将本水单置为 CLOSED
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:205-226
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:203-224
   - from: SUBMITTED
     to: CLOSED
     trigger_type: command
     trigger: PAYMENT_CLOSE_UNPAID
     guard: 独立财务确认未付款关闭支付单时，批量将关联 SUBMITTED 水单置为 CLOSED
-    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:465-466
+    source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:463-464
 exits:
   SUBMITTED:
     success:

@@ -8,12 +8,7 @@ import type { SellerType } from "../../types";
 export type StorefrontScene = "ALL" | "WHOLESALE" | "CLEARANCE";
 export type StorefrontSort = "RECOMMENDED" | "PRICE_ASC" | "PRICE_DESC" | "MOQ_ASC";
 export type StorefrontPageView = "market" | "product" | "shop" | "buyer-center";
-export type BuyerCenterTab =
-  | "orders"
-  | "quotes"
-  | "aftersales"
-  | "invoices"
-  | "addresses";
+export type BuyerCenterTab = "orders" | "quotes" | "aftersales" | "invoices" | "addresses";
 export type BuyerOrderBucket = CanonicalBuyerOrderBucket;
 export type BuyerInquirySubTab = "quotes" | "appointments";
 
@@ -178,6 +173,7 @@ export interface CartLineView {
   purchasable?: boolean;
   versionChanged?: boolean;
   statusCode: string;
+  deliveryMethods?: string[];
 }
 
 export interface CartMerchantGroup {

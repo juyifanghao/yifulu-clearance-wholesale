@@ -144,9 +144,13 @@ export function BuyerOrdersTab({
   const handleCancelOrder = (orderId: string) =>
     runOrderAction(`cancel:${orderId}`, orderId, async (epoch) => {
       try {
-        await storefrontApi.cancelOrder(orderId);
+        const cancelled = await storefrontApi.cancelOrder(orderId);
         if (!actionGateRef.current.isCurrent(epoch)) return;
-        onNotify("订单已取消", "info");
+        if (cancelled?.state === "CLOSING") {
+          onNotify("已提交关单核实申请，待财务确认未到账后释放库存", "info");
+        } else {
+          onNotify("订单已取消", "info");
+        }
         await onReload();
         if (actionGateRef.current.isCurrent(epoch)) onDataChanged?.();
       } catch (cause) {

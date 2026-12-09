@@ -17,9 +17,23 @@ export interface CartBatchItemPatch {
   selected?: boolean;
 }
 
+export const DELIVERY_CONFLICT_HINT =
+  "所选商品配送方式冲突（仅快递与仅自提不可合单），请分批勾选结算";
+
+const STRUCTURALLY_UNAVAILABLE_STATUSES = new Set([
+  "UNPUBLISHED",
+  "MERCHANT_INACTIVE",
+  "SCENE_NOT_ENABLED",
+  "SELLER_TYPE_NOT_ENABLED",
+  "CATEGORY_NOT_ALLOWED",
+  "SUPPLIER_DISABLED",
+]);
+
 export interface CartGroupSelectionSummary {
   selectableLines: CartLineView[];
   allGroupSelected: boolean;
+  hasDeliveryConflict: boolean;
+  canCheckout: boolean;
   blockedHint: string;
 }
 
@@ -69,39 +83,104 @@ export function formatMixProgressText(progress: CartMixedProgress): string {
 }
 
 /**
- * 判断进货单商品行是否处于不可购买/失效状态。
+ * 判断单行商品是否属于支持免单款起批量的混批组（混批凑单中即可按步长调整数量）。
  */
-export function isLineUnavailable(line: CartLineView): boolean {
-  return (
-    line.purchasable === false ||
-    line.statusCode === "UNPUBLISHED" ||
-    line.statusCode === "MERCHANT_INACTIVE" ||
-    line.statusCode === "SCENE_NOT_ENABLED" ||
-    line.statusCode === "SELLER_TYPE_NOT_ENABLED" ||
-    line.statusCode === "CATEGORY_NOT_ALLOWED" ||
-    line.statusCode === "SUPPLIER_DISABLED" ||
-    (line.statusCode === "OUT_OF_STOCK" && (line.available ?? 0) <= 0)
+export function isLineWaiveEligibleInGroup(
+  group: CartMerchantGroup | undefined,
+  line: CartLineView,
+): boolean {
+  if (!group || !line.mixedGroupId) return false;
+  return group.mixedProgress.some(
+    (p) =>
+      p.mixedGroupId === line.mixedGroupId &&
+      p.waiveSkuMinimum === true &&
+      !p.unitConflict &&
+      (p.thresholdType !== "QUANTITY" ||
+        !p.quantityUnit ||
+        !line.unit ||
+        p.quantityUnit === line.unit),
   );
 }
 
 /**
- * 计算单行商品当前允许的最小采购数量（混批免单款起批量时放宽至采购步长）。
+ * 校验数量是否满足批发商品起批量与采购步长规则（免起批量时兼容单款起批起点序列）。
+ */
+export function isValidCartLineQty(
+  qty: number,
+  minOrderQty: number,
+  step: number,
+  waiveAllowed: boolean,
+): boolean {
+  if (!Number.isInteger(qty) || qty <= 0) return false;
+  const min = Math.max(1, Math.floor(minOrderQty || 1));
+  const s = Math.max(1, Math.floor(step || 1));
+  if (waiveAllowed) {
+    return qty % s === 0 || (qty >= min && (qty - min) % s === 0);
+  }
+  return qty >= min && (qty - min) % s === 0;
+}
+
+/**
+ * 将数量向下吸附到不超过上限的最近合法批发数量（免起批量时兼顾步长倍数与起批起点序列）。
+ */
+export function snapCartLineQty(
+  rawQty: number,
+  minOrderQty: number,
+  step: number,
+  maxAllowed: number,
+  waiveAllowed: boolean,
+): number {
+  const min = Math.max(1, Math.floor(minOrderQty || 1));
+  const s = Math.max(1, Math.floor(step || 1));
+  if (!waiveAllowed) {
+    return snapQuantity(rawQty, min, s, maxAllowed);
+  }
+  const max = Math.max(0, Math.floor(maxAllowed || 0));
+  if (max > 0 && max < s) return max;
+  let target = Math.floor(Number.isFinite(rawQty) ? rawQty : s);
+  if (target < s) target = s;
+  if (max >= s && target > max) target = max;
+  if (isValidCartLineQty(target, min, s, true)) {
+    return target;
+  }
+  const byStep = Math.floor(target / s) * s;
+  const byMin =
+    target >= min ? min + Math.floor((target - min) / s) * s : 0;
+  return Math.max(s, byStep, byMin);
+}
+
+/**
+ * 判断进货单商品行是否处于不可购买/结构性失效状态（现货不足但仍可下调至合法起批量时不锁死）。
+ */
+export function isLineUnavailable(
+  line: CartLineView,
+  group?: CartMerchantGroup,
+): boolean {
+  if (STRUCTURALLY_UNAVAILABLE_STATUSES.has(line.statusCode)) {
+    return true;
+  }
+  if (line.statusCode === "OUT_OF_STOCK") {
+    const minAllowed = group
+      ? minAllowedForLine(group, line)
+      : Math.max(1, line.minOrderQty || 1);
+    const avail = line.available ?? 0;
+    return avail <= 0 || avail < minAllowed;
+  }
+  return line.purchasable === false;
+}
+
+/**
+ * 计算单行商品当前允许的最小采购数量（属于免单款起批混批组时放宽至采购步长以便凑单）。
  */
 export function minAllowedForLine(
   group: CartMerchantGroup,
   line: CartLineView,
 ): number {
   const step = Math.max(1, line.purchaseStep || 1);
-  const mixedSatisfied = Boolean(
-    line.selected &&
-      line.mixedGroupId &&
-      group.mixedProgress.some(
-        (p) =>
-          p.mixedGroupId === line.mixedGroupId &&
-          (p.skuMinimumWaived ?? (p.satisfied && p.waiveSkuMinimum)),
-      ),
-  );
-  return mixedSatisfied ? step : Math.max(1, line.minOrderQty || 1);
+  if (isLineWaiveEligibleInGroup(group, line)) {
+    return step;
+  }
+  return Math.max(1, line.minOrderQty || 1);
 }
 
 /**
@@ -110,7 +189,7 @@ export function minAllowedForLine(
 export function collectInvalidCartLines(cart: CartView | null): CartLineView[] {
   if (!cart) return [];
   return cart.merchantGroups.flatMap((g) =>
-    g.lines.filter((l) => isLineUnavailable(l)),
+    g.lines.filter((l) => isLineUnavailable(l, g)),
   );
 }
 
@@ -131,7 +210,7 @@ export function buildInitialDraftQtys(
 }
 
 /**
- * 计算步进按钮点击后的下一目标数量（夹紧在最小允许值与可售库存之间）。
+ * 计算步进按钮点击后的下一目标数量（夹紧在最小允许值与可售库存之间并吸附至合法步长）。
  */
 export function computeNextSteppedQty(
   group: CartMerchantGroup,
@@ -140,11 +219,17 @@ export function computeNextSteppedQty(
   delta: number,
 ): number {
   const step = Math.max(1, line.purchaseStep || 1);
+  const minQty = Math.max(1, line.minOrderQty || 1);
+  const waiveAllowed = isLineWaiveEligibleInGroup(group, line);
   const minAllowed = minAllowedForLine(group, line);
   const maxAllowed = Math.max(minAllowed, line.available ?? 9999);
   const baseQty = Number(rawDraft ?? line.quantity);
   const safeBase = Number.isFinite(baseQty) ? baseQty : line.quantity;
-  return Math.min(maxAllowed, Math.max(minAllowed, safeBase + delta * step));
+  const candidate = Math.min(
+    maxAllowed,
+    Math.max(minAllowed, safeBase + delta * step),
+  );
+  return snapCartLineQty(candidate, minQty, step, maxAllowed, waiveAllowed);
 }
 
 /**
@@ -156,54 +241,116 @@ export function computeSnappedDraftQty(
   rawDraft: string | undefined,
 ): number {
   const raw = Number(rawDraft ?? line.quantity);
-  const minAllowed = minAllowedForLine(group, line);
+  const minQty = Math.max(1, line.minOrderQty || 1);
   const step = Math.max(1, line.purchaseStep || 1);
+  const waiveAllowed = isLineWaiveEligibleInGroup(group, line);
+  const minAllowed = minAllowedForLine(group, line);
   const maxAllowed = Math.max(minAllowed, line.available ?? 9999);
-  return snapQuantity(raw, minAllowed, step, maxAllowed);
+  return snapCartLineQty(raw, minQty, step, maxAllowed, waiveAllowed);
 }
 
 /**
- * 计算“一键凑够”按钮的目标修复数量（不满足起批量或步长不合法时返回正数）。
+ * 计算“一键凑够/改为最大”按钮的目标修复数量（避免无变化死循环）。
  */
-export function computeLineFixQty(line: CartLineView): number {
+export function computeLineFixQty(
+  line: CartLineView,
+  group?: CartMerchantGroup,
+): number {
   const minQty = Math.max(1, line.minOrderQty || 1);
   const stepQty = Math.max(1, line.purchaseStep || 1);
+  const avail = line.available ?? 9999;
+  const waiveAllowed = isLineWaiveEligibleInGroup(group, line);
+  const minAllowed = group ? minAllowedForLine(group, line) : minQty;
+
+  let target = 0;
   if (line.statusCode === "BELOW_MINIMUM") {
-    return minQty;
-  }
-  if (line.statusCode === "INVALID_PURCHASE_STEP") {
-    return snapQuantity(
-      Math.max(minQty, line.quantity),
+    target = minQty;
+  } else if (line.statusCode === "INVALID_PURCHASE_STEP") {
+    target = snapCartLineQty(
+      Math.max(minAllowed, line.quantity),
       minQty,
       stepQty,
-      line.available ?? 9999,
+      avail,
+      waiveAllowed,
     );
+  } else if (line.statusCode === "OUT_OF_STOCK") {
+    if (avail <= 0 || avail < minAllowed) {
+      return 0;
+    }
+    target = snapCartLineQty(avail, minQty, stepQty, avail, waiveAllowed);
   }
-  return 0;
+
+  if (target <= 0 || target === line.quantity || target > avail) {
+    return 0;
+  }
+  return target;
 }
 
 /**
- * 计算单个商家分组的可勾选商品、全选态与禁止结算原因提示。
+ * 检查同店已选有效商品是否存在配送方式交集为空的冲突（例如仅快递与仅自提混选）。
+ */
+export function hasSelectedDeliveryConflict(group: CartMerchantGroup): boolean {
+  let intersection: Set<string> | null = null;
+  let constrainedCount = 0;
+  for (const line of group.lines) {
+    if (!line.selected || line.statusCode !== "OK") continue;
+    const methods = (line.deliveryMethods ?? []).filter(Boolean);
+    if (methods.length === 0) continue;
+    constrainedCount += 1;
+    if (intersection === null) {
+      intersection = new Set(methods);
+    } else {
+      const next = new Set<string>();
+      for (const method of intersection) {
+        if (methods.includes(method)) next.add(method);
+      }
+      intersection = next;
+    }
+  }
+  return (
+    constrainedCount >= 2 && intersection !== null && intersection.size === 0
+  );
+}
+
+/**
+ * 计算单个商家分组的可勾选商品、全选态、配送冲突态与禁止结算原因提示。
  */
 export function computeGroupSelectionSummary(
   group: CartMerchantGroup,
 ): CartGroupSelectionSummary {
-  const selectableLines = group.lines.filter((l) => !isLineUnavailable(l));
+  const selectableLines = group.lines.filter(
+    (l) => !isLineUnavailable(l, group),
+  );
   const allGroupSelected =
     selectableLines.length > 0 &&
     selectableLines.every((l) => Boolean(l.selected));
+  const deliveryConflict = hasSelectedDeliveryConflict(group);
+  const canCheckout = group.canCheckout && !deliveryConflict;
 
   const blockedHint =
     group.selectedCount === 0
       ? "请先勾选要结算的商品"
       : group.selectedCount > 50
         ? "单笔订单最多支持结算 50 款商品，请分批勾选结算"
-        : group.lines
-            .filter((l) => l.selected && l.statusCode !== "OK")
-            .map((l) => cartStatusLabelOf(l.statusCode))
-            .find(Boolean) || "请调整数量满足起批规则";
+        : deliveryConflict
+          ? DELIVERY_CONFLICT_HINT
+          : group.lines
+              .filter(
+                (l) =>
+                  l.selected &&
+                  !isLineUnavailable(l, group) &&
+                  l.statusCode !== "OK",
+              )
+              .map((l) => cartStatusLabelOf(l.statusCode))
+              .find(Boolean) || "请调整数量满足起批规则";
 
-  return { selectableLines, allGroupSelected, blockedHint };
+  return {
+    selectableLines,
+    allGroupSelected,
+    hasDeliveryConflict: deliveryConflict,
+    canCheckout,
+    blockedHint,
+  };
 }
 
 /**
@@ -212,7 +359,7 @@ export function computeGroupSelectionSummary(
 export function buildGroupCheckoutSelections(
   group: CartMerchantGroup,
 ): CheckoutSelection[] {
-  if (!group.canCheckout) return [];
+  if (!group.canCheckout || hasSelectedDeliveryConflict(group)) return [];
   return group.lines
     .filter((line) => line.selected && line.statusCode === "OK")
     .map((line) => ({
@@ -223,14 +370,18 @@ export function buildGroupCheckoutSelections(
 }
 
 /**
- * 构造整店全选/取消全选的批量变更载荷。
+ * 构造整店全选/取消全选的批量变更载荷（取消全选时同步取消已勾选的失效商品）。
  */
 export function buildToggleShopAllPatch(
   group: CartMerchantGroup,
   targetSelected: boolean,
 ): CartBatchItemPatch[] {
   return group.lines
-    .filter((l) => !isLineUnavailable(l) && Boolean(l.selected) !== targetSelected)
+    .filter((l) =>
+      targetSelected
+        ? !isLineUnavailable(l, group) && !l.selected
+        : Boolean(l.selected),
+    )
     .map((l) => ({
       listingId: l.listingId,
       quantity: l.quantity,

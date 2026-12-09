@@ -74,10 +74,28 @@ export function validateCheckoutDeliveryInput(params: {
       message: "请填写收货或提货联系人姓名与联系电话",
     };
   }
+  if (cleanReceiver.length > 80) {
+    return {
+      ok: false,
+      message: "请填写收货人或提货人姓名（1-80 个字符）",
+    };
+  }
+  if (cleanPhone.length > 40) {
+    return {
+      ok: false,
+      message: "请填写有效的联系手机或固话号码（1-40 个字符）",
+    };
+  }
   if (params.method === "SHIP" && !cleanAddress) {
     return {
       ok: false,
       message: "请填写详细的快递收货地址",
+    };
+  }
+  if (params.method === "SHIP" && cleanAddress.length > 500) {
+    return {
+      ok: false,
+      message: "请填写详细的收货地址（1-500 个字符）",
     };
   }
   if (

@@ -40,6 +40,7 @@ import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
+import com.yifulu.market.domain.trade.model.valobj.Delivery;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.trigger.ApiRouter;
@@ -88,7 +89,7 @@ class DashboardAndCartCharacterizationTest {
             "listingId merchantId quantity seenVersion selected title purchasable statusCode");
     private static final Set<String> PRICED_LINE_KEYS = keys(
             "listingId merchantId quantity seenVersion selected title skuCode spuId specs unit minOrderQty purchaseStep "
-                    + "matchedTierThreshold unitPriceCents lineSubtotalCents available mixedGroupId purchasable versionChanged statusCode");
+                    + "matchedTierThreshold unitPriceCents lineSubtotalCents available mixedGroupId purchasable versionChanged statusCode deliveryMethods");
     private static final Set<String> MIXED_PROGRESS_KEYS = keys(
             "mixedGroupId thresholdType minimum current shortfall satisfied waiveSkuMinimum skuMinimumWaived quantityUnit unitConflict");
 
@@ -326,6 +327,7 @@ class DashboardAndCartCharacterizationTest {
             }
             assertEquals("OK", statusByListing.get(offerOk.id()).get("statusCode"));
             assertEquals(PRICED_LINE_KEYS, statusByListing.get(offerOk.id()).keySet());
+            assertEquals(List.of("PICKUP", "SHIP"), statusByListing.get(offerOk.id()).get("deliveryMethods"));
             assertEquals("BELOW_MINIMUM", statusByListing.get(offerBelowMin.id()).get("statusCode"));
             assertEquals("INVALID_PURCHASE_STEP", statusByListing.get(offerBadStep.id()).get("statusCode"));
             assertEquals("OUT_OF_STOCK", statusByListing.get(offerOutOfStock.id()).get("statusCode"));
@@ -385,8 +387,8 @@ class DashboardAndCartCharacterizationTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void cartViewProjectorPreservesKnownMixedBatchWaiverStepDefectFLc01WithoutSilentBehaviorChange() {
-        // 已知缺陷 F-LC-01，行为锁定待单独修复（修复涉及外部永久避让的 WholesaleOffer，本纯重构 PR 原样保持既有行为）
+    void cartViewProjectorAndCheckoutKeepWaivedMixedBatchOddStepMonotonicForIssue398() {
+        // Issue #398 (修复 F-LC-01): 免单款起批混批达标后，奇步长商品按单款起批量及步进序列仍为合法数量且可结算
         try (var f = new CoreVerification.Fixture()) {
             String shop = f.merchant.id();
             var mix = f.listings.mixed(
@@ -397,7 +399,7 @@ class DashboardAndCartCharacterizationTest {
             var c1 = f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(skuOdd.id(), 7, -1, true));
             var g1 = f.query.cartView(BUYER).merchantGroups().get(0);
             var line1 = g1.lines().get(0);
-            assertEquals("OK", line1.statusCode(), "已知缺陷 F-LC-01 基线：单品选 7 件满足 (qty-moq)%step==0");
+            assertEquals("OK", line1.statusCode(), "单品选 7 件满足 (qty-moq)%step==0");
             assertTrue(g1.canCheckout());
 
             f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(skuEven.id(), 2, c1.version(), true));
@@ -409,10 +411,21 @@ class DashboardAndCartCharacterizationTest {
                     .findFirst()
                     .orElseThrow();
             assertEquals(
-                    "INVALID_PURCHASE_STEP",
+                    "OK",
                     oddLineAfterWaive.statusCode(),
-                    "已知缺陷 F-LC-01，行为锁定待单独修复：混批豁免起批后仍按 qty%step==0 校验");
-            assertFalse(g2.canCheckout());
+                    "混批豁免起批后，原合法起批序列 (7件) 必须单调保持 OK");
+            assertTrue(g2.canCheckout());
+
+            var quote = f.checkout.preview(
+                    BUYER,
+                    f.key(),
+                    new Commands.Preview(
+                            List.of(
+                                    new Commands.Selection(skuOdd.id(), 7, ""),
+                                    new Commands.Selection(skuEven.id(), 2, "")),
+                            new Delivery(
+                                    DeliveryMethod.SHIP, "张三", "13800138000", "上海市测试路1号", "", "", "", "")));
+            assertEquals(2, quote.lines().size());
         }
     }
 

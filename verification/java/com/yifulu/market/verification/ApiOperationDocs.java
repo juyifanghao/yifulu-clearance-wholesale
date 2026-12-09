@@ -584,7 +584,7 @@ final class ApiOperationDocs {
                 List.of(
                         "支付金额与合法收款主体（`payeeRef`）完全继承自服务端权威订单，禁止跨订单合单支付。",
                         "在当前自营模式边界下，对公银行转账仅对满足收款主体规则的订单开放；所选渠道未开启时返回 `503 PAYMENT_CHANNEL_NOT_ENABLED`。"),
-                List.of("PAYMENT_CHANNEL_NOT_ENABLED", "FORBIDDEN", "NOT_FOUND", "ORDER_NOT_PAYABLE"),
+                List.of("PAYMENT_CHANNEL_NOT_ENABLED", "FORBIDDEN", "NOT_FOUND", "ORDER_NOT_PAYABLE", "ORDER_EXPIRED"),
                 "返回待付款（`PENDING`）状态的支付单（`PaymentOrder`），内含水单提交截止时间等时限信息。",
                 Map.of("orderId", "ord_001", "channel", "WECHAT"),
                 null);
@@ -595,7 +595,8 @@ final class ApiOperationDocs {
                 List.of(
                         "上传银行水单图片**绝不等于收款成功**，订单在财务核验到账事实前保持未付不可发货状态。",
                         "`evidenceIds` 必须引用本人上传的 `PAYMENT` 用途凭证。"),
-                List.of("FORBIDDEN", "NOT_FOUND", "BANK_PAYMENT_NOT_PENDING", "ORDER_NOT_PAYABLE", "INVALID_REQUEST"),
+                List.of("FORBIDDEN", "NOT_FOUND", "BANK_PAYMENT_NOT_PENDING", "ORDER_NOT_PAYABLE", "ORDER_EXPIRED",
+                        "INVALID_REQUEST"),
                 "返回待财务核验（`SUBMITTED`）状态的银行水单记录（`PaymentVoucher`）。",
                 Map.of("paymentId", "pay_001", "evidenceIds", List.of("evi_voucher_001"), "payerNote", "尾号8829招行公户汇出"),
                 null);
@@ -651,7 +652,7 @@ final class ApiOperationDocs {
                 List.of("买家账号须已通过微信登录绑定匹配的 OpenID（缺失返回 `WECHAT_LOGIN_REQUIRED`）。",
                         "微信支付未配置时返回 `503 WECHAT_PAY_NOT_CONFIGURED`。"),
                 List.of("UNAUTHORIZED", "ACCOUNT_DISABLED", "NOT_FOUND", "WECHAT_PAY_NOT_CONFIGURED",
-                        "ORDER_NOT_PAYABLE", "WECHAT_LOGIN_REQUIRED", "NOT_WECHAT_PAYMENT"),
+                        "ORDER_NOT_PAYABLE", "ORDER_EXPIRED", "WECHAT_LOGIN_REQUIRED", "NOT_WECHAT_PAYMENT"),
                 "返回微信小程序 `wx.requestPayment` 所需的 `timeStamp`、`nonceStr`、`packageValue`、`signType`、`paySign`。",
                 Map.of("paymentId", "pay_wx_001"), null);
 
@@ -691,7 +692,7 @@ final class ApiOperationDocs {
                 "需要有效 Bearer 会话令牌（仅限该笔支付单与订单所属买家本人）", List.of(),
                 "同一 `SUCCESS` 结果重复触发保持幂等；模拟结果绝不代表真实资金到账凭证。",
                 List.of("必须先调用 `/api/wechat/prepay` 生成预付记录后方可触发模拟结果。"),
-                List.of("UNAUTHORIZED", "ACCOUNT_DISABLED", "NOT_FOUND", "ORDER_NOT_PAYABLE",
+                List.of("UNAUTHORIZED", "ACCOUNT_DISABLED", "NOT_FOUND", "ORDER_NOT_PAYABLE", "ORDER_EXPIRED",
                         "INVALID_SIMULATED_OUTCOME", "INVALID_JSON", "INVALID_REQUEST"),
                 "返回经模拟渠道对账更新后的支付单快照。",
                 Map.of("paymentId", "pay_wx_001", "outcome", "SUCCESS"), null);

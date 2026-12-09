@@ -138,14 +138,27 @@ public record WholesaleOffer(String id, long version, String merchantId, String 
                 specs,
                 fulfillmentMode);
     }
+    public boolean isValidStep(int quantity, boolean waiveMinimum) {
+        if (quantity <= 0) {
+            return false;
+        }
+        if (waiveMinimum) {
+            return quantity % purchaseStep == 0
+                    || (quantity >= minOrderQty && (quantity - minOrderQty) % purchaseStep == 0);
+        }
+        return quantity >= minOrderQty && (quantity - minOrderQty) % purchaseStep == 0;
+    }
+
+    public boolean isValidQuantity(int quantity, boolean waiveMinimum) {
+        return isValidStep(quantity, waiveMinimum);
+    }
+
     public long unitPrice(int quantity, boolean waiveMinimum) {
         Checks.qty(quantity);
-        if (waiveMinimum)
-            require(quantity % purchaseStep == 0, WholesaleErrorCode.INVALID_PURCHASE_STEP);
-        else {
+        if (!waiveMinimum) {
             require(quantity >= minOrderQty, WholesaleErrorCode.BELOW_MINIMUM);
-            require((quantity - minOrderQty) % purchaseStep == 0, WholesaleErrorCode.INVALID_PURCHASE_STEP);
         }
+        require(isValidStep(quantity, waiveMinimum), WholesaleErrorCode.INVALID_PURCHASE_STEP);
         return tierPrice(quantity);
     }
     public Tier matchedTier(int quantity) {

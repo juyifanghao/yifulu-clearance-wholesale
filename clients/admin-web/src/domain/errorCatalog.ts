@@ -1,7 +1,5 @@
 export type ErrorSurface = "platform" | "merchant" | "buyer";
-export type ApiErrorCategory = "AUTH" | "FORBIDDEN" | "VALIDATION" | "CONFLICT" | "RATE_LIMIT"
-  | "UNKNOWN_OUTCOME" | "NOT_FOUND" | "UNAVAILABLE" | "NETWORK" | "SERVER";
-
+export type ApiErrorCategory = "AUTH" | "FORBIDDEN" | "VALIDATION" | "CONFLICT" | "RATE_LIMIT" | "UNKNOWN_OUTCOME" | "NOT_FOUND" | "UNAVAILABLE" | "NETWORK" | "SERVER";
 type Dictionary = Readonly<Record<string, string>>;
 
 export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
@@ -70,7 +68,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   IMAGES_REQUIRED: "请至少上传 1 张（最多 8 张）清晰商品实拍图",
   INCONSISTENT_HISTORICAL_REFUND: "历史退款履约归属数据不一致，请联系平台运营核查",
   INCONSISTENT_SHIPMENT_REFUND: "包裹在途退款数量与订单记录不一致，请刷新核实",
-  INVALID_ADDRESS: "请填写详细的收货地址",
+  INVALID_ADDRESS: "请填写详细的收货地址（1-500 个字符）",
   INVALID_AFTERSALES_ACTION: "售后时间线动作标识无效，请刷新后重试",
   INVALID_AFTERSALES_REASON: "请填写有效的售后原因说明",
   INVALID_AFTERSALES_STATE: "当前售后单状态不支持此操作，仅买家申诉后可由平台裁决",
@@ -126,10 +124,11 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   INVALID_ORDER_STATE: "当前订单状态无效，请刷新页面后重试",
   INVALID_PARENT_CATEGORY: "上级类目编码格式无效且不能指向自身",
   INVALID_PASSWORD: "密码不能为空且长度不能超过 200 位",
+  INVALID_PAYER_NOTE: "付款户名与转账备注不能超过 500 个字符",
   INVALID_PAYMENT_CHANNEL: "对账渠道无效，仅支持微信支付、银行转账或测试通道",
   INVALID_PAYMENT_STATE: "当前订单支付状态无效，请刷新页面后重试",
   INVALID_PERMISSION_REVISION: "权限版本信息无效，请刷新页面后重试",
-  INVALID_PHONE: "请填写有效的联系手机或固话号码",
+  INVALID_PHONE: "请填写有效的联系手机或固话号码（1-40 个字符）",
   INVALID_PICKUP_CODE: "提货码核验未通过，请核对买家出示的 8 位提货码",
   INVALID_PICKUP_EXPIRY: "自提截止时间无效，必须晚于当前时间",
   INVALID_PLATFORM_ROLES: "仅支持授予审核员、财务核验员或客服专员角色",
@@ -140,7 +139,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   INVALID_QUOTE_MESSAGE: "议价备注不能为空且长度不能超过 1000 字",
   INVALID_QUOTE_STATE: "当前议价单状态不支持此操作",
   INVALID_RECEIPT_QUANTITY: "确认收货数量无效，请核对本次待签收件数",
-  INVALID_RECEIVER: "请填写收货人或提货人姓名",
+  INVALID_RECEIVER: "请填写收货人或提货人姓名（1-80 个字符）",
   INVALID_RECONCILE_REQUEST: "对账请求参数不完整，请核对账期与渠道信息",
   INVALID_RECONCILIATION_WINDOW: "对账账期范围无效：请同时填写账期开始与结束时间，结束时间须晚于开始时间且跨度不超过 35 天",
   INVALID_REFUNDED_UNIT: "退货返仓核验件数无效，请检查后重试",
@@ -228,6 +227,7 @@ export const BASE_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.free
   ONE_SCENE_PER_ORDER: "批发商品与清仓商品需分开提交订单",
   ORDER_ALREADY_PAID: "该订单已完成支付，无需重复付款",
   ORDER_AMOUNT_MISMATCH: "订单商品金额与运费合计校验不一致，请重新核算后提交",
+  ORDER_EXPIRED: "订单支付时效已截止，库存锁定已失效，请返回重新下单",
   ORDER_NOT_ACTIVE: "当前订单不处于履约进行中状态，暂不可执行该操作",
   ORDER_NOT_CANCELLABLE: "当前订单状态已不可取消",
   ORDER_NOT_CLOSING: "当前订单未处于待核实关单状态，请刷新查看最新状态",
@@ -472,7 +472,7 @@ export const SURFACE_ERROR_OVERRIDES: Readonly<Record<ErrorSurface, Dictionary>>
     LOGIN_ALREADY_EXISTS: "该账号已被注册，请直接登录或更换用户名",
     LOGISTICS_TRACKING_NOT_CONFIGURED: "包裹已由快递承运发出，请凭运单号核查配送进度",
     MERCHANT_NOT_ACTIVE: "该店铺当前暂停接单，请选购其他店铺好货",
-    ORDER_NOT_PAYABLE: "该订单当前状态无需重复付款",
+    ORDER_NOT_PAYABLE: "该订单当前状态不可继续支付，请刷新查看最新状态",
     PASSWORD_TOO_SHORT: "为了账号安全，密码长度至少需要 12 位",
     PAYMENT_ALREADY_CONFIRMED: "该笔款项已确认到账",
     RATE_LIMITED: "操作过于频繁，请稍候几秒再试",
@@ -586,7 +586,6 @@ export function classifyErrorCode(code?: string, status?: number): ApiErrorCateg
   const normalized = typeof code === "string" ? code.trim().toUpperCase() : "";
   if (Object.hasOwn(exceptionalCategories, normalized)) return exceptionalCategories[normalized];
   if (/_(OUTCOME|RESULT|STATE)_UNKNOWN$|_UNKNOWN_OUTCOME$/.test(normalized)) return "UNKNOWN_OUTCOME";
-
   if (status === 0) return "NETWORK";
   if (status === 401) return "AUTH";
   if (status === 429) return "RATE_LIMIT";

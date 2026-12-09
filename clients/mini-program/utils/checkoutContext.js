@@ -30,6 +30,7 @@ function createInitialCheckoutData(canChooseAddress) {
     pickupPointId: "",
     selectedPickupPoint: null,
     deliveryMethods: ["SHIP", "PICKUP"],
+    deliveryConflict: false,
     allowShip: true,
     allowPickup: true,
     method: "SHIP",
@@ -118,6 +119,7 @@ function buildQuoteInvalidationPatch(extra) {
 function buildUnavailableStatePatch(cause) {
   return {
     listingUnavailable: true,
+    deliveryConflict: false,
     blockedReason: resolveListingUnavailableMessage(cause),
     contextLoading: false,
     contextLoadFailed: false,
@@ -147,6 +149,7 @@ function buildUnavailableStatePatch(cause) {
 function canAutoPreviewCheckout(data) {
   if (
     data.listingUnavailable ||
+    data.deliveryConflict ||
     data.contextLoading ||
     data.contextLoadFailed ||
     data.detailLoadError
@@ -294,19 +297,24 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
   }
   let allowShip = true;
   let allowPickup = true;
+  let hasDeliveryConstraint = false;
   if (valid.length > 0 && failedCount === 0) {
     for (const d of valid) {
       const methods = d.deliveryMethods || [];
       if (methods.length) {
+        hasDeliveryConstraint = true;
         if (!methods.includes("SHIP")) allowShip = false;
         if (!methods.includes("PICKUP")) allowPickup = false;
       }
     }
   }
+  const deliveryConflict = hasDeliveryConstraint && !allowShip && !allowPickup;
   const deliveryMethods = [];
-  if (allowShip) deliveryMethods.push("SHIP");
-  if (allowPickup) deliveryMethods.push("PICKUP");
-  if (!deliveryMethods.length) deliveryMethods.push("SHIP", "PICKUP");
+  if (!deliveryConflict) {
+    if (allowShip) deliveryMethods.push("SHIP");
+    if (allowPickup) deliveryMethods.push("PICKUP");
+    if (!deliveryMethods.length) deliveryMethods.push("SHIP", "PICKUP");
+  }
   return {
     unavailableError: null,
     valid,
@@ -318,6 +326,7 @@ function resolveCatalogSettlementContext(settled, selections, uiHelper) {
     hasNegotiated,
     fulfillmentModes,
     deliveryMethods,
+    deliveryConflict,
     merchantId: (valid[0] && valid[0].merchantId) || "",
     shopName: (valid[0] && valid[0].merchantName) || "",
     sellerType: (valid[0] && valid[0].sellerType) || "",

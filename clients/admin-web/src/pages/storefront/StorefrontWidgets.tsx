@@ -34,11 +34,14 @@ export function InlinePopconfirm({
     if (!confirming) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.stopPropagation();
         setConfirming(false);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [confirming]);
 
   if (!confirming) {
