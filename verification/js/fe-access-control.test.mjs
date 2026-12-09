@@ -59,15 +59,17 @@ test("resolver handles checking, non-backoffice scopes and stale or missing memb
   for (const array of [platform.platformRoles, platform.memberMerchantIds, platform.permissions]) assert.ok(Object.isFrozen(array));
 });
 
-test("demo, owners and authenticated accounts stay within their scope", () => {
+test("owners and authenticated accounts stay within their scope", () => {
   const platformWithMerchantGrant = resolve("platform", {
     liveUser: { ...user, permissions: ["merchant.order.read"] },
   });
   assert.equal(hasPermission(platformWithMerchantGrant, "merchant.order.read"), false);
   for (const scope of ["platform", "merchant"]) {
-    const demo = resolve(scope, { isLive: false, sessionChecking: true, liveUser: null });
-    assert.deepEqual(demo, { kind: "demo", scope });
-    for (const access of [demo, resolve(scope), ...(scope === "merchant" ? [owner] : [])]) {
+    assert.deepEqual(
+      resolve(scope, { sessionChecking: true, liveUser: null }),
+      { kind: "loading" },
+    );
+    for (const access of [resolve(scope), ...(scope === "merchant" ? [owner] : [])]) {
       const platform = scope === "platform";
       assert.equal(canSeeSection(scope, platform ? "suppliers" : "finance", access), false);
       assert.equal(canSeeSection(scope, "constructor", access), false);
@@ -78,9 +80,10 @@ test("demo, owners and authenticated accounts stay within their scope", () => {
       assert.equal(hasAnyPermission(access, []), false);
       assert.equal(isPlatformAdmin(access), platform);
     }
-    for (const code of scope === "platform" ? PLATFORM_PERMISSION_CODES : MERCHANT_PERMISSION_CODES) {
-      assert.equal(hasPermission(demo, code), true);
-      if (scope === "merchant") assert.equal(hasPermission(owner, code), true);
+    if (scope === "merchant") {
+      for (const code of MERCHANT_PERMISSION_CODES) {
+        assert.equal(hasPermission(owner, code), true);
+      }
     }
   }
 });
@@ -161,7 +164,7 @@ test("epoch tracks identity, membership and authority independently of grant ord
   }
   const contexts = [owner, { ...owner, merchantId: "other" }, { ...owner, isMerchantOwner: false },
     { ...owner, merchantRoles: ["MANAGER"] }, { ...owner, merchantState: "SUSPENDED" },
-    base, LOADING_ACCESS, ANONYMOUS_ACCESS, resolve("platform", { isLive: false }), resolve("merchant", { isLive: false })];
+    base, LOADING_ACCESS, ANONYMOUS_ACCESS];
   assert.equal(new Set(contexts.map(getAccessEpochKey)).size, contexts.length);
 });
 

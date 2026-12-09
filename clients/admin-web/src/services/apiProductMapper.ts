@@ -15,7 +15,7 @@ import type {
   CommandResponsesWholesaleOffer,
   EnrichedLISTINGSStaff,
 } from "../generated/contracts";
-import { configuredBase, getCachedEvidenceUrl, liveMode } from "./apiCore";
+import { configuredBase, getCachedEvidenceUrl } from "./apiCore";
 import { firstChar, text } from "./apiMappers";
 
 const accentFor = (scene: string, index: number) =>
@@ -109,7 +109,7 @@ export const mapProduct = (
     ? getCachedEvidenceUrl(firstImage)
     : undefined;
   const imageUrl =
-    liveMode && firstImage && listingId && isPublished && notExpired
+    firstImage && listingId && isPublished && notExpired
       ? `${configuredBase}/api/media/${encodeURIComponent(listingId)}/${encodeURIComponent(firstImage)}`
       : cachedEvidenceUrl;
   const rawUpdated = text(listing.publishedAt ?? detail?.updatedAt, "");

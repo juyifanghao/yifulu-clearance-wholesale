@@ -7,10 +7,6 @@ import {
 } from "../../../domain/merchantStockAlert";
 import {
   isOrderAwaitingShipment,
-  isOrderClosed,
-  isOrderCompleted,
-  isOrderInFulfillment,
-  isOrderPendingPayment,
 } from "../../../domain/orderModel";
 import { canSeeSection } from "../../../components/ui";
 import { dashboardSales } from "../../dashboardSales";
@@ -91,7 +87,6 @@ export interface MerchantDashboardModelInput {
   afterSales: AfterSalesItem[];
   summary?: DashboardSummary | null;
   access: AccessContext;
-  live: boolean;
   range: TrendRange;
   windowValue?: "7d" | "30d";
   hasMoreProducts: boolean;
@@ -179,26 +174,14 @@ export function selectTrendXAxisLabels(
 
 /** 计算订单状态分布分段数据与 SVG 环形图弧长参数。 */
 export function buildOrderDistribution(
-  orders: readonly Order[],
   summary: DashboardSummary | null | undefined,
-  live: boolean,
 ): OrderDistributionViewModel {
-  const distribution = live ? summary?.ordersByState : undefined;
-  const completed = live
-    ? (distribution?.COMPLETED ?? 0)
-    : orders.filter(isOrderCompleted).length;
-  const active = live
-    ? (distribution?.ACTIVE ?? 0)
-    : orders.filter(isOrderInFulfillment).length;
-  const pending = live
-    ? (distribution?.PENDING_PAYMENT ?? 0)
-    : orders.filter(isOrderPendingPayment).length;
-  const cancelled = live
-    ? (distribution?.CANCELLED ?? 0)
-    : orders.filter(isOrderClosed).length;
-  const total = live
-    ? Object.values(distribution ?? {}).reduce((sum, count) => sum + count, 0)
-    : orders.length;
+  const distribution = summary?.ordersByState;
+  const completed = distribution?.COMPLETED ?? 0;
+  const active = distribution?.ACTIVE ?? 0;
+  const pending = distribution?.PENDING_PAYMENT ?? 0;
+  const cancelled = distribution?.CANCELLED ?? 0;
+  const total = Object.values(distribution ?? {}).reduce((sum, count) => sum + count, 0);
   const other = total - completed - active - pending - cancelled;
 
   const segments: OrderDistributionSegment[] = [
@@ -256,7 +239,7 @@ export function buildOrderDistribution(
     });
 
   return {
-    visible: !live || Boolean(distribution),
+    visible: Boolean(distribution),
     total,
     segments,
     donutArcs,
@@ -271,18 +254,16 @@ export function buildMerchantDashboardViewModel({
   afterSales,
   summary,
   access,
-  live,
   range,
   windowValue,
   hasMoreProducts,
   canLoadMoreProducts,
   nowMs = Date.now(),
 }: MerchantDashboardModelInput): MerchantDashboardViewModel {
-  const showMoney = live
-    ? hasPermission(access, "merchant.order.read") &&
-      summary?.window === windowValue &&
-      summary?.paidByDay != null
-    : hasPermission(access, "merchant.order.read");
+  const showMoney =
+    hasPermission(access, "merchant.order.read") &&
+    summary?.window === windowValue &&
+    summary?.paidByDay != null;
 
   const canQuotes = canSeeSection("merchant", "quotes", access);
   const canOrders = canSeeSection("merchant", "orders", access);
@@ -308,17 +289,13 @@ export function buildMerchantDashboardViewModel({
   const series: SalesSeriesPoint[] = dashboardSales(
     summary,
     range,
-    live ? [] : orders,
   ).map((point) => ({ label: point.label, value: point.gmv }));
 
   const maxSeriesValue = Math.max(...series.map((point) => point.value), 1);
   const todaySales = series[series.length - 1]?.value ?? 0;
-  const windowSales = live
-    ? centsToYuan(summary?.paidGmvCents)
-    : series.reduce((sum, point) => sum + point.value, 0);
+  const windowSales = centsToYuan(summary?.paidGmvCents);
 
   const stockAlert = resolveMerchantStockAlertState({
-    live,
     canInventory,
     products,
     summaryLowStockItems: summary?.lowStockItems,
@@ -344,7 +321,7 @@ export function buildMerchantDashboardViewModel({
     windowSales,
     chart: chartPath(series),
     stockAlert,
-    distribution: buildOrderDistribution(orders, summary, live),
+    distribution: buildOrderDistribution(summary),
     currentDate: formatMerchantDashboardDate(summary?.generatedAt ?? nowMs),
   };
 }

@@ -32,7 +32,6 @@ export function RefundsSection({
   currentUserId,
   isMakerCheckerBlocked,
   onMutated,
-  onDemoRefundConfirmed,
   onNotify,
 }: {
   visibleRefunds: PlatformRefundItem[];
@@ -43,11 +42,6 @@ export function RefundsSection({
   currentUserId?: string;
   isMakerCheckerBlocked: (ownerId: string, merchantId: string) => boolean;
   onMutated: () => Promise<void>;
-  onDemoRefundConfirmed: (
-    refundId: string,
-    providerRefundNo: string,
-    providerRefundedAt?: string | null,
-  ) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [refundModal, setRefundModal] = useState<RefundModalTarget | null>(null);
@@ -65,16 +59,8 @@ export function RefundsSection({
   const handleAbnormalResolveSubmit = async (
     payload: AbnormalRefundSubmitPayload,
   ) => {
-    if (api.isLive()) {
-      await api.resolveWechatAbnormalRefund(payload);
-      await onMutated();
-    } else {
-      onDemoRefundConfirmed(
-        payload.refundId,
-        payload.offlineReference,
-        payload.refundedAt,
-      );
-    }
+    await api.resolveWechatAbnormalRefund(payload);
+    await onMutated();
   };
 
   const openCancelRefund = (refund: PlatformRefundItem) => {
@@ -95,7 +81,7 @@ export function RefundsSection({
         </div>
         {visibleRefunds.map((refund) => {
           const payment = paymentById.get(refund.paymentId);
-          const channel = payment?.channel ?? (api.isLive() ? "UNKNOWN" : "TEST");
+          const channel = payment?.channel ?? "UNKNOWN";
           const isWechat = channel === "WECHAT";
           const isAbnormal = refund.state === "ABNORMAL";
           const actionable =
@@ -112,9 +98,8 @@ export function RefundsSection({
               refund.requestedBy &&
               refund.requestedBy === currentUserId,
           );
-          const paymentMissing = api.isLive() && !payment;
+          const paymentMissing = !payment;
           const wechatUnavailable =
-            api.isLive() &&
             (isWechat || isAbnormal) &&
             !health?.wechatPayments &&
             !health?.wechatPaySimulator;
@@ -283,7 +268,6 @@ export function RefundsSection({
         onCloseRefund={() => setRefundModal(null)}
         onCloseCancel={() => setCancelModal(null)}
         onMutated={onMutated}
-        onDemoRefundConfirmed={onDemoRefundConfirmed}
         onNotify={onNotify}
       />
 

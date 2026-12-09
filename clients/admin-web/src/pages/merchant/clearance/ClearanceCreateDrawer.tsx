@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Icon } from "../../../components/ui";
-import { api } from "../../../services/api";
 import type { CategoryOption, SupplierItem } from "../../../types";
 import { FulfillmentModeFields } from "../FulfillmentModeFields";
 import { formatMerchantError } from "../merchantApi";
@@ -105,7 +104,6 @@ export function ClearanceCreateDrawer({
     setUploading(true);
     try {
       const next = await uploadClearanceGalleryFiles(files, {
-        mockPrefix: "mock_lot_img",
         isMounted: () => mountedRef.current,
         registry: getBlobRegistry(),
       });
@@ -146,9 +144,7 @@ export function ClearanceCreateDrawer({
     setError("");
     setSubmitting(true);
     try {
-      if (api.isLive()) {
-        await createClearanceLot(validated.payload);
-      }
+      await createClearanceLot(validated.payload);
       if (!mountedRef.current) return;
       getBlobRegistry().handoffToCache(form.images);
       await onCreated();

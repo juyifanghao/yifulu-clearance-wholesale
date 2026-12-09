@@ -60,25 +60,13 @@ export function MerchantReviewDrawer({
     setBusy(true);
     setModalError("");
     try {
-      let updated: Merchant;
-      if (api.isLive()) {
-        updated = await api.reviewMerchant({
-          merchantId: merchant.id,
-          approve: reviewApprove,
-          sellerType: reviewApprove ? reviewSellerType : null,
-          payeeRef: reviewApprove ? effectivePayee : "",
-          reason: reviewReason.trim(),
-        });
-      } else {
-        updated = {
-          ...merchant,
-          status: reviewApprove ? "ACTIVE" : "REJECTED",
-          rawState: reviewApprove ? "ACTIVE" : "REJECTED",
-          sellerType: reviewApprove ? reviewSellerType : "MERCHANT",
-          payeeRef: reviewApprove ? effectivePayee : "",
-          reason: reviewReason.trim(),
-        };
-      }
+      const updated = await api.reviewMerchant({
+        merchantId: merchant.id,
+        approve: reviewApprove,
+        sellerType: reviewApprove ? reviewSellerType : null,
+        payeeRef: reviewApprove ? effectivePayee : "",
+        reason: reviewReason.trim(),
+      });
       onMerchantUpdated?.(updated);
       onNotify?.(
         reviewApprove

@@ -66,9 +66,9 @@ export type InventoryAdjustValidationResult =
       error: string;
     };
 
-/** 按运行模式解析默认低库存预警线（在线实库 5 件，离线演示 50 件） */
-export function resolveInventoryWarningLine(isLive: boolean): number {
-  return isLive ? 5 : 50;
+/** 默认低库存预警线（5 件） */
+export function resolveInventoryWarningLine(): number {
+  return 5;
 }
 
 /** 按板块、关键词与库存水位筛选库存商品 */

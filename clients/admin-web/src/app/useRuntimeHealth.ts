@@ -13,12 +13,9 @@ export function useRuntimeHealth(
   const [allowedSellerTypes, setAllowedSellerTypes] = useState<
     Array<AllowedSellerType> | undefined
   >(undefined);
-  const [healthChecking, setHealthChecking] = useState<boolean>(() =>
-    api.isLive(),
-  );
+  const [healthChecking, setHealthChecking] = useState<boolean>(true);
 
   useEffect(() => {
-    if (!api.isLive()) return;
     let cancelled = false;
     setHealthChecking(true);
     void api

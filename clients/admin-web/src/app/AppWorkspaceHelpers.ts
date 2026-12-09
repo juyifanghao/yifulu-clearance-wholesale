@@ -37,10 +37,9 @@ export interface WorkspaceIdentitySummary {
 export function syncHashForWorkspace(
   targetWorkspace: Workspace,
   currentHash: string,
-  isLive: boolean,
   replaceHash: (nextHash: string) => void,
 ): string | null {
-  const nextHash = resolveSyncedHash(targetWorkspace, currentHash, isLive);
+  const nextHash = resolveSyncedHash(targetWorkspace, currentHash);
   if (nextHash !== null) {
     replaceHash(nextHash);
   }
@@ -78,19 +77,17 @@ export function resolvePostLoginWorkspace({
 /** 工作台切换守卫：区分买家商城开关、未登录后台切换与已登录权限校验 */
 export function resolveWorkspaceSwitchDecision({
   next,
-  isLive,
   pcStorefrontEnabled,
   liveUser,
   availableWorkspaces,
 }: {
   next: Workspace;
-  isLive: boolean;
   pcStorefrontEnabled: boolean;
   liveUser: LiveUser | null;
   availableWorkspaces: readonly Workspace[];
 }): WorkspaceSwitchDecision {
   if (next === "buyer") {
-    if (isLive && !pcStorefrontEnabled) {
+    if (!pcStorefrontEnabled) {
       return {
         action: "switch",
         workspace: resolveBackofficeFallbackWorkspace(liveUser),
@@ -99,7 +96,7 @@ export function resolveWorkspaceSwitchDecision({
     }
     return { action: "switch", workspace: "buyer", resetSection: false };
   }
-  if (isLive && !liveUser) {
+  if (!liveUser) {
     return { action: "switch", workspace: next, resetSection: true };
   }
   if (!availableWorkspaces.includes(next)) {
@@ -122,36 +119,22 @@ export function createQuickSearchSeed(
 
 /** 汇总当前工作台壳层头部所需的商家名、操作员姓名与角色标签 */
 export function resolveWorkspaceIdentity({
-  isLive,
   isPlatform,
   liveUser,
   currentMerchant,
   shopInfo,
-  demoMerchantName,
 }: {
-  isLive: boolean;
   isPlatform: boolean;
   liveUser: LiveUser | null;
   currentMerchant: LiveUser["merchants"][number] | undefined;
   shopInfo: ShopInfo | null;
-  demoMerchantName: string;
 }): WorkspaceIdentitySummary {
   const merchantId = currentMerchant?.id ?? "m-001";
-  const merchantName = isLive
-    ? shopInfo?.shopName || currentMerchant?.name || "未命名商家"
-    : demoMerchantName;
-  const userName = isLive
-    ? (liveUser?.login ?? "")
-    : isPlatform
-      ? "平台演示员"
-      : "商家演示员";
-  const userRoleLabel = isLive
-    ? isPlatform
-      ? formatPlatformRole(liveUser)
-      : formatMerchantRole(currentMerchant)
-    : isPlatform
-      ? "演示管理员"
-      : "演示负责人";
+  const merchantName = shopInfo?.shopName || currentMerchant?.name || "未命名商家";
+  const userName = liveUser?.login ?? "";
+  const userRoleLabel = isPlatform
+    ? formatPlatformRole(liveUser)
+    : formatMerchantRole(currentMerchant);
   const memberMerchantIds = liveUser?.merchants.map((m) => m.id) ?? [];
   return {
     merchantId,

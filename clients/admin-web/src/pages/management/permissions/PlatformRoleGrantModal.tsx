@@ -55,10 +55,8 @@ export function PlatformRoleGrantModal({
     setGrantBusy(true);
     setGrantError("");
     try {
-      if (api.isLive()) {
-        await api.runCommand("platform.roles", { userId: targetUser, roles: grantRoles });
-        await onSaved();
-      }
+      await api.runCommand("platform.roles", { userId: targetUser, roles: grantRoles });
+      await onSaved();
       const roleNames = grantRoles.map((c) => ROLE_CODE_LABEL[c] ?? c).join(" / ");
       const targetLabel = formatMemberTargetLabel(targetUser, memberAccountIndex);
       onNotify(

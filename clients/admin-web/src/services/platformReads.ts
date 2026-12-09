@@ -23,7 +23,6 @@ import type {
 import {
   type Page,
   type QueryOptions,
-  liveMode,
   request,
 } from "./apiCore";
 import {
@@ -116,7 +115,6 @@ export const platformReadMethods = {
     );
     const items = page.items.map(mapMerchant);
     const needsFallbackShop =
-      liveMode &&
       scope === "platform" &&
       page.items.some((raw) => !("_shopName" in raw) && !("_storefront" in raw));
     if (needsFallbackShop) {
@@ -180,7 +178,7 @@ export const platformReadMethods = {
           .filter((id) => id && !names.has(id)),
       ),
     );
-    if (liveMode && missingMerchantIds.length > 0) {
+    if (missingMerchantIds.length > 0) {
       await Promise.all(
         missingMerchantIds.map(async (id) => {
           const shop = await this.loadShop(id);
@@ -296,7 +294,7 @@ export const platformReadMethods = {
           .filter((id) => id && !nameMap.has(id)),
       ),
     );
-    if (liveMode && missingIds.length > 0) {
+    if (missingIds.length > 0) {
       await Promise.all(
         missingIds.map(async (id) => {
           const shop = await this.loadShop(id);
@@ -325,7 +323,7 @@ export const platformReadMethods = {
     const raw = await this.resource<FinanceOrderResponseDTO>("orders", orderId);
     const nameMap = buildMerchantNameMap(contextItems);
     const mId = text(raw?.merchantId);
-    if (liveMode && mId && !nameMap.has(mId)) {
+    if (mId && !nameMap.has(mId)) {
       const shop = await this.loadShop(mId);
       if (shop?.shopName) nameMap.set(mId, shop.shopName);
     }

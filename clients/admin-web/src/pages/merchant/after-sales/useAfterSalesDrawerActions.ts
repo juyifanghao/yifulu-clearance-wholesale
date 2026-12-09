@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { api } from "../../../services/api";
 import type { ToastMessage } from "../../../types";
 import { formatMerchantError } from "../merchantApi";
 import {
@@ -19,7 +18,6 @@ export interface UseAfterSalesDrawerActionsOptions {
   detail: MerchantAfterSalesDetail;
   canReview: boolean;
   canRefundRequest: boolean;
-  onMockMutate: (nextState: string, reasonText?: string) => void;
   onChanged: () => Promise<void>;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
@@ -32,7 +30,6 @@ export function useAfterSalesDrawerActions({
   detail,
   canReview,
   canRefundRequest,
-  onMockMutate,
   onChanged,
   onNotify,
 }: UseAfterSalesDrawerActionsOptions) {
@@ -58,17 +55,13 @@ export function useAfterSalesDrawerActions({
     setError("");
     setBusyAction(decision.busyKey);
     try {
-      if (api.isLive()) {
-        await reviewMerchantAfterSales({
-          afterSalesId: detail.id,
-          approve,
-          reason: decision.effectiveReason,
-        });
-        if (approve && alsoRequestRefund && canRefundRequest) {
-          await requestMerchantRefund(detail.id);
-        }
-      } else {
-        onMockMutate(decision.mockNextState, decision.effectiveReason);
+      await reviewMerchantAfterSales({
+        afterSalesId: detail.id,
+        approve,
+        reason: decision.effectiveReason,
+      });
+      if (approve && alsoRequestRefund && canRefundRequest) {
+        await requestMerchantRefund(detail.id);
       }
       await onChanged();
       onNotify(decision.successMessage, "success");
@@ -93,17 +86,13 @@ export function useAfterSalesDrawerActions({
     setError("");
     setBusyAction(resolved.busyKey);
     try {
-      if (api.isLive()) {
-        await inspectMerchantReturn({
-          afterSalesId: detail.id,
-          approved: decision !== "reject",
-          note: resolved.trimmedNote,
-        });
-        if (resolved.alsoRequestRefund && canRefundRequest) {
-          await requestMerchantRefund(detail.id);
-        }
-      } else {
-        onMockMutate(resolved.mockNextState, inspectNote);
+      await inspectMerchantReturn({
+        afterSalesId: detail.id,
+        approved: decision !== "reject",
+        note: resolved.trimmedNote,
+      });
+      if (resolved.alsoRequestRefund && canRefundRequest) {
+        await requestMerchantRefund(detail.id);
       }
       await onChanged();
       onNotify(resolved.successMessage, "success");
@@ -122,11 +111,7 @@ export function useAfterSalesDrawerActions({
     setError("");
     setBusyAction("refund");
     try {
-      if (api.isLive()) {
-        await requestMerchantRefund(detail.id);
-      } else {
-        onMockMutate("REFUNDING");
-      }
+      await requestMerchantRefund(detail.id);
       await onChanged();
       onNotify("退款申请已提交，等待平台财务执行退回", "success");
     } catch (cause) {

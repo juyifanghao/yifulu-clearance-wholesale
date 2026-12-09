@@ -4,7 +4,7 @@ import {
   ANONYMOUS_ACCESS,
   hasPermission,
 } from "../../domain/accessControl";
-import type { AfterSalesItem, ToastMessage } from "../../types";
+import type { ToastMessage } from "../../types";
 import { AfterSalesCaseDrawer } from "./after-sales/AfterSalesCaseDrawer";
 import { AfterSalesTableSection } from "./after-sales/AfterSalesTableSection";
 import {
@@ -20,7 +20,6 @@ import { useMerchantAfterSalesList } from "./after-sales/useMerchantAfterSalesLi
 
 export interface MerchantAfterSalesPageProps {
   merchantId?: string;
-  fallbackItems: AfterSalesItem[];
   access?: AccessContext;
   onRefreshAfterSales?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -29,7 +28,6 @@ export interface MerchantAfterSalesPageProps {
 /** 商家工作台售后服务处理主页面（瘦入口协调组件） */
 export function MerchantAfterSalesPage({
   merchantId,
-  fallbackItems,
   access = ANONYMOUS_ACCESS,
   onRefreshAfterSales,
   onNotify,
@@ -52,10 +50,8 @@ export function MerchantAfterSalesPage({
     setSelectedId,
     reload,
     handleLoadMore,
-    mutateMockCase,
   } = useMerchantAfterSalesList({
     effectiveMerchantId,
-    fallbackItems,
     onNotify,
   });
 
@@ -110,9 +106,6 @@ export function MerchantAfterSalesPage({
             storefront={storefront}
             canReview={canReview}
             canRefundRequest={canRefundRequest}
-            onMockMutate={(nextState, reasonText) =>
-              mutateMockCase(selectedCase.id, nextState, reasonText)
-            }
             onChanged={async () => {
               await reload();
               await onRefreshAfterSales?.();

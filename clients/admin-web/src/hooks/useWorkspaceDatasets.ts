@@ -45,7 +45,6 @@ export function useWorkspaceDatasets({
 }: UseWorkspaceDatasetsParams) {
   const [products, setProducts] = useState<Product[]>([]);
   const [merchantList, setMerchantList] = useState<Merchant[]>([]);
-  const [demoMerchantName, setDemoMerchantName] = useState("演示商家");
   const [orderList, setOrderList] = useState<Order[]>([]);
   const [quoteList, setQuoteList] = useState<Quote[]>([]);
   const [afterSalesList, setAfterSalesList] = useState<AfterSalesItem[]>([]);
@@ -102,7 +101,7 @@ export function useWorkspaceDatasets({
   );
   const setters: WorkspaceDatasetSetters = useMemo(
     () => ({
-      setMerchantList, setProducts, setDemoMerchantName, setOrderList, setQuoteList,
+      setMerchantList, setProducts, setOrderList, setQuoteList,
       setAfterSalesList, setDashboardSummary, setShopInfo, setNextCursors,
       setLoadingMoreKey, setWorkspaceLoadError, setLiveLoading,
     }),
@@ -122,7 +121,7 @@ export function useWorkspaceDatasets({
 
   return {
     merchantList, products, orderList, quoteList, afterSalesList, dashboardSummary,
-    shopInfo, setShopInfo, setProducts, demoMerchantName, nextCursors, loadingMoreKey,
+    shopInfo, setShopInfo, setProducts, nextCursors, loadingMoreKey,
     workspaceLoadError, liveLoading, clearLiveDatasets, bumpWorkspaceEpoch,
     retryWorkspaceLoad, handleLoadMoreResource, ...actions, workspaceScopeKey,
   };

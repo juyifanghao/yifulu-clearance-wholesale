@@ -1,6 +1,5 @@
 import type { FormEvent, RefObject } from "react";
 import { Icon, shortCode } from "../../components/ui";
-import { api } from "../../services/api";
 import type { FulfillmentDispatchItem, HealthStatus } from "../../types";
 import { WaybillPreviewCard } from "../merchant/shared";
 import { CARRIER_PRESETS, type ShipModalState } from "./supplierPortalModel";
@@ -159,7 +158,7 @@ export function SupplierShipModal({
               </label>
             </div>
 
-            {api.isLive() && health?.waybillConfigured && (
+            {health?.waybillConfigured && (
               <div className="waybill-action-row">
                 <span>
                   {health.waybillProvider === "SIMULATOR"

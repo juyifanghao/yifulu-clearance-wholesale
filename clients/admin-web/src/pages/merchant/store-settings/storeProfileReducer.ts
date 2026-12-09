@@ -96,13 +96,11 @@ export function createInitialStoreProfileState({
   merchantName,
   matchedShopInfo,
   initialLogoPreview,
-  isLive,
 }: {
   initialSellerType: SellerType;
   merchantName: string;
   matchedShopInfo: ShopInfo | null;
   initialLogoPreview: string | null;
-  isLive: boolean;
 }): StoreProfileState {
   return {
     sellerType: initialSellerType,
@@ -113,7 +111,7 @@ export function createInitialStoreProfileState({
     logoRef: matchedShopInfo?.logoRef ?? "",
     logoPreview: initialLogoPreview,
     approvedCategories: matchedShopInfo?.categories ?? [],
-    loadingShop: isLive,
+    loadingShop: true,
     storefrontLoadError: null,
     savingShop: false,
     uploadingLogo: false,

@@ -5,7 +5,6 @@ import {
   canSeeSection,
   hasPermission,
 } from "../../domain/accessControl";
-import { api } from "../../services/api";
 import type { Product, ToastMessage } from "../../types";
 import type { ClearanceLotRecord } from "./api/merchantClearanceApi";
 import { ClearanceCreateDrawer } from "./clearance/ClearanceCreateDrawer";
@@ -73,7 +72,6 @@ export function ClearanceLotsPage({
   const catalog = useClearanceLotsCatalog({
     effectiveMerchantId,
     canReadInventory,
-    products,
     onNotify,
   });
 
@@ -219,7 +217,7 @@ export function ClearanceLotsPage({
           canEdit={canEdit}
           canReadInventory={canReadInventory}
           onRestock={
-            api.isLive() && isMerchantActive && canAdjustInventory
+            isMerchantActive && canAdjustInventory
               ? (quantity, reason) =>
                   actions.handleRestock(editingLot, quantity, reason)
               : undefined

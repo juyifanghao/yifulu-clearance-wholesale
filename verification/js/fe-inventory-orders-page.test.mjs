@@ -113,8 +113,7 @@ function makeOrder(overrides = {}) {
 }
 
 test("库存纯函数模型：板块/关键词/水位筛选与受限库存隔离语义", () => {
-  assert.equal(inventoryModel.resolveInventoryWarningLine(true), 5);
-  assert.equal(inventoryModel.resolveInventoryWarningLine(false), 50);
+  assert.equal(inventoryModel.resolveInventoryWarningLine(), 5);
 
   const products = [
     makeProduct({ id: "p1", title: "加厚五金货架", skuCode: "HW-01", mode: "wholesale", category: "HARDWARE", stock: 3 }),

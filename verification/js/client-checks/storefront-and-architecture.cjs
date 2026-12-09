@@ -72,7 +72,7 @@ async function registerChecks(ctx) {
         assert(navigationImports?.split(",").some(entry => entry.trim() === name), "App must import " + name);
       }
       const syncHashBody = appSrc.match(/const syncHashForWorkspace\b[^{}]*\{([\s\S]*?)\n\};/)?.[1];
-      assert(/^\s*const nextHash = resolveSyncedHash\(targetWorkspace, window\.location\.hash, api\.isLive\(\)\);/.test(syncHashBody));
+      assert(/^\s*const nextHash = resolveSyncedHash\(targetWorkspace, window\.location\.hash\);/.test(syncHashBody));
       assert(/if\s*\(nextHash !== null\)\s*(?:\{\s*)?window\.history\.replaceState\(null, "", nextHash\)/.test(syncHashBody),
         "syncHashForWorkspace must apply the resolved hash when it changes");
       assert(/useState<Workspace>\(\s*(?:\(\) =>\s*)?workspaceFromHash\(window\.location\.hash\)/.test(appSrc));

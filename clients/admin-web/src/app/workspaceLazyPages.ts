@@ -97,9 +97,6 @@ export const SettingsPage = lazy(() =>
     default: m.SettingsPage,
   })),
 );
-export const BuyerApp = lazy(() =>
-  import("../pages/Buyer").then((m) => ({ default: m.BuyerApp })),
-);
 export const LiveLogin = lazy(() =>
   import("../pages/Buyer").then((m) => ({ default: m.LiveLogin })),
 );

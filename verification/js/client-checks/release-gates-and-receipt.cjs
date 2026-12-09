@@ -536,8 +536,8 @@ async function registerChecks(ctx) {
         const entryJs = jsFiles.find((f) => /^index-.*\.js$/.test(f));
         assert(entryJs, "expected entry index-*.js chunk in dist/assets");
         assert(
-          jsFiles.some((f) => /^mock-.*\.js$/.test(f)),
-          "expected mock.ts to be isolated in its own lazy chunk",
+          !jsFiles.some((f) => /^mock-.*\.js$/.test(f)),
+          "expected mock.ts chunk to be stripped from live-only dist/assets",
         );
         const entryBytes = fs.statSync(path.join(distAssetsDir, entryJs)).size;
         assert(
@@ -645,7 +645,7 @@ async function registerChecks(ctx) {
         "MerchantsPage must filter/default sellerType options from /api/health allowedSellerTypes",
       );
       assert(
-        appSrc.includes("() => !api.isLive()") &&
+        appSrc.includes("useState<boolean>(false)") &&
           buyerCenterSrc.includes("水单已驳回"),
         "App.tsx must fail-closed on pcStorefrontEnabled and BuyerCenterView must show rejected voucher reason",
       );

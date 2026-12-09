@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../../../services/api";
-import type { AfterSalesItem, ToastMessage } from "../../../types";
+import type { ToastMessage } from "../../../types";
 import {
   classifyQueryError,
   useRequestEpoch,
@@ -15,15 +14,10 @@ import {
   loadMerchantStorefront,
   type MerchantStorefrontView,
 } from "../api/merchantStoreApi";
-import {
-  applyMockCaseMutation,
-  fallbackMockDetails,
-  mergeAfterSalesPages,
-} from "./afterSalesModel";
+import { mergeAfterSalesPages } from "./afterSalesModel";
 
 export interface UseMerchantAfterSalesListOptions {
   effectiveMerchantId: string;
-  fallbackItems: AfterSalesItem[];
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
@@ -34,17 +28,14 @@ export interface UseMerchantAfterSalesListOptions {
  */
 export function useMerchantAfterSalesList({
   effectiveMerchantId,
-  fallbackItems,
   onNotify,
 }: UseMerchantAfterSalesListOptions) {
-  const [cases, setCases] = useState<MerchantAfterSalesDetail[]>(() =>
-    api.isLive() ? [] : fallbackMockDetails(fallbackItems, effectiveMerchantId),
-  );
+  const [cases, setCases] = useState<MerchantAfterSalesDetail[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [storefront, setStorefront] = useState<MerchantStorefrontView | null>(
     null,
   );
-  const [loading, setLoading] = useState(() => api.isLive());
+  const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<QueryErrorInfo | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -52,26 +43,17 @@ export function useMerchantAfterSalesList({
   const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } =
     useRequestEpoch(effectiveMerchantId);
 
-  // 在线模式仅在切换商户时重置状态，防止父级刷新 fallbackItems 触发虚假骨架屏死锁 (#320)
   useEffect(() => {
     setSelectedId(null);
     setNextCursor(null);
     setStorefront(null);
     setLoadError(null);
-    if (api.isLive()) {
-      setCases([]);
-      setLoading(true);
-    }
+    setCases([]);
+    setLoading(true);
   }, [effectiveMerchantId]);
 
-  useEffect(() => {
-    if (api.isLive()) return;
-    setCases(fallbackMockDetails(fallbackItems, effectiveMerchantId));
-    setLoading(false);
-  }, [effectiveMerchantId, fallbackItems]);
-
   const reload = useCallback(async () => {
-    if (!api.isLive() || !effectiveMerchantId) {
+    if (!effectiveMerchantId) {
       setLoading(false);
       return;
     }
@@ -141,16 +123,6 @@ export function useMerchantAfterSalesList({
     );
   }, [effectiveMerchantId, loading, nextCursor, onNotify, runLoadMore]);
 
-  const mutateMockCase = useCallback(
-    (targetId: string, nextState: string, reasonText?: string) => {
-      if (api.isLive()) return;
-      setCases((prev) =>
-        applyMockCaseMutation(prev, targetId, nextState, reasonText),
-      );
-    },
-    [],
-  );
-
   return {
     cases,
     nextCursor,
@@ -162,6 +134,5 @@ export function useMerchantAfterSalesList({
     setSelectedId,
     reload,
     handleLoadMore,
-    mutateMockCase,
   };
 }

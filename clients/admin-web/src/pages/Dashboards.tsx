@@ -6,7 +6,6 @@ import {
 } from "../domain/platformDashboardModel";
 import { useMemo } from "react";
 import { dashboardSales } from "./dashboardSales";
-import { api } from "../services/api";
 import type {
   AfterSalesItem,
   DashboardSummary,
@@ -50,7 +49,6 @@ export function PlatformDashboard({
   onWindowChange,
   onNavigate,
 }: PlatformDashboardProps) {
-  const live = api.isLive();
   const vm = useMemo(
     () =>
       buildPlatformDashboardViewModel({
@@ -61,14 +59,13 @@ export function PlatformDashboard({
         summary,
         access,
         windowValue,
-        isLive: live,
       }),
-    [products, orders, merchants, afterSales, summary, access, windowValue, live],
+    [products, orders, merchants, afterSales, summary, access, windowValue],
   );
   const days = windowValue === "30d" ? 30 : 7;
   const series = useMemo(
-    () => dashboardSales(summary, days, live ? [] : orders),
-    [summary, days, live, orders],
+    () => dashboardSales(summary, days),
+    [summary, days],
   );
 
   return (

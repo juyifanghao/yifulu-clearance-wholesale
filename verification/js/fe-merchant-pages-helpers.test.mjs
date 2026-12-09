@@ -207,112 +207,6 @@ test("clearanceHelpers: lotVisualProduct derives price, available stock, conditi
   assert.equal(hiddenInv.condition, "RAW_CODE");
 });
 
-test("clearanceHelpers: fallbackMockLots filters clearance products and preserves modes, dropship and inventory flag", () => {
-  assert.deepEqual(clearance.fallbackMockLots([], "m-fallback", true), []);
-
-  const products = [
-    {
-      id: "w-1",
-      title: "批发钢材",
-      mode: "wholesale",
-      category: "STEEL",
-      merchantName: "M",
-      merchantId: "m-1",
-      price: 99,
-      stock: 100,
-      sold: 5,
-      updatedAt: "—",
-      cover: "批",
-      accent: "blue",
-      status: "PUBLISHED",
-    },
-    {
-      id: "c-piece",
-      title: "按件清仓梯",
-      mode: "clearance",
-      saleMode: "PIECE",
-      category: "TOOLS",
-      merchantName: "M",
-      merchantId: "",
-      price: 19.99,
-      stock: 0,
-      sold: 2,
-      updatedAt: "—",
-      cover: "清",
-      accent: "orange",
-      status: "SUSPENDED",
-      reason: "待调整",
-    },
-    {
-      id: "c-take",
-      listingId: "list-take",
-      stockId: "stk-take",
-      title: "整店打包冷柜",
-      mode: "clearance",
-      saleMode: "TAKE_ALL",
-      stockSource: "DROPSHIP",
-      category: "EQUIPMENT",
-      merchantName: "M",
-      merchantId: "m-9",
-      price: 1200,
-      stock: 8,
-      sold: 1,
-      unit: "套",
-      condition: "轻微使用痕迹",
-      updatedAt: "—",
-      cover: "清",
-      accent: "orange",
-      status: "PUBLISHED",
-      contentVersion: 4,
-      listingVersion: 5,
-      inventoryVersion: 6,
-      imageUrl: "blob:img",
-    },
-  ];
-
-  const withInv = clearance.fallbackMockLots(products, "m-fallback", true);
-  assert.equal(withInv.length, 2);
-
-  assert.equal(withInv[0].lotId, "c-piece");
-  assert.equal(withInv[0].listingId, "c-piece");
-  assert.equal(withInv[0].stockId, "c-piece");
-  assert.equal(withInv[0].merchantId, "m-fallback");
-  assert.equal(withInv[0].saleMode, "PIECE");
-  assert.equal(withInv[0].assets[0].assetRef, "AST-C-PIECE");
-  assert.equal(withInv[0].assets[0].quantity, 1);
-  assert.equal(withInv[0].assets[0].unit, "台");
-  assert.equal(withInv[0].unitOrLotPriceCents, 1999);
-  assert.equal(withInv[0].fulfillmentMode, "COMPANY_WAREHOUSE");
-  assert.equal(withInv[0].supplierId, "");
-  assert.equal(withInv[0].hasInventory, true);
-  assert.equal(withInv[0].onHand, 0);
-  assert.equal(withInv[0].sold, 2);
-  assert.equal(withInv[0].reviewReason, "待调整");
-
-  assert.equal(withInv[1].lotId, "c-take");
-  assert.equal(withInv[1].listingId, "list-take");
-  assert.equal(withInv[1].stockId, "stk-take");
-  assert.equal(withInv[1].merchantId, "m-9");
-  assert.equal(withInv[1].saleMode, "TAKE_ALL");
-  assert.equal(withInv[1].assets[0].quantity, 1);
-  assert.equal(withInv[1].assets[0].unit, "套");
-  assert.equal(withInv[1].unitOrLotPriceCents, 120000);
-  assert.equal(withInv[1].fulfillmentMode, "SUPPLIER_DROPSHIP");
-  assert.equal(withInv[1].supplierId, "sup-demo-1");
-  assert.equal(withInv[1].disclosure.defects, "轻微使用痕迹");
-  assert.equal(withInv[1].lotVersion, 4);
-  assert.equal(withInv[1].listingVersion, 5);
-  assert.equal(withInv[1].inventoryVersion, 6);
-  assert.equal(withInv[1].onHand, 8);
-  assert.equal(withInv[1].sold, 1);
-  assert.equal(withInv[1].imageUrl, "blob:img");
-
-  const withoutInv = clearance.fallbackMockLots(products, "m-fallback", false);
-  assert.equal(withoutInv[1].hasInventory, false);
-  assert.equal(withoutInv[1].onHand, 0);
-  assert.equal(withoutInv[1].sold, 0);
-});
-
 test("shippingHelpers: warehouseLines, quantityToShip and availableToShip handle dropship, refunds, freezes and clamping", () => {
   assert.deepEqual(shipping.warehouseLines({}), []);
   assert.deepEqual(shipping.warehouseLines({ lines: [] }), []);
@@ -592,71 +486,6 @@ test("shippingHelpers: orderVisualProduct matches catalog products or synthesize
   assert.equal(fallbackClearance.imageUrl, "line-thumb");
 });
 
-test("shippingHelpers: applyMockPickupDelta updates received immutably, clamps quantity and derives status", () => {
-  const baseOrder = {
-    id: "ord-pk-1",
-    buyer: "客户A",
-    merchant: "门店A",
-    item: "设备",
-    mode: "clearance",
-    amount: 1000,
-    delivery: "自提",
-    state: "ACTIVE",
-    statusCode: "PARTIALLY_SHIPPED",
-    status: "部分发货",
-    createdAt: "2026-02-01 10:00",
-    lines: [
-      { id: "l-1", title: "A", quantity: 3, shipped: 2, received: 1, amount: 600 },
-      { id: "l-2", title: "B", quantity: 2, shipped: 0, received: 0, amount: 400 },
-    ],
-  };
-  const before = structuredClone(baseOrder);
-
-  // Partial pickup while unshipped items remain -> PARTIALLY_SHIPPED
-  const partial = shipping.applyMockPickupDelta(baseOrder, { "l-1": 1 });
-  assert.deepEqual(baseOrder, before);
-  assert.equal(partial.lines[0].received, 2);
-  assert.equal(partial.lines[1].received, 0);
-  assert.equal(partial.state, "ACTIVE");
-  assert.equal(partial.statusCode, "PARTIALLY_SHIPPED");
-  assert.equal(partial.status, "部分发货");
-  assert.equal(partial.version, 1);
-
-  // Fully shipped, still partially received -> SHIPPED
-  const allShipped = {
-    ...baseOrder,
-    version: 3,
-    lines: [
-      { id: "l-1", title: "A", quantity: 3, shipped: 3, received: 1, amount: 600 },
-      { id: "l-2", title: "B", quantity: 2, shipped: 2, received: 0, amount: 400 },
-    ],
-  };
-  const stillShipped = shipping.applyMockPickupDelta(allShipped, { "l-1": 2 });
-  assert.equal(stillShipped.lines[0].received, 3);
-  assert.equal(stillShipped.state, "ACTIVE");
-  assert.equal(stillShipped.statusCode, "SHIPPED");
-  assert.equal(stillShipped.status, "已发货");
-  assert.equal(stillShipped.version, 4);
-
-  // Overflow delta clamps at line.quantity and completes whole order -> COMPLETED
-  const completed = shipping.applyMockPickupDelta(stillShipped, { "l-2": 99 });
-  assert.equal(completed.lines[1].received, 2);
-  assert.equal(completed.state, "COMPLETED");
-  assert.equal(completed.statusCode, "COMPLETED");
-  assert.equal(completed.status, "已完成");
-  assert.equal(completed.version, 5);
-
-  // Empty lines boundary must not falsely complete
-  const emptyLines = shipping.applyMockPickupDelta(
-    { ...baseOrder, lines: undefined },
-    { "l-1": 1 },
-  );
-  assert.deepEqual(emptyLines.lines, []);
-  assert.equal(emptyLines.state, "ACTIVE");
-  assert.equal(emptyLines.statusCode, "SHIPPED");
-  assert.equal(emptyLines.status, "已发货");
-});
-
 test("shippingHelpers: exportOrders runs safely without DOM and emits expected CSV rows when DOM exists", async () => {
   const sampleOrders = [
     {
@@ -791,7 +620,10 @@ test("shippingHelpers: shouldApplyAutoTabAfterRefresh applies auto-tab only when
 
   // Batch 1 (4/10): handover starts -> user clicks DONE before async refresh finishes -> DONE must NOT be clobbered to PARTIAL
   const batch1CapturedEpoch = manualTabEpoch;
-  const afterBatch1 = shipping.applyMockPickupDelta(baseOrder, { "l-1": 4 });
+  const afterBatch1 = {
+    ...baseOrder,
+    lines: [{ ...baseOrder.lines[0], received: 4 }],
+  };
   selectTabManually("DONE");
   applyRefreshAutoTab(batch1CapturedEpoch, afterBatch1);
   assert.equal(afterBatch1.state, "ACTIVE");
@@ -804,12 +636,14 @@ test("shippingHelpers: shouldApplyAutoTabAfterRefresh applies auto-tab only when
   assert.equal(activeTab, "PARTIAL");
 
   // Batch 2 (remaining 6/10) without manual switch: auto-tab moves to DONE
-  const fullyShippedBatch2 = {
-    ...afterBatch1,
-    lines: [{ ...afterBatch1.lines[0], shipped: 10 }],
-  };
   const batch2CapturedEpoch = manualTabEpoch;
-  const afterBatch2 = shipping.applyMockPickupDelta(fullyShippedBatch2, { "l-1": 6 });
+  const afterBatch2 = {
+    ...afterBatch1,
+    state: "COMPLETED",
+    statusCode: "COMPLETED",
+    status: "已完成",
+    lines: [{ ...afterBatch1.lines[0], shipped: 10, received: 10 }],
+  };
   applyRefreshAutoTab(batch2CapturedEpoch, afterBatch2);
   assert.equal(afterBatch2.state, "COMPLETED");
   assert.equal(activeTab, "DONE");

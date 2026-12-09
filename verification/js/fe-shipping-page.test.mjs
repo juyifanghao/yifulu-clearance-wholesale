@@ -276,12 +276,85 @@ const sampleProducts = [
 
 test("ShippingPage characterization: filters, quick ready pickup, 2-step pickup station handover, drawer opening & merchant-switch reset", async (t) => {
   const { act, root, container, reactPropsOf, findButton } = createMinimalReactDom(t);
-  const liveMock = t.mock.method(api, "isLive", () => false);
+  const healthMock = t.mock.method(api, "health", async () => ({ waybillConfigured: false }));
   const updatedOrders = [];
   const notices = [];
 
+  let readyShipment = null;
+  let orderCompleted = false;
+  const fetchMock = t.mock.method(globalThis, "fetch", (url) => {
+    const u = String(url);
+    if (u.includes("/api/resources/orders/ord_pk_202")) {
+      return Promise.resolve(
+        jsonResponse({
+          id: "ord_pk_202",
+          merchantId: "mer_1",
+          state: orderCompleted ? "COMPLETED" : "SHIPPED",
+          paymentState: "PAID",
+          totalCents: 80000,
+          delivery: { method: "PICKUP", receiver: "钱掌柜", phone: "13900002222", address: "城北自提处" },
+          lines: [
+            {
+              lineId: "ln_p1",
+              title: "商用保温桶",
+              quantity: 4,
+              shippedQty: 4,
+              receivedQty: orderCompleted ? 4 : 0,
+              goodsCents: 80000,
+              fulfillmentMode: "COMPANY_WAREHOUSE",
+            },
+          ],
+        }),
+      );
+    }
+    if (u.includes("/api/pickup-code/lookup")) {
+      return Promise.resolve(
+        jsonResponse({
+          shipmentId: readyShipment?.id ?? "ship_pk_live_202",
+          orderId: "ord_pk_202",
+          merchantId: "mer_1",
+          receiver: "钱掌柜",
+          phone: "13900002222",
+          pickupLocation: "城北自提处",
+          pickupExpiresAt: "2026-12-20T10:00:00Z",
+          lines: [{ lineId: "ln_p1", title: "商用保温桶", shipmentQty: 4, orderedQty: 4, receivedQty: 0 }],
+          willCompleteOrder: true,
+        }),
+      );
+    }
+    if (u.includes("view=shipments") && u.includes("merchantId=mer_1")) {
+      return Promise.resolve(jsonResponse({ items: readyShipment ? [readyShipment] : [], nextCursor: null }));
+    }
+    return Promise.resolve(jsonResponse({ items: [], nextCursor: null }));
+  });
+  const cmdMock = t.mock.method(api, "runCommand", async (name) => {
+    if (name === "shipment.create") {
+      readyShipment = {
+        id: "ship_pk_live_202",
+        version: 1,
+        ownerId: "u_b",
+        merchantId: "mer_1",
+        orderId: "ord_pk_202",
+        method: "PICKUP",
+        quantities: { ln_p1: 4 },
+        received: {},
+        state: "READY",
+        pickupLocation: "城北自提处",
+      };
+      return readyShipment;
+    }
+    if (name === "shipment.pickup") {
+      orderCompleted = true;
+      readyShipment = { ...readyShipment, version: 2, state: "PICKED_UP", received: { ln_p1: 4 } };
+      return readyShipment;
+    }
+    return {};
+  });
+
   t.after(() => {
-    liveMock.mock.restore();
+    healthMock.mock.restore();
+    fetchMock.mock.restore();
+    cmdMock.mock.restore();
   });
 
   const orders = [makeExpressOrder(), makePickupOrder()];
@@ -297,6 +370,7 @@ test("ShippingPage characterization: filters, quick ready pickup, 2-step pickup 
         onNotify: (text, tone) => notices.push({ text, tone }),
       }),
     );
+    await new Promise((r) => setTimeout(r, 20));
   });
 
   // 1. Both PAID orders render in WAIT tab; filter by delivery narrows to 自提 only

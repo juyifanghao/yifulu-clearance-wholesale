@@ -392,26 +392,6 @@ test("issue #320 ClearanceLotsPage live mode: products refresh never resets lots
   assert.equal(dom.findAll((el) => el.tagName === "ASIDE").length, 0, "merchant switch must close open drawer");
 });
 
-test("issue #320 ClearanceLotsPage mock mode: updating products prop still refreshes rendered mock lots", async (t) => {
-  const dom = createMiniDomEnv(t);
-  t.mock.method(api, "isLive", () => false);
-  const mockA = { id: "mock_lot_a", title: "模拟清仓货架A", mode: "clearance", category: "EQUIPMENT", merchantName: "演示商行", merchantId: "m_mock_1", price: 199, stock: 6, sold: 0, updatedAt: "2026-12-06", cover: "清", accent: "orange", status: "PUBLISHED" };
-  const mockB = { ...mockA, id: "mock_lot_b", title: "模拟清仓货架B" };
-  const access = makeAccess("m_mock_1", ["merchant.inventory.read"]);
-
-  act(() => dom.root.render(React.createElement(ClearanceLotsPage, { merchantId: "m_mock_1", products: [mockA], access, onNotify: () => {} })));
-  await dom.flush();
-  assert.equal(dom.hasSkeleton(), false);
-  assert.ok(dom.container.textContent.includes("模拟清仓货架A"));
-  assert.ok(dom.container.textContent.includes("已加载 1 个清仓批次"));
-
-  act(() => dom.root.render(React.createElement(ClearanceLotsPage, { merchantId: "m_mock_1", products: [mockA, mockB], access, onNotify: () => {} })));
-  await dom.flush();
-  assert.equal(dom.hasSkeleton(), false);
-  assert.ok(dom.container.textContent.includes("模拟清仓货架B"));
-  assert.ok(dom.container.textContent.includes("已加载 2 个清仓批次"));
-});
-
 test("issue #320 MerchantAfterSalesPage live mode: write + fallbackItems refresh never resets cases/KPIs/storefront/drawer, while merchant switch reloads", async (t) => {
   const dom = createMiniDomEnv(t);
   t.mock.method(api, "isLive", () => true);
@@ -508,24 +488,4 @@ test("issue #320 MerchantAfterSalesPage live mode: write + fallbackItems refresh
   const openM2Btn = dom.findAll((el) => el.tagName === "BUTTON" && el.textContent.trim() === "处理售后")[0];
   act(() => dom.reactProps(openM2Btn).onClick({ stopPropagation() {} }));
   assert.ok(dom.container.textContent.includes("华东二号退货仓 · 400-333-4444 · 杭州市萧山区退货点2号"));
-});
-
-test("issue #320 MerchantAfterSalesPage mock mode: updating fallbackItems prop still updates rendered mock cases", async (t) => {
-  const dom = createMiniDomEnv(t);
-  t.mock.method(api, "isLive", () => false);
-  const itemA = { id: "mock_as_1", order: "ORD-MOCK-1", buyer: "模拟买家A", item: "模拟售后商品A × 2", amount: 120, reason: "破损申请退款", status: "待处理", time: "2026-12-06" };
-  const itemB = { ...itemA, id: "mock_as_2", order: "ORD-MOCK-2", item: "模拟售后商品B × 5" };
-  const access = makeAccess("m_mock_1", ["merchant.aftersales.review"]);
-
-  act(() => dom.root.render(React.createElement(MerchantAfterSalesPage, { merchantId: "m_mock_1", fallbackItems: [itemA], access, onNotify: () => {} })));
-  await dom.flush();
-  assert.equal(dom.hasSkeleton(), false);
-  assert.ok(dom.container.textContent.includes("模拟售后商品A × 2"));
-  assert.ok(dom.container.textContent.includes("已加载 1 条售后工单"));
-
-  act(() => dom.root.render(React.createElement(MerchantAfterSalesPage, { merchantId: "m_mock_1", fallbackItems: [itemA, itemB], access, onNotify: () => {} })));
-  await dom.flush();
-  assert.equal(dom.hasSkeleton(), false);
-  assert.ok(dom.container.textContent.includes("模拟售后商品B × 5"));
-  assert.ok(dom.container.textContent.includes("已加载 2 条售后工单"));
 });

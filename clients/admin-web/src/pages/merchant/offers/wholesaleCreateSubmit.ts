@@ -71,12 +71,11 @@ export function buildWholesaleCreateCommandPayload(
 
 export async function hydrateWholesaleDraftImages(
   images: ReadonlyArray<{ id: string; name: string }>,
-  isLive: boolean,
   fetchEvidenceUrl: (evidenceId: string) => Promise<string | null>,
 ): Promise<GalleryImageItem[]> {
   return Promise.all(
     images.map(async (item) => {
-      const url = isLive ? await fetchEvidenceUrl(item.id) : null;
+      const url = await fetchEvidenceUrl(item.id);
       return { id: item.id, name: item.name, previewUrl: url ?? undefined };
     }),
   );
@@ -133,7 +132,6 @@ function revokeUrlMap(localUrls: Map<string, string>) {
 export async function uploadWholesaleGalleryFiles(
   files: ReadonlyArray<File>,
   deps: {
-    isLive: boolean;
     uploadProductImage: (file: File) => Promise<string>;
     getCachedEvidenceUrl: (evidenceId: string) => string | undefined;
     isMounted?: () => boolean;
@@ -151,9 +149,7 @@ export async function uploadWholesaleGalleryFiles(
         revokeUrlMap(localUrls);
         return { uploaded: [], localUrls };
       }
-      const evidenceId = deps.isLive
-        ? await deps.uploadProductImage(file)
-        : `mock_img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const evidenceId = await deps.uploadProductImage(file);
       if (!isMounted()) {
         revokeUrlMap(localUrls);
         return { uploaded: [], localUrls };
@@ -193,7 +189,6 @@ export interface SingleWholesaleSubmitParams {
   merchantId: string;
   merchantName: string;
   shared: ValidatedSharedWholesaleFields;
-  isLive: boolean;
   createOffer: (payload: CommandPayloads["wholesale.create"]) => Promise<unknown>;
   formatError: (cause: unknown, fallback: string) => string;
   clearDraft: (merchantId: string) => void;
@@ -235,31 +230,28 @@ export async function submitSingleWholesaleOffer(
   params.setError("");
   params.setSubmitting(true);
   try {
-    let createdId = `off_${Date.now()}`;
-    if (params.isLive) {
-      const res = await params.createOffer(
-        buildWholesaleCreateCommandPayload({
-          merchantId,
-          spuId: effectiveSpuId,
-          skuCode: effectiveSkuCode,
-          title: effectiveTitle,
-          category: form.category,
-          unit: form.unit,
-          mixedGroupId: form.mixedGroupId,
-          specs: specsRecord,
-          stock,
-          description: effectiveDesc,
-          images: form.images,
-          fulfillmentMode: form.fulfillmentMode,
-          supplierId: form.supplierId,
-          supplierSkuCode: form.supplierSkuCode,
-          supplierCostCents: shared.resolvedCostCents,
-          tiers: shared.parsedTiers,
-          shared,
-        }),
-      );
-      createdId = extractCreatedOfferId(res, createdId);
-    }
+    const res = await params.createOffer(
+      buildWholesaleCreateCommandPayload({
+        merchantId,
+        spuId: effectiveSpuId,
+        skuCode: effectiveSkuCode,
+        title: effectiveTitle,
+        category: form.category,
+        unit: form.unit,
+        mixedGroupId: form.mixedGroupId,
+        specs: specsRecord,
+        stock,
+        description: effectiveDesc,
+        images: form.images,
+        fulfillmentMode: form.fulfillmentMode,
+        supplierId: form.supplierId,
+        supplierSkuCode: form.supplierSkuCode,
+        supplierCostCents: shared.resolvedCostCents,
+        tiers: shared.parsedTiers,
+        shared,
+      }),
+    );
+    const createdId = extractCreatedOfferId(res, `off_${Date.now()}`);
 
     params.clearDraft(merchantId);
     if (!isMounted()) return;
@@ -301,7 +293,6 @@ export interface BatchWholesaleSubmitParams {
   merchantId: string;
   merchantName: string;
   shared: ValidatedSharedWholesaleFields;
-  isLive: boolean;
   createOfferWithKey: (
     payload: CommandPayloads["wholesale.create"],
     idempotencyKey: string,
@@ -360,34 +351,32 @@ export async function submitBatchWholesaleOffers(
       if (!isMounted()) return;
       params.onRowSubmitting(plan.rowId);
       try {
-        let createdId = `off_${Date.now()}_${Math.random()
-          .toString(36)
-          .slice(2, 6)}`;
-        if (params.isLive) {
-          const res = await params.createOfferWithKey(
-            buildWholesaleCreateCommandPayload({
-              merchantId,
-              spuId: effectiveSpuId,
-              skuCode: plan.effectiveSkuCode,
-              title: plan.effectiveTitle,
-              category: form.category,
-              unit: form.unit,
-              mixedGroupId: form.mixedGroupId,
-              specs: plan.specsRecord,
-              stock: plan.stock,
-              description: plan.effectiveDesc,
-              images: form.images,
-              fulfillmentMode: form.fulfillmentMode,
-              supplierId: form.supplierId,
-              supplierSkuCode: plan.effectiveSupplierSku,
-              supplierCostCents: plan.effectiveSupplierCostCents,
-              tiers: plan.rowTiers,
-              shared,
-            }),
-            plan.idempotencyKey,
-          );
-          createdId = extractCreatedOfferId(res, createdId);
-        }
+        const res = await params.createOfferWithKey(
+          buildWholesaleCreateCommandPayload({
+            merchantId,
+            spuId: effectiveSpuId,
+            skuCode: plan.effectiveSkuCode,
+            title: plan.effectiveTitle,
+            category: form.category,
+            unit: form.unit,
+            mixedGroupId: form.mixedGroupId,
+            specs: plan.specsRecord,
+            stock: plan.stock,
+            description: plan.effectiveDesc,
+            images: form.images,
+            fulfillmentMode: form.fulfillmentMode,
+            supplierId: form.supplierId,
+            supplierSkuCode: plan.effectiveSupplierSku,
+            supplierCostCents: plan.effectiveSupplierCostCents,
+            tiers: plan.rowTiers,
+            shared,
+          }),
+          plan.idempotencyKey,
+        );
+        const createdId = extractCreatedOfferId(
+          res,
+          `off_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        );
         if (!isMounted()) return;
 
         const pair = buildCreatedWholesaleOfferPair({

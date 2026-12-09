@@ -43,7 +43,7 @@ export function PlatformFinancePage({
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [financeError, setFinanceError] = useState<QueryErrorInfo | null>(null);
-  const [data, setData] = useState<FinanceDatasetState>(() => createInitialFinanceDataset(api.isLive()));
+  const [data, setData] = useState<FinanceDatasetState>(() => createInitialFinanceDataset());
   const [reconcileOpen, setReconcileOpen] = useState(false);
   const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } = useRequestEpoch(getAccessEpochKey(access));
 
@@ -70,7 +70,6 @@ export function PlatformFinancePage({
   );
 
   const loadFinanceData = useCallback(async () => {
-    if (!api.isLive()) return;
     const { epoch } = nextEpoch();
     setData((prev) => ({ ...prev, overview: null }));
     setLoading(true);
@@ -189,8 +188,8 @@ export function PlatformFinancePage({
     [merchants, data.payments, data.refunds, data.reconciliations, data.invoices],
   );
   const totals = useMemo(
-    () => computeFinanceTotals(api.isLive(), data.overview, data.payments, data.refunds),
-    [data.overview, data.payments, data.refunds],
+    () => computeFinanceTotals(data.overview),
+    [data.overview],
   );
   const views = useMemo(
     () =>
@@ -283,21 +282,6 @@ export function PlatformFinancePage({
             canVerify={canVerify}
             isMakerCheckerBlocked={isMakerCheckerBlocked}
             onMutated={handleFinanceMutated}
-            onDemoPaymentConfirmed={(paymentId, providerTradeNo) =>
-              setData((prev) => ({
-                ...prev,
-                payments: prev.payments.map((item) =>
-                  item.id === paymentId ? { ...item, state: "SUCCEEDED", providerTradeNo } : item,
-                ),
-              }))
-            }
-            onDemoPaymentClosed={(paymentId, orderId) =>
-              setData((prev) => ({
-                ...prev,
-                payments: prev.payments.map((item) => (item.id === paymentId ? { ...item, state: "CLOSED" } : item)),
-                remoteOrderStates: { ...prev.remoteOrderStates, [orderId]: "CANCELLED" },
-              }))
-            }
             onSwitchTab={setTab}
             onNotify={onNotify}
           />
@@ -313,20 +297,6 @@ export function PlatformFinancePage({
             currentUserId={liveUserId}
             isMakerCheckerBlocked={isMakerCheckerBlocked}
             onMutated={handleFinanceMutated}
-            onDemoRefundConfirmed={(refundId, providerRefundNo, providerRefundedAt) =>
-              setData((prev) => ({
-                ...prev,
-                refunds: prev.refunds.map((item) =>
-                  item.id === refundId
-                    ? {
-                        ...item, state: "SUCCEEDED", providerRefundNo,
-                        confirmedAt: new Date().toISOString(),
-                        providerRefundedAt: providerRefundedAt ?? new Date().toISOString(),
-                      }
-                    : item,
-                ),
-              }))
-            }
             onNotify={onNotify}
           />
         )}

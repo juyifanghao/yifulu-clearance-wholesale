@@ -31,7 +31,6 @@ export interface UseProductEditorFormResult {
   priceCents: number | null;
   fieldError: string;
   isDirty: boolean;
-  isLive: boolean;
   nextStep: () => void;
   prevStep: () => void;
   setField: (field: ProductEditorTextField, value: string) => void;
@@ -40,7 +39,7 @@ export interface UseProductEditorFormResult {
   submit: () => Promise<void>;
 }
 
-/** 商品编辑器表单状态与 Live/Demo 提交流程 Hook（内置同步防重入提交锁） */
+/** 商品编辑器表单状态与提交流程 Hook（内置同步防重入提交锁） */
 export function useProductEditorForm({
   mode,
   merchantId,
@@ -61,7 +60,6 @@ export function useProductEditorForm({
     state.stock,
   );
   const isDirty = isProductEditorDirty(state) && !state.saved;
-  const isLive = api.isLive();
 
   const nextStep = useCallback(() => {
     dispatch({ type: "NEXT_STEP" });
@@ -93,79 +91,62 @@ export function useProductEditorForm({
       return;
     }
 
-    if (api.isLive()) {
-      const check = validateProductEditorLiveSubmission({
-        mode,
-        merchantId,
-        state,
-        priceCents,
-        fieldError,
-      });
-      if (!check.ok) {
-        if (check.kind === "field") {
-          dispatch({ type: "CLEAR_SAVED" });
-        } else {
-          dispatch({ type: "SET_LIVE_ERROR", error: check.error });
-        }
-        return;
-      }
-
-      submittingRef.current = true;
-      dispatch({ type: "SUBMIT_START" });
-      try {
-        const evidence = await api.uploadEvidence(check.imageFile);
-        let created: CommandResponsesClearanceLot | CommandResponsesWholesaleOffer;
-        if (mode === "clearance") {
-          created = await api.createClearance(
-            buildClearanceCreatePayload({
-              merchantId: check.merchantId,
-              state,
-              priceCents: check.priceCents,
-              evidenceId: evidence.id,
-            }),
-          );
-        } else {
-          created = await api.createWholesale(
-            buildWholesaleCreatePayload({
-              merchantId: check.merchantId,
-              state,
-              priceCents: check.priceCents,
-              evidenceId: evidence.id,
-            }),
-          );
-        }
-        const product = buildSavedProduct({
-          id: created.id,
-          listingId: created.id,
-          mode,
-          merchantId: check.merchantId,
-          merchantName: "当前商家",
-          state,
-        });
-        onSave(product);
-        dispatch({ type: "SUBMIT_SUCCESS" });
-      } catch (cause) {
-        dispatch({
-          type: "SUBMIT_ERROR",
-          error:
-            cause instanceof Error ? cause.message : "提交失败，请检查字段和图片",
-        });
-      } finally {
-        submittingRef.current = false;
+    const check = validateProductEditorLiveSubmission({
+      mode,
+      merchantId,
+      state,
+      priceCents,
+      fieldError,
+    });
+    if (!check.ok) {
+      if (check.kind === "field") {
+        dispatch({ type: "CLEAR_SAVED" });
+      } else {
+        dispatch({ type: "SET_LIVE_ERROR", error: check.error });
       }
       return;
     }
 
     submittingRef.current = true;
+    dispatch({ type: "SUBMIT_START" });
     try {
+      const evidence = await api.uploadEvidence(check.imageFile);
+      let created: CommandResponsesClearanceLot | CommandResponsesWholesaleOffer;
+      if (mode === "clearance") {
+        created = await api.createClearance(
+          buildClearanceCreatePayload({
+            merchantId: check.merchantId,
+            state,
+            priceCents: check.priceCents,
+            evidenceId: evidence.id,
+          }),
+        );
+      } else {
+        created = await api.createWholesale(
+          buildWholesaleCreatePayload({
+            merchantId: check.merchantId,
+            state,
+            priceCents: check.priceCents,
+            evidenceId: evidence.id,
+          }),
+        );
+      }
       const product = buildSavedProduct({
-        id: `p-${Date.now()}`,
+        id: created.id,
+        listingId: created.id,
         mode,
-        merchantId: "m-001",
-        merchantName: "华东商用设备仓",
+        merchantId: check.merchantId,
+        merchantName: "当前商家",
         state,
       });
       onSave(product);
+      dispatch({ type: "SUBMIT_SUCCESS" });
+    } catch (cause) {
+      dispatch({
+        type: "SUBMIT_ERROR",
+        error:
+          cause instanceof Error ? cause.message : "提交失败，请检查字段和图片",
+      });
     } finally {
       submittingRef.current = false;
     }
@@ -176,7 +157,6 @@ export function useProductEditorForm({
     priceCents,
     fieldError,
     isDirty,
-    isLive,
     nextStep,
     prevStep,
     setField,

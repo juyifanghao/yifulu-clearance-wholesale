@@ -1,6 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { Icon } from "../../../components/ui";
-import { api } from "../../../services/api";
 import type { SupplierItem } from "../../../types";
 import { FulfillmentModeFields } from "../FulfillmentModeFields";
 import { formatMerchantError } from "../merchantApi";
@@ -99,7 +98,6 @@ export function ClearanceReviseDrawer({
     setError("");
     try {
       const added = await uploadClearanceGalleryFiles(files, {
-        mockPrefix: "mock_rev",
         isMounted: () => mountedRef.current,
         registry: getBlobRegistry(),
       });
@@ -172,13 +170,11 @@ export function ClearanceReviseDrawer({
     setError("");
     setBusy(true);
     try {
-      if (api.isLive()) {
-        if (isPublished) {
-          await suspendMerchantListing(lot.listingId, "商家下架调整清仓信息");
-          if (!mountedRef.current) return;
-        }
-        await reviseClearanceLot(validated.payload);
+      if (isPublished) {
+        await suspendMerchantListing(lot.listingId, "商家下架调整清仓信息");
+        if (!mountedRef.current) return;
       }
+      await reviseClearanceLot(validated.payload);
       if (!mountedRef.current) return;
       getBlobRegistry().handoffToCache(form.images);
       await onRevised(isPublished);

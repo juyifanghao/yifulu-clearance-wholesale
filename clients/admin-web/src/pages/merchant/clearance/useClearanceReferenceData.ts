@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../../../services/api";
 import type { CategoryOption, SupplierItem } from "../../../types";
 import { loadSceneCategories } from "../api/merchantListingApi";
 import { loadMerchantStorefront } from "../api/merchantStoreApi";
@@ -43,7 +42,7 @@ export function useClearanceReferenceData({
       loadSceneCategories("CLEARANCE", controller.signal).catch(
         () => [] as CategoryOption[],
       ),
-      api.isLive() && effectiveMerchantId
+      effectiveMerchantId
         ? loadMerchantStorefront(effectiveMerchantId, undefined, undefined, {
             merchantState,
             signal: controller.signal,

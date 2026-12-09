@@ -19,9 +19,9 @@ import { buildProductStatusTabs, getProductPageTitle } from "./products/productH
 export { ProductEditor };
 
 export function ProductPage({
-  mode, products, isPlatform, merchantId, access = ANONYMOUS_ACCESS,
+  mode, products, isPlatform, access = ANONYMOUS_ACCESS,
   memberMerchantIds = [], searchSeed, hasMoreProducts = false, loadingMoreProducts = false,
-  onLoadMoreProducts, onSave, onStatus, onProductUpdated, onNotify, onNavigate,
+  onLoadMoreProducts, onStatus, onProductUpdated, onNotify, onNavigate,
 }: {
   mode: ProductMode | "all";
   products: Product[];
@@ -58,10 +58,6 @@ export function ProductPage({
   const [detailId, setDetailId] = useState<string | null>(null);
   const [actionModal, setActionModal] = useState<ProductActionModalState>(null);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
-  const [editor, setEditor] = useState<{ open: boolean; mode: ProductMode }>({
-    open: false,
-    mode: mode === "wholesale" ? "wholesale" : "clearance",
-  });
 
   const prevModeRef = useRef(mode);
   useEffect(() => {
@@ -207,8 +203,6 @@ export function ProductPage({
   };
 
   const title = getProductPageTitle(isPlatform, mode);
-  const openEditor = () =>
-    setEditor({ open: true, mode: mode === "wholesale" ? "wholesale" : "clearance" });
   const statusTabs = buildProductStatusTabs(modeProducts);
 
   return (
@@ -220,9 +214,8 @@ export function ProductPage({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={api.isLive()}
-              title={api.isLive() ? "请在商家工作台的「清仓批次」或「商品与报价」发布商品" : undefined}
-              onClick={openEditor}
+              disabled
+              title="请在商家工作台的「清仓批次」或「商品与报价」发布商品"
             >
               <Icon name="plus" size={16} />
               {mode === "clearance" ? "发布清仓商品" : "发布批发商品"}
@@ -390,17 +383,6 @@ export function ProductPage({
 
       {categoryModalOpen && isPlatform && (
         <CategoryDictionaryModal onClose={() => setCategoryModalOpen(false)} onNotify={onNotify} />
-      )}
-      {editor.open && !api.isLive() && (
-        <ProductEditor
-          mode={editor.mode}
-          merchantId={merchantId}
-          onClose={() => setEditor({ ...editor, open: false })}
-          onSave={(product) => {
-            onSave(product);
-            setEditor({ ...editor, open: false });
-          }}
-        />
       )}
     </div>
   );

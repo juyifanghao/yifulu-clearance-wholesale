@@ -23,8 +23,6 @@ export function PaymentActionModals({
   onCloseUnpaid,
   onCloseReverse,
   onMutated,
-  onDemoPaymentConfirmed,
-  onDemoPaymentClosed,
   onNotify,
 }: {
   testModal: PlatformPaymentItem | null;
@@ -34,8 +32,6 @@ export function PaymentActionModals({
   onCloseUnpaid: () => void;
   onCloseReverse: () => void;
   onMutated: () => Promise<void>;
-  onDemoPaymentConfirmed: (paymentId: string, providerTradeNo: string) => void;
-  onDemoPaymentClosed?: (paymentId: string, orderId: string) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [testTradeNo, setTestTradeNo] = useState("");
@@ -71,15 +67,11 @@ export function PaymentActionModals({
     if (!providerTradeNo) { setModalError("请填写测试交易流水号"); return; }
     setModalError("");
     void runExclusive(setActionBusy, async ({ isMounted }) => {
-      if (api.isLive()) {
-        await api.runCommand("payment.testConfirm", {
-          paymentId: target.id, amountCents: target.amountCents, payeeRef: target.payeeRef, providerTradeNo,
-        });
-        if (!isMounted()) return;
-        await onMutated();
-      } else {
-        onDemoPaymentConfirmed(target.id, providerTradeNo);
-      }
+      await api.runCommand("payment.testConfirm", {
+        paymentId: target.id, amountCents: target.amountCents, payeeRef: target.payeeRef, providerTradeNo,
+      });
+      if (!isMounted()) return;
+      await onMutated();
       if (!isMounted()) return;
       onNotify("测试收款已确认入账（模拟通道，非真实资金）", "success");
       onCloseTest();
@@ -94,15 +86,11 @@ export function PaymentActionModals({
     if (!refText) { setModalError("请填写未到账核实说明或网银流水核查凭据"); return; }
     setModalError("");
     void runExclusive(setActionBusy, async ({ isMounted }) => {
-      if (api.isLive()) {
-        await api.runCommand("payment.closeUnpaid", {
-          orderId: target.orderId, paymentId: target.id, bankCheckReference: refText.slice(0, 200),
-        });
-        if (!isMounted()) return;
-        await onMutated();
-      } else {
-        onDemoPaymentClosed?.(target.id, target.orderId);
-      }
+      await api.runCommand("payment.closeUnpaid", {
+        orderId: target.orderId, paymentId: target.id, bankCheckReference: refText.slice(0, 200),
+      });
+      if (!isMounted()) return;
+      await onMutated();
       if (!isMounted()) return;
       onNotify("已确认未付并关闭超时/取消订单，锁定库存已释放", "success");
       onCloseUnpaid();
@@ -117,17 +105,13 @@ export function PaymentActionModals({
     if (!reasonText) { setModalError("请填写迟到款冲正退款原因说明"); return; }
     setModalError("");
     void runExclusive(setActionBusy, async ({ isMounted }) => {
-      if (api.isLive()) {
-        await api.runCommand<"payment.reverseLate", PlatformRefundItem>(
-          "payment.reverseLate", { orderId: target.orderId, reason: reasonText },
-        );
-        if (!isMounted()) return;
-        await onMutated();
-        if (!isMounted()) return;
-        onNotify("已登记逾期冲正退款申请，请由另一位财务在「退款执行」复核处理", "success");
-      } else {
-        onNotify("逾期退款已登记", "success");
-      }
+      await api.runCommand<"payment.reverseLate", PlatformRefundItem>(
+        "payment.reverseLate", { orderId: target.orderId, reason: reasonText },
+      );
+      if (!isMounted()) return;
+      await onMutated();
+      if (!isMounted()) return;
+      onNotify("已登记逾期冲正退款申请，请由另一位财务在「退款执行」复核处理", "success");
       onCloseReverse();
     }, (cause) => setModalError(cause instanceof Error ? cause.message : "登记迟到款冲正失败"));
   };

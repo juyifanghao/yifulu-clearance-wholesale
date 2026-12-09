@@ -389,7 +389,13 @@ test("InquiriesPage SSR: resolves expired ISSUED quote to 已关闭/CLOSED, comp
 
 test("InquiriesPage: quote reply drawer enforces merchant.quote.reply permission and submits valid quote", async (t) => {
   const dom = createMiniDomEnv(t);
-  t.mock.method(api, "isLive", () => false);
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: { items: [], nextCursor: null } }));
+  t.mock.method(api, "issueQuote", async (quote, payload) => ({
+    ...quote,
+    status: "已报价",
+    quoted: Number(payload.unitPrice) * quote.quantity,
+    expiresAtIso: payload.expiresAt,
+  }));
   const changed = [];
   const notices = [];
   const quotes = makeSampleQuotes();

@@ -1,6 +1,5 @@
 import type { Order, OrderLineItem, WaybillIssueResult } from "../../../types";
 import { EXPRESS_CARRIER_OPTIONS } from "../merchantApi";
-import type { MerchantShipment } from "../api/merchantShippingApi";
 import { formatDateTimeInput } from "../shared";
 import { availableToShip } from "./shippingHelpers";
 
@@ -120,54 +119,6 @@ export function validateShipQuantities(
     }
   }
   return { active, error: "" };
-}
-
-export function buildMockPickupShipment(
-  order: Order,
-  active: Record<string, number>,
-  pickupLocation: string,
-  expiresIso: string | null,
-  nowMs: number = Date.now(),
-): MerchantShipment {
-  return {
-    id: `ship_pk_${nowMs}`,
-    version: 0,
-    ownerId: order.buyerId ?? "",
-    merchantId: order.merchantId ?? "",
-    orderId: order.id,
-    method: "PICKUP",
-    quantities: active,
-    received: {},
-    carrier: "",
-    carrierCode: "",
-    trackingNo: "",
-    trackingCorrectionCount: 0,
-    previousCarrier: "",
-    previousTrackingNo: "",
-    fulfillmentMode: "COMPANY_WAREHOUSE",
-    supplierId: "",
-    pickupLocation: pickupLocation.trim(),
-    pickupExpiresAt: expiresIso ?? "",
-    state: "READY",
-  };
-}
-
-export function buildMockCorrectedShipment(
-  shipment: MerchantShipment,
-  carrier: string,
-  carrierCode: string,
-  trackingNo: string,
-): MerchantShipment {
-  return {
-    ...shipment,
-    version: shipment.version + 1,
-    previousCarrier: shipment.carrier,
-    previousTrackingNo: shipment.trackingNo,
-    carrier,
-    carrierCode,
-    trackingNo,
-    trackingCorrectionCount: (shipment.trackingCorrectionCount ?? 0) + 1,
-  };
 }
 
 export function validatePickupExtension(

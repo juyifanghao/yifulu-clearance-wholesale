@@ -35,7 +35,6 @@ export function useOrdersDetailActions({
   );
 
   useEffect(() => {
-    if (!api.isLive()) return;
     let cancelled = false;
     const queue = collectPendingOrderMediaTasks({
       visible,
@@ -76,7 +75,7 @@ export function useOrdersDetailActions({
   }, [visible, detailOrder, products, lazyMediaUrls]);
 
   const handleRefreshDetailOrder = async () => {
-    if (!detailOrder || !api.isLive() || refreshingDetail) return;
+    if (!detailOrder || refreshingDetail) return;
     setRefreshingDetail(true);
     try {
       const fresh = await api.loadOrder(detailOrder.id, products);

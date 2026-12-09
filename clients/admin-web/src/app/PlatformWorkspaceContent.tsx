@@ -9,7 +9,6 @@ import {
   computePlatformPendingCounts,
   type PagedResourceKey,
 } from "../hooks/useWorkspaceDatasets";
-import { api } from "../services/api";
 import type {
   AfterSalesItem,
   DashboardSummary,
@@ -159,7 +158,7 @@ export function PlatformWorkspaceContent(props: PlatformWorkspaceContentProps) {
         }
         access={access}
         windowValue={dashboardWindow}
-        onWindowChange={api.isLive() ? onDashboardWindowChange : undefined}
+        onWindowChange={onDashboardWindowChange}
         onNavigate={onNavigate}
       />
     );
@@ -315,7 +314,6 @@ export function PlatformWorkspaceContent(props: PlatformWorkspaceContentProps) {
     products,
     pendingOrderCount,
     afterSalesList,
-    isLive: api.isLive(),
   });
 
   return (

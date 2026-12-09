@@ -22,7 +22,6 @@ import { usePlatformOpsTools } from "./settings/usePlatformOpsTools";
 
 /** 稳定的模块级 API 适配器，避免组件重渲染重建回调并保持 api 实例的 this 绑定 */
 const SETTINGS_API = {
-  isLive: () => api.isLive(),
   health: () => api.health(),
   loadAuditLogsPage: (cursor?: string) => api.loadAuditLogsPage(cursor),
   loadPiiEncryptionStatus: () => api.loadPiiEncryptionStatus(),

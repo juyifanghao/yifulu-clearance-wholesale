@@ -98,12 +98,11 @@ export function StoreSettingsPage({
         initialLogoPreview: matchedShopInfo?.logoRef
           ? (api.getCachedEvidenceUrl(matchedShopInfo.logoRef) ?? null)
           : null,
-        isLive: api.isLive(),
       }),
   );
 
   const [pickupPoints, setPickupPoints] = useState<PickupPointItem[]>([]);
-  const [loadingPoints, setLoadingPoints] = useState(() => api.isLive());
+  const [loadingPoints, setLoadingPoints] = useState(true);
   const [pointsLoadError, setPointsLoadError] =
     useState<QueryErrorInfo | null>(null);
   const [pointDrawer, setPointDrawer] = useState<
@@ -167,7 +166,7 @@ export function StoreSettingsPage({
           view,
           cachedLogoPreview: view.logoRef ? (cached || undefined) : null,
         });
-        if (view.logoRef && !cached && api.isLive()) {
+        if (view.logoRef && !cached) {
           const preview = await fetchAuthorizedEvidenceUrl(view.logoRef);
           if (isCurrent(epoch)) {
             dispatchProfile({ type: "SET_LOGO_PREVIEW", preview });
@@ -237,9 +236,7 @@ export function StoreSettingsPage({
     gate.uploadingLogo = true;
     dispatchProfile({ type: "UPLOAD_START" });
     try {
-      const id = api.isLive()
-        ? await uploadProductImage(file)
-        : `mock_logo_${Date.now()}`;
+      const id = await uploadProductImage(file);
       if (!isGateActive(gate, reqEpoch)) return;
       const localUrl = URL.createObjectURL(file);
       api.cacheEvidenceUrl(id, localUrl);
@@ -279,9 +276,7 @@ export function StoreSettingsPage({
         servicePhone: profile.servicePhone.trim(),
         pickupAddress: profile.pickupAddress.trim(),
       };
-      if (api.isLive()) {
-        await saveMerchantStorefront(payload);
-      }
+      await saveMerchantStorefront(payload);
       if (!isGateActive(gate, reqEpoch)) return;
       onShopSaved?.({ ...payload, categories: profile.approvedCategories });
       onNotify("店铺展示设置已同步更新", "success");
@@ -303,16 +298,14 @@ export function StoreSettingsPage({
     setTogglingPointId(item.id);
     try {
       const nextEnabled = !item.enabled;
-      const updated = api.isLive()
-        ? await updateMerchantPickupPoint({
-            pickupPointId: item.id,
-            name: item.name,
-            address: item.address,
-            contactPhone: item.contactPhone,
-            businessHours: item.businessHours || "",
-            enabled: nextEnabled,
-          })
-        : { ...item, enabled: nextEnabled, version: item.version + 1 };
+      const updated = await updateMerchantPickupPoint({
+        pickupPointId: item.id,
+        name: item.name,
+        address: item.address,
+        contactPhone: item.contactPhone,
+        businessHours: item.businessHours || "",
+        enabled: nextEnabled,
+      });
       if (!isGateActive(gate, reqEpoch)) return;
       setPickupPoints((prev) => prev.map((p) => (p.id === item.id ? updated : p)));
       onNotify(

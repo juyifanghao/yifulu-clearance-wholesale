@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { LiveUser } from "../types";
 import { Popconfirm } from "./Overlays";
-import { Avatar, CopyId, Icon, Panel, QueryErrorBanner, StatusBadge, shortId } from "./ui";
+import { CopyId, Icon, Panel, QueryErrorBanner, StatusBadge, shortId } from "./ui";
 import { ROLE_CODE_LABEL } from "../constants/domainLabels";
 import {
   matchesRoleBindingKeyword,
@@ -17,7 +17,6 @@ export interface RoleBindingRoleSummary {
 }
 
 export function RoleBindingsSection({
-  isLive,
   isPlatform,
   isAdmin,
   canManageRoles,
@@ -32,7 +31,6 @@ export function RoleBindingsSection({
   onManageUserStatus,
   onToggleBinding,
 }: {
-  isLive: boolean;
   isPlatform: boolean;
   isAdmin: boolean;
   canManageRoles: boolean;
@@ -64,7 +62,7 @@ export function RoleBindingsSection({
     <Panel
       title="已授权成员与角色绑定"
       action={
-        isLive && canManageRoles ? (
+        canManageRoles ? (
           <div className="role-bindings-toolbar">
             {bindings.length > 0 && (
               <input
@@ -83,17 +81,7 @@ export function RoleBindingsSection({
         ) : undefined
       }
     >
-      {!isLive ? (
-        <div className="audit-list">
-          <div>
-            <Avatar text="管" />
-            <span>
-              <b>系统管理员</b> 授予演示账号 <strong>准入与商品审核员 / 财务核验员</strong> 岗位权限
-              <small>演示环境示例授权记录</small>
-            </span>
-          </div>
-        </div>
-      ) : !canManageRoles ? (
+      {!canManageRoles ? (
         <div className="empty-inline">当前账号暂无角色管理查看权限，请联系管理员开通。</div>
       ) : loadError && bindings.length === 0 ? (
         <QueryErrorBanner

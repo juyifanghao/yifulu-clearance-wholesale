@@ -9,7 +9,6 @@ import { parseMemberTokens } from "./supplierHelpers";
 export interface SupplierMembersDrawerProps {
   supplier: SupplierItem;
   onLiveSaved: () => Promise<void>;
-  onMockUpdated: (supplierId: string, memberUserIds: string[]) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }
@@ -17,7 +16,6 @@ export interface SupplierMembersDrawerProps {
 export function SupplierMembersDrawer({
   supplier,
   onLiveSaved,
-  onMockUpdated,
   onNotify,
   onClose,
 }: SupplierMembersDrawerProps) {
@@ -58,16 +56,12 @@ export function SupplierMembersDrawer({
     setBusy(true);
     setModalError("");
     try {
-      if (api.isLive()) {
-        await api.runCommand("supplier.setMembers", {
-          supplierId: supplier.id,
-          memberUserIds: finalIds,
-        });
-        if (!mountedRef.current) return;
-        await onLiveSaved();
-      } else {
-        onMockUpdated(supplier.id, finalIds);
-      }
+      await api.runCommand("supplier.setMembers", {
+        supplierId: supplier.id,
+        memberUserIds: finalIds,
+      });
+      if (!mountedRef.current) return;
+      await onLiveSaved();
       if (!mountedRef.current) return;
       onNotify("代发操作员账号绑定已保存", "success");
       onClose();

@@ -664,14 +664,13 @@ test("wholesaleCreateSubmit: batch submit preserves partial successes, marks fai
   assert.deepEqual(completedArgs, [2, true]);
 });
 
-test("hydrateWholesaleDraftImages: fetches evidence URLs only in live mode and maps nulls to undefined", async () => {
+test("hydrateWholesaleDraftImages: fetches evidence URLs and maps nulls to undefined", async () => {
   const fetched = [];
   const liveImages = await payloadBuilder.hydrateWholesaleDraftImages(
     [
       { id: "ev_1", name: "a.png" },
       { id: "ev_2", name: "b.png" },
     ],
-    true,
     async (id) => {
       fetched.push(id);
       return id === "ev_1" ? "blob:ev_1" : null;
@@ -681,17 +680,6 @@ test("hydrateWholesaleDraftImages: fetches evidence URLs only in live mode and m
   assert.deepEqual(liveImages, [
     { id: "ev_1", name: "a.png", previewUrl: "blob:ev_1" },
     { id: "ev_2", name: "b.png", previewUrl: undefined },
-  ]);
-
-  const mockImages = await payloadBuilder.hydrateWholesaleDraftImages(
-    [{ id: "ev_3", name: "c.png" }],
-    false,
-    async () => {
-      throw new Error("should not fetch in mock mode");
-    },
-  );
-  assert.deepEqual(mockImages, [
-    { id: "ev_3", name: "c.png", previewUrl: undefined },
   ]);
 });
 
@@ -959,9 +947,10 @@ function makeFakePng(name) {
   return new File([new Uint8Array(64).fill(1)], name, { type: "image/png" });
 }
 
-test("W2C-05-fix RED/GREEN: mock upload revokes local blob URLs on remove, upload error, and unmount without publish", async (t) => {
+test("W2C-05-fix RED/GREEN: upload revokes local blob URLs on remove, upload error, and unmount without publish", async (t) => {
   const dom = createMiniDomEnv(t);
-  t.mock.method(api, "isLive", () => false);
+  let uploadSeq = 0;
+  t.mock.method(api, "uploadEvidence", async () => ({ id: `ev_uncached_${++uploadSeq}` }));
 
   act(() => {
     dom.root.render(
@@ -1263,9 +1252,15 @@ test("W2C-05-fix RED/GREEN: synchronous re-entry guard prevents duplicate wholes
   assert.equal(batchCalls, 2, "BATCH mode double-click with 2 rows must send exactly 2 wholesale.create");
 });
 
-test("W2C-05-fix GREEN: mock publish hands off uploaded blob URL to api cache instead of revoking on close", async (t) => {
+test("W2C-05-fix GREEN: publish hands off uploaded blob URL to api cache instead of revoking on close", async (t) => {
   const dom = createMiniDomEnv(t);
-  t.mock.method(api, "isLive", () => false);
+  t.mock.method(api, "uploadEvidence", async () => ({ id: "ev_pub_handoff_1" }));
+  t.mock.method(api, "runCommand", async (name) => {
+    if (name === "wholesale.create") {
+      return { id: "off_pub_1", listingId: "lst_pub_1", stockId: "stk_pub_1", version: 1 };
+    }
+    return {};
+  });
   const created = [];
 
   act(() => {

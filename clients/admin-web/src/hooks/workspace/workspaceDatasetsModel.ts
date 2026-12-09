@@ -36,7 +36,6 @@ export interface WorkspaceDatasetRefs {
 export interface WorkspaceDatasetSetters {
   readonly setMerchantList: Dispatch<SetStateAction<Merchant[]>>;
   readonly setProducts: Dispatch<SetStateAction<Product[]>>;
-  readonly setDemoMerchantName: Dispatch<SetStateAction<string>>;
   readonly setOrderList: Dispatch<SetStateAction<Order[]>>;
   readonly setQuoteList: Dispatch<SetStateAction<Quote[]>>;
   readonly setAfterSalesList: Dispatch<SetStateAction<AfterSalesItem[]>>;
@@ -162,14 +161,12 @@ export function computePlatformPendingCounts({
   products,
   pendingOrderCount,
   afterSalesList,
-  isLive,
 }: {
   dashboardSummary: DashboardSummary | null;
   enrichedMerchants: Merchant[];
   products: Product[];
   pendingOrderCount: number;
   afterSalesList: AfterSalesItem[];
-  isLive: boolean;
 }): PlatformPendingCounts {
   return {
     merchants:
@@ -189,6 +186,6 @@ export function computePlatformPendingCounts({
       dashboardSummary?.disputedAfterSales != null
         ? Number(dashboardSummary.disputedAfterSales)
         : afterSalesList.filter((a) => a.status === "平台介入" || a.rawState === "DISPUTED").length,
-    finance: isLive ? (resolvePlatformFinanceQueueCount(dashboardSummary) ?? 0) : 2,
+    finance: resolvePlatformFinanceQueueCount(dashboardSummary) ?? 0,
   };
 }

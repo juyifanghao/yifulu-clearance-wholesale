@@ -140,7 +140,7 @@ export async function loadMerchantAfterSales(
     signal?: AbortSignal;
   },
 ): Promise<PagedResult<MerchantAfterSalesDetail>> {
-  if (!api.isLive() || !merchantId) {
+  if (!merchantId) {
     return { items: [], nextCursor: null };
   }
   const page = await merchantQueryPage<EnrichedAFTER_SALESStaff>({

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { CopyId, Icon, shortCode } from "../../../components/ui";
-import { api } from "../../../services/api";
 import type { ToastMessage } from "../../../types";
 import { formatMerchantError } from "../merchantApi";
 import {
@@ -67,24 +66,14 @@ export function AppointmentReplyDrawer({
     setError("");
     setBusyMode(accept ? "accept" : "decline");
     try {
-      let updated: MerchantAppointmentItem;
-      if (api.isLive()) {
-        updated = await replyMerchantAppointment(
-          {
-            appointmentId: appointment.id,
-            accept,
-            reply: effectiveReply,
-          },
-          lotTitleMap,
-        );
-      } else {
-        updated = {
-          ...appointment,
-          version: appointment.version + 1,
-          state: accept ? "ACCEPTED" : "DECLINED",
+      const updated = await replyMerchantAppointment(
+        {
+          appointmentId: appointment.id,
+          accept,
           reply: effectiveReply,
-        };
-      }
+        },
+        lotTitleMap,
+      );
       if (!mountedRef.current) return;
       onReplied(updated);
       onNotify(

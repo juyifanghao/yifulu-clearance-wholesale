@@ -1,5 +1,4 @@
 import { useCallback, useState } from "react";
-import { api } from "../../../services/api";
 import type { Product, ProductStatus, ToastMessage } from "../../../types";
 import { formatMerchantError } from "../merchantApi";
 import { resubmitMerchantListing } from "../api/merchantListingApi";
@@ -65,9 +64,7 @@ export function useOffersActions({
       const targetListingId = product.listingId || product.id;
       setResubmittingId(product.id);
       try {
-        if (api.isLive()) {
-          await resubmitMerchantListing(targetListingId);
-        }
+        await resubmitMerchantListing(targetListingId);
         updateProduct(applyOfferResubmitPatch(product));
         await onRefreshProducts?.();
         onNotify("商品已重新提交平台审核", "success");
@@ -124,9 +121,7 @@ export function useOffersActions({
       setBatchBusy(true);
       try {
         for (const product of targets) {
-          if (api.isLive()) {
-            await resubmitMerchantListing(product.listingId || product.id);
-          }
+          await resubmitMerchantListing(product.listingId || product.id);
         }
         const targetIds = new Set(targets.map((item) => item.id));
         const patch = (item: Product): Product =>

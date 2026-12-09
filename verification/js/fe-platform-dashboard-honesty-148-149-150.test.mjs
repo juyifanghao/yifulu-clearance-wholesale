@@ -516,43 +516,18 @@ test("domain model unit checks: chart layout geometry for 7/8/30/31 days, naviga
   assert.equal(orderOnlyVm.todoItems[0].countLabel, "2");
   assert.equal(orderOnlyVm.todoHeaderAction?.section, "orders");
 
-  // Demo mode strictly excludes PENDING_REVIEW & expired clearance from on-sale counts
+  // isProductOnSale strictly excludes PENDING_REVIEW & expired clearance from on-sale counts
   const nowMs = Date.parse("2026-11-30T16:05:00Z");
-  const demoProducts = [
+  const sampleProducts = [
     makeProduct({ id: "dc1", mode: "clearance", status: "PUBLISHED", expiresAtIso: "2026-12-20T00:00:00Z" }),
     makeProduct({ id: "dc2", mode: "clearance", status: "PENDING_REVIEW" }),
     makeProduct({ id: "dc3", mode: "clearance", status: "PUBLISHED", expiresAtIso: "2026-11-01T00:00:00Z" }),
     makeProduct({ id: "dw1", mode: "wholesale", status: "PUBLISHED" }),
   ];
-  assert.equal(isProductOnSale(demoProducts[0], nowMs), true);
-  assert.equal(isProductOnSale(demoProducts[1], nowMs), false);
-  assert.equal(isProductOnSale(demoProducts[2], nowMs), false);
-  assert.equal(isProductOnSale(demoProducts[3], nowMs), true);
-
-  const demoVm = buildPlatformDashboardViewModel({
-    products: demoProducts,
-    orders: [],
-    merchants: [],
-    afterSales: [],
-    summary: null,
-    access: { kind: "demo", scope: "platform" },
-    windowValue: "7d",
-    isLive: false,
-    nowMs,
-  });
-  const paidCard = demoVm.statCards.find((c) => c.key === "paidOrders");
-  const reviewCard = demoVm.statCards.find((c) => c.key === "pendingProducts");
-  assert.equal(paidCard?.delta, "在售商品 2 款");
-  assert.equal(reviewCard?.value, "1");
-  assert.equal(reviewCard?.delta, "清仓待审 1 · 批发待审 0");
-  assert.deepEqual(
-    demoVm.catalogPanel.pills.map((p) => [p.label, p.count]),
-    [
-      ["企业清仓在售", 1],
-      ["批发市场在售", 1],
-      ["待审商品", 1],
-    ],
-  );
+  assert.equal(isProductOnSale(sampleProducts[0], nowMs), true);
+  assert.equal(isProductOnSale(sampleProducts[1], nowMs), false);
+  assert.equal(isProductOnSale(sampleProducts[2], nowMs), false);
+  assert.equal(isProductOnSale(sampleProducts[3], nowMs), true);
 
   // Payment-verify-only (no reconciliation.read): no GMV/chart, clean finance todo
   const verifyOnlyVm = buildPlatformDashboardViewModel({

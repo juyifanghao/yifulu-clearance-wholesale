@@ -14,7 +14,6 @@ import {
 import { SupplierDrawer } from "../shared";
 import { type EditorTab, resolveOfferDisplayReason } from "./offerHelpers";
 import {
-  buildMockRevisedWholesaleDetail,
   buildRevisedWholesaleProduct,
   createInitialQuoteEditorState,
   quoteEditorReducer,
@@ -85,13 +84,13 @@ export function QuoteEditor({
 
   const [form, dispatch] = useReducer(
     quoteEditorReducer,
-    { product, initialDetail, suppliers, isLive: api.isLive() },
+    { product, initialDetail, suppliers },
     createInitialQuoteEditorState,
   );
 
   useEffect(() => {
     const offerId = product.offerId || product.id;
-    if (!api.isLive() || !offerId || initialDetail) return;
+    if (!offerId || initialDetail) return;
     let cancelled = false;
     setLoadingDetail(true);
     loadMerchantOfferDetail(offerId)
@@ -175,8 +174,6 @@ export function QuoteEditor({
     setError("");
     try {
       const { uploaded, localUrls } = await uploadMerchantGalleryFiles(files, {
-        isLive: api.isLive(),
-        mockPrefix: "mock_rev_off",
         uploadProductImage,
         getCachedEvidenceUrl: (id) => api.getCachedEvidenceUrl(id),
         isMounted: () => mountedRef.current,
@@ -209,36 +206,25 @@ export function QuoteEditor({
     try {
       const offerId = product.offerId || product.id;
       const listingId = product.listingId || product.id;
-      let savedDetail: MerchantWholesaleDetail;
-      if (api.isLive()) {
-        if (product.status === "PUBLISHED") {
-          await suspendMerchantListing(listingId, "下架修改商品资料与代发设置");
-          if (!mountedRef.current) return;
-        }
-        savedDetail = await reviseMerchantWholesale({
-          offerId,
-          expectedVersion: form.offerVersion,
-          title: v.title,
-          description: v.effectiveDesc,
-          images: form.revImages.map((img) => img.id),
-          deliveryMethods: v.activeMethods,
-          deliveryFeeCents: v.feeCents,
-          specs: v.specsRecord,
-          fulfillmentMode: form.revFulfillmentMode,
-          supplierId: v.supplierId,
-          supplierSkuCode: v.supplierSkuCode,
-          supplierCostCents: v.resolvedCostCents,
-        });
+      if (product.status === "PUBLISHED") {
+        await suspendMerchantListing(listingId, "下架修改商品资料与代发设置");
         if (!mountedRef.current) return;
-      } else {
-        savedDetail = buildMockRevisedWholesaleDetail({
-          offerId,
-          form,
-          product,
-          initialDetail,
-          validated: v,
-        });
       }
+      const savedDetail = await reviseMerchantWholesale({
+        offerId,
+        expectedVersion: form.offerVersion,
+        title: v.title,
+        description: v.effectiveDesc,
+        images: form.revImages.map((img) => img.id),
+        deliveryMethods: v.activeMethods,
+        deliveryFeeCents: v.feeCents,
+        specs: v.specsRecord,
+        fulfillmentMode: form.revFulfillmentMode,
+        supplierId: v.supplierId,
+        supplierSkuCode: v.supplierSkuCode,
+        supplierCostCents: v.resolvedCostCents,
+      });
+      if (!mountedRef.current) return;
       blobUrlsRef.current.handoff(form.revImages, (id, url) => api.cacheEvidenceUrl(id, url));
       const nextProduct = buildRevisedWholesaleProduct({
         product,

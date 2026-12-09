@@ -11,7 +11,6 @@ import type { CategoryOption, MarketScene, ToastMessage } from "../../../types";
 import { validateCategoryDraft, type CategoryPreset } from "../productHelpers";
 import {
   categoryDictionaryReducer,
-  cloneDemoInitialCategories,
   createInitialCategoryDictionaryState,
   isCategoryDictionaryDirty,
   selectRootCategories,
@@ -53,10 +52,6 @@ export function useCategoryDictionaryForm({
   const savingRef = useRef(false);
 
   const loadCategories = useCallback(async () => {
-    if (!api.isLive()) {
-      dispatch({ type: "LOAD_SUCCESS", items: cloneDemoInitialCategories() });
-      return;
-    }
     dispatch({ type: "LOAD_START" });
     try {
       const list = await api.loadAllPlatformCategories();
@@ -142,13 +137,9 @@ export function useCategoryDictionaryForm({
       savingRef.current = true;
       dispatch({ type: "SAVE_START" });
       try {
-        if (api.isLive()) {
-          await api.saveCategory(payload);
-          await loadCategories();
-          dispatch({ type: "SAVE_LIVE_SUCCESS" });
-        } else {
-          dispatch({ type: "SAVE_DEMO_SUCCESS", payload });
-        }
+        await api.saveCategory(payload);
+        await loadCategories();
+        dispatch({ type: "SAVE_LIVE_SUCCESS" });
         onNotify?.(`类目「${payload.name}」已保存生效`, "success");
       } catch (cause) {
         dispatch({

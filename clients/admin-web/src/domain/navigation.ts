@@ -197,7 +197,7 @@ export const sectionFromHash = (rawHash: string): PlatformSection | null => {
   return null;
 };
 
-export function resolveSyncedHash(targetWorkspace: Workspace, currentHash: string, isLive: boolean): string | null {
-  const baseHash = targetWorkspace === "buyer" && isLive ? "#market" : `#${targetWorkspace}`;
+export function resolveSyncedHash(targetWorkspace: Workspace, currentHash: string): string | null {
+  const baseHash = targetWorkspace === "buyer" ? "#market" : `#${targetWorkspace}`;
   return currentHash === baseHash || currentHash.startsWith(`${baseHash}/`) ? null : baseHash;
 }

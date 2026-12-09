@@ -21,7 +21,6 @@ import { SupplierStateDrawer } from "./suppliers/SupplierStateDrawer";
 import {
   type SuppliersTab,
   buildSupplierKpiItems,
-  exportOfflineReconciliationCsv,
   filterDispatches,
   filterSuppliers,
 } from "./suppliers/supplierHelpers";
@@ -59,7 +58,7 @@ export function SuppliersPage({
   const [keyOpBusy, setKeyOpBusy] = useState(false);
   const [overlay, setOverlay] = useState<ActiveSupplierOverlay>(null);
   const [feed, setFeed] = useState<SuppliersFeedState>(() => ({
-    loading: Boolean(api.isLive()),
+    loading: true,
     loadError: null,
     suppliers: [],
     dispatches: [],
@@ -90,7 +89,7 @@ export function SuppliersPage({
     loadingMoreRef.current = false;
     keyOpBusyRef.current = false;
     setKeyOpBusy(false);
-    setFeed({ loading: Boolean(api.isLive()), loadError: null, suppliers: [], dispatches: [], dispatchesNextCursor: null, loadingMoreDispatches: false, report: null });
+    setFeed({ loading: true, loadError: null, suppliers: [], dispatches: [], dispatchesNextCursor: null, loadingMoreDispatches: false, report: null });
     setFilterSupplierId("");
     setOverlay(null);
   }, [effectiveMerchantId]);
@@ -104,12 +103,6 @@ export function SuppliersPage({
 
   const loadAll = useCallback(async () => {
     const { epoch, signal } = nextEpoch();
-    if (!api.isLive()) {
-      const mockSups = await loadMerchantSuppliers(effectiveMerchantId, signal);
-      if (!isCurrent(epoch)) return;
-      setFeed((prev) => ({ ...prev, suppliers: mockSups, loading: false }));
-      return;
-    }
     if (!merchantId) {
       setFeed((prev) => ({ ...prev, loading: false }));
       return;
@@ -149,7 +142,7 @@ export function SuppliersPage({
     } finally {
       if (isCurrent(epoch)) setFeed((prev) => ({ ...prev, loading: false }));
     }
-  }, [canReadDispatches, effectiveMerchantId, filterSupplierId, merchantId, nextEpoch, isCurrent]);
+  }, [canReadDispatches, filterSupplierId, merchantId, nextEpoch, isCurrent]);
 
   useEffect(() => {
     void loadAll();
@@ -200,18 +193,14 @@ export function SuppliersPage({
   };
 
   const handleDownloadCsv = async () => {
-    if (csvBusyRef.current || (!merchantId && api.isLive())) return;
+    if (csvBusyRef.current || !merchantId) return;
     csvBusyRef.current = true;
     setCsvBusy(true);
     try {
-      if (api.isLive() && merchantId) {
-        await api.downloadSupplierReconciliationCsv(
-          merchantId,
-          filterSupplierId || undefined,
-        );
-      } else {
-        exportOfflineReconciliationCsv(feed.report, feed.suppliers);
-      }
+      await api.downloadSupplierReconciliationCsv(
+        merchantId,
+        filterSupplierId || undefined,
+      );
       if (mountedRef.current) {
         onNotify("供应商代发对账单 CSV 已开始下载", "success");
       }
@@ -223,12 +212,6 @@ export function SuppliersPage({
       csvBusyRef.current = false;
       if (mountedRef.current) setCsvBusy(false);
     }
-  };
-
-  const updateMockSuppliers = (
-    updater: (prev: SupplierItem[]) => SupplierItem[],
-  ) => {
-    setFeed((prev) => ({ ...prev, suppliers: updater(prev.suppliers) }));
   };
 
   const pendingDispatchCount = feed.dispatches.filter(
@@ -369,7 +352,6 @@ export function SuppliersPage({
             }
             onKeyIssued={(info) => setOverlay({ kind: "issuedKey", info })}
             onLiveMutated={loadAll}
-            onMockMutated={updateMockSuppliers}
             onNotify={onNotify}
           />
         ) : tab === "dispatches" ? (
@@ -392,12 +374,7 @@ export function SuppliersPage({
           mode={overlay.mode}
           item={overlay.item}
           merchantId={merchantId}
-          effectiveMerchantId={effectiveMerchantId}
           onLiveSaved={loadAll}
-          onMockCreated={(item) => updateMockSuppliers((prev) => [item, ...prev])}
-          onMockUpdated={(id, patch) =>
-            updateMockSuppliers((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)))
-          }
           onNotify={onNotify}
           onClose={() => setOverlay(null)}
         />
@@ -408,9 +385,6 @@ export function SuppliersPage({
           key={overlay.item.id}
           supplier={overlay.item}
           onLiveSaved={loadAll}
-          onMockUpdated={(id, memberUserIds) =>
-            updateMockSuppliers((prev) => prev.map((s) => (s.id === id ? { ...s, memberUserIds } : s)))
-          }
           onNotify={onNotify}
           onClose={() => setOverlay(null)}
         />
@@ -422,9 +396,6 @@ export function SuppliersPage({
           item={overlay.item}
           nextState={overlay.nextState}
           onLiveSaved={loadAll}
-          onMockUpdated={(id, state) =>
-            updateMockSuppliers((prev) => prev.map((s) => (s.id === id ? { ...s, state } : s)))
-          }
           onNotify={onNotify}
           onClose={() => setOverlay(null)}
         />

@@ -23,20 +23,6 @@ export async function loadSceneCategories(
   scene: "WHOLESALE" | "CLEARANCE",
   signal?: AbortSignal,
 ): Promise<CategoryOption[]> {
-  if (!api.isLive()) {
-    return scene === "WHOLESALE"
-      ? [
-          { code: "GENERAL", name: "日用百货", scenes: ["WHOLESALE", "CLEARANCE"] },
-          { code: "PACKAGING", name: "包装耗材", scenes: ["WHOLESALE"] },
-          { code: "HARDWARE", name: "五金工具", scenes: ["WHOLESALE", "CLEARANCE"] },
-          { code: "OFFICE", name: "办公文具", scenes: ["WHOLESALE"] },
-        ]
-      : [
-          { code: "EQUIPMENT", name: "商用设备", scenes: ["CLEARANCE"] },
-          { code: "GENERAL", name: "日用百货", scenes: ["WHOLESALE", "CLEARANCE"] },
-          { code: "DISPLAY", name: "展示陈列", scenes: ["CLEARANCE"] },
-        ];
-  }
   const items = await merchantRequest<
     Array<CommandResponsesCategory & Pick<CategoryOption, "scenes">>
   >(`/api/categories?scene=${encodeURIComponent(scene)}`, { signal });

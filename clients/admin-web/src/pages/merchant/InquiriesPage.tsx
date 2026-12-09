@@ -7,7 +7,6 @@ import {
   hasPermission,
 } from "../../domain/accessControl";
 import { Icon } from "../../components/ui";
-import { api } from "../../services/api";
 import type { Product, Quote, ToastMessage } from "../../types";
 import { classifyQueryError, useRequestEpoch, type QueryErrorInfo } from "../../utils/useRequestEpoch";
 import { formatMerchantError, isAbortError, resolveCurrentMerchantId } from "./merchantApi";
@@ -94,17 +93,17 @@ export function InquiriesPage({
   const [selectedDrawer, setSelectedDrawer] = useState<SelectedInquiryDrawer>(null);
   const [resolvedMerchantId, setResolvedMerchantId] = useState("");
   const propMerchantId = merchantId || quotes[0]?.merchantId || products[0]?.merchantId || "";
-  const effectiveMerchantId = propMerchantId || resolvedMerchantId || (api.isLive() ? "" : "m-001");
+  const effectiveMerchantId = propMerchantId || resolvedMerchantId;
   const [appointmentsFeed, setAppointmentsFeed] = useState<AppointmentsFeedState>(() => ({
     items: [],
     nextCursor: null,
-    loading: api.isLive(),
+    loading: true,
     loadingMore: false,
     error: null,
   }));
 
   useEffect(() => {
-    if (propMerchantId || !api.isLive()) return;
+    if (propMerchantId) return;
     const controller = new AbortController();
     let cancelled = false;
     resolveCurrentMerchantId(controller.signal)
@@ -139,7 +138,7 @@ export function InquiriesPage({
     setAppointmentsFeed({
       items: [],
       nextCursor: null,
-      loading: Boolean(api.isLive() && effectiveMerchantId),
+      loading: Boolean(effectiveMerchantId),
       loadingMore: false,
       error: null,
     });
@@ -147,9 +146,6 @@ export function InquiriesPage({
 
   const reloadAppointments = useCallback(async () => {
     if (!effectiveMerchantId) {
-      if (!api.isLive()) {
-        setAppointmentsFeed((prev) => ({ ...prev, loading: false }));
-      }
       return;
     }
     const { epoch, signal } = nextEpoch();

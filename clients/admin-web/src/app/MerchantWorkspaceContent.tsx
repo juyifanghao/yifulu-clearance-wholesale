@@ -3,7 +3,6 @@ import { EmptyState, QueryErrorBanner } from "../components/ui";
 import { canSeeSection, type AccessContext } from "../domain/accessControl";
 import { isOrderPaidActive } from "../domain/orderModel";
 import type { PagedResourceKey } from "../hooks/useWorkspaceDatasets";
-import { api } from "../services/api";
 import type {
   AfterSalesItem,
   DashboardSummary,
@@ -269,7 +268,6 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
     page = (
       <MerchantAfterSalesPage
         merchantId={currentMerchant?.id}
-        fallbackItems={afterSalesList}
         access={access}
         onRefreshAfterSales={onRefreshMerchantAfterSales}
         onNotify={onNotify}
@@ -307,14 +305,14 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
       section={section === "finance" ? "dashboard" : section}
       access={access}
       merchantName={merchantName}
-      merchantState={api.isLive() ? currentMerchant?.state : undefined}
-      merchantOwner={api.isLive() ? Boolean(currentMerchant?.owner) : false}
-      sellerType={api.isLive() ? currentMerchant?.sellerType : undefined}
-      merchants={api.isLive() ? multiMerchants : undefined}
+      merchantState={currentMerchant?.state}
+      merchantOwner={Boolean(currentMerchant?.owner)}
+      sellerType={currentMerchant?.sellerType}
+      merchants={multiMerchants}
       selectedMerchantId={currentMerchant?.id}
       onSelectMerchant={onSelectMerchant}
       onMerchantResubmitted={onMerchantResubmitted}
-      onNotify={api.isLive() ? onNotify : undefined}
+      onNotify={onNotify}
       userName={userName}
       userRoleLabel={userRoleLabel}
       pendingOrderCount={pendingOrderCount}
