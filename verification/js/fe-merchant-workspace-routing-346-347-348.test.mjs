@@ -931,4 +931,56 @@ describe("P2 B01 Merchant Workspace Routing, Multi-Shop Entry State & Rejected R
       "Pressing Escape must close MerchantResubmitModal",
     );
   });
+
+  test("Wave 2-3 HashRouter: pcStorefrontEnabled=false fail-closes #buyer to #platform", async (t) => {
+    const failClosedDom = installFakeDom(t, "#buyer");
+    t.mock.method(api, "isLive", () => true);
+    t.mock.method(api, "hasSession", () => false);
+    t.mock.method(api, "health", async () => ({
+      status: "ok",
+      liveMode: true,
+      pcStorefrontEnabled: false,
+      allowedSellerTypes: ["SELF_OPERATED"],
+    }));
+
+    await failClosedDom.mount(createElement(App));
+    await waitForCondition(() => failClosedDom.host.location.hash === "#platform");
+    assert.equal(failClosedDom.host.location.hash, "#platform");
+  });
+
+  test("Wave 2-3 HashRouter: #platform/orders cold-loads orders section and declaratively syncs hashchange", async (t) => {
+    const platformDom = installFakeDom(t, "#platform/orders");
+    const platformAdmin = makeUser([], {
+      id: "u_admin_w23",
+      login: "admin_w23",
+      platformRoles: ["ADMIN"],
+      permissions: ["platform.order.read", "platform.merchant.review"],
+    });
+    t.mock.method(api, "isLive", () => true);
+    t.mock.method(api, "hasSession", () => true);
+    t.mock.method(api, "health", async () => ({
+      status: "ok",
+      liveMode: true,
+      pcStorefrontEnabled: true,
+      allowedSellerTypes: ["SELF_OPERATED"],
+    }));
+    t.mock.method(api, "me", async () => platformAdmin);
+    t.mock.method(api, "loadMerchantsPage", async () => ({ items: [], nextCursor: null }));
+    t.mock.method(api, "loadProductsPage", async () => ({ items: [], nextCursor: null }));
+    t.mock.method(api, "loadOrdersPage", async () => ({ items: [], nextCursor: null }));
+    t.mock.method(api, "loadAfterSalesPage", async () => ({ items: [], nextCursor: null }));
+    t.mock.method(api, "loadDashboard", async () => ({ scope: "platform" }));
+
+    await platformDom.mount(createElement(App));
+    await waitForCondition(() => platformDom.container.textContent.includes("订单监管"));
+    assert.equal(platformDom.host.location.hash, "#platform/orders");
+
+    await act(async () => {
+      platformDom.host.location.hash = "#platform/merchants";
+      platformDom.host.dispatchEvent(new Event("hashchange"));
+      await flushMicrotasks();
+    });
+    await waitForCondition(() => platformDom.container.textContent.includes("商家管理"));
+    assert.equal(platformDom.host.location.hash, "#platform/merchants");
+  });
 });

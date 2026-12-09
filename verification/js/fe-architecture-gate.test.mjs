@@ -559,3 +559,21 @@ test("rejects new raw money .toFixed(2) calls outside domain/money.ts while allo
   assert.equal(badRatchetGrowth.status, 1, badRatchetGrowth.output);
   assert.match(badRatchetGrowth.output, /raw money toFixed\(2\): pages\/merchant\/inquiries\/inquiryHelpers\.ts at offset/);
 });
+
+test("permits react-router-dom and @tanstack/react-query in App, app/, hooks/, pages/ while blocking them in domain/ and services/", t => {
+  const allowed = runGate(t, {
+    "App.tsx": 'import { HashRouter } from "react-router-dom"; import { QueryClientProvider } from "@tanstack/react-query"; export const App = () => [HashRouter, QueryClientProvider];',
+    "app/useHealth.ts": 'import { useQuery } from "@tanstack/react-query"; export const h = () => useQuery;',
+    "hooks/useData.ts": 'import { useQueryClient } from "@tanstack/react-query"; import { useLocation } from "react-router-dom"; export const d = () => [useQueryClient, useLocation];',
+    "pages/Orders.tsx": 'import { useNavigate } from "react-router-dom"; import { useQuery } from "@tanstack/react-query"; export const p = () => [useNavigate, useQuery];',
+  });
+  assert.equal(allowed.status, 0, allowed.output);
+
+  const blocked = runGate(t, {
+    "domain/navigation.ts": 'import { useLocation } from "react-router-dom"; export const bad = useLocation;',
+    "services/api.ts": 'import { QueryClient } from "@tanstack/react-query"; export const badClient = QueryClient;',
+  });
+  assert.equal(blocked.status, 1, blocked.output);
+  assert.match(blocked.output, /headless infra boundary: domain\/navigation\.ts -> react-router-dom/);
+  assert.match(blocked.output, /headless infra boundary: services\/api\.ts -> @tanstack\/react-query/);
+});

@@ -65,6 +65,11 @@ const {
   reexportedPendingCounts,
   reexportedReplaceById,
   syncHashForWorkspace,
+  hashFromRouterLocation,
+  hashToRouterPath,
+  buildWorkspaceSectionPath,
+  normalizeRouterHashUrl,
+  createHashRouterWindow,
   resolveBackofficeFallbackWorkspace,
   resolvePostLoginWorkspace,
   resolveWorkspaceSwitchDecision,
@@ -453,4 +458,53 @@ test("PlatformWorkspaceContent 与 WorkspaceLoadingFallback：无权模块渲染
   });
   assert.match(container.textContent, /暂无该模块访问权限/);
   assert.equal(typeof MerchantWorkspaceContent, "function");
+});
+
+test("HashRouter 无斜杠 URL 适配与 Location/Section 路径双向映射保持 100% 兼容", () => {
+  assert.equal(hashFromRouterLocation({ pathname: "/" }), "");
+  assert.equal(hashFromRouterLocation({ pathname: "/market" }), "#market");
+  assert.equal(
+    hashFromRouterLocation({ pathname: "/platform/orders", search: "?q=1" }),
+    "#platform/orders?q=1",
+  );
+  assert.equal(hashToRouterPath("#platform/finance"), "/platform/finance");
+  assert.equal(hashToRouterPath("#/merchant/quotes"), "/merchant/quotes");
+  assert.equal(hashToRouterPath(""), "/market");
+  assert.equal(buildWorkspaceSectionPath("buyer", "orders"), "/market");
+  assert.equal(buildWorkspaceSectionPath("supplier", "orders"), "/supplier");
+  assert.equal(buildWorkspaceSectionPath("platform", "dashboard"), "/platform");
+  assert.equal(buildWorkspaceSectionPath("platform", "orders"), "/platform/orders");
+  assert.equal(buildWorkspaceSectionPath("merchant", "quotes"), "/merchant/quotes");
+
+  assert.equal(normalizeRouterHashUrl("#/merchant"), "#merchant");
+  assert.equal(normalizeRouterHashUrl("#/platform/orders"), "#platform/orders");
+  assert.equal(normalizeRouterHashUrl("#/"), "#market");
+  assert.equal(normalizeRouterHashUrl("http://localhost/#/supplier"), "http://localhost/#supplier");
+  assert.equal(normalizeRouterHashUrl(undefined), undefined);
+
+  const events = [];
+  const baseWin = Object.assign(new EventTarget(), {
+    location: { hash: "#market", href: "http://localhost/#market", pathname: "/", search: "" },
+    history: {
+      replaceState(_state, _title, url) {
+        if (typeof url === "string") baseWin.location.hash = url;
+      },
+      pushState(_state, _title, url) {
+        if (typeof url === "string") baseWin.location.hash = url;
+      },
+    },
+  });
+  const adapted = createHashRouterWindow(baseWin);
+  assert.equal(adapted.location.origin, "http://localhost");
+  adapted.history.replaceState({ idx: 0 }, "", "#/merchant");
+  assert.equal(baseWin.location.hash, "#merchant");
+  assert.deepEqual(adapted.history.state, { idx: 0 });
+  const onPop = () => events.push(baseWin.location.hash);
+  adapted.addEventListener("popstate", onPop);
+  baseWin.location.hash = "#platform/orders";
+  baseWin.dispatchEvent(new Event("hashchange"));
+  assert.deepEqual(events, ["#platform/orders"]);
+  adapted.removeEventListener("popstate", onPop);
+  baseWin.dispatchEvent(new Event("hashchange"));
+  assert.deepEqual(events, ["#platform/orders"]);
 });
