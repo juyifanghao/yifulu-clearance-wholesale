@@ -2,37 +2,36 @@
 
 /* eslint-disable */
 
-export interface ApiRouterAbnormalRefundResolution {
-  amountCents: number;
-  offlineReference: string;
-  refundId: string;
-  refundedAt?: string | null;
+export interface AdminJobRunResponseDTO {
+  deliveredEvents: number;
+  expiredOrders: number;
+  wechatShippingSweep: AdminJobRunResponseDTOWechatShippingSweepDTO;
+  wechatSweep: AdminJobRunResponseDTOWechatSweepDTO;
 }
 
-export interface ApiRouterCredentials {
-  login: string;
-  password: string;
+export interface AdminJobRunResponseDTOWechatShippingSweepDTO {
+  failed: number;
+  skipped: number;
+  synced: number;
 }
 
-export interface ApiRouterPaymentReference {
-  paymentId: string;
+export interface AdminJobRunResponseDTOWechatSweepDTO {
+  abnormalRefunds: number;
+  checked: number;
+  failures: number;
 }
 
-export interface ApiRouterReencryptPiiRequest {
-  batchLimit?: number | null;
-}
-
-export interface ApiRouterRefundReference {
-  refundId: string;
-}
-
-export interface ApiRouterSimulatedPayment {
-  outcome: string;
-  paymentId: string;
-}
-
-export interface ApiRouterWechatCode {
+export interface ApiCommandErrorResponseDTO {
   code: string;
+  message: string;
+  requestId: string;
+  txOutcome: string;
+}
+
+export interface ApiErrorResponseDTO {
+  code: string;
+  message: string;
+  requestId: string;
 }
 
 export interface BuyerOrderLineResponseDTO {
@@ -47,6 +46,123 @@ export interface BuyerOrderLineResponseDTO {
   quotationId?: string | null;
   stockId: string;
   title: string;
+}
+
+export interface CartViewResponseDTO {
+  id: string;
+  items: Array<CommandResponsesItem>;
+  merchantGroups: Array<CartViewResponseDTOCartMerchantGroupDTO>;
+  ownerId: string;
+  version: number;
+}
+
+export interface CartViewResponseDTOCartLineDTO {
+  available: number | null;
+  deliveryMethods: Array<string>;
+  lineSubtotalCents: number | null;
+  listingId: string;
+  matchedTierThreshold: number | null;
+  merchantId: string;
+  minOrderQty: number | null;
+  mixedGroupId: string;
+  purchasable: boolean;
+  purchaseStep: number | null;
+  quantity: number;
+  seenVersion: number;
+  selected?: boolean | null;
+  skuCode: string;
+  specs?: Record<string, string> | null;
+  spuId: string;
+  statusCode: string;
+  title: string;
+  unit: string;
+  unitPriceCents: number | null;
+  versionChanged: boolean | null;
+}
+
+export interface CartViewResponseDTOCartMerchantGroupDTO {
+  canCheckout: boolean;
+  lines: Array<CartViewResponseDTOCartLineDTO>;
+  merchantActive: boolean;
+  merchantId: string;
+  merchantName: string;
+  mixedProgress: Array<CartViewResponseDTOMixedBatchProgressDTO>;
+  selectedCount: number;
+  selectedGoodsCents: number;
+  sellerType: string;
+}
+
+export interface CartViewResponseDTOMixedBatchProgressDTO {
+  current: number;
+  minimum: number;
+  mixedGroupId: string;
+  quantityUnit: string;
+  satisfied: boolean;
+  shortfall: number;
+  skuMinimumWaived: boolean;
+  thresholdType: string;
+  unitConflict: boolean;
+  waiveSkuMinimum: boolean;
+}
+
+export interface CatalogItemResponseDTO {
+  assets: Array<CatalogItemResponseDTOPublicAssetDTO>;
+  availability: string;
+  available: number;
+  category: string;
+  contentVersion: number;
+  deliveryFeeCents: number;
+  deliveryMethods: Array<string>;
+  description: string;
+  disclosure: CommandResponsesDisclosure;
+  expiresAt: string;
+  fulfillmentMode: string;
+  id: string;
+  images: Array<string>;
+  listingVersion: number;
+  merchantId: string;
+  merchantName: string;
+  minOrderQty: number | null;
+  mixedGroupId: string;
+  mixedPolicy: CommandResponsesMixedBatchPolicy;
+  negotiable: boolean | null;
+  pickupPoints: Array<ShopResponseDTOPickupPointDTO>;
+  priceCents: number;
+  purchaseStep: number | null;
+  saleMode: string;
+  scene: string;
+  sellerType: string;
+  siblingSkus: Array<CatalogItemResponseDTOSiblingSkuDTO>;
+  skuCode: string;
+  specs?: Record<string, string> | null;
+  spuId: string;
+  tiers: Array<CommandResponsesTier>;
+  title: string;
+  unit: string;
+}
+
+export interface CatalogItemResponseDTOPublicAssetDTO {
+  name: string;
+  quantity: number;
+  unit: string;
+}
+
+export interface CatalogItemResponseDTOSiblingSkuDTO {
+  availability: string;
+  available: number;
+  deliveryFeeCents: number;
+  fulfillmentMode: string;
+  listingId: string;
+  minOrderQty: number;
+  mixedGroupId: string;
+  offerId: string;
+  priceCents: number;
+  purchaseStep: number;
+  skuCode: string;
+  specs?: Record<string, string> | null;
+  tiers: Array<CommandResponsesTier>;
+  title: string;
+  unit: string;
 }
 
 export interface CheckoutPreviewResponseDTO {
@@ -67,11 +183,169 @@ export interface CheckoutPreviewResponseDTO {
   version: number;
 }
 
-export interface ClearanceLotAssetLine {
+export type ClosedOrderResponseDTO = Record<string, unknown>;
+
+export interface CommandReceiptResponseDTO {
+  command: string;
+  committedAt: string;
+  idempotencyKey: string;
+  quoteStatus: string;
+  resultId: string;
+  resultState: string;
+  resultType: string;
+  serverNow: string;
+  status: string;
+}
+
+export interface CommandRequestsAssetLine {
   assetRef: string;
   name: string;
   quantity: number;
   unit: string;
+}
+
+export interface CommandRequestsCategorySaveRequestDTO {
+  code: string;
+  enabled: boolean;
+  name: string;
+  parentCode: string;
+  scenes: Array<"CLEARANCE" | "WHOLESALE">;
+  sortOrder: number;
+}
+
+export interface CommandRequestsClearanceCreateRequestDTO {
+  assets: Array<CommandRequestsAssetLine>;
+  category: string;
+  deliveryFeeCents: number;
+  deliveryMethods: Array<"SHIP" | "PICKUP">;
+  disclosure: CommandRequestsDisclosure;
+  expiresAt: string;
+  fulfillmentMode?: "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP" | null;
+  merchantId: string;
+  negotiable: boolean;
+  priceCents: number;
+  saleMode: string;
+  supplierCostCents?: number | null;
+  supplierId?: string | null;
+  supplierSkuCode?: string | null;
+  title: string;
+}
+
+export interface CommandRequestsClearanceReviseRequestDTO {
+  deliveryFeeCents: number;
+  deliveryMethods: Array<"SHIP" | "PICKUP">;
+  disclosure: CommandRequestsDisclosure;
+  expectedVersion: number;
+  expiresAt: string;
+  fulfillmentMode?: "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP" | null;
+  lotId: string;
+  negotiable: boolean;
+  priceCents: number;
+  supplierCostCents?: number | null;
+  supplierId?: string | null;
+  supplierSkuCode?: string | null;
+  title: string;
+}
+
+export interface CommandRequestsDelivery {
+  address?: string | null;
+  method: "SHIP" | "PICKUP";
+  phone: string;
+  pickupPointHours?: string | null;
+  pickupPointId?: string | null;
+  pickupPointName?: string | null;
+  pickupPointPhone?: string | null;
+  receiver: string;
+}
+
+export interface CommandRequestsDisclosure {
+  afterSalesTerms: string;
+  condition: string;
+  defects: string;
+  handoverTerms: string;
+  images: Array<string>;
+  manufactureYear?: number | null;
+  ownershipDeclaration?: string | null;
+  policyVersion: string;
+  publicLocation: string;
+}
+
+export interface CommandRequestsMerchantReviewRequestDTO {
+  approve: boolean;
+  merchantId: string;
+  payeeRef: string;
+  reason: string;
+  sellerType?: "SELF_OPERATED" | "FACTORY" | "MERCHANT" | null;
+}
+
+export interface CommandRequestsMerchantSellerTypeChangeRequestDTO {
+  merchantId: string;
+  reason: string;
+  sellerType: "SELF_OPERATED" | "FACTORY" | "MERCHANT";
+}
+
+export interface CommandRequestsPreviewRequestDTO {
+  delivery: CommandRequestsDelivery;
+  fromCart?: boolean | null;
+  pickupPointId?: string | null;
+  selections: Array<CommandRequestsSelection>;
+}
+
+export interface CommandRequestsRepriceRequestDTO {
+  expectedVersion: number;
+  minOrderQty: number;
+  offerId: string;
+  purchaseStep: number;
+  tiers: Array<CommandRequestsTier>;
+}
+
+export interface CommandRequestsSelection {
+  listingId: string;
+  quantity: number;
+  quotationId?: string | null;
+}
+
+export interface CommandRequestsTier {
+  threshold: number;
+  unitPriceCents: number;
+}
+
+export interface CommandRequestsWholesaleCreateRequestDTO {
+  category: string;
+  deliveryFeeCents: number;
+  deliveryMethods: Array<"SHIP" | "PICKUP">;
+  description: string;
+  fulfillmentMode?: "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP" | null;
+  images: Array<string>;
+  merchantId: string;
+  minOrderQty: number;
+  mixedGroupId: string;
+  purchaseStep: number;
+  skuCode: string;
+  specs?: Record<string, string> | null;
+  spuId: string;
+  stock: number;
+  supplierCostCents?: number | null;
+  supplierId?: string | null;
+  supplierSkuCode?: string | null;
+  tiers: Array<CommandRequestsTier>;
+  title: string;
+  unit: string;
+}
+
+export interface CommandRequestsWholesaleReviseRequestDTO {
+  deliveryFeeCents: number;
+  deliveryMethods: Array<"SHIP" | "PICKUP">;
+  description: string;
+  expectedVersion: number;
+  fulfillmentMode?: "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP" | null;
+  images: Array<string>;
+  offerId: string;
+  specs?: Record<string, string> | null;
+  supplierCostCents?: number | null;
+  supplierId?: string | null;
+  supplierSkuCode?: string | null;
+  title: string;
 }
 
 export interface CommandResponsesAfterSalesCase {
@@ -426,7 +700,7 @@ export interface CommandResponsesShipment {
   received: Record<string, number>;
   state: string;
   supplierId: string;
-  trackingCorrectionCount: number;
+  trackingCorrectionCount: number | null;
   trackingNo: string | null;
   trackingSource: string;
   version: number;
@@ -525,633 +799,94 @@ export interface CommandResponsesWholesaleOffer {
   version: number;
 }
 
-export interface CommandsAccountDelete {
-  confirmation: string;
+export interface DashboardResponseDTO {
+  activeMerchants: number | null;
+  closingOrders: number | null;
+  confirmedPaymentCents: number | null;
+  disputedAfterSales: number | null;
+  generatedAt: string;
+  lowStockItems: number | null;
+  merchantId: string;
+  metricDefinitions: DashboardResponseDTOMetricDefinitionsDTO;
+  netPaidCents: number | null;
+  ordersByState: Record<string, number>;
+  ordersCreated: number | null;
+  paidByDay: Record<string, DashboardResponseDTODailyPaidSummaryDTO>;
+  paidGmvCents: number | null;
+  paidOrders: number | null;
+  paymentExceptions: number | null;
+  pendingAfterSales: number | null;
+  pendingAppointments: number | null;
+  pendingBankVouchers: number | null;
+  pendingClearanceReviews: number | null;
+  pendingInvoices: number | null;
+  pendingListingReviews: number | null;
+  pendingListings: number | null;
+  pendingMerchantReviews: number | null;
+  pendingPaymentOrders: number | null;
+  pendingPayments: number | null;
+  pendingQuotes: number | null;
+  pendingRedFlushVerifications: number | null;
+  pendingRefunds: number | null;
+  pendingShipments: number | null;
+  pendingWholesaleReviews: number | null;
+  publishedClearanceListings: number | null;
+  publishedListings: number | null;
+  publishedWholesaleListings: number | null;
+  reconciliationMismatches: number | null;
+  refundedCents: number | null;
+  scope: string;
+  suspendedListings: number | null;
+  suspendedMerchants: number | null;
+  window: string;
+  windowStart: string;
 }
 
-export interface CommandsAfterSalesDispute {
-  afterSalesId: string;
-  reason: string;
+export interface DashboardResponseDTODailyPaidSummaryDTO {
+  paidGmvCents: number;
+  paidOrders: number;
 }
 
-export interface CommandsAfterSalesId {
-  afterSalesId: string;
+export interface DashboardResponseDTOMetricDefinitionsDTO {
+  confirmedPaymentCents: string;
+  netPaidCents: string;
+  ordersCreated: string;
+  paidGmvCents: string;
+  paidOrders: string;
+  refundedCents: string;
 }
 
-export interface CommandsAfterSalesOpen {
-  evidenceIds: Array<string>;
-  includeFreight: boolean;
-  orderId: string;
-  quantities: Record<string, number>;
-  reason: string;
-  refundPool?: string | null;
-  shipmentId?: string | null;
-  type: string;
-}
-
-export interface CommandsAfterSalesReview {
-  afterSalesId: string;
-  approve: boolean;
-  reason: string;
-  returnDisposition?: string | null;
-}
-
-export interface CommandsAppointmentCreate {
-  lotId: string;
-  message: string;
-  requestedAt: string;
-}
-
-export interface CommandsAppointmentId {
-  appointmentId: string;
-}
-
-export interface CommandsAppointmentReply {
-  accept: boolean;
-  appointmentId: string;
-  reply: string;
-}
-
-export interface CommandsAttributeHistoricalRefund {
-  afterSalesId?: string | null;
-  carrierEvidenceId?: string | null;
-  lineId: string;
-  quantity: number;
-  reason: string;
-  refundReceiptEvidenceId?: string | null;
-  shipmentId: string;
-}
-
-export interface CommandsAttributeRefundSource {
-  afterSalesId: string;
-  evidenceId: string;
-  lineId: string;
-  quantity: number;
-  reason: string;
-  source: string;
-}
-
-export interface CommandsBankClaim {
+export interface DedicatedRequestsAbnormalRefundResolution {
   amountCents: number;
-  bankReference: string;
-  note?: string | null;
-  orderId: string;
-  payeeRef: string;
-  receivedAt: string;
-}
-
-export interface CommandsBankVerify {
-  amountCents: number;
-  approve: boolean;
-  bankReference: string;
-  note?: string | null;
-  payeeRef: string;
-  receivedAt?: string | null;
-  voucherId: string;
-}
-
-export interface CommandsCartBatchChange {
-  expectedVersion?: number | null;
-  items: Array<CommandsCartItemMutation>;
-}
-
-export interface CommandsCartChange {
-  expectedVersion: number;
-  listingId: string;
-  quantity: number;
-  selected?: boolean | null;
-}
-
-export interface CommandsCartItemMutation {
-  delta?: number | null;
-  listingId: string;
-  quantity?: number | null;
-  selected?: boolean | null;
-}
-
-export interface CommandsCategorySave {
-  code: string;
-  enabled: boolean;
-  name: string;
-  parentCode: string;
-  scenes: Array<MarketScene>;
-  sortOrder: number;
-}
-
-export interface CommandsClearanceCreate {
-  assets: Array<ClearanceLotAssetLine>;
-  category: string;
-  deliveryFeeCents: number;
-  deliveryMethods: Array<DeliveryMethod>;
-  disclosure: Disclosure;
-  expiresAt: string;
-  fulfillmentMode?: FulfillmentMode | null;
-  merchantId: string;
-  negotiable: boolean;
-  priceCents: number;
-  saleMode: string;
-  supplierCostCents?: number | null;
-  supplierId?: string | null;
-  supplierSkuCode?: string | null;
-  title: string;
-}
-
-export interface CommandsClearanceRevise {
-  deliveryFeeCents: number;
-  deliveryMethods: Array<DeliveryMethod>;
-  disclosure: Disclosure;
-  expectedVersion: number;
-  expiresAt: string;
-  fulfillmentMode?: FulfillmentMode | null;
-  lotId: string;
-  negotiable: boolean;
-  priceCents: number;
-  supplierCostCents?: number | null;
-  supplierId?: string | null;
-  supplierSkuCode?: string | null;
-  title: string;
-}
-
-export interface CommandsCloseUnpaid {
-  bankCheckReference: string;
-  orderId: string;
-  paymentId: string;
-}
-
-export interface CommandsCorrectTracking {
-  carrier: string;
-  carrierCode?: string | null;
-  reason: string;
-  shipmentId: string;
-  trackingNo: string;
-}
-
-export interface CommandsDispatchShip {
-  carrier: string;
-  carrierCode?: string | null;
-  dispatchId: string;
-  quantities: Record<string, number>;
-  trackingNo: string;
-}
-
-export interface CommandsEvidenceUpload {
-  base64: string;
-  mediaType: string;
-  purpose: string;
-}
-
-export interface CommandsExtendPickup {
-  pickupExpiresAt: string;
-  reason: string;
-  shipmentId: string;
-}
-
-export interface CommandsInvoiceIssue {
-  evidenceId: string;
-  invoiceId: string;
-  invoiceNo: string;
-}
-
-export interface CommandsInvoiceMarkRedFlushed {
-  actualRedAmountCents?: number | null;
-  invoiceId: string;
-  redFlushEvidenceId?: string | null;
-  redFlushInvoiceNo: string;
-}
-
-export interface CommandsInvoiceProfileDelete {
-  profileId: string;
-}
-
-export interface CommandsInvoiceProfileSave {
-  bankAccount?: string | null;
-  bankName?: string | null;
-  buyerKind: string;
-  email?: string | null;
-  invoiceType: string;
-  profileId?: string | null;
-  registerAddress?: string | null;
-  registerPhone?: string | null;
-  taxId?: string | null;
-  title: string;
-}
-
-export interface CommandsInvoiceReject {
-  invoiceId: string;
-  reason: string;
-}
-
-export interface CommandsInvoiceRequestCreate {
-  bankAccount?: string | null;
-  bankName?: string | null;
-  buyerKind?: string | null;
-  email?: string | null;
-  invoiceType?: string | null;
-  orderId: string;
-  profileId?: string | null;
-  registerAddress?: string | null;
-  registerPhone?: string | null;
-  taxId?: string | null;
-  title?: string | null;
-}
-
-export interface CommandsLatePaymentRefund {
-  orderId: string;
-  reason: string;
-}
-
-export interface CommandsListingResubmit {
-  listingId: string;
-}
-
-export interface CommandsListingReview {
-  approve: boolean;
-  expectedContentVersion: number;
-  listingId: string;
-  reason: string;
-}
-
-export interface CommandsListingSuspend {
-  listingId: string;
-  reason: string;
-}
-
-export interface CommandsMemberChange {
-  merchantId: string;
-  roles: Array<string>;
-  userId: string;
-}
-
-export interface CommandsMerchantApply {
-  categories: Array<string>;
-  legalName: string;
-  qualificationRef: string;
-}
-
-export interface CommandsMerchantRestore {
-  merchantId: string;
-  reason: string;
-}
-
-export interface CommandsMerchantResubmit {
-  categories: Array<string>;
-  merchantId: string;
-  qualificationRef: string;
-}
-
-export interface CommandsMerchantReview {
-  approve: boolean;
-  merchantId: string;
-  payeeRef: string;
-  reason: string;
-  sellerType?: SellerType | null;
-}
-
-export interface CommandsMerchantSellerTypeChange {
-  merchantId: string;
-  reason: string;
-  sellerType: SellerType;
-}
-
-export interface CommandsMerchantSuspend {
-  merchantId: string;
-  reason: string;
-}
-
-export interface CommandsMixedCreate {
-  merchantId: string;
-  minimum: number;
-  quantityUnit: string;
-  thresholdType: string;
-  waiveSkuMinimum: boolean;
-}
-
-export interface CommandsOrderId {
-  orderId: string;
-}
-
-export interface CommandsPaymentCreate {
-  channel: string;
-  orderId: string;
-}
-
-export interface CommandsPickup {
-  code: string;
-  shipmentId: string;
-}
-
-export interface CommandsPickupLookup {
-  code: string;
-  merchantId: string;
-}
-
-export interface CommandsPickupPointCreate {
-  address: string;
-  businessHours?: string | null;
-  contactPhone: string;
-  merchantId: string;
-  name: string;
-}
-
-export interface CommandsPickupPointUpdate {
-  address: string;
-  businessHours?: string | null;
-  contactPhone: string;
-  enabled?: boolean | null;
-  name: string;
-  pickupPointId: string;
-}
-
-export interface CommandsPlaceOrder {
-  checkoutQuoteId: string;
-}
-
-export interface CommandsPreview {
-  delivery: Delivery;
-  fromCart?: boolean | null;
-  pickupPointId?: string | null;
-  selections: Array<CommandsSelection>;
-}
-
-export interface CommandsQuoteId {
-  quotationId?: string | null;
-}
-
-export interface CommandsQuoteIssue {
-  expiresAt: string;
-  goodsCents: number;
-  quotationId?: string | null;
-}
-
-export interface CommandsQuoteRequest {
-  lotId: string;
-  message: string;
-  quantity: number;
-}
-
-export interface CommandsReceive {
-  cumulative: Record<string, number>;
-  shipmentId: string;
-}
-
-export interface CommandsReconcile {
-  channel?: string | null;
-  merchantId: string;
-  payeeRef?: string | null;
-  periodEnd?: string | null;
-  periodStart?: string | null;
-  rows: Array<CommandsStatementRow>;
-  sourceReference: string;
-}
-
-export interface CommandsRecordLegacyStocktake {
-  countedOnHand: number;
-  expectedVersion: number;
-  originalUnits?: Array<RecordLegacyStocktakeOriginalUnit> | null;
-  physicalEvidenceId: string;
-  reason: string;
-  stockId: string;
-  units?: Array<RecordLegacyStocktakeUnit> | null;
-}
-
-export interface CommandsRefundCancel {
-  reason: string;
-  refundId: string;
-}
-
-export interface CommandsRefundConfirm {
-  amountCents: number;
-  externalReference: string;
+  offlineReference: string;
   refundId: string;
   refundedAt?: string | null;
 }
 
-export interface CommandsReprice {
-  expectedVersion: number;
-  minOrderQty: number;
-  offerId: string;
-  purchaseStep: number;
-  tiers: Array<WholesaleOfferTier>;
+export interface DedicatedRequestsCredentials {
+  login: string;
+  password: string;
 }
 
-export interface CommandsReturnGoods {
-  afterSalesId: string;
-  carrier: string;
-  trackingNo: string;
+export interface DedicatedRequestsPaymentReference {
+  paymentId: string;
 }
 
-export interface CommandsReturnInspect {
-  afterSalesId: string;
-  approved?: boolean | null;
-  note: string;
+export interface DedicatedRequestsReencryptPiiRequest {
+  batchLimit?: number | null;
 }
 
-export interface CommandsRoleBindingChange {
-  enabled: boolean;
-  roleId: string;
-  scopeId: string;
-  scopeType: string;
-  userId: string;
+export interface DedicatedRequestsRefundReference {
+  refundId: string;
 }
 
-export interface CommandsRoleChange {
-  roles: Array<string>;
-  userId: string;
+export interface DedicatedRequestsSimulatedPayment {
+  outcome: string;
+  paymentId: string;
 }
 
-export interface CommandsRoleCreate {
+export interface DedicatedRequestsWechatCode {
   code: string;
-  name: string;
-  permissions: Array<string>;
-  scopeId: string;
-  scopeType: string;
-}
-
-export interface CommandsRoleUpdate {
-  enabled: boolean;
-  name: string;
-  permissions: Array<string>;
-  roleId: string;
-}
-
-export interface CommandsSelection {
-  listingId: string;
-  quantity: number;
-  quotationId?: string | null;
-}
-
-export interface CommandsShip {
-  carrier: string;
-  carrierCode?: string | null;
-  orderId: string;
-  pickupExpiresAt: string;
-  pickupLocation?: string | null;
-  quantities: Record<string, number>;
-  trackingNo: string;
-}
-
-export interface CommandsStatementRow {
-  channel?: string | null;
-  entryType?: string | null;
-  occurredAt?: string | null;
-  paidCents: number;
-  payeeRef?: string | null;
-  providerRefundNo?: string | null;
-  providerTradeNo?: string | null;
-  refundedCents: number;
-}
-
-export interface CommandsStockAdjust {
-  delta: number;
-  expectedVersion: number;
-  reason: string;
-  stockId: string;
-}
-
-export interface CommandsStorefrontSave {
-  intro: string;
-  logoRef: string;
-  merchantId: string;
-  pickupAddress: string;
-  servicePhone: string;
-  shopName: string;
-}
-
-export interface CommandsSupplierApiShip {
-  carrier: string;
-  carrierCode?: string | null;
-  dispatchId: string;
-  externalShipmentNo: string;
-  quantities: Record<string, number>;
-  trackingNo: string;
-}
-
-export interface CommandsSupplierCreate {
-  contactName?: string | null;
-  contactPhone?: string | null;
-  merchantId: string;
-  name: string;
-  note?: string | null;
-}
-
-export interface CommandsSupplierId {
-  supplierId: string;
-}
-
-export interface CommandsSupplierMembersSet {
-  memberUserIds: Array<string>;
-  supplierId: string;
-}
-
-export interface CommandsSupplierStateChange {
-  reason: string;
-  state: string;
-  supplierId: string;
-}
-
-export interface CommandsSupplierUpdate {
-  contactName?: string | null;
-  contactPhone?: string | null;
-  name: string;
-  note?: string | null;
-  supplierId: string;
-}
-
-export interface CommandsTestPayment {
-  amountCents: number;
-  payeeRef: string;
-  paymentId: string;
-  providerTradeNo: string;
-}
-
-export interface CommandsUserStatusChange {
-  enabled: boolean;
-  reason: string;
-  userId: string;
-}
-
-export interface CommandsVerifyLegacyFulfillment {
-  expectedVersion: number;
-  orderId: string;
-  physicalEvidenceId: string;
-  reason: string;
-  stockId: string;
-}
-
-export interface CommandsVerifyLegacyRestockUnit {
-  afterSalesId: string;
-  lineId: string;
-  physicalEvidenceId: string;
-  physicalUnitRef: string;
-  reason: string;
-  unitNumber: number;
-}
-
-export interface CommandsVoucherSubmit {
-  evidenceIds: Array<string>;
-  payerNote: string;
-  paymentId: string;
-}
-
-export interface CommandsWaybillIssue {
-  carrierCode: string;
-  dispatchId?: string | null;
-  merchantId?: string | null;
-  orderId?: string | null;
-  supplierId?: string | null;
-}
-
-export interface CommandsWechatShippingRetry {
-  syncId: string;
-}
-
-export interface CommandsWholesaleCreate {
-  category: string;
-  deliveryFeeCents: number;
-  deliveryMethods: Array<DeliveryMethod>;
-  description: string;
-  fulfillmentMode?: FulfillmentMode | null;
-  images: Array<string>;
-  merchantId: string;
-  minOrderQty: number;
-  mixedGroupId: string;
-  purchaseStep: number;
-  skuCode: string;
-  specs?: Record<string, string> | null;
-  spuId: string;
-  stock: number;
-  supplierCostCents?: number | null;
-  supplierId?: string | null;
-  supplierSkuCode?: string | null;
-  tiers: Array<WholesaleOfferTier>;
-  title: string;
-  unit: string;
-}
-
-export interface CommandsWholesaleRevise {
-  deliveryFeeCents: number;
-  deliveryMethods: Array<DeliveryMethod>;
-  description: string;
-  expectedVersion: number;
-  fulfillmentMode?: FulfillmentMode | null;
-  images: Array<string>;
-  offerId: string;
-  specs?: Record<string, string> | null;
-  supplierCostCents?: number | null;
-  supplierId?: string | null;
-  supplierSkuCode?: string | null;
-  title: string;
-}
-
-export interface Delivery {
-  address?: string | null;
-  method: DeliveryMethod;
-  phone: string;
-  pickupPointHours?: string | null;
-  pickupPointId?: string | null;
-  pickupPointName?: string | null;
-  pickupPointPhone?: string | null;
-  receiver: string;
 }
 
 export type DeliveryMethod = "SHIP" | "PICKUP";
@@ -1165,18 +900,6 @@ export interface DeliveryResponseDTO {
   pickupPointName: string;
   pickupPointPhone: string;
   receiver: string;
-}
-
-export interface Disclosure {
-  afterSalesTerms: string;
-  condition: string;
-  defects: string;
-  handoverTerms: string;
-  images: Array<string>;
-  manufactureYear?: number | null;
-  ownershipDeclaration?: string | null;
-  policyVersion: string;
-  publicLocation: string;
 }
 
 export interface EnrichedAFTER_SALESBuyer {
@@ -1523,6 +1246,69 @@ export interface FinanceOrderResponseDTO {
 
 export type FulfillmentMode = "COMPANY_WAREHOUSE" | "SUPPLIER_DROPSHIP";
 
+export interface HealthResponseDTO {
+  allowedSellerTypes: Array<string>;
+  bankPayee?: HealthResponseDTOBankPayeeDTO;
+  bankTransfer: boolean;
+  diskStatus: string;
+  enabledScenes: Array<string>;
+  liveMode: boolean;
+  logisticsTrackingConfigured: boolean;
+  logisticsTrackingProvider: string;
+  pcStorefrontEnabled: boolean;
+  schedulerStatus: string;
+  status: string;
+  storageStatus: string;
+  testPayments: boolean;
+  waybillConfigured: boolean;
+  waybillProvider: string;
+  wechatLogin: boolean;
+  wechatPayMode: string;
+  wechatPaySimulator: boolean;
+  wechatPayments: boolean;
+  wechatShippingMode: string;
+  wechatShippingSimulator: boolean;
+  wechatShippingUpload: boolean;
+}
+
+export interface HealthResponseDTOBankPayeeDTO {
+  accountName: string;
+  accountNo: string;
+  bankBranch: string;
+  simulated: boolean;
+}
+
+export type HttpData = Record<string, unknown>;
+
+export interface IdentityMeResponseDTO {
+  id: string;
+  login: string;
+  merchants: Array<IdentityMeResponseDTOMerchantScopeDTO>;
+  permissions: Array<string>;
+  platformRevision: number;
+  platformRoles: Array<string>;
+  suppliers: Array<IdentityMeResponseDTOSupplierScopeDTO>;
+  workspaces: Array<string>;
+}
+
+export interface IdentityMeResponseDTOMerchantScopeDTO {
+  id: string;
+  name: string;
+  owner: boolean;
+  permissions: Array<string>;
+  revision: number;
+  roles: Array<string>;
+  sellerType: string;
+  state: string;
+}
+
+export interface IdentityMeResponseDTOSupplierScopeDTO {
+  id: string;
+  merchantId: string;
+  name: string;
+  state: string;
+}
+
 export interface LinePricingResponseDTO {
   explanation: string;
   goodsCents: number;
@@ -1539,7 +1325,54 @@ export interface LinePricingResponseDTO {
   waiveSkuMinimum: boolean;
 }
 
+export interface LogoutResponseDTO {
+  loggedOut: boolean;
+}
+
 export type MarketScene = "CLEARANCE" | "WHOLESALE";
+
+export interface PageResponseDTOCatalogItemResponseDTO {
+  items?: Array<CatalogItemResponseDTO>;
+  nextCursor?: string;
+}
+
+export interface PageResponseDTOObject {
+  items?: Array<Record<string, unknown>>;
+  nextCursor?: string;
+}
+
+export interface PickupCodeResponseDTO {
+  code: string;
+}
+
+export interface PickupPreviewResponseDTO {
+  lines: Array<PickupPreviewResponseDTOPickupLineDTO>;
+  merchantId: string;
+  orderId: string;
+  phone: string;
+  pickupExpiresAt: string;
+  pickupLocation: string;
+  receiver: string;
+  shipmentId: string;
+  willCompleteOrder: boolean;
+}
+
+export interface PickupPreviewResponseDTOPickupLineDTO {
+  lineId: string;
+  orderedQty: number;
+  receivedQty: number;
+  shipmentQty: number;
+  title: string;
+}
+
+export interface PiiEncryptionStatusResponseDTO {
+  activeKeyId: string;
+  allowPlaintextRead: boolean;
+  fullyEncrypted: boolean;
+  sensitiveTypeCount: number;
+  staleKeyCount: number;
+  unencryptedCount: number;
+}
 
 export interface ReadResponsesAfterSalesLinePool {
   blockedCode: string;
@@ -1721,6 +1554,16 @@ export interface ReadResponsesWaybillResult {
   waybillId: string;
 }
 
+export interface RecordLegacyStocktake {
+  countedOnHand: number;
+  expectedVersion: number;
+  originalUnits?: Array<RecordLegacyStocktakeOriginalUnit> | null;
+  physicalEvidenceId: string;
+  reason: string;
+  stockId: string;
+  units?: Array<RecordLegacyStocktakeUnit> | null;
+}
+
 export interface RecordLegacyStocktakeOriginalUnit {
   assetRef: string;
   batchReceiptVerified: boolean;
@@ -1738,6 +1581,14 @@ export interface RecordLegacyStocktakeUnit {
   unitNumber: number;
 }
 
+export interface ReencryptPiiResponseDTO {
+  activeKeyId: string;
+  batchLimit: number;
+  reencrypted: number;
+  remainingStaleKey: number;
+  remainingUnencrypted: number;
+}
+
 export interface RefundBudgetResponseDTO {
   freightHeld: number;
   freightPaid: number;
@@ -1751,7 +1602,505 @@ export interface RefundBudgetResponseDTO {
   unshippedRefundedQty: Record<string, number>;
 }
 
+export interface ScalarRequestsAccountDelete {
+  confirmation: string;
+}
+
+export interface ScalarRequestsAfterSalesDispute {
+  afterSalesId: string;
+  reason: string;
+}
+
+export interface ScalarRequestsAfterSalesId {
+  afterSalesId: string;
+}
+
+export interface ScalarRequestsAfterSalesOpen {
+  evidenceIds: Array<string>;
+  includeFreight: boolean;
+  orderId: string;
+  quantities: Record<string, number>;
+  reason: string;
+  refundPool?: string | null;
+  shipmentId?: string | null;
+  type: string;
+}
+
+export interface ScalarRequestsAfterSalesReview {
+  afterSalesId: string;
+  approve: boolean;
+  reason: string;
+  returnDisposition?: string | null;
+}
+
+export interface ScalarRequestsAppointmentCreate {
+  lotId: string;
+  message: string;
+  requestedAt: string;
+}
+
+export interface ScalarRequestsAppointmentId {
+  appointmentId: string;
+}
+
+export interface ScalarRequestsAppointmentReply {
+  accept: boolean;
+  appointmentId: string;
+  reply: string;
+}
+
+export interface ScalarRequestsAttributeHistoricalRefund {
+  afterSalesId?: string | null;
+  carrierEvidenceId?: string | null;
+  lineId: string;
+  quantity: number;
+  reason: string;
+  refundReceiptEvidenceId?: string | null;
+  shipmentId: string;
+}
+
+export interface ScalarRequestsAttributeRefundSource {
+  afterSalesId: string;
+  evidenceId: string;
+  lineId: string;
+  quantity: number;
+  reason: string;
+  source: string;
+}
+
+export interface ScalarRequestsBankClaim {
+  amountCents: number;
+  bankReference: string;
+  note?: string | null;
+  orderId: string;
+  payeeRef: string;
+  receivedAt: string;
+}
+
+export interface ScalarRequestsBankVerify {
+  amountCents: number;
+  approve: boolean;
+  bankReference: string;
+  note?: string | null;
+  payeeRef: string;
+  receivedAt?: string | null;
+  voucherId: string;
+}
+
+export interface ScalarRequestsCartBatchChange {
+  expectedVersion?: number | null;
+  items: Array<ScalarRequestsCartItemMutation>;
+}
+
+export interface ScalarRequestsCartChange {
+  expectedVersion: number;
+  listingId: string;
+  quantity: number;
+  selected?: boolean | null;
+}
+
+export interface ScalarRequestsCartItemMutation {
+  delta?: number | null;
+  listingId: string;
+  quantity?: number | null;
+  selected?: boolean | null;
+}
+
+export interface ScalarRequestsCloseUnpaid {
+  bankCheckReference: string;
+  orderId: string;
+  paymentId: string;
+}
+
+export interface ScalarRequestsCorrectTracking {
+  carrier: string;
+  carrierCode?: string | null;
+  reason: string;
+  shipmentId: string;
+  trackingNo: string;
+}
+
+export interface ScalarRequestsDispatchShip {
+  carrier: string;
+  carrierCode?: string | null;
+  dispatchId: string;
+  quantities: Record<string, number>;
+  trackingNo: string;
+}
+
+export interface ScalarRequestsEvidenceUpload {
+  base64: string;
+  mediaType: string;
+  purpose: string;
+}
+
+export interface ScalarRequestsExtendPickup {
+  pickupExpiresAt: string;
+  reason: string;
+  shipmentId: string;
+}
+
+export interface ScalarRequestsInvoiceIssue {
+  evidenceId: string;
+  invoiceId: string;
+  invoiceNo: string;
+}
+
+export interface ScalarRequestsInvoiceMarkRedFlushed {
+  actualRedAmountCents?: number | null;
+  invoiceId: string;
+  redFlushEvidenceId?: string | null;
+  redFlushInvoiceNo: string;
+}
+
+export interface ScalarRequestsInvoiceProfileDelete {
+  profileId: string;
+}
+
+export interface ScalarRequestsInvoiceProfileSave {
+  bankAccount?: string | null;
+  bankName?: string | null;
+  buyerKind: string;
+  email?: string | null;
+  invoiceType: string;
+  profileId?: string | null;
+  registerAddress?: string | null;
+  registerPhone?: string | null;
+  taxId?: string | null;
+  title: string;
+}
+
+export interface ScalarRequestsInvoiceReject {
+  invoiceId: string;
+  reason: string;
+}
+
+export interface ScalarRequestsInvoiceRequestCreate {
+  bankAccount?: string | null;
+  bankName?: string | null;
+  buyerKind?: string | null;
+  email?: string | null;
+  invoiceType?: string | null;
+  orderId: string;
+  profileId?: string | null;
+  registerAddress?: string | null;
+  registerPhone?: string | null;
+  taxId?: string | null;
+  title?: string | null;
+}
+
+export interface ScalarRequestsLatePaymentRefund {
+  orderId: string;
+  reason: string;
+}
+
+export interface ScalarRequestsListingResubmit {
+  listingId: string;
+}
+
+export interface ScalarRequestsListingReview {
+  approve: boolean;
+  expectedContentVersion: number;
+  listingId: string;
+  reason: string;
+}
+
+export interface ScalarRequestsListingSuspend {
+  listingId: string;
+  reason: string;
+}
+
+export interface ScalarRequestsMemberChange {
+  merchantId: string;
+  roles: Array<string>;
+  userId: string;
+}
+
+export interface ScalarRequestsMerchantApply {
+  categories: Array<string>;
+  legalName: string;
+  qualificationRef: string;
+}
+
+export interface ScalarRequestsMerchantResubmit {
+  categories: Array<string>;
+  merchantId: string;
+  qualificationRef: string;
+}
+
+export interface ScalarRequestsMerchantStatusReason {
+  merchantId: string;
+  reason: string;
+}
+
+export interface ScalarRequestsMixedCreate {
+  merchantId: string;
+  minimum: number;
+  quantityUnit: string;
+  thresholdType: string;
+  waiveSkuMinimum: boolean;
+}
+
+export interface ScalarRequestsOrderId {
+  orderId: string;
+}
+
+export interface ScalarRequestsPaymentCreate {
+  channel: string;
+  orderId: string;
+}
+
+export interface ScalarRequestsPickup {
+  code: string;
+  shipmentId: string;
+}
+
+export interface ScalarRequestsPickupLookup {
+  code: string;
+  merchantId: string;
+}
+
+export interface ScalarRequestsPickupPointCreate {
+  address: string;
+  businessHours?: string | null;
+  contactPhone: string;
+  merchantId: string;
+  name: string;
+}
+
+export interface ScalarRequestsPickupPointUpdate {
+  address: string;
+  businessHours?: string | null;
+  contactPhone: string;
+  enabled?: boolean | null;
+  name: string;
+  pickupPointId: string;
+}
+
+export interface ScalarRequestsPlaceOrder {
+  checkoutQuoteId: string;
+}
+
+export interface ScalarRequestsQuoteId {
+  quotationId?: string | null;
+}
+
+export interface ScalarRequestsQuoteIssue {
+  expiresAt: string;
+  goodsCents: number;
+  quotationId?: string | null;
+}
+
+export interface ScalarRequestsQuoteRequest {
+  lotId: string;
+  message: string;
+  quantity: number;
+}
+
+export interface ScalarRequestsReceive {
+  cumulative: Record<string, number>;
+  shipmentId: string;
+}
+
+export interface ScalarRequestsReconcile {
+  channel?: string | null;
+  merchantId: string;
+  payeeRef?: string | null;
+  periodEnd?: string | null;
+  periodStart?: string | null;
+  rows: Array<ScalarRequestsStatementRow>;
+  sourceReference: string;
+}
+
+export interface ScalarRequestsRefundCancel {
+  reason: string;
+  refundId: string;
+}
+
+export interface ScalarRequestsRefundConfirm {
+  amountCents: number;
+  externalReference: string;
+  refundId: string;
+  refundedAt?: string | null;
+}
+
+export interface ScalarRequestsReturnGoods {
+  afterSalesId: string;
+  carrier: string;
+  trackingNo: string;
+}
+
+export interface ScalarRequestsReturnInspect {
+  afterSalesId: string;
+  approved?: boolean | null;
+  note: string;
+}
+
+export interface ScalarRequestsRoleBindingChange {
+  enabled: boolean;
+  roleId: string;
+  scopeId: string;
+  scopeType: string;
+  userId: string;
+}
+
+export interface ScalarRequestsRoleChange {
+  roles: Array<string>;
+  userId: string;
+}
+
+export interface ScalarRequestsRoleCreate {
+  code: string;
+  name: string;
+  permissions: Array<string>;
+  scopeId: string;
+  scopeType: string;
+}
+
+export interface ScalarRequestsRoleUpdate {
+  enabled: boolean;
+  name: string;
+  permissions: Array<string>;
+  roleId: string;
+}
+
+export interface ScalarRequestsShip {
+  carrier: string;
+  carrierCode?: string | null;
+  orderId: string;
+  pickupExpiresAt: string;
+  pickupLocation?: string | null;
+  quantities: Record<string, number>;
+  trackingNo: string;
+}
+
+export interface ScalarRequestsStatementRow {
+  channel?: string | null;
+  entryType?: string | null;
+  occurredAt?: string | null;
+  paidCents: number;
+  payeeRef?: string | null;
+  providerRefundNo?: string | null;
+  providerTradeNo?: string | null;
+  refundedCents: number;
+}
+
+export interface ScalarRequestsStockAdjust {
+  delta: number;
+  expectedVersion: number;
+  reason: string;
+  stockId: string;
+}
+
+export interface ScalarRequestsStorefrontSave {
+  intro: string;
+  logoRef: string;
+  merchantId: string;
+  pickupAddress: string;
+  servicePhone: string;
+  shopName: string;
+}
+
+export interface ScalarRequestsSupplierApiShip {
+  carrier: string;
+  carrierCode?: string | null;
+  dispatchId: string;
+  externalShipmentNo: string;
+  quantities: Record<string, number>;
+  trackingNo: string;
+}
+
+export interface ScalarRequestsSupplierCreate {
+  contactName?: string | null;
+  contactPhone?: string | null;
+  merchantId: string;
+  name: string;
+  note?: string | null;
+}
+
+export interface ScalarRequestsSupplierId {
+  supplierId: string;
+}
+
+export interface ScalarRequestsSupplierMembersSet {
+  memberUserIds: Array<string>;
+  supplierId: string;
+}
+
+export interface ScalarRequestsSupplierStateChange {
+  reason: string;
+  state: string;
+  supplierId: string;
+}
+
+export interface ScalarRequestsSupplierUpdate {
+  contactName?: string | null;
+  contactPhone?: string | null;
+  name: string;
+  note?: string | null;
+  supplierId: string;
+}
+
+export interface ScalarRequestsTestPayment {
+  amountCents: number;
+  payeeRef: string;
+  paymentId: string;
+  providerTradeNo: string;
+}
+
+export interface ScalarRequestsUserStatusChange {
+  enabled: boolean;
+  reason: string;
+  userId: string;
+}
+
+export interface ScalarRequestsVoucherSubmit {
+  evidenceIds: Array<string>;
+  payerNote: string;
+  paymentId: string;
+}
+
+export interface ScalarRequestsWaybillIssue {
+  carrierCode: string;
+  dispatchId?: string | null;
+  merchantId?: string | null;
+  orderId?: string | null;
+  supplierId?: string | null;
+}
+
+export interface ScalarRequestsWechatShippingRetry {
+  syncId: string;
+}
+
 export type SellerType = "SELF_OPERATED" | "FACTORY" | "MERCHANT";
+
+export interface ShopResponseDTO {
+  categories: Array<string>;
+  intro: string;
+  legalName: string;
+  logoRef: string;
+  merchantId: string;
+  pickupAddress: string;
+  pickupPoints: Array<ShopResponseDTOPickupPointDTO>;
+  sellerType: string;
+  servicePhone: string;
+  shopName: string;
+}
+
+export interface ShopResponseDTOPickupPointDTO {
+  address: string;
+  businessHours: string;
+  contactPhone: string;
+  id: string;
+  merchantId: string;
+  name: string;
+}
+
+export interface SupplierApiKeyResponseDTO {
+  apiKey: string;
+  apiKeyPrefix: string;
+  supplierId: string;
+}
 
 export interface TradeOrderResponseDTO {
   createdAt: string;
@@ -1775,10 +2124,30 @@ export interface TradeOrderResponseDTO {
   version: number;
 }
 
-export interface WholesaleOfferTier {
-  threshold: number;
-  unitPriceCents: number;
+export interface VerifyLegacyFulfillment {
+  expectedVersion: number;
+  orderId: string;
+  physicalEvidenceId: string;
+  reason: string;
+  stockId: string;
 }
+
+export interface VerifyLegacyRestockUnit {
+  afterSalesId: string;
+  lineId: string;
+  physicalEvidenceId: string;
+  physicalUnitRef: string;
+  reason: string;
+  unitNumber: number;
+}
+
+export type ClearanceLotAssetLine = CommandRequestsAssetLine;
+
+export type CommandsBankClaim = ScalarRequestsBankClaim;
+
+export type CommandsBankVerify = ScalarRequestsBankVerify;
+
+export type Disclosure = CommandRequestsDisclosure;
 
 export const COMMAND_NAMES = [
   "aftersales.attributeRefundSource",
@@ -1866,84 +2235,84 @@ export const COMMAND_NAMES = [
 export type CommandName = (typeof COMMAND_NAMES)[number];
 
 export interface CommandPayloads {
-  "aftersales.attributeRefundSource": CommandsAttributeRefundSource;
-  "aftersales.dispute": CommandsAfterSalesDispute;
-  "aftersales.inspect": CommandsReturnInspect;
-  "aftersales.open": CommandsAfterSalesOpen;
-  "aftersales.return": CommandsReturnGoods;
-  "aftersales.review": CommandsAfterSalesReview;
-  "aftersales.withdraw": CommandsAfterSalesId;
-  "appointment.cancel": CommandsAppointmentId;
-  "appointment.reply": CommandsAppointmentReply;
-  "appointment.request": CommandsAppointmentCreate;
-  "cart.batchChange": CommandsCartBatchChange;
-  "cart.change": CommandsCartChange;
-  "category.save": CommandsCategorySave;
-  "checkout.preview": CommandsPreview;
-  "clearance.create": CommandsClearanceCreate;
-  "clearance.revise": CommandsClearanceRevise;
-  "dispatch.ship": CommandsDispatchShip;
-  "evidence.upload": CommandsEvidenceUpload;
-  "finance.reconcile": CommandsReconcile;
-  "identity.deleteAccount": CommandsAccountDelete;
-  "inventory.adjust": CommandsStockAdjust;
-  "inventory.recordLegacyStocktake": CommandsRecordLegacyStocktake;
-  "inventory.verifyLegacyFulfillment": CommandsVerifyLegacyFulfillment;
-  "inventory.verifyLegacyRestockUnit": CommandsVerifyLegacyRestockUnit;
-  "invoice.issue": CommandsInvoiceIssue;
-  "invoice.markRedFlushed": CommandsInvoiceMarkRedFlushed;
-  "invoice.profileDelete": CommandsInvoiceProfileDelete;
-  "invoice.profileSave": CommandsInvoiceProfileSave;
-  "invoice.reject": CommandsInvoiceReject;
-  "invoice.request": CommandsInvoiceRequestCreate;
-  "listing.resubmit": CommandsListingResubmit;
-  "listing.review": CommandsListingReview;
-  "listing.suspend": CommandsListingSuspend;
-  "merchant.apply": CommandsMerchantApply;
-  "merchant.member": CommandsMemberChange;
-  "merchant.pickupPointCreate": CommandsPickupPointCreate;
-  "merchant.pickupPointUpdate": CommandsPickupPointUpdate;
-  "merchant.restore": CommandsMerchantRestore;
-  "merchant.resubmit": CommandsMerchantResubmit;
-  "merchant.review": CommandsMerchantReview;
-  "merchant.sellerType": CommandsMerchantSellerTypeChange;
-  "merchant.storefront": CommandsStorefrontSave;
-  "merchant.suspend": CommandsMerchantSuspend;
-  "order.cancel": CommandsOrderId;
-  "order.place": CommandsPlaceOrder;
-  "payment.claimBank": CommandsBankClaim;
-  "payment.closeUnpaid": CommandsCloseUnpaid;
-  "payment.create": CommandsPaymentCreate;
-  "payment.reverseLate": CommandsLatePaymentRefund;
-  "payment.testConfirm": CommandsTestPayment;
-  "payment.verifyBank": CommandsBankVerify;
-  "payment.voucher": CommandsVoucherSubmit;
-  "platform.roles": CommandsRoleChange;
-  "platform.userStatus": CommandsUserStatusChange;
-  "quotation.accept": CommandsQuoteId;
-  "quotation.issue": CommandsQuoteIssue;
-  "quotation.request": CommandsQuoteRequest;
-  "quotation.withdraw": CommandsQuoteId;
-  "refund.cancel": CommandsRefundCancel;
-  "refund.confirm": CommandsRefundConfirm;
-  "refund.request": CommandsAfterSalesId;
-  "role.binding": CommandsRoleBindingChange;
-  "role.create": CommandsRoleCreate;
-  "role.update": CommandsRoleUpdate;
-  "shipment.attributeHistoricalRefund": CommandsAttributeHistoricalRefund;
-  "shipment.correctTracking": CommandsCorrectTracking;
-  "shipment.create": CommandsShip;
-  "shipment.extendPickup": CommandsExtendPickup;
-  "shipment.pickup": CommandsPickup;
-  "shipment.receive": CommandsReceive;
-  "supplier.create": CommandsSupplierCreate;
-  "supplier.revokeApiKey": CommandsSupplierId;
-  "supplier.setMembers": CommandsSupplierMembersSet;
-  "supplier.setState": CommandsSupplierStateChange;
-  "supplier.update": CommandsSupplierUpdate;
-  "wechatShipping.retry": CommandsWechatShippingRetry;
-  "wholesale.create": CommandsWholesaleCreate;
-  "wholesale.mixed": CommandsMixedCreate;
-  "wholesale.reprice": CommandsReprice;
-  "wholesale.revise": CommandsWholesaleRevise;
+  "aftersales.attributeRefundSource": ScalarRequestsAttributeRefundSource;
+  "aftersales.dispute": ScalarRequestsAfterSalesDispute;
+  "aftersales.inspect": ScalarRequestsReturnInspect;
+  "aftersales.open": ScalarRequestsAfterSalesOpen;
+  "aftersales.return": ScalarRequestsReturnGoods;
+  "aftersales.review": ScalarRequestsAfterSalesReview;
+  "aftersales.withdraw": ScalarRequestsAfterSalesId;
+  "appointment.cancel": ScalarRequestsAppointmentId;
+  "appointment.reply": ScalarRequestsAppointmentReply;
+  "appointment.request": ScalarRequestsAppointmentCreate;
+  "cart.batchChange": ScalarRequestsCartBatchChange;
+  "cart.change": ScalarRequestsCartChange;
+  "category.save": CommandRequestsCategorySaveRequestDTO;
+  "checkout.preview": CommandRequestsPreviewRequestDTO;
+  "clearance.create": CommandRequestsClearanceCreateRequestDTO;
+  "clearance.revise": CommandRequestsClearanceReviseRequestDTO;
+  "dispatch.ship": ScalarRequestsDispatchShip;
+  "evidence.upload": ScalarRequestsEvidenceUpload;
+  "finance.reconcile": ScalarRequestsReconcile;
+  "identity.deleteAccount": ScalarRequestsAccountDelete;
+  "inventory.adjust": ScalarRequestsStockAdjust;
+  "inventory.recordLegacyStocktake": RecordLegacyStocktake;
+  "inventory.verifyLegacyFulfillment": VerifyLegacyFulfillment;
+  "inventory.verifyLegacyRestockUnit": VerifyLegacyRestockUnit;
+  "invoice.issue": ScalarRequestsInvoiceIssue;
+  "invoice.markRedFlushed": ScalarRequestsInvoiceMarkRedFlushed;
+  "invoice.profileDelete": ScalarRequestsInvoiceProfileDelete;
+  "invoice.profileSave": ScalarRequestsInvoiceProfileSave;
+  "invoice.reject": ScalarRequestsInvoiceReject;
+  "invoice.request": ScalarRequestsInvoiceRequestCreate;
+  "listing.resubmit": ScalarRequestsListingResubmit;
+  "listing.review": ScalarRequestsListingReview;
+  "listing.suspend": ScalarRequestsListingSuspend;
+  "merchant.apply": ScalarRequestsMerchantApply;
+  "merchant.member": ScalarRequestsMemberChange;
+  "merchant.pickupPointCreate": ScalarRequestsPickupPointCreate;
+  "merchant.pickupPointUpdate": ScalarRequestsPickupPointUpdate;
+  "merchant.restore": ScalarRequestsMerchantStatusReason;
+  "merchant.resubmit": ScalarRequestsMerchantResubmit;
+  "merchant.review": CommandRequestsMerchantReviewRequestDTO;
+  "merchant.sellerType": CommandRequestsMerchantSellerTypeChangeRequestDTO;
+  "merchant.storefront": ScalarRequestsStorefrontSave;
+  "merchant.suspend": ScalarRequestsMerchantStatusReason;
+  "order.cancel": ScalarRequestsOrderId;
+  "order.place": ScalarRequestsPlaceOrder;
+  "payment.claimBank": ScalarRequestsBankClaim;
+  "payment.closeUnpaid": ScalarRequestsCloseUnpaid;
+  "payment.create": ScalarRequestsPaymentCreate;
+  "payment.reverseLate": ScalarRequestsLatePaymentRefund;
+  "payment.testConfirm": ScalarRequestsTestPayment;
+  "payment.verifyBank": ScalarRequestsBankVerify;
+  "payment.voucher": ScalarRequestsVoucherSubmit;
+  "platform.roles": ScalarRequestsRoleChange;
+  "platform.userStatus": ScalarRequestsUserStatusChange;
+  "quotation.accept": ScalarRequestsQuoteId;
+  "quotation.issue": ScalarRequestsQuoteIssue;
+  "quotation.request": ScalarRequestsQuoteRequest;
+  "quotation.withdraw": ScalarRequestsQuoteId;
+  "refund.cancel": ScalarRequestsRefundCancel;
+  "refund.confirm": ScalarRequestsRefundConfirm;
+  "refund.request": ScalarRequestsAfterSalesId;
+  "role.binding": ScalarRequestsRoleBindingChange;
+  "role.create": ScalarRequestsRoleCreate;
+  "role.update": ScalarRequestsRoleUpdate;
+  "shipment.attributeHistoricalRefund": ScalarRequestsAttributeHistoricalRefund;
+  "shipment.correctTracking": ScalarRequestsCorrectTracking;
+  "shipment.create": ScalarRequestsShip;
+  "shipment.extendPickup": ScalarRequestsExtendPickup;
+  "shipment.pickup": ScalarRequestsPickup;
+  "shipment.receive": ScalarRequestsReceive;
+  "supplier.create": ScalarRequestsSupplierCreate;
+  "supplier.revokeApiKey": ScalarRequestsSupplierId;
+  "supplier.setMembers": ScalarRequestsSupplierMembersSet;
+  "supplier.setState": ScalarRequestsSupplierStateChange;
+  "supplier.update": ScalarRequestsSupplierUpdate;
+  "wechatShipping.retry": ScalarRequestsWechatShippingRetry;
+  "wholesale.create": CommandRequestsWholesaleCreateRequestDTO;
+  "wholesale.mixed": ScalarRequestsMixedCreate;
+  "wholesale.reprice": CommandRequestsRepriceRequestDTO;
+  "wholesale.revise": CommandRequestsWholesaleReviseRequestDTO;
 }

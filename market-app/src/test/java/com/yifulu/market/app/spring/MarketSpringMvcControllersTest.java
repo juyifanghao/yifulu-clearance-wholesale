@@ -711,4 +711,12 @@ class MarketSpringMvcControllersTest {
         assertEquals(rawVerbatim, capturedRawBody.get(),
                 "WeChat notify raw body must arrive verbatim for signature verification");
     }
+
+    @Test
+    void springdocApiDocsAndSwaggerUiAreDisabledByDefault() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/swagger-ui/index.html"))
+                .andExpect(status().isNotFound());
+    }
 }
