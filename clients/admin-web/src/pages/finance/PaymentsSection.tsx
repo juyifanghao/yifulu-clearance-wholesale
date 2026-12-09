@@ -1,10 +1,23 @@
+import { useCallback, useMemo, useState } from "react";
+import { Button, type TableColumnsType } from "antd";
+import { BankClaimModal } from "../../components/BankClaimModal";
+import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
+import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
+import { CopyId } from "../../components/ui";
+import {
+  formatPayeeAccount,
+  formatShanghaiDateTime,
+  paymentChannelDisplay,
+} from "../../constants/domainLabels";
 import { toLocalDateTimeInputValue } from "../../domain/dateTime";
 import { resolveFinanceMerchantName } from "../../domain/financeMerchant";
 import { centsToYuanInput, formatMoneyFromCents } from "../../domain/money";
 import { voucherStatusLabel } from "../../domain/voucherSelection";
-import { useCallback, useMemo, useState } from "react";
-import type { CommandsBankVerify } from "../../generated/contracts";
-import { api } from "../../services/api";
+import {
+  useClaimBankPaymentMutation,
+  useVerifyBankVoucherMutation,
+} from "../../queries/financeQueries";
+import { formatClientError } from "../../services/httpClient";
 import type {
   HealthStatus,
   PlatformPaymentItem,
@@ -12,18 +25,9 @@ import type {
   PlatformVoucherItem,
   ToastMessage,
 } from "../../types";
-import { BankClaimModal } from "../../components/BankClaimModal";
-import { CopyId, EmptyState, StatusBadge } from "../../components/ui";
-import {
-  financePaymentStateDisplay,
-  formatPayeeAccount,
-  formatShanghaiDateTime,
-  paymentChannelDisplay,
-} from "../../constants/domainLabels";
 import { BankVerificationDrawer } from "./payments/BankVerificationDrawer";
 import { PaymentActionModals } from "./payments/PaymentActionModals";
 import { PaymentRowActions } from "./payments/PaymentRowActions";
-import { useFinanceWriteGuard } from "../../utils/useFinanceWriteGuard";
 import {
   createInitialBankVerificationDraft,
   resolveBankPaymentRowDecision,
@@ -32,6 +36,7 @@ import {
 } from "./payments/paymentsVerificationModel";
 
 export function PaymentsSection({
+  userId,
   visiblePayments,
   latestVoucherByPayment,
   orderStateById,
@@ -39,11 +44,16 @@ export function PaymentsSection({
   merchantNames,
   health,
   canVerify,
+  loading = false,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   isMakerCheckerBlocked,
-  onMutated,
+  onFinanceMutated,
   onSwitchTab,
   onNotify,
 }: {
+  userId?: string;
   visiblePayments: PlatformPaymentItem[];
   latestVoucherByPayment: Map<string, PlatformVoucherItem>;
   orderStateById?: Map<string, string>;
@@ -51,8 +61,12 @@ export function PaymentsSection({
   merchantNames: Map<string, string>;
   health: HealthStatus | null;
   canVerify: boolean;
+  loading?: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   isMakerCheckerBlocked: (ownerId: string, merchantId: string) => boolean;
-  onMutated: () => Promise<void>;
+  onFinanceMutated?: () => void;
   onSwitchTab?: (tab: "refunds") => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
@@ -62,12 +76,15 @@ export function PaymentsSection({
   const [testModal, setTestModal] = useState<PlatformPaymentItem | null>(null);
   const [bankModal, setBankModal] = useState<BankVerificationTarget | null>(null);
   const [closeModal, setCloseModal] = useState<PlatformPaymentItem | null>(null);
-  const [reverseModal, setReverseModal] = useState<PlatformPaymentItem | null>(null);
+  const [reverseModal, setReverseModal] = useState<PlatformPaymentItem | null>(
+    null,
+  );
   const [claimModalState, setClaimModalState] = useState<{
     open: boolean;
     preset: PlatformPaymentItem | null;
   }>({ open: false, preset: null });
-  const { isMounted } = useFinanceWriteGuard();
+  const [verifyError, setVerifyError] = useState("");
+  const [claimError, setClaimError] = useState("");
 
   const isClosingPayment = useCallback(
     (payment: PlatformPaymentItem): boolean =>
@@ -97,7 +114,12 @@ export function PaymentsSection({
       ).length,
       succeeded: visiblePayments.filter((p) => p.state === "SUCCEEDED").length,
     }),
-    [visiblePayments, isClosingPayment, isLateExceptionPayment, lateRefundByOrderId],
+    [
+      visiblePayments,
+      isClosingPayment,
+      isLateExceptionPayment,
+      lateRefundByOrderId,
+    ],
   );
 
   const filteredPayments = useMemo(() => {
@@ -118,288 +140,324 @@ export function PaymentsSection({
     return visiblePayments;
   }, [visiblePayments, subFilter, isClosingPayment, isLateExceptionPayment]);
 
-  const openTestConfirm = (payment: PlatformPaymentItem) => {
-    setTestModal(payment);
-  };
+  const verifyBankMutation = useVerifyBankVoucherMutation(userId, {
+    onSuccess: (result) => {
+      onFinanceMutated?.();
+      setBankModal(null);
+      setVerifyError("");
+      if (!result.approve) {
+        onNotify("银行转账水单已驳回，已通知买家核实重传", "info");
+      } else if (result.orderBecamePaymentException) {
+        onNotify(
+          "银行到账已登记，因超过锁库截止时间已转入异常收款（请由另一财务复核退款）",
+          "warning",
+        );
+      } else {
+        onNotify("银行对公转账核验通过，关联订单已入账放行", "success");
+      }
+    },
+    onError: (cause) =>
+      setVerifyError(formatClientError(cause, "platform", "银行凭证核验失败")),
+  });
 
-  const openBankVerify = (
-    payment: PlatformPaymentItem,
-    voucher: PlatformVoucherItem,
-  ) => {
-    const bankReceivedAt = toLocalDateTimeInputValue(new Date());
-    const bankAmountYuan = centsToYuanInput(payment.amountCents);
-    setBankModal({
-      payment,
-      voucher,
-      initialDraft: createInitialBankVerificationDraft({
-        bankAmountYuan,
-        bankReceivedAt,
-      }),
-    });
-  };
-
-  const submitBankVerify = async (
-    payload: CommandsBankVerify,
-    target: BankVerificationTarget,
-  ) => {
-    let orderBecamePaymentException = false;
-    await api.runCommand("payment.verifyBank", payload);
-    if (payload.approve && isMounted()) {
-      const latestOrd = await api
-        .resource<{ state?: string }>("orders", target.payment.orderId)
-        .catch(() => null);
-      orderBecamePaymentException = latestOrd?.state === "PAYMENT_EXCEPTION";
-    }
-    if (!isMounted()) return;
-    await onMutated();
-    if (!isMounted()) return;
-    if (!payload.approve) {
-      onNotify("银行转账水单已驳回，已通知买家核实重传", "info");
-    } else if (orderBecamePaymentException) {
-      onNotify(
-        "银行到账已登记，因超过锁库截止时间已转入异常收款（请由另一财务复核退款）",
-        "warning",
-      );
-    } else {
-      onNotify("银行对公转账核验通过，关联订单已入账放行", "success");
-    }
-  };
-
-  const openCloseUnpaid = (payment: PlatformPaymentItem) => {
-    setCloseModal(payment);
-  };
-
-  const openReverseLate = (payment: PlatformPaymentItem) => {
-    setReverseModal(payment);
-  };
+  const claimBankMutation = useClaimBankPaymentMutation(userId, {
+    onSuccess: (result) => {
+      onFinanceMutated?.();
+      setClaimModalState({ open: false, preset: null });
+      setClaimError("");
+      if (result.orderBecamePaymentException) {
+        onNotify(
+          "无水单银行到账已登记，因原订单已超期或关闭已转入异常收款（请由另一财务复核原路退款）",
+          "warning",
+        );
+      } else {
+        onNotify("无水单银行对公到账已登记确认，订单收款状态已更新", "success");
+      }
+    },
+    onError: (cause) =>
+      setClaimError(
+        formatClientError(cause, "platform", "无水单银行到账登记失败"),
+      ),
+  });
 
   const bankTransferDisabledReason = resolveBankTransferDisabledReason(health);
 
-  return (
-    <>
-      <div className="finance-subfilter-bar">
-        {(
-          [
-            { key: "ALL", label: "全部收款", count: visiblePayments.length },
-            { key: "PENDING", label: "待核验入账", count: counts.pending },
-            { key: "CLOSING", label: "待核实关单", count: counts.closing },
-            { key: "EXCEPTION", label: "逾期到账", count: counts.exception },
-            { key: "SUCCEEDED", label: "已到账", count: counts.succeeded },
-          ] as const
-        ).map((pill) => (
-          <button
-            key={pill.key}
-            type="button"
-            className={`quick-pill ${subFilter === pill.key ? "is-active" : ""}`}
-            onClick={() => setSubFilter(pill.key)}
-          >
-            {pill.label}（{pill.count}）
-          </button>
-        ))}
-        <button
-          type="button"
-          className="btn btn-secondary btn-xs"
-          disabled={!canVerify || Boolean(bankTransferDisabledReason)}
-          title={!canVerify ? "需财务核验权限" : bankTransferDisabledReason}
-          onClick={() => setClaimModalState({ open: true, preset: null })}
-        >
-          登记无水单银行到账
-        </button>
-      </div>
-      <div className="data-table finance-payments-table">
-        <div className="data-thead">
-          <span>收款单 / 订单</span>
-          <span>收款商家与账户</span>
-          <span>收款渠道</span>
-          <span>应收/实收金额</span>
-          <span>渠道流水 / 水单</span>
-          <span>状态</span>
-          <span>操作</span>
+  const columns: TableColumnsType<PlatformPaymentItem> = [
+    {
+      title: "收款单 / 订单",
+      key: "ids",
+      width: 190,
+      render: (_, payment) => (
+        <div className="space-y-1">
+          <div>
+            <CopyId id={payment.id} />
+          </div>
+          <div className="text-dense text-ink-muted">
+            订单 <CopyId id={payment.orderId} />
+          </div>
         </div>
-        {filteredPayments.map((payment) => {
-          const voucher = latestVoucherByPayment.get(payment.id);
-          const closingOrder = isClosingPayment(payment);
-          const lateException = isLateExceptionPayment(payment);
-          const lateRefund = lateException
-            ? lateRefundByOrderId?.get(payment.orderId)
-            : undefined;
-          const blocked = isMakerCheckerBlocked(
-            payment.ownerId,
-            payment.merchantId,
-          );
-          const verifyPermOrMakerReason = !canVerify
-            ? "需财务核验权限"
-            : blocked
-              ? "不能操作本人或所属商家的账款单据"
-              : undefined;
-          const testDisabledReason =
-            verifyPermOrMakerReason ??
-            (!health?.testPayments || health?.liveMode
-              ? "当前未启用测试收款通道"
-              : undefined);
-          const { showBankVerify, showBankClaim, bankDisabledReason } =
-            resolveBankPaymentRowDecision({
-              payment,
-              voucher,
-              canVerify,
-              isMakerCheckerBlocked: blocked,
-              bankTransferDisabledReason,
-            });
+      ),
+    },
+    {
+      title: "收款商家与账户",
+      key: "merchant",
+      width: 210,
+      render: (_, payment) => (
+        <div className="space-y-0.5">
+          <div className="font-semibold text-ink-primary">
+            {resolveFinanceMerchantName(payment, merchantNames)}
+          </div>
+          <div className="text-dense text-ink-muted">
+            {formatPayeeAccount(payment.payeeRef)}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "收款渠道",
+      key: "channel",
+      width: 170,
+      render: (_, payment) => (
+        <div className="space-y-0.5">
+          <div className="font-medium text-ink-primary">
+            {paymentChannelDisplay(payment.channel, health?.wechatPaySimulator)}
+          </div>
+          {(payment.channel === "TEST" ||
+            (payment.channel === "WECHAT" && health?.wechatPaySimulator)) && (
+            <div className="text-dense text-status-warning-orange">
+              模拟通道 · 非真实资金
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "应收/实收金额",
+      key: "amount",
+      width: 145,
+      render: (_, payment) => (
+        <div className="space-y-0.5">
+          <strong className="font-semibold text-ink-primary">
+            {formatMoneyFromCents(payment.amountCents)}
+          </strong>
+          {payment.refundedCents > 0 && (
+            <div className="text-dense text-ink-muted">
+              已退 {formatMoneyFromCents(payment.refundedCents)}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "渠道流水 / 水单",
+      key: "reference",
+      width: 220,
+      render: (_, payment) => {
+        const voucher = latestVoucherByPayment.get(payment.id);
+        if (payment.providerTradeNo) {
           return (
-            <div className="data-tr" key={payment.id}>
-              <span>
-                <CopyId id={payment.id} />
-                <small>
-                  订单 <CopyId id={payment.orderId} />
-                </small>
-              </span>
-              <span>
-                <b>{resolveFinanceMerchantName(payment, merchantNames)}</b>
-                <small>{formatPayeeAccount(payment.payeeRef)}</small>
-              </span>
-              <span>
-                <b>
-                  {paymentChannelDisplay(
-                    payment.channel,
-                    health?.wechatPaySimulator,
-                  )}
-                </b>
-                {(payment.channel === "TEST" ||
-                  (payment.channel === "WECHAT" &&
-                    health?.wechatPaySimulator)) && (
-                  <small className="warning-text">模拟通道 · 非真实资金</small>
-                )}
-              </span>
-              <span>
-                <strong className="price-text">
-                  {formatMoneyFromCents(payment.amountCents)}
-                </strong>
-                {payment.refundedCents > 0 && (
-                  <small>已退 {formatMoneyFromCents(payment.refundedCents)}</small>
-                )}
-              </span>
-              <span>
-                {payment.providerTradeNo ? (
-                  <>
-                    <CopyId id={payment.providerTradeNo} />
-                    <small>
-                      {payment.paidAt
-                        ? formatShanghaiDateTime(payment.paidAt)
-                        : "已确认"}
-                    </small>
-                  </>
-                ) : voucher ? (
-                  <>
-                    <CopyId id={voucher.id} />
-                    <small>
-                      {voucherStatusLabel(voucher.state)}
-                      {voucher.submittedAt
-                        ? ` · ${formatShanghaiDateTime(voucher.submittedAt)}`
-                        : ""}
-                    </small>
-                  </>
-                ) : (
-                  <span className="muted-text">待付款回执</span>
-                )}
-              </span>
-              <span>
-                <StatusBadge
-                  status={
-                    closingOrder
-                      ? "待核实关单"
-                      : lateException
-                        ? lateRefund?.state === "SUCCEEDED"
-                          ? "异常已退回"
-                          : lateRefund
-                            ? "冲正待打款"
-                            : "付款异常"
-                        : financePaymentStateDisplay(payment.state)
-                  }
-                  tone={
-                    closingOrder
-                      ? "orange"
-                      : lateException
-                        ? lateRefund?.state === "SUCCEEDED"
-                          ? "green"
-                          : lateRefund
-                            ? "orange"
-                            : "red"
-                        : undefined
-                  }
-                />
-              </span>
-              <PaymentRowActions
-                payment={payment}
-                voucher={voucher}
-                closingOrder={closingOrder}
-                lateException={lateException}
-                lateRefund={lateRefund}
-                verifyPermOrMakerReason={verifyPermOrMakerReason}
-                testDisabledReason={testDisabledReason}
-                showBankVerify={showBankVerify}
-                showBankClaim={showBankClaim}
-                bankDisabledReason={bankDisabledReason}
-                bankTransferDisabledReason={bankTransferDisabledReason}
-                onOpenCloseUnpaid={openCloseUnpaid}
-                onOpenTestConfirm={openTestConfirm}
-                onOpenBankVerify={openBankVerify}
-                onOpenBankClaim={(target) => setClaimModalState({ open: true, preset: target })}
-                onOpenReverseLate={openReverseLate}
-                onSwitchTab={onSwitchTab}
-              />
+            <div className="space-y-0.5">
+              <CopyId id={payment.providerTradeNo} />
+              <div className="text-dense text-ink-muted">
+                {payment.paidAt
+                  ? formatShanghaiDateTime(payment.paidAt)
+                  : "已确认"}
+              </div>
             </div>
           );
-        })}
-      </div>
-      {filteredPayments.length === 0 && (
-        <EmptyState
-          title="暂无匹配收款单记录"
-          desc="切换上方状态筛选或等待买家发起订单付款"
-        />
-      )}
+        }
+        if (voucher) {
+          return (
+            <div className="space-y-0.5">
+              <CopyId id={voucher.id} />
+              <div className="text-dense text-ink-muted">
+                {voucherStatusLabel(voucher.state)}
+                {voucher.submittedAt
+                  ? ` · ${formatShanghaiDateTime(voucher.submittedAt)}`
+                  : ""}
+              </div>
+            </div>
+          );
+        }
+        return <span className="text-dense text-ink-muted">待付款回执</span>;
+      },
+    },
+    {
+      title: "状态",
+      key: "state",
+      width: 135,
+      render: (_, payment) => {
+        const closingOrder = isClosingPayment(payment);
+        const lateException = isLateExceptionPayment(payment);
+        const lateRefund = lateException
+          ? lateRefundByOrderId?.get(payment.orderId)
+          : undefined;
+        const statusCode = closingOrder
+          ? "CLOSING"
+          : lateException
+            ? lateRefund?.state === "SUCCEEDED"
+              ? "REFUNDED_EXCEPTION"
+              : lateRefund
+                ? "LATE_REFUND_PENDING"
+                : "PAYMENT_EXCEPTION"
+            : payment.state;
+        return <ConsoleStatusTag domain="financePayment" code={statusCode} />;
+      },
+    },
+    {
+      title: "操作",
+      key: "actions",
+      width: 210,
+      render: (_, payment) => {
+        const voucher = latestVoucherByPayment.get(payment.id);
+        const closingOrder = isClosingPayment(payment);
+        const lateException = isLateExceptionPayment(payment);
+        const lateRefund = lateException
+          ? lateRefundByOrderId?.get(payment.orderId)
+          : undefined;
+        const blocked = isMakerCheckerBlocked(
+          payment.ownerId,
+          payment.merchantId,
+        );
+        const verifyPermOrMakerReason = !canVerify
+          ? "需财务核验权限"
+          : blocked
+            ? "不能操作本人或所属商家的账款单据"
+            : undefined;
+        const testDisabledReason =
+          verifyPermOrMakerReason ??
+          (!health?.testPayments || health?.liveMode
+            ? "当前未启用测试收款通道"
+            : undefined);
+        const { showBankVerify, showBankClaim, bankDisabledReason } =
+          resolveBankPaymentRowDecision({
+            payment,
+            voucher,
+            canVerify,
+            isMakerCheckerBlocked: blocked,
+            bankTransferDisabledReason,
+          });
+        return (
+          <PaymentRowActions
+            payment={payment}
+            voucher={voucher}
+            closingOrder={closingOrder}
+            lateException={lateException}
+            lateRefund={lateRefund}
+            verifyPermOrMakerReason={verifyPermOrMakerReason}
+            testDisabledReason={testDisabledReason}
+            showBankVerify={showBankVerify}
+            showBankClaim={showBankClaim}
+            bankDisabledReason={bankDisabledReason}
+            bankTransferDisabledReason={bankTransferDisabledReason}
+            onOpenCloseUnpaid={setCloseModal}
+            onOpenTestConfirm={setTestModal}
+            onOpenBankVerify={(targetPayment, targetVoucher) => {
+              setVerifyError("");
+              setBankModal({
+                payment: targetPayment,
+                voucher: targetVoucher,
+                initialDraft: createInitialBankVerificationDraft({
+                  bankAmountYuan: centsToYuanInput(targetPayment.amountCents),
+                  bankReceivedAt: toLocalDateTimeInputValue(new Date()),
+                }),
+              });
+            }}
+            onOpenBankClaim={(target) => {
+              setClaimError("");
+              setClaimModalState({ open: true, preset: target });
+            }}
+            onOpenReverseLate={setReverseModal}
+            onSwitchTab={onSwitchTab}
+          />
+        );
+      },
+    },
+  ];
+
+  const subFilterPills = (
+    [
+      { key: "ALL", label: "全部收款", count: visiblePayments.length },
+      { key: "PENDING", label: "待核验入账", count: counts.pending },
+      { key: "CLOSING", label: "待核实关单", count: counts.closing },
+      { key: "EXCEPTION", label: "逾期到账", count: counts.exception },
+      { key: "SUCCEEDED", label: "已到账", count: counts.succeeded },
+    ] as const
+  ).map((pill) => (
+    <Button
+      key={pill.key}
+      size="small"
+      type={subFilter === pill.key ? "primary" : "default"}
+      onClick={() => setSubFilter(pill.key)}
+    >
+      {pill.label}（{pill.count}）
+    </Button>
+  ));
+
+  return (
+    <>
+      <ConsoleTableCard<PlatformPaymentItem>
+        toolbar={subFilterPills}
+        toolbarExtra={
+          <Button
+            size="small"
+            disabled={!canVerify || Boolean(bankTransferDisabledReason)}
+            title={!canVerify ? "需财务核验权限" : bankTransferDisabledReason}
+            onClick={() => {
+              setClaimError("");
+              setClaimModalState({ open: true, preset: null });
+            }}
+          >
+            登记无水单银行到账
+          </Button>
+        }
+        columns={columns}
+        dataSource={filteredPayments}
+        rowKey="id"
+        loading={loading}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={onLoadMore}
+        emptyTitle="暂无匹配收款单记录"
+        emptyDescription="切换上方状态筛选或等待买家发起订单付款"
+      />
 
       <PaymentActionModals
+        userId={userId}
         testModal={testModal}
         closeModal={closeModal}
         reverseModal={reverseModal}
         onCloseTest={() => setTestModal(null)}
         onCloseUnpaid={() => setCloseModal(null)}
         onCloseReverse={() => setReverseModal(null)}
-        onMutated={onMutated}
+        onFinanceMutated={onFinanceMutated}
         onNotify={onNotify}
       />
 
-      {/* Bank Voucher Verification Right Drawer */}
       <BankVerificationDrawer
         target={bankModal}
         merchantNames={merchantNames}
+        busy={verifyBankMutation.isPending}
+        submitError={verifyError}
         onClose={() => setBankModal(null)}
-        onSubmitVerify={submitBankVerify}
+        onSubmitVerify={(payload, target) => {
+          setVerifyError("");
+          verifyBankMutation.submit({
+            orderId: target.payment.orderId,
+            payload,
+          });
+        }}
       />
 
       <BankClaimModal
         open={claimModalState.open}
         preset={claimModalState.preset}
+        busy={claimBankMutation.isPending}
+        submitError={claimError}
         onClose={() => setClaimModalState({ open: false, preset: null })}
-        onSubmitClaim={async (payload) => {
-          let orderBecamePaymentException = false;
-          await api.runCommand("payment.claimBank", payload);
-          if (!isMounted()) return;
-          const latestOrd = await api
-            .resource<{ state?: string }>("orders", payload.orderId)
-            .catch(() => null);
-          orderBecamePaymentException = latestOrd?.state === "PAYMENT_EXCEPTION";
-          if (!isMounted()) return;
-          await onMutated();
-          if (!isMounted()) return;
-          if (orderBecamePaymentException) {
-            onNotify(
-              "无水单银行到账已登记，因原订单已超期或关闭已转入异常收款（请由另一财务复核原路退款）",
-              "warning",
-            );
-          } else {
-            onNotify("无水单银行对公到账已登记确认，订单收款状态已更新", "success");
-          }
+        onSubmitClaim={(payload) => {
+          setClaimError("");
+          claimBankMutation.submit(payload);
         }}
       />
     </>

@@ -1,63 +1,221 @@
-import type { FinanceOrderResponseDTO } from "../generated/contracts";
-import { buildFinanceMerchantNameMap, collectKnownFinanceMerchantIds } from "../domain/financeMerchant";
-import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, hasAnyPermission, getAccessEpochKey } from "../domain/accessControl";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../services/api";
+import { useCallback, useMemo, useState } from "react";
+import { Tabs } from "antd";
+import {
+  ANONYMOUS_ACCESS,
+  hasAnyPermission,
+  hasPermission,
+  type AccessContext,
+} from "../domain/accessControl";
+import {
+  buildFinanceMerchantNameMap,
+  collectKnownFinanceMerchantIds,
+} from "../domain/financeMerchant";
+import { useAppQueryClient } from "../hooks/useAppQueryClient";
+import {
+  financeQueryKeys,
+  isForbiddenQueryError,
+  useFinanceHealthQuery,
+  useFinanceInvoicesQuery,
+  useFinanceOverviewQuery,
+  useFinancePaymentsQuery,
+  useFinanceReconciliationsQuery,
+  useFinanceRefundsQuery,
+  useFinanceRemoteOrderStatesQuery,
+  useFinanceVouchersQuery,
+  useFinanceWechatShippingQuery,
+  useMissingRefundPaymentsQuery,
+} from "../queries/financeQueries";
+import { flattenInfinitePages } from "../queries/supplierQueries";
+import type { Merchant, Order, ToastMessage } from "../types";
 import { mergeById } from "../utils/mergeById";
-import type {
-  Merchant, Order, PlatformInvoiceItem, PlatformPaymentItem,
-  PlatformReconciliationItem, PlatformRefundItem, PlatformVoucherItem,
-  ToastMessage, WechatShippingSyncItem,
-} from "../types";
-import { classifyQueryError, useRequestEpoch, type QueryErrorInfo } from "../utils/useRequestEpoch";
+import { classifyQueryError } from "../utils/useRequestEpoch";
 import { FinanceOverviewHeader } from "./finance/FinanceOverviewHeader";
 import {
-  buildLateRefundByOrderId, buildLatestVoucherByPayment, buildOrderStateById,
-  computeFinanceTotals, createInitialFinanceDataset, filterFinanceViews,
-  type FinanceDatasetState, type FinanceTab,
+  buildLateRefundByOrderId,
+  buildLatestVoucherByPayment,
+  buildOrderStateById,
+  computeFinanceTotals,
+  filterFinanceViews,
+  type FinanceTab,
 } from "./finance/financePageModel";
 import { InvoicesSection } from "./finance/InvoicesSection";
 import { PaymentsSection } from "./finance/PaymentsSection";
-import { ReconcileStatementModal, ReconciliationSection } from "./finance/ReconciliationSection";
+import {
+  ReconcileStatementModal,
+  ReconciliationSection,
+} from "./finance/ReconciliationSection";
 import { RefundsSection } from "./finance/RefundsSection";
 import { WechatShippingSection } from "./finance/WechatShippingSection";
 
-type OrderStateRow = Pick<FinanceOrderResponseDTO, "id" | "state">;
-
-async function loadMissingRefundPayments(refunds: PlatformRefundItem[], payments: Map<string, PlatformPaymentItem>) {
-  const missingIds = new Set(refunds.map(row => row.paymentId).filter(id => id && !payments.has(id)));
-  const rows = await Promise.all(Array.from(missingIds, id => api.resource<PlatformPaymentItem>("payments", id).catch(() => null)));
-  return rows.filter(row => row != null);
-}
-
 export function PlatformFinancePage({
-  merchants, orders = [], access = ANONYMOUS_ACCESS, liveUserId, memberMerchantIds = [], onNotify, onFinanceMutated,
+  merchants,
+  orders = [],
+  access = ANONYMOUS_ACCESS,
+  liveUserId,
+  memberMerchantIds = [],
+  onNotify,
+  onFinanceMutated,
 }: {
-  merchants: Merchant[]; orders?: Order[]; access?: AccessContext;
-  liveUserId?: string; memberMerchantIds?: string[];
+  merchants: Merchant[];
+  orders?: Order[];
+  access?: AccessContext;
+  liveUserId?: string;
+  memberMerchantIds?: string[];
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onFinanceMutated?: () => void;
 }) {
+  const queryClient = useAppQueryClient();
   const [tab, setTab] = useState<FinanceTab>("payments");
   const [filter, setFilter] = useState({ query: "", channel: "全部渠道" });
-  const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [financeError, setFinanceError] = useState<QueryErrorInfo | null>(null);
-  const [data, setData] = useState<FinanceDatasetState>(() => createInitialFinanceDataset());
   const [reconcileOpen, setReconcileOpen] = useState(false);
-  const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } = useRequestEpoch(getAccessEpochKey(access));
 
   const canVerify = hasPermission(access, "platform.payment.verify");
   const canReconcile = hasPermission(access, "platform.reconciliation.read");
   const canReadPayments = canVerify || canReconcile;
-  const canReadPlatformOrders =
-    hasAnyPermission(access, ["platform.order.read", "platform.aftersales.decide", "platform.payment.verify"]);
-  const canReadWechatShipping =
-    hasAnyPermission(access, ["platform.payment.verify", "platform.order.read"]);
+  const canReadPlatformOrders = hasAnyPermission(access, [
+    "platform.order.read",
+    "platform.aftersales.decide",
+    "platform.payment.verify",
+  ]);
+  const canReadWechatShipping = hasAnyPermission(access, [
+    "platform.payment.verify",
+    "platform.order.read",
+  ]);
+
+  const healthQuery = useFinanceHealthQuery();
+  const overviewQuery = useFinanceOverviewQuery(liveUserId, canReadPayments);
+  const paymentsQuery = useFinancePaymentsQuery(liveUserId, canReadPayments);
+  const vouchersQuery = useFinanceVouchersQuery(liveUserId, canReadPayments);
+  const refundsQuery = useFinanceRefundsQuery(liveUserId, canReadPayments);
+  const reconciliationsQuery = useFinanceReconciliationsQuery(
+    liveUserId,
+    canReconcile,
+  );
+  const invoicesQuery = useFinanceInvoicesQuery(liveUserId, canReadPayments);
+  const wechatShippingQuery = useFinanceWechatShippingQuery(
+    liveUserId,
+    canReadWechatShipping,
+  );
+  const remoteOrderStatesQuery = useFinanceRemoteOrderStatesQuery(
+    liveUserId,
+    canReadPlatformOrders,
+  );
+
+  const basePayments = useMemo(
+    () => flattenInfinitePages(paymentsQuery.data?.pages),
+    [paymentsQuery.data?.pages],
+  );
+  const refunds = useMemo(
+    () => flattenInfinitePages(refundsQuery.data?.pages),
+    [refundsQuery.data?.pages],
+  );
+  const missingPaymentIds = useMemo(() => {
+    const known = new Set(basePayments.map((p) => p.id));
+    const missing = new Set<string>();
+    for (const r of refunds) {
+      if (r.paymentId && !known.has(r.paymentId)) {
+        missing.add(r.paymentId);
+      }
+    }
+    return Array.from(missing);
+  }, [basePayments, refunds]);
+
+  const missingRefundPaymentsQuery = useMissingRefundPaymentsQuery(
+    liveUserId,
+    missingPaymentIds,
+    canReadPayments,
+  );
+
+  const payments = useMemo(
+    () =>
+      missingRefundPaymentsQuery.data?.length
+        ? mergeById(basePayments, missingRefundPaymentsQuery.data)
+        : basePayments,
+    [basePayments, missingRefundPaymentsQuery.data],
+  );
+  const vouchers = useMemo(
+    () => vouchersQuery.data ?? [],
+    [vouchersQuery.data],
+  );
+  const reconciliations = useMemo(
+    () => flattenInfinitePages(reconciliationsQuery.data?.pages),
+    [reconciliationsQuery.data?.pages],
+  );
+  const invoices = useMemo(
+    () => flattenInfinitePages(invoicesQuery.data?.pages),
+    [invoicesQuery.data?.pages],
+  );
+  const wechatShippings = useMemo(
+    () => flattenInfinitePages(wechatShippingQuery.data?.pages),
+    [wechatShippingQuery.data?.pages],
+  );
+
+  const primaryErrorCause = useMemo(() => {
+    const candidates: unknown[] = [
+      ...(canReadPayments
+        ? [
+            overviewQuery.error,
+            paymentsQuery.error,
+            vouchersQuery.error,
+            refundsQuery.error,
+            invoicesQuery.error,
+          ]
+        : []),
+      ...(canReconcile ? [reconciliationsQuery.error] : []),
+      ...(canReadWechatShipping ? [wechatShippingQuery.error] : []),
+    ];
+    return candidates.find(
+      (cause) => Boolean(cause) && !isForbiddenQueryError(cause),
+    );
+  }, [
+    canReadPayments,
+    canReconcile,
+    canReadWechatShipping,
+    overviewQuery.error,
+    paymentsQuery.error,
+    vouchersQuery.error,
+    refundsQuery.error,
+    invoicesQuery.error,
+    reconciliationsQuery.error,
+    wechatShippingQuery.error,
+  ]);
+
+  const financeError = useMemo(
+    () =>
+      primaryErrorCause
+        ? classifyQueryError(
+            primaryErrorCause,
+            "财务账单数据读取失败，请稍后刷新重试",
+          )
+        : null,
+    [primaryErrorCause],
+  );
+
+  const isReloading =
+    overviewQuery.isFetching ||
+    paymentsQuery.isFetching ||
+    refundsQuery.isFetching ||
+    reconciliationsQuery.isFetching ||
+    invoicesQuery.isFetching ||
+    wechatShippingQuery.isFetching;
+
+  const reloadAllFinanceQueries = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: financeQueryKeys.prefix(liveUserId),
+    });
+  }, [queryClient, liveUserId]);
 
   const merchantNames = useMemo(
-    () => buildFinanceMerchantNameMap(merchants, data.payments, data.vouchers, data.refunds, data.reconciliations, data.invoices),
-    [merchants, data.payments, data.vouchers, data.refunds, data.reconciliations, data.invoices],
+    () =>
+      buildFinanceMerchantNameMap(
+        merchants,
+        payments,
+        vouchers,
+        refunds,
+        reconciliations,
+        invoices,
+      ),
+    [merchants, payments, vouchers, refunds, reconciliations, invoices],
   );
 
   const isMakerCheckerBlocked = useCallback(
@@ -69,219 +227,127 @@ export function PlatformFinancePage({
     [liveUserId, memberMerchantIds],
   );
 
-  const loadFinanceData = useCallback(async () => {
-    const { epoch } = nextEpoch();
-    setData((prev) => ({ ...prev, overview: null }));
-    setLoading(true);
-    setFinanceError(null);
-    try {
-      const empty = <T,>() => Promise.resolve({ items: [] as T[], nextCursor: null });
-      const [
-        healthRes, payRes, voucherRes, submittedVoucherRes, refundRes, reconRes, invoiceRes, wxShipRes,
-        closingRes, exceptionRes, overviewRes,
-      ] = await Promise.allSettled([
-        api.health(),
-        canReadPayments ? api.loadFinanceViewPage("payments") : empty<PlatformPaymentItem>(),
-        canReadPayments ? api.loadFinanceViewPage("vouchers") : empty<PlatformVoucherItem>(),
-        canReadPayments ? api.loadFinanceViewPage("vouchers", { state: "SUBMITTED" }) : empty<PlatformVoucherItem>(),
-        canReadPayments ? api.loadFinanceViewPage("refunds") : empty<PlatformRefundItem>(),
-        canReconcile ? api.loadFinanceViewPage("reconciliation") : empty<PlatformReconciliationItem>(),
-        canReadPayments ? api.loadFinanceViewPage("invoices") : empty<PlatformInvoiceItem>(),
-        canReadWechatShipping ? api.loadFinanceViewPage("wechatShipping") : empty<WechatShippingSyncItem>(),
-        canReadPlatformOrders ? api.query<OrderStateRow>("orders", "platform", undefined, "CLOSING") : empty<OrderStateRow>(),
-        canReadPlatformOrders ? api.query<OrderStateRow>("orders", "platform", undefined, "PAYMENT_EXCEPTION") : empty<OrderStateRow>(),
-        canReadPayments ? api.loadDashboard("platform", undefined, "all") : Promise.resolve(null),
-      ]);
-      if (!isCurrent(epoch)) return;
-      resetLoadMore();
-      if (overviewRes.status === "fulfilled") {
-        setData((prev) => ({ ...prev, overview: overviewRes.value }));
-      }
-
-      const primaryFailure = [
-        ...(canReadPayments ? [overviewRes, payRes, voucherRes, submittedVoucherRes, refundRes, invoiceRes] : []),
-        ...(canReconcile ? [reconRes] : []),
-        ...(canReadWechatShipping ? [wxShipRes] : []),
-      ].find(
-        (res): res is PromiseRejectedResult =>
-          res.status === "rejected" &&
-          (res.reason as { code?: string } | undefined)?.code !== "FORBIDDEN",
-      );
-      if (primaryFailure) {
-        setFinanceError(
-          classifyQueryError(primaryFailure.reason, "财务账单数据读取失败，请稍后刷新重试"),
-        );
-      }
-
-      const loadedPayments = payRes.status === "fulfilled" ? payRes.value.items : null;
-      const loadedRefunds = refundRes.status === "fulfilled" ? refundRes.value.items : null;
-      let mergedPayments: PlatformPaymentItem[] | undefined;
-      let nextOrderMap: Record<string, string> | undefined;
-
-      if (loadedPayments || loadedRefunds) {
-        const payList = loadedPayments ?? [];
-        const refList = loadedRefunds ?? [];
-        const payMap = new Map(payList.map((p) => [p.id, p]));
-        if (canReadPayments) {
-          const extras = await loadMissingRefundPayments(refList, payMap);
-          if (!isCurrent(epoch)) return;
-          for (const item of extras) payMap.set(item.id, item);
-        }
-        if (loadedPayments) mergedPayments = Array.from(payMap.values());
-        nextOrderMap = {};
-        if (closingRes.status === "fulfilled") {
-          for (const o of closingRes.value.items) {
-            if (o?.id && o?.state) nextOrderMap[String(o.id)] = String(o.state);
-          }
-        }
-        if (exceptionRes.status === "fulfilled") {
-          for (const o of exceptionRes.value.items) {
-            if (o?.id && o?.state) nextOrderMap[String(o.id)] = String(o.state);
-          }
-        }
-      }
-
-      setData((prev) => ({
-        ...prev,
-        ...(healthRes.status === "fulfilled" ? { health: healthRes.value } : {}),
-        ...(mergedPayments ? { payments: mergedPayments } : {}),
-        ...(loadedRefunds ? { refunds: loadedRefunds } : {}),
-        ...(nextOrderMap ? { remoteOrderStates: nextOrderMap } : {}),
-        ...(voucherRes.status === "fulfilled" || submittedVoucherRes.status === "fulfilled"
-          ? {
-              vouchers: mergeById(
-                voucherRes.status === "fulfilled" ? voucherRes.value.items : [],
-                submittedVoucherRes.status === "fulfilled" ? submittedVoucherRes.value.items : [],
-              ),
-            }
-          : {}),
-        ...(reconRes.status === "fulfilled" ? { reconciliations: reconRes.value.items } : {}),
-        ...(invoiceRes.status === "fulfilled" ? { invoices: invoiceRes.value.items } : {}),
-        ...(wxShipRes.status === "fulfilled" ? { wechatShippings: wxShipRes.value.items } : {}),
-        nextCursors: {
-          payments: payRes.status === "fulfilled" ? (payRes.value.nextCursor ?? null) : null,
-          refunds: refundRes.status === "fulfilled" ? (refundRes.value.nextCursor ?? null) : null,
-          reconciliation: reconRes.status === "fulfilled" ? (reconRes.value.nextCursor ?? null) : null,
-          invoices: invoiceRes.status === "fulfilled" ? (invoiceRes.value.nextCursor ?? null) : null,
-          wechatShipping: wxShipRes.status === "fulfilled" ? (wxShipRes.value.nextCursor ?? null) : null,
-        },
-      }));
-    } finally {
-      if (isCurrent(epoch)) setLoading(false);
-    }
-  }, [canReadPayments, canReadPlatformOrders, canReadWechatShipping, canReconcile, nextEpoch, isCurrent, resetLoadMore]);
-
-  useEffect(() => { void loadFinanceData(); }, [loadFinanceData]);
-  useEffect(() => { resetLoadMore(); }, [tab, resetLoadMore]);
-
-  const handleFinanceMutated = useCallback(async () => {
-    await loadFinanceData();
-    onFinanceMutated?.();
-  }, [loadFinanceData, onFinanceMutated]);
-
-  const paymentById = useMemo(() => new Map(data.payments.map((p) => [p.id, p])), [data.payments]);
-  const orderStateById = useMemo(() => buildOrderStateById(orders, data.remoteOrderStates), [orders, data.remoteOrderStates]);
-  const lateRefundByOrderId = useMemo(() => buildLateRefundByOrderId(data.refunds), [data.refunds]);
-  const latestVoucherByPayment = useMemo(() => buildLatestVoucherByPayment(data.vouchers), [data.vouchers]);
+  const paymentById = useMemo(
+    () => new Map(payments.map((p) => [p.id, p])),
+    [payments],
+  );
+  const orderStateById = useMemo(
+    () => buildOrderStateById(orders, remoteOrderStatesQuery.data),
+    [orders, remoteOrderStatesQuery.data],
+  );
+  const lateRefundByOrderId = useMemo(
+    () => buildLateRefundByOrderId(refunds),
+    [refunds],
+  );
+  const latestVoucherByPayment = useMemo(
+    () => buildLatestVoucherByPayment(vouchers),
+    [vouchers],
+  );
   const knownMerchantIds = useMemo(
-    () => collectKnownFinanceMerchantIds(merchants, data.payments, data.refunds, data.reconciliations, data.invoices),
-    [merchants, data.payments, data.refunds, data.reconciliations, data.invoices],
+    () =>
+      collectKnownFinanceMerchantIds(
+        merchants,
+        payments,
+        refunds,
+        reconciliations,
+        invoices,
+      ),
+    [merchants, payments, refunds, reconciliations, invoices],
   );
   const totals = useMemo(
-    () => computeFinanceTotals(data.overview),
-    [data.overview],
+    () => computeFinanceTotals(overviewQuery.data),
+    [overviewQuery.data],
   );
   const views = useMemo(
     () =>
       filterFinanceViews({
-        payments: data.payments, refunds: data.refunds, reconciliations: data.reconciliations,
-        invoices: data.invoices, wechatShippings: data.wechatShippings,
-        paymentById, merchantNames, query: filter.query, channelFilter: filter.channel,
+        payments,
+        refunds,
+        reconciliations,
+        invoices,
+        wechatShippings,
+        paymentById,
+        merchantNames,
+        query: filter.query,
+        channelFilter: filter.channel,
       }),
-    [data.payments, data.refunds, data.reconciliations, data.invoices, data.wechatShippings, paymentById, merchantNames, filter.query, filter.channel],
+    [
+      payments,
+      refunds,
+      reconciliations,
+      invoices,
+      wechatShippings,
+      paymentById,
+      merchantNames,
+      filter.query,
+      filter.channel,
+    ],
   );
 
-  const activeCursor = data.nextCursors[tab] ?? null;
-  const handleLoadMore = () => {
-    if (!activeCursor || loading) return;
-    const activeTab = tab;
-    const options = { cursor: activeCursor };
-    return runLoadMore(
-      setLoadingMore,
-      async ({ isCurrent: isLoadMoreCurrent }) => {
-        const page = await api.loadFinanceViewPage(activeTab, options);
-        if (!isLoadMoreCurrent()) return;
-        if (activeTab === "refunds") {
-          const incoming = page.items as PlatformRefundItem[];
-          const extras = canReadPayments && incoming.length > 0
-            ? await loadMissingRefundPayments(incoming, paymentById)
-            : [];
-          if (!isLoadMoreCurrent()) return;
-          setData((prev) => ({
-            ...prev,
-            payments: extras.length ? mergeById(prev.payments, extras) : prev.payments,
-            refunds: mergeById(prev.refunds, incoming),
-            nextCursors: { ...prev.nextCursors, [activeTab]: page.nextCursor ?? null },
-          }));
-          return;
-        }
-        setData((prev) => ({
-          ...prev,
-          ...(activeTab === "payments" ? { payments: mergeById(prev.payments, page.items as PlatformPaymentItem[]) } : {}),
-          ...(activeTab === "reconciliation" ? { reconciliations: mergeById(prev.reconciliations, page.items as PlatformReconciliationItem[]) } : {}),
-          ...(activeTab === "invoices" ? { invoices: mergeById(prev.invoices, page.items as PlatformInvoiceItem[]) } : {}),
-          ...(activeTab === "wechatShipping" ? { wechatShippings: mergeById(prev.wechatShippings, page.items as WechatShippingSyncItem[]) } : {}),
-          nextCursors: { ...prev.nextCursors, [activeTab]: page.nextCursor ?? null },
-        }));
-      },
-      (cause) => onNotify(cause instanceof Error ? cause.message : "加载更多账单记录失败", "warning"),
-    );
-  };
-
-  const tabMeta: Array<{ key: FinanceTab; label: string; count: number }> = [
-    { key: "payments", label: "收款核验", count: data.payments.length },
-    { key: "refunds", label: "退款执行", count: data.refunds.length },
-    { key: "reconciliation", label: "对账记录", count: data.reconciliations.length },
-    { key: "invoices", label: "自营开票", count: data.invoices.length },
-    { key: "wechatShipping", label: "微信发货同步", count: data.wechatShippings.length },
+  const tabItems = [
+    {
+      key: "payments",
+      label: `收款核验 (${basePayments.length}${paymentsQuery.hasNextPage ? "+" : ""})`,
+    },
+    {
+      key: "refunds",
+      label: `退款执行 (${refunds.length}${refundsQuery.hasNextPage ? "+" : ""})`,
+    },
+    {
+      key: "reconciliation",
+      label: `对账记录 (${reconciliations.length}${reconciliationsQuery.hasNextPage ? "+" : ""})`,
+    },
+    {
+      key: "invoices",
+      label: `自营开票 (${invoices.length}${invoicesQuery.hasNextPage ? "+" : ""})`,
+    },
+    {
+      key: "wechatShipping",
+      label: `微信发货同步 (${wechatShippings.length}${wechatShippingQuery.hasNextPage ? "+" : ""})`,
+    },
   ];
 
   return (
-    <div className="list-page">
+    <div className="list-page space-y-4">
       <FinanceOverviewHeader
-        health={data.health}
-        loading={loading}
+        health={healthQuery.data ?? null}
+        loading={isReloading}
         canReconcile={canReconcile}
         financeError={financeError}
         totals={totals}
         query={filter.query}
         channelFilter={filter.channel}
-        onReload={() => void loadFinanceData()}
+        onReload={reloadAllFinanceQueries}
         onOpenReconcile={() => setReconcileOpen(true)}
         onQueryChange={(query) => setFilter((prev) => ({ ...prev, query }))}
-        onChannelFilterChange={(channel) => setFilter((prev) => ({ ...prev, channel }))}
+        onChannelFilterChange={(channel) =>
+          setFilter((prev) => ({ ...prev, channel }))
+        }
       />
 
-      <div className="table-card">
-        <div className="table-tabs large-tabs">
-          {tabMeta.map((item) => (
-            <button key={item.key} type="button" className={tab === item.key ? "active" : ""} onClick={() => setTab(item.key)}>
-              {item.label} <em title="已加载记录数">{item.count}{data.nextCursors[item.key] ? "+" : ""}</em>
-            </button>
-          ))}
-        </div>
+      <div className="rounded-xl border border-line bg-surface px-4 pt-2 pb-4 shadow-card">
+        <Tabs
+          activeKey={tab}
+          onChange={(next) => setTab(next as FinanceTab)}
+          items={tabItems}
+        />
 
         {tab === "payments" && (
           <PaymentsSection
+            userId={liveUserId}
             visiblePayments={views.visiblePayments}
             latestVoucherByPayment={latestVoucherByPayment}
             orderStateById={orderStateById}
             lateRefundByOrderId={lateRefundByOrderId}
             merchantNames={merchantNames}
-            health={data.health}
+            health={healthQuery.data ?? null}
             canVerify={canVerify}
+            loading={paymentsQuery.isLoading}
+            hasMore={Boolean(paymentsQuery.hasNextPage)}
+            loadingMore={paymentsQuery.isFetchingNextPage}
+            onLoadMore={() => void paymentsQuery.fetchNextPage()}
             isMakerCheckerBlocked={isMakerCheckerBlocked}
-            onMutated={handleFinanceMutated}
+            onFinanceMutated={onFinanceMutated}
             onSwitchTab={setTab}
             onNotify={onNotify}
           />
@@ -289,62 +355,78 @@ export function PlatformFinancePage({
 
         {tab === "refunds" && (
           <RefundsSection
+            userId={liveUserId}
             visibleRefunds={views.visibleRefunds}
             paymentById={paymentById}
             merchantNames={merchantNames}
-            health={data.health}
+            health={healthQuery.data ?? null}
             canVerify={canVerify}
             currentUserId={liveUserId}
+            loading={refundsQuery.isLoading}
+            hasMore={Boolean(refundsQuery.hasNextPage)}
+            loadingMore={refundsQuery.isFetchingNextPage}
+            onLoadMore={() => void refundsQuery.fetchNextPage()}
             isMakerCheckerBlocked={isMakerCheckerBlocked}
-            onMutated={handleFinanceMutated}
+            onFinanceMutated={onFinanceMutated}
             onNotify={onNotify}
           />
         )}
 
         {tab === "reconciliation" && (
-          <ReconciliationSection reconciliations={views.visibleReconciliations} merchantNames={merchantNames} canReconcile={canReconcile} />
+          <ReconciliationSection
+            reconciliations={views.visibleReconciliations}
+            merchantNames={merchantNames}
+            canReconcile={canReconcile}
+            loading={reconciliationsQuery.isLoading}
+            hasMore={Boolean(reconciliationsQuery.hasNextPage)}
+            loadingMore={reconciliationsQuery.isFetchingNextPage}
+            onLoadMore={() => void reconciliationsQuery.fetchNextPage()}
+          />
         )}
 
         {tab === "invoices" && (
           <InvoicesSection
+            userId={liveUserId}
             visibleInvoices={views.visibleInvoices}
             canReadPayments={canReadPayments}
             canVerify={canVerify}
+            loading={invoicesQuery.isLoading}
+            hasMore={Boolean(invoicesQuery.hasNextPage)}
+            loadingMore={invoicesQuery.isFetchingNextPage}
+            onLoadMore={() => void invoicesQuery.fetchNextPage()}
             isMakerCheckerBlocked={isMakerCheckerBlocked}
-            onMutated={handleFinanceMutated}
+            onFinanceMutated={onFinanceMutated}
             onNotify={onNotify}
           />
         )}
 
         {tab === "wechatShipping" && (
           <WechatShippingSection
+            userId={liveUserId}
             visibleWechatShippings={views.visibleWechatShippings}
             canReadWechatShipping={canReadWechatShipping}
             canVerify={canVerify}
-            health={data.health}
-            onReload={loadFinanceData}
+            health={healthQuery.data ?? null}
+            loading={wechatShippingQuery.isLoading}
+            hasMore={Boolean(wechatShippingQuery.hasNextPage)}
+            loadingMore={wechatShippingQuery.isFetchingNextPage}
+            onLoadMore={() => void wechatShippingQuery.fetchNextPage()}
+            onFinanceMutated={onFinanceMutated}
             onNotify={onNotify}
           />
-        )}
-
-        {activeCursor && (
-          <div className="table-load-more-bar">
-            <button type="button" className="btn btn-secondary btn-xs" disabled={loadingMore} onClick={() => void handleLoadMore()}>
-              {loadingMore ? "正在加载…" : "加载更多记录"}
-            </button>
-          </div>
         )}
       </div>
 
       {reconcileOpen && (
         <ReconcileStatementModal
+          userId={liveUserId}
           knownMerchantIds={knownMerchantIds}
           merchantNames={merchantNames}
-          payments={data.payments}
-          refunds={data.refunds}
+          payments={payments}
+          refunds={refunds}
           onClose={() => setReconcileOpen(false)}
-          onCompleted={async () => {
-            await loadFinanceData();
+          onCompleted={() => {
+            onFinanceMutated?.();
             setTab("reconciliation");
           }}
           onNotify={onNotify}

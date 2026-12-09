@@ -1,12 +1,11 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Alert, Button, DatePicker, Input, Modal, Space } from "antd";
+import dayjs from "dayjs";
 import { toLocalDateTimeInputValue } from "../domain/dateTime";
 import { centsToYuanInput, parseYuanToCents } from "../domain/money";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useFinanceWriteGuard } from "../utils/useFinanceWriteGuard";
-import { api } from "../services/api";
 import type { CommandsBankClaim } from "../generated/contracts";
+import { fetchFinanceResource } from "../queries/financeQueries";
 import type { PlatformPaymentItem } from "../types";
-import { ModalDialog } from "./Overlays";
-import { Icon } from "./ui";
 
 interface BankClaimFormState {
   orderId: string;
@@ -14,7 +13,6 @@ interface BankClaimFormState {
   amountYuan: string;
   bankRef: string;
   receivedAt: string;
-  initialReceivedAt: string;
   note: string;
 }
 
@@ -24,26 +22,27 @@ const EMPTY_FORM: BankClaimFormState = {
   amountYuan: "",
   bankRef: "",
   receivedAt: "",
-  initialReceivedAt: "",
   note: "",
 };
 
 export function BankClaimModal({
   open,
   preset,
+  busy = false,
+  submitError = "",
   onClose,
   onSubmitClaim,
 }: {
   open: boolean;
   preset: PlatformPaymentItem | null;
+  busy?: boolean;
+  submitError?: string;
   onClose: () => void;
-  onSubmitClaim: (payload: CommandsBankClaim) => Promise<void>;
+  onSubmitClaim: (payload: CommandsBankClaim) => void;
 }) {
   const [form, setForm] = useState<BankClaimFormState>(EMPTY_FORM);
   const [lookupBusy, setLookupBusy] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const { runExclusive, isMounted } = useFinanceWriteGuard();
+  const [localError, setLocalError] = useState("");
   const lookupSeqRef = useRef(0);
 
   const updateForm = (patch: Partial<BankClaimFormState>) =>
@@ -53,23 +52,16 @@ export function BankClaimModal({
     lookupSeqRef.current += 1;
     setLookupBusy(false);
     if (!open) return;
-    const nowInput = toLocalDateTimeInputValue(new Date());
-    setError("");
+    setLocalError("");
     setForm({
       orderId: preset?.orderId ?? "",
       payeeRef: preset?.payeeRef ?? "",
       amountYuan: preset ? centsToYuanInput(preset.amountCents) : "",
       bankRef: "",
-      receivedAt: nowInput,
-      initialReceivedAt: nowInput,
+      receivedAt: toLocalDateTimeInputValue(new Date()),
       note: "",
     });
   }, [open, preset]);
-
-  useEffect(() => {
-    lookupSeqRef.current += 1;
-    setLookupBusy(false);
-  }, [form.orderId]);
 
   const lookupOrderInfo = async () => {
     const oid = form.orderId.trim();
@@ -77,13 +69,13 @@ export function BankClaimModal({
     lookupSeqRef.current += 1;
     const seq = lookupSeqRef.current;
     setLookupBusy(true);
-    setError("");
+    setLocalError("");
     try {
-      const ord = await api.resource<{
+      const ord = await fetchFinanceResource<{
         totalCents?: number;
         payeeRef?: string;
       }>("orders", oid);
-      if (!isMounted() || lookupSeqRef.current !== seq) return;
+      if (lookupSeqRef.current !== seq) return;
       setForm((prev) => ({
         ...prev,
         payeeRef: ord?.payeeRef ? String(ord.payeeRef) : prev.payeeRef,
@@ -93,12 +85,12 @@ export function BankClaimModal({
             : prev.amountYuan,
       }));
     } catch {
-      if (!isMounted() || lookupSeqRef.current !== seq) return;
-      setError(
+      if (lookupSeqRef.current !== seq) return;
+      setLocalError(
         "未能自动读取该订单详情，请核对网银回单填写收款账户引用与到账金额",
       );
     } finally {
-      if (isMounted() && lookupSeqRef.current === seq) {
+      if (lookupSeqRef.current === seq) {
         setLookupBusy(false);
       }
     }
@@ -113,166 +105,192 @@ export function BankClaimModal({
     const receivedMs = Date.parse(form.receivedAt.trim());
     const trimmedNote = form.note.trim();
     if (!trimmedOrder) {
-      setError("请填写关联交易订单编号");
+      setLocalError("请填写关联交易订单编号");
       return;
     }
     if (!trimmedRef) {
-      setError("请填写企业网银实际入账回单流水号");
+      setLocalError("请填写企业网银实际入账回单流水号");
       return;
     }
     if (!trimmedPayee) {
-      setError("请填写收款账户引用（payeeRef）");
+      setLocalError("请填写收款账户引用（payeeRef）");
       return;
     }
     if (amountCents === null || amountCents <= 0) {
-      setError("请填写大于 0 的银行实际到账金额");
+      setLocalError("请填写大于 0 的银行实际到账金额");
       return;
     }
     if (Number.isNaN(receivedMs)) {
-      setError("请填写有效的企业网银实际到账时间");
+      setLocalError("请填写有效的企业网银实际到账时间");
       return;
     }
-    setError("");
-    void runExclusive(
-      setBusy,
-      async ({ isMounted: stillMounted }) => {
-        await onSubmitClaim({
-          orderId: trimmedOrder,
-          bankReference: trimmedRef.slice(0, 160),
-          amountCents,
-          payeeRef: trimmedPayee,
-          receivedAt: new Date(receivedMs).toISOString(),
-          note: trimmedNote ? trimmedNote.slice(0, 500) : null,
-        });
-        if (stillMounted()) onClose();
-      },
-      (cause) =>
-        setError(
-          cause instanceof Error ? cause.message : "无水单银行到账登记失败",
-        ),
-    );
+    setLocalError("");
+    onSubmitClaim({
+      orderId: trimmedOrder,
+      bankReference: trimmedRef.slice(0, 160),
+      amountCents,
+      payeeRef: trimmedPayee,
+      receivedAt: new Date(receivedMs).toISOString(),
+      note: trimmedNote ? trimmedNote.slice(0, 500) : null,
+    });
   };
 
-  const isDirty = Boolean(
-    open &&
-      (form.orderId.trim() !== (preset?.orderId ?? "") ||
-        form.bankRef.trim() ||
-        form.payeeRef.trim() !== (preset?.payeeRef ?? "") ||
-        form.note.trim() ||
-        form.receivedAt !== form.initialReceivedAt),
-  );
+  const displayError = localError || submitError;
+  const parsedDate =
+    form.receivedAt && dayjs(form.receivedAt).isValid()
+      ? dayjs(form.receivedAt)
+      : null;
 
   return (
-    <ModalDialog
+    <Modal
       open={open}
-      width="lg"
-      title="登记无水单银行到账"
-      subtitle="适用于买家未上传转账水单或订单逾期关闭后，企业网银实收到账的对公汇款认领"
-      dirty={isDirty}
-      busy={busy}
-      onClose={() => !busy && onClose()}
+      width={680}
+      destroyOnHidden
+      mask={{ closable: !busy }}
+      closable={!busy}
+      onCancel={() => !busy && onClose()}
+      title={
+        <div>
+          <div className="text-base font-semibold text-ink-primary">
+            登记无水单银行到账
+          </div>
+          <div className="text-dense font-normal text-ink-muted">
+            适用于买家未上传转账水单或订单逾期关闭后，企业网银实收到账的对公汇款认领
+          </div>
+        </div>
+      }
+      footer={
+        <Space>
+          <Button disabled={busy} onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            type="primary"
+            htmlType="submit"
+            form="bank-claim-form"
+            loading={busy}
+          >
+            {busy ? "提交认领中…" : "确认登记银行到账"}
+          </Button>
+        </Space>
+      }
     >
       {open && (
-        <form onSubmit={handleSubmit}>
-          <div className="section-tip mb-14">
-            <Icon name="shield" size={17} />
-            <span>
-              请核对企业网银实际入账回单：若订单仍在有效待付期内将正常放行履约；若订单已逾期取消释放库存，将自动转入异常收款（不重锁已释放库存），后续由双人财务执行逾期冲正原路退回。
-            </span>
-          </div>
-          <div className="form-grid">
-            <label className="form-field">
-              <span>
-                关联交易订单号 <em>*</em>
+        <form
+          id="bank-claim-form"
+          onSubmit={handleSubmit}
+          className="space-y-3.5 pt-1"
+        >
+          <Alert
+            type="info"
+            showIcon
+            title="请核对企业网银实际入账回单：若订单仍在有效待付期内将正常放行履约；若订单已逾期取消释放库存，将自动转入异常收款（不重锁已释放库存），后续由双人财务执行逾期冲正原路退回。"
+          />
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <span className="text-dense font-medium text-ink-secondary">
+                关联交易订单号 <em className="not-italic text-status-danger">*</em>
               </span>
-              <div className="row-actions">
-                <input
-                  className="flex-1"
+              <div className="flex items-center gap-2">
+                <Input
                   value={form.orderId}
-                  onChange={(e) => updateForm({ orderId: e.target.value })}
+                  onChange={(e) => {
+                    lookupSeqRef.current += 1;
+                    setLookupBusy(false);
+                    updateForm({ orderId: e.target.value });
+                  }}
                   placeholder="输入买家汇款附言或关联的订单编号"
+                  aria-label="关联交易订单号"
                 />
-                <button
-                  type="button"
-                  className="link-button link-blue"
-                  disabled={lookupBusy || !form.orderId.trim()}
+                <Button
+                  loading={lookupBusy}
+                  disabled={!form.orderId.trim()}
                   onClick={() => void lookupOrderInfo()}
                 >
                   {lookupBusy ? "读取中…" : "读取订单"}
-                </button>
+                </Button>
               </div>
-            </label>
-            <label className="form-field">
-              <span>
-                企业网银回单流水号 <em>*</em>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-dense font-medium text-ink-secondary">
+                企业网银回单流水号{" "}
+                <em className="not-italic text-status-danger">*</em>
               </span>
-              <input
+              <Input
                 value={form.bankRef}
                 onChange={(e) => updateForm({ bankRef: e.target.value })}
                 placeholder="请输入银行对公入账唯一流水号"
+                aria-label="企业网银回单流水号"
               />
             </label>
-            <label className="form-field">
-              <span>
-                收款账户引用（payeeRef） <em>*</em>
+
+            <label className="block space-y-1">
+              <span className="text-dense font-medium text-ink-secondary">
+                收款账户引用（payeeRef）{" "}
+                <em className="not-italic text-status-danger">*</em>
               </span>
-              <input
+              <Input
                 value={form.payeeRef}
                 onChange={(e) => updateForm({ payeeRef: e.target.value })}
                 placeholder="须与订单核定收款账户引用一致"
+                aria-label="收款账户引用"
               />
             </label>
-            <label className="form-field">
-              <span>
-                实际到账金额（元） <em>*</em>
+
+            <label className="block space-y-1">
+              <span className="text-dense font-medium text-ink-secondary">
+                实际到账金额（元）{" "}
+                <em className="not-italic text-status-danger">*</em>
               </span>
-              <input
+              <Input
                 value={form.amountYuan}
                 onChange={(e) => updateForm({ amountYuan: e.target.value })}
                 placeholder="0.00"
+                aria-label="实际到账金额（元）"
               />
             </label>
-            <label className="form-field">
-              <span>
-                银行实际到账时间 <em>*</em>
+
+            <div className="space-y-1">
+              <span className="text-dense font-medium text-ink-secondary">
+                银行实际到账时间{" "}
+                <em className="not-italic text-status-danger">*</em>
               </span>
-              <input
-                type="datetime-local"
-                step={1}
-                value={form.receivedAt}
-                onChange={(e) => updateForm({ receivedAt: e.target.value })}
+              <DatePicker
+                showTime
+                format="YYYY-MM-DD HH:mm:ss"
+                value={parsedDate}
+                onChange={(nextDate) =>
+                  updateForm({
+                    receivedAt:
+                      nextDate && !Array.isArray(nextDate)
+                        ? nextDate.format("YYYY-MM-DDTHH:mm:ss")
+                        : "",
+                  })
+                }
+                className="w-full"
               />
-            </label>
-            <label className="form-field">
-              <span>财务认领备注（选填）</span>
-              <input
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-dense font-medium text-ink-secondary">
+                财务认领备注（选填）
+              </span>
+              <Input
                 value={form.note}
                 onChange={(e) => updateForm({ note: e.target.value })}
                 placeholder="记录付款方户名、银行回单摘要或说明"
+                aria-label="财务认领备注"
               />
             </label>
           </div>
-          {error && (
-            <div className="form-error mt-10">
-              <Icon name="alert" size={15} />
-              <span>{error}</span>
-            </div>
+
+          {displayError && (
+            <Alert type="error" showIcon title={displayError} />
           )}
-          <div className="modal-form-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={busy}
-              onClick={onClose}
-            >
-              取消
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              {busy ? "提交认领中…" : "确认登记银行到账"}
-            </button>
-          </div>
         </form>
       )}
-    </ModalDialog>
+    </Modal>
   );
 }
