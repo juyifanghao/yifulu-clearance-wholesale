@@ -369,7 +369,7 @@ class MarketSpringMvcControllersTest {
         runtime.identity.register("mvc_rate_limit_victim", "StrongRatePass!123");
         int lastStatus = 0;
         String lastBody = "";
-        for (int i = 0; i < 20; i++) {
+        for (int i = 0; i < 25; i++) {
             var res = mockMvc.perform(post("/api/auth/login")
                     .contentType(MediaType.APPLICATION_JSON)
                     .header("X-Forwarded-For", "198.51.100.77")
