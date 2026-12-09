@@ -188,8 +188,9 @@ public final class InvoiceCases {
 
                     // 2. 校验电子发票 PDF 凭证归属，占用票号与附件并落库
                     String invoiceNo = Checks.text(command.invoiceNo(), "INVOICE_NO", 80);
-                    var file = tx.get(Evidence.class, Checks.text(command.evidenceId(), "INVOICE_EVIDENCE", 80));
-                    authorization.owner(invoiceIssuer, file);
+                    var file = runtime.evidenceStore()
+                            .getById(Checks.text(command.evidenceId(), "INVOICE_EVIDENCE", 80));
+                    authorization.owner(invoiceIssuer, file.ownerId());
                     require(file.purposeEnum() == EvidencePurpose.INVOICE, OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     var issued = current.issue(invoiceNo, file.id(), invoiceIssuer.userId(), runtime.now());
                     InvoiceDocumentBindings.claimNumber(tx, invoiceNo, current);
@@ -241,10 +242,10 @@ public final class InvoiceCases {
                     String redEvidenceId = "";
                     Evidence document = null;
                     if (command.redFlushEvidenceId() != null && !command.redFlushEvidenceId().isBlank()) {
-                        var file = tx.get(Evidence.class, command.redFlushEvidenceId().strip());
+                        var file = runtime.evidenceStore().getById(command.redFlushEvidenceId().strip());
                         if (current.stateEnum().isRedFlushRequired()
                                 || !file.id().equals(current.redFlushEvidenceId()))
-                            authorization.owner(invoiceOperator, file);
+                            authorization.owner(invoiceOperator, file.ownerId());
                         require(file.purposeEnum() == EvidencePurpose.INVOICE,
                                 OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                         redEvidenceId = file.id();

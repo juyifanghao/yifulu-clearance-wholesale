@@ -326,13 +326,13 @@ class GovernanceAndQueryNarrowInterfaceTest {
             var denied = assertThrows(
                     BusinessException.class, () -> maintenance.reencrypt(new Actor("ops-non-admin"), 10));
             assertEquals("FORBIDDEN", denied.code());
-            assertTrue(uow.readOnly(tx -> tx.query(AuditEntry.class, Repository.Query.all())).isEmpty());
+            assertTrue(uow.allAuditEntries().isEmpty());
 
             // 正向路径：ADMIN 执行重加密并落库审计与诊断日志
             auth.rejectRoleWith = null;
             var rotation = maintenance.reencrypt(new Actor("admin-1"), 50);
             assertEquals(50, rotation.batchLimit());
-            var audits = uow.readOnly(tx -> tx.query(AuditEntry.class, Repository.Query.all()));
+            var audits = uow.allAuditEntries();
             assertEquals(1, audits.size());
             assertEquals("ReencryptSensitiveAggregates", audits.get(0).command());
             assertEquals("audit_stub_1", audits.get(0).id());
@@ -394,7 +394,7 @@ class GovernanceAndQueryNarrowInterfaceTest {
         }
 
         @Override
-        public <T extends Aggregate> Optional<T> priorResult(
+        public <T> Optional<T> priorResult(
                 ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
             return Optional.empty();
         }
@@ -603,13 +603,13 @@ class GovernanceAndQueryNarrowInterfaceTest {
         private final AtomicInteger sequence = new AtomicInteger();
         final List<String> loggedInfoEvents = new ArrayList<>();
 
-        StubCaseRuntime(UnitOfWork uow, Codec codec, SecurityPort security, Clock clock, Settings settings) {
+        StubCaseRuntime(MemoryUnitOfWork uow, Codec codec, SecurityPort security, Clock clock, Settings settings) {
             this.uow = uow;
             this.codec = codec;
             this.security = security;
             this.clock = clock;
             this.settings = settings;
-            this.validation = new CommandValidation(new AccessPolicy(clock), settings);
+            this.validation = new CommandValidation(new AccessPolicy(clock), settings, uow.evidenceStore());
         }
 
         @Override

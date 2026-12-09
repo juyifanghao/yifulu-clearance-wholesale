@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.payment.adapter.port.WechatPaySimulatorPort;
@@ -68,10 +69,36 @@ class PaymentExpiryErrorCodeTest {
 
     private static final class MiniHarness {
         final Map<String, Aggregate> store = new HashMap<>();
+        final Map<String, Evidence> evidences = new HashMap<>();
         final AtomicReference<Instant> now = new AtomicReference<>(CREATED_AT.plusSeconds(60));
 
         void put(Aggregate agg) {
             store.put(agg.getClass().getName() + ":" + agg.id(), agg);
+        }
+
+        void put(Evidence evidence) {
+            evidences.put(evidence.id(), evidence);
+        }
+
+        EvidenceStore evidenceStore() {
+            return new EvidenceStore() {
+                @Override
+                public void append(Evidence evidence) {
+                    evidences.put(evidence.id(), evidence);
+                }
+
+                @Override
+                public Optional<Evidence> findById(String evidenceId) {
+                    return Optional.ofNullable(evidences.get(evidenceId));
+                }
+
+                @Override
+                public Optional<Evidence> findByStorageKey(String storageKey) {
+                    return evidences.values().stream()
+                            .filter(e -> e.storageKey().equals(storageKey))
+                            .findFirst();
+                }
+            };
         }
 
         Repository repo() {
@@ -159,7 +186,15 @@ class PaymentExpiryErrorCodeTest {
         CaseRuntime runtime() {
             UnitOfWork u = uow();
             Settings settings = Settings.local();
-            CommandValidation validation = new CommandValidation(new AccessPolicy(Clock.systemUTC()), settings);
+            EvidenceStore evStore = evidenceStore();
+            var auditStore = (com.yifulu.market.domain.operations.adapter.repository.AuditLogStore) Proxy
+                    .newProxyInstance(
+                            com.yifulu.market.domain.operations.adapter.repository.AuditLogStore.class.getClassLoader(),
+                            new Class<?>[]{
+                                    com.yifulu.market.domain.operations.adapter.repository.AuditLogStore.class},
+                            (proxy, method, args) -> null);
+            CommandValidation validation = new CommandValidation(
+                    new AccessPolicy(Clock.systemUTC()), settings, evStore);
             return (CaseRuntime) Proxy.newProxyInstance(
                     CaseRuntime.class.getClassLoader(),
                     new Class<?>[]{CaseRuntime.class},
@@ -168,6 +203,8 @@ class PaymentExpiryErrorCodeTest {
                         case "uow" -> u;
                         case "settings" -> settings;
                         case "validation" -> validation;
+                        case "evidenceStore" -> evStore;
+                        case "auditLogStore" -> auditStore;
                         case "id" -> args[0] + "_gen";
                         default -> null;
                     });

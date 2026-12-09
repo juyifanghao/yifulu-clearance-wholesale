@@ -254,31 +254,42 @@ public final class ReadAccessPolicy {
     }
 
     public void authorizeResource(ReadRepository tx, Actor actor, Aggregate target, String kind) {
+        authorizeResourceInternal(tx, actor, target, target.ownerId(), target.merchantId(), kind);
+    }
+
+    public void authorizeResource(
+            ReadRepository tx, Actor actor, String ownerId, String merchantId, String kind) {
+        authorizeResourceInternal(tx, actor, null, ownerId == null ? "" : ownerId,
+                merchantId == null ? "" : merchantId, kind);
+    }
+
+    private void authorizeResourceInternal(
+            ReadRepository tx, Actor actor, Aggregate target, String ownerId, String merchantId, String kind) {
         authorization.user(tx, actor);
-        if (!NO_OWNER_FAST_PATH_KINDS.contains(kind) && target.ownerId().equals(actor.userId())) {
+        if (!NO_OWNER_FAST_PATH_KINDS.contains(kind) && ownerId.equals(actor.userId())) {
             return;
         }
         if (authorization.platformRoles(tx, actor).contains(PermissionCatalog.ROLE_ADMIN)) {
             return;
         }
         if (ROLE_RESOURCE_KINDS.contains(kind)) {
-            if (hasRoleResourceAccess(tx, actor, target)) {
+            if (hasRoleResourceAccess(tx, actor, merchantId)) {
                 return;
             }
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         if (hasPlatformOrSupplierResourceAccess(tx, actor, target, kind)
-                || hasMerchantResourceAccess(tx, actor, target, kind)) {
+                || hasMerchantResourceAccess(tx, actor, target, merchantId, kind)) {
             return;
         }
         throw new BusinessException(CommonErrorCode.NOT_FOUND);
     }
 
-    private boolean hasRoleResourceAccess(ReadRepository tx, Actor actor, Aggregate target) {
-        return target.merchantId().isBlank()
+    private boolean hasRoleResourceAccess(ReadRepository tx, Actor actor, String merchantId) {
+        return merchantId.isBlank()
                 ? authorization.hasPlatformPermission(tx, actor, PermissionCatalog.PLATFORM_ROLE_MANAGE)
                 : authorization.hasMerchantPermission(
-                        tx, actor, target.merchantId(), PermissionCatalog.MERCHANT_STAFF_MANAGE);
+                        tx, actor, merchantId, PermissionCatalog.MERCHANT_STAFF_MANAGE);
     }
 
     private boolean hasPlatformOrSupplierResourceAccess(
@@ -305,12 +316,13 @@ public final class ReadAccessPolicy {
         return !platform.isEmpty() && authorization.hasPlatformAny(tx, actor, platform);
     }
 
-    private boolean hasMerchantResourceAccess(ReadRepository tx, Actor actor, Aggregate target, String kind) {
-        if (target.merchantId().isBlank() || NON_MERCHANT_RESOURCE_KINDS.contains(kind)) {
+    private boolean hasMerchantResourceAccess(
+            ReadRepository tx, Actor actor, Aggregate target, String merchantId, String kind) {
+        if (merchantId.isBlank() || NON_MERCHANT_RESOURCE_KINDS.contains(kind)) {
             return false;
         }
         if (kind.equals("merchants")) {
-            return !authorization.merchantPermissions(tx, actor, target.merchantId()).isEmpty();
+            return !authorization.merchantPermissions(tx, actor, merchantId).isEmpty();
         }
         if (kind.equals("listings")) {
             var permissions = ((Listing) target).sceneEnum() == MarketScene.CLEARANCE
@@ -320,9 +332,9 @@ public final class ReadAccessPolicy {
                             PermissionCatalog.MERCHANT_WHOLESALE_CREATE,
                             PermissionCatalog.MERCHANT_WHOLESALE_EDIT,
                             PermissionCatalog.MERCHANT_INVENTORY_READ);
-            return authorization.hasMerchantAny(tx, actor, target.merchantId(), permissions);
+            return authorization.hasMerchantAny(tx, actor, merchantId, permissions);
         }
-        return authorization.hasMerchantAny(tx, actor, target.merchantId(), merchantReadPermissions(kind));
+        return authorization.hasMerchantAny(tx, actor, merchantId, merchantReadPermissions(kind));
     }
 
     private void platformRead(ReadRepository tx, Actor actor, String view) {

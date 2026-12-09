@@ -1,30 +1,38 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
-import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
-import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
-import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
+import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import static com.yifulu.market.types.BusinessException.require;
 
 /** 可复用的业务前置条件，不提供事务或命令执行能力。 */
 public final class CommandValidation {
     private final AccessPolicy access;
     private final Settings settings;
+    private final EvidenceStore evidenceStore;
 
     public CommandValidation(AccessPolicy access, Settings settings) {
+        this(access, settings, null);
+    }
+
+    public CommandValidation(AccessPolicy access, Settings settings, EvidenceStore evidenceStore) {
         this.access = access;
         this.settings = settings;
+        this.evidenceStore = evidenceStore;
     }
 
     public boolean categoryAllowed(ReadRepository tx, String code, String scene) {
@@ -69,15 +77,18 @@ public final class CommandValidation {
 
     public void evidence(ReadRepository tx, Actor actor, List<String> ids) {
         require(ids != null && !ids.isEmpty() && ids.size() <= 8, SharedDomainErrorCode.EVIDENCE_REQUIRED);
+        EvidenceStore store = Objects.requireNonNull(evidenceStore, "evidenceStore");
         for (String id : ids) {
-            access.owner(actor, tx.get(Evidence.class, id));
+            Evidence evidence = store.getById(id);
+            access.owner(actor, evidence.ownerId());
         }
     }
 
     public void productImages(ReadRepository tx, Actor actor, List<String> ids) {
         evidence(tx, actor, ids);
+        EvidenceStore store = Objects.requireNonNull(evidenceStore, "evidenceStore");
         for (String id : ids) {
-            require(tx.get(Evidence.class, id).purposeEnum().isProduct(), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
+            require(store.getById(id).purposeEnum().isProduct(), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
         }
     }
 

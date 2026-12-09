@@ -541,8 +541,9 @@ public final class WechatVerification {
             eq(queried.version(), paid.version());
             eq(f.get(TradeOrder.class, o.id()).version(), orderAfter.version());
             var audits = f.db.readOnly(
-                    tx -> tx.query(com.yifulu.market.domain.operations.model.aggregate.AuditEntry.class,
-                            new Repository.Query(null, o.merchantId(), null, null, 50)));
+                    tx -> f.s.auditLogStore().listKeyset(null, null, 200).items().stream()
+                            .filter(a -> o.merchantId().equals(a.merchantId()))
+                            .toList());
             yes(audits.stream().anyMatch(a -> a.command().equals("WechatPaymentVerified")
                     && a.requestKey().equals("simulated-provider-fact-demo-only-not-real-funds")));
         });
@@ -1459,7 +1460,7 @@ public final class WechatVerification {
             eq(f.get(AfterSalesCase.class, as.id()).state(), "REFUNDED");
             eq(f.get(PaymentOrder.class, p.id()).refundedCents(), ref.amountCents());
             eq(wx.sweep().get("abnormalRefunds"), 0);
-            yes(f.db.readOnly(tx -> tx.query(AuditEntry.class, Repository.Query.all())).stream()
+            yes(f.db.readOnly(tx -> f.s.auditLogStore().listKeyset(null, null, 200).items()).stream()
                     .anyMatch(ae -> "WechatAbnormalRefundResolvedOffline".equals(ae.command())
                             && ref.id().equals(ae.targetId())));
 
@@ -1658,11 +1659,8 @@ public final class WechatVerification {
             }
             try {
                 var realBlobs = new LocalBlobStore(blobDir);
-                var failOnceUow = new UnitOfWork() {
-                    @Override
-                    public <T> T readOnly(Function<ReadRepository, T> work) {
-                        return f.db.readOnly(work);
-                    }
+                var failOnceUow = new com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork.DelegatingUnitOfWork(
+                        f.db) {
                     @Override
                     public <T> T transact(Function<Repository, T> work) {
                         return f.db.transact(tx -> {

@@ -17,7 +17,6 @@ import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
-import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
@@ -28,13 +27,9 @@ import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.operations.model.aggregate.Appointment;
-import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
-import com.yifulu.market.domain.operations.model.aggregate.Evidence;
-import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
-import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentVoucher;
@@ -94,12 +89,12 @@ class AggregateAdapterRegistryUnitTest {
     }
 
     @Test
-    void registryCoversAll38AggregatesWithZeroDuplicatesAndDirectLookup() {
+    void registryCoversAll33AggregatesWithZeroDuplicatesAndDirectLookup() {
         AdapterFixture fixture = newFixture();
         AggregateAdapterRegistry registry = fixture.registry();
 
-        assertEquals(38, RelationalAggregateTable.values().length);
-        assertEquals(38, registry.registeredTypes().size());
+        assertEquals(33, RelationalAggregateTable.values().length);
+        assertEquals(33, registry.registeredTypes().size());
 
         Set<Class<? extends Aggregate>> seen = new HashSet<>();
         for (SubdomainAggregateAdapter adapter : fixture.allAdapters()) {
@@ -108,7 +103,7 @@ class AggregateAdapterRegistryUnitTest {
                 assertSame(adapter, registry.adapterFor(type));
             }
         }
-        assertEquals(38, seen.size());
+        assertEquals(33, seen.size());
         for (RelationalAggregateTable table : RelationalAggregateTable.values()) {
             assertTrue(registry.registeredTypes().contains(table.aggregateClass()),
                     "Missing registration for " + table.aggregateClass().getSimpleName());
@@ -166,14 +161,9 @@ class AggregateAdapterRegistryUnitTest {
 
         assertEquals(
                 Set.of(
-                        Session.class,
-                        Evidence.class,
-                        ReviewRecord.class,
                         Reconciliation.class,
                         CommandReceipt.class,
                         OutboxEvent.class,
-                        InboxEntry.class,
-                        AuditEntry.class,
                         SchedulerLease.class),
                 fixture.operationsInfrastructure().supportedTypes());
     }
@@ -182,10 +172,7 @@ class AggregateAdapterRegistryUnitTest {
     void infrastructureRecordsAreCleanlyIsolatedInOperationsInfrastructureAdapter() {
         AdapterFixture fixture = newFixture();
         Set<Class<? extends Aggregate>> infraTypes = Set.of(
-                Session.class,
-                AuditEntry.class,
                 OutboxEvent.class,
-                InboxEntry.class,
                 CommandReceipt.class,
                 SchedulerLease.class);
 
@@ -221,7 +208,7 @@ class AggregateAdapterRegistryUnitTest {
                         fixture.tradePayment(),
                         fixture.fulfillmentInvoice())));
         assertTrue(missingEx.getMessage().contains("Missing aggregate adapter registrations"));
-        assertTrue(missingEx.getMessage().contains("Session"));
+        assertTrue(missingEx.getMessage().contains("OutboxEvent"));
 
         // Duplicate aggregate type registration
         IllegalStateException dupEx = assertThrows(
@@ -323,7 +310,7 @@ class AggregateAdapterRegistryUnitTest {
         var catalogInventory = new CatalogInventoryAggregateAdapter(batchHydrator);
         var tradePayment = new TradePaymentAggregateAdapter(tx, crypto, clock, batchHydrator);
         var fulfillmentInvoice = new FulfillmentInvoiceAggregateAdapter(tx, crypto, batchHydrator);
-        var operationsInfrastructure = new OperationsInfrastructureAdapter(tx, crypto, clock, batchHydrator);
+        var operationsInfrastructure = new OperationsInfrastructureAdapter(tx, crypto, batchHydrator);
         var registry = new AggregateAdapterRegistry(List.of(
                 identityMerchant,
                 catalogInventory,

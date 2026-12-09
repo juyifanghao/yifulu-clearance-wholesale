@@ -107,7 +107,7 @@ class CommandReceiptQueryContractTest {
         String orderId = String.valueOf(((Map<?, ?>) json(placedResp).get("data")).get("id"));
 
         int auditsBefore = f.db
-                .readOnly(tx -> tx.query(AuditEntry.class, new Repository.Query(null, null, null, null, 500))).size();
+                .readOnly(tx -> f.s.auditLogStore().listKeyset(null, null, 200).items().size());
         int ordersBefore = f.db
                 .readOnly(tx -> tx.query(TradeOrder.class, new Repository.Query(null, null, null, null, 100))).size();
 
@@ -146,7 +146,7 @@ class CommandReceiptQueryContractTest {
 
         // Strictly read-only: zero new orders, zero new audit entries
         int auditsAfter = f.db
-                .readOnly(tx -> tx.query(AuditEntry.class, new Repository.Query(null, null, null, null, 500))).size();
+                .readOnly(tx -> f.s.auditLogStore().listKeyset(null, null, 200).items().size());
         int ordersAfter = f.db
                 .readOnly(tx -> tx.query(TradeOrder.class, new Repository.Query(null, null, null, null, 100))).size();
         assertEquals(auditsBefore, auditsAfter);

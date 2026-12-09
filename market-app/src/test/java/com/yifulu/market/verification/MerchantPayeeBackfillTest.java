@@ -180,9 +180,9 @@ class MerchantPayeeBackfillTest {
     private static Merchant applyNewMerchant(UnitOfWork uow, Harness h, Actor applicant, String legalName) {
         String evidenceId = "ev_qual_" + UUID.randomUUID().toString().replace("-", "");
         uow.transact(tx -> {
-            tx.save(new Evidence(
+            ((com.yifulu.market.domain.shared.InfraStoreProvider) uow).evidenceStore().append(new Evidence(
                     evidenceId, 0, applicant.userId(), "image/png", "sha_" + evidenceId, 128,
-                    "blob/" + evidenceId, "QUALIFICATION", FIXED_NOW), -1);
+                    "blob/" + evidenceId, "QUALIFICATION", FIXED_NOW));
             return null;
         });
         return h.merchantCases().apply(
@@ -215,7 +215,7 @@ class MerchantPayeeBackfillTest {
                     tx -> tx.claimOwner("merchantPayee", payeeKey(h.security(), "demo-payee-yifulu-self"))));
 
             var candidate = applyNewMerchant(uow, h, APPLICANT_A, "仿冒自营结算户三方商行");
-            int reviewsBefore = uow.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all())).size();
+            int reviewsBefore = uow.allReviewRecords().size();
             int eventsBefore = uow.readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all())).size();
 
             // 精确匹配、大小写变体、前后空白变体必须全部返回 409 UNIQUE_CLAIM_CONFLICT
@@ -236,8 +236,7 @@ class MerchantPayeeBackfillTest {
             assertEquals("", unchanged.payeeRef());
             assertEquals(0L, unchanged.version());
             assertTrue(uow.readOnly(tx -> tx.find(Storefront.class, candidate.id())).isEmpty());
-            assertEquals(reviewsBefore,
-                    uow.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all())).size());
+            assertEquals(reviewsBefore, uow.allReviewRecords().size());
             assertEquals(eventsBefore, uow.readOnly(tx -> tx.query(OutboxEvent.class, Repository.Query.all())).size());
 
             // 更换独立收款户后可正常审批，且同时落盘历史回填占位与索引版本标记
@@ -789,8 +788,7 @@ class MerchantPayeeBackfillTest {
                     assertTrue(uow.readOnly(tx -> tx.find(Storefront.class, loserId)).isEmpty());
                     assertEquals(
                             0,
-                            uow.readOnly(tx -> tx.query(
-                                    ReviewRecord.class, new Repository.Query(null, loserId, null, null, 20))).size());
+                            uow.reviewRecordStore().listKeyset(loserId, null, null, null, 20).items().size());
                     assertEquals(
                             List.of("MerchantApplicationSubmitted"),
                             uow.readOnly(tx -> tx.query(
@@ -933,13 +931,14 @@ class MerchantPayeeBackfillTest {
         return data.get("id").toString();
     }
 
-    private static final class CountingMerchantQueryUnitOfWork implements UnitOfWork {
+    private static final class CountingMerchantQueryUnitOfWork extends MemoryUnitOfWork.DelegatingUnitOfWork {
         private final UnitOfWork delegate;
         private final AtomicInteger merchantQueries;
         private final AtomicInteger writeTransactions;
 
         private CountingMerchantQueryUnitOfWork(
                 UnitOfWork delegate, AtomicInteger merchantQueries, AtomicInteger writeTransactions) {
+            super(delegate);
             this.delegate = delegate;
             this.merchantQueries = merchantQueries;
             this.writeTransactions = writeTransactions;

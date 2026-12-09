@@ -27,7 +27,7 @@ public class StableReceiptTypeTest {
             assertEquals("LegacyTradeFact", receipt.resultType());
             assertEquals(support.security.hash(fixture.json.encode(payload)), receipt.fingerprint());
             fixture.db.readOnly(tx -> {
-                assertTrue(tx.query(AuditEntry.class, Repository.Query.all()).stream()
+                assertTrue(fixture.s.auditLogStore().listKeyset(null, null, 200).items().stream()
                         .anyMatch(entry -> entry.command().equals("FrozenCommand")
                                 && entry.targetType().equals("LegacyTradeFact")));
                 assertTrue(tx.query(OutboxEvent.class, Repository.Query.all()).stream()

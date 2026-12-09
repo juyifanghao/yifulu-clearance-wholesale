@@ -142,8 +142,9 @@ class CommandRequestContractTest {
             String token = tokens.computeIfAbsent(actor, a -> {
                 String issued = f.s.security.token();
                 f.db.transact(tx -> {
-                    tx.save(new Session(f.s.security.hash(issued), 0, a.userId(), f.time.instant().plusSeconds(900),
-                            false), -1);
+                    f.s.userSessionStore().insert(
+                            new Session(f.s.security.hash(issued), 0, a.userId(), f.time.instant().plusSeconds(900),
+                                    false));
                     return null;
                 });
                 return issued;

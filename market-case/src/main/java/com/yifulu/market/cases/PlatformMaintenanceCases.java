@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.valobj.AuditAction;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -39,14 +40,21 @@ public final class PlatformMaintenanceCases {
 
     private final ActorAuthorization authorization;
     private final CaseRuntime runtime;
+    private final AuditLogStore auditLogs;
 
     public PlatformMaintenanceCases(CaseSupport support) {
-        this(support, support);
+        this(support, support, Objects.requireNonNull(support, "support").auditLogStore());
     }
 
     public PlatformMaintenanceCases(ActorAuthorization authorization, CaseRuntime runtime) {
+        this(authorization, runtime, Objects.requireNonNull(runtime, "runtime").auditLogStore());
+    }
+
+    public PlatformMaintenanceCases(
+            ActorAuthorization authorization, CaseRuntime runtime, AuditLogStore auditLogs) {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.auditLogs = Objects.requireNonNull(auditLogs, "auditLogs");
     }
 
     public void requireAdministrator(Actor actor) {
@@ -70,7 +78,7 @@ public final class PlatformMaintenanceCases {
         long remainingUnencrypted = encryptionStatus.unencryptedCount();
         long remainingStaleKey = encryptionStatus.staleKeyCount();
         runtime.uow().transact(tx -> {
-            tx.save(new AuditEntry(
+            auditLogs.append(new AuditEntry(
                     runtime.id("audit"),
                     0,
                     actor.userId(),
@@ -81,7 +89,7 @@ public final class PlatformMaintenanceCases {
                     "batchLimit=" + batchLimit + ",reencrypted=" + reencrypted
                             + ",remainingUnencrypted=" + remainingUnencrypted
                             + ",remainingStaleKey=" + remainingStaleKey,
-                    runtime.now()), -1);
+                    runtime.now()));
             return null;
         });
         runtime.log().info("security.pii.reencrypted", Map.of(

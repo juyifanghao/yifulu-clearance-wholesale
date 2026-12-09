@@ -1,5 +1,6 @@
 package com.yifulu.market.cases;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.shared.Repository;
@@ -33,6 +34,7 @@ public final class ReliabilityJobs {
     private final EventJournal eventJournal;
     private final CaseRuntime runtime;
     private final PaymentCases payments;
+    private final InboxStore inboxStore;
     private final Consumer<OutboxEvent> beforeDelivery;
     private final JobLeaseCoordinator leaseCoordinator;
     private final Duration leaseTtl;
@@ -62,6 +64,15 @@ public final class ReliabilityJobs {
             EventJournal eventJournal,
             CaseRuntime runtime,
             PaymentCases payments,
+            InboxStore inboxStore) {
+        this(eventJournal, runtime, payments, inboxStore, ignoredEvent -> {
+        }, JobLeaseCoordinator.DEFAULT_TTL);
+    }
+
+    public ReliabilityJobs(
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            PaymentCases payments,
             Consumer<OutboxEvent> beforeDelivery) {
         this(eventJournal, runtime, payments, beforeDelivery, JobLeaseCoordinator.DEFAULT_TTL);
     }
@@ -72,9 +83,21 @@ public final class ReliabilityJobs {
             PaymentCases payments,
             Consumer<OutboxEvent> beforeDelivery,
             Duration leaseTtl) {
+        this(eventJournal, runtime, payments, Objects.requireNonNull(runtime, "runtime").inboxStore(),
+                beforeDelivery, leaseTtl);
+    }
+
+    public ReliabilityJobs(
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            PaymentCases payments,
+            InboxStore inboxStore,
+            Consumer<OutboxEvent> beforeDelivery,
+            Duration leaseTtl) {
         this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.payments = payments;
+        this.inboxStore = Objects.requireNonNull(inboxStore, "inboxStore");
         this.beforeDelivery = beforeDelivery;
         this.leaseCoordinator = new JobLeaseCoordinator(this.runtime);
         this.leaseTtl = Objects.requireNonNull(leaseTtl, "leaseTtl");
@@ -112,10 +135,9 @@ public final class ReliabilityJobs {
                                 .ifPresent(merchant -> recipients.add(merchant.ownerId()));
                     for (String user : recipients) {
                         String inboxId = runtime.security().hash(outboxEvent.id() + ":" + user);
-                        if (tx.findForUpdate(InboxEntry.class, inboxId).isEmpty())
-                            tx.save(new InboxEntry(inboxId, 0, user, outboxEvent.merchantId(), outboxEvent.eventType(),
-                                    outboxEvent.aggregateId(),
-                                    outboxEvent.occurredAt()), -1);
+                        inboxStore.appendIfAbsent(new InboxEntry(
+                                inboxId, 0, user, outboxEvent.merchantId(), outboxEvent.eventType(),
+                                outboxEvent.aggregateId(), outboxEvent.occurredAt()));
                     }
                     if (wechatShipping != null)
                         wechatShipping.enqueueFromOutbox(tx, outboxEvent);

@@ -653,12 +653,9 @@ class RelationalFoundationMySqlIT {
                 "updatedAt", anchor.now(),
                 "expectedVersion", 0L));
         params.put(sessPrefix + "selectById", Map.of("id", anchor.revokedSessionId()));
-        params.put(sessPrefix + "updateOptimistic", Map.of(
+        params.put(sessPrefix + "revokeById", Map.of(
                 "id", anchor.revokedSessionId(),
-                "expiresAt", anchor.now().plusHours(1),
-                "revoked", true,
-                "updatedAt", anchor.now(),
-                "expectedVersion", 0L));
+                "updatedAt", anchor.now()));
         params.put(sessPrefix + "revokeAllActiveAndExpiredByUserId",
                 Map.of("userId", anchor.userId(), "updatedAt", anchor.now()));
         params.put(sessPrefix + "deleteExpiredBefore",
@@ -683,7 +680,7 @@ class RelationalFoundationMySqlIT {
         assertEquals("PRIMARY",
                 report.requireStatement(sessPrefix + "selectById").tablePlans().get(0).key());
         assertEquals("PRIMARY",
-                report.requireStatement(sessPrefix + "updateOptimistic").tablePlans().get(0).key());
+                report.requireStatement(sessPrefix + "revokeById").tablePlans().get(0).key());
         assertEquals("ix_user_session_user_active",
                 report.requireStatement(sessPrefix + "revokeAllActiveAndExpiredByUserId").tablePlans().get(0).key());
         assertEquals("ix_user_session_expires",

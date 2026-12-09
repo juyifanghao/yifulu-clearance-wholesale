@@ -43,11 +43,21 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
+import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserSessionStore;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogStore;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceStore;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisInboxStore;
+import com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordDao;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.trigger.CommandCatalog;
@@ -131,6 +141,11 @@ class SpringDiAssemblyTest {
                     Codec.class,
                     SecurityPort.class,
                     CatalogUnitOfWork.class,
+                    AuditLogStore.class,
+                    InboxStore.class,
+                    EvidenceStore.class,
+                    ReviewRecordStore.class,
+                    UserSessionStore.class,
                     BlobPort.class,
                     WechatPayPort.class,
                     WechatShippingPort.class,
@@ -203,6 +218,13 @@ class SpringDiAssemblyTest {
             assertSame(sessionFactory, uow.sessionFactory());
             assertSame(sessionTemplate, uow.sqlSessionTemplate());
             assertSame(txManager, uow.transactionManager());
+
+            // 5 张 A1 纯基础设施表直连 Spring SqlSessionTemplate 端口 Bean 一等装配
+            assertInstanceOf(MyBatisAuditLogStore.class, ctx.getBean(AuditLogStore.class));
+            assertInstanceOf(MyBatisInboxStore.class, ctx.getBean(InboxStore.class));
+            assertInstanceOf(MyBatisEvidenceStore.class, ctx.getBean(EvidenceStore.class));
+            assertInstanceOf(ReviewRecordDao.class, ctx.getBean(ReviewRecordStore.class));
+            assertInstanceOf(MyBatisUserSessionStore.class, ctx.getBean(UserSessionStore.class));
         }
     }
 

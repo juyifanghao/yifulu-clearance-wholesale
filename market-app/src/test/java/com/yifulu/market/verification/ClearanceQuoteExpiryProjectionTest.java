@@ -202,8 +202,9 @@ class ClearanceQuoteExpiryProjectionTest {
             String view, String scope, String merchantId) {
         String token = f.s.security.token();
         f.db.transact(tx -> {
-            tx.save(new Session(f.s.security.hash(token), 0, actor.userId(), f.time.instant().plusSeconds(3600), false),
-                    -1);
+            f.s.userSessionStore().insert(
+                    new Session(f.s.security.hash(token), 0, actor.userId(), f.time.instant().plusSeconds(3600),
+                            false));
             return null;
         });
         var query = new LinkedHashMap<String, String>();

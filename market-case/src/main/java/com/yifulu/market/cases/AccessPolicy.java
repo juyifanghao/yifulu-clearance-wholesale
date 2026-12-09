@@ -266,7 +266,11 @@ public final class AccessPolicy {
     }
 
     public void owner(Actor actor, Aggregate value) {
-        require(value.ownerId().equals(actor.userId()), CommonErrorCode.NOT_FOUND);
+        owner(actor, value.ownerId());
+    }
+
+    public void owner(Actor actor, String ownerId) {
+        require(ownerId != null && ownerId.equals(actor.userId()), CommonErrorCode.NOT_FOUND);
     }
 
     private List<RoleBinding> activeBindings(ReadRepository tx, String userId, String scopeType, String scopeId) {

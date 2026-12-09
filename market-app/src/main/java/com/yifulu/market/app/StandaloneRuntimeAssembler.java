@@ -33,7 +33,13 @@ import com.yifulu.market.cases.WechatPaymentCases;
 import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
+import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory;
@@ -101,10 +107,18 @@ final class StandaloneRuntimeAssembler {
 
             var settings = MarketRuntimeConfig.buildSettings(env, live);
             var access = new AccessPolicy(clock);
-            CaseRuntime runtime = new DefaultCaseRuntime(uow, codec, security, clock, settings, access, log);
+            InfraStoreProvider infraStores = resolveInfraStores(uow);
+            AuditLogStore auditLogs = infraStores.auditLogStore();
+            InboxStore inboxStore = infraStores.inboxStore();
+            EvidenceStore evidenceStore = infraStores.evidenceStore();
+            ReviewRecordStore reviewRecords = infraStores.reviewRecordStore();
+            UserSessionStore userSessions = infraStores.userSessionStore();
+            CaseRuntime runtime = new DefaultCaseRuntime(
+                    uow, codec, security, clock, settings, access, log,
+                    auditLogs, inboxStore, evidenceStore, reviewRecords, userSessions);
             ActorAuthorization actorAuth = new DefaultActorAuthorization(access);
-            EventJournal journal = new DefaultEventJournal(runtime);
-            CommandKernel kernel = new DefaultCommandKernel(runtime, actorAuth);
+            EventJournal journal = new DefaultEventJournal(runtime, reviewRecords);
+            CommandKernel kernel = new DefaultCommandKernel(runtime, actorAuth, auditLogs);
 
             var authorization = new AuthorizationCases(kernel, actorAuth, journal, runtime);
             var identity = new IdentityCases(
@@ -113,7 +127,8 @@ final class StandaloneRuntimeAssembler {
                     journal,
                     runtime,
                     new WechatIdentityAdapter(env.get("WECHAT_APP_ID"), env.get("WECHAT_APP_SECRET"), codec),
-                    authorization);
+                    authorization,
+                    userSessions);
             MarketRuntimeConfig.bootstrapIdentityAndRoles(env, identity, authorization);
 
             WechatPayPort gateway = wechatSimulator
@@ -134,10 +149,11 @@ final class StandaloneRuntimeAssembler {
                     kernel, actorAuth, journal, runtime, gateway, TransactionalPaymentReservationRepository::new);
             var afterSales = new AfterSalesCases(
                     kernel, actorAuth, journal, runtime, TransactionalPaymentReservationRepository::new);
-            var jobs = new ReliabilityJobs(journal, runtime, payments);
+            var jobs = new ReliabilityJobs(journal, runtime, payments, inboxStore);
             jobs.attachWechatShipping(wechatShipping);
             var wechat = wechatSimulator || Boolean.parseBoolean(env.getOrDefault("WECHAT_PAY_ENABLED", "false"))
-                    ? new WechatPaymentCases(kernel, actorAuth, journal, runtime, payments, afterSales, gateway)
+                    ? new WechatPaymentCases(kernel, actorAuth, journal, runtime, payments, afterSales, gateway,
+                            auditLogs)
                     : null;
 
             var merchant = new MerchantOnboardingCases(kernel, actorAuth, journal, runtime, authorization);
@@ -149,14 +165,14 @@ final class StandaloneRuntimeAssembler {
             var appointments = new AppointmentCases(kernel, actorAuth, journal, runtime);
             var checkout = new CheckoutCases(
                     kernel, actorAuth, journal, runtime, TransactionalCheckoutStockRepository::new);
-            var suppliers = new SupplierCases(kernel, actorAuth, journal, runtime);
+            var suppliers = new SupplierCases(kernel, actorAuth, journal, runtime, auditLogs);
             var fulfillment = new FulfillmentCases(
                     kernel, actorAuth, journal, runtime, TransactionalShipmentRecordingRepository::new);
-            var evidence = new EvidenceCases(kernel, actorAuth, runtime, blobStore);
+            var evidence = new EvidenceCases(kernel, actorAuth, runtime, blobStore, evidenceStore);
             var reconciliation = new ReconciliationCases(kernel, actorAuth, journal, runtime);
-            var maintenance = new PlatformMaintenanceCases(actorAuth, runtime);
+            var maintenance = new PlatformMaintenanceCases(actorAuth, runtime, auditLogs);
             var invoices = new InvoiceCases(kernel, actorAuth, journal, runtime);
-            var queries = new QueryFacade(actorAuth, runtime, uow);
+            var queries = new QueryFacade(actorAuth, runtime, uow, auditLogs, inboxStore, reviewRecords);
 
             var commandCatalog = CommandCatalog.standard(
                     actorAuth, runtime, merchant, listing, inventory, cart, quotations, appointments,
@@ -190,5 +206,13 @@ final class StandaloneRuntimeAssembler {
         }
         throw new IllegalArgumentException(
                 "STORE_BACKEND=mysql-v2 requires a relational CatalogUnitOfWork (boot via MarketApplication / RelationalEngineFactory)");
+    }
+
+    private static InfraStoreProvider resolveInfraStores(CatalogUnitOfWork uow) {
+        if (uow instanceof InfraStoreProvider provider) {
+            return provider;
+        }
+        throw new IllegalArgumentException(
+                "CatalogUnitOfWork must implement InfraStoreProvider to wire typed A1 infrastructure stores");
     }
 }

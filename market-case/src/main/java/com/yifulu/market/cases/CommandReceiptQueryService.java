@@ -86,7 +86,7 @@ public final class CommandReceiptQueryService {
 
     private record Entry(
             String internalCommand,
-            Class<? extends Aggregate> resultType,
+            Class<?> resultType,
             AuthMode authMode,
             Set<String> platformPermissions,
             Set<String> merchantPermissions) {}
@@ -144,15 +144,16 @@ public final class CommandReceiptQueryService {
                 throw new BusinessException(CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
             }
 
-            Aggregate committed = runtime.codec().decodeReceipt(prior.resultJson(), entry.resultType());
+            Object committed = runtime.codec().decodeReceipt(prior.resultJson(), entry.resultType());
             verifyCommittedAuthority(tx, actor, entry, committed);
 
-            String state = committed.state();
+            String resultId = extractResultId(committed);
+            String state = committed instanceof Aggregate agg ? agg.state() : "";
             return buildResponse(
                     ReceiptStatus.COMMITTED,
                     command,
                     idempotencyKey,
-                    committed.id(),
+                    resultId,
                     prior.resultType(),
                     state == null || state.isBlank() ? null : state,
                     prior.createdAt(),
@@ -215,21 +216,38 @@ public final class CommandReceiptQueryService {
         }
     }
 
-    private void verifyCommittedAuthority(ReadRepository tx, Actor actor, Entry entry, Aggregate committed) {
+    private void verifyCommittedAuthority(ReadRepository tx, Actor actor, Entry entry, Object committed) {
+        if (entry.authMode() == AuthMode.EVIDENCE) {
+            verifyEvidenceAuthority(tx, actor, committed);
+            return;
+        }
+        if (!(committed instanceof Aggregate aggregate)) {
+            throw new BusinessException(CommonErrorCode.FORBIDDEN);
+        }
         switch (entry.authMode()) {
-            case SELF -> verifySelfAuthority(actor, committed);
+            case SELF -> verifySelfAuthority(actor, aggregate);
             case PLATFORM_ADMIN -> authorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN);
             case PLATFORM_ANY -> authorization.platformAny(tx, actor, entry.platformPermissions());
-            case MERCHANT_ANY -> verifyMerchantAnyAuthority(tx, actor, entry, committed);
-            case SUPPLIER_MEMBER -> verifySupplierMemberAuthority(tx, actor, committed);
-            case OWNER_OR_MERCHANT_ANY -> verifyOwnerOrMerchantAuthority(tx, actor, entry, committed);
-            case MERCHANT_OR_PLATFORM -> verifyMerchantOrPlatformAuthority(tx, actor, entry, committed);
-            case MERCHANT_OR_SUPPLIER -> verifyMerchantOrSupplierAuthority(tx, actor, entry, committed);
-            case ROLE_SCOPE -> verifyRoleScopeAuthority(tx, actor, committed);
+            case MERCHANT_ANY -> verifyMerchantAnyAuthority(tx, actor, entry, aggregate);
+            case SUPPLIER_MEMBER -> verifySupplierMemberAuthority(tx, actor, aggregate);
+            case OWNER_OR_MERCHANT_ANY -> verifyOwnerOrMerchantAuthority(tx, actor, entry, aggregate);
+            case MERCHANT_OR_PLATFORM -> verifyMerchantOrPlatformAuthority(tx, actor, entry, aggregate);
+            case MERCHANT_OR_SUPPLIER -> verifyMerchantOrSupplierAuthority(tx, actor, entry, aggregate);
+            case ROLE_SCOPE -> verifyRoleScopeAuthority(tx, actor, aggregate);
             case LISTING_REVIEW, LISTING_SUSPEND, LISTING_RESUBMIT ->
-                verifyListingAuthority(tx, actor, entry.authMode(), committed);
+                verifyListingAuthority(tx, actor, entry.authMode(), aggregate);
             case EVIDENCE -> verifyEvidenceAuthority(tx, actor, committed);
         }
+    }
+
+    private static String extractResultId(Object committed) {
+        if (committed instanceof Aggregate aggregate) {
+            return aggregate.id();
+        }
+        if (committed instanceof Evidence evidence) {
+            return evidence.id();
+        }
+        throw new BusinessException(CommonErrorCode.FORBIDDEN);
     }
 
     private void verifySelfAuthority(Actor actor, Aggregate committed) {
@@ -319,11 +337,11 @@ public final class CommandReceiptQueryService {
         authorization.merchant(tx, actor, listing.merchantId(), merchantPerm);
     }
 
-    private void verifyEvidenceAuthority(ReadRepository tx, Actor actor, Aggregate committed) {
+    private void verifyEvidenceAuthority(ReadRepository tx, Actor actor, Object committed) {
         if (!(committed instanceof Evidence evidence)) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }
-        authorization.owner(actor, evidence);
+        authorization.owner(actor, evidence.ownerId());
         if (evidence.purposeEnum() == EvidencePurpose.WAREHOUSE_RECEIPT) {
             authorization.platform(tx, actor, PermissionCatalog.PLATFORM_AFTERSALES_DECIDE);
         } else if (evidence.purposeEnum() == EvidencePurpose.INVOICE) {
@@ -439,7 +457,7 @@ public final class CommandReceiptQueryService {
     private static void registerMode(
             Map<String, Entry> map,
             CommandId cmd,
-            Class<? extends Aggregate> type,
+            Class<?> type,
             AuthMode mode,
             Set<String> merchantPerms) {
         register(map, cmd, new Entry(cmd.receiptAction(), type, mode, Set.of(), merchantPerms));

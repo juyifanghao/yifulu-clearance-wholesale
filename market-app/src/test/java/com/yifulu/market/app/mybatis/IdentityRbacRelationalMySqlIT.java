@@ -10,7 +10,7 @@ import com.yifulu.market.app.mybatis.identity.IdentityRbacSeedHelper;
 import com.yifulu.market.app.mybatis.identity.SqlCountingDataSource;
 import com.yifulu.market.domain.identity.adapter.repository.RbacRelationalRepository;
 import com.yifulu.market.domain.identity.adapter.repository.RelationalAccessContext;
-import com.yifulu.market.domain.identity.adapter.repository.SessionRelationalRepository;
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserAccountRelationalRepository;
 import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
@@ -31,7 +31,7 @@ import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
 import com.yifulu.market.infrastructure.mybatis.identity.IdentityMyBatisSupport;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisRbacRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.identity.MyBatisSessionRelationalRepository;
+import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserSessionStore;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserAccountRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.identity.RbacMapper;
 import com.yifulu.market.infrastructure.mybatis.identity.UserAccountMapper;
@@ -130,8 +130,8 @@ class IdentityRbacRelationalMySqlIT {
 
                 UserAccountRelationalRepository userRepo = new MyBatisUserAccountRelationalRepository(
                         sessionFactory, crypto, fixedClock);
-                SessionRelationalRepository sessionRepo = new MyBatisSessionRelationalRepository(
-                        sessionFactory, fixedClock);
+                UserSessionStore sessionStore = new MyBatisUserSessionStore(
+                        new org.mybatis.spring.SqlSessionTemplate(sessionFactory), fixedClock);
                 RbacRelationalRepository rbacRepo = new MyBatisRbacRelationalRepository(
                         sessionFactory, crypto, fixedClock);
 
@@ -144,8 +144,8 @@ class IdentityRbacRelationalMySqlIT {
                 // 3) UserAccount 全量读写、盲索引、分页、乐观锁、唯一约束受控错误码、AAD 跨行防搬运
                 verifyUserAccountRoundTripOptimisticLockAndAad(rawPool, userRepo);
 
-                // 4) Session 点查、乐观锁、revokeAllActiveAndExpiredByUserId（ACTIVE + EXPIRED -> REVOKED）与过期清理
-                verifySessionLifecycleAndRevokeAll(sessionRepo);
+                // 4) Session 点查、无乐观锁直接吊销、revokeAllByUserId（ACTIVE + EXPIRED -> REVOKED）与过期清理
+                verifySessionLifecycleAndRevokeAll(sessionStore);
 
                 // 5) RoleDefinition（含空权限集）、RoleBinding、PermissionRevision 8 线程并发自增
                 verifyRoleDefinitionBindingAndConcurrentRevision(rbacRepo, anchors);
@@ -275,12 +275,9 @@ class IdentityRbacRelationalMySqlIT {
                 "expectedVersion", 0L));
 
         sampleParams.put(sessionPrefix + "selectById", Map.of("id", anchors.sampleSessionId()));
-        sampleParams.put(sessionPrefix + "updateOptimistic", Map.of(
+        sampleParams.put(sessionPrefix + "revokeById", Map.of(
                 "id", anchors.sampleSessionId(),
-                "expiresAt", anchors.anchorTime().plusHours(8),
-                "revoked", true,
-                "updatedAt", anchors.anchorTime(),
-                "expectedVersion", 0L));
+                "updatedAt", anchors.anchorTime()));
         sampleParams.put(sessionPrefix + "revokeAllActiveAndExpiredByUserId", Map.of(
                 "userId", "u_bg_001",
                 "updatedAt", anchors.anchorTime()));
@@ -409,7 +406,7 @@ class IdentityRbacRelationalMySqlIT {
         assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, aadEx.errorCode());
     }
 
-    private static void verifySessionLifecycleAndRevokeAll(SessionRelationalRepository sessionRepo) {
+    private static void verifySessionLifecycleAndRevokeAll(UserSessionStore sessionStore) {
         String activeTokenHash = sha256HexPlaceholder("aa", 1);
         String expiredTokenHash = sha256HexPlaceholder("bb", 2);
         String alreadyRevokedHash = sha256HexPlaceholder("cc", 3);
@@ -424,51 +421,50 @@ class IdentityRbacRelationalMySqlIT {
                 ANCHOR_NOW.plusSeconds(8 * 3600),
                 false);
 
-        sessionRepo.insert(active);
-        sessionRepo.insert(expired);
-        sessionRepo.insert(alreadyRevoked);
-        sessionRepo.insert(otherUser);
-        sessionRepo.insert(otherUserActive);
+        sessionStore.insert(active);
+        sessionStore.insert(expired);
+        sessionStore.insert(alreadyRevoked);
+        sessionStore.insert(otherUser);
+        sessionStore.insert(otherUserActive);
 
-        // 点查与乐观锁校验（SHA-256 tokenHash 恰好 64 字符；短 ID 与 userId 同步验证首尾空白归一化）
-        Session loadedOther = sessionRepo.findByTokenHash(otherUserTokenHash).orElseThrow();
+        // 点查与无乐观锁直接幂等吊销（SHA-256 tokenHash 恰好 64 字符；短 ID 与 userId 同步验证首尾空白归一化）
+        Session loadedOther = sessionStore.findById(otherUserTokenHash).orElseThrow();
         assertEquals("u_bg_202", loadedOther.ownerId());
         assertFalse(loadedOther.revoked());
         Session shortPaddedSession = new Session("sess_short_pad", 0L, "u_bg_202", ANCHOR_NOW.plusSeconds(3600), false);
-        sessionRepo.insert(shortPaddedSession);
-        assertEquals("sess_short_pad", sessionRepo.findById("  sess_short_pad  ").orElseThrow().id());
-        Session updatedOther = sessionRepo.updateWithOptimisticLock(loadedOther.revoke(), 0L);
-        assertEquals(1L, updatedOther.version());
-        assertTrue(updatedOther.revoked());
-        BusinessException staleSessionEx = assertThrows(BusinessException.class,
-                () -> sessionRepo.updateWithOptimisticLock(loadedOther.revoke(), 0L));
-        assertEquals(CommonErrorCode.VERSION_CONFLICT.code(), staleSessionEx.code());
+        sessionStore.insert(shortPaddedSession);
+        assertEquals("sess_short_pad", sessionStore.findById("  sess_short_pad  ").orElseThrow().id());
+        assertTrue(sessionStore.revokeById(otherUserTokenHash));
+        Session revokedOther = sessionStore.findById(otherUserTokenHash).orElseThrow();
+        assertEquals(1L, revokedOther.version());
+        assertTrue(revokedOther.revoked());
+        assertFalse(sessionStore.revokeById(otherUserTokenHash), "重复吊销已吊销会话应幂等返回 false");
 
-        // revokeAllActiveAndExpiredByUserId（含首尾空白归一化）：将 u_bg_201 的 ACTIVE + EXPIRED 共 2 条全部推进为 REVOKED 且 version+1
-        int revokedCount = sessionRepo.revokeAllActiveAndExpiredByUserId("  u_bg_201  ");
+        // revokeAllByUserId（含首尾空白归一化）：将 u_bg_201 的 ACTIVE + EXPIRED 共 2 条全部推进为 REVOKED 且 version+1
+        int revokedCount = sessionStore.revokeAllByUserId("  u_bg_201  ");
         assertEquals(2, revokedCount, "必须同时吊销 ACTIVE 与已自然过期的 EXPIRED 会话");
 
-        Session activeAfter = sessionRepo.findById(activeTokenHash).orElseThrow();
+        Session activeAfter = sessionStore.findById(activeTokenHash).orElseThrow();
         assertTrue(activeAfter.revoked());
         assertEquals(1L, activeAfter.version());
 
-        Session expiredAfter = sessionRepo.findById(expiredTokenHash).orElseThrow();
+        Session expiredAfter = sessionStore.findById(expiredTokenHash).orElseThrow();
         assertTrue(expiredAfter.revoked(), "已自然过期的 EXPIRED 会话也必须持久化推进至 REVOKED");
         assertEquals(1L, expiredAfter.version());
 
-        Session alreadyRevokedAfter = sessionRepo.findById(alreadyRevokedHash).orElseThrow();
+        Session alreadyRevokedAfter = sessionStore.findById(alreadyRevokedHash).orElseThrow();
         assertEquals(2L, alreadyRevokedAfter.version(), "已吊销会话不应重复递增 version");
 
-        Session otherActiveAfter = sessionRepo.findById(otherUserActiveTokenHash).orElseThrow();
+        Session otherActiveAfter = sessionStore.findById(otherUserActiveTokenHash).orElseThrow();
         assertFalse(otherActiveAfter.revoked(), "吊销 u_bg_201 会话绝不可波及他人活跃会话");
         assertEquals(0L, otherActiveAfter.version());
 
         // 过期会话分批清理
         String veryOldTokenHash = sha256HexPlaceholder("ee", 5);
-        sessionRepo.insert(new Session(veryOldTokenHash, 0L, "u_bg_202", ANCHOR_NOW.minusSeconds(86400 * 30L), true));
-        int deleted = sessionRepo.deleteExpiredBefore(ANCHOR_NOW.minusSeconds(86400 * 10L), 50);
+        sessionStore.insert(new Session(veryOldTokenHash, 0L, "u_bg_202", ANCHOR_NOW.minusSeconds(86400 * 30L), true));
+        int deleted = sessionStore.deleteExpiredBefore(ANCHOR_NOW.minusSeconds(86400 * 10L), 50);
         assertEquals(1, deleted);
-        assertTrue(sessionRepo.findById(veryOldTokenHash).isEmpty());
+        assertTrue(sessionStore.findById(veryOldTokenHash).isEmpty());
     }
 
     private static void verifyRoleDefinitionBindingAndConcurrentRevision(

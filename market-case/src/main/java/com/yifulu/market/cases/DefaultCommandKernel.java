@@ -2,6 +2,7 @@ package com.yifulu.market.cases;
 
 import static com.yifulu.market.types.BusinessException.require;
 
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -45,10 +46,16 @@ public final class DefaultCommandKernel implements CommandKernel {
 
     private final CaseRuntime runtime;
     private final ActorAuthorization authorization;
+    private final AuditLogStore auditLogs;
 
     public DefaultCommandKernel(CaseRuntime runtime, ActorAuthorization authorization) {
+        this(runtime, authorization, Objects.requireNonNull(runtime, "runtime").auditLogStore());
+    }
+
+    public DefaultCommandKernel(CaseRuntime runtime, ActorAuthorization authorization, AuditLogStore auditLogs) {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.authorization = Objects.requireNonNull(authorization, "authorization");
+        this.auditLogs = Objects.requireNonNull(auditLogs, "auditLogs");
     }
 
     public static KernelOutcomeScope openCommandOutcomeScope() {
@@ -188,7 +195,7 @@ public final class DefaultCommandKernel implements CommandKernel {
     }
 
     @Override
-    public <T extends Aggregate> Optional<T> priorResult(ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
+    public <T> Optional<T> priorResult(ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
         return tx.find(CommandReceipt.class, receipt.id())
                 .map(prior -> replayReceipt(prior, receipt.fingerprint(), type));
     }
@@ -202,11 +209,27 @@ public final class DefaultCommandKernel implements CommandKernel {
             ReceiptIdentity receipt,
             Class<T> type,
             Function<Repository, T> action) {
+        return executeWithReceipt(tx, actor, command, key, receipt, type, Aggregate::id, Aggregate::merchantId, action);
+    }
+
+    @Override
+    public <T> T executeWithReceipt(
+            Repository tx,
+            Actor actor,
+            String command,
+            String key,
+            ReceiptIdentity receipt,
+            Class<T> type,
+            Function<T, String> idExtractor,
+            Function<T, String> merchantIdExtractor,
+            Function<Repository, T> action) {
         var prior = priorResult(tx, receipt, type);
         if (prior.isPresent()) {
             return prior.get();
         }
-        return executeAndRecord(tx, actor, command, runtime.security().hash(key), receipt, type, action);
+        return executeAndRecord(
+                tx, actor, command, runtime.security().hash(key), receipt, type, idExtractor, merchantIdExtractor,
+                action);
     }
 
     @Override
@@ -222,26 +245,41 @@ public final class DefaultCommandKernel implements CommandKernel {
             ReceiptIdentity receipt,
             Class<T> type,
             Function<Repository, T> action) {
+        return executeAndRecord(tx, actor, command, auditKey, receipt, type, Aggregate::id, Aggregate::merchantId,
+                action);
+    }
+
+    private <T> T executeAndRecord(
+            Repository tx,
+            Actor actor,
+            String command,
+            String auditKey,
+            ReceiptIdentity receipt,
+            Class<T> type,
+            Function<T, String> idExtractor,
+            Function<T, String> merchantIdExtractor,
+            Function<Repository, T> action) {
         T result = action.apply(tx);
+        String targetType = Aggregate.typeCode(type);
         tx.save(new CommandReceipt(
                 receipt.id(),
                 0,
                 actor.userId(),
                 command,
                 receipt.fingerprint(),
-                Aggregate.typeCode(type),
+                targetType,
                 runtime.codec().encode(result),
                 runtime.now()), -1);
-        tx.save(new AuditEntry(
+        auditLogs.append(new AuditEntry(
                 runtime.id("audit"),
                 0,
                 actor.userId(),
-                result.merchantId(),
+                merchantIdExtractor.apply(result),
                 command,
-                Aggregate.typeCode(type),
-                result.id(),
+                targetType,
+                idExtractor.apply(result),
                 auditKey,
-                runtime.now()), -1);
+                runtime.now()));
         return result;
     }
 
@@ -262,7 +300,7 @@ public final class DefaultCommandKernel implements CommandKernel {
         return committed;
     }
 
-    private <T extends Aggregate> T replayReceipt(CommandReceipt prior, String fingerprint, Class<T> type) {
+    private <T> T replayReceipt(CommandReceipt prior, String fingerprint, Class<T> type) {
         require(prior.fingerprint().equals(fingerprint), CommonErrorCode.IDEMPOTENCY_CONFLICT);
         require(prior.resultType().equals(Aggregate.typeCode(type)), CommonErrorCode.IDEMPOTENCY_TYPE_CONFLICT);
         return runtime.codec().decodeReceipt(prior.resultJson(), type);

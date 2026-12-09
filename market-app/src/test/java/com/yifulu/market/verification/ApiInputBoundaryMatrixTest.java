@@ -693,12 +693,12 @@ public class ApiInputBoundaryMatrixTest {
             return tokens.computeIfAbsent(actor, a -> {
                 String issued = f.s.security.token();
                 f.db.transact(tx -> {
-                    tx.save(new Session(
+                    f.s.userSessionStore().insert(new Session(
                             f.s.security.hash(issued),
                             0,
                             a.userId(),
                             f.time.instant().plusSeconds(7200),
-                            false), -1);
+                            false));
                     return null;
                 });
                 return issued;

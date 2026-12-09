@@ -30,9 +30,13 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
+import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
+import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -349,12 +353,44 @@ public final class MarketTestWorld implements AutoCloseable {
                 "wx-tx-test", "openid-test", p.amountCents(), "CNY", "SUCCESS", clock.instant());
     }
 
-    public <T extends Aggregate> T get(Class<T> type, String id) {
-        return db.transact(tx -> tx.get(type, id));
+    public <T> T get(Class<T> type, String id) {
+        if (type == Evidence.class) {
+            return type.cast(db.readOnly(tx -> s.evidenceStore().getById(id)));
+        }
+        if (type == AuditEntry.class) {
+            return type.cast(db.readOnly(tx -> s.auditLogStore().findById(id).orElseThrow()));
+        }
+        if (type == InboxEntry.class) {
+            return type.cast(db.readOnly(tx -> s.inboxStore().findById(id).orElseThrow()));
+        }
+        if (type == ReviewRecord.class) {
+            return type.cast(db.readOnly(tx -> s.reviewRecordStore().findById(id).orElseThrow()));
+        }
+        if (type == Session.class) {
+            return type.cast(db.readOnly(tx -> s.userSessionStore().findById(id).orElseThrow()));
+        }
+        return type.cast(db.transact(tx -> tx.get(type.asSubclass(Aggregate.class), id)));
     }
 
-    public <T extends Aggregate> long count(Class<T> type) {
-        return db.transact(tx -> tx.query(type, Repository.Query.all())).size();
+    public long count(Class<?> type) {
+        if (db instanceof MemoryUnitOfWork mem) {
+            if (type == AuditEntry.class) {
+                return mem.allAuditEntries().size();
+            }
+            if (type == InboxEntry.class) {
+                return mem.allInboxEntries().size();
+            }
+            if (type == Evidence.class) {
+                return mem.allEvidences().size();
+            }
+            if (type == ReviewRecord.class) {
+                return mem.allReviewRecords().size();
+            }
+            if (type == Session.class) {
+                return mem.allSessions().size();
+            }
+        }
+        return db.transact(tx -> tx.query(type.asSubclass(Aggregate.class), Repository.Query.all())).size();
     }
 
     @Override

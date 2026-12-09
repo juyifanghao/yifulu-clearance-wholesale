@@ -228,16 +228,10 @@ class TypeSafetyAndGatewayHardeningTest {
     void supplierRotateApiKeyAndWechatExecuteRefundLockActiveActorAndTargetAggregates(@TempDir Path tempDir) {
         var locks = new ArrayList<String>();
         try (var backing = new MemoryUnitOfWork()) {
-            UnitOfWork recordingUow = new UnitOfWork() {
+            UnitOfWork recordingUow = new MemoryUnitOfWork.DelegatingUnitOfWork(backing) {
                 @Override
                 public <T> T transact(java.util.function.Function<Repository, T> work) {
                     return backing.transact(tx -> work.apply(recordingRepository(tx, locks)));
-                }
-
-                @Override
-                public <T> T readOnly(
-                        java.util.function.Function<com.yifulu.market.domain.shared.ReadRepository, T> work) {
-                    return backing.readOnly(work);
                 }
             };
             var support = new CaseSupport(
@@ -269,8 +263,8 @@ class TypeSafetyAndGatewayHardeningTest {
                     new ScalarRequests.RoleChange(financeTwoLogin.userId(), Set.of("FINANCE")));
 
             backing.transact(tx -> {
-                tx.save(new Evidence("ev_qual_1", 0, sellerActor.userId(),
-                        "image/png", "sha256:1", 64L, "ev_qual_1", "QUALIFICATION", FIXED_CLOCK.instant()), -1);
+                backing.evidenceStore().append(new Evidence("ev_qual_1", 0, sellerActor.userId(),
+                        "image/png", "sha256:1", 64L, "ev_qual_1", "QUALIFICATION", FIXED_CLOCK.instant()));
                 return null;
             });
             Merchant applied = onboarding.apply(sellerActor, "idem-mer-apply",

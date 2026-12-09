@@ -10,6 +10,7 @@ import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
 import com.yifulu.market.domain.merchant.model.valobj.SupplierState;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -25,9 +26,10 @@ public final class SupplierCases {
     private final ActorAuthorization authorization;
     private final EventJournal eventJournal;
     private final CaseRuntime runtime;
+    private final AuditLogStore auditLogs;
 
     public SupplierCases(CaseSupport support) {
-        this(support, support, support, support);
+        this(support, support, support, support, Objects.requireNonNull(support, "support").auditLogStore());
     }
 
     public SupplierCases(
@@ -35,10 +37,21 @@ public final class SupplierCases {
             ActorAuthorization authorization,
             EventJournal eventJournal,
             CaseRuntime runtime) {
+        this(commandKernel, authorization, eventJournal, runtime,
+                Objects.requireNonNull(runtime, "runtime").auditLogStore());
+    }
+
+    public SupplierCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            AuditLogStore auditLogs) {
         this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.auditLogs = Objects.requireNonNull(auditLogs, "auditLogs");
     }
 
     public Supplier create(Actor actor, String key, ScalarRequests.SupplierCreate command) {
@@ -160,9 +173,9 @@ public final class SupplierCases {
             String hash = runtime.security().hash(rawKey);
             var next = old.withApiKey(hash, prefix);
             tx.save(next, old.version());
-            tx.save(new AuditEntry(runtime.id("audit"), 0, actor.userId(), next.merchantId(),
+            auditLogs.append(new AuditEntry(runtime.id("audit"), 0, actor.userId(), next.merchantId(),
                     AuditAction.ROTATE_SUPPLIER_API_KEY.code(), Aggregate.typeCode(Supplier.class), next.id(),
-                    "prefix:" + prefix, runtime.now()), -1);
+                    "prefix:" + prefix, runtime.now()));
             eventJournal.emit(tx, actor, OutboxEventType.SUPPLIER_API_KEY_ROTATED, next);
             return new SupplierApiKeyView(next.id(), prefix, rawKey);
         });

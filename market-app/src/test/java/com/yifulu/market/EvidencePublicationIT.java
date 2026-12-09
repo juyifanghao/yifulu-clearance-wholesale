@@ -14,6 +14,7 @@ import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
+import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
@@ -164,9 +165,22 @@ class EvidencePublicationIT {
 
     private Rows committed() {
         var all = Repository.Query.all();
-        return observer.readOnly(tx -> new Rows(tx.query(Evidence.class, all),
+        var stores = (InfraStoreProvider) observer;
+        List<String> evidenceIds = new java.util.ArrayList<>();
+        try (var conn = connections.open();
+                var st = conn.createStatement();
+                var rs = st.executeQuery("SELECT id FROM evidence ORDER BY created_at ASC, id ASC")) {
+            while (rs.next()) {
+                evidenceIds.add(rs.getString(1));
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException(ex);
+        }
+        return observer.readOnly(tx -> new Rows(
+                evidenceIds.stream().map(id -> stores.evidenceStore().getById(id)).toList(),
                 tx.query(CommandReceipt.class, all).stream().filter(r -> COMMAND.equals(r.command())).toList(),
-                tx.query(AuditEntry.class, all).stream().filter(a -> COMMAND.equals(a.command())).toList()));
+                stores.auditLogStore().listKeyset(null, null, 200).items().stream()
+                        .filter(a -> COMMAND.equals(a.command())).toList()));
     }
 
     private List<Path> storedFiles() throws Exception {

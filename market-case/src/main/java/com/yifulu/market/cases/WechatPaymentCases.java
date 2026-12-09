@@ -6,6 +6,7 @@ import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -44,6 +45,7 @@ public final class WechatPaymentCases {
     private final PaymentCases payments;
     private final AfterSalesCases after;
     private final WechatPayPort port;
+    private final AuditLogStore auditLogs;
     private final JobLeaseCoordinator leaseCoordinator;
     private final Supplier<Map<String, Integer>> compensationSweep;
     private static final Actor SYSTEM = new Actor("system:wechat");
@@ -51,7 +53,8 @@ public final class WechatPaymentCases {
 
     public WechatPaymentCases(CaseSupport caseSupport, PaymentCases payments, AfterSalesCases after,
             WechatPayPort port) {
-        this(caseSupport, caseSupport, caseSupport, caseSupport, payments, after, port);
+        this(caseSupport, caseSupport, caseSupport, caseSupport, payments, after, port,
+                Objects.requireNonNull(caseSupport, "caseSupport").auditLogStore());
     }
 
     public WechatPaymentCases(
@@ -62,6 +65,19 @@ public final class WechatPaymentCases {
             PaymentCases payments,
             AfterSalesCases after,
             WechatPayPort port) {
+        this(commandKernel, authorization, eventJournal, runtime, payments, after, port,
+                Objects.requireNonNull(runtime, "runtime").auditLogStore());
+    }
+
+    public WechatPaymentCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            PaymentCases payments,
+            AfterSalesCases after,
+            WechatPayPort port,
+            AuditLogStore auditLogs) {
         this(
                 commandKernel,
                 authorization,
@@ -70,6 +86,7 @@ public final class WechatPaymentCases {
                 payments,
                 after,
                 port,
+                auditLogs,
                 (reconcilePayment, reconcileRefund) -> new WechatCompensationJob(runtime, port, reconcilePayment,
                         reconcileRefund)::sweep);
     }
@@ -83,6 +100,20 @@ public final class WechatPaymentCases {
             AfterSalesCases after,
             WechatPayPort port,
             BiFunction<Consumer<PaymentOrder>, BiConsumer<RefundOrder, PaymentOrder>, Supplier<Map<String, Integer>>> compensationSweepFactory) {
+        this(commandKernel, authorization, eventJournal, runtime, payments, after, port,
+                Objects.requireNonNull(runtime, "runtime").auditLogStore(), compensationSweepFactory);
+    }
+
+    WechatPaymentCases(
+            CommandKernel commandKernel,
+            ActorAuthorization authorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            PaymentCases payments,
+            AfterSalesCases after,
+            WechatPayPort port,
+            AuditLogStore auditLogs,
+            BiFunction<Consumer<PaymentOrder>, BiConsumer<RefundOrder, PaymentOrder>, Supplier<Map<String, Integer>>> compensationSweepFactory) {
         this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
         this.authorization = Objects.requireNonNull(authorization, "authorization");
         this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
@@ -90,6 +121,7 @@ public final class WechatPaymentCases {
         this.payments = payments;
         this.after = after;
         this.port = port;
+        this.auditLogs = Objects.requireNonNull(auditLogs, "auditLogs");
         this.leaseCoordinator = new JobLeaseCoordinator(this.runtime);
         this.compensationSweep = Objects.requireNonNull(compensationSweepFactory, "compensationSweepFactory")
                 .apply(this::reconcilePayment, this::reconcileRefund);
@@ -397,9 +429,10 @@ public final class WechatPaymentCases {
                 RefundOrder authorized = refundOrder.authorize(refundApprover.userId(), runtime.now());
                 tx.save(authorized, refundOrder.version());
                 tx.claim("wxRefund", channelOutNo(authorized.id()), authorized.id());
-                tx.save(new AuditEntry(runtime.id("audit"), 0, refundApprover.userId(), authorized.merchantId(),
-                        AuditAction.WECHAT_REFUND_AUTHORIZED.code(), Aggregate.typeCode(RefundOrder.class),
-                        authorized.id(), "finance-maker-checker-approved", runtime.now()), -1);
+                auditLogs
+                        .append(new AuditEntry(runtime.id("audit"), 0, refundApprover.userId(), authorized.merchantId(),
+                                AuditAction.WECHAT_REFUND_AUTHORIZED.code(), Aggregate.typeCode(RefundOrder.class),
+                                authorized.id(), "finance-maker-checker-approved", runtime.now()));
                 eventJournal.emit(tx, refundApprover, OutboxEventType.WECHAT_REFUND_AUTHORIZED, authorized);
                 return authorized;
             }
@@ -598,11 +631,11 @@ public final class WechatPaymentCases {
         }
     }
     private void audit(Repository tx, AuditAction action, Aggregate aggregate) {
-        tx.save(new AuditEntry(runtime.id("audit"), 0, SYSTEM.userId(), aggregate.merchantId(), action.code(),
+        auditLogs.append(new AuditEntry(runtime.id("audit"), 0, SYSTEM.userId(), aggregate.merchantId(), action.code(),
                 Aggregate.typeCode(aggregate.getClass()),
                 aggregate.id(),
                 simulator() ? "simulated-provider-fact-demo-only-not-real-funds" : "verified-provider-fact",
-                runtime.now()), -1);
+                runtime.now()));
     }
     private void reconcilePayment(PaymentOrder payment) {
         record PaymentReconcileTarget(PaymentOrder payment, TradeOrder order) {}

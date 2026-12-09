@@ -311,7 +311,8 @@ class TxOutcomeAndReplayContractTest {
             String quoteId = (String) ((Map<String, Object>) preview.get("data")).get("id");
 
             var mode = new String[]{"NORMAL"};
-            com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork faultDb = new com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork() {
+            com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork faultDb = new com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork.DelegatingUnitOfWork(
+                    f.db) {
                 @Override
                 public <T> T transact(java.util.function.Function<com.yifulu.market.domain.shared.Repository, T> work) {
                     if ("LOCK_TIMEOUT".equals(mode[0])) {
@@ -324,16 +325,6 @@ class TxOutcomeAndReplayContractTest {
                         throw new IllegalStateException("Database commit outcome unknown");
                     }
                     return f.db.transact(work);
-                }
-                @Override
-                public <T> T readOnly(
-                        java.util.function.Function<com.yifulu.market.domain.shared.ReadRepository, T> work) {
-                    return f.db.readOnly(work);
-                }
-                @Override
-                public <T> T readCatalog(
-                        java.util.function.Function<com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository, T> work) {
-                    return f.db.readCatalog(work);
                 }
                 @Override
                 public boolean healthy() {

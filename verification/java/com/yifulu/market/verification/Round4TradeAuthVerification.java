@@ -50,9 +50,10 @@ public final class Round4TradeAuthVerification {
     private static void verifyAfterSalesResponse(Fixture f, Actor actor, TradeOrder order, boolean merchant) {
         String token = f.key();
         f.db.transact(tx -> {
-            tx.save(new com.yifulu.market.domain.identity.model.aggregate.Session(f.s.security.hash(token), 0,
+            f.s.userSessionStore().insert(new com.yifulu.market.domain.identity.model.aggregate.Session(
+                    f.s.security.hash(token), 0,
                     actor.userId(),
-                    f.time.instant().plusSeconds(300), false), -1);
+                    f.time.instant().plusSeconds(300), false));
             return null;
         });
         var router = new com.yifulu.market.trigger.ApiRouter(f.s, f.identity, f.fulfill, f.suppliers,
@@ -97,7 +98,7 @@ public final class Round4TradeAuthVerification {
     }
 
     private static CatalogUnitOfWork trackingUow(CatalogUnitOfWork delegate, List<List<String>> txLocks) {
-        return new CatalogUnitOfWork() {
+        return new MemoryUnitOfWork.DelegatingUnitOfWork(delegate) {
             @Override
             public <T> T transact(Function<Repository, T> work) {
                 var current = new ArrayList<String>();
@@ -106,16 +107,6 @@ public final class Round4TradeAuthVerification {
                     txLocks.add(List.copyOf(current));
                 }
                 return res;
-            }
-
-            @Override
-            public <T> T readCatalog(Function<CatalogReadRepository, T> work) {
-                return delegate.readCatalog(work);
-            }
-
-            @Override
-            public void close() {
-                delegate.close();
             }
         };
     }
@@ -584,13 +575,15 @@ public final class Round4TradeAuthVerification {
                         List.of(img.id()), 10, Map.of(), "SUPPLIER_DROPSHIP", sup.id(), "SEC-01", 777777L));
                 f.listings.reviewListing(revTempActor, f.key(),
                         new ScalarRequests.ListingReview(drop.id(), drop.version(), true, "审核通过"));
-                var reviewRecords = f.db.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all()));
+                var reviewRecords = f.db.readOnly(
+                        tx -> f.s.reviewRecordStore().listKeyset(null, null, null, null, 200).items());
                 var secretReview = reviewRecords.stream()
                         .filter(r -> r.ownerId().equals(revTempReg.userId()) && r.targetId().equals(drop.id()))
                         .findFirst().orElseThrow();
                 yes(secretReview.snapshotJson().contains("777777"));
                 // Active reviewer can read ReviewRecord
-                eq(f.query.resource(revTempActor, "reviews", secretReview.id()).id(), secretReview.id());
+                eq(((ReviewRecord) f.query.resource(revTempActor, "reviews", secretReview.id())).id(),
+                        secretReview.id());
 
                 // Revoke REVIEWER role -> ex-reviewer MUST NOT read ReviewRecord via ownerId fast-path!
                 txLocks.clear();
@@ -611,9 +604,12 @@ public final class Round4TradeAuthVerification {
                 var recon = f.reconciliation.reconcile(finTempActor, f.key(),
                         new ScalarRequests.Reconcile(f.merchant.id(), "R4-RECON-1", List.of()));
                 eq(recon.ownerId(), finTemp.userId());
-                eq(f.query.resource(finTempActor, "reconciliation", recon.id()).id(), recon.id());
-                var auditOwned = f.db.readOnly(tx -> tx.query(AuditEntry.class,
-                        new Repository.Query(finTemp.userId(), null, null, null, 10))).get(0);
+                eq(((com.yifulu.market.domain.operations.model.aggregate.Reconciliation) f.query.resource(
+                        finTempActor, "reconciliation", recon.id())).id(), recon.id());
+                var auditOwned = f.db.readOnly(
+                        tx -> f.s.auditLogStore().listKeyset(null, null, 200).items().stream()
+                                .filter(a -> finTemp.userId().equals(a.ownerId()))
+                                .findFirst().orElseThrow());
                 f.identity.grant(ADMIN, f.key(), new ScalarRequests.RoleChange(finTemp.userId(), Set.of()));
                 reject("NOT_FOUND", () -> f.query.resource(finTempActor, "reconciliation", recon.id()));
                 reject("NOT_FOUND", () -> f.query.resource(finTempActor, "audit", auditOwned.id()));

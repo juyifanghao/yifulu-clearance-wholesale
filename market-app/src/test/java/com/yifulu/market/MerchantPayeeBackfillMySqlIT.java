@@ -25,6 +25,7 @@ import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
+import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
@@ -378,10 +379,9 @@ class MerchantPayeeBackfillMySqlIT {
                 assertEquals(0L, loserReloaded.version());
                 assertEquals("", loserReloaded.payeeRef());
                 assertTrue(uow.readOnly(tx -> tx.find(Storefront.class, loserId)).isEmpty());
-                assertEquals(
-                        0,
-                        uow.readOnly(tx -> tx.query(
-                                ReviewRecord.class, new Repository.Query(null, loserId, null, null, 20))).size());
+                int loserReviews = uow.readOnly(tx -> ((InfraStoreProvider) uow).reviewRecordStore()
+                        .listKeyset(loserId, null, null, null, 20).items().size());
+                assertEquals(0, loserReviews);
                 assertEquals(
                         List.of("MerchantApplicationSubmitted"),
                         uow.readOnly(tx -> tx.query(
@@ -464,9 +464,9 @@ class MerchantPayeeBackfillMySqlIT {
     private static Merchant applyNewMerchant(UnitOfWork uow, MySqlHarness h, Actor applicant, String legalName) {
         String evidenceId = "ev_sql_qual_" + UUID.randomUUID().toString().replace("-", "");
         uow.transact(tx -> {
-            tx.save(new Evidence(
+            ((InfraStoreProvider) uow).evidenceStore().append(new Evidence(
                     evidenceId, 0, applicant.userId(), "image/png", "sha_" + evidenceId, 128,
-                    "blob/" + evidenceId, "QUALIFICATION", NOW), -1);
+                    "blob/" + evidenceId, "QUALIFICATION", NOW));
             return null;
         });
         return h.merchantCases().apply(

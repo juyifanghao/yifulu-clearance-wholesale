@@ -3,10 +3,21 @@ package com.yifulu.market.app.spring;
 import com.yifulu.market.app.MarketRuntimeConfig;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
+import com.yifulu.market.domain.operations.adapter.repository.AuditLogStore;
+import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
+import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
+import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
+import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineMappers;
+import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserSessionStore;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogStore;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceStore;
+import com.yifulu.market.infrastructure.mybatis.operations.MyBatisInboxStore;
+import com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordDao;
 import com.yifulu.market.types.Codec;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
@@ -72,6 +83,13 @@ class MarketDefaultPortsConfig {
         return new SqlSessionTemplate(sqlSessionFactory);
     }
 
+    @Bean
+    @ConditionalOnBean(DataSource.class)
+    @ConditionalOnMissingBean(RelationalEngineFactory.CryptoComponents.class)
+    RelationalEngineFactory.CryptoComponents relationalCryptoComponents(MarketEnvironment marketEnv) {
+        return RelationalEngineFactory.createCryptoComponents(marketEnv.env());
+    }
+
     @Bean(name = DEFAULT_UOW_BEAN, destroyMethod = "close")
     @ConditionalOnMissingBean(CatalogUnitOfWork.class)
     CatalogUnitOfWork defaultCatalogUnitOfWork(
@@ -80,7 +98,8 @@ class MarketDefaultPortsConfig {
             ObjectProvider<DataSource> dataSourceProvider,
             ObjectProvider<PlatformTransactionManager> transactionManagerProvider,
             ObjectProvider<SqlSessionFactory> sessionFactoryProvider,
-            ObjectProvider<SqlSessionTemplate> sessionTemplateProvider) {
+            ObjectProvider<SqlSessionTemplate> sessionTemplateProvider,
+            ObjectProvider<RelationalEngineFactory.CryptoComponents> cryptoProvider) {
         Map<String, String> env = marketEnv.env();
         DataSource managedDataSource = dataSourceProvider.getIfAvailable();
         if (managedDataSource != null) {
@@ -90,8 +109,10 @@ class MarketDefaultPortsConfig {
                     () -> RelationalEngineMappers.buildSpringSessionFactory(managedDataSource));
             SqlSessionTemplate sessionTemplate = sessionTemplateProvider.getIfAvailable(
                     () -> new SqlSessionTemplate(sessionFactory));
+            RelationalEngineFactory.CryptoComponents crypto = cryptoProvider.getIfAvailable(
+                    () -> RelationalEngineFactory.createCryptoComponents(env));
             return RelationalEngineFactory.createUnitOfWork(
-                    managedDataSource, txManager, sessionFactory, sessionTemplate, env);
+                    managedDataSource, txManager, sessionFactory, sessionTemplate, crypto, env);
         }
         HikariDataSource pool = buildHikariPool(env);
         try {
@@ -101,6 +122,80 @@ class MarketDefaultPortsConfig {
             pool.close();
             throw ex;
         }
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(AuditLogStore.class)
+    AuditLogStore auditLogStore(
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<CatalogUnitOfWork> uowProvider) {
+        SqlSessionTemplate template = sqlSessionTemplateProvider.getIfAvailable();
+        if (template != null) {
+            return new MyBatisAuditLogStore(template);
+        }
+        return requireInfraStoreProvider(uowProvider).auditLogStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(InboxStore.class)
+    InboxStore inboxStore(
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<CatalogUnitOfWork> uowProvider) {
+        SqlSessionTemplate template = sqlSessionTemplateProvider.getIfAvailable();
+        if (template != null) {
+            return new MyBatisInboxStore(template);
+        }
+        return requireInfraStoreProvider(uowProvider).inboxStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(EvidenceStore.class)
+    EvidenceStore evidenceStore(
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<CatalogUnitOfWork> uowProvider) {
+        SqlSessionTemplate template = sqlSessionTemplateProvider.getIfAvailable();
+        if (template != null) {
+            return new MyBatisEvidenceStore(template);
+        }
+        return requireInfraStoreProvider(uowProvider).evidenceStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ReviewRecordStore.class)
+    ReviewRecordStore reviewRecordStore(
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<RelationalEngineFactory.CryptoComponents> cryptoProvider,
+            ObjectProvider<CatalogUnitOfWork> uowProvider,
+            MarketEnvironment marketEnv) {
+        SqlSessionTemplate template = sqlSessionTemplateProvider.getIfAvailable();
+        if (template != null) {
+            RelationalEngineFactory.CryptoComponents crypto = cryptoProvider.getIfAvailable(
+                    () -> RelationalEngineFactory.createCryptoComponents(marketEnv.env()));
+            return new ReviewRecordDao(template, crypto.cryptoSupport());
+        }
+        return requireInfraStoreProvider(uowProvider).reviewRecordStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(UserSessionStore.class)
+    UserSessionStore userSessionStore(
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<CatalogUnitOfWork> uowProvider,
+            Clock clock) {
+        SqlSessionTemplate template = sqlSessionTemplateProvider.getIfAvailable();
+        if (template != null) {
+            return new MyBatisUserSessionStore(template, clock);
+        }
+        return requireInfraStoreProvider(uowProvider).userSessionStore();
+    }
+
+    private static InfraStoreProvider requireInfraStoreProvider(ObjectProvider<CatalogUnitOfWork> uowProvider) {
+        CatalogUnitOfWork uow = uowProvider.getObject();
+        if (uow instanceof InfraStoreProvider provider) {
+            return provider;
+        }
+        throw new IllegalStateException(
+                "CatalogUnitOfWork 未实现 InfraStoreProvider，无法解析 A1 基础设施 Store Bean");
     }
 
     @Bean

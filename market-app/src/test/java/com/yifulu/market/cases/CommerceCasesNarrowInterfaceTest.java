@@ -202,9 +202,8 @@ class CommerceCasesNarrowInterfaceTest {
         try (var uow = new MemoryUnitOfWork()) {
             seedMerchant(uow, "merchant-1", "seller-1", "ACTIVE");
             uow.transact(tx -> {
-                tx.save(new Evidence(
-                        "img-1", 0, "seller-1", "image/png", "sha-img-1", 128, "blob/img-1", "PRODUCT", FIXED_NOW),
-                        -1);
+                uow.evidenceStore().append(new Evidence(
+                        "img-1", 0, "seller-1", "image/png", "sha-img-1", 128, "blob/img-1", "PRODUCT", FIXED_NOW));
                 return null;
             });
 
@@ -342,7 +341,7 @@ class CommerceCasesNarrowInterfaceTest {
         }
 
         @Override
-        public <T extends Aggregate> Optional<T> priorResult(
+        public <T> Optional<T> priorResult(
                 ReadRepository tx, ReceiptIdentity receipt, Class<T> type) {
             return Optional.empty();
         }
@@ -540,13 +539,13 @@ class CommerceCasesNarrowInterfaceTest {
         private final CommandValidation validation;
         private final AtomicInteger sequence = new AtomicInteger();
 
-        StubCaseRuntime(UnitOfWork uow, Codec codec, SecurityPort security, Clock clock, Settings settings) {
+        StubCaseRuntime(MemoryUnitOfWork uow, Codec codec, SecurityPort security, Clock clock, Settings settings) {
             this.uow = uow;
             this.codec = codec;
             this.security = security;
             this.clock = clock;
             this.settings = settings;
-            this.validation = new CommandValidation(new AccessPolicy(clock), settings);
+            this.validation = new CommandValidation(new AccessPolicy(clock), settings, uow.evidenceStore());
         }
 
         @Override

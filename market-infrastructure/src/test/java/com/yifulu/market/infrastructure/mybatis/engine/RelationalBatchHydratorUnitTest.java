@@ -351,7 +351,7 @@ class RelationalBatchHydratorUnitTest {
                 new CatalogInventoryAggregateAdapter(baseHydrator),
                 new TradePaymentAggregateAdapter(tx, crypto, clock, baseHydrator),
                 new FulfillmentInvoiceAggregateAdapter(tx, crypto, baseHydrator),
-                new OperationsInfrastructureAdapter(tx, crypto, clock, baseHydrator)));
+                new OperationsInfrastructureAdapter(tx, crypto, baseHydrator)));
         return new RelationalBatchHydrator(crypto, registry::find);
     }
 

@@ -79,7 +79,7 @@ final class ResourceMaskingPolicy {
             ReadRepository tx,
             Actor actor,
             TradeOrder order,
-            Function<Aggregate, T> visible,
+            Function<? super Aggregate, T> visible,
             Function<TradeOrder, T> restrictedOrder) {
         boolean merchantReader = isMerchantOrderReader(tx, actor, order.merchantId());
         boolean canSeeSupplierCost = merchantReader || isPlatformAdminOrReconciler(tx, actor);

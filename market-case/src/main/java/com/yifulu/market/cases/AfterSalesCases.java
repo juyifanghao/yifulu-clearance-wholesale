@@ -18,7 +18,6 @@ import com.yifulu.market.domain.aftersales.model.valobj.TransitRefundBalance;
 import com.yifulu.market.domain.aftersales.service.RefundTargetPolicy;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
-import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -107,7 +106,7 @@ public final class AfterSalesCases {
                     CommandValidation validation = runtime.validation();
                     validation.evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
-                        require(tx.get(Evidence.class, id).purposeEnum().isAfterSales(),
+                        require(runtime.evidenceStore().getById(id).purposeEnum().isAfterSales(),
                                 OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     boolean refundFreight = command.includeFreight() && order.freightCents() > 0;
                     if (refundFreight) {

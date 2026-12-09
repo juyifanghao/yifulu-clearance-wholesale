@@ -10,7 +10,8 @@ import org.apache.ibatis.annotations.Update;
 /**
  * {@code user_session} 表受控原生 MyBatis Mapper。
  *
- * <p>会话主键为 Bearer Token SHA-256 摘要，批量吊销与过期清理均显式命中二级索引。
+ * <p>会话主键为 Bearer Token SHA-256 摘要，无需乐观锁：直接写入、直接吊销与按过期时间分批清理，
+ * 所有读写均显式命中主键或二级索引。
  */
 public interface UserSessionMapper {
 
@@ -43,22 +44,18 @@ public interface UserSessionMapper {
             @Param("createdAt") LocalDateTime createdAt,
             @Param("updatedAt") LocalDateTime updatedAt);
 
-    /** 显式乐观锁更新会话：WHERE id = #{id} AND version = #{expectedVersion}。 */
+    /** 直接吊销单条会话（无需乐观锁）：命中 PRIMARY。 */
     @Update("""
             UPDATE user_session
-            SET version = version + 1,
-                expires_at = #{expiresAt},
-                revoked = #{revoked},
+            SET revoked = 1,
+                version = version + 1,
                 updated_at = #{updatedAt}
             WHERE id = #{id}
-              AND version = #{expectedVersion}
+              AND revoked = 0
             """)
-    int updateOptimistic(
+    int revokeById(
             @Param("id") String id,
-            @Param("expiresAt") LocalDateTime expiresAt,
-            @Param("revoked") boolean revoked,
-            @Param("updatedAt") LocalDateTime updatedAt,
-            @Param("expectedVersion") long expectedVersion);
+            @Param("updatedAt") LocalDateTime updatedAt);
 
     /**
      * 吊销指定用户全部未吊销会话（含 ACTIVE 与已自然过期的 EXPIRED）：

@@ -169,4 +169,9 @@ public class DefaultActorAuthorization implements ActorAuthorization {
     public final void owner(Actor actor, Aggregate value) {
         access.owner(actor, value);
     }
+
+    @Override
+    public final void owner(Actor actor, String ownerId) {
+        access.owner(actor, ownerId);
+    }
 }

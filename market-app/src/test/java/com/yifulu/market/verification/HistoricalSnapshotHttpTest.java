@@ -66,7 +66,7 @@ class HistoricalSnapshotHttpTest {
             var review = new ReviewRecord("archive-review", 0, REVIEWER.userId(), f.merchant.id(), "WHOLESALE_LISTING",
                     "listing", 0, "APPROVED", "accepted", HISTORY, f.time.instant());
             f.db.transact(tx -> {
-                tx.save(review, -1);
+                f.s.reviewRecordStore().append(review);
                 return null;
             });
             var router = router(f);
@@ -84,7 +84,8 @@ class HistoricalSnapshotHttpTest {
             String buyerToken = session(f, BUYER);
             data(f, router, buyerToken, "/api/query", Map.of("view", "reviews"), 403);
             data(f, router, buyerToken, "/api/resources/reviews/" + review.id(), Map.of(), 404);
-            assertEquals(HISTORY, f.db.readOnly(tx -> tx.get(ReviewRecord.class, review.id())).snapshotJson());
+            assertEquals(HISTORY, f.db.readOnly(
+                    tx -> f.s.reviewRecordStore().findById(review.id()).orElseThrow()).snapshotJson());
         }
     }
 
@@ -100,8 +101,8 @@ class HistoricalSnapshotHttpTest {
     private static String session(MarketTestWorld f, Actor actor) {
         String token = f.s.security.token();
         f.db.transact(tx -> {
-            tx.save(new Session(f.s.security.hash(token), 0, actor.userId(), f.time.instant().plusSeconds(300), false),
-                    -1);
+            f.s.userSessionStore().insert(
+                    new Session(f.s.security.hash(token), 0, actor.userId(), f.time.instant().plusSeconds(300), false));
             return null;
         });
         return token;

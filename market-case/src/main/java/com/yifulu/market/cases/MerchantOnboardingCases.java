@@ -16,7 +16,6 @@ import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
-import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.ReadRepository;
 import java.util.Collections;
 import java.util.HashSet;
@@ -130,8 +129,8 @@ public final class MerchantOnboardingCases {
                     for (String category : command.categories()) {
                         validation.requireCategory(tx, category, null);
                     }
-                    var proof = tx.get(Evidence.class, command.qualificationRef());
-                    actorAuthorization.owner(actor, proof);
+                    var proof = runtime.evidenceStore().getById(command.qualificationRef());
+                    actorAuthorization.owner(actor, proof.ownerId());
                     require(proof.purposeEnum().isQualification(), OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     String id = runtime.id("mer");
                     tx.claim("merchantOwner", actor.userId(), id);
@@ -261,7 +260,7 @@ public final class MerchantOnboardingCases {
                     actor,
                     command.qualificationRef() == null ? List.of() : List.of(command.qualificationRef()));
             require(
-                    tx.get(Evidence.class, command.qualificationRef()).purposeEnum().isQualification(),
+                    runtime.evidenceStore().getById(command.qualificationRef()).purposeEnum().isQualification(),
                     OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
             require(command.categories() != null && !command.categories().isEmpty(),
                     MerchantErrorCode.CATEGORY_NOT_ALLOWED);

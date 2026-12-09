@@ -31,18 +31,14 @@ class OperationsRecordsAndEnumTest {
     }
 
     @Test
-    void allEightOperationsAggregatesAreTopLevelClassesWithStableAggregateCodes() {
-        Map<Class<? extends Aggregate>, String> expectedCodes = Map.of(
+    void allEightOperationsRecordsAreTopLevelImmutableWithExpectedAggregateSplit() {
+        Map<Class<? extends Aggregate>, String> remainingAggregates = Map.of(
                 CommandReceipt.class, "CommandReceipt",
-                AuditEntry.class, "AuditEntry",
                 OutboxEvent.class, "OutboxEvent",
-                InboxEntry.class, "InboxEntry",
-                Evidence.class, "Evidence",
                 Appointment.class, "Appointment",
-                Reconciliation.class, "Reconciliation",
-                ReviewRecord.class, "ReviewRecord");
+                Reconciliation.class, "Reconciliation");
 
-        expectedCodes.forEach((type, expectedCode) -> {
+        remainingAggregates.forEach((type, expectedCode) -> {
             assertFalse(type.isMemberClass(), () -> type.getName() + " must be a top-level class");
             assertNull(type.getEnclosingClass(), () -> type.getName() + " must not have an enclosing class");
             assertTrue(type.isRecord(), () -> type.getName() + " must remain an immutable record");
@@ -51,6 +47,16 @@ class OperationsRecordsAndEnumTest {
             assertEquals(expectedCode, annotation.value());
             assertEquals(expectedCode, Aggregate.typeCode(type));
         });
+
+        for (Class<?> infraRecord : List.of(AuditEntry.class, InboxEntry.class, Evidence.class, ReviewRecord.class)) {
+            assertFalse(infraRecord.isMemberClass(), () -> infraRecord.getName() + " must be a top-level class");
+            assertNull(infraRecord.getEnclosingClass(),
+                    () -> infraRecord.getName() + " must not have an enclosing class");
+            assertTrue(infraRecord.isRecord(), () -> infraRecord.getName() + " must remain an immutable record");
+            assertFalse(Aggregate.class.isAssignableFrom(infraRecord),
+                    () -> infraRecord.getName() + " must no longer implement Aggregate");
+        }
+        assertEquals("Evidence", Aggregate.typeCode(Evidence.class));
 
         assertThrows(ClassNotFoundException.class,
                 () -> Class.forName("com.yifulu.market.domain.operations.model.aggregate.Records"));

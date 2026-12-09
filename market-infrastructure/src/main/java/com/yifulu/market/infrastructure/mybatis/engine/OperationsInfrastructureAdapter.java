@@ -1,29 +1,18 @@
 package com.yifulu.market.infrastructure.mybatis.engine;
 
-import com.yifulu.market.domain.identity.model.aggregate.Session;
-import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
-import com.yifulu.market.domain.operations.model.aggregate.Evidence;
-import com.yifulu.market.domain.operations.model.aggregate.InboxEntry;
 import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
-import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.SpringMyBatisTx;
-import com.yifulu.market.infrastructure.mybatis.identity.MyBatisSessionRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.operations.MyBatisAuditLogRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisCommandReceiptRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.operations.MyBatisInboxEntryRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisOutboxEventRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisReconciliationRelationalRepository;
-import com.yifulu.market.infrastructure.mybatis.operations.MyBatisReviewRecordRelationalRepository;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisSchedulerLeaseRelationalRepository;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
-import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -36,52 +25,32 @@ import java.util.Set;
 import org.apache.ibatis.session.SqlSession;
 
 /**
- * 运维、审计与基础设施记录持久化适配器。
- *
- * <p>将基础运行态与审计/消息记录（{@code Session}、{@code Evidence}、{@code ReviewRecord}、{@code Reconciliation}、
- * {@code CommandReceipt}、{@code OutboxEvent}、{@code InboxEntry}、{@code AuditEntry}、{@code SchedulerLease}）
- * 与核心商业聚合清晰隔离，避免基础设施技术记录污染核心交易/商品仓储路径。
+ * 运维与协同基础设施持久化适配器（仅保留待后续波次拆解的 A2/B 类 4 张表：{@code Reconciliation}、
+ * {@code CommandReceipt}、{@code OutboxEvent}、{@code SchedulerLease}；A1 类 5 张表已彻底拆离）。
  */
 final class OperationsInfrastructureAdapter implements SubdomainAggregateAdapter {
     static final Set<Class<? extends Aggregate>> SUPPORTED_TYPES = Set.of(
-            Session.class,
-            Evidence.class,
-            ReviewRecord.class,
             Reconciliation.class,
             CommandReceipt.class,
             OutboxEvent.class,
-            InboxEntry.class,
-            AuditEntry.class,
             SchedulerLease.class);
 
-    private final MyBatisSessionRelationalRepository sessions;
-    private final MyBatisEvidenceRelationalRepository evidences;
-    private final MyBatisReviewRecordRelationalRepository reviewRecords;
     private final MyBatisReconciliationRelationalRepository reconciliations;
     private final MyBatisCommandReceiptRelationalRepository commandReceipts;
     private final MyBatisOutboxEventRelationalRepository outboxEvents;
-    private final MyBatisInboxEntryRelationalRepository inboxEntries;
-    private final MyBatisAuditLogRelationalRepository auditLogs;
     private final MyBatisSchedulerLeaseRelationalRepository schedulerLeases;
     private final RelationalBatchHydrator batchHydrator;
 
     OperationsInfrastructureAdapter(
             SpringMyBatisTx tx,
             FieldCryptoSupport cryptoSupport,
-            Clock clock,
             RelationalBatchHydrator batchHydrator) {
         Objects.requireNonNull(tx, "tx");
         Objects.requireNonNull(cryptoSupport, "cryptoSupport");
-        Objects.requireNonNull(clock, "clock");
         this.batchHydrator = Objects.requireNonNull(batchHydrator, "batchHydrator");
-        this.sessions = new MyBatisSessionRelationalRepository(tx, clock);
-        this.evidences = new MyBatisEvidenceRelationalRepository(tx);
-        this.reviewRecords = new MyBatisReviewRecordRelationalRepository(tx, cryptoSupport);
         this.reconciliations = new MyBatisReconciliationRelationalRepository(tx, cryptoSupport);
         this.commandReceipts = new MyBatisCommandReceiptRelationalRepository(tx, cryptoSupport);
         this.outboxEvents = new MyBatisOutboxEventRelationalRepository(tx);
-        this.inboxEntries = new MyBatisInboxEntryRelationalRepository(tx);
-        this.auditLogs = new MyBatisAuditLogRelationalRepository(tx);
         this.schedulerLeases = new MyBatisSchedulerLeaseRelationalRepository(tx);
     }
 
@@ -98,14 +67,9 @@ final class OperationsInfrastructureAdapter implements SubdomainAggregateAdapter
             return Optional.empty();
         }
         Optional<? extends Aggregate> found = switch (RelationalAggregateTable.of(type)) {
-            case SESSION -> sessions.findById(id);
-            case EVIDENCE -> evidences.findById(id);
-            case REVIEW_RECORD -> reviewRecords.findById(id);
             case RECONCILIATION -> reconciliations.findById(id);
             case COMMAND_RECEIPT -> commandReceipts.findById(id);
             case OUTBOX_EVENT -> outboxEvents.findById(id);
-            case INBOX_ENTRY -> inboxEntries.findById(id);
-            case AUDIT_ENTRY -> auditLogs.findById(id);
             case SCHEDULER_LEASE -> schedulerLeases.findById(id);
             default -> throw new IllegalArgumentException(
                     "Unsupported operations/infrastructure aggregate: " + type.getName());
@@ -138,22 +102,6 @@ final class OperationsInfrastructureAdapter implements SubdomainAggregateAdapter
         requireSupported(aggregate.getClass());
         boolean isInsert = expectedVersion == -1L;
         switch (RelationalAggregateTable.of(aggregate.getClass())) {
-            case SESSION -> {
-                Session userSession = (Session) aggregate;
-                if (isInsert) {
-                    sessions.insert(userSession);
-                } else {
-                    sessions.updateWithOptimisticLock(userSession, expectedVersion);
-                }
-            }
-            case EVIDENCE -> {
-                BusinessException.require(isInsert, CommonErrorCode.VERSION_CONFLICT);
-                evidences.insert((Evidence) aggregate);
-            }
-            case REVIEW_RECORD -> {
-                BusinessException.require(isInsert, CommonErrorCode.VERSION_CONFLICT);
-                reviewRecords.insert((ReviewRecord) aggregate);
-            }
             case RECONCILIATION -> {
                 BusinessException.require(isInsert, CommonErrorCode.VERSION_CONFLICT);
                 reconciliations.insert((Reconciliation) aggregate);
@@ -174,14 +122,6 @@ final class OperationsInfrastructureAdapter implements SubdomainAggregateAdapter
                 } else {
                     outboxEvents.updateWithOptimisticLock(event, expectedVersion);
                 }
-            }
-            case INBOX_ENTRY -> {
-                BusinessException.require(isInsert, CommonErrorCode.VERSION_CONFLICT);
-                inboxEntries.insert((InboxEntry) aggregate);
-            }
-            case AUDIT_ENTRY -> {
-                BusinessException.require(isInsert, CommonErrorCode.VERSION_CONFLICT);
-                auditLogs.insert((AuditEntry) aggregate);
             }
             case SCHEDULER_LEASE -> saveSchedulerLease(session, (SchedulerLease) aggregate, expectedVersion);
             default -> throw new IllegalArgumentException(

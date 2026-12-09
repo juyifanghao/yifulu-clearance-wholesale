@@ -197,9 +197,9 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
 
             String adminToken = modeAFixture.s.security.token();
             modeAFixture.db.transact(tx -> {
-                tx.save(new com.yifulu.market.domain.identity.model.aggregate.Session(
+                modeAFixture.s.userSessionStore().insert(new com.yifulu.market.domain.identity.model.aggregate.Session(
                         modeAFixture.s.security.hash(adminToken), 0, ADMIN.userId(),
-                        modeAFixture.time.instant().plusSeconds(3600), false), -1);
+                        modeAFixture.time.instant().plusSeconds(3600), false));
                 return null;
             });
             var adminRegRes = modeARouter.handle(new com.yifulu.market.api.Transport.Request(
@@ -330,7 +330,7 @@ class Phase2Pr01IdentityRbacConcurrencyTest {
     void wechatConcurrentFirstLoginRecoversFromUniqueClaimConflict() {
         try (var f = new MarketTestWorld()) {
             var firstCalled = new java.util.concurrent.atomic.AtomicBoolean(false);
-            var raceUow = new com.yifulu.market.domain.shared.UnitOfWork() {
+            var raceUow = new com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork.DelegatingUnitOfWork(f.db) {
                 @Override
                 public <T> T transact(java.util.function.Function<com.yifulu.market.domain.shared.Repository, T> work) {
                     return f.db.transact(tx -> work.apply(new com.yifulu.market.domain.shared.Repository() {

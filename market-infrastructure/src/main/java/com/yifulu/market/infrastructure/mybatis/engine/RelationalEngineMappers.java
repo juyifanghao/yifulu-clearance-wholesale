@@ -21,9 +21,9 @@ import javax.sql.DataSource;
 import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
- * 关系型主引擎全量 MyBatis Mapper 注册装配器（38 个聚合 / 61 张 V2 关系表 + 引擎查询/行锁/PII 轮换）。
+ * 关系型主引擎全量 MyBatis Mapper 注册装配器（33 个现役聚合 + 5 张 A1 直连基础设施表 / 61 张 V2 关系表 + 引擎查询/行锁/PII 轮换）。
  *
- * <p>强制通过 {@link MyBatisConfigurationGuard#buildGuardedSessionFactory(DataSource, java.util.Collection)}
+ * <p>强制通过 {@link MyBatisConfigurationGuard#buildSpringSessionFactory(DataSource, java.util.Collection)}
  * 校验二级缓存关闭、{@code LocalCacheScope.STATEMENT} 锁死、下划线转驼峰映射及零隐式插件。
  */
 public final class RelationalEngineMappers {

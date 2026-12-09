@@ -11,7 +11,6 @@ import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import java.util.function.Function;
-import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
@@ -129,7 +128,7 @@ public final class PaymentCases {
                     CommandValidation validation = runtime.validation();
                     validation.evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
-                        require(tx.get(Evidence.class, id).purposeEnum().isPayment(),
+                        require(runtime.evidenceStore().getById(id).purposeEnum().isPayment(),
                                 OperationsErrorCode.WRONG_EVIDENCE_PURPOSE);
                     // 2. 首次提交水单时锁定财务核验截止期并同步延展订单与库存预占
                     if (payment.verificationDeadlineAt() == null) {

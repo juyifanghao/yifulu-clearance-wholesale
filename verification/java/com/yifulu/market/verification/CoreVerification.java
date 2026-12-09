@@ -281,11 +281,43 @@ public final class CoreVerification {
             return after.open(BUYER, key(), new ScalarRequests.AfterSalesOpen(o.id(), "REFUND_ONLY",
                     Map.of(o.lines().get(0).lineId(), qty), false, "测试少货退款", List.of(e.id())));
         }
-        <T extends Aggregate> T get(Class<T> type, String id) {
-            return db.transact(tx -> tx.get(type, id));
+        <T> T get(Class<T> type, String id) {
+            if (type == Evidence.class) {
+                return type.cast(db.readOnly(tx -> s.evidenceStore().getById(id)));
+            }
+            if (type == AuditEntry.class) {
+                return type.cast(db.readOnly(tx -> s.auditLogStore().findById(id).orElseThrow()));
+            }
+            if (type == InboxEntry.class) {
+                return type.cast(db.readOnly(tx -> s.inboxStore().findById(id).orElseThrow()));
+            }
+            if (type == ReviewRecord.class) {
+                return type.cast(db.readOnly(tx -> s.reviewRecordStore().findById(id).orElseThrow()));
+            }
+            if (type == Session.class) {
+                return type.cast(db.readOnly(tx -> s.userSessionStore().findById(id).orElseThrow()));
+            }
+            return type.cast(db.transact(tx -> tx.get(type.asSubclass(Aggregate.class), id)));
         }
-        <T extends Aggregate> long count(Class<T> type) {
-            return db.transact(tx -> tx.query(type, Repository.Query.all())).size();
+        long count(Class<?> type) {
+            if (db instanceof MemoryUnitOfWork mem) {
+                if (type == AuditEntry.class) {
+                    return mem.allAuditEntries().size();
+                }
+                if (type == InboxEntry.class) {
+                    return mem.allInboxEntries().size();
+                }
+                if (type == Evidence.class) {
+                    return mem.allEvidences().size();
+                }
+                if (type == ReviewRecord.class) {
+                    return mem.allReviewRecords().size();
+                }
+                if (type == Session.class) {
+                    return mem.allSessions().size();
+                }
+            }
+            return db.transact(tx -> tx.query(type.asSubclass(Aggregate.class), Repository.Query.all())).size();
         }
         public void close() {
             db.close();
@@ -1154,7 +1186,7 @@ public final class CoreVerification {
                             "ONLY_STOCK_ADJUST", "仅库存调整", Set.of("merchant.inventory.adjust")));
             f.authorization.bind(SELLER, f.key(),
                     new ScalarRequests.RoleBindingChange(OTHER.userId(), role.id(), "MERCHANT", f.merchant.id(), true));
-            var inv = f.query.resource(OTHER, "inventory", x.id());
+            var inv = (InventoryItem) f.query.resource(OTHER, "inventory", x.id());
             eq(inv.id(), x.id());
             f.inventory.stock(OTHER, f.key(), new ScalarRequests.StockAdjust(x.id(), inv.version(), 2, "授权库存调整"));
             reject("FORBIDDEN", () -> f.listings.reprice(OTHER, f.key(),
@@ -4659,7 +4691,7 @@ public final class CoreVerification {
         test("T163_pr53_windowed_payment_and_cross_day_refund_reconciliation", f -> {
             // 1) S10 只读快照探针：验证对账扫描与 TradeOrder 批量加载全部在 readOnly 中执行，写事务零扫描
             int[] metrics = new int[6]; // [roPayQuery, roRefQuery, roFindAll, rwPayQuery, rwRefQuery, rwTradeGet]
-            UnitOfWork instrumentedUow = new UnitOfWork() {
+            UnitOfWork instrumentedUow = new MemoryUnitOfWork.DelegatingUnitOfWork(f.db) {
                 @Override
                 public <T> T transact(java.util.function.Function<Repository, T> work) {
                     return f.db.transact(tx -> work.apply(new Repository() {
@@ -5095,7 +5127,7 @@ public final class CoreVerification {
                 var cipherK2Only = com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher
                         .fromKeyringSpec("k2:" + key2Hex, "k2", codec);
 
-                // 0a) AggregateTypes.ALL 全量显式分类门禁（38 个聚合必须零重叠、零遗漏归入敏感或非敏感白名单）
+                // 0a) AggregateTypes.ALL（33 聚合）+ 5 张独立 A1 纯基础设施表全量显式分类门禁（38 类必须零重叠、零遗漏）
                 Set<String> nonSensitiveAllowlist = Set.of(
                         "Session", "RoleDefinition", "RoleBinding", "PermissionRevision",
                         "Category", "ClearanceLot", "Listing", "WholesaleOffer", "MixedBatchPolicy",
@@ -5109,8 +5141,13 @@ public final class CoreVerification {
                 for (var cls : AggregateTypes.ALL) {
                     allRegisteredNames.add(AggregateTypes.name(cls));
                 }
-                eq(allRegisteredNames.size(), 38);
-                eq(unionClassified, allRegisteredNames);
+                eq(allRegisteredNames.size(), 33);
+                Set<String> decoupledA1InfraNames = Set.of("AuditEntry", "InboxEntry", "Evidence", "ReviewRecord",
+                        "Session");
+                yes(Collections.disjoint(allRegisteredNames, decoupledA1InfraNames));
+                var allExpectedNames = new HashSet<String>(allRegisteredNames);
+                allExpectedNames.addAll(decoupledA1InfraNames);
+                eq(unionClassified, allExpectedNames);
 
                 // 0b) LIVE_MODE=true 密钥卫生与密钥分离门禁：拒绝缺省、过短、dev-derived（含非主密钥）、全同字节弱密钥、派生密钥复用及与 BACKUP_ENCRYPTION_KEY 撞钥
                 String livePickupSecret = "0123456789abcdef0123456789abcdef";
@@ -5837,7 +5874,8 @@ public final class CoreVerification {
             eq(f.get(InventoryItem.class, offer.id()).reserved(), 0);
             eq(f.get(InventoryItem.class, offer.id()).sold(), 0);
 
-            var claimReviews1 = f.db.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all())).stream()
+            var claimReviews1 = f.db.readOnly(
+                    tx -> f.s.reviewRecordStore().listKeyset(null, null, null, null, 200).items()).stream()
                     .filter(r -> claimed1.id().equals(r.targetId()) && "BANK_CLAIMED".equals(r.decision()))
                     .toList();
             eq(claimReviews1.size(), 1);
@@ -5847,7 +5885,7 @@ public final class CoreVerification {
             eq(f.pay.claimBank(FINANCE_CHECKER, f.key(), new ScalarRequests.BankClaim(
                     ord1.id(), "BANK_LATE_ARRIVED_01", ord1.totalCents(), ord1.payeeRef(), arrived1, null)).id(),
                     claimed1.id());
-            eq(f.db.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all())).stream()
+            eq(f.db.readOnly(tx -> f.s.reviewRecordStore().listKeyset(null, null, null, null, 200).items()).stream()
                     .filter(r -> claimed1.id().equals(r.targetId()) && "BANK_CLAIMED".equals(r.decision()))
                     .count(), 1L);
             reject("SECOND_PAYMENT_NEEDS_RECONCILIATION", () -> f.pay.claimBank(FINANCE_CHECKER, f.key(),
@@ -6616,7 +6654,7 @@ public final class CoreVerification {
             var confirmedPayA = f.get(PaymentOrder.class, payA.id());
             eq(confirmedPayA.providerTradeNo(), "CMB_REAL_SEQ_62");
             eq(confirmedPayA.paidAt(), actualArrival);
-            yes(f.db.readOnly(tx -> tx.query(ReviewRecord.class, Repository.Query.all())).stream()
+            yes(f.db.readOnly(tx -> f.s.reviewRecordStore().listKeyset(null, null, null, null, 200).items()).stream()
                     .anyMatch(r -> vocA.id().equals(r.targetId())
                             && "VOUCHER_VERIFIED".equals(r.decision())
                             && "核对招行电子回单金额与账号无误".equals(r.reason())));
@@ -6675,7 +6713,8 @@ public final class CoreVerification {
             boolean buyer = actor.equals(BUYER);
             String token = f.s.security.token();
             f.db.transact(tx -> {
-                tx.save(new Session(f.s.security.hash(token), 0, actor.userId(), deadline, false), -1);
+                f.s.userSessionStore()
+                        .insert(new Session(f.s.security.hash(token), 0, actor.userId(), deadline, false));
                 return null;
             });
             var response = router.handle(new com.yifulu.market.api.Transport.Request("GET", "/api/query",

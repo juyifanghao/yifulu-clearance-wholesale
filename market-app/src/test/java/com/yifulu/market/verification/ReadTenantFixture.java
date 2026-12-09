@@ -61,7 +61,7 @@ final class ReadTenantFixture {
         row("offers", offer.id(), "skuCode", offer.skuCode());
         row("inventory", offer.id(), "merchantId", merchant);
         var review = f.db
-                .readOnly(tx -> tx.query(ReviewRecord.class, new Repository.Query(null, merchant, null, null, 100))
+                .readOnly(tx -> f.s.reviewRecordStore().listKeyset(merchant, null, null, null, 100).items()
                         .stream().filter(r -> offer.id().equals(r.targetId())).findFirst().orElseThrow());
         row("reviews", review.id(), "targetId", offer.id());
         var lot = f.listings.clearance(seller, f.key(), new Commands.ClearanceCreate(merchant, label + " lot",
@@ -114,8 +114,10 @@ final class ReadTenantFixture {
         row("reconciliation", recon.id(), "sourceReference", recon.sourceReference());
         f.jobs.dispatch();
         var tenantRows = new Repository.Query(null, merchant, null, null, 100);
-        var audit = f.db.readOnly(tx -> tx.query(AuditEntry.class, tenantRows).stream()
-                .filter(entry -> entry.targetId().equals(shipment.id()) && entry.command().equals("CreateShipment"))
+        var audit = f.db.readOnly(tx -> f.s.auditLogStore().listKeyset(null, null, 200).items().stream()
+                .filter(entry -> merchant.equals(entry.merchantId())
+                        && entry.targetId().equals(shipment.id())
+                        && entry.command().equals("CreateShipment"))
                 .findFirst().orElseThrow());
         var event = f.db.readOnly(tx -> tx.query(OutboxEvent.class, tenantRows).stream()
                 .filter(entry -> entry.aggregateId().equals(shipment.id()) && entry.eventType().equals("GoodsShipped"))
