@@ -1,8 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Empty, Table, type TableProps } from "antd";
+import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
+import { CopyId } from "../../components/primitives";
+import { ProductThumb } from "../../components/ProductThumb";
+import { resolveOrderStatusCode } from "../../domain/orderModel";
 import { api } from "../../services/api";
 import type { Order, Product } from "../../types";
-import { ProductThumb } from "../../components/ProductThumb";
-import { CopyId, StatusBadge, money } from "../../components/ui";
+import { money } from "../../utils/format";
 
 /** 为平台最新订单行匹配对应的商品缩略图模型（缺失时回退构造占位商品）。 */
 export function resolveOrderThumbProduct(
@@ -42,10 +46,15 @@ export function resolveOrderThumbProduct(
 export interface OrderMiniTableProps {
   orders: Order[];
   products?: Product[];
+  loading?: boolean;
 }
 
-/** 平台经营看板“最新订单”迷你表格（含实时模式缩略图懒加载）。 */
-export function OrderMiniTable({ orders, products = [] }: OrderMiniTableProps) {
+/** 平台经营看板“最新订单”迷你表格（Ant Design v6 Table + 实时缩略图懒加载）。 */
+export function OrderMiniTable({
+  orders,
+  products = [],
+  loading = false,
+}: OrderMiniTableProps) {
   const [lazyThumbs, setLazyThumbs] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -75,37 +84,85 @@ export function OrderMiniTable({ orders, products = [] }: OrderMiniTableProps) {
     };
   }, [orders, products, lazyThumbs]);
 
-  return (
-    <div className="mini-order-table">
-      <div className="table-head">
-        <span>商品与单号</span>
-        <span>收货客户</span>
-        <span>金额</span>
-        <span>状态</span>
-      </div>
-      {orders.map((order) => {
-        const orderWithLazy = lazyThumbs[order.id]
-          ? { ...order, imageUrl: order.imageUrl ?? lazyThumbs[order.id] }
-          : order;
-        const thumbProduct = resolveOrderThumbProduct(orderWithLazy, products);
-        return (
-          <div className="table-row" key={order.id}>
-            <span className="mini-order-product">
+  const columns = useMemo<NonNullable<TableProps<Order>["columns"]>>(
+    () => [
+      {
+        title: "商品与单号",
+        key: "product",
+        render: (_, order) => {
+          const orderWithLazy = lazyThumbs[order.id]
+            ? { ...order, imageUrl: order.imageUrl ?? lazyThumbs[order.id] }
+            : order;
+          const thumbProduct = resolveOrderThumbProduct(
+            orderWithLazy,
+            products,
+          );
+          return (
+            <div className="flex min-w-0 items-center gap-2.5">
               <ProductThumb product={thumbProduct} />
-              <span>
-                <b>{order.lines?.[0]?.title ?? order.item}</b>
-                <CopyId id={order.id} />
-              </span>
-            </span>
-            <span className="mini-order-buyer">{order.buyer}</span>
-            <strong>{money(order.amount)}</strong>
-            <StatusBadge status={order.status} />
-          </div>
-        );
-      })}
-      {orders.length === 0 && (
-        <div className="empty-inline">暂无成交订单记录</div>
-      )}
-    </div>
+              <div className="min-w-0">
+                <div className="max-w-56 truncate text-console font-medium text-ink-primary">
+                  {order.lines?.[0]?.title ?? order.item}
+                </div>
+                <div className="mt-0.5 text-caption text-ink-muted">
+                  <CopyId id={order.id} />
+                </div>
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        title: "收货客户",
+        dataIndex: "buyer",
+        key: "buyer",
+        render: (buyer: string) => (
+          <span className="text-console text-ink-secondary">{buyer}</span>
+        ),
+      },
+      {
+        title: "金额",
+        dataIndex: "amount",
+        key: "amount",
+        align: "right",
+        render: (amount: number) => (
+          <strong className="font-semibold text-ink-primary">
+            {money(amount)}
+          </strong>
+        ),
+      },
+      {
+        title: "状态",
+        key: "status",
+        render: (_, order) => (
+          <ConsoleStatusTag
+            domain="order"
+            code={resolveOrderStatusCode(order)}
+            labelOverride={order.status}
+          />
+        ),
+      },
+    ],
+    [lazyThumbs, products],
+  );
+
+  return (
+    <Table<Order>
+      columns={columns}
+      dataSource={orders}
+      rowKey="id"
+      size="small"
+      loading={loading}
+      pagination={false}
+      scroll={{ x: "max-content" }}
+      locale={{
+        emptyText: (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="暂无成交订单记录"
+          />
+        ),
+      }}
+    />
   );
 }

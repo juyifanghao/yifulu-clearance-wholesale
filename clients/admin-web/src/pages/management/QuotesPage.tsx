@@ -1,26 +1,46 @@
-import { useState } from "react";
-import { resolveMerchantQuoteStatus } from "../../domain/clearanceValidity";
-import type { Quote, ToastMessage } from "../../types";
+import { useMemo, useState } from "react";
+import { SearchOutlined } from "@ant-design/icons";
+import { Alert, Button, Input, Tabs, Tag, type TableProps } from "antd";
+import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
+import { CopyId } from "../../components/primitives";
+import { Avatar } from "../../components/ui/StatusBadges";
 import {
-  Avatar,
-  CopyId,
-  EmptyState,
-  Icon,
-  PageTitle,
-  StatusBadge,
-  money,
-} from "../../components/ui";
+  ANONYMOUS_ACCESS,
+  canReadWorkspaceResource,
+  type AccessContext,
+} from "../../domain/accessControl";
+import { resolveMerchantQuoteStatus } from "../../domain/clearanceValidity";
+import {
+  flattenInfinitePages,
+  isForbiddenQueryError,
+  usePlatformQuotesQuery,
+} from "../../queries/platformQueries";
+import type { Quote, ToastMessage } from "../../types";
+import { money } from "../../utils/format";
 
 const isClosedQuoteStatus = (status: Quote["status"]) =>
   status === "已过期" || status === "已失效" || status === "已撤回";
 
+const QUOTE_TAG_COLOR: Readonly<Record<string, string>> = {
+  待回复: "warning",
+  已报价: "processing",
+  已接受: "success",
+  已过期: "default",
+  已失效: "default",
+  已撤回: "default",
+};
+
 export function QuotesPage({
-  quotes,
-  hasMoreQuotes = false,
-  loadingMoreQuotes = false,
+  quotes: propQuotes,
+  liveUserId,
+  access = ANONYMOUS_ACCESS,
+  hasMoreQuotes: propHasMore,
+  loadingMoreQuotes: propLoadingMore,
   onLoadMoreQuotes,
 }: {
-  quotes: Quote[];
+  quotes?: Quote[];
+  liveUserId?: string;
+  access?: AccessContext;
   hasMoreQuotes?: boolean;
   loadingMoreQuotes?: boolean;
   onLoadMoreQuotes?: () => void;
@@ -28,114 +48,202 @@ export function QuotesPage({
 }) {
   const [tab, setTab] = useState("全部询价");
   const [query, setQuery] = useState("");
-  const liveQuotes = quotes.map((quote) => ({
-    ...quote,
-    status: resolveMerchantQuoteStatus(quote),
-  }));
-  const visible = liveQuotes.filter(
-    (quote) =>
-      (tab === "全部询价" ||
-        (tab === "已关闭"
-          ? isClosedQuoteStatus(quote.status)
-          : quote.status === tab)) &&
-      (!query ||
-        `${quote.product}${quote.buyer}${quote.id}`
-          .toLowerCase()
-          .includes(query.trim().toLowerCase())),
+
+  const isAutonomous = propQuotes === undefined;
+  const canReadQuotes = canReadWorkspaceResource(access, "quotes");
+  const quotesQuery = usePlatformQuotesQuery(
+    liveUserId,
+    isAutonomous && canReadQuotes,
   );
-  const pendingCount = liveQuotes.filter(
-    (quote) => quote.status === "待回复",
+
+  const quotes = useMemo(
+    () => propQuotes ?? flattenInfinitePages(quotesQuery.data?.pages),
+    [propQuotes, quotesQuery.data?.pages],
+  );
+
+  const liveQuotes = useMemo(
+    () =>
+      quotes.map((quote) => ({
+        ...quote,
+        status: resolveMerchantQuoteStatus(quote),
+      })),
+    [quotes],
+  );
+
+  const visible = useMemo(
+    () =>
+      liveQuotes.filter(
+        (quote) =>
+          (tab === "全部询价" ||
+            (tab === "已关闭"
+              ? isClosedQuoteStatus(quote.status)
+              : quote.status === tab)) &&
+          (!query ||
+            `${quote.product}${quote.buyer}${quote.id}`
+              .toLowerCase()
+              .includes(query.trim().toLowerCase())),
+      ),
+    [liveQuotes, tab, query],
+  );
+
+  const pendingCount = liveQuotes.filter((q) => q.status === "待回复").length;
+  const issuedCount = liveQuotes.filter((q) => q.status === "已报价").length;
+  const acceptedCount = liveQuotes.filter((q) => q.status === "已接受").length;
+  const closedCount = liveQuotes.filter((q) =>
+    isClosedQuoteStatus(q.status),
   ).length;
 
-  return (
-    <div className="list-page">
-      <PageTitle title="询价与报价" />
-      {pendingCount > 0 && (
-        <div className="section-tip tip-orange">
-          <Icon name="clipboard" size={16} />
-          <span>当前有 {pendingCount} 笔询价待商家报价</span>
+  const hasMoreQuotes = isAutonomous
+    ? Boolean(quotesQuery.hasNextPage)
+    : Boolean(propHasMore);
+  const loadingMoreQuotes = isAutonomous
+    ? quotesQuery.isFetchingNextPage
+    : Boolean(propLoadingMore);
+  const handleLoadMore = isAutonomous
+    ? () => void quotesQuery.fetchNextPage()
+    : onLoadMoreQuotes;
+
+  const columns: TableProps<Quote>["columns"] = [
+    {
+      title: "询价商品",
+      key: "product",
+      render: (_, quote) => (
+        <div>
+          <div className="text-console font-semibold text-ink-primary">
+            {quote.product}
+          </div>
+          <div className="mt-0.5 text-caption text-ink-muted">
+            <CopyId id={quote.id} />
+          </div>
         </div>
+      ),
+    },
+    {
+      title: "采购方",
+      key: "buyer",
+      render: (_, quote) => (
+        <div className="flex items-center gap-2">
+          <Avatar text={quote.buyer} />
+          <span className="text-console text-ink-secondary">{quote.buyer}</span>
+        </div>
+      ),
+    },
+    {
+      title: "意向数量",
+      key: "quantity",
+      align: "right",
+      render: (_, quote) => (
+        <span className="font-medium text-ink-primary">
+          {quote.quantity} {quote.unit ?? "件"}
+        </span>
+      ),
+    },
+    {
+      title: "目标单价",
+      dataIndex: "target",
+      key: "target",
+      align: "right",
+      render: (target: number) => (
+        <strong className="font-semibold text-ink-primary">
+          {money(target)}
+        </strong>
+      ),
+    },
+    {
+      title: "状态",
+      dataIndex: "status",
+      key: "status",
+      render: (status: Quote["status"]) => (
+        <Tag color={QUOTE_TAG_COLOR[status] ?? "default"} className="m-0">
+          {status}
+        </Tag>
+      ),
+    },
+    {
+      title: "有效期",
+      dataIndex: "expires",
+      key: "expires",
+      render: (expires: string) => (
+        <span className="text-dense text-ink-muted">{expires}</span>
+      ),
+    },
+  ];
+
+  const loadError =
+    isAutonomous &&
+    quotesQuery.error &&
+    !isForbiddenQueryError(quotesQuery.error)
+      ? quotesQuery.error
+      : null;
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="m-0 text-xl font-bold text-ink-primary">询价与报价</h1>
+        <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+          监管清仓批次买家询盘议价、商家正式报价签发与时效状态
+        </p>
+      </div>
+
+      {Boolean(loadError) && (
+        <Alert
+          type="error"
+          showIcon
+          title="询价记录读取失败"
+          description={
+            loadError instanceof Error ? loadError.message : "请稍后重试"
+          }
+          action={
+            <Button size="small" onClick={() => void quotesQuery.refetch()}>
+              重新加载
+            </Button>
+          }
+        />
       )}
-      <div className="filter-bar">
-        <div className="filter-search">
-          <Icon name="search" size={17} />
-          <input
+
+      {pendingCount > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          title={`当前有 ${pendingCount} 笔询价待商家报价`}
+        />
+      )}
+
+      <ConsoleTableCard<Quote>
+        header={
+          <Tabs
+            activeKey={tab}
+            onChange={setTab}
+            className="-mb-px"
+            items={[
+              { key: "全部询价", label: `全部询价 (${liveQuotes.length})` },
+              { key: "待回复", label: `待回复 (${pendingCount})` },
+              { key: "已报价", label: `已报价 (${issuedCount})` },
+              { key: "已接受", label: `已接受 (${acceptedCount})` },
+              { key: "已关闭", label: `已关闭 (${closedCount})` },
+            ]}
+          />
+        }
+        toolbar={
+          <Input
+            allowClear
+            prefix={<SearchOutlined className="text-ink-placeholder" />}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索询价商品、采购方或询价单号"
+            className="w-72 sm:w-88"
           />
-        </div>
-      </div>
-      <div className="table-card">
-        <div className="table-tabs large-tabs">
-          {["全部询价", "待回复", "已报价", "已接受", "已关闭"].map((item) => (
-            <button
-              type="button"
-              key={item}
-              className={tab === item ? "active" : ""}
-              onClick={() => setTab(item)}
-            >
-              {item}{" "}
-              <em>
-                {item === "全部询价"
-                  ? liveQuotes.length
-                  : item === "已关闭"
-                    ? liveQuotes.filter((q) => isClosedQuoteStatus(q.status))
-                        .length
-                    : liveQuotes.filter((q) => q.status === item).length}
-              </em>
-            </button>
-          ))}
-        </div>
-        {visible.length === 0 ? (
-          <EmptyState title="暂无匹配的询价记录" />
-        ) : (
-          <div className="data-table quotes-table">
-            <div className="data-thead">
-              <span>询价商品</span>
-              <span>采购方</span>
-              <span>意向数量</span>
-              <span>目标单价</span>
-              <span>状态</span>
-              <span>有效期</span>
-            </div>
-            {visible.map((quote) => (
-              <div className="data-tr" key={quote.id}>
-                <span>
-                  <b>{quote.product}</b>
-                  <small>
-                    <CopyId id={quote.id} />
-                  </small>
-                </span>
-                <span className="buyer-cell">
-                  <Avatar text={quote.buyer} />
-                  {quote.buyer}
-                </span>
-                <span>
-                  {quote.quantity} {quote.unit ?? "件"}
-                </span>
-                <span className="price-text">{money(quote.target)}</span>
-                <span>
-                  <StatusBadge status={quote.status} />
-                </span>
-                <span className="muted-text">{quote.expires}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        {hasMoreQuotes && onLoadMoreQuotes && (
-          <div className="table-load-more-bar">
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              disabled={loadingMoreQuotes}
-              onClick={onLoadMoreQuotes}
-            >
-              {loadingMoreQuotes ? "正在加载…" : "加载更多询价"}
-            </button>
-          </div>
-        )}
-      </div>
+        }
+        columns={columns}
+        dataSource={visible}
+        rowKey="id"
+        loading={isAutonomous && quotesQuery.isPending}
+        hasMore={hasMoreQuotes}
+        loadingMore={loadingMoreQuotes}
+        onLoadMore={handleLoadMore}
+        loadMoreText="加载更多询价"
+        emptyTitle="暂无匹配的询价记录"
+      />
     </div>
   );
 }

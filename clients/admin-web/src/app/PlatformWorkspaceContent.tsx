@@ -1,30 +1,32 @@
-import type { ReactNode } from "react";
-import { EmptyState, QueryErrorBanner, Shell } from "../components/ui";
+import { Suspense, useCallback, useMemo, useState, type ReactNode } from "react";
+import { Card, Empty } from "antd";
+import { ConsoleLayout } from "../components/console/ConsoleLayout";
 import {
+  canReadWorkspaceResource,
   canSeeSection,
   getAccessEpochKey,
   type AccessContext,
 } from "../domain/accessControl";
+import { useAppQueryClient } from "../hooks/useAppQueryClient";
 import {
-  computePlatformPendingCounts,
-  type PagedResourceKey,
-} from "../hooks/useWorkspaceDatasets";
+  flattenInfinitePages,
+  platformQueryKeys,
+  usePlatformDashboardSummaryQuery,
+  usePlatformMerchantsQuery,
+  usePlatformOrdersQuery,
+  usePlatformProductsQuery,
+} from "../queries/platformQueries";
 import type {
-  AfterSalesItem,
-  DashboardSummary,
   LiveUser,
-  Merchant,
-  Order,
   PlatformSection,
-  Product,
-  ProductStatus,
-  Quote,
   SearchSeed,
-  ShopInfo,
   ToastMessage,
   Workspace,
 } from "../types";
-import type { QueryErrorInfo } from "../utils/useRequestEpoch";
+import {
+  createQuickSearchSeed,
+  resolveWorkspaceIdentity,
+} from "./AppWorkspaceHelpers";
 import {
   AfterSalesPage,
   InventoryPage,
@@ -36,6 +38,7 @@ import {
   ProductPage,
   QuotesPage,
   SettingsPage,
+  WorkspaceLoadingFallback,
 } from "./workspaceLazyPages";
 
 export interface PlatformWorkspaceContentProps {
@@ -43,137 +46,153 @@ export interface PlatformWorkspaceContentProps {
   section: PlatformSection;
   access: AccessContext;
   liveUser: LiveUser | null;
-  currentMerchant: LiveUser["merchants"][number] | undefined;
-  merchantName: string;
-  userName: string;
-  userRoleLabel: string;
-  memberMerchantIds: string[];
-  pendingOrderCount: number;
-  dashboardWindow: "7d" | "30d";
-  products: Product[];
-  merchantProducts: Product[];
-  enrichedMerchants: Merchant[];
-  orderList: Order[];
-  quoteList: Quote[];
-  afterSalesList: AfterSalesItem[];
-  dashboardSummary: DashboardSummary | null;
-  shopInfo: ShopInfo | null;
-  searchSeed: SearchSeed | null;
-  nextCursors: Partial<Record<PagedResourceKey, string | null>>;
-  loadingMoreKey: PagedResourceKey | null;
-  workspaceLoadError: QueryErrorInfo | null;
   availableWorkspaces: Workspace[];
   onWorkspaceChange: (next: Workspace) => void;
   onSectionChange: (next: PlatformSection) => void;
-  onDashboardWindowChange: (next: "7d" | "30d") => void;
-  onQuickSearchSelect: (target: PlatformSection, keyword: string) => void;
   onLogout?: () => void;
-  onRetryLoad: () => void;
-  onLoadMoreResource: (key: PagedResourceKey) => void;
-  onSaveProduct: (product: Product) => void;
-  onUpdateStatus: (product: Product, status: ProductStatus) => Promise<boolean>;
-  onUpdateOrder: (order: Order) => void;
-  onUpdateMerchant: (merchant: Merchant) => void;
-  onUpdateProduct: (product: Product) => void;
-  onUpdateAfterSales: (item: AfterSalesItem) => void;
-  onSyncAfterFinanceAction: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
-/** 平台管理端视图装配与模块权限守卫组件 */
-export function PlatformWorkspaceContent(props: PlatformWorkspaceContentProps) {
-  const {
-    workspaceScopeKey,
-    section,
-    access,
-    liveUser,
-    currentMerchant,
-    merchantName,
-    userName,
-    userRoleLabel,
-    memberMerchantIds,
-    pendingOrderCount,
-    dashboardWindow,
-    products,
-    merchantProducts,
-    enrichedMerchants,
-    orderList,
-    quoteList,
-    afterSalesList,
-    dashboardSummary,
-    shopInfo,
-    searchSeed,
-    nextCursors,
-    loadingMoreKey,
-    workspaceLoadError,
-    availableWorkspaces,
-    onWorkspaceChange,
-    onSectionChange,
-    onDashboardWindowChange,
-    onQuickSearchSelect,
-    onLogout,
-    onRetryLoad,
-    onLoadMoreResource,
-    onSaveProduct,
-    onUpdateStatus,
-    onUpdateOrder,
-    onUpdateMerchant,
-    onUpdateProduct,
-    onUpdateAfterSales,
-    onSyncAfterFinanceAction,
-    onNotify,
-  } = props;
+/**
+ * 平台治理端视图装配与模块权限守卫组件：
+ * - 彻底拆解原 34+ props 巨石钻取，各业务页面通过 `platformQueries.ts` 按需自主订阅缓存；
+ * - 壳层侧边栏待办角标仅消费轻量 `dashboardSummary` Query，零首屏 10 页订单串行拉取。
+ */
+export function PlatformWorkspaceContent({
+  workspaceScopeKey,
+  section,
+  access,
+  liveUser,
+  availableWorkspaces,
+  onWorkspaceChange,
+  onSectionChange,
+  onLogout,
+  onNotify,
+}: PlatformWorkspaceContentProps) {
+  const queryClient = useAppQueryClient();
+  const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
+  const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
+  const [quickSearchActivated, setQuickSearchActivated] = useState(false);
 
-  const onNavigate = (next: PlatformSection) => {
-    if (!canSeeSection("platform", next, access)) {
-      onNotify("当前角色没有该模块的访问权限", "warning");
-      return;
-    }
-    onSectionChange(next);
-  };
+  const currentMerchant = liveUser?.merchants[0];
+  const identity = useMemo(
+    () =>
+      resolveWorkspaceIdentity({
+        isPlatform: true,
+        liveUser,
+        currentMerchant,
+        shopInfo: null,
+      }),
+    [liveUser, currentMerchant],
+  );
+
+  const canReadDashboard = canReadWorkspaceResource(access, "dashboard");
+  const canReadMerchants = canReadWorkspaceResource(access, "merchants");
+  const canReadProducts = canReadWorkspaceResource(access, "products");
+  const canReadInventory = canReadWorkspaceResource(access, "inventory");
+  const canReadOrders = canReadWorkspaceResource(access, "orders");
+
+  // 轻量级看板摘要（驱动左侧导航待办角标）
+  const summaryQuery = usePlatformDashboardSummaryQuery(
+    liveUser?.id,
+    dashboardWindow,
+    canReadDashboard,
+  );
+
+  // 仅在打开财务工作台（补充商家名称映射）或用户主动聚焦顶栏快捷搜索时按需拉取单页数据
+  const needSharedMerchants =
+    (section === "finance" || quickSearchActivated) && canReadMerchants;
+  const needSharedOrders =
+    (section === "finance" || quickSearchActivated) && canReadOrders;
+  const needSharedProducts = quickSearchActivated && canReadProducts;
+
+  const sharedMerchantsQuery = usePlatformMerchantsQuery(
+    liveUser?.id,
+    needSharedMerchants,
+  );
+  const sharedOrdersQuery = usePlatformOrdersQuery(liveUser?.id, {
+    enabled: needSharedOrders,
+  });
+  const sharedProductsQuery = usePlatformProductsQuery(liveUser?.id, {
+    enabled: needSharedProducts,
+    canReadInventory,
+  });
+
+  const sharedMerchants = useMemo(
+    () => flattenInfinitePages(sharedMerchantsQuery.data?.pages),
+    [sharedMerchantsQuery.data?.pages],
+  );
+  const sharedOrders = useMemo(
+    () => flattenInfinitePages(sharedOrdersQuery.data?.pages),
+    [sharedOrdersQuery.data?.pages],
+  );
+  const sharedProducts = useMemo(
+    () => flattenInfinitePages(sharedProductsQuery.data?.pages),
+    [sharedProductsQuery.data?.pages],
+  );
+
+  const handleQuickSearchSelect = useCallback(
+    (target: PlatformSection, keyword: string) => {
+      setSearchSeed(createQuickSearchSeed(target, keyword));
+    },
+    [],
+  );
+
+  const handleFinanceMutated = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: platformQueryKeys.scope(liveUser?.id),
+    });
+  }, [queryClient, liveUser?.id]);
+
+  const onNavigate = useCallback(
+    (next: PlatformSection) => {
+      if (!canSeeSection("platform", next, access)) {
+        onNotify("当前角色没有该模块的访问权限", "warning");
+        return;
+      }
+      onSectionChange(next);
+    },
+    [access, onNotify, onSectionChange],
+  );
 
   const sectionPermitted = canSeeSection("platform", section, access);
 
   let page: ReactNode;
   if (!sectionPermitted) {
     page = (
-      <div className="list-page">
-        <div className="table-card">
-          <EmptyState
-            title="暂无该模块访问权限"
-            desc="当前账号角色未被授予此模块的读取权限，请从左侧菜单选择已授权模块。"
-          />
-        </div>
-      </div>
+      <Card className="border-line shadow-card">
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={
+            <div className="space-y-1 py-2">
+              <div className="text-console font-semibold text-ink-primary">
+                暂无该模块访问权限
+              </div>
+              <div className="text-dense text-ink-muted">
+                当前账号角色未被授予此模块的读取权限，请从左侧菜单选择已授权模块。
+              </div>
+            </div>
+          }
+        />
+      </Card>
     );
   } else if (section === "dashboard") {
     page = (
       <PlatformDashboard
-        products={products}
-        orders={orderList}
-        merchants={enrichedMerchants}
-        afterSales={afterSalesList}
-        summary={
-          dashboardSummary?.scope === "platform" ? dashboardSummary : null
-        }
+        liveUserId={liveUser?.id}
         access={access}
         windowValue={dashboardWindow}
-        onWindowChange={onDashboardWindowChange}
+        onWindowChange={setDashboardWindow}
         onNavigate={onNavigate}
       />
     );
   } else if (section === "merchants") {
     page = (
       <MerchantsPage
-        merchants={enrichedMerchants}
         access={access}
         liveUserId={liveUser?.id}
-        memberMerchantIds={memberMerchantIds}
+        memberMerchantIds={identity.memberMerchantIds}
         searchSeed={searchSeed}
-        hasMoreMerchants={Boolean(nextCursors.merchants)}
-        loadingMoreMerchants={loadingMoreKey === "merchants"}
-        onLoadMoreMerchants={() => onLoadMoreResource("merchants")}
-        onMerchantUpdated={onUpdateMerchant}
         onNotify={onNotify}
       />
     );
@@ -181,18 +200,12 @@ export function PlatformWorkspaceContent(props: PlatformWorkspaceContentProps) {
     page = (
       <ProductPage
         mode="clearance"
-        products={products}
+        isPlatform
+        liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
         access={access}
-        memberMerchantIds={memberMerchantIds}
-        isPlatform
+        memberMerchantIds={identity.memberMerchantIds}
         searchSeed={searchSeed}
-        hasMoreProducts={Boolean(nextCursors.products)}
-        loadingMoreProducts={loadingMoreKey === "products"}
-        onLoadMoreProducts={() => onLoadMoreResource("products")}
-        onSave={onSaveProduct}
-        onStatus={onUpdateStatus}
-        onProductUpdated={onUpdateProduct}
         onNotify={onNotify}
         onNavigate={onNavigate}
       />
@@ -201,17 +214,11 @@ export function PlatformWorkspaceContent(props: PlatformWorkspaceContentProps) {
     page = (
       <ProductPage
         mode={section === "wholesale" ? "wholesale" : "all"}
-        products={products}
-        access={access}
-        memberMerchantIds={memberMerchantIds}
         isPlatform
+        liveUserId={liveUser?.id}
+        access={access}
+        memberMerchantIds={identity.memberMerchantIds}
         searchSeed={searchSeed}
-        hasMoreProducts={Boolean(nextCursors.products)}
-        loadingMoreProducts={loadingMoreKey === "products"}
-        onLoadMoreProducts={() => onLoadMoreResource("products")}
-        onSave={onSaveProduct}
-        onStatus={onUpdateStatus}
-        onProductUpdated={onUpdateProduct}
         onNotify={onNotify}
         onNavigate={onNavigate}
       />
@@ -219,38 +226,27 @@ export function PlatformWorkspaceContent(props: PlatformWorkspaceContentProps) {
   } else if (section === "orders") {
     page = (
       <OrdersPage
-        orders={orderList}
-        products={products}
-        merchantName={merchantName}
         isPlatform
+        liveUserId={liveUser?.id}
+        access={access}
+        merchantName={identity.merchantName}
         searchSeed={searchSeed}
-        hasMoreOrders={Boolean(nextCursors.orders)}
-        loadingMoreOrders={loadingMoreKey === "orders"}
-        onLoadMoreOrders={() => onLoadMoreResource("orders")}
-        onOrderRefreshed={onUpdateOrder}
         onNotify={onNotify}
       />
     );
   } else if (section === "quotes") {
     page = (
       <QuotesPage
-        quotes={quoteList}
-        hasMoreQuotes={Boolean(nextCursors.quotes)}
-        loadingMoreQuotes={loadingMoreKey === "quotes"}
-        onLoadMoreQuotes={() => onLoadMoreResource("quotes")}
+        liveUserId={liveUser?.id}
+        access={access}
         onNotify={onNotify}
       />
     );
   } else if (section === "inventory") {
     page = (
       <InventoryPage
-        products={merchantProducts}
-        merchantId={currentMerchant?.id}
+        liveUserId={liveUser?.id}
         access={access}
-        hasMoreProducts={Boolean(nextCursors.products)}
-        loadingMoreProducts={loadingMoreKey === "products"}
-        onLoadMoreProducts={() => onLoadMoreResource("products")}
-        onProductUpdated={onUpdateProduct}
         onNotify={onNotify}
       />
     );
@@ -258,14 +254,9 @@ export function PlatformWorkspaceContent(props: PlatformWorkspaceContentProps) {
     page = (
       <AfterSalesPage
         isPlatform
-        items={afterSalesList}
-        access={access}
         liveUserId={liveUser?.id}
-        memberMerchantIds={memberMerchantIds}
-        hasMoreAfterSales={Boolean(nextCursors.afterSales)}
-        loadingMoreAfterSales={loadingMoreKey === "afterSales"}
-        onLoadMoreAfterSales={() => onLoadMoreResource("afterSales")}
-        onAfterSalesUpdated={onUpdateAfterSales}
+        access={access}
+        memberMerchantIds={identity.memberMerchantIds}
         onNavigate={onNavigate}
         onNotify={onNotify}
       />
@@ -274,23 +265,22 @@ export function PlatformWorkspaceContent(props: PlatformWorkspaceContentProps) {
     page = (
       <PlatformFinancePage
         key={getAccessEpochKey(access)}
-        merchants={enrichedMerchants}
-        orders={orderList}
+        merchants={sharedMerchants}
+        orders={sharedOrders}
         access={access}
         liveUserId={liveUser?.id}
-        memberMerchantIds={memberMerchantIds}
+        memberMerchantIds={identity.memberMerchantIds}
         onNotify={onNotify}
-        onFinanceMutated={onSyncAfterFinanceAction}
+        onFinanceMutated={handleFinanceMutated}
       />
     );
   } else if (section === "permissions") {
     page = (
       <PermissionsPage
-        access={access}
         isPlatform
+        access={access}
         liveUser={liveUser}
         merchantId={currentMerchant?.id}
-        merchants={enrichedMerchants}
         onNotify={onNotify}
       />
     );
@@ -301,46 +291,36 @@ export function PlatformWorkspaceContent(props: PlatformWorkspaceContentProps) {
         liveUser={liveUser}
         merchantId={currentMerchant?.id}
         access={access}
-        merchantName={merchantName}
-        shopInfo={shopInfo}
+        merchantName={identity.merchantName}
         onNotify={onNotify}
       />
     );
   }
 
-  const pendingCounts = computePlatformPendingCounts({
-    dashboardSummary,
-    enrichedMerchants,
-    products,
-    pendingOrderCount,
-    afterSalesList,
-  });
-
   return (
-    <Shell
-      workspace="platform"
+    <ConsoleLayout
+      surface="platform"
       section={section}
       access={access}
-      merchantName={merchantName}
-      userName={userName}
-      userRoleLabel={userRoleLabel}
-      pendingOrderCount={pendingOrderCount}
-      pendingCounts={pendingCounts}
-      products={products}
-      orders={orderList}
-      merchants={enrichedMerchants}
+      merchantName={identity.merchantName}
+      userName={identity.userName}
+      userRoleLabel={identity.userRoleLabel}
+      dashboardSummary={
+        summaryQuery.data?.scope === "platform" ? summaryQuery.data : null
+      }
+      products={sharedProducts}
+      orders={sharedOrders}
+      merchants={sharedMerchants}
       availableWorkspaces={availableWorkspaces}
       onWorkspaceChange={onWorkspaceChange}
       onSectionChange={onSectionChange}
-      onQuickSearchSelect={onQuickSearchSelect}
+      onQuickSearchSelect={handleQuickSearchSelect}
+      onQuickSearchFocus={() => setQuickSearchActivated(true)}
       onLogout={onLogout}
     >
-      <QueryErrorBanner
-        error={workspaceLoadError}
-        title="工作台数据加载异常"
-        onRetry={onRetryLoad}
-      />
-      <div key={workspaceScopeKey}>{page}</div>
-    </Shell>
+      <div key={workspaceScopeKey}>
+        <Suspense fallback={<WorkspaceLoadingFallback />}>{page}</Suspense>
+      </div>
+    </ConsoleLayout>
   );
 }

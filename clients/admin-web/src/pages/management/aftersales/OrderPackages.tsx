@@ -1,7 +1,11 @@
 import { useState } from "react";
-import { api } from "../../../services/api";
+import { Alert, Button, Card, Descriptions, Space } from "antd";
+import { CopyId } from "../../../components/primitives";
 import type { CommandResponsesShipment } from "../../../generated/contracts";
-import { CopyId } from "../../../components/ui";
+import {
+  fetchPlatformOrderShipmentsPage,
+  fetchPlatformShipmentDetail,
+} from "../../../queries/platformQueries";
 
 export function OrderPackages({ orderId }: { orderId: string }) {
   const [ids, setIds] = useState<string[]>([]);
@@ -16,18 +20,12 @@ export function OrderPackages({ orderId }: { orderId: string }) {
     setError("");
     try {
       if (shipmentId) {
-        setDetail(
-          await api.resource<CommandResponsesShipment>("shipments", shipmentId),
-        );
+        setDetail(await fetchPlatformShipmentDetail(shipmentId));
       } else {
-        const page = await api.query<CommandResponsesShipment>(
-          "shipments",
-          "platform",
-          undefined,
-          undefined,
-          undefined,
-          { orderId, cursor: cursor ?? undefined },
-        );
+        const page = await fetchPlatformOrderShipmentsPage({
+          orderId,
+          cursor: cursor ?? null,
+        });
         setIds((previous) => [
           ...previous,
           ...page.items.map((shipment) => shipment.id),
@@ -42,60 +40,60 @@ export function OrderPackages({ orderId }: { orderId: string }) {
   }
 
   return (
-    <section className="drawer-sub-section">
-      <h3 className="form-section-title">订单发货包裹</h3>
-      {ids.map((id) => (
-        <button
-          className="link-button"
-          type="button"
-          key={id}
-          disabled={busy}
-          onClick={() => void load(id)}
-        >
-          {id}
-        </button>
-      ))}
-      {cursor !== null && (
-        <button
-          className="link-button"
-          type="button"
-          disabled={busy}
-          onClick={() => void load()}
-        >
-          {cursor ? "更多包裹" : "查询包裹"}
-        </button>
-      )}
-      {cursor === null && ids.length === 0 && <p>暂无发货包裹</p>}
-      {error && <p role="alert">{error}</p>}
-      {detail && (
-        <dl className="detail-kv-grid">
-          <div>
-            <dt>包裹编号</dt>
-            <dd>
-              <CopyId id={detail.id} />
-            </dd>
-          </div>
-          <div>
-            <dt>发货件数</dt>
-            <dd>
-              {Object.values(detail.quantities).reduce((sum, qty) => sum + qty, 0)}
-            </dd>
-          </div>
-          {detail.method === "PICKUP" ? (
-            <div>
-              <dt>自提地点</dt>
-              <dd>{detail.pickupLocation}</dd>
-            </div>
-          ) : (
-            <div>
-              <dt>承运商及运单号</dt>
-              <dd>
-                {detail.carrier} · {detail.trackingNo}
-              </dd>
-            </div>
+    <Card size="small" title="订单发货包裹" className="border-line">
+      <div className="space-y-2.5">
+        <Space size={6} wrap>
+          {ids.map((id) => (
+            <Button
+              key={id}
+              size="small"
+              disabled={busy}
+              onClick={() => void load(id)}
+            >
+              {id}
+            </Button>
+          ))}
+          {cursor !== null && (
+            <Button
+              type="link"
+              size="small"
+              loading={busy}
+              onClick={() => void load()}
+            >
+              {cursor ? "更多包裹" : "查询包裹"}
+            </Button>
           )}
-        </dl>
-      )}
-    </section>
+        </Space>
+
+        {cursor === null && ids.length === 0 && (
+          <div className="text-dense text-ink-muted">暂无发货包裹</div>
+        )}
+
+        {error && <Alert type="error" showIcon title={error} />}
+
+        {detail && (
+          <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
+            <Descriptions.Item label="包裹编号">
+              <CopyId id={detail.id} />
+            </Descriptions.Item>
+            <Descriptions.Item label="发货件数">
+              {Object.values(detail.quantities).reduce(
+                (sum, qty) => sum + qty,
+                0,
+              )}
+            </Descriptions.Item>
+            {detail.method === "PICKUP" ? (
+              <Descriptions.Item label="自提地点" span={2}>
+                {detail.pickupLocation}
+              </Descriptions.Item>
+            ) : (
+              <Descriptions.Item label="承运商及运单号" span={2}>
+                {detail.carrier} · {detail.trackingNo}
+              </Descriptions.Item>
+            )}
+          </Descriptions>
+        )}
+      </div>
+    </Card>
   );
 }

@@ -1,27 +1,40 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { FilterOutlined, SearchOutlined } from "@ant-design/icons";
 import {
-  Avatar,
-  CopyId,
-  EmptyState,
-  Icon,
-  PageTitle,
-  SellerTypeBadge,
-  StatusBadge,
-  compactMoney,
-  formatCategories,
-} from "../../components/ui";
-import {
-  humanizeMerchantReason,
-  merchantStatusLabel,
-} from "../../constants/domainLabels";
+  Alert,
+  Button,
+  Card,
+  Input,
+  Select,
+  Space,
+  Statistic,
+  Tabs,
+  Tag,
+  type TableProps,
+} from "antd";
+import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
+import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
+import { CopyId } from "../../components/primitives";
+import { Avatar, SellerTypeBadge } from "../../components/ui/StatusBadges";
+import { humanizeMerchantReason } from "../../constants/domainLabels";
 import {
   ANONYMOUS_ACCESS,
+  canReadWorkspaceResource,
   hasPermission,
   type AccessContext,
 } from "../../domain/accessControl";
 import { formatMerchantFulfillmentSummary } from "../../domain/managementConsole";
-import { api } from "../../services/api";
+import {
+  enrichPlatformMerchants,
+  flattenInfinitePages,
+  isForbiddenQueryError,
+  usePlatformHealthQuery,
+  usePlatformMerchantsQuery,
+  usePlatformOrdersQuery,
+  usePlatformProductsQuery,
+} from "../../queries/platformQueries";
 import type { Merchant, SearchSeed, SellerType, ToastMessage } from "../../types";
+import { compactMoney, formatCategories } from "../../utils/format";
 import {
   MerchantDetailDrawer,
   type MerchantGovAction,
@@ -29,19 +42,25 @@ import {
 import { MerchantGovernanceDrawer } from "./merchants/MerchantGovernanceDrawer";
 import { MerchantReviewDrawer } from "./merchants/MerchantReviewDrawer";
 
+const DEFAULT_SELLER_TYPES: SellerType[] = [
+  "MERCHANT",
+  "FACTORY",
+  "SELF_OPERATED",
+];
+
 export function MerchantsPage({
-  merchants,
+  merchants: propMerchants,
   access = ANONYMOUS_ACCESS,
   liveUserId,
   memberMerchantIds = [],
   searchSeed,
-  hasMoreMerchants = false,
-  loadingMoreMerchants = false,
+  hasMoreMerchants: propHasMore,
+  loadingMoreMerchants: propLoadingMore,
   onLoadMoreMerchants,
   onMerchantUpdated,
   onNotify,
 }: {
-  merchants: Merchant[];
+  merchants?: Merchant[];
   access?: AccessContext;
   liveUserId?: string;
   memberMerchantIds?: string[];
@@ -55,36 +74,51 @@ export function MerchantsPage({
   const [tab, setTab] = useState("全部商家");
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("全部类目");
-  const [detailMerchant, setDetailMerchant] = useState<Merchant | null>(null);
+  const [detailMerchantId, setDetailMerchantId] = useState<string | null>(null);
   const [reviewTarget, setReviewTarget] = useState<Merchant | null>(null);
   const [govModal, setGovModal] = useState<{
     merchant: Merchant;
     action: MerchantGovAction;
   } | null>(null);
-  const [allowedSellerTypes, setAllowedSellerTypes] = useState<SellerType[]>([
-    "MERCHANT",
-    "FACTORY",
-    "SELF_OPERATED",
-  ]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void api
-      .health()
-      .then((h) => {
-        if (
-          !cancelled &&
-          Array.isArray(h?.allowedSellerTypes) &&
-          h.allowedSellerTypes.length > 0
-        ) {
-          setAllowedSellerTypes(h.allowedSellerTypes);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const isAutonomous = propMerchants === undefined;
+  const canReadMerchants = canReadWorkspaceResource(access, "merchants");
+  const canReadProducts = canReadWorkspaceResource(access, "products");
+  const canReadInventory = canReadWorkspaceResource(access, "inventory");
+  const canReadOrders = canReadWorkspaceResource(access, "orders");
+
+  const healthQuery = usePlatformHealthQuery();
+  const merchantsQuery = usePlatformMerchantsQuery(
+    liveUserId,
+    isAutonomous && canReadMerchants,
+  );
+  const productsQuery = usePlatformProductsQuery(liveUserId, {
+    enabled: isAutonomous && canReadProducts,
+    canReadInventory,
+  });
+  const ordersQuery = usePlatformOrdersQuery(liveUserId, {
+    enabled: isAutonomous && canReadOrders,
+  });
+
+  const allowedSellerTypes = useMemo<SellerType[]>(() => {
+    const remote = healthQuery.data?.allowedSellerTypes;
+    return Array.isArray(remote) && remote.length > 0
+      ? remote
+      : DEFAULT_SELLER_TYPES;
+  }, [healthQuery.data?.allowedSellerTypes]);
+
+  const merchants = useMemo(() => {
+    if (propMerchants !== undefined) return propMerchants;
+    const rawMerchants = flattenInfinitePages(merchantsQuery.data?.pages);
+    const rawProducts = flattenInfinitePages(productsQuery.data?.pages);
+    const rawOrders = flattenInfinitePages(ordersQuery.data?.pages);
+    return enrichPlatformMerchants(rawMerchants, rawProducts, rawOrders);
+  }, [
+    propMerchants,
+    merchantsQuery.data?.pages,
+    productsQuery.data?.pages,
+    ordersQuery.data?.pages,
+  ]);
 
   useEffect(() => {
     if (searchSeed?.section === "merchants") {
@@ -102,291 +136,380 @@ export function MerchantsPage({
         memberMerchantIds.includes(merchant.id),
     );
 
-  const categories = Array.from(
-    new Set(
-      merchants
-        .flatMap((merchant) => formatCategories(merchant.category).split(" · "))
-        .map((item) => item.trim())
-        .filter((item) => Boolean(item) && item !== "—"),
-    ),
+  const categories = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          merchants
+            .flatMap((merchant) =>
+              formatCategories(merchant.category).split(" · "),
+            )
+            .map((item) => item.trim())
+            .filter((item) => Boolean(item) && item !== "—"),
+        ),
+      ),
+    [merchants],
   );
-  const visible = merchants.filter((merchant) => {
-    const humanCat = formatCategories(merchant.category);
-    return (
-      (tab === "全部商家" ||
-        (tab === "待审核" && merchant.status === "PENDING") ||
-        (tab === "营业中" && merchant.status === "ACTIVE") ||
-        (tab === "已暂停" && merchant.status === "SUSPENDED") ||
-        (tab === "已驳回" && merchant.status === "REJECTED")) &&
-      (categoryFilter === "全部类目" || humanCat.includes(categoryFilter)) &&
-      (!query ||
-        `${merchant.name}${merchant.owner}${humanCat}${merchant.id}${merchant.servicePhone ?? ""}`
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()))
-    );
-  });
+
+  const visible = useMemo(
+    () =>
+      merchants.filter((merchant) => {
+        const humanCat = formatCategories(merchant.category);
+        return (
+          (tab === "全部商家" ||
+            (tab === "待审核" && merchant.status === "PENDING") ||
+            (tab === "营业中" && merchant.status === "ACTIVE") ||
+            (tab === "已暂停" && merchant.status === "SUSPENDED") ||
+            (tab === "已驳回" && merchant.status === "REJECTED")) &&
+          (categoryFilter === "全部类目" || humanCat.includes(categoryFilter)) &&
+          (!query ||
+            `${merchant.name}${merchant.owner}${humanCat}${merchant.id}${merchant.servicePhone ?? ""}`
+              .toLowerCase()
+              .includes(query.trim().toLowerCase()))
+        );
+      }),
+    [merchants, tab, categoryFilter, query],
+  );
+
   const active = merchants.filter((m) => m.status === "ACTIVE").length;
   const pending = merchants.filter((m) => m.status === "PENDING").length;
   const suspended = merchants.filter((m) => m.status === "SUSPENDED").length;
   const rejected = merchants.filter((m) => m.status === "REJECTED").length;
 
+  const detailMerchant = useMemo(
+    () =>
+      detailMerchantId
+        ? (merchants.find((m) => m.id === detailMerchantId) ?? null)
+        : null,
+    [detailMerchantId, merchants],
+  );
+
+  const hasMoreMerchants = isAutonomous
+    ? Boolean(merchantsQuery.hasNextPage)
+    : Boolean(propHasMore);
+  const loadingMoreMerchants = isAutonomous
+    ? merchantsQuery.isFetchingNextPage
+    : Boolean(propLoadingMore);
+  const handleLoadMore = isAutonomous
+    ? () => void merchantsQuery.fetchNextPage()
+    : onLoadMoreMerchants;
+
+  const columns: TableProps<Merchant>["columns"] = [
+    {
+      title: "店铺与身份",
+      key: "identity",
+      render: (_, merchant) => (
+        <div className="flex items-center gap-2.5">
+          <Avatar text={merchant.logo} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <strong className="text-console font-semibold text-ink-primary">
+                {merchant.name}
+              </strong>
+              <SellerTypeBadge sellerType={merchant.sellerType} />
+            </div>
+            <div className="mt-0.5 text-caption text-ink-muted">
+              <CopyId id={merchant.id} />
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "联系与主账号",
+      key: "contact",
+      render: (_, merchant) => {
+        const selfOwned = isSelfMerchant(merchant);
+        return (
+          <div className="space-y-0.5">
+            <div className="text-console font-medium text-ink-primary">
+              {merchant.servicePhone || "—"}
+            </div>
+            <div className="text-caption text-ink-muted">
+              {merchant.ownerId ? (
+                <>
+                  主账号 <CopyId id={merchant.ownerId} />
+                </>
+              ) : (
+                merchant.owner
+              )}
+            </div>
+            {selfOwned && (
+              <Tag color="warning" className="m-0 text-2xs">
+                当前登录关联
+              </Tag>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: "核准类目",
+      key: "category",
+      render: (_, merchant) => (
+        <span className="text-console text-ink-secondary">
+          {formatCategories(merchant.category)}
+        </span>
+      ),
+    },
+    {
+      title: "商品规模",
+      key: "products",
+      render: (_, merchant) => (
+        <div>
+          <div className="font-semibold text-ink-primary">
+            {merchant.products} 款
+          </div>
+          <div className="text-caption text-ink-muted">
+            在售 {merchant.publishedProducts ?? merchant.products} 款
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "累计成交",
+      key: "gmv",
+      align: "right",
+      render: (_, merchant) => (
+        <div>
+          <strong className="font-semibold text-ink-primary">
+            {compactMoney(merchant.paidAmount)}
+          </strong>
+          <div className="text-caption text-ink-muted">
+            {merchant.paidOrderCount ?? 0} 笔已付
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "状态",
+      key: "status",
+      render: (_, merchant) => {
+        const cleanReason = humanizeMerchantReason(merchant.reason);
+        return (
+          <div className="space-y-1">
+            <ConsoleStatusTag domain="merchant" code={merchant.status} />
+            {(merchant.status === "REJECTED" ||
+              merchant.status === "SUSPENDED") &&
+              cleanReason && (
+                <div className="max-w-44 truncate text-caption text-status-warning">
+                  {cleanReason}
+                </div>
+              )}
+          </div>
+        );
+      },
+    },
+    {
+      title: "配送与自提",
+      key: "fulfillment",
+      render: (_, merchant) => (
+        <span className="text-dense text-ink-muted">
+          {formatMerchantFulfillmentSummary(merchant).label}
+        </span>
+      ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      fixed: "right",
+      render: (_, merchant) => {
+        const selfOwned = isSelfMerchant(merchant);
+        return (
+          <Space size={4} wrap>
+            <Button
+              type="link"
+              size="small"
+              onClick={() => setDetailMerchantId(merchant.id)}
+            >
+              档案详情
+            </Button>
+            {merchant.status === "PENDING" && (
+              <Button
+                type="link"
+                size="small"
+                disabled={!canReviewMerchant}
+                title={
+                  !canReviewMerchant
+                    ? "需商家审核权限"
+                    : selfOwned
+                      ? "当前账号与申请商家为同一主体，需由其他审核员处理"
+                      : undefined
+                }
+                onClick={() => setReviewTarget(merchant)}
+              >
+                审核准入
+              </Button>
+            )}
+            {merchant.status === "ACTIVE" && (
+              <>
+                <Button
+                  type="link"
+                  size="small"
+                  disabled={!canReviewMerchant}
+                  title={canReviewMerchant ? undefined : "需商家审核权限"}
+                  onClick={() =>
+                    setGovModal({ merchant, action: "sellerType" })
+                  }
+                >
+                  变更类型
+                </Button>
+                <Button
+                  type="link"
+                  size="small"
+                  danger
+                  disabled={!canReviewMerchant}
+                  title={canReviewMerchant ? undefined : "需商家审核权限"}
+                  onClick={() => setGovModal({ merchant, action: "suspend" })}
+                >
+                  暂停
+                </Button>
+              </>
+            )}
+            {merchant.status === "SUSPENDED" && (
+              <Button
+                type="link"
+                size="small"
+                disabled={!canReviewMerchant}
+                title={canReviewMerchant ? undefined : "需商家审核权限"}
+                onClick={() => setGovModal({ merchant, action: "restore" })}
+              >
+                恢复经营
+              </Button>
+            )}
+          </Space>
+        );
+      },
+    },
+  ];
+
+  const loadError =
+    isAutonomous &&
+    merchantsQuery.error &&
+    !isForbiddenQueryError(merchantsQuery.error)
+      ? merchantsQuery.error
+      : null;
+
   return (
-    <div className="list-page">
-      <PageTitle
-        title="商家管理"
-        action={
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setTab("待审核")}
-          >
-            <Icon name="filter" size={16} />
-            待审核商家（{pending}）
-          </button>
-        }
-      />
-      <div className="merchant-kpis">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <span>入驻商家数</span>
-          <b>{merchants.length}</b>
+          <h1 className="m-0 text-xl font-bold text-ink-primary">商家管理</h1>
+          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+            管理平台入驻主体准入核验、卖家身份治理与经营状态管控
+          </p>
         </div>
-        <div>
-          <span>营业中</span>
-          <b>{active}</b>
-          <small>
-            占比{" "}
-            <em>
-              {merchants.length
-                ? `${((active / merchants.length) * 100).toFixed(1)}%`
-                : "0%"}
-            </em>
-          </small>
-        </div>
-        <div>
-          <span>待审核</span>
-          <b>{pending}</b>
-        </div>
-        <div>
-          <span>已暂停 / 已驳回</span>
-          <b>{suspended + rejected}</b>
-          <small className="danger-text">
-            暂停 {suspended} · 驳回 {rejected}
-          </small>
-        </div>
-      </div>
-      <div className="filter-bar">
-        <div className="filter-search">
-          <Icon name="search" size={17} />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索店铺名称、商家编号、联系电话或经营类目"
-          />
-          {query && (
-            <button
-              type="button"
-              className="quick-search-clear"
-              onClick={() => setQuery("")}
-              aria-label="清空搜索"
-            >
-              <Icon name="close" size={13} />
-            </button>
-          )}
-        </div>
-        <select
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          aria-label="按经营类目筛选"
+        <Button
+          type="primary"
+          icon={<FilterOutlined />}
+          onClick={() => setTab("待审核")}
         >
-          <option value="全部类目">全部类目</option>
-          {categories.map((cat) => (
-            <option key={cat} value={cat}>
-              {cat}
-            </option>
-          ))}
-        </select>
+          待审核商家（{pending}）
+        </Button>
       </div>
-      <div className="table-card">
-        <div className="table-tabs large-tabs">
-          {["全部商家", "待审核", "营业中", "已暂停", "已驳回"].map((item) => (
-            <button
-              type="button"
-              key={item}
-              className={tab === item ? "active" : ""}
-              onClick={() => setTab(item)}
-            >
-              {item}
-              <em>
-                {item === "全部商家"
-                  ? merchants.length
-                  : item === "待审核"
-                    ? pending
-                    : item === "营业中"
-                      ? active
-                      : item === "已暂停"
-                        ? suspended
-                        : rejected}
-              </em>
-            </button>
-          ))}
-        </div>
-        <div className="data-table merchants-table">
-          <div className="data-thead">
-            <span>店铺与身份</span>
-            <span>联系与主账号</span>
-            <span>核准类目</span>
-            <span>商品规模</span>
-            <span>累计成交</span>
-            <span>状态</span>
-            <span>配送与自提</span>
-            <span>操作</span>
-          </div>
-          {visible.map((merchant) => {
-            const selfOwned = isSelfMerchant(merchant);
-            const cleanReason = humanizeMerchantReason(merchant.reason);
-            return (
-              <div className="data-tr" key={merchant.id}>
-                <span className="merchant-cell">
-                  <Avatar text={merchant.logo} />
-                  <span>
-                    <span className="merchant-title-row">
-                      <b>{merchant.name}</b>
-                      <SellerTypeBadge sellerType={merchant.sellerType} />
-                    </span>
-                    <small>
-                      <CopyId id={merchant.id} />
-                    </small>
-                  </span>
-                </span>
-                <span>
-                  <b>{merchant.servicePhone || "—"}</b>
-                  {merchant.ownerId ? (
-                    <small>
-                      主账号 <CopyId id={merchant.ownerId} />
-                    </small>
-                  ) : (
-                    <small>{merchant.owner}</small>
-                  )}
-                  {selfOwned && (
-                    <small className="warning-text">当前登录关联</small>
-                  )}
-                </span>
-                <span>{formatCategories(merchant.category)}</span>
-                <span>
-                  <b>{merchant.products} 款</b>
-                  <small>
-                    在售 {merchant.publishedProducts ?? merchant.products} 款
-                  </small>
-                </span>
-                <span>
-                  <strong className="price-text">
-                    {compactMoney(merchant.paidAmount)}
-                  </strong>
-                  <small>{merchant.paidOrderCount ?? 0} 笔已付</small>
-                </span>
-                <span>
-                  <StatusBadge status={merchantStatusLabel(merchant.status)} />
-                  {(merchant.status === "REJECTED" ||
-                    merchant.status === "SUSPENDED") &&
-                    cleanReason && (
-                      <small className="warning-text">{cleanReason}</small>
-                    )}
-                </span>
-                <span className="muted-text">
-                  {formatMerchantFulfillmentSummary(merchant).label}
-                </span>
-                <span className="row-actions">
-                  <button
-                    type="button"
-                    className="link-button"
-                    onClick={() => setDetailMerchant(merchant)}
-                  >
-                    档案详情
-                  </button>
-                  {merchant.status === "PENDING" && (
-                    <button
-                      type="button"
-                      className="link-button link-green"
-                      disabled={!canReviewMerchant}
-                      title={
-                        !canReviewMerchant
-                          ? "需商家审核权限"
-                          : selfOwned
-                            ? "当前账号与申请商家为同一主体，需由其他审核员处理"
-                            : undefined
-                      }
-                      onClick={() => setReviewTarget(merchant)}
-                    >
-                      审核准入
-                    </button>
-                  )}
-                  {merchant.status === "ACTIVE" && (
-                    <>
-                      <button
-                        type="button"
-                        className="link-button link-blue"
-                        disabled={!canReviewMerchant}
-                        title={
-                          canReviewMerchant ? undefined : "需商家审核权限"
-                        }
-                        onClick={() =>
-                          setGovModal({ merchant, action: "sellerType" })
-                        }
-                      >
-                        变更类型
-                      </button>
-                      <button
-                        type="button"
-                        className="link-button link-red"
-                        disabled={!canReviewMerchant}
-                        title={
-                          canReviewMerchant ? undefined : "需商家审核权限"
-                        }
-                        onClick={() =>
-                          setGovModal({ merchant, action: "suspend" })
-                        }
-                      >
-                        暂停
-                      </button>
-                    </>
-                  )}
-                  {merchant.status === "SUSPENDED" && (
-                    <button
-                      type="button"
-                      className="link-button link-green"
-                      disabled={!canReviewMerchant}
-                      title={canReviewMerchant ? undefined : "需商家审核权限"}
-                      onClick={() =>
-                        setGovModal({ merchant, action: "restore" })
-                      }
-                    >
-                      恢复经营
-                    </button>
-                  )}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-        {visible.length === 0 && <EmptyState title="没有找到匹配的商家主体" />}
-        {hasMoreMerchants && onLoadMoreMerchants && (
-          <div className="table-load-more-bar">
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              disabled={loadingMoreMerchants}
-              onClick={onLoadMoreMerchants}
-            >
-              {loadingMoreMerchants ? "正在加载…" : "加载更多商家"}
-            </button>
-          </div>
-        )}
+
+      {Boolean(loadError) && (
+        <Alert
+          type="error"
+          showIcon
+          title="商家档案列表读取失败"
+          description={
+            loadError instanceof Error ? loadError.message : "请稍后重试"
+          }
+          action={
+            <Button size="small" onClick={() => void merchantsQuery.refetch()}>
+              重新加载
+            </Button>
+          }
+        />
+      )}
+
+      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+        <Card size="small" className="border-line shadow-card">
+          <Statistic title="入驻商家数" value={merchants.length} />
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic
+            title="营业中"
+            value={active}
+            suffix={
+              <span className="ml-1.5 text-caption text-ink-muted">
+                占比{" "}
+                {merchants.length
+                  ? `${((active / merchants.length) * 100).toFixed(1)}%`
+                  : "0%"}
+              </span>
+            }
+          />
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic title="待审核" value={pending} />
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic
+            title="已暂停 / 已驳回"
+            value={suspended + rejected}
+            suffix={
+              <span className="ml-1.5 text-caption text-status-danger">
+                暂停 {suspended} · 驳回 {rejected}
+              </span>
+            }
+          />
+        </Card>
       </div>
+
+      <ConsoleTableCard<Merchant>
+        header={
+          <Tabs
+            activeKey={tab}
+            onChange={setTab}
+            className="-mb-px"
+            items={[
+              { key: "全部商家", label: `全部商家 (${merchants.length})` },
+              { key: "待审核", label: `待审核 (${pending})` },
+              { key: "营业中", label: `营业中 (${active})` },
+              { key: "已暂停", label: `已暂停 (${suspended})` },
+              { key: "已驳回", label: `已驳回 (${rejected})` },
+            ]}
+          />
+        }
+        toolbar={
+          <>
+            <Input
+              allowClear
+              prefix={<SearchOutlined className="text-ink-placeholder" />}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索店铺名称、商家编号、联系电话或经营类目"
+              className="w-72 sm:w-88"
+            />
+            <Select
+              value={categoryFilter}
+              onChange={setCategoryFilter}
+              aria-label="按经营类目筛选"
+              className="w-44"
+              options={[
+                { label: "全部类目", value: "全部类目" },
+                ...categories.map((cat) => ({ label: cat, value: cat })),
+              ]}
+            />
+          </>
+        }
+        columns={columns}
+        dataSource={visible}
+        rowKey="id"
+        loading={isAutonomous && merchantsQuery.isPending}
+        hasMore={hasMoreMerchants}
+        loadingMore={loadingMoreMerchants}
+        onLoadMore={handleLoadMore}
+        loadMoreText="加载更多商家"
+        emptyTitle="没有找到匹配的商家主体"
+      />
 
       <MerchantDetailDrawer
         detailMerchant={detailMerchant}
         canReviewMerchant={canReviewMerchant}
-        onClose={() => setDetailMerchant(null)}
+        onClose={() => setDetailMerchantId(null)}
         onOpenReview={setReviewTarget}
         onOpenGovernance={(merchant, action) =>
           setGovModal({ merchant, action })
@@ -397,6 +520,7 @@ export function MerchantsPage({
         <MerchantReviewDrawer
           key={reviewTarget.id}
           merchant={reviewTarget}
+          liveUserId={liveUserId}
           allowedSellerTypes={allowedSellerTypes}
           isSelfMerchant={isSelfMerchant(reviewTarget)}
           onClose={() => setReviewTarget(null)}
@@ -410,6 +534,7 @@ export function MerchantsPage({
           key={`${govModal.action}:${govModal.merchant.id}`}
           merchant={govModal.merchant}
           action={govModal.action}
+          liveUserId={liveUserId}
           allowedSellerTypes={allowedSellerTypes}
           isSelfMerchant={isSelfMerchant(govModal.merchant)}
           onClose={() => setGovModal(null)}

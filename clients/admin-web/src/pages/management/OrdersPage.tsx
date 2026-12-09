@@ -1,5 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
+import { Alert, Button } from "antd";
+import {
+  ANONYMOUS_ACCESS,
+  canReadWorkspaceResource,
+  type AccessContext,
+} from "../../domain/accessControl";
 import type { PlatformOrderTab } from "../../domain/orderModel";
+import {
+  flattenInfinitePages,
+  isForbiddenQueryError,
+  usePlatformOrdersQuery,
+  usePlatformProductsQuery,
+} from "../../queries/platformQueries";
 import type { Order, Product, SearchSeed, ToastMessage } from "../../types";
 import { OrderDetailDrawer } from "./orders/OrderDetailDrawer";
 import {
@@ -13,21 +25,25 @@ import { useOrdersDetailActions } from "./orders/useOrdersDetailActions";
 
 export { exportOrderRows };
 
-/** 订单监管 / 交易订单主页面（瘦入口协调组件） */
+/** 订单监管 / 交易订单主页面（Ant Design v6 + TanStack Query 自主订阅） */
 export function OrdersPage({
-  orders,
-  products = [],
-  isPlatform,
+  orders: propOrders,
+  products: propProducts,
+  isPlatform = true,
+  liveUserId,
+  access = ANONYMOUS_ACCESS,
   searchSeed,
-  hasMoreOrders = false,
-  loadingMoreOrders = false,
+  hasMoreOrders: propHasMore,
+  loadingMoreOrders: propLoadingMore,
   onLoadMoreOrders,
   onOrderRefreshed,
   onNotify,
 }: {
-  orders: Order[];
+  orders?: Order[];
   products?: Product[];
-  isPlatform: boolean;
+  isPlatform?: boolean;
+  liveUserId?: string;
+  access?: AccessContext;
   merchantName?: string;
   searchSeed?: SearchSeed | null;
   hasMoreOrders?: boolean;
@@ -39,6 +55,29 @@ export function OrdersPage({
   const [tab, setTab] = useState<PlatformOrderTab>("ALL");
   const [query, setQuery] = useState("");
   const [scene, setScene] = useState("全部板块");
+  const [dateRange, setDateRange] = useState<[string, string] | null>(null);
+
+  const isAutonomous = propOrders === undefined;
+  const canReadOrders = canReadWorkspaceResource(access, "orders");
+  const canReadProducts = canReadWorkspaceResource(access, "products");
+  const canReadInventory = canReadWorkspaceResource(access, "inventory");
+
+  const ordersQuery = usePlatformOrdersQuery(liveUserId, {
+    enabled: isAutonomous && canReadOrders,
+  });
+  const productsQuery = usePlatformProductsQuery(liveUserId, {
+    enabled: propProducts === undefined && isAutonomous && canReadProducts,
+    canReadInventory,
+  });
+
+  const orders = useMemo(
+    () => propOrders ?? flattenInfinitePages(ordersQuery.data?.pages),
+    [propOrders, ordersQuery.data?.pages],
+  );
+  const products = useMemo(
+    () => propProducts ?? flattenInfinitePages(productsQuery.data?.pages),
+    [propProducts, productsQuery.data?.pages],
+  );
 
   useEffect(() => {
     if (searchSeed?.section === "orders") {
@@ -47,10 +86,17 @@ export function OrdersPage({
     }
   }, [searchSeed]);
 
-  const visible = useMemo(
-    () => filterOrders(orders, { tab, scene, query }),
-    [orders, tab, scene, query],
-  );
+  const visible = useMemo(() => {
+    const baseFiltered = filterOrders(orders, { tab, scene, query });
+    if (!dateRange) return baseFiltered;
+    const [startDay, endDay] = dateRange;
+    return baseFiltered.filter((order) => {
+      const orderDay = order.createdAt.split(" ")[0] ?? "";
+      if (!orderDay || !/^\d{4}-\d{2}-\d{2}$/.test(orderDay)) return true;
+      return orderDay >= startDay && orderDay <= endDay;
+    });
+  }, [orders, tab, scene, query, dateRange]);
+
   const summary = useMemo(() => buildOrdersSummary(orders), [orders]);
 
   const {
@@ -62,33 +108,72 @@ export function OrdersPage({
   } = useOrdersDetailActions({
     visible,
     products,
+    liveUserId,
     onOrderRefreshed,
     onNotify,
   });
 
+  const hasMoreOrders = isAutonomous
+    ? Boolean(ordersQuery.hasNextPage)
+    : Boolean(propHasMore);
+  const loadingMoreOrders = isAutonomous
+    ? ordersQuery.isFetchingNextPage
+    : Boolean(propLoadingMore);
+  const handleLoadMore = isAutonomous
+    ? () => void ordersQuery.fetchNextPage()
+    : onLoadMoreOrders;
+
+  const loadError =
+    isAutonomous &&
+    ordersQuery.error &&
+    !isForbiddenQueryError(ordersQuery.error)
+      ? ordersQuery.error
+      : null;
+
   return (
-    <div className="list-page">
+    <div className="space-y-4">
+      {Boolean(loadError) && (
+        <Alert
+          type="error"
+          showIcon
+          title="平台订单列表读取失败"
+          description={
+            loadError instanceof Error ? loadError.message : "请稍后重试"
+          }
+          action={
+            <Button size="small" onClick={() => void ordersQuery.refetch()}>
+              重新加载
+            </Button>
+          }
+        />
+      )}
+
       <OrdersToolbarSection
         isPlatform={isPlatform}
         visibleCount={visible.length}
         summary={summary}
-        query={query}
-        scene={scene}
-        onQueryChange={setQuery}
-        onSceneChange={setScene}
         onExportCsv={() => exportOrderRows(visible)}
       />
+
       <OrdersTableSection
         visible={visible}
         tab={tab}
         tabCounts={summary.tabCounts}
+        query={query}
+        scene={scene}
+        dateRange={dateRange}
+        loading={isAutonomous && ordersQuery.isPending}
         hasMoreOrders={hasMoreOrders}
         loadingMoreOrders={loadingMoreOrders}
         resolveThumbProduct={resolveThumbProduct}
         onTabChange={setTab}
+        onQueryChange={setQuery}
+        onSceneChange={setScene}
+        onDateRangeChange={setDateRange}
         onOpenDetail={setDetailOrder}
-        onLoadMoreOrders={onLoadMoreOrders}
+        onLoadMoreOrders={handleLoadMore}
       />
+
       <OrderDetailDrawer
         detailOrder={detailOrder}
         refreshingDetail={refreshingDetail}

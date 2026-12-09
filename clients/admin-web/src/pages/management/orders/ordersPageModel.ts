@@ -1,4 +1,4 @@
-import { modeLabel } from "../../../components/ui";
+import { modeLabel } from "../../../utils/format";
 import {
   ORDER_RAW_STATE_LABEL,
   PAYMENT_STATE_LABEL,

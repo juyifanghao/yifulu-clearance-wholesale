@@ -1,6 +1,5 @@
 import type { FormEvent } from "react";
-import { PresetReasonPills } from "../../../components/Overlays";
-import { Icon } from "../../../components/ui";
+import { Alert, Button, Card, Input, Segmented, Select, Space, Tag } from "antd";
 
 const ARBITRATE_APPROVE_PRESETS = [
   "经核查双方举证凭证，买家反映的商品问题属实，支持买家售后诉求",
@@ -41,92 +40,104 @@ export function AfterSalesArbitrationForm({
   onReasonChange: (next: string) => void;
   onSubmit: (event: FormEvent) => void;
 }) {
+  const presets = decisionApprove
+    ? ARBITRATE_APPROVE_PRESETS
+    : ARBITRATE_REJECT_PRESETS;
+
   return (
-    <form className="arbitration-box mt-14" onSubmit={onSubmit}>
-      <div className="form-section-title section-title-top">平台争议裁决</div>
-      {isSelfArbitration && (
-        <div className="section-tip tip-orange">
-          <Icon name="alert" size={17} />
-          <span>当前账号与本单存在关联，请由其他客服处理。</span>
+    <Card
+      size="small"
+      title="平台争议裁决"
+      className="border-line bg-canvas-subtle"
+    >
+      <form className="space-y-3" onSubmit={onSubmit}>
+        {isSelfArbitration && (
+          <Alert
+            type="warning"
+            showIcon
+            title="当前账号与本单存在关联，请由其他客服处理。"
+          />
+        )}
+
+        <Segmented<"approve" | "reject">
+          block
+          value={decisionApprove ? "approve" : "reject"}
+          options={[
+            { label: "支持买家", value: "approve" },
+            { label: "驳回申诉", value: "reject" },
+          ]}
+          onChange={(val) => onSelectApprove(val === "approve")}
+        />
+
+        {decisionApprove && decidingReturnedGoods && (
+          <div>
+            <div className="mb-1 text-console font-medium text-ink-primary">
+              退货裁决
+            </div>
+            <Select
+              value={returnDisposition}
+              onChange={(val) => onReturnDispositionChange(val)}
+              className="w-full"
+              options={[
+                {
+                  label: "认定原退货有效，允许退款",
+                  value: "ACCEPT_RETURN",
+                },
+                {
+                  label: "要求买家在七天内重新寄回",
+                  value: "REQUIRE_RESHIP",
+                },
+              ]}
+            />
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <div className="text-dense text-ink-muted">常用裁决依据：</div>
+          <Space size={[6, 6]} wrap>
+            {presets.map((preset) => (
+              <Tag
+                key={preset}
+                color={decisionReason.trim() === preset ? "blue" : "default"}
+                className="m-0 cursor-pointer"
+                onClick={() => onReasonChange(preset)}
+              >
+                {preset}
+              </Tag>
+            ))}
+          </Space>
+          <div>
+            <div className="mb-1 text-console font-medium text-ink-primary">
+              裁决说明 <span className="text-status-danger">*</span>
+            </div>
+            <Input.TextArea
+              rows={3}
+              value={decisionReason}
+              onChange={(e) => onReasonChange(e.target.value)}
+              placeholder="填写裁决依据"
+            />
+          </div>
         </div>
-      )}
-      <div className="segmented modal-segmented">
-        <button
-          type="button"
-          className={decisionApprove ? "selected" : ""}
-          onClick={() => onSelectApprove(true)}
-        >
-          支持买家
-        </button>
-        <button
-          type="button"
-          className={!decisionApprove ? "selected" : ""}
-          onClick={() => onSelectApprove(false)}
-        >
-          驳回申诉
-        </button>
-      </div>
-      {decisionApprove && decidingReturnedGoods && (
-        <label className="form-field mt-10">
-          <span>退货裁决</span>
-          <select
-            value={returnDisposition}
-            onChange={(event) =>
-              onReturnDispositionChange(
-                event.target.value === "REQUIRE_RESHIP"
-                  ? "REQUIRE_RESHIP"
-                  : "ACCEPT_RETURN",
-              )
+
+        <div className="flex justify-end">
+          <Button
+            type="primary"
+            danger={!decisionApprove}
+            htmlType="submit"
+            loading={caseBusy}
+            disabled={!canDecide || isSelfArbitration}
+            title={
+              !canDecide
+                ? "需争议裁决权限"
+                : isSelfArbitration
+                  ? "当前账号与本单存在关联，请由其他客服处理"
+                  : undefined
             }
           >
-            <option value="ACCEPT_RETURN">认定原退货有效，允许退款</option>
-            <option value="REQUIRE_RESHIP">要求买家在七天内重新寄回</option>
-          </select>
-        </label>
-      )}
-      <div className="mt-12">
-        <PresetReasonPills
-          options={
-            decisionApprove
-              ? ARBITRATE_APPROVE_PRESETS
-              : ARBITRATE_REJECT_PRESETS
-          }
-          value={decisionReason}
-          onSelect={onReasonChange}
-          label="常用裁决依据："
-        />
-        <label className="form-field mt-10">
-          <span>
-            裁决说明 <em>*</em>
-          </span>
-          <textarea
-            rows={3}
-            value={decisionReason}
-            onChange={(e) => onReasonChange(e.target.value)}
-            placeholder="填写裁决依据"
-          />
-        </label>
-      </div>
-      <div className="category-form-actions">
-        <button
-          type="submit"
-          className={`btn ${decisionApprove ? "btn-primary" : "btn-danger"}`}
-          disabled={caseBusy || !canDecide || isSelfArbitration}
-          title={
-            !canDecide
-              ? "需争议裁决权限"
-              : isSelfArbitration
-                ? "当前账号与本单存在关联，请由其他客服处理"
-                : undefined
-          }
-        >
-          {caseBusy
-            ? "提交中…"
-            : decisionApprove
-              ? "确认支持买家"
-              : "确认驳回申诉"}
-        </button>
-      </div>
-    </form>
+            {decisionApprove ? "确认支持买家" : "确认驳回申诉"}
+          </Button>
+        </div>
+      </form>
+    </Card>
   );
 }

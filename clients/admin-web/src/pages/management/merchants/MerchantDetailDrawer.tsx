@@ -1,20 +1,18 @@
-import { EvidenceImage } from "../../../components/EvidenceImage";
-import { Drawer } from "../../../components/Overlays";
+import { Button, Descriptions, Drawer, Space } from "antd";
+import { ConsoleEvidencePreviewGroup } from "../../../components/console/ConsoleEvidenceUpload";
+import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
+import { CopyId } from "../../../components/primitives";
 import {
-  CopyId,
   SellerTypeBadge,
-  StatusBadge,
-  formatCategories,
-  money,
   sellerTypeFullLabel,
-} from "../../../components/ui";
+} from "../../../components/ui/StatusBadges";
 import {
   formatPayeeAccount,
   humanizeMerchantReason,
-  merchantStatusLabel,
 } from "../../../constants/domainLabels";
 import { formatMerchantFulfillmentSummary } from "../../../domain/managementConsole";
 import type { Merchant } from "../../../types";
+import { formatCategories, money } from "../../../utils/format";
 
 export type MerchantGovAction = "sellerType" | "suspend" | "restore";
 
@@ -34,32 +32,21 @@ export function MerchantDetailDrawer({
   return (
     <Drawer
       open={Boolean(detailMerchant)}
-      width="lg"
+      size="large"
       title={detailMerchant?.name ?? "商家详情"}
-      badge={
+      extra={
         detailMerchant ? (
-          <StatusBadge status={merchantStatusLabel(detailMerchant.status)} />
-        ) : null
-      }
-      subtitle={
-        detailMerchant ? (
-          <span>
-            {detailMerchant.sellerType
-              ? sellerTypeFullLabel[detailMerchant.sellerType]
-              : "待准入核定身份"}{" "}
-            · 核准类目：{formatCategories(detailMerchant.category)}
-          </span>
+          <ConsoleStatusTag domain="merchant" code={detailMerchant.status} />
         ) : null
       }
       onClose={onClose}
       footer={
         detailMerchant ? (
-          <>
-            <div className="row-actions">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Space size={8} wrap>
               {detailMerchant.status === "PENDING" && canReviewMerchant && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
+                <Button
+                  type="primary"
                   onClick={() => {
                     const target = detailMerchant;
                     onClose();
@@ -67,13 +54,11 @@ export function MerchantDetailDrawer({
                   }}
                 >
                   前往准入审核
-                </button>
+                </Button>
               )}
               {detailMerchant.status === "ACTIVE" && canReviewMerchant && (
                 <>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
+                  <Button
                     onClick={() => {
                       const target = detailMerchant;
                       onClose();
@@ -81,10 +66,9 @@ export function MerchantDetailDrawer({
                     }}
                   >
                     变更卖家身份
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-danger"
+                  </Button>
+                  <Button
+                    danger
                     onClick={() => {
                       const target = detailMerchant;
                       onClose();
@@ -92,13 +76,12 @@ export function MerchantDetailDrawer({
                     }}
                   >
                     暂停经营
-                  </button>
+                  </Button>
                 </>
               )}
               {detailMerchant.status === "SUSPENDED" && canReviewMerchant && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
+                <Button
+                  type="primary"
                   onClick={() => {
                     const target = detailMerchant;
                     onClose();
@@ -106,94 +89,81 @@ export function MerchantDetailDrawer({
                   }}
                 >
                   恢复正常经营
-                </button>
+                </Button>
               )}
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={onClose}
-            >
-              关闭
-            </button>
-          </>
+            </Space>
+            <Button onClick={onClose}>关闭</Button>
+          </div>
         ) : null
       }
     >
       {detailMerchant && (
-        <>
-          <EvidenceImage
-            evidenceId={detailMerchant.qualificationRef}
-            alt={`${detailMerchant.name} 营业资质证照`}
-            label="企业营业执照与准入资质影印件"
-            className="mb-14"
-          />
-          <dl className="detail-kv-grid">
-            <div>
-              <dt>商家主体编号</dt>
-              <dd>
-                <CopyId id={detailMerchant.id} />
-              </dd>
-            </div>
-            <div>
-              <dt>企业主账号</dt>
-              <dd>
-                {detailMerchant.ownerId ? (
-                  <CopyId id={detailMerchant.ownerId} />
-                ) : (
-                  detailMerchant.owner
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>卖家身份类型</dt>
-              <dd className="inline-badge-dd">
+        <div className="space-y-4">
+          <div className="text-dense text-ink-muted">
+            {detailMerchant.sellerType
+              ? sellerTypeFullLabel[detailMerchant.sellerType]
+              : "待准入核定身份"}{" "}
+            · 核准类目：{formatCategories(detailMerchant.category)}
+          </div>
+
+          {detailMerchant.qualificationRef && (
+            <ConsoleEvidencePreviewGroup
+              evidenceIds={[detailMerchant.qualificationRef]}
+              labelPrefix="企业营业执照与准入资质影印件"
+            />
+          )}
+
+          <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
+            <Descriptions.Item label="商家主体编号">
+              <CopyId id={detailMerchant.id} />
+            </Descriptions.Item>
+            <Descriptions.Item label="企业主账号">
+              {detailMerchant.ownerId ? (
+                <CopyId id={detailMerchant.ownerId} />
+              ) : (
+                detailMerchant.owner
+              )}
+            </Descriptions.Item>
+            <Descriptions.Item label="卖家身份类型">
+              <Space size={6}>
                 <SellerTypeBadge sellerType={detailMerchant.sellerType} />
                 <span>
                   {detailMerchant.sellerType
                     ? sellerTypeFullLabel[detailMerchant.sellerType]
                     : "待准入核定"}
                 </span>
-              </dd>
-            </div>
-            <div>
-              <dt>客服联系电话</dt>
-              <dd>{detailMerchant.servicePhone || "暂未登记"}</dd>
-            </div>
-            <div>
-              <dt>核准经营类目</dt>
-              <dd>{formatCategories(detailMerchant.category)}</dd>
-            </div>
-            <div>
-              <dt>收款结算账户</dt>
-              <dd className="inline-badge-dd">
+              </Space>
+            </Descriptions.Item>
+            <Descriptions.Item label="客服联系电话">
+              {detailMerchant.servicePhone || "暂未登记"}
+            </Descriptions.Item>
+            <Descriptions.Item label="核准经营类目">
+              {formatCategories(detailMerchant.category)}
+            </Descriptions.Item>
+            <Descriptions.Item label="收款结算账户">
+              <Space size={6} wrap>
                 <span>{formatPayeeAccount(detailMerchant.payeeRef)}</span>
                 {detailMerchant.payeeRef && (
                   <CopyId id={detailMerchant.payeeRef} />
                 )}
-              </dd>
-            </div>
-            <div>
-              <dt>商品规模与已付成交</dt>
-              <dd>
-                在售 {detailMerchant.publishedProducts ?? detailMerchant.products}{" "}
-                / 共 {detailMerchant.products} 款 ·{" "}
-                {money(detailMerchant.paidAmount)}（
-                {detailMerchant.paidOrderCount ?? 0} 笔）
-              </dd>
-            </div>
-            <div>
-              <dt>履约与自提网点</dt>
-              <dd>{formatMerchantFulfillmentSummary(detailMerchant).label}</dd>
-            </div>
+              </Space>
+            </Descriptions.Item>
+            <Descriptions.Item label="商品规模与已付成交">
+              在售 {detailMerchant.publishedProducts ?? detailMerchant.products}{" "}
+              / 共 {detailMerchant.products} 款 ·{" "}
+              {money(detailMerchant.paidAmount)}（
+              {detailMerchant.paidOrderCount ?? 0} 笔）
+            </Descriptions.Item>
+            <Descriptions.Item label="履约与自提网点">
+              {formatMerchantFulfillmentSummary(detailMerchant).label}
+            </Descriptions.Item>
             {detailMerchant.reason && (
-              <div className="full">
-                <dt>审核与处理记录</dt>
-                <dd>{humanizeMerchantReason(detailMerchant.reason)}</dd>
-              </div>
+              <Descriptions.Item label="审核与处理记录" span={2}>
+                {humanizeMerchantReason(detailMerchant.reason)}
+              </Descriptions.Item>
             )}
-          </dl>
-        </>
+          </Descriptions>
+        </div>
       )}
     </Drawer>
   );

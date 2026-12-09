@@ -1,21 +1,6 @@
 /**
- * 全局弹层、抽屉、上传卡片与权限矩阵组件统一导出入口（保持 100% 既有签名兼容）。
+ * 全局弹层栈与尚被商家端/财务端复用的轻量工具组件导出入口。
  */
 export { hasOpenOverlay, useOverlayLayer } from "./overlayStack";
-export {
-  DirtyCloseConfirmBar,
-  Drawer,
-  ImageLightbox,
-  ModalDialog,
-} from "./overlays/DrawerAndModal";
-export {
-  CopyTextButton,
-  Popconfirm,
-  PresetReasonPills,
-} from "./overlays/PopconfirmAndActions";
-export {
-  AccountQuickPickBar,
-  PdfUploadCard,
-  PermissionMatrix,
-  SellerTypeRadioGroup,
-} from "./overlays/FormWidgets";
+export { ImageLightbox } from "./overlays/DrawerAndModal";
+export { CopyTextButton } from "./overlays/PopconfirmAndActions";

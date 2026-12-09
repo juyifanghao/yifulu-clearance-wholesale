@@ -1,94 +1,57 @@
-import { Icon, PageTitle, money } from "../../../components/ui";
-import { ORDER_SCENE_OPTIONS, type OrdersSummary } from "./ordersPageModel";
+import { DownloadOutlined } from "@ant-design/icons";
+import { Button, Card, Statistic } from "antd";
+import { money } from "../../../utils/format";
+import type { OrdersSummary } from "./ordersPageModel";
 
 export interface OrdersToolbarSectionProps {
   isPlatform: boolean;
   visibleCount: number;
   summary: OrdersSummary;
-  query: string;
-  scene: string;
-  onQueryChange: (query: string) => void;
-  onSceneChange: (scene: string) => void;
   onExportCsv: () => void;
 }
 
-/** 订单页顶部标题、KPI 汇总与搜索筛选工具栏子组件 */
+/** 订单页顶部标题与 KPI 汇总卡片（Ant Design v6 Card + Statistic） */
 export function OrdersToolbarSection({
   isPlatform,
   visibleCount,
   summary,
-  query,
-  scene,
-  onQueryChange,
-  onSceneChange,
   onExportCsv,
 }: OrdersToolbarSectionProps) {
   return (
-    <>
-      <PageTitle
-        title={isPlatform ? "订单监管" : "交易订单"}
-        action={
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={visibleCount === 0}
-            title={visibleCount === 0 ? "当前没有可导出的订单" : undefined}
-            onClick={onExportCsv}
-          >
-            <Icon name="download" size={16} />
-            导出 CSV
-          </button>
-        }
-      />
-      <div className="order-summary">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <span>订单总数</span>
-          <b>{summary.totalCount}</b>
+          <h1 className="m-0 text-xl font-bold text-ink-primary">
+            {isPlatform ? "订单监管" : "交易订单"}
+          </h1>
+          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+            全链路跟踪清仓与批发订单支付状态、商家发货进度与交付异常
+          </p>
         </div>
-        <div>
-          <span>待商家发货</span>
-          <b>{summary.pendingShipments}</b>
-        </div>
-        <div>
-          <span>已关闭 / 异常</span>
-          <b>{summary.closedOrException}</b>
-        </div>
-        <div>
-          <span>已付成交额</span>
-          <b>{money(summary.paidAmount)}</b>
-        </div>
-      </div>
-      <div className="filter-bar">
-        <div className="filter-search">
-          <Icon name="search" size={17} />
-          <input
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-            placeholder="搜索订单编号、店铺、收货人或商品名称"
-          />
-          {query && (
-            <button
-              type="button"
-              className="quick-search-clear"
-              onClick={() => onQueryChange("")}
-              aria-label="清空搜索"
-            >
-              <Icon name="close" size={13} />
-            </button>
-          )}
-        </div>
-        <select
-          value={scene}
-          onChange={(event) => onSceneChange(event.target.value)}
-          aria-label="按板块筛选"
+        <Button
+          icon={<DownloadOutlined />}
+          disabled={visibleCount === 0}
+          title={visibleCount === 0 ? "当前没有可导出的订单" : undefined}
+          onClick={onExportCsv}
         >
-          {ORDER_SCENE_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
+          导出 CSV
+        </Button>
       </div>
-    </>
+
+      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+        <Card size="small" className="border-line shadow-card">
+          <Statistic title="订单总数" value={summary.totalCount} />
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic title="待商家发货" value={summary.pendingShipments} />
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic title="已关闭 / 异常" value={summary.closedOrException} />
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic title="已付成交额" value={money(summary.paidAmount)} />
+        </Card>
+      </div>
+    </div>
   );
 }

@@ -5,7 +5,6 @@ import { AppAuthGate, needsBackofficeOnboarding } from "./app/AppAuthGate";
 import {
   buildWorkspaceSectionPath,
   createHashRouterWindow,
-  createQuickSearchSeed,
   hashFromRouterLocation,
   hashToRouterPath,
   resolveBackofficeFallbackWorkspace,
@@ -15,7 +14,6 @@ import {
   resolveWorkspaceSwitchDecision,
 } from "./app/AppWorkspaceHelpers";
 import { MerchantWorkspaceContent } from "./app/MerchantWorkspaceContent";
-import { PlatformWorkspaceContent } from "./app/PlatformWorkspaceContent";
 import { useRuntimeHealth } from "./app/useRuntimeHealth";
 import {
   ConsoleThemeProvider,
@@ -33,8 +31,13 @@ import { computeAvailableWorkspaces, useConsoleSession, useConsoleSessionExpiry 
 import { useConsoleToasts } from "./hooks/useConsoleToasts";
 import { useWorkspaceDatasets } from "./hooks/useWorkspaceDatasets";
 import { shouldNotifySessionExpired } from "./services/sessionGuard";
-import type { LiveUser, PlatformSection, SearchSeed, Workspace } from "./types";
+import type { LiveUser, PlatformSection, Workspace } from "./types";
 
+const PlatformWorkspaceContent = lazy(() =>
+  import("./app/PlatformWorkspaceContent").then((m) => ({
+    default: m.PlatformWorkspaceContent,
+  })),
+);
 const StorefrontApp = lazy(() =>
   import("./pages/storefront/StorefrontApp").then((m) => ({ default: m.StorefrontApp })),
 );
@@ -48,7 +51,6 @@ function AppConsoleShell() {
 
   const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
   const [pcStorefrontEnabled, setPcStorefrontEnabled] = useState<boolean>(false);
-  const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
 
   const { healthChecking, allowedSellerTypes } = useRuntimeHealth(setPcStorefrontEnabled);
   const { toastMessages, notify } = useConsoleToasts();
@@ -104,8 +106,8 @@ function AppConsoleShell() {
     shopInfo, setShopInfo, nextCursors, loadingMoreKey,
     workspaceLoadError, liveLoading, clearLiveDatasets, bumpWorkspaceEpoch,
     retryWorkspaceLoad, handleLoadMoreResource, refreshMerchantProducts, refreshMerchantAfterSales,
-    saveProduct, updateStatus, updateQuote, updateOrder, updateMerchant, updateProduct,
-    replaceMerchantProducts, updateAfterSales, syncAfterFinanceAction, workspaceScopeKey,
+    updateStatus, updateQuote, updateOrder, updateMerchant, updateProduct,
+    replaceMerchantProducts, workspaceScopeKey,
   } = useWorkspaceDatasets({
     workspace, liveUser, sessionChecking, currentMerchant, access, dashboardWindow, notify, onRedirect,
   });
@@ -167,10 +169,6 @@ function AppConsoleShell() {
       notify("已安全退出登录", "info");
     });
   }, [bumpWorkspaceEpoch, clearLiveDatasets, logout, notify, onRedirect, pcStorefrontEnabled]);
-
-  const handleQuickSearchSelect = useCallback((target: PlatformSection, keyword: string) => {
-    setSearchSeed(createQuickSearchSeed(target, keyword));
-  }, []);
 
   const handleLoggedIn = useCallback((user: LiveUser, registered?: boolean) => {
     bumpWorkspaceEpoch();
@@ -259,75 +257,72 @@ function AppConsoleShell() {
         <Suspense fallback={<WorkspaceLoadingFallback />}>
           <ConsoleThemeProvider surface={consoleThemeSurface}>
             <Routes>
-            <Route
-              path="/supplier/*"
-              element={(
-                <SupplierPortalPage
-                  key={workspaceScopeKey} liveUser={liveUser} availableWorkspaces={availableWorkspaces}
-                  onWorkspaceChange={changeWorkspace} onLogout={liveLogout} onNotify={notify}
-                />
-              )}
-            />
-            <Route
-              path="/platform/*"
-              element={(
-                <PlatformWorkspaceContent
-                  workspaceScopeKey={workspaceScopeKey} section={section} access={access}
-                  liveUser={liveUser} currentMerchant={currentMerchant} merchantName={identity.merchantName}
-                  userName={identity.userName} userRoleLabel={identity.userRoleLabel}
-                  memberMerchantIds={identity.memberMerchantIds} pendingOrderCount={pendingOrderCount}
-                  dashboardWindow={dashboardWindow} products={products} merchantProducts={merchantProducts}
-                  enrichedMerchants={enrichedMerchants} orderList={orderList} quoteList={quoteList}
-                  afterSalesList={afterSalesList} dashboardSummary={dashboardSummary} shopInfo={shopInfo}
-                  searchSeed={searchSeed} nextCursors={nextCursors} loadingMoreKey={loadingMoreKey}
-                  workspaceLoadError={workspaceLoadError} availableWorkspaces={availableWorkspaces}
-                  onWorkspaceChange={changeWorkspace} onSectionChange={handleSectionChange}
-                  onDashboardWindowChange={setDashboardWindow} onQuickSearchSelect={handleQuickSearchSelect}
-                  onLogout={liveLogout} onRetryLoad={retryWorkspaceLoad}
-                  onLoadMoreResource={(k) => void handleLoadMoreResource(k)} onSaveProduct={saveProduct}
-                  onUpdateStatus={updateStatus} onUpdateOrder={updateOrder} onUpdateMerchant={updateMerchant}
-                  onUpdateProduct={updateProduct} onUpdateAfterSales={updateAfterSales}
-                  onSyncAfterFinanceAction={syncAfterFinanceAction} onNotify={notify}
-                />
-              )}
-            />
-            <Route
-              path="/merchant/*"
-              element={(
-                <MerchantWorkspaceContent
-                  workspaceScopeKey={workspaceScopeKey} section={section} access={access} liveUser={liveUser}
-                  currentMerchant={currentMerchant} merchantId={identity.merchantId}
-                  merchantName={identity.merchantName} userName={identity.userName}
-                  userRoleLabel={identity.userRoleLabel} memberMerchantIds={identity.memberMerchantIds}
-                  pendingOrderCount={pendingOrderCount} dashboardWindow={dashboardWindow} products={products}
-                  merchantProducts={merchantProducts} enrichedMerchants={enrichedMerchants} orderList={orderList}
-                  quoteList={quoteList} afterSalesList={afterSalesList} dashboardSummary={dashboardSummary}
-                  shopInfo={shopInfo} searchSeed={searchSeed} nextCursors={nextCursors}
-                  loadingMoreKey={loadingMoreKey} workspaceLoadError={workspaceLoadError}
-                  availableWorkspaces={availableWorkspaces} onSelectMerchant={handleSelectMerchant}
-                  onMerchantResubmitted={handleMerchantResubmitted}
-                  onWorkspaceChange={changeWorkspace} onSectionChange={handleSectionChange}
-                  onDashboardWindowChange={setDashboardWindow} onLogout={liveLogout}
-                  onRetryLoad={retryWorkspaceLoad} onLoadMoreResource={(k) => void handleLoadMoreResource(k)}
-                  onRefreshMerchantProducts={refreshMerchantProducts}
-                  onRefreshMerchantAfterSales={refreshMerchantAfterSales} onUpdateStatus={updateStatus}
-                  onUpdateQuote={updateQuote} onUpdateOrder={updateOrder} onUpdateMerchant={updateMerchant}
-                  onUpdateProduct={updateProduct} onReplaceMerchantProducts={replaceMerchantProducts}
-                  onShopSaved={setShopInfo} onNotify={notify}
-                  renderDashboardPage={(onNavigate) => (
-                    <MerchantDashboardPage
-                      products={merchantProducts} orders={orderList} quotes={quoteList} afterSales={afterSalesList}
-                      summary={dashboardSummary?.scope === "merchant" && dashboardSummary.merchantId === identity.merchantId ? dashboardSummary : null}
-                      access={access} userName={identity.userName} merchantName={identity.merchantName}
-                      hasMoreProducts={Boolean(nextCursors.products)} loadingMoreProducts={loadingMoreKey === "products"}
-                      onLoadMoreProducts={() => void handleLoadMoreResource("products")}
-                      windowValue={dashboardWindow} onWindowChange={setDashboardWindow}
-                      onRefresh={retryWorkspaceLoad} onNavigate={onNavigate}
-                    />
-                  )}
-                />
-              )}
-            />
+              <Route
+                path="/supplier/*"
+                element={(
+                  <SupplierPortalPage
+                    key={workspaceScopeKey}
+                    liveUser={liveUser}
+                    availableWorkspaces={availableWorkspaces}
+                    onWorkspaceChange={changeWorkspace}
+                    onLogout={liveLogout}
+                    onNotify={notify}
+                  />
+                )}
+              />
+              <Route
+                path="/platform/*"
+                element={(
+                  <PlatformWorkspaceContent
+                    workspaceScopeKey={workspaceScopeKey}
+                    section={section}
+                    access={access}
+                    liveUser={liveUser}
+                    availableWorkspaces={availableWorkspaces}
+                    onWorkspaceChange={changeWorkspace}
+                    onSectionChange={handleSectionChange}
+                    onLogout={liveLogout}
+                    onNotify={notify}
+                  />
+                )}
+              />
+              <Route
+                path="/merchant/*"
+                element={(
+                  <MerchantWorkspaceContent
+                    workspaceScopeKey={workspaceScopeKey} section={section} access={access} liveUser={liveUser}
+                    currentMerchant={currentMerchant} merchantId={identity.merchantId}
+                    merchantName={identity.merchantName} userName={identity.userName}
+                    userRoleLabel={identity.userRoleLabel} memberMerchantIds={identity.memberMerchantIds}
+                    pendingOrderCount={pendingOrderCount} dashboardWindow={dashboardWindow} products={products}
+                    merchantProducts={merchantProducts} enrichedMerchants={enrichedMerchants} orderList={orderList}
+                    quoteList={quoteList} afterSalesList={afterSalesList} dashboardSummary={dashboardSummary}
+                    shopInfo={shopInfo} searchSeed={null} nextCursors={nextCursors}
+                    loadingMoreKey={loadingMoreKey} workspaceLoadError={workspaceLoadError}
+                    availableWorkspaces={availableWorkspaces} onSelectMerchant={handleSelectMerchant}
+                    onMerchantResubmitted={handleMerchantResubmitted}
+                    onWorkspaceChange={changeWorkspace} onSectionChange={handleSectionChange}
+                    onDashboardWindowChange={setDashboardWindow} onLogout={liveLogout}
+                    onRetryLoad={retryWorkspaceLoad} onLoadMoreResource={(k) => void handleLoadMoreResource(k)}
+                    onRefreshMerchantProducts={refreshMerchantProducts}
+                    onRefreshMerchantAfterSales={refreshMerchantAfterSales} onUpdateStatus={updateStatus}
+                    onUpdateQuote={updateQuote} onUpdateOrder={updateOrder} onUpdateMerchant={updateMerchant}
+                    onUpdateProduct={updateProduct} onReplaceMerchantProducts={replaceMerchantProducts}
+                    onShopSaved={setShopInfo} onNotify={notify}
+                    renderDashboardPage={(onNavigate) => (
+                      <MerchantDashboardPage
+                        products={merchantProducts} orders={orderList} quotes={quoteList} afterSales={afterSalesList}
+                        summary={dashboardSummary?.scope === "merchant" && dashboardSummary.merchantId === identity.merchantId ? dashboardSummary : null}
+                        access={access} userName={identity.userName} merchantName={identity.merchantName}
+                        hasMoreProducts={Boolean(nextCursors.products)} loadingMoreProducts={loadingMoreKey === "products"}
+                        onLoadMoreProducts={() => void handleLoadMoreResource("products")}
+                        windowValue={dashboardWindow} onWindowChange={setDashboardWindow}
+                        onRefresh={retryWorkspaceLoad} onNavigate={onNavigate}
+                      />
+                    )}
+                  />
+                )}
+              />
               <Route path="*" element={<WorkspaceLoadingFallback />} />
             </Routes>
           </ConsoleThemeProvider>

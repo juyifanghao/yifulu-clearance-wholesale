@@ -1,9 +1,14 @@
 import { createElement, lazy } from "react";
 
-/** 集中声明各工作台与业务页面的 React.lazy 懒加载分包入口 */
+/** 集中声明各工作台与业务页面的 React.lazy 懒加载分包入口（确保 PC 商城 #market 零加载 vendor-antd） */
 export const ConsoleThemeProvider = lazy(() =>
   import("../components/theme/ConsoleThemeProvider").then((m) => ({
     default: m.ConsoleThemeProvider,
+  })),
+);
+export const ConsoleLayout = lazy(() =>
+  import("../components/console/ConsoleLayout").then((m) => ({
+    default: m.ConsoleLayout,
   })),
 );
 export const PlatformDashboard = lazy(() =>

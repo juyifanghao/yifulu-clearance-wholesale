@@ -1,18 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Alert, Button, Input, Modal, Segmented, Space, Tag } from "antd";
+import { USER_STATUS_PRESETS } from "../../../constants/domainLabels";
 import {
   formatMemberTargetLabel,
   formatSelectedAccountHint,
   type MemberAccountMeta,
 } from "../../../domain/permissionMembers";
-import { api } from "../../../services/api";
+import { usePlatformUserStatusMutation } from "../../../queries/platformQueries";
 import type { ToastMessage } from "../../../types";
-import {
-  AccountQuickPickBar,
-  ModalDialog,
-  PresetReasonPills,
-} from "../../../components/Overlays";
-import { Icon } from "../../../components/ui";
-import { USER_STATUS_PRESETS } from "../../../constants/domainLabels";
 
 export interface UserStatusRequest {
   prefillUserId: string;
@@ -41,7 +36,6 @@ export function UserStatusModal({
   const [statusUserId, setStatusUserId] = useState("");
   const [statusEnabled, setStatusEnabled] = useState(false);
   const [statusReason, setStatusReason] = useState("");
-  const [statusBusy, setStatusBusy] = useState(false);
   const [statusError, setStatusError] = useState("");
 
   useEffect(() => {
@@ -50,7 +44,9 @@ export function UserStatusModal({
     setStatusUserId(request.prefillUserId);
     setStatusEnabled(request.enableAccount);
     setStatusReason(
-      request.enableAccount ? USER_STATUS_PRESETS.enable[0] : USER_STATUS_PRESETS.disable[0],
+      request.enableAccount
+        ? USER_STATUS_PRESETS.enable[0]
+        : USER_STATUS_PRESETS.disable[0],
     );
   }, [request]);
 
@@ -59,113 +55,167 @@ export function UserStatusModal({
     [statusUserId, memberAccountIndex],
   );
 
-  const submitUserStatusChange = async (event: FormEvent) => {
-    event.preventDefault();
-    const targetUser = statusUserId.trim();
-    const reasonText = statusReason.trim();
-    if (!targetUser) return setStatusError("请选择或输入目标账号编号");
-    if (liveUserId && targetUser === liveUserId) {
-      return setStatusError("不能停用或变更当前正在登录的管理员账号");
-    }
-    if (!reasonText) return setStatusError("请填写账号状态变更的审计原因");
-    setStatusBusy(true);
-    setStatusError("");
-    try {
-      await api.runCommand("platform.userStatus", {
-        userId: targetUser, enabled: statusEnabled, reason: reasonText,
-      });
+  const statusMutation = usePlatformUserStatusMutation(liveUserId, {
+    onSuccess: async (_res, vars) => {
       await onSaved();
-      const targetLabel = formatMemberTargetLabel(targetUser, memberAccountIndex);
+      const targetLabel = formatMemberTargetLabel(
+        vars.userId,
+        memberAccountIndex,
+      );
       onNotify(
-        statusEnabled
+        vars.enabled
           ? `账号 ${targetLabel} 已恢复`
           : `账号 ${targetLabel} 已停用`,
-        statusEnabled ? "success" : "info",
+        vars.enabled ? "success" : "info",
       );
       onClose();
       setStatusUserId("");
-    } catch (cause) {
-      setStatusError(cause instanceof Error ? cause.message : "账号状态变更失败");
-    } finally {
-      setStatusBusy(false);
+    },
+    onError: (cause) => {
+      setStatusError(
+        cause instanceof Error ? cause.message : "账号状态变更失败",
+      );
+    },
+  });
+
+  const submitUserStatusChange = (event: FormEvent) => {
+    event.preventDefault();
+    const targetUser = statusUserId.trim();
+    const reasonText = statusReason.trim();
+    if (!targetUser) {
+      setStatusError("请选择或输入目标账号编号");
+      return;
     }
+    if (liveUserId && targetUser === liveUserId) {
+      setStatusError("不能停用或变更当前正在登录的管理员账号");
+      return;
+    }
+    if (!reasonText) {
+      setStatusError("请填写账号状态变更的审计原因");
+      return;
+    }
+    setStatusError("");
+    statusMutation.submit({
+      userId: targetUser,
+      enabled: statusEnabled,
+      reason: reasonText,
+    });
   };
 
+  const presets = statusEnabled
+    ? USER_STATUS_PRESETS.enable
+    : USER_STATUS_PRESETS.disable;
+
   return (
-    <ModalDialog
+    <Modal
       open={Boolean(request && isPlatform)}
       title="停用 / 恢复账号"
-      dirty={Boolean(statusUserId.trim())}
-      busy={statusBusy}
-      onClose={() => !statusBusy && onClose()}
+      onCancel={() => !statusMutation.isPending && onClose()}
+      footer={null}
+      destroyOnHidden
     >
-      <form onSubmit={submitUserStatusChange}>
-        <AccountQuickPickBar
-          accounts={manageableStatusAccounts}
-          value={statusUserId}
-          onSelect={setStatusUserId}
-          label="快捷选择成员："
-        />
-        <label className="form-field mt-10">
-          <span>目标账号 <em>*</em></span>
-          <input
+      <form className="space-y-4" onSubmit={submitUserStatusChange}>
+        {manageableStatusAccounts.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="text-dense text-ink-muted">快捷选择成员：</div>
+            <Space size={[6, 6]} wrap>
+              {manageableStatusAccounts.map(([uid, name]) => (
+                <Tag
+                  key={uid}
+                  color={statusUserId === uid ? "blue" : "default"}
+                  className="m-0 cursor-pointer"
+                  onClick={() => setStatusUserId(uid)}
+                >
+                  {name}
+                </Tag>
+              ))}
+            </Space>
+          </div>
+        )}
+
+        <div>
+          <div className="mb-1 text-console font-medium text-ink-primary">
+            目标账号 <span className="text-status-danger">*</span>
+          </div>
+          <Input
             value={statusUserId}
             onChange={(e) => setStatusUserId(e.target.value)}
             placeholder="选择上方账号或输入用户账号 ID"
           />
-        </label>
-        {statusSelectedHint && <div className="selected-account-hint">{statusSelectedHint}</div>}
-        <div className="segmented modal-segmented mt-12">
-          <button
-            type="button"
-            className={!statusEnabled ? "selected" : ""}
-            onClick={() => {
-              setStatusEnabled(false);
-              if (USER_STATUS_PRESETS.enable.includes(statusReason)) setStatusReason(USER_STATUS_PRESETS.disable[0]);
-            }}
-          >
-            停用账号
-          </button>
-          <button
-            type="button"
-            className={statusEnabled ? "selected" : ""}
-            onClick={() => {
-              setStatusEnabled(true);
-              if (USER_STATUS_PRESETS.disable.includes(statusReason)) setStatusReason(USER_STATUS_PRESETS.enable[0]);
-            }}
-          >
-            恢复账号
-          </button>
+          {statusSelectedHint && (
+            <div className="mt-1 text-caption text-ink-muted">
+              {statusSelectedHint}
+            </div>
+          )}
         </div>
-        <div className="mt-12">
-          <PresetReasonPills
-            options={statusEnabled ? USER_STATUS_PRESETS.enable : USER_STATUS_PRESETS.disable}
-            value={statusReason}
-            onSelect={setStatusReason}
-            label="常用原因："
-          />
-          <label className="form-field mt-10">
-            <span>变更原因 <em>*</em></span>
-            <textarea
+
+        <Segmented<"disable" | "enable">
+          block
+          value={statusEnabled ? "enable" : "disable"}
+          options={[
+            { label: "停用账号", value: "disable" },
+            { label: "恢复账号", value: "enable" },
+          ]}
+          onChange={(val) => {
+            const nextEnabled = val === "enable";
+            setStatusEnabled(nextEnabled);
+            if (
+              nextEnabled &&
+              USER_STATUS_PRESETS.disable.includes(statusReason)
+            ) {
+              setStatusReason(USER_STATUS_PRESETS.enable[0]);
+            } else if (
+              !nextEnabled &&
+              USER_STATUS_PRESETS.enable.includes(statusReason)
+            ) {
+              setStatusReason(USER_STATUS_PRESETS.disable[0]);
+            }
+          }}
+        />
+
+        <div className="space-y-2">
+          <div className="text-dense text-ink-muted">常用原因：</div>
+          <Space size={[6, 6]} wrap>
+            {presets.map((preset) => (
+              <Tag
+                key={preset}
+                color={statusReason.trim() === preset ? "blue" : "default"}
+                className="m-0 cursor-pointer"
+                onClick={() => setStatusReason(preset)}
+              >
+                {preset}
+              </Tag>
+            ))}
+          </Space>
+          <div>
+            <div className="mb-1 text-console font-medium text-ink-primary">
+              变更原因 <span className="text-status-danger">*</span>
+            </div>
+            <Input.TextArea
               rows={3}
               value={statusReason}
               onChange={(e) => setStatusReason(e.target.value)}
               placeholder="填写操作原因，将记入操作日志"
             />
-          </label>
+          </div>
         </div>
-        {statusError && (
-          <div className="form-error"><Icon name="alert" size={15} /><span>{statusError}</span></div>
-        )}
-        <div className="modal-form-actions">
-          <button type="button" className="btn btn-secondary" disabled={statusBusy} onClick={onClose}>
+
+        {statusError && <Alert type="error" showIcon title={statusError} />}
+
+        <div className="flex items-center justify-end gap-2 pt-2">
+          <Button disabled={statusMutation.isPending} onClick={onClose}>
             取消
-          </button>
-          <button type="submit" className={`btn ${statusEnabled ? "btn-primary" : "btn-danger"}`} disabled={statusBusy}>
-            {statusBusy ? "执行中…" : statusEnabled ? "确认恢复账号" : "确认停用账号"}
-          </button>
+          </Button>
+          <Button
+            type="primary"
+            danger={!statusEnabled}
+            htmlType="submit"
+            loading={statusMutation.isPending}
+          >
+            {statusEnabled ? "确认恢复账号" : "确认停用账号"}
+          </Button>
         </div>
       </form>
-    </ModalDialog>
+    </Modal>
   );
 }

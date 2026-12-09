@@ -1,4 +1,9 @@
 import { useEffect, useState } from "react";
+import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
+import {
+  fetchPlatformOrderDetail,
+  platformQueryKeys,
+} from "../../../queries/platformQueries";
 import { api } from "../../../services/api";
 import type { Order, OrderLineItem, Product, ToastMessage } from "../../../types";
 import {
@@ -9,6 +14,7 @@ import {
 export interface UseOrdersDetailActionsOptions {
   visible: Order[];
   products: Product[];
+  liveUserId?: string;
   onOrderRefreshed?: (order: Order) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }
@@ -21,13 +27,15 @@ export interface OrdersDetailActionsState {
   resolveThumbProduct: (order: Order, line?: OrderLineItem) => Product;
 }
 
-/** 封装订单详情抽屉状态、状态同步与缩略图凭证懒加载 */
+/** 封装订单详情抽屉状态、Query 缓存失效同步与缩略图凭证懒加载 */
 export function useOrdersDetailActions({
   visible,
   products,
+  liveUserId,
   onOrderRefreshed,
   onNotify,
 }: UseOrdersDetailActionsOptions): OrdersDetailActionsState {
+  const queryClient = useAppQueryClient();
   const [detailOrder, setDetailOrder] = useState<Order | null>(null);
   const [refreshingDetail, setRefreshingDetail] = useState(false);
   const [lazyMediaUrls, setLazyMediaUrls] = useState<Record<string, string>>(
@@ -78,9 +86,12 @@ export function useOrdersDetailActions({
     if (!detailOrder || refreshingDetail) return;
     setRefreshingDetail(true);
     try {
-      const fresh = await api.loadOrder(detailOrder.id, products);
+      const fresh = await fetchPlatformOrderDetail(detailOrder.id, products);
       setDetailOrder(fresh);
       onOrderRefreshed?.(fresh);
+      await queryClient.invalidateQueries({
+        queryKey: platformQueryKeys.ordersPrefix(liveUserId),
+      });
       onNotify?.("订单最新履约与资金状态已同步", "info");
     } catch (cause) {
       onNotify?.(

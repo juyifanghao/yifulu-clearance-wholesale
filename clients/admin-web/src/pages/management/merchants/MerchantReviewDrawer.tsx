@@ -1,25 +1,51 @@
 import { useState, type FormEvent } from "react";
-import { EvidenceImage } from "../../../components/EvidenceImage";
 import {
+  Alert,
+  Button,
+  Descriptions,
   Drawer,
-  PresetReasonPills,
-  SellerTypeRadioGroup,
-} from "../../../components/Overlays";
-import {
-  CopyId,
-  Icon,
-  formatCategories,
-  sellerTypeFullLabel,
-} from "../../../components/ui";
+  Input,
+  Radio,
+  Segmented,
+  Space,
+  Tag,
+} from "antd";
+import { ConsoleEvidencePreviewGroup } from "../../../components/console/ConsoleEvidenceUpload";
+import { CopyId } from "../../../components/primitives";
+import { sellerTypeFullLabel } from "../../../components/ui/StatusBadges";
 import {
   MERCHANT_APPROVE_PRESETS as APPROVE_PRESETS,
   MERCHANT_REJECT_PRESETS as REJECT_PRESETS,
 } from "../../../constants/domainLabels";
-import { api } from "../../../services/api";
+import { useReviewMerchantMutation } from "../../../queries/platformQueries";
 import type { Merchant, SellerType, ToastMessage } from "../../../types";
+import { formatCategories } from "../../../utils/format";
+
+export const SELLER_TYPE_CARD_OPTIONS: ReadonlyArray<{
+  value: SellerType;
+  title: string;
+  desc: string;
+}> = [
+  {
+    value: "MERCHANT",
+    title: "认证商家",
+    desc: "标准实名商贸企业主体，支持清仓与批发双板块经营",
+  },
+  {
+    value: "FACTORY",
+    title: "源头工厂",
+    desc: "自有产线与大宗供货能力，前台展示源头工厂认证标识",
+  },
+  {
+    value: "SELF_OPERATED",
+    title: "平台自营",
+    desc: "平台直营仓店体系，买家订单支持在系统内申请电子发票",
+  },
+];
 
 export function MerchantReviewDrawer({
   merchant,
+  liveUserId,
   allowedSellerTypes,
   isSelfMerchant,
   onClose,
@@ -27,6 +53,7 @@ export function MerchantReviewDrawer({
   onNotify,
 }: {
   merchant: Merchant;
+  liveUserId?: string;
   allowedSellerTypes: SellerType[];
   isSelfMerchant: boolean;
   onClose: () => void;
@@ -46,10 +73,27 @@ export function MerchantReviewDrawer({
   const [reviewPayeeRef, setReviewPayeeRef] = useState(defaultPayee);
   const [showCustomPayee, setShowCustomPayee] = useState(false);
   const [reviewReason, setReviewReason] = useState(APPROVE_PRESETS[0]);
-  const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState("");
 
-  const submitMerchantReview = async (event: FormEvent) => {
+  const reviewMutation = useReviewMerchantMutation(liveUserId, {
+    onSuccess: (updated, payload) => {
+      onMerchantUpdated?.(updated);
+      onNotify?.(
+        payload.approve
+          ? `商家「${updated.name}」已准入开通（${sellerTypeFullLabel[updated.sellerType ?? "MERCHANT"]}）`
+          : `商家「${updated.name}」入驻申请已驳回`,
+        payload.approve ? "success" : "info",
+      );
+      onClose();
+    },
+    onError: (cause) => {
+      const msg = cause instanceof Error ? cause.message : "商家准入审核失败";
+      setModalError(msg);
+      onNotify?.(msg, "warning");
+    },
+  });
+
+  const submitMerchantReview = (event: FormEvent) => {
     event.preventDefault();
     if (!reviewReason.trim()) {
       setModalError("请填写审核意见说明");
@@ -57,199 +101,205 @@ export function MerchantReviewDrawer({
     }
     const effectivePayee =
       reviewPayeeRef.trim() || `mch_payee_${merchant.id.slice(-8)}`;
-    setBusy(true);
     setModalError("");
-    try {
-      const updated = await api.reviewMerchant({
-        merchantId: merchant.id,
-        approve: reviewApprove,
-        sellerType: reviewApprove ? reviewSellerType : null,
-        payeeRef: reviewApprove ? effectivePayee : "",
-        reason: reviewReason.trim(),
-      });
-      onMerchantUpdated?.(updated);
-      onNotify?.(
-        reviewApprove
-          ? `商家「${updated.name}」已准入开通（${sellerTypeFullLabel[updated.sellerType ?? "MERCHANT"]}）`
-          : `商家「${updated.name}」入驻申请已驳回`,
-        reviewApprove ? "success" : "info",
-      );
-      onClose();
-    } catch (cause) {
-      const msg = cause instanceof Error ? cause.message : "商家准入审核失败";
-      setModalError(msg);
-      onNotify?.(msg, "warning");
-    } finally {
-      setBusy(false);
-    }
+    reviewMutation.submit({
+      merchantId: merchant.id,
+      approve: reviewApprove,
+      sellerType: reviewApprove ? reviewSellerType : null,
+      payeeRef: reviewApprove ? effectivePayee : "",
+      reason: reviewReason.trim(),
+    });
   };
+
+  const visibleSellerOptions = SELLER_TYPE_CARD_OPTIONS.filter(
+    (opt) =>
+      allowedSellerTypes.length === 0 || allowedSellerTypes.includes(opt.value),
+  );
+  const presets = reviewApprove ? APPROVE_PRESETS : REJECT_PRESETS;
 
   return (
     <Drawer
       open
-      width="lg"
-      dirty={Boolean(
-        !reviewApprove ||
-          showCustomPayee ||
-          reviewReason.trim() !== APPROVE_PRESETS[0],
-      )}
-      busy={busy}
+      size="large"
       title={`商家准入审核 · ${merchant.name}`}
-      subtitle={`申请经营类目：${formatCategories(merchant.category)}`}
-      onClose={() => !busy && onClose()}
+      onClose={() => !reviewMutation.isPending && onClose()}
       footer={
-        <>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={busy}
-            onClick={onClose}
-          >
+        <div className="flex items-center justify-end gap-2">
+          <Button disabled={reviewMutation.isPending} onClick={onClose}>
             取消
-          </button>
-          <button
-            type="submit"
+          </Button>
+          <Button
+            type="primary"
+            danger={!reviewApprove}
+            htmlType="submit"
             form="merchant-review-form"
-            className={`btn ${reviewApprove ? "btn-primary" : "btn-danger"}`}
-            disabled={busy}
+            loading={reviewMutation.isPending}
           >
-            {busy
-              ? "提交中…"
-              : reviewApprove
-                ? "确认准入通过并生效"
-                : "确认驳回入驻申请"}
-          </button>
-        </>
+            {reviewApprove ? "确认准入通过并生效" : "确认驳回入驻申请"}
+          </Button>
+        </div>
       }
     >
-      <form id="merchant-review-form" onSubmit={submitMerchantReview}>
+      <form
+        id="merchant-review-form"
+        className="space-y-4"
+        onSubmit={submitMerchantReview}
+      >
         {isSelfMerchant && (
-          <div className="section-tip tip-orange">
-            <Icon name="alert" size={17} />
-            <span>
-              当前账号与申请商家为同一主体，请由其他审核员处理。
-            </span>
-          </div>
+          <Alert
+            type="warning"
+            showIcon
+            title="当前账号与申请商家为同一主体，请由其他审核员处理。"
+          />
         )}
 
-        <EvidenceImage
-          evidenceId={merchant.qualificationRef}
-          alt={`${merchant.name} 申请入驻营业资质`}
-          label="营业执照与资质原件"
-          className="mb-14"
+        {merchant.qualificationRef && (
+          <ConsoleEvidencePreviewGroup
+            evidenceIds={[merchant.qualificationRef]}
+            labelPrefix="营业执照与资质原件"
+          />
+        )}
+
+        <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
+          <Descriptions.Item label="申请主体名称">
+            {merchant.name}
+          </Descriptions.Item>
+          <Descriptions.Item label="申请人账号">
+            {merchant.ownerId ? (
+              <CopyId id={merchant.ownerId} />
+            ) : (
+              merchant.owner
+            )}
+          </Descriptions.Item>
+          <Descriptions.Item label="申请经营类目" span={2}>
+            {formatCategories(merchant.category)}
+          </Descriptions.Item>
+        </Descriptions>
+
+        <Segmented<"approve" | "reject">
+          block
+          value={reviewApprove ? "approve" : "reject"}
+          options={[
+            { label: "核验通过（准予入驻）", value: "approve" },
+            { label: "驳回补充材料", value: "reject" },
+          ]}
+          onChange={(val) => {
+            const nextApprove = val === "approve";
+            setReviewApprove(nextApprove);
+            if (
+              nextApprove &&
+              (!reviewReason || REJECT_PRESETS.includes(reviewReason))
+            ) {
+              setReviewReason(APPROVE_PRESETS[0]);
+            } else if (
+              !nextApprove &&
+              APPROVE_PRESETS.includes(reviewReason)
+            ) {
+              setReviewReason("");
+            }
+          }}
         />
 
-        <dl className="detail-kv-grid mb-14">
-          <div>
-            <dt>申请主体名称</dt>
-            <dd>{merchant.name}</dd>
-          </div>
-          <div>
-            <dt>申请人账号</dt>
-            <dd>
-              {merchant.ownerId ? (
-                <CopyId id={merchant.ownerId} />
-              ) : (
-                merchant.owner
-              )}
-            </dd>
-          </div>
-          <div className="full">
-            <dt>申请经营类目</dt>
-            <dd>{formatCategories(merchant.category)}</dd>
-          </div>
-        </dl>
-
-        <div className="segmented modal-segmented">
-          <button
-            type="button"
-            className={reviewApprove ? "selected" : ""}
-            onClick={() => {
-              setReviewApprove(true);
-              if (!reviewReason || REJECT_PRESETS.includes(reviewReason)) {
-                setReviewReason(APPROVE_PRESETS[0]);
-              }
-            }}
-          >
-            核验通过（准予入驻）
-          </button>
-          <button
-            type="button"
-            className={!reviewApprove ? "selected" : ""}
-            onClick={() => {
-              setReviewApprove(false);
-              if (APPROVE_PRESETS.includes(reviewReason)) {
-                setReviewReason("");
-              }
-            }}
-          >
-            驳回补充材料
-          </button>
-        </div>
-
         {reviewApprove && (
-          <>
-            <div className="form-field mt-14">
-              <span>
-                核定卖家身份类型 <em>*</em>
-              </span>
-              <SellerTypeRadioGroup
+          <div className="space-y-3">
+            <div>
+              <div className="mb-1.5 text-console font-medium text-ink-primary">
+                核定卖家身份类型 <span className="text-status-danger">*</span>
+              </div>
+              <Radio.Group
                 value={reviewSellerType}
-                allowedTypes={allowedSellerTypes}
-                onChange={setReviewSellerType}
-              />
+                onChange={(e) =>
+                  setReviewSellerType(e.target.value as SellerType)
+                }
+                className="w-full"
+              >
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  {visibleSellerOptions.map((card) => (
+                    <label
+                      key={card.value}
+                      className={[
+                        "flex cursor-pointer flex-col gap-1 rounded-lg border p-3 transition",
+                        reviewSellerType === card.value
+                          ? "border-brand-platform bg-brand-platform-soft"
+                          : "border-line bg-surface hover:border-line-strong",
+                      ].join(" ")}
+                    >
+                      <Radio value={card.value}>
+                        <strong className="text-console">{card.title}</strong>
+                      </Radio>
+                      <span className="text-caption text-ink-muted">
+                        {card.desc}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </Radio.Group>
             </div>
 
-            <div className="payee-collapse-box mt-12">
+            <div className="rounded-lg border border-line bg-canvas-subtle p-3">
               {!showCustomPayee ? (
-                <div className="payee-collapse-summary">
-                  <span>收款结算户：自动分配</span>
-                  <button
-                    type="button"
-                    className="link-button"
+                <div className="flex items-center justify-between text-console">
+                  <span className="text-ink-secondary">
+                    收款结算户：自动分配（{defaultPayee}）
+                  </span>
+                  <Button
+                    type="link"
+                    size="small"
                     onClick={() => setShowCustomPayee(true)}
                   >
                     自定义
-                  </button>
+                  </Button>
                 </div>
               ) : (
-                <label className="form-field">
-                  <span className="row-title">
-                    <span>自定义收款结算户标识</span>
-                    <button
-                      type="button"
-                      className="link-button"
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-console">
+                    <span className="font-medium text-ink-primary">
+                      自定义收款结算户标识
+                    </span>
+                    <Button
+                      type="link"
+                      size="small"
                       onClick={() => {
                         setReviewPayeeRef(defaultPayee);
                         setShowCustomPayee(false);
                       }}
                     >
                       恢复自动生成
-                    </button>
-                  </span>
-                  <input
+                    </Button>
+                  </div>
+                  <Input
                     value={reviewPayeeRef}
                     onChange={(e) => setReviewPayeeRef(e.target.value)}
                     placeholder="例如：mch_payee_001"
                   />
-                </label>
+                </div>
               )}
             </div>
-          </>
+          </div>
         )}
 
-        <div className="mt-14">
-          <PresetReasonPills
-            options={reviewApprove ? APPROVE_PRESETS : REJECT_PRESETS}
-            value={reviewReason}
-            onSelect={setReviewReason}
-            label={reviewApprove ? "常用核准备注：" : "常用驳回原因："}
-          />
-          <label className="form-field mt-10">
-            <span>
-              {reviewApprove ? "准入核定备注" : "驳回修改说明"} <em>*</em>
-            </span>
-            <textarea
+        <div className="space-y-2">
+          <div className="text-dense text-ink-muted">
+            {reviewApprove ? "常用核准备注：" : "常用驳回原因："}
+          </div>
+          <Space size={[6, 6]} wrap>
+            {presets.map((opt) => (
+              <Tag
+                key={opt}
+                color={reviewReason.trim() === opt ? "blue" : "default"}
+                className="m-0 cursor-pointer"
+                onClick={() => setReviewReason(opt)}
+              >
+                {opt}
+              </Tag>
+            ))}
+          </Space>
+          <div>
+            <div className="mb-1 text-console font-medium text-ink-primary">
+              {reviewApprove ? "准入核定备注" : "驳回修改说明"}{" "}
+              <span className="text-status-danger">*</span>
+            </div>
+            <Input.TextArea
               rows={3}
               value={reviewReason}
               onChange={(e) => setReviewReason(e.target.value)}
@@ -259,15 +309,10 @@ export function MerchantReviewDrawer({
                   : "请明确说明需重新上传或补充的资质材料"
               }
             />
-          </label>
+          </div>
         </div>
 
-        {modalError && (
-          <div className="form-error">
-            <Icon name="alert" size={15} />
-            <span>{modalError}</span>
-          </div>
-        )}
+        {modalError && <Alert type="error" showIcon title={modalError} />}
       </form>
     </Drawer>
   );

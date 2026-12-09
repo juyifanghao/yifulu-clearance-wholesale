@@ -1,13 +1,10 @@
+import { SearchOutlined } from "@ant-design/icons";
+import { Button, Input, Select, Tabs, Tag, type TableProps } from "antd";
+import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
+import { ConsoleTableCard } from "../../../components/console/ConsoleTableCard";
 import { ProductThumb } from "../../../components/ProductThumb";
-import {
-  EmptyState,
-  Icon,
-  StatusBadge,
-  formatCategory,
-  modeLabel,
-  money,
-} from "../../../components/ui";
 import type { Product } from "../../../types";
+import { formatCategory, modeLabel, money } from "../../../utils/format";
 import {
   buildInventoryTabItems,
   formatInventorySaleRule,
@@ -26,6 +23,7 @@ export interface InventoryTableSectionProps {
   stockFilter: string;
   warningLine: number;
   canAdjust: boolean;
+  loading?: boolean;
   hasMoreProducts: boolean;
   loadingMoreProducts: boolean;
   onModeTabChange: (tab: InventoryModeTab) => void;
@@ -35,7 +33,7 @@ export interface InventoryTableSectionProps {
   onOpenAdjustModal: (product: Product) => void;
 }
 
-/** 库存页无状态筛选栏与商品库存表格子组件 */
+/** 库存页筛选栏与商品库存表格子组件（ConsoleTableCard + Ant Design v6） */
 export function InventoryTableSection({
   visible,
   kpi,
@@ -44,6 +42,7 @@ export function InventoryTableSection({
   stockFilter,
   warningLine,
   canAdjust,
+  loading = false,
   hasMoreProducts,
   loadingMoreProducts,
   onModeTabChange,
@@ -54,175 +53,208 @@ export function InventoryTableSection({
 }: InventoryTableSectionProps) {
   const tabItems = buildInventoryTabItems(kpi);
 
-  return (
-    <div className="table-card">
-      <div className="table-tabs large-tabs">
-        {tabItems.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            className={modeTab === item.key ? "active" : ""}
-            onClick={() => onModeTabChange(item.key)}
+  const columns: TableProps<Product>["columns"] = [
+    {
+      title: "商品信息",
+      key: "product",
+      render: (_, product) => (
+        <div className="flex items-center gap-2.5">
+          <ProductThumb product={product} />
+          <div className="min-w-0">
+            <div className="max-w-60 truncate text-console font-semibold text-ink-primary">
+              {product.title}
+            </div>
+            <div className="mt-0.5 text-caption text-ink-muted">
+              {modeLabel[product.mode]} · {formatCategory(product.category)}
+              {product.skuCode ? ` · ${product.skuCode}` : ""}
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "参考价格",
+      key: "price",
+      align: "right",
+      render: (_, product) => {
+        const { priceNote } = formatInventorySaleRule(product);
+        return (
+          <div>
+            <strong className="font-semibold text-ink-primary">
+              {money(product.price)}
+            </strong>
+            <div className="text-caption text-ink-muted">{priceNote}</div>
+          </div>
+        );
+      },
+    },
+    {
+      title: "销售规则 / 仓源",
+      key: "rule",
+      render: (_, product) => {
+        const { ruleText, warehouseText } = formatInventorySaleRule(product);
+        return (
+          <div>
+            <div className="text-console font-medium text-ink-primary">
+              {ruleText}
+            </div>
+            <div className="text-caption text-ink-muted">{warehouseText}</div>
+          </div>
+        );
+      },
+    },
+    {
+      title: "可售库存",
+      key: "stock",
+      render: (_, product) => {
+        if (product.stockRestricted) {
+          return (
+            <div>
+              <strong className="text-ink-muted">—</strong>
+              <div className="text-caption text-ink-muted">无库存权限</div>
+            </div>
+          );
+        }
+        const isLowStock = isProductLowStock(product, warningLine);
+        return (
+          <div>
+            <div className="flex items-center gap-1.5">
+              <strong
+                className={
+                  isLowStock
+                    ? "font-bold text-status-warning"
+                    : "font-semibold text-ink-primary"
+                }
+              >
+                {product.stock.toLocaleString()}
+              </strong>
+              {isLowStock && (
+                <Tag color="warning" className="m-0 text-2xs">
+                  低库存
+                </Tag>
+              )}
+            </div>
+            <div className="text-caption text-ink-muted">
+              已售 {product.sold.toLocaleString()} · 可返仓{" "}
+              {product.refundRestockQuota ?? 0}
+            </div>
+            {Boolean(product.frozenLegacyRestockQuota) && (
+              <div className="text-caption text-status-warning">
+                旧额度待运营核实 {product.frozenLegacyRestockQuota}
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: "预警线",
+      key: "warningLine",
+      render: (_, product) => {
+        const productWarningLine = resolveProductWarningLine(
+          product,
+          warningLine,
+        );
+        if (productWarningLine === null) {
+          return (
+            <div>
+              <strong className="text-ink-muted">—</strong>
+              <div className="text-caption text-ink-muted">整批固定</div>
+            </div>
+          );
+        }
+        return (
+          <div>
+            <strong className="text-ink-primary">{productWarningLine}</strong>
+            <div className="text-caption text-ink-muted">
+              {productWarningLine > warningLine ? "按起批量" : "基准线"}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      title: "状态",
+      key: "status",
+      render: (_, product) => (
+        <ConsoleStatusTag domain="product" code={product.status} />
+      ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      fixed: "right",
+      render: (_, product) => {
+        const disableReason = getInventoryAdjustDisableReason(
+          product,
+          canAdjust,
+        );
+        return (
+          <Button
+            type="link"
+            size="small"
+            disabled={Boolean(disableReason)}
+            title={disableReason}
+            onClick={() => onOpenAdjustModal(product)}
           >
-            {item.label} <em>{item.count}</em>
-          </button>
-        ))}
-      </div>
+            调整库存
+          </Button>
+        );
+      },
+    },
+  ];
 
-      <div className="filter-bar inner-filter">
-        <div className="filter-search">
-          <Icon name="search" size={17} />
-          <input
+  return (
+    <ConsoleTableCard<Product>
+      header={
+        <Tabs
+          activeKey={modeTab}
+          onChange={(key) => onModeTabChange(key as InventoryModeTab)}
+          className="-mb-px"
+          items={tabItems.map((item) => ({
+            key: item.key,
+            label: `${item.label} (${item.count})`,
+          }))}
+        />
+      }
+      toolbar={
+        <>
+          <Input
+            allowClear
+            prefix={<SearchOutlined className="text-ink-placeholder" />}
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder="搜索货号、商品名称或类目"
+            className="w-64 sm:w-80"
           />
-          {query && (
-            <button
-              type="button"
-              className="quick-search-clear"
-              onClick={() => onQueryChange("")}
-              aria-label="清空搜索"
-            >
-              <Icon name="close" size={13} />
-            </button>
-          )}
-        </div>
-        <select
-          value={stockFilter}
-          onChange={(event) => onStockFilterChange(event.target.value)}
-          aria-label="按库存水位筛选"
-        >
-          <option value="全部库存">全部库存水位</option>
-          <option value="库存预警">低库存预警（≤ 预警线）</option>
-          <option value="库存充足">库存充足</option>
-        </select>
-      </div>
-
-      <div className="data-table inventory-table">
-        <div className="data-thead">
-          <span>商品信息</span>
-          <span>参考价格</span>
-          <span>销售规则 / 仓源</span>
-          <span>可售库存</span>
-          <span>预警线</span>
-          <span>状态</span>
-          <span>操作</span>
-        </div>
-        {visible.map((product) => {
-          const { ruleText, warehouseText, priceNote } =
-            formatInventorySaleRule(product);
-          const disableReason = getInventoryAdjustDisableReason(
-            product,
-            canAdjust,
-          );
-          const productWarningLine = resolveProductWarningLine(
-            product,
-            warningLine,
-          );
-          const isLowStock = isProductLowStock(product, warningLine);
-          return (
-            <div className="data-tr" key={product.id}>
-              <span className="product-info-cell">
-                <ProductThumb product={product} />
-                <span>
-                  <b>{product.title}</b>
-                  <small>
-                    {modeLabel[product.mode]} ·{" "}
-                    {formatCategory(product.category)}
-                    {product.skuCode ? ` · ${product.skuCode}` : ""}
-                  </small>
-                </span>
-              </span>
-              <span>
-                <strong className="price-text">{money(product.price)}</strong>
-                <small>{priceNote}</small>
-              </span>
-              <span>
-                <b>{ruleText}</b>
-                <small>{warehouseText}</small>
-              </span>
-              <span>
-                {product.stockRestricted ? (
-                  <>
-                    <b className="muted-text">—</b>
-                    <small>无库存权限</small>
-                  </>
-                ) : (
-                  <>
-                    <b className={isLowStock ? "warning-text" : ""}>
-                      {product.stock.toLocaleString()}
-                    </b>
-                    <small>
-                      已售 {product.sold.toLocaleString()} · 可返仓{" "}
-                      {product.refundRestockQuota ?? 0}
-                    </small>
-                    {!!product.frozenLegacyRestockQuota && (
-                      <small>
-                        旧额度待运营核实 {product.frozenLegacyRestockQuota}
-                      </small>
-                    )}
-                  </>
-                )}
-              </span>
-              <span>
-                {productWarningLine === null ? (
-                  <>
-                    <b className="muted-text">—</b>
-                    <small>整批固定</small>
-                  </>
-                ) : (
-                  <>
-                    <b>{productWarningLine}</b>
-                    <small>
-                      {productWarningLine > warningLine ? "按起批量" : "基准线"}
-                    </small>
-                  </>
-                )}
-              </span>
-              <span>
-                <StatusBadge status={product.status} />
-              </span>
-              <span className="row-actions">
-                <button
-                  type="button"
-                  className="link-button"
-                  disabled={Boolean(disableReason)}
-                  title={disableReason}
-                  onClick={() => onOpenAdjustModal(product)}
-                >
-                  调整库存
-                </button>
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      {visible.length === 0 && (
-        <EmptyState
-          title="没有匹配的库存商品"
-          desc={
-            kpi.isPartial
-              ? `当前已加载的 ${kpi.loadedTotalCount} 款商品中暂无匹配项，可点击「加载更多商品」继续排查后续分页`
-              : "调整板块标签、关键词或库存筛选条件试试"
-          }
-        />
-      )}
-      {hasMoreProducts && onLoadMoreProducts && (
-        <div className="table-load-more-bar">
-          <span className="muted-text">
-            已加载 {kpi.loadedTotalCount} 款商品，仍有更多未加载
-          </span>
-          <button
-            type="button"
-            className="btn btn-secondary btn-xs"
-            disabled={loadingMoreProducts}
-            onClick={onLoadMoreProducts}
-          >
-            {loadingMoreProducts ? "正在加载…" : "加载更多商品"}
-          </button>
-        </div>
-      )}
-    </div>
+          <Select
+            value={stockFilter}
+            onChange={onStockFilterChange}
+            aria-label="按库存水位筛选"
+            className="w-52"
+            options={[
+              { label: "全部库存水位", value: "全部库存" },
+              { label: "低库存预警（≤ 预警线）", value: "库存预警" },
+              { label: "库存充足", value: "库存充足" },
+            ]}
+          />
+        </>
+      }
+      columns={columns}
+      dataSource={visible}
+      rowKey="id"
+      loading={loading}
+      hasMore={hasMoreProducts}
+      loadingMore={loadingMoreProducts}
+      onLoadMore={onLoadMoreProducts}
+      loadedSummary={`已加载 ${kpi.loadedTotalCount} 款商品，仍有更多未加载`}
+      loadMoreText="加载更多商品"
+      emptyTitle="没有匹配的库存商品"
+      emptyDescription={
+        kpi.isPartial
+          ? `当前已加载的 ${kpi.loadedTotalCount} 款商品中暂无匹配项，可点击「加载更多商品」继续排查后续分页`
+          : "调整板块标签、关键词或库存筛选条件试试"
+      }
+    />
   );
 }

@@ -1,10 +1,16 @@
-import { useState } from "react";
-import { Icon, PageTitle } from "../../components/ui";
+import { useMemo, useState } from "react";
+import { Alert, Button, Card, Statistic } from "antd";
 import {
   ANONYMOUS_ACCESS,
+  canReadWorkspaceResource,
   hasPermission,
   type AccessContext,
 } from "../../domain/accessControl";
+import {
+  flattenInfinitePages,
+  isForbiddenQueryError,
+  usePlatformInventoryQuery,
+} from "../../queries/platformQueries";
 import type { Product, ToastMessage } from "../../types";
 import { InventoryAdjustModal } from "./inventory/InventoryAdjustModal";
 import {
@@ -16,18 +22,21 @@ import {
 import { InventoryTableSection } from "./inventory/InventoryTableSection";
 import { useInventoryPageActions } from "./inventory/useInventoryPageActions";
 
-/** 库存与预警管理主页面（瘦入口协调组件） */
+/** 库存与预警管理主页面（Ant Design v6 + TanStack Query 自主订阅 / 商家端 props 兼容） */
 export function InventoryPage({
-  products,
+  products: propProducts,
+  merchantId,
+  liveUserId,
   access = ANONYMOUS_ACCESS,
-  hasMoreProducts = false,
-  loadingMoreProducts = false,
+  hasMoreProducts: propHasMore,
+  loadingMoreProducts: propLoadingMore,
   onLoadMoreProducts,
   onProductUpdated,
   onNotify,
 }: {
-  products: Product[];
+  products?: Product[];
   merchantId?: string;
+  liveUserId?: string;
   access?: AccessContext;
   hasMoreProducts?: boolean;
   loadingMoreProducts?: boolean;
@@ -39,78 +48,168 @@ export function InventoryPage({
   const [query, setQuery] = useState("");
   const [stockFilter, setStockFilter] = useState("全部库存");
 
+  const isAutonomous = propProducts === undefined;
+  const scope: "platform" | "merchant" = merchantId ? "merchant" : "platform";
+  const canReadProducts = canReadWorkspaceResource(access, "products");
+  const canReadInventory = canReadWorkspaceResource(access, "inventory");
+
+  const inventoryQuery = usePlatformInventoryQuery(liveUserId, {
+    enabled: isAutonomous && canReadProducts,
+    scope,
+    merchantId,
+    canReadInventory,
+  });
+
+  const products = useMemo(
+    () => propProducts ?? flattenInfinitePages(inventoryQuery.data?.pages),
+    [propProducts, inventoryQuery.data?.pages],
+  );
+
   const actions = useInventoryPageActions({
+    liveUserId,
+    scope,
+    merchantId,
     onProductUpdated,
     onNotify,
   });
 
   const canAdjust = hasPermission(access, "merchant.inventory.adjust");
   const warningLine = resolveInventoryWarningLine();
-  const visible = filterInventoryProducts(products, {
-    modeTab,
-    query,
-    stockFilter,
-    warningLine,
-  });
-  const kpi = buildInventoryKpiSummary({
-    products,
-    modeTab,
-    warningLine,
-    hasMoreProducts,
-  });
+
+  const hasMoreProducts = isAutonomous
+    ? Boolean(inventoryQuery.hasNextPage)
+    : Boolean(propHasMore);
+  const loadingMoreProducts = isAutonomous
+    ? inventoryQuery.isFetchingNextPage
+    : Boolean(propLoadingMore);
+  const handleLoadMore = isAutonomous
+    ? () => void inventoryQuery.fetchNextPage()
+    : onLoadMoreProducts;
+
+  const visible = useMemo(
+    () =>
+      filterInventoryProducts(products, {
+        modeTab,
+        query,
+        stockFilter,
+        warningLine,
+      }),
+    [products, modeTab, query, stockFilter, warningLine],
+  );
+
+  const kpi = useMemo(
+    () =>
+      buildInventoryKpiSummary({
+        products,
+        modeTab,
+        warningLine,
+        hasMoreProducts,
+      }),
+    [products, modeTab, warningLine, hasMoreProducts],
+  );
+
+  const loadError =
+    isAutonomous &&
+    inventoryQuery.error &&
+    !isForbiddenQueryError(inventoryQuery.error)
+      ? inventoryQuery.error
+      : null;
 
   return (
-    <div className="list-page">
-      <PageTitle title="库存与预警管理" />
-      {kpi.partialNotice && (
-        <div className="section-tip tip-orange section-tip-bar" role="status">
-          <div className="section-tip-body">
-            <Icon name="alert" size={16} />
-            <span>{kpi.partialNotice}</span>
-          </div>
-          {onLoadMoreProducts && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              disabled={loadingMoreProducts}
-              onClick={onLoadMoreProducts}
-            >
-              {loadingMoreProducts ? "正在加载…" : "立即加载更多商品"}
-            </button>
-          )}
-        </div>
+    <div className="space-y-4">
+      <div>
+        <h1 className="m-0 text-xl font-bold text-ink-primary">
+          库存与预警管理
+        </h1>
+        <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+          实时监控双板块商品可售库存水位、低库存预警阈值与盘点调整记录
+        </p>
+      </div>
+
+      {Boolean(loadError) && (
+        <Alert
+          type="error"
+          showIcon
+          title="库存商品数据读取失败"
+          description={
+            loadError instanceof Error ? loadError.message : "请稍后重试"
+          }
+          action={
+            <Button size="small" onClick={() => void inventoryQuery.refetch()}>
+              重新加载
+            </Button>
+          }
+        />
       )}
-      <div className="inventory-cards">
-        <div>
-          <span>可售库存总量</span>
-          <b>
-            {kpi.allRestricted ? "—" : kpi.availableStock.toLocaleString()}
-          </b>
-          {kpi.availableStockNote && <small>{kpi.availableStockNote}</small>}
-        </div>
-        <div>
-          <span>低库存预警</span>
-          <b
-            className={
-              !kpi.allRestricted && kpi.lowStockWarnings > 0
-                ? "warn-text"
-                : undefined
+
+      {kpi.partialNotice && (
+        <Alert
+          type="warning"
+          showIcon
+          title={kpi.partialNotice}
+          action={
+            handleLoadMore ? (
+              <Button
+                size="small"
+                loading={loadingMoreProducts}
+                onClick={handleLoadMore}
+              >
+                立即加载更多商品
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
+
+      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+        <Card size="small" className="border-line shadow-card">
+          <Statistic
+            title="可售库存总量"
+            value={
+              kpi.allRestricted ? "—" : kpi.availableStock.toLocaleString()
             }
-          >
-            {kpi.allRestricted ? "—" : kpi.lowStockWarnings}
-          </b>
-          <small>{kpi.lowStockNote}</small>
-        </div>
-        <div>
-          <span>{kpi.managedCountTitle}</span>
-          <b>{kpi.managedCountDisplay}</b>
-          <small>{kpi.managedCountNote}</small>
-        </div>
-        <div>
-          <span>累计已售</span>
-          <b>{kpi.allRestricted ? "—" : kpi.totalSold.toLocaleString()}</b>
-          {kpi.totalSoldNote && <small>{kpi.totalSoldNote}</small>}
-        </div>
+          />
+          {kpi.availableStockNote && (
+            <div className="mt-1 text-caption text-ink-muted">
+              {kpi.availableStockNote}
+            </div>
+          )}
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic
+            title="低库存预警"
+            value={kpi.allRestricted ? "—" : kpi.lowStockWarnings}
+            styles={{
+              content:
+                !kpi.allRestricted && kpi.lowStockWarnings > 0
+                  ? { color: "#d97706" }
+                  : undefined,
+            }}
+          />
+          <div className="mt-1 text-caption text-ink-muted">
+            {kpi.lowStockNote}
+          </div>
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic
+            title={kpi.managedCountTitle}
+            value={kpi.managedCountDisplay}
+          />
+          <div className="mt-1 text-caption text-ink-muted">
+            {kpi.managedCountNote}
+          </div>
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic
+            title="累计已售"
+            value={kpi.allRestricted ? "—" : kpi.totalSold.toLocaleString()}
+          />
+          {kpi.totalSoldNote && (
+            <div className="mt-1 text-caption text-ink-muted">
+              {kpi.totalSoldNote}
+            </div>
+          )}
+        </Card>
       </div>
 
       <InventoryTableSection
@@ -121,12 +220,13 @@ export function InventoryPage({
         stockFilter={stockFilter}
         warningLine={warningLine}
         canAdjust={canAdjust}
+        loading={isAutonomous && inventoryQuery.isPending}
         hasMoreProducts={hasMoreProducts}
         loadingMoreProducts={loadingMoreProducts}
         onModeTabChange={setModeTab}
         onQueryChange={setQuery}
         onStockFilterChange={setStockFilter}
-        onLoadMoreProducts={onLoadMoreProducts}
+        onLoadMoreProducts={handleLoadMore}
         onOpenAdjustModal={actions.openAdjustModal}
       />
 

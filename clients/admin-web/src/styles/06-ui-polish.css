@@ -1,32 +1,4 @@
-/* Finance Refunds Dual-Review Wrapping & Shared InvoiceHistory Component */
-.finance-refunds-table .data-tr {
-  padding-top: 10px;
-  padding-bottom: 10px;
-}
-
-.finance-refunds-table .data-tr > .row-actions,
-.finance-refund-actions {
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  white-space: normal;
-}
-
-.finance-refunds-table .data-tr > .row-actions .link-button {
-  white-space: nowrap;
-}
-
-.finance-refunds-table .data-tr > .row-actions .warning-text,
-.finance-refund-review-hint {
-  flex: 1 0 100%;
-  margin-top: 2px;
-  overflow: visible;
-  text-overflow: clip;
-  white-space: normal;
-  line-height: 1.4;
-}
-
-/* Shared Invoice History Disclosure (Platform Finance Drawer & Storefront Buyer Center) */
+/* Shared Invoice History Disclosure (Storefront Buyer Center) */
 .invoice-history {
   width: 100%;
   display: flex;
@@ -35,8 +7,7 @@
   gap: 8px;
 }
 
-.detail-kv-grid + .invoice-history,
-.special-vat-box + .invoice-history {
+.detail-kv-grid + .invoice-history {
   margin-top: 12px;
 }
 

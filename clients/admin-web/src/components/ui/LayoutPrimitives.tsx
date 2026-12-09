@@ -29,75 +29,7 @@ export function PageTitle({
   );
 }
 
-/** 关键经营指标统计卡片 */
-export function StatCard({
-  label,
-  value,
-  delta,
-  icon,
-  tone = "blue",
-  disabled = false,
-  title,
-  onClick,
-}: {
-  label: string;
-  value: string;
-  delta?: string;
-  icon: string;
-  tone?: string;
-  disabled?: boolean;
-  title?: string;
-  onClick?: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`stat-card stat-${tone}`}
-      disabled={disabled}
-      title={title}
-      onClick={onClick}
-    >
-      <div className="stat-head">
-        <span>{label}</span>
-        <span className="stat-icon">
-          <Icon name={icon} size={18} />
-        </span>
-      </div>
-      <strong>{value}</strong>
-      {delta && (
-        <div className="stat-foot">
-          <span>{delta}</span>
-          <Icon name="arrow" size={14} />
-        </div>
-      )}
-    </button>
-  );
-}
-
-/** 通用内容分组面板 */
-export function Panel({
-  title,
-  action,
-  children,
-  className = "",
-}: {
-  title: string;
-  action?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <section className={`panel ${className}`}>
-      <div className="panel-head">
-        <h2>{title}</h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-/** 列表或区块空态占位组件 */
+/** 列表或区块空态占位组件（供尚未迁移的商家工作台空态复用） */
 export function EmptyState({
   title = "暂无数据",
   desc = "换个筛选条件再试试",

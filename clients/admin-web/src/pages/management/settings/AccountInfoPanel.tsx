@@ -1,10 +1,9 @@
+import { Card, Descriptions, Empty, Space, Tag } from "antd";
+import { CopyId, PERMISSION_LABELS } from "../../../components/primitives";
 import type { LiveUser, ShopInfo } from "../../../types";
-import { CopyId, PERMISSION_LABELS, Panel } from "../../../components/ui";
 import { formatPermissionBadges } from "./settingsModel";
 
-/**
- * 当前账号/店铺摘要与已授权权限徽章面板（无状态展示组件）。
- */
+/** 当前账号/店铺摘要与已授权权限徽章面板（Ant Design v6 Card + Descriptions + Tag） */
 export function AccountInfoPanel({
   isPlatform,
   liveUser,
@@ -26,58 +25,58 @@ export function AccountInfoPanel({
   );
 
   return (
-    <div className="settings-grid">
-      <Panel title={isPlatform ? "当前账号" : "当前店铺"}>
-        <dl className="detail-kv-grid">
-          <div>
-            <dt>{isPlatform ? "所属工作台" : "店铺名称"}</dt>
-            <dd>{displayShopName}</dd>
-          </div>
-          <div>
-            <dt>登录账号</dt>
-            <dd>{liveUser?.login || "当前演示会话"}</dd>
-          </div>
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <Card
+        title={isPlatform ? "当前账号" : "当前店铺"}
+        className="border-line shadow-card"
+      >
+        <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
+          <Descriptions.Item label={isPlatform ? "所属工作台" : "店铺名称"}>
+            {displayShopName}
+          </Descriptions.Item>
+          <Descriptions.Item label="登录账号">
+            {liveUser?.login || "当前演示会话"}
+          </Descriptions.Item>
           {liveUser?.id && (
-            <div>
-              <dt>账号编号</dt>
-              <dd>
-                <CopyId id={liveUser.id} />
-              </dd>
-            </div>
+            <Descriptions.Item label="账号编号">
+              <CopyId id={liveUser.id} />
+            </Descriptions.Item>
           )}
-          <div>
-            <dt>生效岗位</dt>
-            <dd>{activeRoles.length ? activeRoles.join(" · ") : "标准成员"}</dd>
-          </div>
+          <Descriptions.Item label="生效岗位">
+            {activeRoles.length ? activeRoles.join(" · ") : "标准成员"}
+          </Descriptions.Item>
           {!isPlatform && shopInfo?.servicePhone && (
-            <div>
-              <dt>客服电话</dt>
-              <dd>{shopInfo.servicePhone}</dd>
-            </div>
+            <Descriptions.Item label="客服电话">
+              {shopInfo.servicePhone}
+            </Descriptions.Item>
           )}
           {!isPlatform && shopInfo?.pickupAddress && (
-            <div className="full">
-              <dt>默认自提地址</dt>
-              <dd>{shopInfo.pickupAddress}</dd>
-            </div>
+            <Descriptions.Item label="默认自提地址" span={2}>
+              {shopInfo.pickupAddress}
+            </Descriptions.Item>
           )}
-        </dl>
-      </Panel>
-      <Panel title={`已授权权限（${activePermissions.length} 项）`}>
+        </Descriptions>
+      </Card>
+
+      <Card
+        title={`已授权权限（${activePermissions.length} 项）`}
+        className="border-line shadow-card"
+      >
         {activePermissions.length === 0 ? (
-          <div className="empty-inline">
-            演示模式默认开放当前工作空间可见操作。
-          </div>
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="演示模式默认开放当前工作空间可见操作。"
+          />
         ) : (
-          <div className="permission-pill-wrap">
+          <Space size={[6, 8]} wrap>
             {permissionBadges.map((badge) => (
-              <span key={badge.code} className="tag tag-soft">
+              <Tag key={badge.code} className="m-0">
                 {badge.label}
-              </span>
+              </Tag>
             ))}
-          </div>
+          </Space>
         )}
-      </Panel>
+      </Card>
     </div>
   );
 }

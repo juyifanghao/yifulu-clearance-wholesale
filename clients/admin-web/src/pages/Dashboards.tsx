@@ -1,11 +1,24 @@
+import { useMemo } from "react";
+import { ArrowRightOutlined, ShopOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Empty, Segmented, Statistic } from "antd";
+import {
+  ANONYMOUS_ACCESS,
+  canReadWorkspaceResource,
+  canSeeSection,
+  type AccessContext,
+} from "../domain/accessControl";
 import { formatMoneyFromCents } from "../domain/money";
-import { type AccessContext, ANONYMOUS_ACCESS } from "../domain/accessControl";
 import {
   buildPlatformDashboardViewModel,
   type PlatformDashboardWindow,
 } from "../domain/platformDashboardModel";
-import { useMemo } from "react";
-import { dashboardSales } from "./dashboardSales";
+import {
+  flattenInfinitePages,
+  isForbiddenQueryError,
+  usePlatformDashboardSummaryQuery,
+  usePlatformOrdersQuery,
+  usePlatformProductsQuery,
+} from "../queries/platformQueries";
 import type {
   AfterSalesItem,
   DashboardSummary,
@@ -14,7 +27,8 @@ import type {
   PlatformSection,
   Product,
 } from "../types";
-import { Icon, PageTitle, Panel, money } from "../components/ui";
+import { money } from "../utils/format";
+import { dashboardSales } from "./dashboardSales";
 import { OrderMiniTable } from "./dashboards/OrderMiniTable";
 import { PlatformComboChart } from "./dashboards/PlatformComboChart";
 import {
@@ -26,138 +40,236 @@ import {
 export { OrderMiniTable };
 
 export interface PlatformDashboardProps {
-  products: Product[];
-  orders: Order[];
-  merchants: Merchant[];
-  afterSales: AfterSalesItem[];
+  products?: Product[];
+  orders?: Order[];
+  merchants?: Merchant[];
+  afterSales?: AfterSalesItem[];
   summary?: DashboardSummary | null;
+  liveUserId?: string;
   access?: AccessContext;
   windowValue?: PlatformDashboardWindow;
   onWindowChange?: (next: PlatformDashboardWindow) => void;
   onNavigate: (section: PlatformSection) => void;
 }
 
-/** 平台经营概览看板瘦入口协调组件（100% 保留原有导出与权限诚实性语义）。 */
+/**
+ * 平台经营概览看板（Ant Design v6 Card + Statistic + Segmented + TanStack Query 自主订阅）：
+ * 100% 保留 `dashboardSales.ts` 滚动窗口算法与岗位权限诚实裁剪语义。
+ */
 export function PlatformDashboard({
-  products,
-  orders,
-  merchants,
-  afterSales,
-  summary,
+  products: propProducts,
+  orders: propOrders,
+  merchants: propMerchants,
+  afterSales: propAfterSales,
+  summary: propSummary,
+  liveUserId,
   access = ANONYMOUS_ACCESS,
   windowValue = "7d",
   onWindowChange,
   onNavigate,
 }: PlatformDashboardProps) {
+  const canReadDashboard = canReadWorkspaceResource(access, "dashboard");
+  const canOrdersSection = canSeeSection("platform", "orders", access);
+  const canCatalog =
+    canSeeSection("platform", "clearance", access) ||
+    canSeeSection("platform", "wholesale", access);
+  const canReadInventory = canReadWorkspaceResource(access, "inventory");
+
+  const summaryQuery = usePlatformDashboardSummaryQuery(
+    liveUserId,
+    windowValue,
+    propSummary === undefined && canReadDashboard,
+  );
+  const ordersQuery = usePlatformOrdersQuery(liveUserId, {
+    enabled: propOrders === undefined && canOrdersSection,
+  });
+  const productsQuery = usePlatformProductsQuery(liveUserId, {
+    enabled: propProducts === undefined && canCatalog,
+    canReadInventory,
+  });
+
+  const summary =
+    propSummary !== undefined ? propSummary : (summaryQuery.data ?? null);
+  const orders = useMemo(
+    () => propOrders ?? flattenInfinitePages(ordersQuery.data?.pages),
+    [propOrders, ordersQuery.data?.pages],
+  );
+  const products = useMemo(
+    () => propProducts ?? flattenInfinitePages(productsQuery.data?.pages),
+    [propProducts, productsQuery.data?.pages],
+  );
+
   const vm = useMemo(
     () =>
       buildPlatformDashboardViewModel({
         products,
         orders,
-        merchants,
-        afterSales,
+        merchants: propMerchants,
+        afterSales: propAfterSales,
         summary,
         access,
         windowValue,
       }),
-    [products, orders, merchants, afterSales, summary, access, windowValue],
-  );
-  const days = windowValue === "30d" ? 30 : 7;
-  const series = useMemo(
-    () => dashboardSales(summary, days),
-    [summary, days],
+    [
+      products,
+      orders,
+      propMerchants,
+      propAfterSales,
+      summary,
+      access,
+      windowValue,
+    ],
   );
 
+  const days = windowValue === "30d" ? 30 : 7;
+  const series = useMemo(() => dashboardSales(summary, days), [summary, days]);
+
+  const queryError = [
+    summaryQuery.error,
+    ordersQuery.error,
+    productsQuery.error,
+  ].find((err) => Boolean(err) && !isForbiddenQueryError(err));
+
   return (
-    <div className="dashboard-page">
-      <PageTitle
-        title="经营概览"
-        action={
-          vm.canMerchants ? (
-            <button
-              className="btn btn-primary"
-              onClick={() => onNavigate("merchants")}
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="m-0 text-xl font-bold text-ink-primary">经营概览</h1>
+          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+            实时聚合平台交易趋势、准入提审队列与重点类目分布
+          </p>
+        </div>
+        {vm.canMerchants && (
+          <Button
+            type="primary"
+            icon={<ShopOutlined />}
+            onClick={() => onNavigate("merchants")}
+          >
+            入驻商家管理
+          </Button>
+        )}
+      </div>
+
+      {Boolean(queryError) && (
+        <Alert
+          type="warning"
+          showIcon
+          title="部分看板统计读取异常"
+          description={
+            queryError instanceof Error
+              ? queryError.message
+              : "请检查网络连接或点击重试"
+          }
+          action={
+            <Button
+              size="small"
+              onClick={() => {
+                if (propSummary === undefined && canReadDashboard) {
+                  void summaryQuery.refetch();
+                }
+                if (propOrders === undefined && canOrdersSection) {
+                  void ordersQuery.refetch();
+                }
+                if (propProducts === undefined && canCatalog) {
+                  void productsQuery.refetch();
+                }
+              }}
             >
-              <Icon name="shop" size={16} />
-              入驻商家管理
-            </button>
-          ) : null
-        }
-      />
+              重新加载
+            </Button>
+          }
+        />
+      )}
+
       <PlatformStatCardsGrid statCards={vm.statCards} onNavigate={onNavigate} />
+
       <div
         className={
-          vm.showMoney ? "dashboard-grid" : "dashboard-grid dashboard-grid-single"
+          vm.showMoney
+            ? "grid grid-cols-1 gap-4 xl:grid-cols-3"
+            : "grid grid-cols-1 gap-4"
         }
       >
         {vm.showMoney && (
-          <Panel
+          <Card
             title="交易额与订单趋势"
-            action={
-              <div className="segmented">
-                <button
-                  type="button"
-                  className={windowValue === "7d" ? "selected" : ""}
-                  onClick={() => onWindowChange?.("7d")}
-                >
-                  近 7 天
-                </button>
-                <button
-                  type="button"
-                  className={windowValue === "30d" ? "selected" : ""}
-                  disabled={!onWindowChange}
-                  onClick={() => onWindowChange?.("30d")}
-                >
-                  近 30 天
-                </button>
-              </div>
+            className="border-line shadow-card xl:col-span-2"
+            extra={
+              <Segmented<"7d" | "30d">
+                size="small"
+                value={windowValue}
+                disabled={!onWindowChange}
+                options={[
+                  { label: "近 7 天", value: "7d" },
+                  { label: "近 30 天", value: "30d" },
+                ]}
+                onChange={(val) => onWindowChange?.(val)}
+              />
             }
           >
-            <div className="chart-summary">
-              <div>
-                <span>成交额</span>
-                <strong>{money(vm.paidAmount)}</strong>
-                <em>{vm.paidOrdersCount ?? 0} 笔成交</em>
-              </div>
-              <div>
-                <span>已退款金额</span>
-                <strong>{formatMoneyFromCents(vm.refundedCents)}</strong>
-                <em>{windowValue === "30d" ? "近 30 天汇总" : "近 7 天汇总"}</em>
-              </div>
+            <div className="mb-4 grid grid-cols-1 gap-4 rounded-lg border border-line bg-canvas-subtle p-3.5 sm:grid-cols-2">
+              <Statistic
+                title={<span className="text-dense text-ink-muted">成交额</span>}
+                value={money(vm.paidAmount)}
+                suffix={
+                  <span className="ml-1.5 text-dense font-normal text-ink-muted">
+                    {vm.paidOrdersCount ?? 0} 笔成交
+                  </span>
+                }
+              />
+              <Statistic
+                title={
+                  <span className="text-dense text-ink-muted">已退款金额</span>
+                }
+                value={formatMoneyFromCents(vm.refundedCents)}
+                suffix={
+                  <span className="ml-1.5 text-dense font-normal text-ink-muted">
+                    {windowValue === "30d" ? "近 30 天汇总" : "近 7 天汇总"}
+                  </span>
+                }
+              />
             </div>
-            <PlatformComboChart
-              className="platform-combo-chart"
-              series={series}
-              windowValue={windowValue}
-            />
-          </Panel>
+            <PlatformComboChart series={series} windowValue={windowValue} />
+          </Card>
         )}
+
         <PlatformTodoPanel
           todoHeaderAction={vm.todoHeaderAction}
           todoItems={vm.todoItems}
           onNavigate={onNavigate}
         />
       </div>
-      <div className="dashboard-grid bottom-grid">
-        <Panel
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <Card
           title="最新订单"
-          action={
+          className="border-line shadow-card xl:col-span-2"
+          extra={
             vm.canOrdersSection ? (
-              <button
-                className="link-button"
+              <Button
+                type="link"
+                size="small"
                 onClick={() => onNavigate("orders")}
               >
-                全部订单 <Icon name="arrow" size={14} />
-              </button>
+                全部订单 <ArrowRightOutlined />
+              </Button>
             ) : null
           }
         >
           {vm.canOrdersSection ? (
-            <OrderMiniTable orders={orders.slice(0, 5)} products={products} />
+            <OrderMiniTable
+              orders={orders.slice(0, 5)}
+              products={products}
+              loading={propOrders === undefined && ordersQuery.isPending}
+            />
           ) : (
-            <div className="empty-inline">当前岗位暂无订单明细查看权限</div>
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="当前岗位暂无订单明细查看权限"
+            />
           )}
-        </Panel>
+        </Card>
+
         <PlatformCatalogPanel
           catalogPanel={vm.catalogPanel}
           onNavigate={onNavigate}

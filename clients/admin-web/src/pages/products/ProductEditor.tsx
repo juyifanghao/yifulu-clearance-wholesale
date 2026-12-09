@@ -1,5 +1,5 @@
-import { ModalDialog } from "../../components/Overlays";
-import { Icon } from "../../components/ui";
+import { ArrowRightOutlined } from "@ant-design/icons";
+import { Button, Modal, Steps } from "antd";
 import type { Product, ProductMode } from "../../types";
 import { ProductEditorPreviewCard } from "./editor/ProductEditorPreviewCard";
 import {
@@ -12,14 +12,16 @@ import { useProductEditorForm } from "./editor/useProductEditorForm";
 export interface ProductEditorProps {
   mode: ProductMode;
   merchantId?: string;
+  liveUserId?: string;
   onClose: () => void;
   onSave: (product: Product) => void;
 }
 
-/** 平台/演示商品发布分步编辑器（瘦入口协调组件） */
+/** 平台/演示商品发布分步编辑器（Ant Design v6 Modal + Steps） */
 export function ProductEditor({
   mode,
   merchantId,
+  liveUserId,
   onClose,
   onSave,
 }: ProductEditorProps) {
@@ -27,74 +29,58 @@ export function ProductEditor({
     state,
     priceCents,
     fieldError,
-    isDirty,
     nextStep,
     prevStep,
     setField,
     setSaleMode,
     setImageFile,
     submit,
-  } = useProductEditorForm({ mode, merchantId, onSave });
+  } = useProductEditorForm({ mode, merchantId, liveUserId, onSave });
 
   return (
-    <ModalDialog
+    <Modal
       open
-      width="lg"
+      width={780}
       title={mode === "clearance" ? "发布清仓商品" : "发布批发商品"}
-      dirty={isDirty}
-      busy={state.busy}
-      onClose={onClose}
+      onCancel={() => !state.busy && onClose()}
       footer={
-        <>
-          <button
-            type="button"
-            className="btn btn-secondary"
+        <div className="flex items-center justify-between">
+          <Button
             disabled={state.busy}
             onClick={state.step === 1 ? onClose : prevStep}
           >
             {state.step === 1 ? "取消" : "上一步"}
-          </button>
-          <div className="footer-right">
-            {state.step < 3 ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={nextStep}
-              >
-                下一步 <Icon name="arrow" size={15} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void submit()}
-                disabled={!!fieldError || state.busy}
-              >
-                {state.busy ? "提交中…" : "提交审核"}
-              </button>
-            )}
-          </div>
-        </>
-      }
-    >
-      <div>
-        <div className="stepper">
-          <div className={state.step >= 1 ? "step active" : "step"}>
-            <i>1</i>
-            <span>基本信息</span>
-          </div>
-          <div className="step-line" />
-          <div className={state.step >= 2 ? "step active" : "step"}>
-            <i>2</i>
-            <span>{mode === "clearance" ? "资产与交付" : "规格与价格"}</span>
-          </div>
-          <div className="step-line" />
-          <div className={state.step >= 3 ? "step active" : "step"}>
-            <i>3</i>
-            <span>预览提交</span>
-          </div>
+          </Button>
+          {state.step < 3 ? (
+            <Button type="primary" onClick={nextStep}>
+              下一步 <ArrowRightOutlined />
+            </Button>
+          ) : (
+            <Button
+              type="primary"
+              loading={state.busy}
+              disabled={Boolean(fieldError)}
+              onClick={() => void submit()}
+            >
+              提交审核
+            </Button>
+          )}
         </div>
-        <div className="editor-body">
+      }
+      destroyOnHidden
+    >
+      <div className="space-y-5 pt-2">
+        <Steps
+          size="small"
+          current={state.step - 1}
+          items={[
+            { title: "基本信息" },
+            { title: mode === "clearance" ? "资产与交付" : "规格与价格" },
+            { title: "预览提交" },
+          ]}
+        />
+
+        <div>
           {state.step === 1 && (
             <ProductEditorBasicStep
               mode={mode}
@@ -126,6 +112,6 @@ export function ProductEditor({
           )}
         </div>
       </div>
-    </ModalDialog>
+    </Modal>
   );
 }

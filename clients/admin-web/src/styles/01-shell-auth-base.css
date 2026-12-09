@@ -16,38 +16,10 @@ input:focus, select:focus, textarea:focus { outline: 3px solid var(--alpha-royal
 .icon { flex: 0 0 auto; }
 .app-root { min-height: 100vh; }
 
-/* shell */
-.console-shell { min-height: 100vh; display: flex; }
-.sidebar { width: 232px; flex: 0 0 232px; background: var(--navy); color: var(--alpha-white-74); display: flex; flex-direction: column; min-height: 100vh; padding: 22px 14px 16px; position: relative; z-index: 30; }
 .brand-wrap { display: flex; align-items: center; gap: 10px; padding: 0 10px 22px; color: var(--color-surface); }
 .brand-mark { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(135deg, var(--palette-blue-3a83ff), var(--palette-blue-5b6cf3)); font-weight: 800; font-size: 17px; box-shadow: 0 5px 14px var(--alpha-c356eff-32); }
 .brand-name { font-size: 17px; font-weight: 750; letter-spacing: .02em; line-height: 1.2; }
 .brand-caption { color: var(--alpha-white-50); font-size: 10px; margin-top: 3px; }
-.sidebar-close { display: none; margin-left: auto; background: transparent; border: 0; color: var(--color-surface); padding: 5px; }
-.workspace-switch { height: 40px; border-radius: 8px; background: var(--alpha-white-10); display: flex; align-items: center; gap: 7px; padding: 0 10px; color: var(--color-surface); margin: 0 0 22px; }
-.workspace-icon { display: grid; place-items: center; color: var(--palette-blue-74a4ff); }
-.workspace-switch select { appearance: none; border: 0; background: transparent; color: var(--color-surface); font-size: 12px; flex: 1; outline: 0; cursor: pointer; }
-.workspace-switch select option { color: var(--palette-blue-1e2c45); }
-.workspace-switch > .icon { color: var(--alpha-white-45); pointer-events: none; }
-.sidebar-label { text-transform: uppercase; letter-spacing: .12em; font-size: 10px; color: var(--alpha-white-35); padding: 0 12px 8px; }
-.side-nav { display: grid; gap: 3px; }
-.side-link { width: 100%; display: flex; align-items: center; gap: 11px; border: 0; color: var(--alpha-white-68); background: transparent; padding: 11px 12px; border-radius: 7px; text-align: left; font-size: 13px; transition: .18s ease; }
-.side-link:hover { color: var(--color-surface); background: var(--alpha-white-08); }
-.side-link.active { color: var(--color-surface); background: linear-gradient(90deg, var(--palette-blue-2b68dc), var(--palette-blue-3264c7)); box-shadow: 0 6px 15px var(--alpha-c041437-20); }
-.side-link.active .icon { color: var(--color-surface); }
-.menu-count { margin-left: auto; min-width: 19px; height: 19px; display: grid; place-items: center; border-radius: 10px; background: var(--palette-orange-ffad54); color: var(--color-surface); font-size: 10px; font-weight: 700; }
-.menu-divider { height: 1px; background: var(--alpha-white-08); margin: 12px 10px 10px; }
-.sidebar-bottom { margin-top: auto; display: grid; gap: 17px; }
-.help-card { display: flex; align-items: center; gap: 9px; padding: 11px 9px; border: 1px solid var(--alpha-white-12); border-radius: 8px; color: var(--alpha-white-85); }
-.help-card > div:nth-child(2) { flex: 1; display: grid; gap: 2px; }
-.help-card b { font-size: 11px; font-weight: 600; }
-.help-card span { font-size: 10px; color: var(--alpha-white-45); }
-.help-icon { color: var(--palette-blue-72a0ff); }
-.sidebar-user { border-top: 1px solid var(--alpha-white-10); padding: 15px 6px 0; display: flex; align-items: center; gap: 8px; }
-.sidebar-user > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.sidebar-user b { color: var(--color-surface); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sidebar-user span { font-size: 10px; color: var(--alpha-white-45); }
-.shell-body { flex: 1; min-width: 0; }
 .topbar { height: 66px; background: var(--alpha-white-95); border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 32px; gap: 20px; position: sticky; top: 0; z-index: 20; backdrop-filter: blur(16px); }
 .breadcrumb { display: flex; align-items: center; gap: 10px; color: var(--palette-cool-8b96a9); font-size: 12px; }
 .breadcrumb strong { color: var(--palette-blue-26354e); font-weight: 650; }
