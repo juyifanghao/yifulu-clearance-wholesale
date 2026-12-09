@@ -11,13 +11,21 @@ const { createRoot } = admin("react-dom/client");
 const {
   api, useConsoleSession, useConsoleSessionExpiry, useConsoleToasts, useWorkspaceDatasets,
   formatPlatformRole, formatMerchantRole, computePlatformPendingCounts, replaceById,
+  useRuntimeHealth, createAppQueryClient, registerAppQueryClient,
 } = await testImports();
 
 async function testImports() {
   // Import the same API singleton as the hooks so tests can control just the I/O.
   const src = fileURLToPath(new URL("../../clients/admin-web/src/", import.meta.url)).replaceAll("\\", "/");
   const entry = "virtual:console-hooks-test";
-  const modules = ["services/api", "hooks/useConsoleSession", "hooks/useConsoleToasts", "hooks/useWorkspaceDatasets"];
+  const modules = [
+    "services/api",
+    "hooks/useConsoleSession",
+    "hooks/useConsoleToasts",
+    "hooks/useWorkspaceDatasets",
+    "hooks/useAppQueryClient",
+    "app/useRuntimeHealth",
+  ];
   const storage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: () => null } });
   try {
@@ -592,6 +600,55 @@ test("issue #300: merchant updateProduct reconciles lowStockItems synchronously,
   assert.equal(loadDashboardCall.mock.callCount(), callsBeforeObsoleteCallbacks);
   assert.equal(probe.value.dashboardSummary?.merchantId, "b");
   assert.equal(probe.value.dashboardSummary?.lowStockItems, 0);
+});
+
+test("useRuntimeHealth caches /api/health via TanStack Query and propagates allowedSellerTypes", async t => {
+  const healthDeferred = deferred();
+  t.mock.method(api, "health", () => healthDeferred.promise);
+  const observedFlags = [];
+  const probe = mountHook(t, useRuntimeHealth, (enabled) => observedFlags.push(enabled));
+  assert.equal(probe.value.healthChecking, true);
+  assert.equal(probe.value.allowedSellerTypes, undefined);
+
+  await act(async () => {
+    healthDeferred.resolve({
+      status: "ok",
+      pcStorefrontEnabled: true,
+      allowedSellerTypes: ["SELF_OPERATED", "FACTORY"],
+    });
+  });
+  assert.equal(probe.value.healthChecking, false);
+  assert.deepEqual(probe.value.allowedSellerTypes, ["SELF_OPERATED", "FACTORY"]);
+  assert.equal(observedFlags.at(-1), true);
+});
+
+test("useRuntimeHealth fails closed to pcStorefrontEnabled=false when /api/health rejects", async t => {
+  t.mock.method(api, "health", () => Promise.reject(new Error("health down")));
+  const failedFlags = [];
+  const failProbe = mountHook(t, useRuntimeHealth, (enabled) => failedFlags.push(enabled));
+  await act(async () => {});
+  assert.equal(failProbe.value.healthChecking, false);
+  assert.equal(failProbe.value.allowedSellerTypes, undefined);
+  assert.equal(failedFlags.at(-1), false);
+});
+
+test("session reset listener clears session-scoped TanStack Query caches while preserving runtime-health", () => {
+  const client = createAppQueryClient();
+  const unregister = registerAppQueryClient(client);
+  try {
+    client.setQueryData(["runtime-health"], { status: "ok", pcStorefrontEnabled: true });
+    client.setQueryData(["workspace", "datasets", "u1:platform:none", "1111110"], { products: [{ id: "p1" }] });
+    client.setQueryData(["workspace", "dashboard", "u1:platform:none", "7d"], { scope: "platform" });
+
+    api.clearSession();
+
+    assert.deepEqual(client.getQueryData(["runtime-health"]), { status: "ok", pcStorefrontEnabled: true });
+    assert.equal(client.getQueryData(["workspace", "datasets", "u1:platform:none", "1111110"]), undefined);
+    assert.equal(client.getQueryData(["workspace", "dashboard", "u1:platform:none", "7d"]), undefined);
+  } finally {
+    unregister();
+    client.clear();
+  }
 });
 
 import "./fe-loadmore-epoch-invariants.test.mjs";

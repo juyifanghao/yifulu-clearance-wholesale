@@ -1,26 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  AfterSalesItem,
-  DashboardSummary,
-  Merchant,
-  Order,
-  Product,
-  Quote,
-  ShopInfo,
-  Workspace,
-} from "../types";
-import type { QueryErrorInfo } from "../utils/useRequestEpoch";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { backofficeWorkspacesForUser } from "../domain/accessControl";
+import type { Product, ShopInfo, Workspace } from "../types";
+import { useAppQueryClient } from "./useAppQueryClient";
 import { useWorkspaceActions } from "./workspace/useWorkspaceActions";
 import { useWorkspacePagedResources } from "./workspace/useWorkspacePagedResources";
 import {
+  EMPTY_WORKSPACE_DATASETS,
+  WORKSPACE_QUERY_ROOT_KEY,
+  buildWorkspaceDashboardQueryKey,
+  buildWorkspaceDatasetsQueryKey,
   buildWorkspaceScopeKey,
   computePlatformPendingCounts,
   replaceById,
-  type NextCursorMap,
+  resolveWorkspaceReadPermissions,
   type PagedResourceKey,
   type WorkspaceDatasetContext,
-  type WorkspaceDatasetRefs,
-  type WorkspaceDatasetSetters,
+  type WorkspaceDatasetsSnapshot,
 } from "./workspace/workspaceDatasetsModel";
 
 export { computePlatformPendingCounts, replaceById };
@@ -31,98 +26,105 @@ export interface UseWorkspaceDatasetsParams extends WorkspaceDatasetContext {
 }
 
 /**
- * 工作区数据集总入口 Hook：聚合状态容器、分页拉取与写后刷新动作，保持全部对外返回契约不变。
+ * 工作区数据集总入口 Hook：基于 TanStack Query 管理多工作台缓存、分页合并与看板同步，保持全部对外返回契约不变。
  */
 export function useWorkspaceDatasets({
-  workspace,
-  liveUser,
-  sessionChecking,
-  currentMerchant,
-  access,
-  dashboardWindow,
-  notify,
-  onRedirect,
+  workspace, liveUser, sessionChecking, currentMerchant, access, dashboardWindow, notify, onRedirect,
 }: UseWorkspaceDatasetsParams) {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [merchantList, setMerchantList] = useState<Merchant[]>([]);
-  const [orderList, setOrderList] = useState<Order[]>([]);
-  const [quoteList, setQuoteList] = useState<Quote[]>([]);
-  const [afterSalesList, setAfterSalesList] = useState<AfterSalesItem[]>([]);
-  const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
-  const [shopInfo, setShopInfo] = useState<ShopInfo | null>(null);
-  const [nextCursors, setNextCursors] = useState<NextCursorMap>({});
+  const queryClient = useAppQueryClient();
   const [loadingMoreKey, setLoadingMoreKey] = useState<PagedResourceKey | null>(null);
-  const [workspaceLoadError, setWorkspaceLoadError] = useState<QueryErrorInfo | null>(null);
-  const [reloadSeq, setReloadSeq] = useState(0);
-  const [liveLoading, setLiveLoading] = useState(false);
-
-  const workspaceEpochRef = useRef(0);
-  const dashboardRefreshSeqRef = useRef(0);
-  const productsRef = useRef<Product[]>([]);
-
-  useEffect(() => {
-    productsRef.current = products;
-  }, [products]);
 
   const workspaceScopeKey = buildWorkspaceScopeKey(liveUser?.id, workspace, currentMerchant?.id);
-  const workspaceScopeKeyRef = useRef(workspaceScopeKey);
+  const activeScopeKeyRef = useRef(workspaceScopeKey);
+  const mutationAbortRef = useRef<AbortController>(new AbortController());
 
-  const bumpWorkspaceEpoch = useCallback(() => {
-    workspaceEpochRef.current += 1;
-    dashboardRefreshSeqRef.current += 1;
+  const abortInFlightMutations = useCallback(() => {
+    mutationAbortRef.current.abort();
+    mutationAbortRef.current = new AbortController();
   }, []);
+  const getMutationSignal = useCallback(() => mutationAbortRef.current.signal, []);
+
+  const isPlatform = workspace === "platform";
+  const merchantId = isPlatform ? undefined : currentMerchant?.id;
+  const perms = useMemo(
+    () => resolveWorkspaceReadPermissions(access, isPlatform, merchantId, currentMerchant?.state),
+    [access, currentMerchant?.state, isPlatform, merchantId],
+  );
+  const isWorkspaceEnabled = useMemo(() => {
+    if (sessionChecking || !liveUser || workspace === "buyer" || workspace === "supplier") return false;
+    return access.kind === "authenticated" && backofficeWorkspacesForUser(liveUser).includes(workspace);
+  }, [access.kind, liveUser, sessionChecking, workspace]);
+
+  const datasetsQueryKey = useMemo(() => buildWorkspaceDatasetsQueryKey(workspaceScopeKey, perms), [perms, workspaceScopeKey]);
+  const dashboardQueryKey = useMemo(() => buildWorkspaceDashboardQueryKey(workspaceScopeKey, dashboardWindow), [dashboardWindow, workspaceScopeKey]);
 
   useEffect(() => {
-    workspaceScopeKeyRef.current = workspaceScopeKey;
-    bumpWorkspaceEpoch();
-  }, [workspaceScopeKey, bumpWorkspaceEpoch]);
+    activeScopeKeyRef.current = workspaceScopeKey;
+    setLoadingMoreKey(null);
+    return () => abortInFlightMutations();
+  }, [abortInFlightMutations, workspaceScopeKey]);
+
+  const bumpWorkspaceEpoch = useCallback(() => {
+    abortInFlightMutations();
+    void queryClient.cancelQueries({ queryKey: WORKSPACE_QUERY_ROOT_KEY });
+    if (!isWorkspaceEnabled) return;
+    if (queryClient.getQueryData(datasetsQueryKey) === undefined) {
+      queryClient.setQueryData(datasetsQueryKey, EMPTY_WORKSPACE_DATASETS);
+    }
+    if (perms.canReadDashboard && queryClient.getQueryData(dashboardQueryKey) === undefined) {
+      queryClient.setQueryData(dashboardQueryKey, null);
+    }
+  }, [abortInFlightMutations, dashboardQueryKey, datasetsQueryKey, isWorkspaceEnabled, perms.canReadDashboard, queryClient]);
 
   const clearLiveDatasets = useCallback(() => {
-    productsRef.current = [];
-    setMerchantList([]);
-    setProducts([]);
-    setOrderList([]);
-    setQuoteList([]);
-    setAfterSalesList([]);
-    setDashboardSummary(null);
-    setShopInfo(null);
-    setNextCursors({});
+    abortInFlightMutations();
     setLoadingMoreKey(null);
-    setWorkspaceLoadError(null);
-  }, []);
+    void queryClient.cancelQueries({ queryKey: WORKSPACE_QUERY_ROOT_KEY });
+    queryClient.removeQueries({ queryKey: WORKSPACE_QUERY_ROOT_KEY });
+  }, [abortInFlightMutations, queryClient]);
+
+  const {
+    snapshot, dashboardSummary, workspaceLoadError, liveLoading,
+    handleLoadMoreResource, refetchDatasets, refetchDashboard,
+  } = useWorkspacePagedResources({
+    workspace, liveUser, sessionChecking, currentMerchant, access, dashboardWindow,
+    queryClient, datasetsQueryKey, dashboardQueryKey, perms, isWorkspaceEnabled,
+    loadingMoreKey, setLoadingMoreKey, getMutationSignal, notify, onRedirect,
+  });
 
   const retryWorkspaceLoad = useCallback(() => {
-    setReloadSeq((n) => n + 1);
-  }, []);
+    if (!isWorkspaceEnabled) return;
+    abortInFlightMutations();
+    setLoadingMoreKey(null);
+    void refetchDatasets();
+    if (perms.canReadDashboard) void refetchDashboard();
+  }, [abortInFlightMutations, isWorkspaceEnabled, perms.canReadDashboard, refetchDashboard, refetchDatasets]);
 
-  const refs: WorkspaceDatasetRefs = useMemo(
-    () => ({ workspaceEpochRef, dashboardRefreshSeqRef, workspaceScopeKeyRef, productsRef }),
-    [],
-  );
-  const setters: WorkspaceDatasetSetters = useMemo(
-    () => ({
-      setMerchantList, setProducts, setOrderList, setQuoteList,
-      setAfterSalesList, setDashboardSummary, setShopInfo, setNextCursors,
-      setLoadingMoreKey, setWorkspaceLoadError, setLiveLoading,
-    }),
-    [],
-  );
+  const setProducts = useCallback((updater: SetStateAction<Product[]>) => {
+    queryClient.setQueryData<WorkspaceDatasetsSnapshot>(datasetsQueryKey, (prev) => {
+      const base = prev ?? EMPTY_WORKSPACE_DATASETS;
+      return { ...base, products: typeof updater === "function" ? updater(base.products) : updater };
+    });
+  }, [datasetsQueryKey, queryClient]);
 
-  const { handleLoadMoreResource } = useWorkspacePagedResources({
-    workspace, liveUser, sessionChecking, currentMerchant, access, dashboardWindow,
-    reloadSeq, merchantList, nextCursors, loadingMoreKey, refs, setters,
-    clearLiveDatasets, notify, onRedirect,
-  });
+  const setShopInfo = useCallback((updater: SetStateAction<ShopInfo | null>) => {
+    queryClient.setQueryData<WorkspaceDatasetsSnapshot>(datasetsQueryKey, (prev) => {
+      const base = prev ?? EMPTY_WORKSPACE_DATASETS;
+      return { ...base, shopInfo: typeof updater === "function" ? updater(base.shopInfo) : updater };
+    });
+  }, [datasetsQueryKey, queryClient]);
 
   const actions = useWorkspaceActions({
     workspace, liveUser, sessionChecking, currentMerchant, access, dashboardWindow,
-    workspaceScopeKey, merchantList, refs, setters, notify,
+    workspaceScopeKey, activeScopeKeyRef, queryClient, datasetsQueryKey, dashboardQueryKey,
+    getMutationSignal, refetchDashboard, notify,
   });
 
   return {
-    merchantList, products, orderList, quoteList, afterSalesList, dashboardSummary,
-    shopInfo, setShopInfo, setProducts, nextCursors, loadingMoreKey,
-    workspaceLoadError, liveLoading, clearLiveDatasets, bumpWorkspaceEpoch,
+    merchantList: snapshot.merchantList, products: snapshot.products, orderList: snapshot.orderList,
+    quoteList: snapshot.quoteList, afterSalesList: snapshot.afterSalesList, dashboardSummary,
+    shopInfo: snapshot.shopInfo, setShopInfo, setProducts, nextCursors: snapshot.nextCursors,
+    loadingMoreKey, workspaceLoadError, liveLoading, clearLiveDatasets, bumpWorkspaceEpoch,
     retryWorkspaceLoad, handleLoadMoreResource, ...actions, workspaceScopeKey,
   };
 }

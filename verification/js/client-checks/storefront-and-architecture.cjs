@@ -65,19 +65,25 @@ async function registerChecks(ctx) {
         "pages/storefront/buyer-center",
       );
 
-      // 1. 默认 /console/ 免登录进入 StorefrontApp，保留 #merchant/#supplier/#platform 工作台路由与 Buyer.tsx 兼容导出
+      // 1. 默认 /console/ 免登录进入 StorefrontApp，采用 HashRouter + QueryClientProvider 保留 #merchant/#supplier/#platform 工作台路由与 Buyer.tsx 兼容导出
       assert(appSrc.includes("<StorefrontApp"), "App.tsx must mount StorefrontApp");
       const navigationImports = appSrc.match(/import\s*\{([^}]*)\}\s*from "\.\/domain\/navigation"/)?.[1];
-      for (const name of ["resolveSyncedHash", "workspaceFromHash"]) {
+      for (const name of ["resolveSyncedHash", "sectionFromHash", "workspaceFromHash"]) {
         assert(navigationImports?.split(",").some(entry => entry.trim() === name), "App must import " + name);
       }
-      const syncHashBody = appSrc.match(/const syncHashForWorkspace\b[^{}]*\{([\s\S]*?)\n\};/)?.[1];
-      assert(/^\s*const nextHash = resolveSyncedHash\(targetWorkspace, window\.location\.hash\);/.test(syncHashBody));
-      assert(/if\s*\(nextHash !== null\)\s*(?:\{\s*)?window\.history\.replaceState\(null, "", nextHash\)/.test(syncHashBody),
-        "syncHashForWorkspace must apply the resolved hash when it changes");
-      assert(/useState<Workspace>\(\s*(?:\(\) =>\s*)?workspaceFromHash\(window\.location\.hash\)/.test(appSrc));
-      assert(/const onHashChange = \(\) => \{\s*const rawHash = window\.location\.hash;\s*const next = workspaceFromHash\(rawHash\)/.test(appSrc));
-      assert(appSrc.includes('window.addEventListener("hashchange", onHashChange)'));
+      const routerImports = appSrc.match(/import\s*\{([^}]*)\}\s*from "react-router-dom"/)?.[1];
+      for (const name of ["HashRouter", "Route", "Routes", "useLocation", "useNavigate"]) {
+        assert(routerImports?.split(",").some(entry => entry.trim() === name), "App must import " + name + " from react-router-dom");
+      }
+      assert(appSrc.includes('from "@tanstack/react-query"') && appSrc.includes("<QueryClientProvider"),
+        "App.tsx must wrap root in TanStack QueryClientProvider");
+      assert(appSrc.includes("<HashRouter") && appSrc.includes("<Routes>"),
+        "App.tsx must render declarative HashRouter + Routes");
+      assert(!appSrc.includes('window.addEventListener("hashchange"') && !appSrc.includes("window.history.replaceState"),
+        "App.tsx must replace manual hashchange listener and history.replaceState with react-router-dom");
+      assert(appSrc.includes("const workspace = workspaceFromHash(routeHash)") &&
+        appSrc.includes("resolveSyncedHash(targetWorkspace, currentActualHash)"),
+        "App.tsx must derive workspace from router location and sync canonical hash via resolveSyncedHash");
       const navigation = fs.readFileSync(path.join(webSrcRoot, "domain/navigation.ts"), "utf8");
       for (const hash of ["#market", "#merchant", "#platform", "#supplier"]) {
         assert(navigation.includes(JSON.stringify(hash)), "navigation must define " + hash);
