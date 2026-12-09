@@ -322,21 +322,18 @@ export const storefrontApi = {
   async payBySimulatedWechat(
     orderId: string,
     existingPayment?: BuyerPayment | null,
-  ): Promise<void> {
+    onPaymentCreated?: (payment: BuyerPayment) => void,
+  ): Promise<BuyerPayment> {
     const payment =
       existingPayment && existingPayment.channel === "WECHAT"
         ? existingPayment
         : await this.createPayment(orderId, "WECHAT");
+    if (payment !== existingPayment) onPaymentCreated?.(payment);
     if (payment.state !== "SUCCEEDED") {
-      await rawRequest("/api/wechat/prepay", {
-        method: "POST",
-        body: JSON.stringify({ paymentId: payment.id }),
-      });
+      await rawRequest("/api/wechat/prepay", { method: "POST", body: JSON.stringify({ paymentId: payment.id }) });
     }
-    await rawRequest("/api/wechat/simulator/pay", {
-      method: "POST",
-      body: JSON.stringify({ paymentId: payment.id, outcome: "SUCCESS" }),
-    });
+    await rawRequest("/api/wechat/simulator/pay", { method: "POST", body: JSON.stringify({ paymentId: payment.id, outcome: "SUCCESS" }) });
+    return payment;
   },
 
   async submitBankVoucher(
@@ -344,17 +341,20 @@ export const storefrontApi = {
     file: File,
     payerNote: string,
     existingPayment?: BuyerPayment | null,
-  ): Promise<void> {
+    onPaymentCreated?: (payment: BuyerPayment) => void,
+  ): Promise<BuyerPayment> {
     const payment =
       existingPayment && existingPayment.channel === "BANK"
         ? existingPayment
         : await this.createPayment(orderId, "BANK");
+    if (payment !== existingPayment) onPaymentCreated?.(payment);
     const uploaded = await api.uploadEvidence(file, "PAYMENT");
     await runCommand("payment.voucher", {
       paymentId: payment.id,
       evidenceIds: [uploaded.id],
       payerNote: payerNote.trim() || "采购方已汇款并提交回单凭证",
     });
+    return payment;
   },
 
   cancelOrder(orderId: string): Promise<BuyerOrder> {

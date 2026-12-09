@@ -19,8 +19,12 @@ export interface CheckoutPaymentStepProps {
   onOrderPaid?: (orderId: string) => void;
   onPaymentCompleted: () => void;
   onViewOrderInCenter: (orderId: string) => void;
+  onBusyChange?: (busy: boolean) => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }
+
+const PAYER_NOTE_MAX_LEN = 500;
+const ORDER_EXPIRED_NOTICE = "该订单支付时效已截止，库存锁定已失效，请返回重新下单";
 
 function isSimulatorWechatHealth(health: HealthStatus | null): boolean {
   return Boolean(
@@ -31,18 +35,9 @@ function isSimulatorWechatHealth(health: HealthStatus | null): boolean {
 }
 
 export function CheckoutPaymentStep({
-  user,
-  initialOrder,
-  placedOrder,
-  health,
-  shop,
-  fallbackSellerType,
-  onShopLoaded,
-  onOrderUpdated,
-  onOrderPaid,
-  onPaymentCompleted,
-  onViewOrderInCenter,
-  onNotify,
+  user, initialOrder, placedOrder, health, shop, fallbackSellerType,
+  onShopLoaded, onOrderUpdated, onOrderPaid, onPaymentCompleted,
+  onViewOrderInCenter, onBusyChange, onNotify,
 }: CheckoutPaymentStepProps) {
   const [paymentLookup, setPaymentLookup] = useState<{ resolvedOrderId: string | null; payment: BuyerPayment | null }>({
     resolvedOrderId: null,
@@ -71,6 +66,8 @@ export function CheckoutPaymentStep({
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+  useEffect(() => { onBusyChange?.(submitting); }, [onBusyChange, submitting]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   useEffect(() => {
     if (!initialOrder) {
@@ -114,13 +111,11 @@ export function CheckoutPaymentStep({
 
   const loadingExistingPayment =
     initialOrder !== null && paymentLookup.resolvedOrderId !== initialOrder.id;
-  const existingPayment =
-    initialOrder !== null && paymentLookup.resolvedOrderId === initialOrder.id
-      ? paymentLookup.payment
-      : null;
+  const activePayment =
+    paymentLookup.resolvedOrderId === placedOrder.id ? paymentLookup.payment : null;
   const simulatorMode = isSimulatorWechatHealth(health);
-  const wechatChannelAllowed = !existingPayment || existingPayment.channel === "WECHAT";
-  const bankChannelAllowed = !existingPayment || existingPayment.channel === "BANK";
+  const wechatChannelAllowed = !activePayment || activePayment.channel === "WECHAT";
+  const bankChannelAllowed = !activePayment || activePayment.channel === "BANK";
   const simulatorAllowed = !loadingExistingPayment && simulatorMode && wechatChannelAllowed;
   const liveWechatEnabled = Boolean(
     !loadingExistingPayment && health?.wechatPayments && !simulatorMode && wechatChannelAllowed,
@@ -130,22 +125,31 @@ export function CheckoutPaymentStep({
     !loadingExistingPayment &&
     Boolean(health?.bankTransfer) &&
     bankChannelAllowed &&
-    (existingPayment?.channel === "BANK" || effectiveSellerType === "SELF_OPERATED");
+    (activePayment?.channel === "BANK" || effectiveSellerType === "SELF_OPERATED");
   const isDemoEnv = health?.liveMode === false;
   const resolvedBankPayee =
     health?.bankPayee ?? (isDemoEnv ? DEFAULT_SANDBOX_BANK_PAYEE : null);
   const canSimulateBankVoucher = Boolean(
     isDemoEnv && resolvedBankPayee && resolvedBankPayee.simulated !== false,
   );
+  const expiresAtMs = placedOrder.expiresAt ? Date.parse(placedOrder.expiresAt) : NaN;
+  const isOrderExpired = Number.isFinite(expiresAtMs) && Math.floor((expiresAtMs - nowMs) / 1000) <= 0;
+  const actionsDisabled = submitting || isOrderExpired;
+
+  const recordActivePayment = (payment: BuyerPayment) => {
+    if (!mountedRef.current || activeOrderIdRef.current !== payment.orderId) return;
+    setPaymentLookup({ resolvedOrderId: payment.orderId, payment });
+    if (payment.channel === "BANK") setShowVoucherForm(true);
+  };
 
   const handleSimulatedWechatPay = async () => {
-    if (submittingRef.current) return;
+    if (submittingRef.current || isOrderExpired) return;
     const targetOrderId = placedOrder.id;
     submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
-      await storefrontApi.payBySimulatedWechat(targetOrderId, existingPayment);
+      await storefrontApi.payBySimulatedWechat(targetOrderId, activePayment, recordActivePayment);
       if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
       onOrderPaid?.(targetOrderId);
       onNotify("微信支付已完成，订单进入备货流程", "success");
@@ -161,14 +165,14 @@ export function CheckoutPaymentStep({
   };
 
   const handleSyncLivePayment = async () => {
-    if (submittingRef.current) return;
+    if (submittingRef.current || isOrderExpired) return;
     const targetOrderId = placedOrder.id;
     submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
-      if (existingPayment && existingPayment.channel === "WECHAT") {
-        await storefrontApi.queryWechatPayment(existingPayment.id).catch(() => undefined);
+      if (activePayment && activePayment.channel === "WECHAT") {
+        await storefrontApi.queryWechatPayment(activePayment.id).catch(() => undefined);
       }
       const latestOrder = await storefrontApi.loadOrderDetail(targetOrderId);
       if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
@@ -191,7 +195,11 @@ export function CheckoutPaymentStep({
   };
 
   const handleSandboxBankVoucher = async () => {
-    if (submittingRef.current) return;
+    if (submittingRef.current || isOrderExpired) return;
+    if (voucherNote.trim().length > PAYER_NOTE_MAX_LEN) {
+      setError("付款户名与转账备注不能超过 500 个字符");
+      return;
+    }
     const targetOrderId = placedOrder.id;
     submittingRef.current = true;
     setSubmitting(true);
@@ -199,7 +207,7 @@ export function CheckoutPaymentStep({
     try {
       const sampleFile = await createSandboxBankReceiptFile(targetOrderId, placedOrder.totalCents, resolvedBankPayee);
       const note = voucherNote.trim() || `[模拟沙箱] ${user?.login || "采购企业"}对公转账回单样本`;
-      await storefrontApi.submitBankVoucher(targetOrderId, sampleFile, note, existingPayment);
+      await storefrontApi.submitBankVoucher(targetOrderId, sampleFile, note, activePayment, recordActivePayment);
       if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
       onOrderPaid?.(targetOrderId);
       onNotify("模拟对公电子回单已上传，库存已顺延保留 72 小时，待平台财务核验入账", "success");
@@ -216,14 +224,18 @@ export function CheckoutPaymentStep({
 
   const handleVoucherSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (submittingRef.current) return;
-    if (!voucherFile) { setError("请上传银行电子回单图片"); return; }
+    if (submittingRef.current || isOrderExpired) return;
+    if (!voucherFile || voucherFile.size <= 0) { setError("请上传银行电子回单图片"); return; }
+    if (voucherNote.trim().length > PAYER_NOTE_MAX_LEN) {
+      setError("付款户名与转账备注不能超过 500 个字符");
+      return;
+    }
     const targetOrderId = placedOrder.id;
     submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
-      await storefrontApi.submitBankVoucher(targetOrderId, voucherFile, voucherNote, existingPayment);
+      await storefrontApi.submitBankVoucher(targetOrderId, voucherFile, voucherNote, activePayment, recordActivePayment);
       if (!mountedRef.current || activeOrderIdRef.current !== targetOrderId) return;
       onOrderPaid?.(targetOrderId);
       onNotify("转账水单已提交，待平台财务核验入账", "success");
@@ -286,6 +298,11 @@ export function CheckoutPaymentStep({
         ))}
       </div>
 
+      {isOrderExpired && (
+        <div className="sf-inline-alert" role="alert" data-testid="cashier-order-expired-notice">
+          {ORDER_EXPIRED_NOTICE}
+        </div>
+      )}
       {error && <div className="sf-inline-alert">{error}</div>}
 
       <div className="sf-cashier-channels">
@@ -295,14 +312,12 @@ export function CheckoutPaymentStep({
           <div className="sf-wechat-pay-card">
             <div className="sf-wechat-pay-head-row">
               <h3>微信支付收银</h3>
-              <span className="sf-demo-pay-tag">
-                模拟通道 · 不产生真实扣款
-              </span>
+              <span className="sf-demo-pay-tag">模拟通道 · 不产生真实扣款</span>
             </div>
             <button
               type="button"
               className="sf-btn sf-btn-wechat-pay"
-              disabled={submitting}
+              disabled={actionsDisabled}
               onClick={() => void handleSimulatedWechatPay()}
             >
               <SfIcon name="wechat" size={20} />
@@ -315,14 +330,12 @@ export function CheckoutPaymentStep({
           <div className="sf-wechat-pay-card">
             <div className="sf-wechat-pay-info">
               <h3>微信支付收银</h3>
-              <p>
-                请使用微信扫码或打开「易富路」微信小程序进入“我的订单”完成支付，付款完成后点击下方按钮同步到账状态。
-              </p>
+              <p>请使用微信扫码或打开「易富路」微信小程序进入“我的订单”完成支付，付款完成后点击下方按钮同步到账状态。</p>
             </div>
             <button
               type="button"
               className="sf-btn sf-btn-wechat-pay"
-              disabled={submitting}
+              disabled={actionsDisabled}
               onClick={() => void handleSyncLivePayment()}
             >
               <SfIcon name="wechat" size={20} />
@@ -330,9 +343,7 @@ export function CheckoutPaymentStep({
             </button>
           </div>
         ) : !bankEnabled ? (
-          <div className="sf-inline-notice">
-            当前环境暂未开启在线收款通道，请在“我的订单”查看最新付款指引。
-          </div>
+          <div className="sf-inline-notice">当前环境暂未开启在线收款通道，请在“我的订单”查看最新付款指引。</div>
         ) : null}
 
         {bankEnabled && (
@@ -342,19 +353,12 @@ export function CheckoutPaymentStep({
                 <b>对公银行转账</b>
                 <p>上传回单后锁库 72 小时</p>
               </div>
-              <button
-                type="button"
-                className="sf-link-btn"
-                onClick={() => setShowVoucherForm((prev) => !prev)}
-              >
+              <button type="button" className="sf-link-btn" onClick={() => setShowVoucherForm((prev) => !prev)}>
                 {showVoucherForm ? "收起回单上传" : "上传电子回单 >"}
               </button>
             </div>
             {showVoucherForm && (
-              <form
-                className="sf-voucher-form"
-                onSubmit={handleVoucherSubmit}
-              >
+              <form className="sf-voucher-form" onSubmit={handleVoucherSubmit}>
                 {resolvedBankPayee && (
                   <div className="sf-sandbox-bank-box">
                     <div className="sf-sandbox-bank-head">
@@ -374,12 +378,10 @@ export function CheckoutPaymentStep({
                       <button
                         type="button"
                         className="sf-btn sf-btn-outline sf-btn-sm"
-                        disabled={submitting}
+                        disabled={actionsDisabled}
                         onClick={() => void handleSandboxBankVoucher()}
                       >
-                        {submitting
-                          ? "正在生成并上传模拟回单…"
-                          : "一键生成模拟回单并提交核验"}
+                        {submitting ? "正在生成并上传模拟回单…" : "一键生成模拟回单并提交核验"}
                       </button>
                     )}
                   </div>
@@ -391,30 +393,21 @@ export function CheckoutPaymentStep({
                     cardClassName="sf-upload-card"
                     title="点击或拖拽上传银行转账回单截图"
                     hint="支持 JPG / PNG，不超过 2MB"
-                    onFileChange={(f) => {
-                      setVoucherFile(f);
-                      setError("");
-                    }}
-                    onError={() => {
-                      setVoucherFile(null);
-                      setError("");
-                    }}
+                    onFileChange={(f) => { setVoucherFile(f); setError(""); }}
+                    onError={() => { setVoucherFile(null); setError(""); }}
                   />
                 </div>
                 <label className="sf-block-field">
                   <span>付款户名与转账备注</span>
                   <input
                     type="text"
+                    maxLength={PAYER_NOTE_MAX_LEN}
                     value={voucherNote}
                     onChange={(e) => setVoucherNote(e.target.value)}
                     placeholder="如：杭州某某商贸有限公司对公汇款"
                   />
                 </label>
-                <button
-                  type="submit"
-                  className="sf-btn sf-btn-primary"
-                  disabled={submitting}
-                >
+                <button type="submit" className="sf-btn sf-btn-primary" disabled={actionsDisabled}>
                   {submitting ? "提交中…" : "提交回单"}
                 </button>
               </form>
@@ -427,6 +420,7 @@ export function CheckoutPaymentStep({
         <button
           type="button"
           className="sf-btn sf-btn-ghost"
+          disabled={submitting}
           onClick={() => onViewOrderInCenter(placedOrder.id)}
         >
           稍后付款，前往我的订单

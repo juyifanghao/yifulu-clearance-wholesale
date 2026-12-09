@@ -23,6 +23,12 @@ import { sortPickupPoints, supportsPickup, supportsShipping } from "../storefron
 import { translateStorefrontError } from "../storefrontApi";
 import type { CheckoutContactInput } from "./checkoutQuotePricing";
 import { loadCheckoutBootstrap } from "./checkoutBootstrap";
+import {
+  buildSelectionsDraftKey,
+  clearCheckoutDeliveryDraft,
+  readCheckoutDeliveryDraft,
+  saveCheckoutDeliveryDraft,
+} from "./checkoutDraftStorage";
 import { useCheckoutQuotePreview } from "./useCheckoutQuotePreview";
 import { useCheckoutOrderSubmission } from "./useCheckoutOrderSubmission";
 import { CheckoutDeliverySection } from "./CheckoutDeliverySection";
@@ -61,6 +67,7 @@ export interface CheckoutConfirmStepProps {
   onReturnToCart?: (message: string) => void;
   onOrderCommitted: (order: BuyerOrder, removedCartListingIds: string[]) => void;
   onViewOrderInCenter: (orderId: string) => void;
+  onBusyChange?: (busy: boolean) => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }
 
@@ -68,7 +75,7 @@ export function CheckoutConfirmStep({
   user, selections, fromCart, health, shop,
   onShopLoaded, onFallbackSellerType, onMethodSync, onClose, onCartSynced,
   onListingUnavailable, onReturnToMarket, onReturnToCart,
-  onOrderCommitted, onViewOrderInCenter, onNotify,
+  onOrderCommitted, onViewOrderInCenter, onBusyChange, onNotify,
 }: CheckoutConfirmStepProps) {
   const [activeSelections, setActiveSelections] = useState<CheckoutSelection[]>(() => selections ?? []);
   const [initState, setInitState] = useState<CheckoutInitState>({
@@ -121,6 +128,7 @@ export function CheckoutConfirmStep({
     () => activeDetails.length > 0 && activeDetails.every((d) => supportsPickup(d)),
     [activeDetails],
   );
+  const deliveryConflict = activeDetails.length > 0 && !canShip && !canPickup;
   const pickupPoints: PickupPointItem[] = useMemo(() => {
     if (!canPickup) return [];
     return sortPickupPoints(shop?.pickupPoints ?? activeDetails[0]?.pickupPoints);
@@ -142,13 +150,28 @@ export function CheckoutConfirmStep({
         if (cancelled) return;
         callbacksRef.current.onFallbackSellerType(res.details[0]?.sellerType);
         callbacksRef.current.onShopLoaded(res.shop);
-        contactRef.current = { receiver: res.receiver, phone: res.phone, address: res.address };
+        const draft = res.deliveryConflict ? null : readCheckoutDeliveryDraft(user?.id, selections);
+        const allShip = res.details.every((d) => supportsShipping(d));
+        const allPickup = res.details.every((d) => supportsPickup(d));
+        const restoredMethod = draft && ((draft.method === "SHIP" && allShip) || (draft.method === "PICKUP" && allPickup))
+          ? draft.method
+          : res.method;
+        const restoredSelectedId = draft
+          ? (draft.selectedAddressId === "NEW" || res.addressBook.some((a) => a.id === draft.selectedAddressId)
+              ? draft.selectedAddressId
+              : "NEW")
+          : res.selectedAddressId;
+        const restoredReceiver = draft ? draft.receiver : res.receiver;
+        const restoredPhone = draft ? draft.phone : res.phone;
+        const restoredAddress = draft ? draft.address : res.address;
+        const restoredPickupId = draft && draft.pickupPointId ? draft.pickupPointId : res.pickupPointId;
+        contactRef.current = { receiver: restoredReceiver, phone: restoredPhone, address: restoredAddress };
         addressBookRef.current = res.addressBook;
         setInitState((prev) => ({ ...prev, details: res.details }));
         setDelivery({
-          method: res.method, pickupPointId: res.pickupPointId,
-          addressBook: res.addressBook, selectedAddressId: res.selectedAddressId,
-          receiver: res.receiver, phone: res.phone, address: res.address,
+          method: restoredMethod, pickupPointId: restoredPickupId,
+          addressBook: res.addressBook, selectedAddressId: restoredSelectedId,
+          receiver: restoredReceiver, phone: restoredPhone, address: restoredAddress,
         });
       })
       .catch((cause) => {
@@ -173,7 +196,7 @@ export function CheckoutConfirmStep({
   const preview = useCheckoutQuotePreview({
     step: "confirm", fromCart, initLoading: initState.loading,
     blockedUnavailableMessage: initState.blockedUnavailableMessage,
-    initLoadError: initState.loadError,
+    initLoadError: initState.loadError, deliveryConflict,
     activeSelections, activeSelectionsRef, setActiveSelections,
     details: initState.details, detailsRef, shopPickupAddress: shop?.pickupAddress,
     method: delivery.method, pickupPointId: delivery.pickupPointId,
@@ -206,6 +229,14 @@ export function CheckoutConfirmStep({
     [user?.id],
   );
 
+  const handleOrderCommittedWithCleanup = useCallback(
+    (order: BuyerOrder, removedCartListingIds: string[]) => {
+      clearCheckoutDeliveryDraft();
+      onOrderCommitted(order, removedCartListingIds);
+    },
+    [onOrderCommitted],
+  );
+
   const submission = useCheckoutOrderSubmission({
     user, fromCart, method: delivery.method, pickupPointCount: pickupPoints.length,
     pickupPointId: delivery.pickupPointId, contact, activeSelectionsRef,
@@ -218,8 +249,32 @@ export function CheckoutConfirmStep({
     clearQuote: preview.clearQuote, clearDiffNotices: preview.clearDiffNotices,
     setError, onListingUnavailableBlocked: handleListingUnavailableBlocked,
     onPersistShipAddress: handlePersistShipAddress,
-    onOrderCommitted, onViewOrderInCenter, onNotify,
+    onOrderCommitted: handleOrderCommittedWithCleanup, onViewOrderInCenter, onNotify,
   });
+
+  const isBusy = submission.submitting || submission.verifyingPending;
+  useEffect(() => { onBusyChange?.(isBusy); }, [isBusy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+
+  useEffect(() => {
+    if (initState.loading || deliveryConflict || !user?.id || activeSelections.length === 0) return;
+    if (!delivery.receiver && !delivery.phone && !delivery.address && delivery.method === "SHIP") return;
+    saveCheckoutDeliveryDraft({
+      userId: user.id,
+      selectionsKey: buildSelectionsDraftKey(activeSelections),
+      method: delivery.method,
+      pickupPointId: delivery.pickupPointId,
+      selectedAddressId: delivery.selectedAddressId,
+      receiver: delivery.receiver,
+      phone: delivery.phone,
+      address: delivery.address,
+      savedAt: Date.now(),
+    });
+  }, [
+    activeSelections, delivery.address, delivery.method, delivery.phone,
+    delivery.pickupPointId, delivery.receiver, delivery.selectedAddressId,
+    deliveryConflict, initState.loading, user?.id,
+  ]);
 
   const handleSelectSavedAddress = (item: SavedBuyerAddress) => {
     setDelivery((prev) => ({
@@ -319,6 +374,7 @@ export function CheckoutConfirmStep({
       <CheckoutDeliverySection
         canShip={canShip}
         canPickup={canPickup}
+        deliveryConflict={deliveryConflict}
         method={delivery.method}
         pickupPoints={pickupPoints}
         pickupPointId={delivery.pickupPointId}
@@ -329,8 +385,16 @@ export function CheckoutConfirmStep({
         phone={delivery.phone}
         address={delivery.address}
         isDemoEnv={health?.liveMode === false}
-        onMethodChange={(next) => setDelivery((prev) => ({ ...prev, method: next }))}
-        onPickupPointChange={(next) => setDelivery((prev) => ({ ...prev, pickupPointId: next }))}
+        onMethodChange={(next) => {
+          if (next === delivery.method) return;
+          preview.resetDeliveryComparison();
+          setDelivery((prev) => ({ ...prev, method: next }));
+        }}
+        onPickupPointChange={(next) => {
+          if (next === delivery.pickupPointId) return;
+          preview.resetDeliveryComparison();
+          setDelivery((prev) => ({ ...prev, pickupPointId: next }));
+        }}
         onSelectSavedAddress={handleSelectSavedAddress}
         onResetNewAddress={() =>
           setDelivery((prev) => ({ ...prev, selectedAddressId: "NEW", receiver: "", phone: "", address: "" }))
@@ -340,6 +404,8 @@ export function CheckoutConfirmStep({
         onPhoneChange={(next) => setDelivery((prev) => ({ ...prev, phone: next }))}
         onAddressChange={(next) => setDelivery((prev) => ({ ...prev, address: next }))}
         onBlurPreview={preview.triggerBlurPreview}
+        onReturnToCart={onReturnToCart}
+        onClose={onClose}
       />
 
       <CheckoutNoticesAndSummary
@@ -350,6 +416,7 @@ export function CheckoutConfirmStep({
         pricingLines={preview.pricingLines}
         method={delivery.method}
         fromCart={fromCart}
+        deliveryConflict={deliveryConflict}
         previewLoading={preview.previewLoading}
         submitting={submission.submitting}
         verifyingPending={submission.verifyingPending}
@@ -368,7 +435,7 @@ export function CheckoutConfirmStep({
         onVerifyPendingOrder={() => void submission.handleVerifyPendingOrder()}
         onReplayActiveHandle={() => void submission.handleReplayActiveHandle()}
         onFallbackToListingPrice={() => void handleFallbackToListingPrice()}
-        onPlaceOrder={() => void submission.handlePlaceOrder()}
+        onPlaceOrder={() => { if (!deliveryConflict) void submission.handlePlaceOrder(); }}
         onClose={onClose}
       />
     </div>

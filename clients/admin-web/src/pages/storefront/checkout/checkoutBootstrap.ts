@@ -27,6 +27,7 @@ export interface CheckoutBootstrapResult {
   receiver: string;
   phone: string;
   address: string;
+  deliveryConflict: boolean;
 }
 
 export async function loadCheckoutBootstrap(
@@ -54,6 +55,7 @@ export async function loadCheckoutBootstrap(
 
   const allCanShip = details.every((d) => supportsShipping(d));
   const allCanPickup = details.every((d) => supportsPickup(d));
+  const deliveryConflict = details.length > 0 && !allCanShip && !allCanPickup;
   const points = sortPickupPoints(shop?.pickupPoints ?? details[0]?.pickupPoints);
 
   return {
@@ -66,5 +68,6 @@ export async function loadCheckoutBootstrap(
     receiver: primary ? primary.receiver : "",
     phone: primary ? primary.phone : "",
     address: primary ? primary.address : "",
+    deliveryConflict,
   };
 }

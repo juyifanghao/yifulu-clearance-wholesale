@@ -7,6 +7,7 @@ import { SfIcon } from "../StorefrontIcons";
 export interface CheckoutDeliverySectionProps {
   canShip: boolean;
   canPickup: boolean;
+  deliveryConflict?: boolean;
   method: "SHIP" | "PICKUP";
   pickupPoints: PickupPointItem[];
   pickupPointId: string;
@@ -26,11 +27,14 @@ export interface CheckoutDeliverySectionProps {
   onPhoneChange: (value: string) => void;
   onAddressChange: (value: string) => void;
   onBlurPreview: () => void;
+  onReturnToCart?: (message: string) => void;
+  onClose?: () => void;
 }
 
 export function CheckoutDeliverySection({
   canShip,
   canPickup,
+  deliveryConflict = false,
   method,
   pickupPoints,
   pickupPointId,
@@ -50,7 +54,37 @@ export function CheckoutDeliverySection({
   onPhoneChange,
   onAddressChange,
   onBlurPreview,
+  onReturnToCart,
+  onClose,
 }: CheckoutDeliverySectionProps) {
+  if (deliveryConflict) {
+    const conflictMessage =
+      "所选商品配送方式冲突（仅支持快递寄送与仅支持门店自提的商品不可合单结算），请返回进货单分批勾选结算";
+    return (
+      <div
+        className="sf-inline-alert"
+        role="alert"
+        data-testid="checkout-delivery-conflict"
+      >
+        <div>
+          <strong>配送方式冲突，无法合单结算</strong>
+          <p>{conflictMessage}</p>
+          <div className="sf-foot-btn-pair">
+            <button
+              type="button"
+              className="sf-btn sf-btn-primary"
+              onClick={() =>
+                onReturnToCart ? onReturnToCart(conflictMessage) : onClose?.()
+              }
+            >
+              返回进货单拆分结算
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <>
       <div className="sf-delivery-toggle-wrap">
@@ -156,6 +190,7 @@ export function CheckoutDeliverySection({
               <span>提货人姓名 *</span>
               <input
                 type="text"
+                maxLength={80}
                 value={receiver}
                 onChange={(e) => onReceiverChange(e.target.value)}
                 onBlur={onBlurPreview}
@@ -166,6 +201,7 @@ export function CheckoutDeliverySection({
               <span>联系手机 *</span>
               <input
                 type="tel"
+                maxLength={40}
                 value={phone}
                 onChange={(e) => onPhoneChange(e.target.value)}
                 onBlur={onBlurPreview}
@@ -230,6 +266,7 @@ export function CheckoutDeliverySection({
                   <span>收货人姓名 *</span>
                   <input
                     type="text"
+                    maxLength={80}
                     value={receiver}
                     onChange={(e) => onReceiverChange(e.target.value)}
                     onBlur={onBlurPreview}
@@ -240,6 +277,7 @@ export function CheckoutDeliverySection({
                   <span>联系电话 *</span>
                   <input
                     type="tel"
+                    maxLength={40}
                     value={phone}
                     onChange={(e) => onPhoneChange(e.target.value)}
                     onBlur={onBlurPreview}
@@ -251,6 +289,7 @@ export function CheckoutDeliverySection({
                 <span>详细收货地址 *</span>
                 <input
                   type="text"
+                  maxLength={500}
                   value={address}
                   onChange={(e) => onAddressChange(e.target.value)}
                   onBlur={onBlurPreview}

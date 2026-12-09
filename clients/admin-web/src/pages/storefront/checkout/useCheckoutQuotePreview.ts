@@ -49,6 +49,7 @@ export interface UseCheckoutQuotePreviewParams {
   initLoading: boolean;
   blockedUnavailableMessage: string;
   initLoadError: string;
+  deliveryConflict?: boolean;
   activeSelections: CheckoutSelection[];
   activeSelectionsRef: MutableRefObject<CheckoutSelection[]>;
   setActiveSelections: (next: CheckoutSelection[]) => void;
@@ -73,42 +74,23 @@ export interface UseCheckoutQuotePreviewParams {
  * cart-change reconciliation & re-preview, and negotiated-quote expiry fallback state.
  */
 export function useCheckoutQuotePreview({
-  step,
-  fromCart,
-  initLoading,
-  blockedUnavailableMessage,
-  initLoadError,
-  activeSelections,
-  activeSelectionsRef,
-  setActiveSelections,
-  details,
-  detailsRef,
-  shopPickupAddress,
-  method,
-  pickupPointId,
-  pickupPointCount,
-  contact,
-  contactRef,
-  setError,
-  onListingUnavailableBlocked,
-  onCartSynced,
-  onReturnToCart,
-  onNotify,
-  onClose,
+  step, fromCart, initLoading, blockedUnavailableMessage, initLoadError,
+  deliveryConflict = false, activeSelections, activeSelectionsRef, setActiveSelections,
+  details, detailsRef, shopPickupAddress, method, pickupPointId, pickupPointCount,
+  contact, contactRef, setError, onListingUnavailableBlocked, onCartSynced,
+  onReturnToCart, onNotify, onClose,
 }: UseCheckoutQuotePreviewParams) {
   const [quote, setQuote] = useState<CheckoutQuoteView | null>(null);
   const [quotedSignature, setQuotedSignature] = useState("");
-  const [priceDiffNotice, setPriceDiffNotice] =
-    useState<CheckoutPriceDiffNotice | null>(null);
-  const [cartChangeNotice, setCartChangeNotice] =
-    useState<CheckoutCartChangeNotice | null>(null);
+  const [priceDiffNotice, setPriceDiffNotice] = useState<CheckoutPriceDiffNotice | null>(null);
+  const [cartChangeNotice, setCartChangeNotice] = useState<CheckoutCartChangeNotice | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
-  const [negotiatedQuoteFailure, setNegotiatedQuoteFailure] =
-    useState<NegotiatedQuoteFailure | null>(null);
+  const [negotiatedQuoteFailure, setNegotiatedQuoteFailure] = useState<NegotiatedQuoteFailure | null>(null);
 
   const previewSeqRef = useRef(0);
   const negotiatedQuoteFailedRef = useRef(false);
   const shownSnapshotRef = useRef<CheckoutPriceSnapshot | null>(null);
+  const prevDeliveryKeyRef = useRef<string | null>(null);
   const callbacksRef = useRef({
     setError,
     setActiveSelections,
@@ -171,6 +153,9 @@ export function useCheckoutQuotePreview({
       detectPriceDiff: PriceDiffDetectionMode = false,
       overrideSelections?: CheckoutSelection[],
     ): Promise<CheckoutPreviewResult> => {
+      if (deliveryConflict) {
+        return { quote: null, priceChanged: false, cartChanged: false };
+      }
       const effectiveSelections =
         overrideSelections ?? activeSelectionsRef.current;
       if (!effectiveSelections || effectiveSelections.length === 0) {
@@ -313,6 +298,7 @@ export function useCheckoutQuotePreview({
     [
       activeSelectionsRef,
       contactRef,
+      deliveryConflict,
       fromCart,
       method,
       pickupPointCount,
@@ -478,25 +464,24 @@ export function useCheckoutQuotePreview({
   // Trigger preview when method, pickupPointId, or initLoading changes
   useEffect(() => {
     if (
-      step !== "confirm" ||
-      initLoading ||
-      blockedUnavailableMessage ||
-      initLoadError ||
-      details.length === 0
+      step !== "confirm" || initLoading || blockedUnavailableMessage ||
+      initLoadError || deliveryConflict || details.length === 0
     ) {
       return;
     }
     if (negotiatedQuoteFailedRef.current) return;
-    void requestServerPreview(undefined, true, "ifShown");
+    const deliveryKey = `${method}|${pickupPointId}`;
+    const deliverySwitched =
+      prevDeliveryKeyRef.current !== null && prevDeliveryKeyRef.current !== deliveryKey;
+    prevDeliveryKeyRef.current = deliveryKey;
+    if (deliverySwitched) {
+      shownSnapshotRef.current = null;
+      setPriceDiffNotice(null);
+    }
+    void requestServerPreview(undefined, true, deliverySwitched ? false : "ifShown");
   }, [
-    step,
-    initLoading,
-    blockedUnavailableMessage,
-    initLoadError,
-    details.length,
-    method,
-    pickupPointId,
-    requestServerPreview,
+    step, initLoading, blockedUnavailableMessage, initLoadError,
+    deliveryConflict, details.length, method, pickupPointId, requestServerPreview,
   ]);
 
   const fallbackToListingPrice = useCallback(
@@ -536,6 +521,12 @@ export function useCheckoutQuotePreview({
     setCartChangeNotice(null);
   }, []);
 
+  const resetDeliveryComparison = useCallback(() => {
+    previewSeqRef.current += 1;
+    shownSnapshotRef.current = null;
+    setPriceDiffNotice(null);
+  }, []);
+
   const resetQuoteState = useCallback(() => {
     previewSeqRef.current += 1;
     setPreviewLoading(false);
@@ -546,34 +537,19 @@ export function useCheckoutQuotePreview({
     negotiatedQuoteFailedRef.current = false;
     setNegotiatedQuoteFailure(null);
     shownSnapshotRef.current = null;
+    prevDeliveryKeyRef.current = null;
   }, []);
 
   const pricingLines = quote?.pricingBreakdown ?? [];
   const displayGoodsCents = quote ? quote.goodsCents : localEstimate.goodsCents;
-  const displayFreightCents = quote
-    ? quote.freightCents
-    : localEstimate.freightCents;
+  const displayFreightCents = quote ? quote.freightCents : localEstimate.freightCents;
   const displayTotalCents = quote ? quote.totalCents : localEstimate.totalCents;
 
   return {
-    quote,
-    quotedSignature,
-    currentSignature,
-    priceDiffNotice,
-    cartChangeNotice,
-    previewLoading,
-    negotiatedQuoteFailure,
-    localEstimate,
-    pricingLines,
-    displayGoodsCents,
-    displayFreightCents,
-    displayTotalCents,
-    requestServerPreview,
-    syncFromLatestCartAndRePreview,
-    fallbackToListingPrice,
-    triggerBlurPreview,
-    clearQuote,
-    clearDiffNotices,
-    resetQuoteState,
+    quote, quotedSignature, currentSignature, priceDiffNotice, cartChangeNotice,
+    previewLoading, negotiatedQuoteFailure, localEstimate, pricingLines,
+    displayGoodsCents, displayFreightCents, displayTotalCents,
+    requestServerPreview, syncFromLatestCartAndRePreview, fallbackToListingPrice,
+    triggerBlurPreview, clearQuote, clearDiffNotices, resetDeliveryComparison, resetQuoteState,
   };
 }

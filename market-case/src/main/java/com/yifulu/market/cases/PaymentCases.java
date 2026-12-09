@@ -68,9 +68,8 @@ public final class PaymentCases {
                 tx -> authorization.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
                     TradeOrder order = tx.getForUpdate(TradeOrder.class, command.orderId());
-                    require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT
-                            && runtime.now().isBefore(order.expiresAt()),
-                            TradeErrorCode.ORDER_NOT_PAYABLE);
+                    require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT, TradeErrorCode.ORDER_NOT_PAYABLE);
+                    require(runtime.now().isBefore(order.expiresAt()), TradeErrorCode.ORDER_EXPIRED);
                     // 1. 解析并校验支付通道开关与银行对公自营约束
                     PaymentChannel channel = PaymentChannel.tryParse(command.channel())
                             .orElseThrow(() -> new BusinessException(PaymentErrorCode.PAYMENT_CHANNEL_NOT_ENABLED));
@@ -125,9 +124,8 @@ public final class PaymentCases {
                     // 1. 校验银行待付状态、自营主体与凭证用途归属
                     require(payment.isBank() && payment.isPending(), PaymentErrorCode.BANK_PAYMENT_NOT_PENDING);
                     requireSelfOperatedForBank(tx, order);
-                    require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT
-                            && runtime.now().isBefore(order.expiresAt()),
-                            TradeErrorCode.ORDER_NOT_PAYABLE);
+                    require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT, TradeErrorCode.ORDER_NOT_PAYABLE);
+                    require(runtime.now().isBefore(order.expiresAt()), TradeErrorCode.ORDER_EXPIRED);
                     CommandValidation validation = runtime.validation();
                     validation.evidence(tx, buyer, command.evidenceIds());
                     for (String id : command.evidenceIds())
@@ -137,7 +135,7 @@ public final class PaymentCases {
                     if (payment.verificationDeadlineAt() == null) {
                         if (payment.voucherDeadlineAt() != null)
                             require(runtime.now().isBefore(payment.voucherDeadlineAt()),
-                                    TradeErrorCode.ORDER_NOT_PAYABLE);
+                                    TradeErrorCode.ORDER_EXPIRED);
                         if (hasVoucher(tx, payment, null)) {
                             var backfilled = payment.markVoucherSubmitted(order.expiresAt());
                             if (backfilled != payment) {

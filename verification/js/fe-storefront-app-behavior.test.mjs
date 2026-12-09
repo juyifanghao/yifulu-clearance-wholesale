@@ -319,9 +319,14 @@ describe("W2C-09 StorefrontApp filters, overlays, recovery banner, and routing b
     const { StorefrontApp } = await runner.import("/src/pages/storefront/StorefrontApp.tsx");
     await runner.import("/src/pages/storefront/BuyerCenterView.tsx");
     const { storefrontApi } = await runner.import("/src/pages/storefront/storefrontApi.ts");
+    const { api } = await runner.import("/src/services/api.ts");
     const { saveTxHandle, removeTxHandle } = await runner.import("/src/services/txRecoveryStore.ts");
-    const { notifySessionChanged } = await runner.import("/src/services/sessionGuard.ts");
-    shared = { StorefrontApp, storefrontApi, saveTxHandle, removeTxHandle, notifySessionChanged };
+    const { notifySessionChanged, SESSION_EXPIRED_EVENT, SESSION_CLEARED_EVENT } = await runner.import("/src/services/sessionGuard.ts");
+    const { readCheckoutDeliveryDraft } = await runner.import("/src/pages/storefront/checkout/checkoutDraftStorage.ts");
+    shared = {
+      StorefrontApp, storefrontApi, api, saveTxHandle, removeTxHandle,
+      notifySessionChanged, SESSION_EXPIRED_EVENT, SESSION_CLEARED_EVENT, readCheckoutDeliveryDraft,
+    };
   });
 
   after(async () => {
@@ -891,5 +896,207 @@ describe("W2C-09 StorefrontApp filters, overlays, recovery banner, and routing b
       [],
       "late cold-load me() must not revive logged-out user after epoch change / token clear",
     );
+  });
+
+  test("Issue #412 & #414-4: Escape is blocked while checkout is busy; 401 preserves unsaved address draft and resumes checkout after re-login; logout clears draft", async (t) => {
+    const { host, container, createTrackedRoot } = installFakeDom(t, "#market/product/LST-A");
+    const {
+      StorefrontApp, storefrontApi, api, SESSION_EXPIRED_EVENT, SESSION_CLEARED_EVENT, readCheckoutDeliveryDraft,
+    } = shared;
+    const buyer = { id: "U-414", login: "buyer414", roles: ["BUYER"] };
+    let resolvePlace;
+    const placePromise = new Promise((resolve) => { resolvePlace = resolve; });
+    const notifications = [];
+
+    patchObject(t, storefrontApi, {
+      hasSessionToken: () => true,
+      health: async () => ({ liveMode: false, wechatPaySimulator: true, bankTransfer: true }),
+      loadCategories: async () => [],
+      loadCatalog: async () => SAMPLE_ITEMS,
+      loadCatalogDetail: async () => ({
+        ...SAMPLE_ITEMS[0],
+        description: "desc",
+        fulfillmentMode: "WAREHOUSE",
+      }),
+      loadShop: async () => ({
+        id: "M-1",
+        sellerType: "SELF_OPERATED",
+        shopName: "义乌自营总仓",
+        pickupPoints: [],
+      }),
+      loadCart: async () => ({
+        items: [{ listingId: "LST-A", quantity: 10, merchantId: "M-1", unitPriceCents: 18000, title: "重型钢制货架" }],
+        merchantGroups: [],
+        totalQuantity: 10,
+        version: 1,
+      }),
+      loadBuyerOrders: async () => [],
+      loadBuyerQuotes: async () => [],
+      loadBuyerAppointments: async () => [],
+      previewCheckout: async (payload) => ({
+        id: "Q-414",
+        merchantId: "M-1",
+        scene: "WHOLESALE",
+        lines: [{
+          lineId: "L-1", listingId: "LST-A", stockId: "STK-1", title: "重型钢制货架",
+          quantity: 10, goodsCents: 180000, fulfillmentMode: "WAREHOUSE",
+        }],
+        pricingBreakdown: [{ listingId: "LST-A", unitPriceCents: 18000 }],
+        delivery: payload.delivery,
+        goodsCents: 180000,
+        freightCents: 0,
+        totalCents: 180000,
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      }),
+      placeOrder: () => placePromise,
+    });
+
+    const root = createTrackedRoot();
+    let currentUser = buyer;
+    const renderApp = async (nextUser) => {
+      currentUser = nextUser;
+      await act(async () => {
+        root.render(
+          createElement(StorefrontApp, {
+            user: currentUser,
+            onUserChange: (u) => { currentUser = u; },
+            onSwitchWorkspace: () => {},
+            onLogout: async () => {},
+            onNotify: (text, tone) => notifications.push({ text, tone }),
+          }),
+        );
+        await flushMicrotasks(16);
+      });
+    };
+
+    await renderApp(buyer);
+
+    await waitForCondition(
+      () => findAll(container, (el) => el.tagName === "BUTTON" && el.textContent.includes("立即订购")).length > 0,
+      6000,
+    );
+    const buyNowBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("立即订购"),
+    )[0];
+    assert.ok(buyNowBtn, "buy now button should render in product detail");
+    await act(async () => {
+      getReactProps(buyNowBtn).onClick();
+      await flushMicrotasks(16);
+    });
+    await waitForCondition(
+      () => findAll(container, (el) => el.className.includes("sf-checkout-modal")).length > 0,
+      6000,
+    );
+
+    // Type an unsaved shipping address draft inside CheckoutModal
+    const checkoutModalEl = findAll(container, (el) => el.className.includes("sf-checkout-modal"))[0];
+    assert.ok(checkoutModalEl, "checkout modal must render");
+    const inputs = findAll(checkoutModalEl, (el) => el.tagName === "INPUT" && el.getAttribute("maxlength"));
+    assert.ok(inputs.length >= 3, "delivery inputs should render");
+    await act(async () => {
+      getReactProps(inputs[0]).onChange({ target: { value: "李采购" } });
+      getReactProps(inputs[1]).onChange({ target: { value: "13800138999" } });
+      getReactProps(inputs[2]).onChange({ target: { value: "杭州市余杭区未来科技城99号" } });
+      await flushMicrotasks(12);
+    });
+
+    // Trigger 401 SESSION_EXPIRED_EVENT while editing checkout
+    await act(async () => {
+      host.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+      await flushMicrotasks(12);
+    });
+    // Simulate parent App updating user -> null right after 401
+    await renderApp(null);
+
+    await waitForCondition(
+      () => findAll(container, (el) => el.className.includes("sf-auth-modal")).length > 0,
+    );
+    assert.ok(
+      findAll(container, (el) => el.className.includes("sf-auth-modal")).length > 0,
+      "401 during checkout confirm must open login modal automatically and keep it open after user -> null",
+    );
+
+    // Verify draft is preserved in sessionStorage
+    const savedDraft = readCheckoutDeliveryDraft(buyer.id, [{ listingId: "LST-A", quantity: 10, quotationId: "" }]);
+    assert.equal(savedDraft?.receiver, "李采购");
+    assert.equal(savedDraft?.address, "杭州市余杭区未来科技城99号");
+
+    // Re-login via StorefrontAuthModal -> should resume CheckoutModal with draft intact!
+    const authModalEl = findAll(container, (el) => el.className.includes("sf-auth-modal"))[0];
+    assert.ok(authModalEl);
+    patchObject(t, api, {
+      login: async () => ({ token: "tok-414" }),
+      me: async () => buyer,
+    });
+    const loginInputs = findAll(authModalEl, (el) => el.tagName === "INPUT");
+    const loginForm = findAll(authModalEl, (el) => el.tagName === "FORM")[0];
+    await act(async () => {
+      getReactProps(loginInputs[0]).onChange({ target: { value: "buyer414" } });
+      getReactProps(loginInputs[1]).onChange({ target: { value: "Password123456" } });
+      await flushMicrotasks(6);
+    });
+    await act(async () => {
+      getReactProps(loginForm).onSubmit({ preventDefault() {} });
+      await flushMicrotasks(16);
+    });
+    await renderApp(buyer);
+
+    await waitForCondition(
+      () => findAll(container, (el) => el.className.includes("sf-checkout-modal")).length > 0,
+    );
+    const restoredCheckoutModal = findAll(container, (el) => el.className.includes("sf-checkout-modal"))[0];
+    const restoredInputs = findAll(restoredCheckoutModal, (el) => el.tagName === "INPUT" && el.getAttribute("maxlength"));
+    assert.equal(restoredInputs[0]?.value, "李采购", "restored checkout must retain receiver draft");
+    assert.equal(restoredInputs[1]?.value, "13800138999", "restored checkout must retain phone draft");
+    assert.equal(restoredInputs[2]?.value, "杭州市余杭区未来科技城99号", "restored checkout must retain address draft");
+
+    // Now test Issue #412 Escape blocking while placeOrder is in flight
+    await act(async () => {
+      getReactProps(restoredInputs[2]).onBlur();
+      await flushMicrotasks(14);
+    });
+    const submitBtn = findAll(container, (el) => el.className.includes("sf-btn-submit-order"))[0];
+    await act(async () => {
+      getReactProps(submitBtn).onClick();
+      await flushMicrotasks(6);
+    });
+    await act(async () => {
+      const esc = new Event("keydown");
+      esc.key = "Escape";
+      host.dispatchEvent(esc);
+      await flushMicrotasks(6);
+    });
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-checkout-modal")).length,
+      1,
+      "Escape key must NOT close CheckoutModal while order.place is in flight",
+    );
+    assert.ok(notifications.some((n) => n.text.includes("请求正在处理中")));
+
+    // Explicit logout (SESSION_CLEARED_EVENT) must clear saved draft
+    await act(async () => {
+      host.dispatchEvent(new Event(SESSION_CLEARED_EVENT));
+      await flushMicrotasks(8);
+    });
+    assert.equal(
+      readCheckoutDeliveryDraft(buyer.id, [{ listingId: "LST-A", quantity: 10, quotationId: "" }]),
+      null,
+      "SESSION_CLEARED_EVENT must clear checkout delivery draft",
+    );
+
+    // Settle pending promise cleanly before test teardown
+    await act(async () => {
+      resolvePlace({
+        id: "ORD-414-DONE",
+        state: "PENDING_PAYMENT",
+        paymentState: "UNPAID",
+        lines: [],
+        goodsCents: 180000,
+        freightCents: 0,
+        totalCents: 180000,
+      });
+      await flushMicrotasks(12);
+    });
   });
 });

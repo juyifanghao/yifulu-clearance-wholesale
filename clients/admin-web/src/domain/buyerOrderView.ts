@@ -201,7 +201,7 @@ export function resolveBuyerOrderStatus(
       heldRefundCents,
       paymentNotice: {
         tone: "notice",
-        text: "付款期限已过，平台财务正在核实对公转账或渠道支付状态，核实期间订单暂停履约，请勿重复付款。",
+        text: "订单关闭核实中：平台财务正在确认是否已有款项到账，核实无误后将关闭订单并释放库存。",
       },
       amountTag: "核实金额",
     };

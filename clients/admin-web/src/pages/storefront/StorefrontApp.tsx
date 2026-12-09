@@ -7,29 +7,17 @@ import { resolveMerchantEntry } from "../../domain/merchantEntry";
 import { StorefrontHeader } from "./StorefrontHeader";
 import { replaceStorefrontHash } from "./storefrontRouting";
 import { useStorefrontLocationSync } from "./useStorefrontLocationSync";
-import {
-  INITIAL_STOREFRONT_FILTER_STATE,
-  filterAndSortCatalogItems,
-  storefrontFilterReducer,
-} from "./app/storefrontFilterReducer";
+import { INITIAL_STOREFRONT_FILTER_STATE, filterAndSortCatalogItems, storefrontFilterReducer } from "./app/storefrontFilterReducer";
 import { isSceneEnabled } from "./app/storefrontCatalogRules";
 import { useStorefrontCatalogAndBuyerData } from "./app/useStorefrontCatalogAndBuyerData";
 import { useStorefrontNavigation } from "./app/useStorefrontNavigation";
 import { StorefrontRecoveryBanner } from "./app/StorefrontRecoveryBanner";
 import { StorefrontMainView } from "./app/StorefrontMainView";
-import {
-  StorefrontOverlays,
-  type StorefrontAuthModalState,
-  type StorefrontCheckoutState,
-} from "./app/StorefrontOverlays";
+import { clearCheckoutDeliveryDraft } from "./checkout/checkoutDraftStorage";
+import { StorefrontOverlays, type StorefrontAuthModalState, type StorefrontCheckoutState } from "./app/StorefrontOverlays";
 
 export function StorefrontApp({
-  user,
-  sessionChecking = false,
-  onUserChange,
-  onSwitchWorkspace,
-  onLogout,
-  onNotify,
+  user, sessionChecking = false, onUserChange, onSwitchWorkspace, onLogout, onNotify,
 }: {
   user: LiveUser | null;
   sessionChecking?: boolean;
@@ -52,7 +40,9 @@ export function StorefrontApp({
   const activeUserIdRef = useRef<string | null>(user?.id ?? null);
   const pendingAfterLoginRef = useRef<((loggedUser: LiveUser) => void) | null>(null);
   const pendingBuyerRouteAuthRef = useRef(false);
+  const checkoutStateRef = useRef<StorefrontCheckoutState | null>(null);
   const effectiveSessionChecking = Boolean(sessionChecking || (!user && localSessionChecking));
+  useEffect(() => { checkoutStateRef.current = checkoutState; }, [checkoutState]);
 
   const requireLogin = useCallback(
     (
@@ -144,6 +134,7 @@ export function StorefrontApp({
     const prevUserId = prevUserIdRef.current;
     prevUserIdRef.current = nextUserId;
     if (prevUserId !== null && prevUserId !== nextUserId) {
+      clearCheckoutDeliveryDraft();
       resetSessionUiState(nextUserId);
     } else {
       activeUserIdRef.current = nextUserId;
@@ -151,15 +142,39 @@ export function StorefrontApp({
   }, [resetSessionUiState, user?.id]);
 
   useEffect(() => {
-    const onSessionEnded = () => {
+    const onSessionCleared = () => {
+      prevUserIdRef.current = null;
+      clearCheckoutDeliveryDraft();
       resetBuyerData();
       resetSessionUiState(null);
     };
-    window.addEventListener(SESSION_EXPIRED_EVENT, onSessionEnded);
-    window.addEventListener(SESSION_CLEARED_EVENT, onSessionEnded);
+    const onSessionExpired = () => {
+      const resumeCheckout = checkoutStateRef.current;
+      const expiredUserId = activeUserIdRef.current;
+      const canResumeConfirm = Boolean(
+        resumeCheckout && !resumeCheckout.initialOrder && (resumeCheckout.selections?.length ?? 0) > 0,
+      );
+      prevUserIdRef.current = null;
+      if (!canResumeConfirm) clearCheckoutDeliveryDraft();
+      resetBuyerData();
+      resetSessionUiState(null);
+      if (canResumeConfirm && resumeCheckout) {
+        pendingAfterLoginRef.current = (loggedUser) => {
+          if (expiredUserId && loggedUser.id !== expiredUserId) clearCheckoutDeliveryDraft();
+          setCheckoutState(resumeCheckout);
+        };
+        setAuthModal({
+          open: true,
+          mode: "login",
+          prompt: "登录状态已失效，请重新登录后继续结算（已为您保留填写的收货信息）",
+        });
+      }
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+    window.addEventListener(SESSION_CLEARED_EVENT, onSessionCleared);
     return () => {
-      window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionEnded);
-      window.removeEventListener(SESSION_CLEARED_EVENT, onSessionEnded);
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+      window.removeEventListener(SESSION_CLEARED_EVENT, onSessionCleared);
     };
   }, [resetBuyerData, resetSessionUiState]);
 
@@ -168,11 +183,7 @@ export function StorefrontApp({
     if (!suppressMountResetRef.current) return;
     const savedHash = initialRawHashRef.current;
     const timer = window.setTimeout(() => {
-      if (
-        suppressMountResetRef.current &&
-        window.location.hash === "#market" &&
-        savedHash.startsWith("#market/")
-      ) {
+      if (suppressMountResetRef.current && window.location.hash === "#market" && savedHash.startsWith("#market/")) {
         replaceStorefrontHash(savedHash);
       }
       suppressMountResetRef.current = false;
@@ -182,10 +193,8 @@ export function StorefrontApp({
 
   // Sync Browser Back / Forward & direct hash edits (#market/...)
   useStorefrontLocationSync({
-    suppressMountResetRef,
-    initialRawHashRef,
-    onDismissOverlays: dismissTransientOverlays,
-    onApplyRoute: nav.applyParsedRoute,
+    suppressMountResetRef, initialRawHashRef,
+    onDismissOverlays: dismissTransientOverlays, onApplyRoute: nav.applyParsedRoute,
   });
 
   // Guard #market/buyer/* ONLY after effectiveSessionChecking finishes!
@@ -200,21 +209,13 @@ export function StorefrontApp({
       const targetTab = nav.route.buyerTab;
       pendingAfterLoginRef.current = () => openBuyerTabDirectly(targetTab);
       setAuthModal({
-        open: true,
-        mode: "login",
+        open: true, mode: "login",
         prompt: data.capabilities.clearanceEnabled
           ? "请登录会员账号后查看采购订单、议价看货与发票记录"
           : "请登录会员账号后查看采购订单与发票记录",
       });
     }
-  }, [
-    data.capabilities.clearanceEnabled,
-    effectiveSessionChecking,
-    nav.route.buyerTab,
-    nav.route.pageView,
-    openBuyerTabDirectly,
-    user,
-  ]);
+  }, [data.capabilities.clearanceEnabled, effectiveSessionChecking, nav.route.buyerTab, nav.route.pageView, openBuyerTabDirectly, user]);
 
   // 150ms debounced live keyword filtering + instant clear when empty
   useEffect(() => {
@@ -312,13 +313,10 @@ export function StorefrontApp({
         onGoHome={handleGoHome}
         onOpenCart={openCartAndRefresh}
         onOpenBuyerCenter={(tab) => nav.handleOpenBuyerCenter(tab)}
-        onOpenAuth={(mode) => {
-          pendingAfterLoginRef.current = null;
-          setAuthModal({ open: true, mode, prompt: "" });
-        }}
+        onOpenAuth={(mode) => { pendingAfterLoginRef.current = null; setAuthModal({ open: true, mode, prompt: "" }); }}
         onOpenShopApply={handleOpenShopApply}
         onSwitchWorkspace={onSwitchWorkspace}
-        onLogout={() => { dispatchFilter({ type: "CLEAR_KEYWORD" }); void onLogout(); }}
+        onLogout={() => { clearCheckoutDeliveryDraft(); dispatchFilter({ type: "CLEAR_KEYWORD" }); void onLogout(); }}
       />
 
       <StorefrontRecoveryBanner
@@ -368,10 +366,7 @@ export function StorefrontApp({
         onCheckoutWithQuote={(selections) => setCheckoutState({ selections, fromCart: false })}
         onReorder={data.handleReorder}
         onBuyerDataChanged={() => void data.refreshBuyerStats()}
-        onOpenAuth={(mode, prompt = "") => {
-          pendingAfterLoginRef.current = null;
-          setAuthModal({ open: true, mode, prompt });
-        }}
+        onOpenAuth={(mode, prompt = "") => { pendingAfterLoginRef.current = null; setAuthModal({ open: true, mode, prompt }); }}
         onOpenShopApply={handleOpenShopApply}
         onOpenCart={openCartAndRefresh}
         onQuickAddToCart={data.handleQuickAddToCart}
@@ -404,18 +399,12 @@ export function StorefrontApp({
           setCartOpen(false);
           setAuthModal({ open: true, mode: "login", prompt: "登录后即可同步进货单与阶梯批价" });
         }}
-        onCloseCheckout={() => setCheckoutState(null)}
+        onCloseCheckout={() => { clearCheckoutDeliveryDraft(); setCheckoutState(null); }}
         onListingUnavailable={() => data.handleListingUnavailable()}
-        onReturnToMarketFromCheckout={() => {
-          setCheckoutState(null);
-          nav.navigateToMarketHome();
-        }}
-        onReturnToCartFromCheckout={(message) => {
-          setCheckoutState(null);
-          openCartAndRefresh();
-          onNotify(message, "warning");
-        }}
+        onReturnToMarketFromCheckout={() => { clearCheckoutDeliveryDraft(); setCheckoutState(null); nav.navigateToMarketHome(); }}
+        onReturnToCartFromCheckout={(message) => { clearCheckoutDeliveryDraft(); setCheckoutState(null); openCartAndRefresh(); onNotify(message, "warning"); }}
         onOrderCreated={() => {
+          clearCheckoutDeliveryDraft();
           void data.refreshCatalog(false);
           void data.refreshCart();
           void data.refreshBuyerStats();
@@ -426,11 +415,7 @@ export function StorefrontApp({
           void data.refreshBuyerStats();
           data.bumpBuyerCenterRefresh();
         }}
-        onViewOrderInCenter={(orderId) => {
-          setCheckoutState(null);
-          data.bumpBuyerCenterRefresh();
-          nav.openOrderInBuyerCenter(orderId);
-        }}
+        onViewOrderInCenter={(orderId) => { clearCheckoutDeliveryDraft(); setCheckoutState(null); data.bumpBuyerCenterRefresh(); nav.openOrderInBuyerCenter(orderId); }}
         onCloseAuthModal={handleCloseAuthModal}
         onAuthSuccess={handleAuthSuccess}
         onCloseOpenShopModal={() => setOpenShopModal(false)}

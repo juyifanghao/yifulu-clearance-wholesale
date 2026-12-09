@@ -606,7 +606,7 @@ public final class WechatVerification {
             var p4 = simPayment(f, x, o4);
             x.wx().prepare(BUYER, p4.id());
             f.time.add(3600);
-            reject("ORDER_NOT_PAYABLE", () -> x.wx().simulate(BUYER, p4.id(), "SUCCESS"));
+            reject("ORDER_EXPIRED", () -> x.wx().simulate(BUYER, p4.id(), "SUCCESS"));
             reject("ORDER_NOT_PAYABLE", () -> x.port().simulatePayment(p4.merchantId(), p4.payeeRef(),
                     f.s.security.hash(p4.id()).substring(0, 32), "SUCCESS"));
             eq(f.get(PaymentOrder.class, p4.id()).state(), "PENDING");
@@ -1238,7 +1238,7 @@ public final class WechatVerification {
                 var nearOrd = f.order(offer.id(), 1);
                 var nearPay = pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(nearOrd.id(), "WECHAT"));
                 f.time.value = nearOrd.expiresAt().minusSeconds(45);
-                reject("ORDER_NOT_PAYABLE", () -> wx.prepare(BUYER, nearPay.id()));
+                reject("ORDER_EXPIRED", () -> wx.prepare(BUYER, nearPay.id()));
                 eq(f.get(PaymentOrder.class, nearPay.id()).prepayRequestedAt(), null);
 
                 // 3) Real WeChat APIv3 NOTPAY & CLOSED queries without amount field succeed in query() and closeVerified()

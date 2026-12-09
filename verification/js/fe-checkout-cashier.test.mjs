@@ -855,4 +855,232 @@ describe("CheckoutModal cashier & done step behavioral lock (W2C-07a)", () => {
     )[0];
     assert.ok(liveSyncBtn, "live WeChat sync button must remain available for WECHAT-locked order");
   });
+
+  test("Issue #409 & #413: payer note enforces maxLength=500 pre-validation before API call and new-order BANK creation locks out WeChat button", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+    const { CheckoutPaymentStep } = await moduleRunner.import(
+      "/src/pages/storefront/checkout/CheckoutPaymentStep.tsx",
+    );
+    const newOrder = makeOrder({
+      id: "ORD-NEW-409",
+      sellerType: "SELF_OPERATED",
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    let submitCalls = 0;
+
+    patchObject(t, storefrontApi, {
+      submitBankVoucher: async (orderId, _file, _note, _existing, onPaymentCreated) => {
+        submitCalls += 1;
+        onPaymentCreated?.({
+          id: "pay_ORD-NEW-409",
+          orderId,
+          merchantId: "M-SELF",
+          channel: "BANK",
+          amountCents: newOrder.totalCents,
+          state: "PENDING",
+        });
+        const err = new Error("凭证上传失败");
+        err.code = "INVALID_FILE_ENCODING";
+        throw err;
+      },
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(CheckoutPaymentStep, {
+          user: { id: "U-1", login: "buyer1", displayName: "buyer1", roles: ["BUYER"], merchants: [] },
+          initialOrder: null,
+          placedOrder: newOrder,
+          health: {
+            liveMode: false,
+            wechatPaySimulator: true,
+            wechatPayMode: "SIMULATOR",
+            bankTransfer: true,
+          },
+          shop: null,
+          fallbackSellerType: "SELF_OPERATED",
+          onShopLoaded: () => {},
+          onOrderUpdated: () => {},
+          onPaymentCompleted: () => {},
+          onViewOrderInCenter: () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    // Both WeChat and Bank are initially visible for a new self-operated order
+    assert.equal(findAll(container, (el) => el.className.includes("sf-wechat-pay-card")).length, 1);
+
+    // Expand bank voucher form
+    const toggleBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("上传电子回单"),
+    )[0];
+    assert.ok(toggleBtn);
+    await act(async () => {
+      getReactProps(toggleBtn).onClick();
+      await flushMicrotasks();
+    });
+
+    const noteInput = findAll(
+      container,
+      (el) => el.tagName === "INPUT" && el.getAttribute("placeholder")?.includes("对公汇款"),
+    )[0];
+    assert.ok(noteInput, "payer note input must render");
+    assert.equal(noteInput.getAttribute("maxlength"), "500", "payer note input must enforce maxLength=500");
+
+    // Simulate >500-char payer note + valid file -> must fail client-side BEFORE calling submitBankVoucher
+    const fileInput = findAll(
+      container,
+      (el) => el.tagName === "INPUT" && (el.type || el.getAttribute("type")) === "file",
+    )[0];
+    assert.ok(fileInput, "bank receipt file input must render");
+    const fakeFile = new File([new Uint8Array([137, 80, 78, 71])], "receipt.png", { type: "image/png" });
+    await act(async () => {
+      getReactProps(fileInput).onChange({ target: { files: [fakeFile], value: "receipt.png" } });
+      getReactProps(noteInput).onChange({ target: { value: "备".repeat(501) } });
+      await flushMicrotasks();
+    });
+    const form = findAll(container, (el) => el.tagName === "FORM")[0];
+    await act(async () => {
+      getReactProps(form).onSubmit({ preventDefault() {} });
+      await flushMicrotasks();
+    });
+    assert.equal(submitCalls, 0, "overlong payer note (>500) must be blocked before calling submitBankVoucher");
+    assert.match(container.textContent, /付款户名与转账备注不能超过 500 个字符/);
+
+    // Shorten note to <=500 chars and submit: BANK payment is created, upload fails -> WeChat card must disappear immediately!
+    await act(async () => {
+      getReactProps(noteInput).onChange({ target: { value: "合法备注" } });
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      getReactProps(form).onSubmit({ preventDefault() {} });
+      await flushMicrotasks();
+    });
+    assert.equal(submitCalls, 1);
+    assert.equal(
+      findAll(container, (el) => el.className.includes("sf-wechat-pay-card")).length,
+      0,
+      "after BANK payment creation on a new order, conflicting WeChat Pay button must immediately hide",
+    );
+    assert.ok(CheckoutModal);
+  });
+
+  test("Issue #410 & #412: expired order disables all payment/voucher buttons with inline notice, and busy payment blocks modal close", async (t) => {
+    const { container, createTrackedRoot } = installFakeDom(t);
+    const { CheckoutModal, storefrontApi } = shared;
+    const expiredOrder = makeOrder({
+      id: "ORD-EXP-410",
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    let payCalls = 0;
+
+    patchObject(t, storefrontApi, {
+      health: async () => ({
+        liveMode: false,
+        wechatPaySimulator: true,
+        wechatPayMode: "SIMULATOR",
+        bankTransfer: true,
+      }),
+      loadBuyerPayments: async () => [],
+      loadShop: async () => ({ id: "M-SELF", sellerType: "SELF_OPERATED", pickupPoints: [] }),
+      payBySimulatedWechat: async () => { payCalls += 1; },
+      submitBankVoucher: async () => { payCalls += 1; },
+    });
+
+    const root = createTrackedRoot();
+    await act(async () => {
+      root.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-1", login: "buyer1", displayName: "buyer1", roles: ["BUYER"], merchants: [] },
+          initialOrder: expiredOrder,
+          onClose: () => {},
+          onViewOrderInCenter: () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    const expiredNotice = findAll(
+      container,
+      (el) => el.getAttribute("data-testid") === "cashier-order-expired-notice",
+    )[0];
+    assert.ok(expiredNotice, "expired order must display inline expiry notice");
+    assert.match(expiredNotice.textContent, /该订单支付时效已截止，库存锁定已失效，请返回重新下单/);
+
+    const wechatBtn = findAll(container, (el) => el.className.includes("sf-btn-wechat-pay"))[0];
+    assert.equal(wechatBtn?.disabled, true, "WeChat pay button must be disabled when order is expired");
+
+    const toggleBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("上传电子回单"),
+    )[0];
+    await act(async () => {
+      getReactProps(toggleBtn).onClick();
+      await flushMicrotasks();
+    });
+    const sandboxBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.includes("一键生成模拟回单"),
+    )[0];
+    const submitVoucherBtn = findAll(
+      container,
+      (el) => el.tagName === "BUTTON" && el.textContent.trim() === "提交回单",
+    )[0];
+    assert.equal(sandboxBtn?.disabled, true, "sandbox bank voucher button must be disabled when expired");
+    assert.equal(submitVoucherBtn?.disabled, true, "bank voucher submit button must be disabled when expired");
+    assert.equal(payCalls, 0);
+
+    await act(async () => { root.unmount(); });
+
+    // Issue #412 on payment step: in-flight payment blocks backdrop click and disables × button
+    let resolveSimPay;
+    const simPayPromise = new Promise((resolve) => { resolveSimPay = resolve; });
+    let closeCalls = 0;
+    const activeOrder = makeOrder({
+      id: "ORD-ACT-412",
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    patchObject(t, storefrontApi, {
+      payBySimulatedWechat: () => simPayPromise,
+    });
+
+    const root2 = createTrackedRoot();
+    await act(async () => {
+      root2.render(
+        createElement(CheckoutModal, {
+          user: { id: "U-1", login: "buyer1", displayName: "buyer1", roles: ["BUYER"], merchants: [] },
+          initialOrder: activeOrder,
+          onClose: () => { closeCalls += 1; },
+          onViewOrderInCenter: () => {},
+          onNotify: () => {},
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    const activeWechatBtn = findAll(container, (el) => el.className.includes("sf-btn-wechat-pay"))[0];
+    await act(async () => {
+      getReactProps(activeWechatBtn).onClick();
+      await flushMicrotasks(4);
+    });
+    const closeBtn = findAll(container, (el) => el.className.includes("sf-modal-close"))[0];
+    const backdrop = findAll(container, (el) => el.className.includes("sf-modal-backdrop"))[0];
+    assert.equal(closeBtn?.disabled, true, "close button must be disabled while payment is in flight");
+    await act(async () => {
+      getReactProps(backdrop).onClick();
+      await flushMicrotasks(4);
+    });
+    assert.equal(closeCalls, 0, "backdrop click must NOT close checkout modal while payment is in flight");
+
+    await act(async () => {
+      resolveSimPay();
+      await flushMicrotasks(10);
+    });
+  });
 });

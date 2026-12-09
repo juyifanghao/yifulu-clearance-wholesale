@@ -8,6 +8,7 @@ import type {
 } from "./storefrontTypes";
 import { storefrontApi } from "./storefrontApi";
 import { CheckoutConfirmStep } from "./checkout/CheckoutConfirmStep";
+import { clearCheckoutDeliveryDraft } from "./checkout/checkoutDraftStorage";
 import { CheckoutDoneStep } from "./checkout/CheckoutDoneStep";
 import { CheckoutPaymentStep } from "./checkout/CheckoutPaymentStep";
 import { SfIcon } from "./StorefrontIcons";
@@ -25,6 +26,7 @@ export function CheckoutModal({
   onOrderCreated,
   onOrderPaid,
   onViewOrderInCenter,
+  onBusyChange,
   onNotify,
 }: {
   user: LiveUser | null;
@@ -39,6 +41,7 @@ export function CheckoutModal({
   onOrderCreated?: (order: BuyerOrder, removedCartListingIds: string[]) => void;
   onOrderPaid?: (orderId: string) => void;
   onViewOrderInCenter: (orderId: string) => void;
+  onBusyChange?: (busy: boolean) => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
   const [step, setStep] = useState<"confirm" | "pay" | "done">(
@@ -53,6 +56,7 @@ export function CheckoutModal({
   const [fallbackSellerType, setFallbackSellerType] = useState<
     string | undefined
   >(undefined);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -74,6 +78,25 @@ export function CheckoutModal({
     setShop(null);
   }, [initialOrder]);
 
+  const handleBusyChange = useCallback(
+    (next: boolean) => {
+      setBusy(next);
+      onBusyChange?.(next);
+    },
+    [onBusyChange],
+  );
+
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+
+  const handleRequestClose = useCallback(() => {
+    if (busy) {
+      onNotify("请求正在处理中，请稍候", "info");
+      return;
+    }
+    clearCheckoutDeliveryDraft();
+    onClose();
+  }, [busy, onClose, onNotify]);
+
   const handleOrderCommitted = useCallback(
     (order: BuyerOrder, removedCartListingIds: string[]) => {
       setPlacedOrder(order);
@@ -84,7 +107,7 @@ export function CheckoutModal({
   );
 
   return (
-    <div className="sf-modal-backdrop" onClick={onClose}>
+    <div className="sf-modal-backdrop" onClick={handleRequestClose}>
       <div
         className="sf-checkout-modal"
         role="dialog"
@@ -122,7 +145,8 @@ export function CheckoutModal({
           <button
             type="button"
             className="sf-modal-close"
-            onClick={onClose}
+            disabled={busy}
+            onClick={handleRequestClose}
             aria-label="关闭结算弹窗"
           >
             <SfIcon name="close" size={20} />
@@ -139,13 +163,14 @@ export function CheckoutModal({
             onShopLoaded={setShop}
             onFallbackSellerType={setFallbackSellerType}
             onMethodSync={setConfirmMethod}
-            onClose={onClose}
+            onClose={handleRequestClose}
             onCartSynced={onCartSynced}
             onListingUnavailable={onListingUnavailable}
             onReturnToMarket={onReturnToMarket}
             onReturnToCart={onReturnToCart}
             onOrderCommitted={handleOrderCommitted}
             onViewOrderInCenter={onViewOrderInCenter}
+            onBusyChange={handleBusyChange}
             onNotify={onNotify}
           />
         )}
@@ -163,6 +188,7 @@ export function CheckoutModal({
             onOrderPaid={onOrderPaid}
             onPaymentCompleted={() => setStep("done")}
             onViewOrderInCenter={onViewOrderInCenter}
+            onBusyChange={handleBusyChange}
             onNotify={onNotify}
           />
         )}
@@ -171,7 +197,7 @@ export function CheckoutModal({
           <CheckoutDoneStep
             placedOrder={placedOrder}
             onViewOrderInCenter={onViewOrderInCenter}
-            onClose={onClose}
+            onClose={handleRequestClose}
           />
         )}
       </div>

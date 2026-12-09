@@ -128,10 +128,11 @@ public final class WechatPaymentCases {
             TradeOrder order = tx.getForUpdate(TradeOrder.class, paymentPeek.orderId());
             PaymentOrder paymentOrder = tx.getForUpdate(PaymentOrder.class, paymentPeek.id());
             authorization.owner(buyer, order);
-            require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT && paymentOrder.isPending()
-                    && runtime.now().isBefore(order.expiresAt())
-                    && (simulator() || order.expiresAt().isAfter(runtime.now().plusSeconds(60))),
+            require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT && paymentOrder.isPending(),
                     TradeErrorCode.ORDER_NOT_PAYABLE);
+            require(runtime.now().isBefore(order.expiresAt())
+                    && (simulator() || order.expiresAt().isAfter(runtime.now().plusSeconds(60))),
+                    TradeErrorCode.ORDER_EXPIRED);
             UserAccount user = paymentOrder.ownerId().equals(actorUser.id())
                     ? actorUser
                     : tx.get(UserAccount.class, paymentOrder.ownerId());
@@ -171,8 +172,9 @@ public final class WechatPaymentCases {
                         && payment.isPending(), TradeErrorCode.ORDER_NOT_PAYABLE);
                 return new Target(payment, order);
             }
-            require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT && payment.isPending()
-                    && runtime.now().isBefore(order.expiresAt()), TradeErrorCode.ORDER_NOT_PAYABLE);
+            require(order.stateEnum() == TradeOrderState.PENDING_PAYMENT && payment.isPending(),
+                    TradeErrorCode.ORDER_NOT_PAYABLE);
+            require(runtime.now().isBefore(order.expiresAt()), TradeErrorCode.ORDER_EXPIRED);
             return new Target(payment, order);
         });
         PaymentOrder paymentOrder = target.payment();

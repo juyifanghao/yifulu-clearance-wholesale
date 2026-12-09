@@ -11,7 +11,7 @@ description: >
   目标黑盒契约（需可控时钟后激活）：
   (1) 买家下单预占库存（库存 available 减少，订单 state=PENDING_PAYMENT）；
   (2) 推进服务端时钟越过订单 expiresAt（reservationTtl）；
-  (3) 失败分支：超时后买家尝试支付（payment.create）被 ORDER_NOT_PAYABLE 拒绝；
+  (3) 失败分支：超时后买家尝试支付（payment.create）被 ORDER_EXPIRED 拒绝；
   (4) 管理员触发 POST /api/admin/run-jobs 执行 ReliabilityJobs.expire()；
   (5) 订单转为 CANCELLED，目录公开库存 available 完整恢复释放。
 
