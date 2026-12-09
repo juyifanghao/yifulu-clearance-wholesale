@@ -6,9 +6,9 @@ import datetime
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -380,28 +380,23 @@ def _resolve_status_classpath(root: Path = ROOT) -> str:
     if _COMPILED_FALLBACK_CP is not None:
         return _COMPILED_FALLBACK_CP
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="api-status-oracle-"))
-    sources = [
-        str(p)
-        for p in sorted(root.glob("market-*/src/main/java/**/*.java"))
-        if "/app/spring/" not in p.as_posix() and "/infrastructure/mybatis/" not in p.as_posix()
-    ] + [str(p) for p in sorted((root / "verification/java").rglob("*.java"))]
-    arg_file = tmp_dir / "sources.txt"
-    arg_file.write_text("\n".join('"' + s.replace("\\", "/") + '"' for s in sources), encoding="utf-8")
+    mvn_exe = shutil.which("mvn")
+    if not mvn_exe:
+        candidates = ("mvn.cmd", "mvn.bat", "mvn") if os.name == "nt" else ("mvn", "mvn.cmd", "mvn.bat")
+        for home_var in ("MAVEN_HOME", "M2_HOME"):
+            home = os.environ.get(home_var)
+            if not home:
+                continue
+            for candidate in candidates:
+                exe = Path(home) / "bin" / candidate
+                if exe.is_file():
+                    mvn_exe = str(exe)
+                    break
+            if mvn_exe:
+                break
+    mvn_exe = mvn_exe or "mvn"
     subprocess.run(
-        [
-            "javac",
-            "-J-Dfile.encoding=UTF-8",
-            "-J-Dsun.stdout.encoding=UTF-8",
-            "-J-Dsun.stderr.encoding=UTF-8",
-            "--release",
-            "17",
-            "-encoding",
-            "UTF-8",
-            "-d",
-            str(tmp_dir),
-            "@" + str(arg_file),
-        ],
+        [mvn_exe, "-B", "-ntp", "-T", "1C", "-pl", "market-app", "-am", "test-compile"],
         cwd=root,
         check=True,
         capture_output=True,
@@ -409,7 +404,7 @@ def _resolve_status_classpath(root: Path = ROOT) -> str:
         encoding="utf-8",
         errors="replace",
     )
-    _COMPILED_FALLBACK_CP = str(tmp_dir)
+    _COMPILED_FALLBACK_CP = os.pathsep.join(str(p) for p in maven_entries if p.is_dir())
     return _COMPILED_FALLBACK_CP
 
 
