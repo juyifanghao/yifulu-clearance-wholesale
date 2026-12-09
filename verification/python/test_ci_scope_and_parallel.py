@@ -124,7 +124,9 @@ class SuperCiWorkflowGuardTests(unittest.TestCase):
         self.assertNotIn("schedule:", nightly)
         self.assertNotIn("cron:", nightly)
         self.assertIn("workflow_dispatch:", nightly)
-        self.assertIn("verification.fuzzer", nightly)
+        self.assertIn("full-mysql-dr-and-regression:", nightly)
+        self.assertNotIn("verification.fuzzer", nightly)
+        self.assertNotIn("stateful-conservation-fuzzer", nightly)
         self.assertIn("mvn -B -ntp -T 1C -Pmysql-it clean verify", nightly)
         self.assertNotIn("self-hosted", nightly)
 
