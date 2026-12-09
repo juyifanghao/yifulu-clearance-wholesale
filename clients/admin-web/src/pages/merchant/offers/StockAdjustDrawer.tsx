@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../../../components/ui";
-import { api } from "../../../services/api";
 import type { Product } from "../../../types";
 import { formatMerchantError } from "../merchantApi";
 import {
@@ -33,7 +32,7 @@ export function StockAdjustDrawer({
     refundRestockQuota: product.refundRestockQuota ?? 0,
     replenishable: product.replenishable ?? product.mode !== "clearance",
   }));
-  const [loadingSnap, setLoadingSnap] = useState(() => api.isLive());
+  const [loadingSnap, setLoadingSnap] = useState(true);
   const [direction, setDirection] = useState<"ADD" | "SUB">("ADD");
   const [quantity, setQuantity] = useState("50");
   const [reason, setReason] = useState("新批次到货入库");
@@ -44,7 +43,6 @@ export function StockAdjustDrawer({
     direction !== "ADD" || quantity !== "50" || reason !== "新批次到货入库";
 
   useEffect(() => {
-    if (!api.isLive()) return;
     let cancelled = false;
     setLoadingSnap(true);
     loadInventoryItem(stockId)
@@ -92,18 +90,12 @@ export function StockAdjustDrawer({
     setError("");
     setBusy(true);
     try {
-      const updated = api.isLive()
-        ? await adjustMerchantStock({
-            stockId: snapshot.id,
-            expectedVersion: snapshot.version,
-            delta,
-            reason: reason.trim(),
-          })
-        : {
-            ...snapshot,
-            version: snapshot.version + 1,
-            onHand: snapshot.onHand + delta,
-          };
+      const updated = await adjustMerchantStock({
+        stockId: snapshot.id,
+        expectedVersion: snapshot.version,
+        delta,
+        reason: reason.trim(),
+      });
       await onAdjusted(updated);
     } catch (cause) {
       setError(formatMerchantError(cause, "库存调整失败"));

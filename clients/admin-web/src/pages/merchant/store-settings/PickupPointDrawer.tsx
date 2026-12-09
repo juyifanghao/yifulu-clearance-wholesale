@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../../components/ui";
-import { api } from "../../../services/api";
 import { formatMerchantError } from "../merchantApi";
 import {
   createMerchantPickupPoint,
@@ -79,47 +78,24 @@ export function PickupPointDrawer({
     setBusy(true);
     try {
       if (mode === "create") {
-        const created = api.isLive()
-          ? await createMerchantPickupPoint({
-              merchantId,
-              name: name.trim(),
-              address: address.trim(),
-              contactPhone: contactPhone.trim(),
-              businessHours: businessHours.trim(),
-            })
-          : {
-              id: `pp_${Date.now()}`,
-              version: 0,
-              merchantId,
-              name: name.trim(),
-              address: address.trim(),
-              contactPhone: contactPhone.trim(),
-              businessHours: businessHours.trim(),
-              enabled: true,
-              updatedAt: new Date().toISOString(),
-            };
+        const created = await createMerchantPickupPoint({
+          merchantId,
+          name: name.trim(),
+          address: address.trim(),
+          contactPhone: contactPhone.trim(),
+          businessHours: businessHours.trim(),
+        });
         if (!mountedRef.current) return;
         onSaved(created);
       } else if (initial) {
-        const updated = api.isLive()
-          ? await updateMerchantPickupPoint({
-              pickupPointId: initial.id,
-              name: name.trim(),
-              address: address.trim(),
-              contactPhone: contactPhone.trim(),
-              businessHours: businessHours.trim(),
-              enabled,
-            })
-          : {
-              ...initial,
-              version: initial.version + 1,
-              name: name.trim(),
-              address: address.trim(),
-              contactPhone: contactPhone.trim(),
-              businessHours: businessHours.trim(),
-              enabled,
-              updatedAt: new Date().toISOString(),
-            };
+        const updated = await updateMerchantPickupPoint({
+          pickupPointId: initial.id,
+          name: name.trim(),
+          address: address.trim(),
+          contactPhone: contactPhone.trim(),
+          businessHours: businessHours.trim(),
+          enabled,
+        });
         if (!mountedRef.current) return;
         onSaved(updated);
       }

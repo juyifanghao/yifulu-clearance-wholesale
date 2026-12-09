@@ -52,9 +52,9 @@ export function ProductGalleryUploader({
         !img.previewUrl &&
         !resolvedUrls[img.id] &&
         !api.getCachedEvidenceUrl(img.id) &&
-        !(api.isLive() && listingId && isPublished && notExpired),
+        !(listingId && isPublished && notExpired),
     );
-    if (!api.isLive() || missing.length === 0) return;
+    if (missing.length === 0) return;
 
     void Promise.all(
       missing.map(async (img) => {
@@ -83,7 +83,7 @@ export function ProductGalleryUploader({
     const cached = api.getCachedEvidenceUrl(item.id);
     if (cached) return cached;
     if (resolvedUrls[item.id]) return resolvedUrls[item.id];
-    if (api.isLive() && listingId && isPublished && notExpired) {
+    if (listingId && isPublished && notExpired) {
       return api.publicMediaUrl(listingId, item.id);
     }
     return "";

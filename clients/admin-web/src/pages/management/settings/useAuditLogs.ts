@@ -11,7 +11,6 @@ import {
 } from "../../../utils/useRequestEpoch";
 import {
   ALL_AUDIT_GROUPS,
-  DEMO_AUDIT_LOGS,
   appendUniqueAuditLogs,
   filterAuditLogs,
 } from "./settingsModel";
@@ -22,7 +21,6 @@ export interface AuditLogsPageResult {
 }
 
 export interface AuditLogsApi {
-  isLive: () => boolean;
   loadAuditLogsPage: (cursor?: string) => Promise<AuditLogsPageResult>;
 }
 
@@ -43,9 +41,7 @@ export function useAuditLogs({
   auditApi: AuditLogsApi;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
-  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>(() =>
-    auditApi.isLive() ? [] : DEMO_AUDIT_LOGS,
-  );
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditLoadingMore, setAuditLoadingMore] = useState(false);
   const [auditError, setAuditError] = useState<QueryErrorInfo | null>(null);
@@ -62,7 +58,7 @@ export function useAuditLogs({
   } = useRequestEpoch(auditScopeKey);
 
   const loadAudit = useCallback(async () => {
-    if (!isPlatform || !canReadAudit || !auditApi.isLive()) return;
+    if (!isPlatform || !canReadAudit) return;
     const { epoch } = nextAuditEpoch();
     setAuditLoading(true);
     setAuditError(null);
@@ -91,7 +87,7 @@ export function useAuditLogs({
 
   // 作用域或权限代际切换时立即清空上一操作人的日志缓存并按当前作用域重新拉取
   useEffect(() => {
-    if (!auditScopeKey || !auditApi.isLive()) return;
+    if (!auditScopeKey) return;
     setAuditLogs([]);
     setAuditNextCursor(null);
     setAuditError(null);

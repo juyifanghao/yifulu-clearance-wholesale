@@ -188,7 +188,6 @@ export function WholesaleCreateDrawer({
     if (d.images?.length) {
       const hydrated = await hydrateWholesaleDraftImages(
         d.images,
-        api.isLive(),
         fetchAuthorizedEvidenceUrl,
       );
       if (!mountedRef.current || restoreEpochRef.current !== restoreEpoch) return;
@@ -239,7 +238,6 @@ export function WholesaleCreateDrawer({
     setUploading(true);
     try {
       const { uploaded, localUrls } = await uploadWholesaleGalleryFiles(files, {
-        isLive: api.isLive(),
         uploadProductImage,
         getCachedEvidenceUrl: (id) => api.getCachedEvidenceUrl(id),
         isMounted: () => mountedRef.current,
@@ -309,7 +307,6 @@ export function WholesaleCreateDrawer({
     merchantId,
     merchantName,
     shared,
-    isLive: api.isLive(),
     isMounted: () => mountedRef.current,
     formatError: formatMerchantError,
     clearDraft: clearSavedWholesaleDraft,

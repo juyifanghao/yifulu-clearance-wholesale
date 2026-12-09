@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { nextExpiryDelayMs } from "../../../domain/clearanceValidity";
-import { api } from "../../../services/api";
-import type { Product, ToastMessage } from "../../../types";
+import type { ToastMessage } from "../../../types";
 import {
   classifyQueryError,
   useRequestEpoch,
@@ -12,7 +11,7 @@ import {
   type ClearanceLotRecord,
 } from "../api/merchantClearanceApi";
 import { formatMerchantError, isAbortError } from "../merchantApi";
-import { effectiveLotState, fallbackMockLots } from "./clearanceHelpers";
+import { effectiveLotState } from "./clearanceHelpers";
 import { appendUniqueClearanceLots } from "./clearanceLotsModel";
 
 interface ClearanceCatalogState {
@@ -25,7 +24,6 @@ interface ClearanceCatalogState {
 export interface UseClearanceLotsCatalogParams {
   effectiveMerchantId: string;
   canReadInventory: boolean;
-  products: Product[];
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
@@ -33,15 +31,12 @@ export interface UseClearanceLotsCatalogParams {
 export function useClearanceLotsCatalog({
   effectiveMerchantId,
   canReadInventory,
-  products,
   onNotify,
 }: UseClearanceLotsCatalogParams) {
   const [catalog, setCatalog] = useState<ClearanceCatalogState>(() => ({
-    lots: api.isLive()
-      ? []
-      : fallbackMockLots(products, effectiveMerchantId, canReadInventory),
+    lots: [],
     nextCursor: null,
-    loading: api.isLive(),
+    loading: true,
     loadError: null,
   }));
   const [loadingMore, setLoadingMore] = useState(false);
@@ -50,9 +45,7 @@ export function useClearanceLotsCatalog({
   const { nextEpoch, isCurrent, resetLoadMore, runLoadMore } =
     useRequestEpoch(effectiveMerchantId);
 
-  // 在线模式仅在商户或库存权限上下文变更时重置列表，避免宿主 products 引用变更卡死骨架屏
   useEffect(() => {
-    if (!api.isLive()) return;
     setCatalog({
       lots: [],
       nextCursor: null,
@@ -61,19 +54,8 @@ export function useClearanceLotsCatalog({
     });
   }, [effectiveMerchantId, canReadInventory]);
 
-  // Mock 模式随商品列表、商户或库存权限变化同步本地清仓批次数据
-  useEffect(() => {
-    if (api.isLive()) return;
-    setCatalog({
-      lots: fallbackMockLots(products, effectiveMerchantId, canReadInventory),
-      nextCursor: null,
-      loading: false,
-      loadError: null,
-    });
-  }, [effectiveMerchantId, canReadInventory, products]);
-
   const reload = useCallback(async () => {
-    if (!api.isLive() || !effectiveMerchantId) {
+    if (!effectiveMerchantId) {
       setCatalog((prev) =>
         prev.loading ? { ...prev, loading: false } : prev,
       );

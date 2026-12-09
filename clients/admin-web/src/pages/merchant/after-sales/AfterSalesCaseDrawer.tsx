@@ -23,7 +23,6 @@ export interface AfterSalesCaseDrawerProps {
   storefront: MerchantStorefrontView | null;
   canReview: boolean;
   canRefundRequest: boolean;
-  onMockMutate: (nextState: string, reasonText?: string) => void;
   onChanged: () => Promise<void>;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
@@ -35,7 +34,6 @@ export function AfterSalesCaseDrawer({
   storefront,
   canReview,
   canRefundRequest,
-  onMockMutate,
   onChanged,
   onNotify,
   onClose,
@@ -48,7 +46,6 @@ export function AfterSalesCaseDrawer({
     detail,
     canReview,
     canRefundRequest,
-    onMockMutate,
     onChanged,
     onNotify,
   });

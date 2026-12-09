@@ -28,7 +28,6 @@ import {
   INITIAL_DRAWER_STATE,
   INITIAL_FILTER_STATE,
   INITIAL_QUICK_STATE,
-  buildMockQuickPickupShipment,
   buildShipmentsByOrderMap,
   computeShippingCounts,
   createShippingWriteGate,
@@ -118,7 +117,7 @@ export function ShippingPage({
   );
 
   const reloadFulfillment = useCallback(async () => {
-    if (!api.isLive() || !effectiveMerchantId) return;
+    if (!effectiveMerchantId) return;
     const { epoch, signal } = nextEpoch();
     setData((prev) => ({ ...prev, loadError: null }));
     try {
@@ -155,7 +154,6 @@ export function ShippingPage({
   }, [reloadFulfillment]);
 
   useEffect(() => {
-    if (!api.isLive()) return;
     let active = true;
     void api.health().then((h) => { if (active) setHealth(h); }).catch(() => {});
     return () => { active = false; };
@@ -244,7 +242,6 @@ export function ShippingPage({
   } = usePickupVerificationStation({
     effectiveMerchantId,
     canVerifyPickup,
-    shipments: data.shipments,
     mergedOrders,
     manualTabEpochRef,
     getGate,
@@ -287,13 +284,8 @@ export function ShippingPage({
       });
       if (!guard.isCurrent()) return;
       syncUpdatedOrder(updated);
-      if (api.isLive()) {
-        await reloadFulfillment();
-        if (!guard.isCurrent()) return;
-      } else {
-        const mockShipment = buildMockQuickPickupShipment(order, effectiveMerchantId, active, fallbackLoc, expiresIso);
-        setData((prev) => ({ ...prev, shipments: [mockShipment, ...prev.shipments] }));
-      }
+      await reloadFulfillment();
+      if (!guard.isCurrent()) return;
       if (shouldApplyAutoTabAfterRefresh(tabEpochAtAction, manualTabEpochRef.current)) {
         applyAutoTab("PICKUP_WAIT");
       }
@@ -402,17 +394,13 @@ export function ShippingPage({
             canVerifyPickup={canVerifyPickup}
             health={health}
             onModeChange={(nextMode) => setDrawer((prev) => ({ ...prev, mode: nextMode }))}
-            onShipmentCreated={async (updated, createdMockPickup) => {
+            onShipmentCreated={async (updated) => {
               const capturedMerchant = effectiveMerchantId;
               const tabEpochAtAction = manualTabEpochRef.current;
               if (!getGate().isCurrentMerchant(capturedMerchant)) return;
               syncUpdatedOrder(updated);
-              if (api.isLive()) {
-                await reloadFulfillment();
-                if (!getGate().isCurrentMerchant(capturedMerchant)) return;
-              } else if (createdMockPickup) {
-                setData((prev) => ({ ...prev, shipments: [createdMockPickup, ...prev.shipments] }));
-              }
+              await reloadFulfillment();
+              if (!getGate().isCurrentMerchant(capturedMerchant)) return;
               if (shouldApplyAutoTabAfterRefresh(tabEpochAtAction, manualTabEpochRef.current)) {
                 applyAutoTab(
                   updated.delivery === "自提" ? "PICKUP_WAIT" : tabForOrder(updated),
@@ -420,17 +408,10 @@ export function ShippingPage({
               }
               setDrawer((prev) => ({ ...prev, mode: "detail" }));
             }}
-            onShipmentUpdated={async (corrected) => {
+            onShipmentUpdated={async () => {
               const capturedMerchant = effectiveMerchantId;
               if (!getGate().isCurrentMerchant(capturedMerchant)) return;
-              if (api.isLive()) {
-                await reloadFulfillment();
-              } else {
-                setData((prev) => ({
-                  ...prev,
-                  shipments: prev.shipments.map((s) => (s.id === corrected.id ? corrected : s)),
-                }));
-              }
+              await reloadFulfillment();
             }}
             onPickupLookup={(shipment, code) => handleStationLookup(code, shipment)}
             onNotify={onNotify}

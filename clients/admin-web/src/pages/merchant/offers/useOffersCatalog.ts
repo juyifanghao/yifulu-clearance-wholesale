@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../../../services/api";
 import type { Product, ToastMessage } from "../../../types";
 import type { InventorySnapshot } from "../api/merchantListingApi";
 import {
@@ -35,7 +34,7 @@ export interface CatalogSnapshotState {
 const createInitialCatalogState = (): CatalogSnapshotState => ({
   liveItems: [],
   catalogLoaded: false,
-  catalogLoading: api.isLive(),
+  catalogLoading: true,
   nextCursor: null,
   loadError: null,
   offerDetails: new Map(),
@@ -84,7 +83,7 @@ export function useOffersCatalog({
   }, [effectiveMerchantId]);
 
   const reloadCatalog = useCallback(async () => {
-    if (!api.isLive() || !effectiveMerchantId) {
+    if (!effectiveMerchantId) {
       setCatalog((prev) => ({ ...prev, catalogLoading: false }));
       return;
     }
@@ -186,7 +185,6 @@ export function useOffersCatalog({
   const wholesale = useMemo(
     () =>
       mergeWholesaleCatalogItems(products, catalog.liveItems, {
-        isLive: api.isLive(),
         catalogLoaded: catalog.catalogLoaded,
       }),
     [products, catalog.catalogLoaded, catalog.liveItems],
@@ -202,7 +200,6 @@ export function useOffersCatalog({
     (product: Product): boolean =>
       hasOfferInventoryAccess(product, {
         canReadInventory,
-        isLive: api.isLive(),
         inventoryKnownIds: catalog.inventoryKnownIds,
       }),
     [canReadInventory, catalog.inventoryKnownIds],

@@ -24,7 +24,7 @@ export function EvidenceImage({
   });
   const [loading, setLoading] = useState<boolean>(() => {
     if (directUrl || api.getCachedEvidenceUrl(evidenceId)) return false;
-    return Boolean(evidenceId && api.isLive());
+    return Boolean(evidenceId);
   });
   const [failed, setFailed] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
@@ -42,7 +42,7 @@ export function EvidenceImage({
       setLoading(false);
       return;
     }
-    if (!evidenceId || !api.isLive()) {
+    if (!evidenceId) {
       setResolvedUrl("");
       setLoading(false);
       return;
@@ -115,7 +115,7 @@ export function EvidenceImage({
           <div className="evidence-fallback">
             <Icon name="shield" size={20} />
             <div>
-              <b>{api.isLive() ? "凭证文件暂无法直接预览" : "演示档案凭证已登记"}</b>
+              <b>凭证文件暂无法直接预览</b>
               {evidenceId && (
                 <small>
                   凭证编号 <CopyId id={evidenceId} />

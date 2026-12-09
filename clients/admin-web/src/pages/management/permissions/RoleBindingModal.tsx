@@ -79,13 +79,11 @@ export function RoleBindingModal({
     setBindBusy(true);
     setBindError("");
     try {
-      if (api.isLive()) {
-        await api.runCommand("role.binding", {
-          userId: targetUser, roleId: targetRole, scopeType: bindScopeType,
-          scopeId: effectiveScopeId, enabled: true,
-        });
-        await onSaved();
-      }
+      await api.runCommand("role.binding", {
+        userId: targetUser, roleId: targetRole, scopeType: bindScopeType,
+        scopeId: effectiveScopeId, enabled: true,
+      });
+      await onSaved();
       const rObj = roleById.get(targetRole);
       const rName = rObj ? (ROLE_CODE_LABEL[rObj.code] ?? rObj.name) : shortId(targetRole, 6);
       const targetLabel = formatMemberTargetLabel(targetUser, memberAccountIndex);

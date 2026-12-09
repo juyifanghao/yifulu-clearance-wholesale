@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
 import type { AccessContext } from "../../../domain/accessControl";
-import { api } from "../../../services/api";
 import type {
   AfterSalesItem,
   DashboardSummary,
@@ -63,26 +62,20 @@ export function useMerchantDashboardData({
   onWindowChange,
   onRefresh,
 }: UseMerchantDashboardDataParams): UseMerchantDashboardDataResult {
-  const [demoRange, setDemoRange] = useState<TrendRange>(7);
   const [refreshedAt, setRefreshedAt] = useState<string>(() =>
     formatMerchantRefreshTime(),
   );
   const [refreshError, setRefreshError] = useState<QueryErrorInfo | null>(null);
 
-  const live = api.isLive();
-  const range: TrendRange = live ? (windowValue === "30d" ? 30 : 7) : demoRange;
-  const scopeKey = `${live ? "live" : "demo"}:${summary?.merchantId ?? merchantName ?? "merchant"}`;
+  const range: TrendRange = windowValue === "30d" ? 30 : 7;
+  const scopeKey = `live:${summary?.merchantId ?? merchantName ?? "merchant"}`;
   const requestEpoch = useRequestEpoch(scopeKey);
 
   const setRange = useCallback(
     (days: TrendRange) => {
-      if (live) {
-        onWindowChange?.(days === 30 ? "30d" : "7d");
-      } else {
-        setDemoRange(days);
-      }
+      onWindowChange?.(days === 30 ? "30d" : "7d");
     },
-    [live, onWindowChange],
+    [onWindowChange],
   );
 
   const handleRefresh = useCallback(() => {
@@ -108,7 +101,6 @@ export function useMerchantDashboardData({
         afterSales,
         summary,
         access,
-        live,
         range,
         windowValue,
         hasMoreProducts,
@@ -121,7 +113,6 @@ export function useMerchantDashboardData({
       afterSales,
       summary,
       access,
-      live,
       range,
       windowValue,
       hasMoreProducts,

@@ -51,32 +51,15 @@ export function useWorkspacePagedResources({
 }: UseWorkspacePagedResourcesParams) {
   const { workspaceEpochRef, dashboardRefreshSeqRef, productsRef } = refs;
   const {
-    setMerchantList, setProducts, setDemoMerchantName, setOrderList, setQuoteList,
+    setMerchantList, setProducts, setOrderList, setQuoteList,
     setAfterSalesList, setDashboardSummary, setShopInfo, setNextCursors,
     setLoadingMoreKey, setWorkspaceLoadError, setLiveLoading,
   } = setters;
-
-  useEffect(() => {
-    if (api.isLive()) return;
-    let cancelled = false;
-    void import("../../mock").then((m) => {
-      if (cancelled) return;
-      setProducts(m.initialProducts);
-      setMerchantList(m.merchants);
-      setOrderList(m.orders);
-      setQuoteList(m.quotes);
-      if (m.merchants[0]?.name) setDemoMerchantName(m.merchants[0].name);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [setDemoMerchantName, setMerchantList, setOrderList, setProducts, setQuoteList]);
 
   const redirect = useEffectEvent(onRedirect);
   const notifyLoadError = useEffectEvent(notify);
 
   useEffect(() => {
-    if (!api.isLive()) return;
     if (sessionChecking || !liveUser || workspace === "buyer") {
       clearLiveDatasets();
       setLiveLoading(false);
@@ -210,7 +193,7 @@ export function useWorkspacePagedResources({
   const handleLoadMoreResource = useCallback(
     async (key: PagedResourceKey) => {
       const cursor = nextCursors[key];
-      if (!cursor || loadingMoreKey || !api.isLive() || !liveUser) return;
+      if (!cursor || loadingMoreKey || !liveUser) return;
       const reqEpoch = workspaceEpochRef.current;
       const isPlatform = workspace === "platform";
       const scope = isPlatform ? "platform" : "merchant";

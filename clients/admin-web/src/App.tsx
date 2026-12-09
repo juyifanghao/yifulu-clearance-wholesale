@@ -12,7 +12,6 @@ import { MerchantWorkspaceContent } from "./app/MerchantWorkspaceContent";
 import { PlatformWorkspaceContent } from "./app/PlatformWorkspaceContent";
 import { useRuntimeHealth } from "./app/useRuntimeHealth";
 import {
-  BuyerApp,
   MerchantDashboardPage,
   SupplierPortalPage,
   WorkspaceLoadingFallback,
@@ -25,7 +24,6 @@ import { isOrderPaidActive } from "./domain/orderModel";
 import { computeAvailableWorkspaces, useConsoleSession, useConsoleSessionExpiry } from "./hooks/useConsoleSession";
 import { useConsoleToasts } from "./hooks/useConsoleToasts";
 import { useWorkspaceDatasets } from "./hooks/useWorkspaceDatasets";
-import { api } from "./services/api";
 import { shouldNotifySessionExpired } from "./services/sessionGuard";
 import type { LiveUser, PlatformSection, SearchSeed, Workspace } from "./types";
 
@@ -34,7 +32,7 @@ const StorefrontApp = lazy(() =>
 );
 
 const syncHashForWorkspace = (targetWorkspace: Workspace) => {
-  const nextHash = resolveSyncedHash(targetWorkspace, window.location.hash, api.isLive());
+  const nextHash = resolveSyncedHash(targetWorkspace, window.location.hash);
   if (nextHash !== null) window.history.replaceState(null, "", nextHash);
 };
 
@@ -46,9 +44,7 @@ export default function App() {
     () => sectionFromHash(window.location.hash) ?? "dashboard",
   );
   const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
-  const [pcStorefrontEnabled, setPcStorefrontEnabled] = useState<boolean>(
-    () => !api.isLive(),
-  );
+  const [pcStorefrontEnabled, setPcStorefrontEnabled] = useState<boolean>(false);
   const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
   const { healthChecking, allowedSellerTypes } = useRuntimeHealth(setPcStorefrontEnabled);
   const { toastMessages, notify } = useConsoleToasts();
@@ -57,12 +53,12 @@ export default function App() {
     sessionChecking, availableWorkspaces, logout, resetSession,
   } = useConsoleSession(pcStorefrontEnabled);
   const access = useMemo(() => resolveAccessContext({
-    isLive: api.isLive(), sessionChecking, workspace, liveUser, currentMerchant,
+    sessionChecking, workspace, liveUser, currentMerchant,
   }), [sessionChecking, workspace, liveUser, currentMerchant]);
 
   useEffect(() => {
-    if (api.isLive() && healthChecking && workspace === "buyer") return;
-    if (api.isLive() && !pcStorefrontEnabled && workspace === "buyer") {
+    if (healthChecking && workspace === "buyer") return;
+    if (!pcStorefrontEnabled && workspace === "buyer") {
       const fallback = resolveBackofficeFallbackWorkspace(liveUser);
       syncHashForWorkspace(fallback);
       setWorkspace(fallback);
@@ -75,7 +71,7 @@ export default function App() {
     const onHashChange = () => {
       const rawHash = window.location.hash;
       const next = workspaceFromHash(rawHash);
-      if (api.isLive() && !healthChecking && !pcStorefrontEnabled && next === "buyer") {
+      if (!healthChecking && !pcStorefrontEnabled && next === "buyer") {
         const fallback = resolveBackofficeFallbackWorkspace(liveUser);
         syncHashForWorkspace(fallback);
         setWorkspace(fallback);
@@ -97,7 +93,7 @@ export default function App() {
 
   const {
     merchantList, products, orderList, quoteList, afterSalesList, dashboardSummary,
-    shopInfo, setShopInfo, demoMerchantName, nextCursors, loadingMoreKey,
+    shopInfo, setShopInfo, nextCursors, loadingMoreKey,
     workspaceLoadError, liveLoading, clearLiveDatasets, bumpWorkspaceEpoch,
     retryWorkspaceLoad, handleLoadMoreResource, refreshMerchantProducts, refreshMerchantAfterSales,
     saveProduct, updateStatus, updateQuote, updateOrder, updateMerchant, updateProduct,
@@ -121,10 +117,10 @@ export default function App() {
     const effectiveUser = userOverride !== undefined ? userOverride : liveUser;
     const effectiveWorkspaces =
       userOverride !== undefined
-        ? computeAvailableWorkspaces(api.isLive(), pcStorefrontEnabled, effectiveUser)
+        ? computeAvailableWorkspaces(pcStorefrontEnabled, effectiveUser)
         : availableWorkspaces;
     const decision = resolveWorkspaceSwitchDecision({
-      next, isLive: api.isLive(), pcStorefrontEnabled,
+      next, pcStorefrontEnabled,
       liveUser: effectiveUser, availableWorkspaces: effectiveWorkspaces,
     });
     if (decision.action === "deny") {
@@ -159,7 +155,7 @@ export default function App() {
     bumpWorkspaceEpoch();
     return logout(() => {
       clearLiveDatasets();
-      onRedirect(api.isLive() && !pcStorefrontEnabled ? "platform" : "buyer");
+      onRedirect(!pcStorefrontEnabled ? "platform" : "buyer");
       notify("已安全退出登录", "info");
     });
   }, [bumpWorkspaceEpoch, clearLiveDatasets, logout, notify, onRedirect, pcStorefrontEnabled]);
@@ -193,7 +189,6 @@ export default function App() {
   }, [bumpWorkspaceEpoch, setLiveUser, setSelectedMerchantId]);
 
   const enrichedMerchants = useMemo(() => {
-    if (!api.isLive()) return merchantList;
     return merchantList.map((merchant) => {
       const mProducts = products.filter((item) => item.merchantId === merchant.id);
       const publishedCount = mProducts.filter((item) => item.status === "PUBLISHED").length;
@@ -211,8 +206,8 @@ export default function App() {
     });
   }, [merchantList, products, orderList]);
 
-  if (api.isLive() && workspace === "buyer" && healthChecking) return <WorkspaceLoadingFallback />;
-  if (api.isLive() && workspace === "buyer" && pcStorefrontEnabled) {
+  if (workspace === "buyer" && healthChecking) return <WorkspaceLoadingFallback />;
+  if (workspace === "buyer" && pcStorefrontEnabled) {
     return (
       <>
         <Suspense fallback={<WorkspaceLoadingFallback />}>
@@ -225,8 +220,8 @@ export default function App() {
       </>
     );
   }
-  if (api.isLive() && sessionChecking) return <WorkspaceLoadingFallback />;
-  if (api.isLive() && (!liveUser || needsBackofficeOnboarding(liveUser))) {
+  if (sessionChecking) return <WorkspaceLoadingFallback />;
+  if (!liveUser || needsBackofficeOnboarding(liveUser)) {
     return (
       <AppAuthGate
         mode={liveUser ? "onboarding" : "login"} liveUser={liveUser}
@@ -237,23 +232,21 @@ export default function App() {
       />
     );
   }
-  if (api.isLive() && liveLoading) return <WorkspaceLoadingFallback />;
+  if (liveLoading) return <WorkspaceLoadingFallback />;
 
   const isPlatform = workspace === "platform";
   const identity = resolveWorkspaceIdentity({
-    isLive: api.isLive(), isPlatform, liveUser, currentMerchant, shopInfo, demoMerchantName,
+    isPlatform, liveUser, currentMerchant, shopInfo,
   });
   const merchantProducts = products.filter((p) => p.merchantId === identity.merchantId);
   const pendingOrderCount = resolvePendingOrderCount({ isPlatform, orderList, dashboardSummary });
-  const liveLogout = api.isLive() ? () => void handleLogout() : undefined;
+  const liveLogout = () => void handleLogout();
 
   return (
     <>
       <div className="app-root" key={workspaceScopeKey}>
         <Suspense fallback={<WorkspaceLoadingFallback />}>
-          {!api.isLive() && workspace === "buyer" ? (
-            <BuyerApp products={products} onWorkspaceChange={changeWorkspace} onNotify={notify} />
-          ) : workspace === "supplier" && liveUser ? (
+          {workspace === "supplier" && liveUser ? (
             <SupplierPortalPage
               key={workspaceScopeKey} liveUser={liveUser} availableWorkspaces={availableWorkspaces}
               onWorkspaceChange={changeWorkspace} onLogout={liveLogout} onNotify={notify}
@@ -289,7 +282,7 @@ export default function App() {
               shopInfo={shopInfo} searchSeed={searchSeed} nextCursors={nextCursors}
               loadingMoreKey={loadingMoreKey} workspaceLoadError={workspaceLoadError}
               availableWorkspaces={availableWorkspaces} onSelectMerchant={handleSelectMerchant}
-              onMerchantResubmitted={api.isLive() ? handleMerchantResubmitted : undefined}
+              onMerchantResubmitted={handleMerchantResubmitted}
               onWorkspaceChange={changeWorkspace} onSectionChange={setSection}
               onDashboardWindowChange={setDashboardWindow} onLogout={liveLogout}
               onRetryLoad={retryWorkspaceLoad} onLoadMoreResource={(k) => void handleLoadMoreResource(k)}

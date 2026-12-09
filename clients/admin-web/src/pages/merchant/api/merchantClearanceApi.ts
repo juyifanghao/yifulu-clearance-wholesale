@@ -78,7 +78,7 @@ export async function loadMerchantClearanceLotsPage(
     signal?: AbortSignal;
   },
 ): Promise<PagedResult<ClearanceLotRecord>> {
-  if (!api.isLive() || !merchantId) {
+  if (!merchantId) {
     return { items: [], nextCursor: null };
   }
   const canReadInventory = options?.canReadInventory !== false;
@@ -191,7 +191,6 @@ export async function loadMerchantClearanceLotsPage(
           !lot.expiresAt ||
           new Date(String(lot.expiresAt)).getTime() > Date.now();
         if (
-          api.isLive() &&
           lid &&
           String(listing.state) === "PUBLISHED" &&
           merchantActive &&
@@ -269,39 +268,6 @@ export async function loadMerchantAppointments(
     signal?: AbortSignal;
   },
 ): Promise<PagedResult<MerchantAppointmentItem>> {
-  if (!api.isLive()) {
-    return {
-      items: [
-        {
-          id: "apt_demo_01",
-          version: 0,
-          ownerId: "buyer_demo_01",
-          buyerDisplay: "采购商 #DEMO01 · 138****8810",
-          merchantId,
-          lotId: "lot_demo_01",
-          lotTitle: "门店撤场立式双门商用冷柜整批清仓",
-          requestedAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
-          message: "林主管 13800138810，希望现场通电测试压缩机并核对台数",
-          state: "REQUESTED",
-          reply: "",
-        },
-        {
-          id: "apt_demo_02",
-          version: 1,
-          ownerId: "buyer_demo_02",
-          buyerDisplay: "采购商 #DEMO02 · 139****6620",
-          merchantId,
-          lotId: "lot_demo_02",
-          lotTitle: "重型仓储货架 2米加厚层板尾货批次",
-          requestedAt: new Date(Date.now() + 48 * 3600_000).toISOString(),
-          message: "自带货车现场看货，合适当场拍下自提",
-          state: "ACCEPTED",
-          reply: "已安排仓管接待，请携带身份证件准时到场",
-        },
-      ],
-      nextCursor: null,
-    };
-  }
   if (!merchantId) return { items: [], nextCursor: null };
   const page = await merchantQueryPage<CommandResponsesAppointment>({
     view: "appointments",

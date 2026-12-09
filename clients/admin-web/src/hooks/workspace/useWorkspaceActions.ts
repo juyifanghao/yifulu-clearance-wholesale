@@ -49,7 +49,7 @@ export function useWorkspaceActions({
   const refreshDashboardSummary = useCallback(() => {
     if (workspaceScopeKeyRef.current !== workspaceScopeKey) return;
     const target = resolveDashboardRefreshTarget({
-      isLive: api.isLive(), hasLiveUser: Boolean(liveUser), sessionChecking,
+      hasLiveUser: Boolean(liveUser), sessionChecking,
       workspace, merchantId: currentMerchant?.id, access,
     });
     if (!target) return;
@@ -73,14 +73,12 @@ export function useWorkspaceActions({
       if (workspaceScopeKeyRef.current !== workspaceScopeKey) return;
       productsRef.current = [product, ...productsRef.current];
       setProducts((items) => [product, ...items]);
-      if (api.isLive()) {
-        dashboardRefreshSeqRef.current += 1;
-        setDashboardSummary((cur) =>
-          reconcileMerchantLowStockOnCreate({ summary: cur, createdProduct: product }),
-        );
-        refreshDashboardSummary();
-      }
-      notify(api.isLive() ? "商品已提交，等待平台审核" : "商品已保存，提交后等待平台审核", "success");
+      dashboardRefreshSeqRef.current += 1;
+      setDashboardSummary((cur) =>
+        reconcileMerchantLowStockOnCreate({ summary: cur, createdProduct: product }),
+      );
+      refreshDashboardSummary();
+      notify("商品已提交，等待平台审核", "success");
     },
     [
       workspaceScopeKey, workspaceScopeKeyRef, productsRef, dashboardRefreshSeqRef,
@@ -128,13 +126,11 @@ export function useWorkspaceActions({
       const previousProduct = productsRef.current.find((item) => item.id === updated.id);
       productsRef.current = replaceById(productsRef.current, updated);
       setProducts((items) => replaceById(items, updated));
-      if (api.isLive()) {
-        dashboardRefreshSeqRef.current += 1;
-        setDashboardSummary((cur) =>
-          reconcileMerchantLowStockSummary({ summary: cur, previousProduct, updatedProduct: updated }),
-        );
-        refreshDashboardSummary();
-      }
+      dashboardRefreshSeqRef.current += 1;
+      setDashboardSummary((cur) =>
+        reconcileMerchantLowStockSummary({ summary: cur, previousProduct, updatedProduct: updated }),
+      );
+      refreshDashboardSummary();
     },
     [
       workspaceScopeKey, workspaceScopeKeyRef, productsRef, dashboardRefreshSeqRef,
@@ -160,7 +156,7 @@ export function useWorkspaceActions({
   }, [setAfterSalesList]);
 
   const syncAfterFinanceAction = useCallback(() => {
-    if (!api.isLive() || !liveUser) return;
+    if (!liveUser) return;
     const reqEpoch = workspaceEpochRef.current;
     if (access.kind !== "authenticated" || access.scope !== "platform") return;
     if (canReadWorkspaceResource(access, "orders")) {
@@ -196,7 +192,7 @@ export function useWorkspaceActions({
   const canReadMerchantInv = canReadWorkspaceResource(access, "inventory");
 
   const refreshMerchantProducts = useCallback(async () => {
-    if (!api.isLive() || !currentMerchant?.id) return;
+    if (!currentMerchant?.id) return;
     const reqEpoch = workspaceEpochRef.current;
     try {
       const refreshed = await api.loadProductsPage("merchant", currentMerchant.id, merchantList, canReadMerchantInv);
@@ -211,7 +207,7 @@ export function useWorkspaceActions({
   }, [currentMerchant, merchantList, canReadMerchantInv, workspaceEpochRef, productsRef, setProducts, setNextCursors, refreshDashboardSummary]);
 
   const refreshMerchantAfterSales = useCallback(async () => {
-    if (!api.isLive() || !currentMerchant?.id) return;
+    if (!currentMerchant?.id) return;
     const reqEpoch = workspaceEpochRef.current;
     try {
       const refreshed = await api.loadAfterSalesPage("merchant", currentMerchant.id);

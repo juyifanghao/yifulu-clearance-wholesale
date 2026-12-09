@@ -2,7 +2,6 @@ import { formatShanghaiDate } from "../../../domain/dateTime";
 import {
   getOrderStatusTone,
   getShippingBucket,
-  orderStatusLabel,
   resolveOrderStatusCode,
 } from "../../../domain/orderModel";
 import type { Order, OrderLineItem, Product } from "../../../types";
@@ -107,33 +106,6 @@ export const exportOrders = (orders: Order[]) => {
     headers,
     rows,
   );
-};
-
-export const applyMockPickupDelta = (
-  order: Order,
-  deltaByLine: Record<string, number>,
-): Order => {
-  const lines = (order.lines ?? []).map((line) => {
-    const delta = deltaByLine[line.id] ?? 0;
-    const nextReceived = Math.min(line.quantity, line.received + delta);
-    return {
-      ...line,
-      received: nextReceived,
-    };
-  });
-  const totalQty = lines.reduce((sum, l) => sum + l.quantity, 0);
-  const shippedQty = lines.reduce((sum, l) => sum + l.shipped, 0);
-  const receivedQty = lines.reduce((sum, l) => sum + l.received, 0);
-  const completed = totalQty > 0 && receivedQty >= totalQty;
-  const statusCode = completed ? "COMPLETED" : shippedQty < totalQty ? "PARTIALLY_SHIPPED" : "SHIPPED";
-  return {
-    ...order,
-    lines,
-    state: completed ? "COMPLETED" : "ACTIVE",
-    statusCode,
-    status: orderStatusLabel(statusCode),
-    version: (order.version ?? 0) + 1,
-  };
 };
 
 export const shouldApplyAutoTabAfterRefresh = (

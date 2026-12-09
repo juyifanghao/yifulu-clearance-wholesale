@@ -4,10 +4,8 @@ import {
   classifyQueryError,
   type QueryErrorInfo,
 } from "../../../utils/useRequestEpoch";
-import { DEMO_HEALTH_STATUS } from "./settingsModel";
 
 export interface PlatformHealthApi {
-  isLive: () => boolean;
   health: () => Promise<HealthStatus>;
 }
 
@@ -27,11 +25,6 @@ export function usePlatformHealth({
 
   const loadHealthStatus = useCallback(async () => {
     if (!isPlatform) return;
-    if (!healthApi.isLive()) {
-      setHealth(DEMO_HEALTH_STATUS);
-      setHealthError(null);
-      return;
-    }
     setHealthLoading(true);
     setHealthError(null);
     try {

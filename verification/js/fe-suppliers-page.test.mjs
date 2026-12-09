@@ -817,7 +817,37 @@ test("W2C-04-fix RED/GREEN: synchronous re-entry guard prevents duplicate key ro
 
 test("W2C-04-fix RED/GREEN: SupplierApiKeyModal clears copy-feedback timer on unmount and rapid re-copy", async (t) => {
   const dom = createMiniDomEnv(t);
-  t.mock.method(api, "isLive", () => false);
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const href = String(url);
+    if (href.includes("view=suppliers")) {
+      return Response.json({
+        data: {
+          items: [
+            {
+              id: "sup_timer_1",
+              version: 1,
+              merchantId: "m_sup_1",
+              name: "定时清理测试厂",
+              state: "ACTIVE",
+              memberUserIds: [],
+              apiKeyPrefix: "sk_old",
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    }
+    if (href.includes("/api/suppliers/sup_timer_1/api-key")) {
+      return Response.json({
+        data: {
+          supplierId: "sup_timer_1",
+          apiKey: "sk_sup_live_timer_123",
+          apiKeyPrefix: "sk_new",
+        },
+      });
+    }
+    return Response.json({ data: { items: [], nextCursor: null } });
+  });
 
   const timers = new Map();
   let seq = 0;
@@ -855,7 +885,7 @@ test("W2C-04-fix RED/GREEN: SupplierApiKeyModal clears copy-feedback timer on un
       el.tagName === "BUTTON" &&
       (el.textContent.trim() === "轮换密钥" || el.textContent.trim() === "签发密钥"),
   )[0];
-  assert.ok(rotateBtn, "expected rotate/issue key button in mock mode");
+  assert.ok(rotateBtn, "expected rotate/issue key button");
   await act(async () => {
     await dom.reactProps(rotateBtn).onClick();
   });
@@ -1028,14 +1058,6 @@ test("Issues #319/#321 Part 2: formatTrackingSummary and SupplierReconciliationT
     OPS_MANUAL: "运营补录",
     E_WAYBILL: "电子面单",
   });
-  const helpersSrc = fs.readFileSync(
-    path.join(srcRoot, "pages/merchant/suppliers/supplierHelpers.ts"),
-    "utf8",
-  );
-  assert.ok(
-    helpersSrc.includes('row.trackingSummary ?? "",'),
-    "exportOfflineReconciliationCsv must preserve raw trackingSummary parity with backend live CSV",
-  );
 
   const html = renderToStaticMarkup(
     React.createElement(SupplierReconciliationTab, {

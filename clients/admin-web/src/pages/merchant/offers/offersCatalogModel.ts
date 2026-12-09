@@ -55,11 +55,8 @@ export const CLOSED_OFFERS_OVERLAY: OffersOverlayState = { kind: "none" };
 export function mergeWholesaleCatalogItems(
   propProducts: ReadonlyArray<Product>,
   liveItems: ReadonlyArray<Product>,
-  options: { isLive: boolean; catalogLoaded: boolean },
+  options: { catalogLoaded: boolean },
 ): Product[] {
-  if (!options.isLive) {
-    return propProducts.filter((product) => product.mode === "wholesale");
-  }
   if (!options.catalogLoaded) {
     return [];
   }
@@ -102,12 +99,10 @@ export function hasOfferInventoryAccess(
   product: Pick<Product, "id" | "offerId">,
   options: {
     canReadInventory: boolean;
-    isLive: boolean;
     inventoryKnownIds: ReadonlySet<string>;
   },
 ): boolean {
   if (!options.canReadInventory) return false;
-  if (!options.isLive) return true;
   return (
     options.inventoryKnownIds.has(product.id) ||
     Boolean(product.offerId && options.inventoryKnownIds.has(product.offerId))

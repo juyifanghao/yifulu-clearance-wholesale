@@ -43,48 +43,12 @@ export interface FinanceTotalsSummary {
   netPaidCents?: number;
 }
 
-const MOCK_PAYMENTS: PlatformPaymentItem[] = [
-  {
-    id: "pay_demo_001",
-    version: 0,
-    ownerId: "usr_buyer_demo",
-    merchantId: "m-001",
-    orderId: "ord_demo_001",
-    channel: "TEST",
-    payeeRef: "mch_payee_001",
-    amountCents: 30500,
-    state: "PENDING",
-    providerTradeNo: null,
-    paidAt: null,
-    refundedCents: 0,
-  },
-];
-
-const MOCK_REFUNDS: PlatformRefundItem[] = [
-  {
-    id: "refund_demo_001",
-    version: 0,
-    ownerId: "usr_buyer_demo",
-    merchantId: "m-001",
-    orderId: "ord_demo_002",
-    paymentId: "pay_demo_001",
-    afterSalesId: "as_demo_001",
-    amountCents: 15000,
-    state: "REQUESTED",
-    providerRefundNo: null,
-    confirmedAt: null,
-    providerRefundedAt: null,
-  },
-];
-
-export const createInitialFinanceDataset = (
-  isLive: boolean,
-): FinanceDatasetState => ({
+export const createInitialFinanceDataset = (): FinanceDatasetState => ({
   overview: null,
   health: null,
-  payments: isLive ? [] : MOCK_PAYMENTS,
+  payments: [],
   vouchers: [],
-  refunds: isLive ? [] : MOCK_REFUNDS,
+  refunds: [],
   reconciliations: [],
   invoices: [],
   wechatShippings: [],
@@ -133,26 +97,9 @@ export function buildLatestVoucherByPayment(
 }
 
 export function computeFinanceTotals(
-  isLive: boolean,
   overview: DashboardSummary | null,
-  payments: PlatformPaymentItem[],
-  refunds: PlatformRefundItem[],
 ): FinanceTotalsSummary | null {
-  if (isLive) return overview;
-  return {
-    pendingPayments: payments.filter((p) => p.state === "PENDING").length,
-    pendingRefunds: refunds.filter((r) => r.state === "REQUESTED").length,
-    pendingInvoices: 0,
-    pendingRedFlushVerifications: 0,
-    reconciliationMismatches: 0,
-    confirmedPaymentCents: payments
-      .filter((p) => p.state === "SUCCEEDED")
-      .reduce((sum, p) => sum + p.amountCents, 0),
-    refundedCents: refunds
-      .filter((r) => r.state === "SUCCEEDED")
-      .reduce((sum, r) => sum + r.amountCents, 0),
-    netPaidCents: undefined,
-  };
+  return overview;
 }
 
 export function filterFinanceViews({

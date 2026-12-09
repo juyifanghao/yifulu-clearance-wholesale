@@ -42,7 +42,6 @@ export function createClearanceBlobRegistry(): ClearanceBlobRegistry {
 export async function uploadClearanceGalleryFiles(
   files: File[],
   options: {
-    mockPrefix: string;
     isMounted: () => boolean;
     registry: ClearanceBlobRegistry;
   },
@@ -55,9 +54,7 @@ export async function uploadClearanceGalleryFiles(
         for (const url of batchUrls) options.registry.revoke(url);
         return null;
       }
-      const id = api.isLive()
-        ? await uploadProductImage(file)
-        : `${options.mockPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const id = await uploadProductImage(file);
       if (!options.isMounted()) {
         for (const url of batchUrls) options.registry.revoke(url);
         return null;

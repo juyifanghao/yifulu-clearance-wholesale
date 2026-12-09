@@ -5,7 +5,6 @@ import {
   hasPermission,
   type AccessContext,
 } from "../../domain/accessControl";
-import { api } from "../../services/api";
 import type { Product, ToastMessage } from "../../types";
 import { InventoryAdjustModal } from "./inventory/InventoryAdjustModal";
 import {
@@ -46,7 +45,7 @@ export function InventoryPage({
   });
 
   const canAdjust = hasPermission(access, "merchant.inventory.adjust");
-  const warningLine = resolveInventoryWarningLine(api.isLive());
+  const warningLine = resolveInventoryWarningLine();
   const visible = filterInventoryProducts(products, {
     modeTab,
     query,

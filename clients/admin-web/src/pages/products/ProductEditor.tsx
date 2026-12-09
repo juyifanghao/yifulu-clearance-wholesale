@@ -28,7 +28,6 @@ export function ProductEditor({
     priceCents,
     fieldError,
     isDirty,
-    isLive,
     nextStep,
     prevStep,
     setField,
@@ -71,13 +70,7 @@ export function ProductEditor({
                 onClick={() => void submit()}
                 disabled={!!fieldError || state.busy}
               >
-                {isLive
-                  ? state.busy
-                    ? "提交中…"
-                    : "提交审核"
-                  : state.saved
-                    ? "已提交"
-                    : "提交审核"}
+                {state.busy ? "提交中…" : "提交审核"}
               </button>
             )}
           </div>

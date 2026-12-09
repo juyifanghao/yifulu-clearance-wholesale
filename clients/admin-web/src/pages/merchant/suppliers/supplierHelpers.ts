@@ -1,12 +1,10 @@
 import { TRACKING_SOURCE_LABEL } from "../../../constants/trackingSources";
-import { formatShanghaiDate } from "../../../domain/dateTime";
-import { centsToYuanInput, formatMoneyFromCents } from "../../../domain/money";
+import { formatMoneyFromCents } from "../../../domain/money";
 import type {
   FulfillmentDispatchItem,
   SupplierItem,
   SupplierReconciliationReport,
 } from "../../../types";
-import { downloadCsvFile } from "../../../utils/csv";
 import { shortId } from "../../../utils/format";
 
 export type SuppliersTab = "suppliers" | "dispatches" | "reconciliation";
@@ -142,74 +140,6 @@ export function filterDispatches(
       .includes(trimmed);
   });
 }
-
-export const exportOfflineReconciliationCsv = (
-  report: SupplierReconciliationReport | null,
-  suppliers: ReadonlyArray<SupplierItem>,
-) => {
-  const headers = [
-    "订单编号",
-    "派单编号",
-    "供应商名称",
-    "商品名称",
-    "厂家货号(SKU)",
-    "下单数量",
-    "已发数量",
-    "签收数量",
-    "已付待核实数量",
-    "其中未发候选冻结量",
-    "安全可发数量",
-    "派单状态",
-    "已发参考成本(元)",
-    "签收参考成本(元)",
-    "运单摘要",
-  ];
-  const rows: Array<Array<unknown>> = (report?.rows ?? []).map((row) => [
-    row.orderId,
-    row.dispatchId,
-    row.supplierName || "合作供应商",
-    row.title,
-    row.supplierSkuCode ?? "",
-    row.orderedQty,
-    row.shippedQty,
-    row.receivedQty,
-    row.pendingAttributionQty,
-    row.pendingUnshippedQty,
-    row.shippableQty,
-    dispatchStateText[row.dispatchState] ?? row.dispatchState,
-    row.shippedCostCents != null ? centsToYuanInput(row.shippedCostCents) : "",
-    row.receivedCostCents != null
-      ? centsToYuanInput(row.receivedCostCents)
-      : "",
-    row.trackingSummary ?? "",
-  ]);
-  if (rows.length === 0) {
-    for (const sup of suppliers) {
-      rows.push([
-        "—",
-        "—",
-        sup.name,
-        "当前暂无代发结算流水",
-        "",
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        sup.state === "ACTIVE" ? "正常合作" : "已停用",
-        "",
-        "",
-        "",
-      ]);
-    }
-  }
-  downloadCsvFile(
-    `supplier-reconciliation-${formatShanghaiDate()}.csv`,
-    headers,
-    rows,
-  );
-};
 
 export function buildSupplierKpiItems(params: {
   hasError: boolean;

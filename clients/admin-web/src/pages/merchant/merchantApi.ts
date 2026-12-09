@@ -216,7 +216,6 @@ let cachedResolvedToken = "";
 export async function resolveCurrentMerchantId(
   signal?: AbortSignal,
 ): Promise<string> {
-  if (!api.isLive()) return "m-001";
   const tok = readActiveSessionToken();
   if (!tok) return "";
   if (cachedResolvedMerchantId && cachedResolvedToken === tok) {
@@ -302,7 +301,7 @@ export async function fetchAuthorizedEvidenceUrl(
   if (!evidenceId) return null;
   const cached = api.getCachedEvidenceUrl(evidenceId);
   if (cached) return cached;
-  if (!api.isLive() || unavailableEvidenceIds.has(evidenceId)) return null;
+  if (unavailableEvidenceIds.has(evidenceId)) return null;
   if (!api.hasSession()) return null;
   const reqEpoch = getSessionEpoch();
   try {

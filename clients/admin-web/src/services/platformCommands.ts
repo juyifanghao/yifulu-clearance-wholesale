@@ -28,7 +28,6 @@ import type {
 import {
   command,
   configuredBase,
-  liveMode,
   postIdempotent,
   request,
 } from "./apiCore";
@@ -62,14 +61,6 @@ export const platformCommandMethods = {
         : status === "SUSPENDED"
           ? "工作台下架"
           : product.reason;
-    if (!liveMode) {
-      return {
-        ...product,
-        status,
-        quoteStatus: nextQuoteStatus,
-        reason: nextReason,
-      };
-    }
     if (!product.listingId) throw new Error("商品缺少审核标识，请刷新后重试");
     if (status === "PUBLISHED")
       await command("listing.review", {
@@ -116,17 +107,6 @@ export const platformCommandMethods = {
       unitPrice: centsToYuan(unitPriceCents),
     }));
     const price = displayTiers.at(-1)?.unitPrice ?? product.price;
-    if (!liveMode) {
-      return {
-        ...product,
-        minOrderQty: payload.minOrderQty,
-        purchaseStep: payload.purchaseStep,
-        tiers: displayTiers,
-        price,
-        status: "PENDING_REVIEW",
-        updatedAt: "刚刚",
-      };
-    }
     const offerId = product.offerId ?? product.id;
     const result = await command<
       "wholesale.reprice",
@@ -162,21 +142,6 @@ export const platformCommandMethods = {
       quote.quantity,
     );
     if (goodsCents === null) throw new Error("请填写有效的含税单价");
-    if (!liveMode) {
-      return {
-        ...quote,
-        target: Number(payload.unitPrice),
-        expires: formatShanghaiDateTime(payload.expiresAt),
-        expiresAtIso: payload.expiresAt,
-        rawState: "ISSUED",
-        effectiveState: "ISSUED",
-        invalidReason: null,
-        expired: false,
-        actionable: true,
-        status: "已报价",
-        version: (quote.version ?? 0) + 1,
-      };
-    }
     if (!quote.lotId) throw new Error("询价单缺少清仓批次标识");
     await command("quotation.issue", {
       quotationId: quote.id,
@@ -207,16 +172,14 @@ export const platformCommandMethods = {
       pickupExpiresAt: string;
     },
   ): Promise<Order> {
-    if (liveMode) {
-      await command("shipment.create", {
-        orderId: order.id,
-        quantities: payload.quantities,
-        carrier: payload.carrier,
-        trackingNo: payload.trackingNo,
-        pickupLocation: payload.pickupLocation,
-        pickupExpiresAt: payload.pickupExpiresAt,
-      });
-    }
+    await command("shipment.create", {
+      orderId: order.id,
+      quantities: payload.quantities,
+      carrier: payload.carrier,
+      trackingNo: payload.trackingNo,
+      pickupLocation: payload.pickupLocation,
+      pickupExpiresAt: payload.pickupExpiresAt,
+    });
     const lines = (order.lines ?? []).map((line) => ({
       ...line,
       shipped: Math.min(
@@ -278,9 +241,6 @@ export const platformCommandMethods = {
   async rejectListing(product: Product, reason: string): Promise<Product> {
     const trimmed = reason.trim();
     if (!trimmed) throw new Error("请填写商品审核驳回原因");
-    if (!liveMode) {
-      return { ...product, status: "REJECTED", reason: trimmed };
-    }
     if (!product.listingId) throw new Error("商品缺少审核标识，请刷新后重试");
     await command("listing.review", {
       listingId: product.listingId,
@@ -296,9 +256,6 @@ export const platformCommandMethods = {
   ): Promise<Product> {
     const trimmed = reason.trim();
     if (!trimmed) throw new Error("请填写下架原因");
-    if (!liveMode) {
-      return { ...product, status: "SUSPENDED", reason: trimmed };
-    }
     if (!product.listingId) throw new Error("商品缺少审核标识，请刷新后重试");
     await command("listing.suspend", {
       listingId: product.listingId,
@@ -396,15 +353,6 @@ export const platformCommandMethods = {
     if (!trimmed) throw new Error("请填写库存盘点或调整原因");
     if (!Number.isInteger(delta) || delta === 0) {
       throw new Error("调整数量需为非零整数");
-    }
-    if (!liveMode) {
-      const nextStock = Math.max(0, product.stock + delta);
-      return {
-        ...product,
-        stock: nextStock,
-        inventoryVersion: (product.inventoryVersion ?? 0) + 1,
-        updatedAt: "刚刚",
-      };
     }
     const stockId = product.stockId ?? product.id;
     const raw = await command<

@@ -11,14 +11,11 @@ import {
   type QueryErrorInfo,
 } from "../../../utils/useRequestEpoch";
 import {
-  DEMO_PII_ENCRYPTION_STATUS,
-  DEMO_SYSTEM_JOBS_RESULT,
   formatPiiReencryptNotice,
   formatSystemJobsNotice,
 } from "./settingsModel";
 
 export interface PlatformOpsToolsApi {
-  isLive: () => boolean;
   loadPiiEncryptionStatus: () => Promise<PiiEncryptionStatusInfo>;
   reencryptPii: (batchLimit?: number) => Promise<PiiReencryptResult>;
   runSystemJobs: () => Promise<SystemJobsResult>;
@@ -55,11 +52,6 @@ export function usePlatformOpsTools({
 
   const loadPiiStatus = useCallback(async () => {
     if (!isPlatform || !isAdmin) return;
-    if (!opsApi.isLive()) {
-      setPiiStatus(DEMO_PII_ENCRYPTION_STATUS);
-      setPiiError(null);
-      return;
-    }
     setPiiLoading(true);
     setPiiError(null);
     try {
@@ -78,17 +70,13 @@ export function usePlatformOpsTools({
     if (!isAdmin || piiRotating) return;
     setPiiRotating(true);
     try {
-      if (opsApi.isLive()) {
-        const res = await opsApi.reencryptPii(200);
-        await loadPiiStatus();
-        if (canReadAudit) {
-          void onReloadAudit();
-        }
-        const notice = formatPiiReencryptNotice(res);
-        onNotify?.(notice.text, notice.tone);
-      } else {
-        onNotify?.("演示环境：敏感聚合已完成模拟重加密校验", "success");
+      const res = await opsApi.reencryptPii(200);
+      await loadPiiStatus();
+      if (canReadAudit) {
+        void onReloadAudit();
       }
+      const notice = formatPiiReencryptNotice(res);
+      onNotify?.(notice.text, notice.tone);
     } catch (cause) {
       onNotify?.(
         cause instanceof Error ? cause.message : "执行敏感数据重加密失败",
@@ -103,13 +91,11 @@ export function usePlatformOpsTools({
     if (!isAdmin) return;
     setJobsRunning(true);
     try {
-      const res: SystemJobsResult = opsApi.isLive()
-        ? await opsApi.runSystemJobs()
-        : DEMO_SYSTEM_JOBS_RESULT;
+      const res = await opsApi.runSystemJobs();
       setLastJobsResult(res);
       setLastJobsAt(formatShanghaiTimeOnly());
       onNotify?.(formatSystemJobsNotice(res), "success");
-      if (canReadAudit && opsApi.isLive()) {
+      if (canReadAudit) {
         void onReloadAudit();
       }
     } catch (cause) {

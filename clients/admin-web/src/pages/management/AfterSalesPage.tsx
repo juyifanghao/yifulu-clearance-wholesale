@@ -4,7 +4,6 @@ import {
   hasPermission,
 } from "../../domain/accessControl";
 import { useState } from "react";
-import { api } from "../../services/api";
 import type {
   AfterSalesItem,
   PlatformSection,
@@ -22,7 +21,6 @@ import {
 } from "../../components/ui";
 import { AfterSalesDetailDrawer } from "./aftersales/AfterSalesDetailDrawer";
 import {
-  MOCK_AFTERSALES_ITEMS,
   filterAfterSalesItems,
   summarizeAfterSalesItems,
 } from "./aftersales/afterSalesListModel";
@@ -57,9 +55,7 @@ export function AfterSalesPage({
   const [typeFilter, setTypeFilter] = useState("全部类型");
   const [activeCase, setActiveCase] = useState<AfterSalesItem | null>(null);
 
-  const items: AfterSalesItem[] = api.isLive()
-    ? (liveItems ?? [])
-    : MOCK_AFTERSALES_ITEMS;
+  const items: AfterSalesItem[] = liveItems ?? [];
 
   const canDecide = hasPermission(access, "platform.aftersales.decide");
   const canRequestPlatformRefund = hasPermission(

@@ -434,7 +434,7 @@ test("OrderDrawer ship mode: renders logistics carrier pills, pickup defaults, s
   }
 });
 
-test("orderDrawerModel: resolves pickup location fallback, validates quantities and builds mock shipments", () => {
+test("orderDrawerModel: resolves pickup location fallback and validates quantities", () => {
   assert.equal(
     orderDrawerModel.resolveInitialPickupLocation(makePickupOrder()),
     "城北自提仓 · 杭州市拱墅区仓储路18号",
@@ -462,41 +462,6 @@ test("orderDrawerModel: resolves pickup location fallback, validates quantities 
     active: { ln_1: 5 },
     error: "",
   });
-
-  const mockPickup = orderDrawerModel.buildMockPickupShipment(
-    makePickupOrder(),
-    { ln_pk_1: 2 },
-    "  城北自提仓  ",
-    "2026-12-10T10:00:00.000Z",
-    1700000000000,
-  );
-  assert.equal(mockPickup.id, "ship_pk_1700000000000");
-  assert.equal(mockPickup.method, "PICKUP");
-  assert.equal(mockPickup.state, "READY");
-  assert.equal(mockPickup.pickupLocation, "城北自提仓");
-
-  const corrected = orderDrawerModel.buildMockCorrectedShipment(
-    {
-      ...mockPickup,
-      id: "ship_exp_9",
-      version: 2,
-      method: "SHIP",
-      carrier: "圆通速递",
-      carrierCode: "YTO",
-      trackingNo: "YT111",
-      trackingCorrectionCount: 0,
-      state: "SHIPPED",
-    },
-    "顺丰速运",
-    "SF",
-    "SF999",
-  );
-  assert.equal(corrected.version, 3);
-  assert.equal(corrected.previousCarrier, "圆通速递");
-  assert.equal(corrected.previousTrackingNo, "YT111");
-  assert.equal(corrected.carrier, "顺丰速运");
-  assert.equal(corrected.trackingNo, "SF999");
-  assert.equal(corrected.trackingCorrectionCount, 1);
 });
 
 function createMinimalReactDom(t) {
@@ -634,7 +599,40 @@ test("OrderDrawer reentry & lifecycle: blocks same-frame double ship submit, gua
   const { act, root, container, reactPropsOf, findButton } = createMinimalReactDom(t);
   let resolveCreated;
   let createdCalls = 0;
+  let shipCmdCalls = 0;
   const notices = [];
+  const orderFetchMock = t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("/api/resources/orders/ord_pk_2002")) {
+      return Response.json({
+        id: "ord_pk_2002",
+        merchantId: "m_ship_1",
+        state: "SHIPPED",
+        paymentState: "PAID",
+        totalCents: 80000,
+        delivery: { method: "PICKUP", receiver: "钱掌柜", phone: "13900002222", address: "城北自提仓" },
+        lines: [{ lineId: "ln_pk_1", title: "商用保温桶", quantity: 4, shippedQty: 4, receivedQty: 0, goodsCents: 80000, fulfillmentMode: "COMPANY_WAREHOUSE" }],
+      });
+    }
+    return Response.json({ items: [], nextCursor: null });
+  });
+  const shipCmdMock = t.mock.method(api, "runCommand", async (name) => {
+    if (name === "shipment.create") {
+      shipCmdCalls += 1;
+      return {
+        id: "ship_pk_live_1",
+        version: 1,
+        ownerId: "u_b",
+        merchantId: "m_ship_1",
+        orderId: "ord_pk_2002",
+        method: "PICKUP",
+        quantities: { ln_pk_1: 4 },
+        received: {},
+        state: "READY",
+        pickupLocation: "城北自提仓",
+      };
+    }
+    return {};
+  });
 
   await act(async () => {
     root.render(
@@ -664,9 +662,9 @@ test("OrderDrawer reentry & lifecycle: blocks same-frame double ship submit, gua
   await act(async () => {
     p1 = onClick();
     p2 = onClick();
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 10));
   });
+  assert.equal(shipCmdCalls, 1, "same-frame double-click must send strictly 1 shipment.create command");
   assert.equal(createdCalls, 1, "same-frame double-click must be blocked by synchronous ref mutex");
 
   // 2. Unmounting while in-flight must NOT fire stale onNotify after resolve
@@ -676,6 +674,8 @@ test("OrderDrawer reentry & lifecycle: blocks same-frame double ship submit, gua
     await Promise.all([p1, p2]);
   });
   assert.equal(notices.length, 0, "unmounted drawer must not fire stale onNotify after async resolve");
+  shipCmdMock.mock.restore();
+  orderFetchMock.mock.restore();
 
   // 3. Invalid or past pickup extension date must be rejected cleanly without RangeError or API call
   const liveMock = t.mock.method(api, "isLive", () => true);

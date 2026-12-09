@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { api } from "../../../services/api";
 import { fetchAuthorizedEvidenceUrl } from "../merchantApi";
 
 export interface AfterSalesEvidenceGalleryProps {
@@ -21,7 +20,7 @@ export function AfterSalesEvidenceGallery({
   const [evidenceUrls, setEvidenceUrls] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (!api.isLive() || evidenceIds.length === 0) return;
+    if (evidenceIds.length === 0) return;
     let cancelled = false;
     void Promise.all(
       evidenceIds.map(async (evId) => {

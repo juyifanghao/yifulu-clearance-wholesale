@@ -1,7 +1,6 @@
 import {
   centsToYuan,
   multiplyYuanQtyToCents,
-  parseYuanToCents,
 } from "../../../domain/money";
 import { parseShanghaiInputTime } from "../../../domain/dateTime";
 import {
@@ -117,65 +116,6 @@ export const statusLabel = (state: ClearanceLotEffectiveState) => {
   if (state === "REJECTED") return "已驳回";
   return "已下架";
 };
-
-export const fallbackMockLots = (
-  products: Product[],
-  merchantId: string,
-  canReadInventory: boolean,
-): ClearanceLotRecord[] =>
-  products
-    .filter((item) => item.mode === "clearance")
-    .map((item) => ({
-      lotId: item.id,
-      listingId: item.listingId || item.id,
-      stockId: item.stockId || item.id,
-      merchantId: item.merchantId || merchantId,
-      title: item.title,
-      category: item.category,
-      saleMode: item.saleMode === "TAKE_ALL" ? "TAKE_ALL" : "PIECE",
-      assets: [
-        {
-          assetRef: `AST-${item.id.toUpperCase()}`,
-          name: item.title,
-          quantity: item.saleMode === "TAKE_ALL" ? 1 : Math.max(1, item.stock),
-          unit: item.unit || "台",
-        },
-      ],
-      unitOrLotPriceCents: parseYuanToCents(item.price) ?? 0,
-      negotiable: true,
-      disclosure: {
-        condition: "USED_EQUIPMENT",
-        defects: item.condition || "外观轻微使用痕迹，功能正常",
-        manufactureYear: 2024,
-        publicLocation: "深圳总仓",
-        images: ["mock_evidence_1"],
-        handoverTerms: "支持现场验机点交或物流直发",
-        afterSalesTerms: "按披露现状交接，签收前可核验清单",
-        policyVersion: "vNext-D-2026",
-        ownershipDeclaration: STANDARD_OWNERSHIP_DECLARATION,
-      },
-      deliveryMethods: ["SHIP", "PICKUP"],
-      deliveryFeeCents: 0,
-      expiresAt: new Date(Date.now() + 14 * 86400_000).toISOString(),
-      fulfillmentMode:
-        item.stockSource === "DROPSHIP"
-          ? "SUPPLIER_DROPSHIP"
-          : "COMPANY_WAREHOUSE",
-      supplierId: item.stockSource === "DROPSHIP" ? "sup-demo-1" : "",
-      supplierSkuCode: "",
-      supplierCostCents: null,
-      lotVersion: item.contentVersion ?? 0,
-      listingState: item.status,
-      listingVersion: item.listingVersion ?? 0,
-      reviewReason: item.reason ?? "",
-      publishedAt: null,
-      hasInventory: canReadInventory,
-      onHand: canReadInventory ? item.stock : 0,
-      reserved: 0,
-      sold: canReadInventory ? (item.sold ?? 0) : 0,
-      inventoryVersion: item.inventoryVersion ?? 0,
-      imageUrl: item.imageUrl,
-    }));
 
 const EXPLICIT_TZ_SUFFIX_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 const PLAIN_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;

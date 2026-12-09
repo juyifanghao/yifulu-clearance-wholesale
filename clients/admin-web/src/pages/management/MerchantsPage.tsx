@@ -68,7 +68,6 @@ export function MerchantsPage({
   ]);
 
   useEffect(() => {
-    if (!api.isLive()) return;
     let cancelled = false;
     void api
       .health()

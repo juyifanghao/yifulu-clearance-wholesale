@@ -51,7 +51,7 @@ export function SupplierPortalPage({
   const [selectedSupplierId, setSelectedSupplierId] = useState(() => suppliers[0]?.id ?? "");
   const [view, setView] = useState<PortalViewState>(INITIAL_VIEW_STATE);
   const [portal, setPortal] = useState<PortalDataState>(() =>
-    createInitialPortalDataState(Boolean(api.isLive())),
+    createInitialPortalDataState(true),
   );
   const [shipState, setShipState] = useState<ShipModalState>(INITIAL_SHIP_MODAL_STATE);
   const [correctState, setCorrectState] = useState<CorrectModalState>(INITIAL_CORRECT_MODAL_STATE);
@@ -135,7 +135,7 @@ export function SupplierPortalPage({
   useOverlayLayer(Boolean(correctState.item), { onEscape: requestCloseCorrectModal, containerRef: correctModalRef, trapFocus: true });
 
   const loadPortalData = useCallback(async () => {
-    if (!api.isLive() || !selectedSupplierId) {
+    if (!selectedSupplierId) {
       setPortal((prev) => ({ ...prev, loading: false }));
       return;
     }
@@ -173,7 +173,6 @@ export function SupplierPortalPage({
   }, [loadPortalData]);
 
   useEffect(() => {
-    if (!api.isLive()) return;
     let active = true;
     void api.health().then((h) => { if (active) setHealth(h); }).catch(() => {});
     return () => { active = false; };
@@ -241,7 +240,7 @@ export function SupplierPortalPage({
 
   const handleIssueDispatchWaybill = async () => {
     const target = shipState.item;
-    if (!target || !api.isLive()) return;
+    if (!target) return;
     const guard = getGate().beginWaybill(selectedSupplierId, target.id);
     if (!guard) return;
     const resolvedCode = resolveCarrierCode(shipState.carrier.trim()) || "SF";

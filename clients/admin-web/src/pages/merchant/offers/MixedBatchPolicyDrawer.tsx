@@ -1,7 +1,6 @@
 import { parseYuanToCents } from "../../../domain/money";
 import { useMemo, useState } from "react";
 import { CopyId, EmptyState, Icon } from "../../../components/ui";
-import { api } from "../../../services/api";
 import { formatMerchantError } from "../merchantApi";
 import {
   createMerchantMixedPolicy,
@@ -87,26 +86,14 @@ export function MixedBatchPolicyDrawer({
     setError("");
     setCreating(true);
     try {
-      const created = api.isLive()
-        ? await createMerchantMixedPolicy({
-            merchantId,
-            thresholdType,
-            minimum: minimumValue,
-            waiveSkuMinimum,
-            quantityUnit:
-              thresholdType === "QUANTITY" ? quantityUnit.trim() : "",
-          })
-        : {
-            id: `mix_${Date.now().toString(36)}`,
-            version: 0,
-            merchantId,
-            thresholdType,
-            minimum: minimumValue,
-            waiveSkuMinimum,
-            quantityUnit:
-              thresholdType === "QUANTITY" ? quantityUnit.trim() : "",
-            enabled: true,
-          };
+      const created = await createMerchantMixedPolicy({
+        merchantId,
+        thresholdType,
+        minimum: minimumValue,
+        waiveSkuMinimum,
+        quantityUnit:
+          thresholdType === "QUANTITY" ? quantityUnit.trim() : "",
+      });
       onPolicyCreated(created);
       setMinimumInput(thresholdType === "QUANTITY" ? "20" : "1000");
     } catch (cause) {

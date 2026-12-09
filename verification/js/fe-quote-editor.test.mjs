@@ -548,7 +548,8 @@ describe("FT-06a QuoteEditor behavior lock", () => {
 
   test("FT-06a-fix RED/GREEN #1: revokes local blob URLs on remove/unmount and aborts remaining multi-file uploads after unmount", async (t) => {
     const dom = createMiniDomEnv(t, api);
-    t.mock.method(api, "isLive", () => false);
+    let uploadSeq = 0;
+    t.mock.method(api, "uploadEvidence", async () => ({ id: `ev_qe_uncached_${++uploadSeq}` }));
     const makePng = (name) => new File([new Uint8Array(32).fill(1)], name, { type: "image/png" });
 
     act(() => {

@@ -9,13 +9,7 @@ export interface SupplierFormDrawerProps {
   mode: "create" | "edit";
   item?: SupplierItem;
   merchantId?: string;
-  effectiveMerchantId: string;
   onLiveSaved: () => Promise<void>;
-  onMockCreated: (item: SupplierItem) => void;
-  onMockUpdated: (
-    supplierId: string,
-    patch: Pick<SupplierItem, "name" | "contactName" | "contactPhone" | "note">,
-  ) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }
@@ -24,10 +18,7 @@ export function SupplierFormDrawer({
   mode,
   item,
   merchantId,
-  effectiveMerchantId,
   onLiveSaved,
-  onMockCreated,
-  onMockUpdated,
   onNotify,
   onClose,
 }: SupplierFormDrawerProps) {
@@ -82,47 +73,26 @@ export function SupplierFormDrawer({
     setBusy(true);
     setModalError("");
     try {
-      if (api.isLive()) {
-        if (!merchantId) throw new Error("缺少当前商家标识");
-        if (mode === "create") {
-          await api.runCommand("supplier.create", {
-            merchantId,
-            name: formName.trim(),
-            contactName: formContact.trim() || null,
-            contactPhone: formPhone.trim() || null,
-            note: formNote.trim() || null,
-          });
-        } else if (item) {
-          await api.runCommand("supplier.update", {
-            supplierId: item.id,
-            name: formName.trim(),
-            contactName: formContact.trim() || null,
-            contactPhone: formPhone.trim() || null,
-            note: formNote.trim() || null,
-          });
-        }
-        if (!mountedRef.current) return;
-        await onLiveSaved();
-      } else if (mode === "create") {
-        onMockCreated({
-          id: `sup_${Date.now()}`,
-          version: 0,
-          merchantId: effectiveMerchantId,
+      if (!merchantId) throw new Error("缺少当前商家标识");
+      if (mode === "create") {
+        await api.runCommand("supplier.create", {
+          merchantId,
           name: formName.trim(),
           contactName: formContact.trim() || null,
           contactPhone: formPhone.trim() || null,
-          state: "ACTIVE",
-          memberUserIds: [],
           note: formNote.trim() || null,
         });
       } else if (item) {
-        onMockUpdated(item.id, {
+        await api.runCommand("supplier.update", {
+          supplierId: item.id,
           name: formName.trim(),
           contactName: formContact.trim() || null,
           contactPhone: formPhone.trim() || null,
           note: formNote.trim() || null,
         });
       }
+      if (!mountedRef.current) return;
+      await onLiveSaved();
       if (!mountedRef.current) return;
       onNotify(
         mode === "create" ? "代发供应商已建档" : "代发供应商资料已更新",

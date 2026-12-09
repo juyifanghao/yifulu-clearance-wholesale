@@ -19,7 +19,6 @@ export interface SupplierDirectoryTabProps {
   onToggleState: (item: SupplierItem) => void;
   onKeyIssued: (info: IssuedSupplierKeyInfo) => void;
   onLiveMutated: () => Promise<void>;
-  onMockMutated: (updater: (prev: SupplierItem[]) => SupplierItem[]) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
@@ -36,7 +35,6 @@ export function SupplierDirectoryTab({
   onToggleState,
   onKeyIssued,
   onLiveMutated,
-  onMockMutated,
   onNotify,
 }: SupplierDirectoryTabProps) {
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
@@ -55,13 +53,7 @@ export function SupplierDirectoryTab({
     keyOpBusyRef.current = true;
     setBusy(true);
     try {
-      const issued = api.isLive()
-        ? await api.rotateSupplierApiKey(item.id)
-        : {
-            supplierId: item.id,
-            apiKey: `sk_sup_demo_${Date.now().toString(36)}`,
-            apiKeyPrefix: "sk_sup_d",
-          };
+      const issued = await api.rotateSupplierApiKey(item.id);
       if (!isPageActive(activeMerchant)) return;
       onKeyIssued({
         supplierName: item.name,
@@ -69,15 +61,7 @@ export function SupplierDirectoryTab({
         apiKey: issued.apiKey,
         apiKeyPrefix: issued.apiKeyPrefix,
       });
-      if (api.isLive()) {
-        await onLiveMutated();
-      } else {
-        onMockMutated((prev) =>
-          prev.map((s) =>
-            s.id === item.id ? { ...s, apiKeyPrefix: issued.apiKeyPrefix } : s,
-          ),
-        );
-      }
+      await onLiveMutated();
       if (isPageActive(activeMerchant)) {
         onNotify("已签发新的打单回调密钥，请立即复制保存", "success");
       }
@@ -99,17 +83,9 @@ export function SupplierDirectoryTab({
     keyOpBusyRef.current = true;
     setBusy(true);
     try {
-      if (api.isLive()) {
-        await api.runCommand("supplier.revokeApiKey", { supplierId: item.id });
-        if (!isPageActive(activeMerchant)) return;
-        await onLiveMutated();
-      } else {
-        onMockMutated((prev) =>
-          prev.map((s) =>
-            s.id === item.id ? { ...s, apiKeyPrefix: null } : s,
-          ),
-        );
-      }
+      await api.runCommand("supplier.revokeApiKey", { supplierId: item.id });
+      if (!isPageActive(activeMerchant)) return;
+      await onLiveMutated();
       if (mountedRef.current) setConfirmRevokeId(null);
       if (isPageActive(activeMerchant)) {
         onNotify("已吊销该供应商的打单回调密钥", "info");

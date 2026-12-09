@@ -722,7 +722,7 @@ describe("MerchantAfterSalesPage & afterSalesModel regression coverage", () => {
     assert.deepEqual(model.getAfterSalesRowActionMeta("REFUNDED"), { label: "查看详情", isPrimary: false });
   });
 
-  test("afterSalesModel review/inspect validation, fallback mock details, and mock mutations enforce invariants", () => {
+  test("afterSalesModel review/inspect validation enforces invariants", () => {
     assert.deepEqual(
       model.resolveReviewSubmission({
         canReview: false,
@@ -755,7 +755,6 @@ describe("MerchantAfterSalesPage & afterSalesModel regression coverage", () => {
     assert.equal(approveRefund.ok, true);
     assert.equal(approveRefund.effectiveReason, "核实属实，同意处理");
     assert.equal(approveRefund.busyKey, "approve-refund");
-    assert.equal(approveRefund.mockNextState, "REFUNDING");
 
     assert.deepEqual(
       model.resolveInspectSubmission({
@@ -774,24 +773,6 @@ describe("MerchantAfterSalesPage & afterSalesModel regression coverage", () => {
     assert.equal(inspectAndRefund.ok, true);
     assert.equal(inspectAndRefund.trimmedNote, "开箱验收完好");
     assert.equal(inspectAndRefund.alsoRequestRefund, true);
-    assert.equal(inspectAndRefund.mockNextState, "REFUNDING");
-
-    const mutated = model.applyMockCaseMutation(sampleCases, "as_m_01", "APPROVED", "核实通过");
-    assert.equal(mutated[0].state, "APPROVED");
-    assert.equal(mutated[0].version, 2);
-    assert.equal(mutated[0].decisionReason, "核实通过");
-    assert.equal(mutated[1].version, 2);
-
-    const defaults = model.fallbackMockDetails([], "mer_demo");
-    assert.equal(defaults.length, 2);
-    assert.equal(defaults[0].merchantId, "mer_demo");
-
-    const mapped = model.fallbackMockDetails(
-      [{ id: "as_f1", order: "ord_f1", buyer: "测试买家", item: "托盘", reason: "破损", status: "处理中", time: "2026-12-01", amount: 99.5 }],
-      "mer_demo",
-    );
-    assert.equal(mapped[0].state, "APPROVED");
-    assert.equal(mapped[0].totalRefundCents, 9950);
   });
 
   test("MerchantAfterSalesPage enforces reject reason guard and submits approve-and-refund workflow", async (t) => {

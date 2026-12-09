@@ -27,7 +27,6 @@ export function RefundConfirmAndCancelModals({
   onCloseRefund,
   onCloseCancel,
   onMutated,
-  onDemoRefundConfirmed,
   onNotify,
 }: {
   refundModal: RefundModalTarget | null;
@@ -37,11 +36,6 @@ export function RefundConfirmAndCancelModals({
   onCloseRefund: () => void;
   onCloseCancel: () => void;
   onMutated: () => Promise<void>;
-  onDemoRefundConfirmed: (
-    refundId: string,
-    providerRefundNo: string,
-    refundedAt: string | null,
-  ) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
   const [refundExternalRef, setRefundExternalRef] = useState("");
@@ -71,7 +65,7 @@ export function RefundConfirmAndCancelModals({
     event.preventDefault();
     if (!refundModal) return;
     const { refund, payment } = refundModal;
-    if (api.isLive() && !payment) {
+    if (!payment) {
       setModalError("原收款单渠道信息尚未加载完成，请关闭弹窗刷新账单后再试");
       return;
     }
@@ -112,21 +106,17 @@ export function RefundConfirmAndCancelModals({
     setModalError("");
     void runExclusive(setActionBusy, async ({ isMounted }) => {
       let wechatExecuting = false;
-      if (api.isLive()) {
-        if (isWechat) {
-          const result = (await api.wechatRefund(refund.id)) as { state?: string } | undefined;
-          wechatExecuting = result?.state === "EXECUTING";
-        } else {
-          await api.runCommand("refund.confirm", {
-            refundId: refund.id, amountCents: refund.amountCents,
-            externalReference: externalRef, refundedAt: isoRefundedAt,
-          });
-        }
-        if (!isMounted()) return;
-        await onMutated();
+      if (isWechat) {
+        const result = (await api.wechatRefund(refund.id)) as { state?: string } | undefined;
+        wechatExecuting = result?.state === "EXECUTING";
       } else {
-        onDemoRefundConfirmed(refund.id, isWechat ? "SIMULATED_REFUND_DEMO" : externalRef, isoRefundedAt);
+        await api.runCommand("refund.confirm", {
+          refundId: refund.id, amountCents: refund.amountCents,
+          externalReference: externalRef, refundedAt: isoRefundedAt,
+        });
       }
+      if (!isMounted()) return;
+      await onMutated();
       if (!isMounted()) return;
       onNotify(
         isWechat
@@ -150,11 +140,9 @@ export function RefundConfirmAndCancelModals({
     if (!trimmedReason) { setModalError("请填写取消零出金退款单的核实原因"); return; }
     setModalError("");
     void runExclusive(setActionBusy, async ({ isMounted }) => {
-      if (api.isLive()) {
-        await api.runCommand("refund.cancel", { refundId: target.id, reason: trimmedReason });
-        if (!isMounted()) return;
-        await onMutated();
-      }
+      await api.runCommand("refund.cancel", { refundId: target.id, reason: trimmedReason });
+      if (!isMounted()) return;
+      await onMutated();
       if (!isMounted()) return;
       onNotify("已取消零出金退款单并释放订单冻结退款预算", "success");
       onCloseCancel();

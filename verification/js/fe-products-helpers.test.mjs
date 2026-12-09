@@ -486,12 +486,10 @@ test("productEditorModel builds clearance/wholesale payloads, saved products, an
 test("categoryDictionaryModel manages dirty detection, scene toggle, root filtering, and reducer transitions", () => {
   const {
     categoryDictionaryReducer,
-    cloneDemoInitialCategories,
     createInitialCategoryDictionaryState,
     isCategoryDictionaryDirty,
     selectRootCategories,
     toggleCategoryScene,
-    upsertDemoCategory,
   } = categoryDictionaryModel;
 
   const init = createInitialCategoryDictionaryState();
@@ -514,10 +512,13 @@ test("categoryDictionaryModel manages dirty detection, scene toggle, root filter
   assert.deepEqual(afterAdd, ["WHOLESALE", "CLEARANCE"]);
 
   // 上级顶级类目筛选：排除子类目与当前编辑自身（不区分大小写）
-  const demoItems = cloneDemoInitialCategories();
-  assert.equal(demoItems.length, 3);
+  const sampleItems = [
+    { code: "GENERAL", name: "日用百货", parentCode: "", scenes: ["CLEARANCE", "WHOLESALE"], sortOrder: 10, enabled: true },
+    { code: "EQUIPMENT", name: "商用设备", parentCode: "", scenes: ["CLEARANCE"], sortOrder: 20, enabled: true },
+    { code: "PACKAGING", name: "包装耗材", parentCode: "", scenes: ["WHOLESALE"], sortOrder: 30, enabled: true },
+  ];
   const withChild = [
-    ...demoItems,
+    ...sampleItems,
     {
       code: "COLD_STORAGE",
       name: "冷链设备",
@@ -533,22 +534,10 @@ test("categoryDictionaryModel manages dirty detection, scene toggle, root filter
     ["GENERAL", "PACKAGING"],
   );
 
-  // Demo 保存覆盖与追加
-  const upserted = upsertDemoCategory(demoItems, {
-    code: "EQUIPMENT",
-    name: "商用设备（新）",
-    parentCode: "",
-    scenes: ["CLEARANCE", "WHOLESALE"],
-    sortOrder: 12,
-    enabled: false,
-  });
-  assert.equal(upserted.length, 3);
-  assert.equal(upserted.find((c) => c.code === "EQUIPMENT").name, "商用设备（新）");
-
-  // Reducer 全流程：预设填入 -> 场景切换 -> Demo 保存 -> 选中编辑 -> 清空重填
+  // Reducer 全流程：预设填入 -> 场景切换 -> 保存成功 -> 选中编辑 -> 清空重填
   let state = categoryDictionaryReducer(init, {
     type: "LOAD_SUCCESS",
-    items: demoItems,
+    items: sampleItems,
   });
   state = categoryDictionaryReducer(state, {
     type: "APPLY_PRESET",
@@ -565,17 +554,9 @@ test("categoryDictionaryModel manages dirty detection, scene toggle, root filter
   assert.deepEqual(state.scenes, ["CLEARANCE"]);
 
   state = categoryDictionaryReducer(state, {
-    type: "SAVE_DEMO_SUCCESS",
-    payload: {
-      code: "HARDWARE",
-      name: "五金工具",
-      parentCode: "",
-      scenes: ["CLEARANCE"],
-      sortOrder: 15,
-      enabled: true,
-    },
+    type: "SAVE_LIVE_SUCCESS",
   });
-  assert.equal(state.items.length, 4);
+  assert.equal(state.items.length, 3);
   assert.equal(state.code, "");
   assert.equal(state.name, "");
   assert.equal(isCategoryDictionaryDirty(state), false);

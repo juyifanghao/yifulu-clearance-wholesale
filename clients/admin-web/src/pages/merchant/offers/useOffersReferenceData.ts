@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../../../services/api";
 import type {
   CategoryOption,
   SupplierItem,
@@ -58,7 +57,7 @@ export function useOffersReferenceData({
       loadSceneCategories("WHOLESALE", controller.signal).catch(
         () => [] as CategoryOption[],
       ),
-      api.isLive() && effectiveMerchantId
+      effectiveMerchantId
         ? loadMerchantStorefront(effectiveMerchantId, undefined, merchantName, {
             merchantState,
             signal: controller.signal,

@@ -71,37 +71,22 @@ export function MerchantGovernanceDrawer({
     setModalError("");
     try {
       let updated: Merchant;
-      if (api.isLive()) {
-        if (action === "sellerType") {
-          updated = await api.changeMerchantSellerType({
-            merchantId: merchant.id,
-            sellerType: govSellerType,
-            reason: govReason.trim(),
-          });
-        } else if (action === "suspend") {
-          updated = await api.suspendMerchant({
-            merchantId: merchant.id,
-            reason: govReason.trim(),
-          });
-        } else {
-          updated = await api.restoreMerchant({
-            merchantId: merchant.id,
-            reason: govReason.trim(),
-          });
-        }
-      } else {
-        updated = {
-          ...merchant,
-          status:
-            action === "suspend"
-              ? "SUSPENDED"
-              : action === "restore"
-                ? "ACTIVE"
-                : merchant.status,
-          sellerType:
-            action === "sellerType" ? govSellerType : merchant.sellerType,
+      if (action === "sellerType") {
+        updated = await api.changeMerchantSellerType({
+          merchantId: merchant.id,
+          sellerType: govSellerType,
           reason: govReason.trim(),
-        };
+        });
+      } else if (action === "suspend") {
+        updated = await api.suspendMerchant({
+          merchantId: merchant.id,
+          reason: govReason.trim(),
+        });
+      } else {
+        updated = await api.restoreMerchant({
+          merchantId: merchant.id,
+          reason: govReason.trim(),
+        });
       }
       onMerchantUpdated?.(updated);
       onNotify?.(

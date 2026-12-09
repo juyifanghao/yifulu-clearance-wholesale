@@ -73,7 +73,7 @@ export function BankClaimModal({
 
   const lookupOrderInfo = async () => {
     const oid = form.orderId.trim();
-    if (!oid || !api.isLive()) return;
+    if (!oid) return;
     lookupSeqRef.current += 1;
     const seq = lookupSeqRef.current;
     setLookupBusy(true);
@@ -192,16 +192,14 @@ export function BankClaimModal({
                   onChange={(e) => updateForm({ orderId: e.target.value })}
                   placeholder="输入买家汇款附言或关联的订单编号"
                 />
-                {api.isLive() && (
-                  <button
-                    type="button"
-                    className="link-button link-blue"
-                    disabled={lookupBusy || !form.orderId.trim()}
-                    onClick={() => void lookupOrderInfo()}
-                  >
-                    {lookupBusy ? "读取中…" : "读取订单"}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="link-button link-blue"
+                  disabled={lookupBusy || !form.orderId.trim()}
+                  onClick={() => void lookupOrderInfo()}
+                >
+                  {lookupBusy ? "读取中…" : "读取订单"}
+                </button>
               </div>
             </label>
             <label className="form-field">

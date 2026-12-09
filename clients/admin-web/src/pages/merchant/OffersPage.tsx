@@ -5,7 +5,6 @@ import {
   canSeeSection,
   hasPermission,
 } from "../../domain/accessControl";
-import { api } from "../../services/api";
 import type { Product, ProductStatus, ToastMessage } from "../../types";
 import { type QuoteTab, computeOfferStatusCounts } from "./offers/offerHelpers";
 import {
@@ -33,7 +32,6 @@ export interface OffersPageProps {
   merchantName?: string;
   merchantState?: string;
   access?: AccessContext;
-  loading?: boolean;
   onProductsChange: (products: Product[]) => void;
   onRefreshProducts?: () => Promise<void> | void;
   onStatus: (
@@ -50,7 +48,6 @@ export function OffersPage({
   merchantName,
   merchantState,
   access = ANONYMOUS_ACCESS,
-  loading = false,
   onProductsChange,
   onRefreshProducts,
   onStatus,
@@ -195,7 +192,7 @@ export function OffersPage({
     [catalog, onRefreshProducts, onNotify],
   );
 
-  const isTableLoading = api.isLive() ? catalog.catalogLoading : loading;
+  const isTableLoading = catalog.catalogLoading;
 
   return (
     <div className="supplier-list-page offers-page">

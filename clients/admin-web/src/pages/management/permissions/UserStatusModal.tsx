@@ -71,12 +71,10 @@ export function UserStatusModal({
     setStatusBusy(true);
     setStatusError("");
     try {
-      if (api.isLive()) {
-        await api.runCommand("platform.userStatus", {
-          userId: targetUser, enabled: statusEnabled, reason: reasonText,
-        });
-        await onSaved();
-      }
+      await api.runCommand("platform.userStatus", {
+        userId: targetUser, enabled: statusEnabled, reason: reasonText,
+      });
+      await onSaved();
       const targetLabel = formatMemberTargetLabel(targetUser, memberAccountIndex);
       onNotify(
         statusEnabled

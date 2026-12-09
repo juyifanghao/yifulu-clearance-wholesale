@@ -17,8 +17,6 @@ import {
   INITIAL_CORRECTION,
   INITIAL_EXTENSION,
   INITIAL_PICKUP_VERIFY,
-  buildMockCorrectedShipment,
-  buildMockPickupShipment,
   createInitialShipForm,
   validatePickupExtension,
   validateShipQuantities,
@@ -55,10 +53,7 @@ export function OrderDrawer({
   canVerifyPickup: boolean;
   health?: HealthStatus | null;
   onModeChange: (mode: DrawerMode) => void;
-  onShipmentCreated: (
-    order: Order,
-    mockPickupShipment?: MerchantShipment,
-  ) => Promise<void> | void;
+  onShipmentCreated: (order: Order) => Promise<void> | void;
   onShipmentUpdated: (shipment: MerchantShipment) => Promise<void> | void;
   onPickupLookup: (shipment: MerchantShipment, code: string) => Promise<void>;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -105,7 +100,7 @@ export function OrderDrawer({
   };
 
   const handleIssueWaybill = async () => {
-    if (!canShip || !api.isLive() || !order.merchantId) return;
+    if (!canShip || !order.merchantId) return;
     if (inFlightRef.current.waybill || inFlightRef.current.ship) return;
     inFlightRef.current.waybill = true;
     const resolvedCode = resolveCarrierCode(shipForm.carrier.trim()) || "SF";
@@ -135,7 +130,7 @@ export function OrderDrawer({
   };
 
   const handleLoadShipmentTracking = async (shipmentId: string) => {
-    if (!api.isLive() || inFlightRef.current.tracking.has(shipmentId)) return;
+    if (inFlightRef.current.tracking.has(shipmentId)) return;
     inFlightRef.current.tracking.add(shipmentId);
     setTrackingMap((prev) => ({ ...prev, [shipmentId]: { loading: true, error: "" } }));
     try {
@@ -225,12 +220,8 @@ export function OrderDrawer({
         pickupLocation: shipForm.pickupLocation.trim(),
         pickupExpiresAt: expiresIso,
       });
-      const mockPickup =
-        !api.isLive() && order.delivery === "自提"
-          ? buildMockPickupShipment(order, qtyCheck.active, shipForm.pickupLocation, expiresIso)
-          : undefined;
       if (!mountedRef.current) return;
-      await onShipmentCreated(updated, mockPickup);
+      await onShipmentCreated(updated);
       if (!mountedRef.current) return;
       onNotify(
         order.delivery === "自提" ? "已通知买家到店凭码自提" : "物流单号已录入并完成发货",
@@ -290,15 +281,13 @@ export function OrderDrawer({
       const resolvedCarrier = correction.carrier.trim();
       const resolvedCode = resolveCarrierCode(resolvedCarrier);
       const nextTrackingNo = correction.trackingNo.trim();
-      const updatedShipment = api.isLive()
-        ? await correctMerchantShipmentTracking({
-            shipmentId: shipment.id,
-            carrier: resolvedCarrier,
-            carrierCode: resolvedCode,
-            trackingNo: nextTrackingNo,
-            reason: correction.reason.trim(),
-          })
-        : buildMockCorrectedShipment(shipment, resolvedCarrier, resolvedCode, nextTrackingNo);
+      const updatedShipment = await correctMerchantShipmentTracking({
+        shipmentId: shipment.id,
+        carrier: resolvedCarrier,
+        carrierCode: resolvedCode,
+        trackingNo: nextTrackingNo,
+        reason: correction.reason.trim(),
+      });
       if (!mountedRef.current) return;
       await onShipmentUpdated(updatedShipment);
       if (!mountedRef.current) return;

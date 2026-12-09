@@ -96,22 +96,18 @@ const datasets = {
   pendingOrderCount: 3,
 };
 
-test("missing summary falls back to loaded records with mode-specific finance counts", () => {
-  for (const isLive of [true, false]) {
-    assert.deepEqual(computePlatformPendingCounts({ ...datasets, dashboardSummary: null, isLive }),
-      { merchants: 1, clearance: 1, wholesale: 1, orders: 3, aftersales: 2, finance: isLive ? 0 : 2 });
-  }
+test("missing summary falls back to loaded records with zero finance badge", () => {
+  assert.deepEqual(computePlatformPendingCounts({ ...datasets, dashboardSummary: null }),
+    { merchants: 1, clearance: 1, wholesale: 1, orders: 3, aftersales: 2, finance: 0 });
 });
 
-test("summary counts win per field, including zero, and live finance sums all three queues", () => {
+test("summary counts win per field, including zero, and finance sums all three queues", () => {
   const dashboardSummary = {
     pendingMerchantReviews: 0, pendingClearanceReviews: 8, disputedAfterSales: 0,
     pendingShipments: 99, pendingPayments: 1, pendingRefunds: 3, pendingInvoices: 5,
   };
-  for (const isLive of [true, false]) {
-    assert.deepEqual(computePlatformPendingCounts({ ...datasets, dashboardSummary, isLive }),
-      { merchants: 0, clearance: 8, wholesale: 1, orders: 3, aftersales: 0, finance: isLive ? 9 : 2 });
-  }
+  assert.deepEqual(computePlatformPendingCounts({ ...datasets, dashboardSummary }),
+    { merchants: 0, clearance: 8, wholesale: 1, orders: 3, aftersales: 0, finance: 9 });
 });
 
 test("record replacement preserves order, unrelated records and the original list", () => {

@@ -106,7 +106,7 @@ export function AuthFormCore({
   const instantBusy = submitMode === "instant";
 
   const storefrontDisabledOnWorkspace =
-    headingContext === "workspace" && !onGoStorefront && api.isLive();
+    headingContext === "workspace" && !onGoStorefront;
   const registrationAllowed =
     allowRegister &&
     !storefrontDisabledOnWorkspace &&
@@ -121,7 +121,6 @@ export function AuthFormCore({
   }, [initialMode, registrationAllowed]);
 
   useEffect(() => {
-    if (!api.isLive()) return;
     api
       .health()
       .then(setHealth)

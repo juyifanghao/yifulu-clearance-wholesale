@@ -1,6 +1,5 @@
 import { formatShanghaiDateTime } from "../../../domain/dateTime";
 import { Icon, shortCode } from "../../../components/ui";
-import { api } from "../../../services/api";
 import type { MerchantShipment } from "../api/merchantShippingApi";
 import {
   CARRIER_PILLS,
@@ -73,7 +72,7 @@ export function OrderShipmentList({
                     : `${shipment.carrier} · ${shipment.trackingNo}`}
                 </b>
                 <div className="merchant-shipment-badges">
-                  {shipment.method === "SHIP" && api.isLive() && (
+                  {shipment.method === "SHIP" && (
                     <button
                       type="button"
                       className="copy-action-btn"
@@ -157,7 +156,7 @@ export function OrderShipmentList({
                 </small>
               )}
 
-              {api.isLive() && canShip && isReadyPickup && (
+              {canShip && isReadyPickup && (
                 extension.shipmentId !== shipment.id ? (
                   <button
                     type="button"

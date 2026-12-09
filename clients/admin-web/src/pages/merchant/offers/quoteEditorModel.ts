@@ -68,9 +68,8 @@ export function createInitialQuoteEditorState(args: {
   product: Product;
   initialDetail?: MerchantWholesaleDetail;
   suppliers: SupplierItem[];
-  isLive: boolean;
 }): QuoteEditorFormState {
-  const { product, initialDetail, suppliers, isLive } = args;
+  const { product, initialDetail, suppliers } = args;
   const seedTiers = product.tiers?.length
     ? product.tiers
     : [{ threshold: 1, unitPrice: product.price }];
@@ -82,9 +81,7 @@ export function createInitialQuoteEditorState(args: {
       }))
     : product.evidenceId
       ? [{ id: product.evidenceId, name: product.title, previewUrl: product.imageUrl }]
-      : !isLive
-        ? [{ id: `mock_img_${product.id}`, name: product.title, previewUrl: product.imageUrl }]
-        : [];
+      : [];
   return {
     mode: seedTiers.length > 1 ? "TIER" : "SINGLE",
     tierDrafts: seedTiers.map((t, idx) => ({
@@ -343,42 +340,6 @@ export function validateQuoteProfileRevision(
       supplierId: form.revFulfillmentMode === "SUPPLIER_DROPSHIP" ? form.revSupplierId.trim() : "",
       supplierSkuCode: form.revFulfillmentMode === "SUPPLIER_DROPSHIP" ? form.revSupplierSkuCode.trim() : "",
     },
-  };
-}
-
-export function buildMockRevisedWholesaleDetail(args: {
-  offerId: string;
-  form: QuoteEditorFormState;
-  product: Product;
-  initialDetail?: MerchantWholesaleDetail;
-  validated: ValidatedProfileRevision;
-}): MerchantWholesaleDetail {
-  const { offerId, form, product, initialDetail, validated } = args;
-  return {
-    id: offerId,
-    version: form.offerVersion + 1,
-    merchantId: product.merchantId,
-    spuId: form.spuId,
-    skuCode: product.skuCode ?? "",
-    title: validated.title,
-    category: product.category,
-    unit: product.unit ?? "件",
-    minOrderQty: product.minOrderQty ?? 1,
-    purchaseStep: product.purchaseStep ?? 1,
-    tiers: (product.tiers ?? []).map((t) => ({
-      threshold: t.threshold,
-      unitPriceCents: parseYuanToCents(t.unitPrice) ?? 0,
-    })),
-    mixedGroupId: initialDetail?.mixedGroupId ?? "",
-    deliveryMethods: validated.activeMethods,
-    deliveryFeeCents: validated.feeCents,
-    description: validated.effectiveDesc,
-    images: form.revImages.map((img) => img.id),
-    specs: validated.specsRecord,
-    fulfillmentMode: form.revFulfillmentMode,
-    supplierId: validated.supplierId,
-    supplierSkuCode: validated.supplierSkuCode,
-    supplierCostCents: validated.resolvedCostCents,
   };
 }
 
