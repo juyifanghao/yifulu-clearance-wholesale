@@ -7,6 +7,7 @@ import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.ActorAuthorization;
 import com.yifulu.market.cases.CaseSupport;
 import com.yifulu.market.cases.CommandExecutionOutcome;
+import com.yifulu.market.cases.DefaultCommandKernel;
 import com.yifulu.market.cases.EvidenceCases;
 import com.yifulu.market.cases.FulfillmentCases;
 import com.yifulu.market.cases.IdentityCases;
@@ -157,10 +158,11 @@ public final class ApiRouter {
             SupplierCases suppliers, EvidenceCases evidenceCases, QueryFacade queries, ReliabilityJobs jobs,
             CommandCatalog catalog) {
         this(
-                caseSupport,
-                caseSupport,
-                new PlatformMaintenanceCases(caseSupport, caseSupport),
-                new ReconciliationCases(caseSupport, caseSupport, caseSupport, caseSupport),
+                caseSupport.authorization(),
+                caseSupport.runtime(),
+                new PlatformMaintenanceCases(caseSupport.authorization(), caseSupport.runtime()),
+                new ReconciliationCases(caseSupport.kernel(), caseSupport.authorization(), caseSupport.journal(),
+                        caseSupport.runtime()),
                 identity,
                 fulfillment,
                 suppliers,
@@ -407,7 +409,7 @@ public final class ApiRouter {
         String requestId = HttpStatusMapper.resolveRequestId(request);
         long startNanos = System.nanoTime();
         boolean commandWrite = HttpStatusMapper.isCommandWriteRoute(request.method(), request.path());
-        try (var txScope = CaseSupport.openCommandOutcomeScope()) {
+        try (var txScope = DefaultCommandKernel.openCommandOutcomeScope()) {
             var ctx = new ExecutionContext(request, requestId, startNanos, commandWrite, routePreflighted,
                     txScope::outcome);
             try {

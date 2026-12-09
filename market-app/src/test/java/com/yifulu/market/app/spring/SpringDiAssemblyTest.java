@@ -1,0 +1,208 @@
+package com.yifulu.market.app.spring;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.yifulu.market.app.RuntimeWiring;
+import com.yifulu.market.cases.ActorAuthorization;
+import com.yifulu.market.cases.AfterSalesCases;
+import com.yifulu.market.cases.AppointmentCases;
+import com.yifulu.market.cases.AuthorizationCases;
+import com.yifulu.market.cases.CartCases;
+import com.yifulu.market.cases.CaseRuntime;
+import com.yifulu.market.cases.CheckoutCases;
+import com.yifulu.market.cases.CommandKernel;
+import com.yifulu.market.cases.DefaultActorAuthorization;
+import com.yifulu.market.cases.DefaultCaseRuntime;
+import com.yifulu.market.cases.DefaultCommandKernel;
+import com.yifulu.market.cases.DefaultEventJournal;
+import com.yifulu.market.cases.EventJournal;
+import com.yifulu.market.cases.EvidenceCases;
+import com.yifulu.market.cases.FulfillmentCases;
+import com.yifulu.market.cases.IdentityCases;
+import com.yifulu.market.cases.InventoryCases;
+import com.yifulu.market.cases.InvoiceCases;
+import com.yifulu.market.cases.ListingLifecycleCases;
+import com.yifulu.market.cases.LogisticsQueryCases;
+import com.yifulu.market.cases.MerchantOnboardingCases;
+import com.yifulu.market.cases.PaymentCases;
+import com.yifulu.market.cases.PlatformMaintenanceCases;
+import com.yifulu.market.cases.QueryFacade;
+import com.yifulu.market.cases.QuotationCases;
+import com.yifulu.market.cases.ReconciliationCases;
+import com.yifulu.market.cases.ReliabilityJobs;
+import com.yifulu.market.cases.SupplierCases;
+import com.yifulu.market.cases.WechatShippingSyncCases;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
+import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
+import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
+import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
+import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
+import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
+import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.trigger.CommandCatalog;
+import com.yifulu.market.types.Codec;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.BeanCreationException;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.mock.env.MockEnvironment;
+
+/** 验证 Phase D1 原生 Spring DI Bean 装配图、四个独立协作者实例及安全红线守卫。 */
+class SpringDiAssemblyTest {
+
+    @Configuration
+    static class MemoryUowOverrideConfig {
+        @Bean
+        CatalogUnitOfWork testCatalogUnitOfWork() {
+            return new MemoryUnitOfWork();
+        }
+    }
+
+    @Test
+    void springContextWiresFocusedCollaboratorsPortsAndIndividualCaseBeans(@TempDir Path tempDir) {
+        var env = baseEnv(tempDir, false);
+        try (var ctx = bootContext(env)) {
+            CaseRuntime caseRuntime = ctx.getBean(CaseRuntime.class);
+            ActorAuthorization actorAuth = ctx.getBean(ActorAuthorization.class);
+            EventJournal eventJournal = ctx.getBean(EventJournal.class);
+            CommandKernel commandKernel = ctx.getBean(CommandKernel.class);
+
+            assertInstanceOf(DefaultCaseRuntime.class, caseRuntime);
+            assertInstanceOf(DefaultActorAuthorization.class, actorAuth);
+            assertInstanceOf(DefaultEventJournal.class, eventJournal);
+            assertInstanceOf(DefaultCommandKernel.class, commandKernel);
+
+            // 四个窄接口均为独立职责对象，不再共享同一个 CaseSupport 上帝对象
+            assertNotSame(caseRuntime, actorAuth);
+            assertNotSame(caseRuntime, eventJournal);
+            assertNotSame(caseRuntime, commandKernel);
+            assertNotSame(actorAuth, commandKernel);
+
+            // 基础端口与全部业务用例 Bean 均由 Spring 容器一等装配
+            for (Class<?> beanType : List.of(
+                    Clock.class,
+                    Codec.class,
+                    SecurityPort.class,
+                    CatalogUnitOfWork.class,
+                    BlobPort.class,
+                    WechatPayPort.class,
+                    WechatShippingPort.class,
+                    LogisticsTrackingPort.class,
+                    WaybillPort.class,
+                    IdentityCases.class,
+                    AuthorizationCases.class,
+                    MerchantOnboardingCases.class,
+                    ListingLifecycleCases.class,
+                    InventoryCases.class,
+                    CartCases.class,
+                    QuotationCases.class,
+                    AppointmentCases.class,
+                    CheckoutCases.class,
+                    PaymentCases.class,
+                    FulfillmentCases.class,
+                    AfterSalesCases.class,
+                    EvidenceCases.class,
+                    ReconciliationCases.class,
+                    SupplierCases.class,
+                    InvoiceCases.class,
+                    WechatShippingSyncCases.class,
+                    LogisticsQueryCases.class,
+                    PlatformMaintenanceCases.class,
+                    QueryFacade.class,
+                    ReliabilityJobs.class,
+                    CommandCatalog.class,
+                    ApiRouter.class,
+                    RuntimeWiring.class)) {
+                assertNotNull(ctx.getBean(beanType), "Missing Spring bean: " + beanType.getSimpleName());
+            }
+
+            RuntimeWiring runtime = ctx.getBean(RuntimeWiring.class);
+            assertEquals(caseRuntime, runtime.support.runtime());
+            assertEquals(actorAuth, runtime.support.authorization());
+            assertEquals(eventJournal, runtime.support.journal());
+            assertEquals(commandKernel, runtime.support.kernel());
+        }
+    }
+
+    @Test
+    void liveModeBlocksCustomUnitOfWorkOverrideAndSimulatorAndShortSecret(@TempDir Path tempDir) {
+        // 1. LIVE_MODE=true 严禁自定义 CatalogUnitOfWork 覆盖
+        var liveCustomUowEnv = baseEnv(tempDir, true)
+                .withProperty("PII_KEYS", "k1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+                .withProperty("PII_ACTIVE_KEY_ID", "k1")
+                .withProperty("PII_BLIND_INDEX_KEY",
+                        "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789");
+        BeanCreationException customUowEx = assertThrows(
+                BeanCreationException.class,
+                () -> bootContext(liveCustomUowEnv).close());
+        assertTrue(rootCauseMessage(customUowEx).contains("LIVE_MODE=true"));
+
+        // 2. LIVE_MODE=true 严禁启用模拟支付
+        var liveSimulatorEnv = baseEnv(tempDir, true)
+                .withProperty("WECHAT_PAY_SIMULATOR_ENABLED", "true");
+        BeanCreationException simEx = assertThrows(
+                BeanCreationException.class,
+                () -> bootContext(liveSimulatorEnv).close());
+        assertTrue(rootCauseMessage(simEx).contains("WECHAT_PAY_SIMULATOR_ENABLED"));
+
+        // 3. PICKUP_SECRET < 32 字符必须拒绝启动
+        var shortSecretEnv = baseEnv(tempDir, false)
+                .withProperty("PICKUP_SECRET", "too-short-secret");
+        BeanCreationException secretEx = assertThrows(
+                BeanCreationException.class,
+                () -> bootContext(shortSecretEnv).close());
+        assertTrue(rootCauseMessage(secretEx).contains("PICKUP_SECRET"));
+    }
+
+    private static MockEnvironment baseEnv(Path tempDir, boolean live) {
+        return new MockEnvironment()
+                .withProperty("LIVE_MODE", Boolean.toString(live))
+                .withProperty("STORE_BACKEND", "mysql-v2")
+                .withProperty("DATA_DIR", tempDir.toString())
+                .withProperty("DISK_MIN_FREE_BYTES", "0")
+                .withProperty("PICKUP_SECRET", "spring-di-assembly-test-secret-0123456789abcdef")
+                .withProperty("BOOTSTRAP_ADMIN_LOGIN", "")
+                .withProperty("TEST_PAYMENTS_ENABLED", live ? "false" : "true")
+                .withProperty("WECHAT_PAY_ENABLED", "false")
+                .withProperty("WECHAT_PAY_SIMULATOR_ENABLED", "false")
+                .withProperty("market.jobs.delay", "3600000");
+    }
+
+    private static AnnotationConfigApplicationContext bootContext(MockEnvironment env) {
+        var ctx = new AnnotationConfigApplicationContext();
+        ctx.setEnvironment(env);
+        ctx.register(
+                MarketConfiguration.class,
+                MarketPersistenceConfig.class,
+                MarketExternalPortsConfig.class,
+                MarketUseCaseConfig.class,
+                MemoryUowOverrideConfig.class);
+        try {
+            ctx.refresh();
+            return ctx;
+        } catch (RuntimeException ex) {
+            ctx.close();
+            throw ex;
+        }
+    }
+
+    private static String rootCauseMessage(Throwable ex) {
+        Throwable cur = ex;
+        while (cur.getCause() != null) {
+            cur = cur.getCause();
+        }
+        return cur.getMessage() == null ? "" : cur.getMessage();
+    }
+}
