@@ -76,6 +76,9 @@ class S3ObjectStorageIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        if (adapter != null) {
+            adapter.close();
+        }
         if (server != null) {
             server.close();
         }
@@ -263,18 +266,18 @@ class S3ObjectStorageIntegrationTest {
                 .liveMode(true)
                 .maxPresignTtlSeconds(60)
                 .build();
-        S3ObjectStorageAdapter ossAdapter = new S3ObjectStorageAdapter(aliyunOssConfig, clock);
+        try (S3ObjectStorageAdapter ossAdapter = new S3ObjectStorageAdapter(aliyunOssConfig, clock)) {
+            PublicMediaUrl ossPublic = ossAdapter.buildPublicMediaUrl(StorageVisibility.PUBLIC_MEDIA, key, true);
+            assertEquals(
+                    "https://yifulu-prod-public.oss-cn-hangzhou.aliyuncs.com/public/media/goods/main-01.jpg?x-oss-process=image/format,webp",
+                    ossPublic.url());
 
-        PublicMediaUrl ossPublic = ossAdapter.buildPublicMediaUrl(StorageVisibility.PUBLIC_MEDIA, key, true);
-        assertEquals(
-                "https://yifulu-prod-public.oss-cn-hangzhou.aliyuncs.com/public/media/goods/main-01.jpg?x-oss-process=image/format,webp",
-                ossPublic.url());
-
-        PresignedDownloadUrl ossPrivatePresigned = ossAdapter.presignDownload(
-                StorageVisibility.PRIVATE_SENSITIVE, "private/sensitive/vouchers/v1.png", Duration.ofSeconds(45));
-        assertTrue(ossPrivatePresigned.url().startsWith(
-                "https://yifulu-prod-private.oss-cn-hangzhou.aliyuncs.com/private/sensitive/vouchers/v1.png?"));
-        assertTrue(ossPrivatePresigned.url().contains("X-Amz-Expires=45"));
-        assertEquals(clock.instant().plusSeconds(45), ossPrivatePresigned.expiresAt());
+            PresignedDownloadUrl ossPrivatePresigned = ossAdapter.presignDownload(
+                    StorageVisibility.PRIVATE_SENSITIVE, "private/sensitive/vouchers/v1.png", Duration.ofSeconds(45));
+            assertTrue(ossPrivatePresigned.url().startsWith(
+                    "https://yifulu-prod-private.oss-cn-hangzhou.aliyuncs.com/private/sensitive/vouchers/v1.png?"));
+            assertTrue(ossPrivatePresigned.url().contains("X-Amz-Expires=45"));
+            assertEquals(clock.instant().plusSeconds(45), ossPrivatePresigned.expiresAt());
+        }
     }
 }
