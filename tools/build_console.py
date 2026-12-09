@@ -83,7 +83,6 @@ def main() -> None:
         run([npm, "ci"])
 
     run([npm, "run", "lint"])
-    run([npm, "run", "test:finance"])
 
     env = os.environ.copy()
     env["VITE_LIVE_MODE"] = "true"

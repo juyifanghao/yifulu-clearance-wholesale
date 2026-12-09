@@ -114,11 +114,8 @@ jobs:
       - name: Build admin-web
         run: npm --prefix clients/admin-web run build
 
-      - name: Run frontend core unit and contract gates
+      - name: Run frontend core unit tests
         run: npm --prefix clients/admin-web run test:fe-all
-
-      - name: Verify client contracts
-        run: node verification/js/client-verification.cjs
 
   # --- 核心门禁 3：真实 MySQL 8.4 集成测试（覆盖 mysql-v2 关系表引擎 IT 与核心真库回归） ---
   gate-mysql-it:

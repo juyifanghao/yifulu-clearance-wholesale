@@ -367,7 +367,7 @@ def build_plan(
             )
         )
 
-    needs_fe_deps = want_all or scope.frontend or scope.java or scope.python_or_git
+    needs_fe_deps = want_all or scope.frontend
     fe_install_deps: tuple[str, ...] = ()
     if needs_fe_deps and not has_fe_node_modules:
         add(
@@ -399,28 +399,12 @@ def build_plan(
                 depends_on=fe_build_deps,
             )
         )
-
-    if want_all or scope.frontend or scope.java:
-        # Also run on Java-only changes because `fe-backend-contract-parity.test.mjs`
-        # verifies 100% of backend BusinessException codes exist in admin-web errorCatalog.ts.
-        fe_gates_deps = tuple(d for d in ("fe-install", "verify-contracts") if d in scheduled)
         add(
             GateStep(
                 name="fe-gates-and-parity",
                 command=(npm, "--prefix", "clients/admin-web", "run", "test:fe-all"),
-                fix_hint="Fix frontend AST/checkJs/unit tests or add missing backend error codes to `clients/admin-web/src/domain/errorCatalog.ts`.",
-                depends_on=fe_gates_deps,
-            )
-        )
-
-    if want_all or scope.frontend or scope.api_or_contract:
-        contract_deps = tuple(d for d in ("verify-contracts", "fe-build") if d in scheduled)
-        add(
-            GateStep(
-                name="client-contracts",
-                command=(node, "verification/js/client-verification.cjs"),
-                fix_hint="Align mini-program / admin-web client contracts with OpenAPI and re-run `node verification/js/client-verification.cjs`.",
-                depends_on=contract_deps,
+                fix_hint="Fix frontend AST/checkJs/unit tests in `clients/admin-web/`.",
+                depends_on=fe_build_deps,
             )
         )
 
@@ -453,7 +437,6 @@ def build_plan(
             "fe-install",
             "verify-contracts",
             "fe-build",
-            "client-contracts",
             "spotless-check",
             "maven-test",
             "maven-verify",

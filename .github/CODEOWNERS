@@ -17,7 +17,6 @@
 /db/migration/ @ProfessorZJH
 /market-app/src/main/flyway/ @ProfessorZJH
 /verification/java/com/yifulu/market/verification/CoreVerification.java @ProfessorZJH
-/verification/js/client-verification.cjs @ProfessorZJH
 /verification/js/live-behavioral-e2e.cjs @ProfessorZJH
 
 # CI, Git hooks, worktree tooling, and collaboration workflow rules.
