@@ -28,44 +28,49 @@ import org.junit.jupiter.api.Test;
 class DeployArtifactsSecurityTest {
 
     private static final List<String> REQUIRED_DEPLOY_FILES = List.of(
+            "compose.prod.yaml",
             "deploy/Dockerfile",
-            "deploy/docker-compose.prod.yml",
             "deploy/nginx-cdn-oss.conf",
             "deploy/README.md");
 
     private static final List<String> MANDATORY_COMPOSE_SECRET_VARS = List.of(
-            "YIFULU_ICP_FILING_NO",
-            "CORS_ALLOWED_ORIGINS",
-            "DB_JDBC_URL",
-            "DB_USERNAME",
+            "JDBC_URL",
+            "DB_USER",
             "DB_PASSWORD",
-            "PII_MASTER_KEY",
-            "BLIND_INDEX_PEPPER",
-            "REDIS_HOST",
-            "REDIS_PASSWORD",
-            "OSS_ENDPOINT",
-            "OSS_ACCESS_KEY_ID",
-            "OSS_ACCESS_KEY_SECRET",
-            "OSS_PUBLIC_BUCKET",
-            "OSS_PRIVATE_BUCKET",
-            "OSS_PRESIGN_MAX_TTL_SECONDS",
-            "ALIYUN_SMS_ACCESS_KEY_ID",
-            "ALIYUN_SMS_ACCESS_KEY_SECRET",
-            "WECHAT_MCH_ID",
-            "WECHAT_API_V3_KEY",
-            "WECHAT_PRIVATE_KEY_PATH",
-            "WECHAT_CERT_HOST_DIR");
+            "PICKUP_SECRET",
+            "PII_KEYS",
+            "PII_ACTIVE_KEY_ID",
+            "PII_BLIND_INDEX_KEY",
+            "TRUSTED_PROXY_CIDRS",
+            "FUNDS_APPROVAL_REF",
+            "CATEGORY_APPROVAL_REF");
 
     private static final Pattern ALIYUN_AK_LITERAL = Pattern.compile("LTAI[A-Za-z0-9]{12,}");
     private static final Pattern FALLBACK_ENV_DEFAULT = Pattern.compile("\\$\\{([A-Z0-9_]+):-[^}]+\\}");
-    private static final Set<String> ALLOWED_NON_SECRET_FALLBACK_VARS = Set.of("JAVA_TOOL_OPTIONS");
-    private static final Set<String> ALLOWED_NGINX_CAP_ADD = Set.of(
-            "NET_BIND_SERVICE", "CHOWN", "SETGID", "SETUID");
+    private static final Set<String> ALLOWED_NON_SECRET_FALLBACK_VARS = Set.of(
+            "APP_IMAGE",
+            "APP_PORT",
+            "RUNTIME_DATA_DIR",
+            "JAVA_TOOL_OPTIONS",
+            "FLYWAY_ENABLED",
+            "LOGISTICS_TRACKING_PROVIDER",
+            "WAYBILL_PROVIDER",
+            "PII_ALLOW_PLAINTEXT_READ",
+            "ENABLED_SCENES",
+            "ALLOWED_SELLER_TYPES",
+            "PC_STOREFRONT_ENABLED",
+            "ALLOWED_CATEGORIES",
+            "BANK_TRANSFER_ENABLED",
+            "WECHAT_PAY_ENABLED",
+            "WECHAT_SHIPPING_UPLOAD_ENABLED");
     private static final Pattern CSP_HEADER_PATTERN = Pattern.compile("Content-Security-Policy\\s+\"([^\"]+)\"");
 
     @Test
     void deployFilesContainNoPlaintextSecretsOrFallbackDefaults() throws IOException {
         Path repoRoot = resolveRepoRoot();
+        assertFalse(
+                Files.exists(repoRoot.resolve("deploy/docker-compose.prod.yml")),
+                "已统一使用根目录 compose.prod.yaml，不应保留脱节的 deploy/docker-compose.prod.yml");
         for (String relativePath : REQUIRED_DEPLOY_FILES) {
             Path file = repoRoot.resolve(relativePath);
             assertTrue(Files.isRegularFile(file), "缺少生产部署模板文件: " + relativePath);
@@ -79,18 +84,21 @@ class DeployArtifactsSecurityTest {
                     relativePath + " 不得包含弱口令或明文数据库密码");
         }
 
-        String compose = Files.readString(repoRoot.resolve("deploy/docker-compose.prod.yml"), StandardCharsets.UTF_8);
+        String compose = Files.readString(repoRoot.resolve("compose.prod.yaml"), StandardCharsets.UTF_8);
+        assertFalse(
+                Pattern.compile("^\\s*BACKUP_ENCRYPTION_KEY\\s*:", Pattern.MULTILINE).matcher(compose).find(),
+                "compose.prod.yaml 严禁向在线容器注入 BACKUP_ENCRYPTION_KEY");
         Matcher fallbackMatcher = FALLBACK_ENV_DEFAULT.matcher(compose);
         while (fallbackMatcher.find()) {
             String varName = fallbackMatcher.group(1);
             assertTrue(
                     ALLOWED_NON_SECRET_FALLBACK_VARS.contains(varName),
-                    "docker-compose.prod.yml 严禁对敏感变量使用 ${VAR:-default} 明文回退值: " + varName);
+                    "compose.prod.yaml 严禁对敏感变量使用 ${VAR:-default} 明文回退值: " + varName);
         }
         for (String varName : MANDATORY_COMPOSE_SECRET_VARS) {
             assertTrue(
                     compose.contains("${" + varName + ":?"),
-                    "docker-compose.prod.yml 必须强制校验必填环境变量: " + varName);
+                    "compose.prod.yaml 必须强制校验必填环境变量: " + varName);
         }
     }
 
@@ -120,39 +128,29 @@ class DeployArtifactsSecurityTest {
     @Test
     void composeProdEnforcesContainerSecurityHardeningParity() throws IOException {
         Path repoRoot = resolveRepoRoot();
-        String compose = Files.readString(repoRoot.resolve("deploy/docker-compose.prod.yml"), StandardCharsets.UTF_8);
+        String compose = Files.readString(repoRoot.resolve("compose.prod.yaml"), StandardCharsets.UTF_8);
 
-        String envBlock = extractYamlSection(compose, "x-yifulu-app-env:", 0);
+        String appBlock = extractYamlSection(compose, "  app:", 2);
+        assertTrue(appBlock.contains("LIVE_MODE: \"true\""), "compose.prod.yaml 必须开启 LIVE_MODE=true");
+        assertTrue(appBlock.contains("STORE_BACKEND: \"mysql-v2\""), "compose.prod.yaml 必须默认使用 STORE_BACKEND=mysql-v2");
+        assertTrue(appBlock.contains("TEST_PAYMENTS_ENABLED: \"false\""), "compose.prod.yaml 必须关闭测试支付");
+        assertTrue(appBlock.contains("WECHAT_PAY_SIMULATOR_ENABLED: \"false\""), "compose.prod.yaml 必须关闭微信支付模拟器");
         assertTrue(
-                envBlock.contains("JAVA_TOOL_OPTIONS:")
-                        && envBlock.contains("${JAVA_TOOL_OPTIONS:-")
-                        && envBlock.contains("-XX:MaxRAMPercentage=70.0")
-                        && envBlock.contains("-XX:+ExitOnOutOfMemoryError"),
-                "x-yifulu-app-env 必须通过可覆盖的 JAVA_TOOL_OPTIONS 对齐 70% 内存上限与 OOM 快速退出");
+                appBlock.contains("WECHAT_SHIPPING_SIMULATOR_ENABLED: \"false\""),
+                "compose.prod.yaml 必须关闭微信发货模拟器");
+        assertTrue(
+                appBlock.contains("JAVA_TOOL_OPTIONS:")
+                        && appBlock.contains("${JAVA_TOOL_OPTIONS:-")
+                        && appBlock.contains("-XX:MaxRAMPercentage=70.0")
+                        && appBlock.contains("-XX:+ExitOnOutOfMemoryError"),
+                "compose.prod.yaml 必须通过可覆盖的 JAVA_TOOL_OPTIONS 对齐 70% 内存上限与 OOM 快速退出");
 
-        String appCommonBlock = extractYamlSection(compose, "x-yifulu-app-common:", 0);
-        assertHasCapDropAll(appCommonBlock, "x-yifulu-app-common (app-1/app-2)");
-        assertTrue(appCommonBlock.contains("pids_limit: 256"), "app-1/app-2 公共模板必须限制 pids_limit: 256");
-        assertTrue(appCommonBlock.contains("user: \"10001:10001\""), "app-1/app-2 公共模板必须显式声明非特权 user: \"10001:10001\"");
-        assertTmpfsHardened(appCommonBlock, "x-yifulu-app-common", List.of("/tmp"));
-
-        for (String serviceName : List.of("app-1", "app-2")) {
-            String serviceBlock = extractYamlSection(compose, "  " + serviceName + ":", 2);
-            assertTrue(
-                    serviceBlock.contains("<<: *yifulu-app-common"),
-                    serviceName + " 必须继承 x-yifulu-app-common 安全基线");
-            assertTrue(
-                    serviceBlock.contains("user: \"10001:10001\""),
-                    serviceName + " 必须显式声明非特权 user: \"10001:10001\"");
-        }
-
-        String nginxBlock = extractYamlSection(compose, "  nginx:", 2);
-        assertHasCapDropAll(nginxBlock, "nginx");
-        assertTrue(nginxBlock.contains("pids_limit: 256"), "nginx 容器必须限制 pids_limit: 256");
-        assertTmpfsHardened(nginxBlock, "nginx", List.of("/var/cache/nginx", "/var/run", "/run", "/tmp"));
-        assertTrue(nginxBlock.contains("/run:rw,noexec,nosuid,nodev,size=16m"),
-                "只读 Nginx 容器必须挂载加固 /run tmpfs 以支持 /run/nginx.pid");
-        assertNginxCapAddMinimal(nginxBlock);
+        assertHasCapDropAll(appBlock, "app");
+        assertTrue(appBlock.contains("read_only: true"), "app 容器必须启用只读根文件系统");
+        assertTrue(appBlock.contains("pids_limit: 256"), "app 容器必须限制 pids_limit: 256");
+        assertTrue(appBlock.contains("user: \"10001:10001\""), "app 容器必须显式声明非特权 user: \"10001:10001\"");
+        assertTrue(appBlock.contains("no-new-privileges:true"), "app 容器必须禁用提权 no-new-privileges:true");
+        assertTmpfsHardened(appBlock, "app", List.of("/tmp"));
     }
 
     @Test
@@ -233,15 +231,6 @@ class DeployArtifactsSecurityTest {
     private static void assertHasCapDropAll(String yamlBlock, String label) {
         List<String> items = extractYamlListItems(yamlBlock, "cap_drop:");
         assertTrue(items.contains("ALL"), label + " 必须配置 cap_drop: [ALL]");
-    }
-
-    private static void assertNginxCapAddMinimal(String nginxBlock) {
-        List<String> added = extractYamlListItems(nginxBlock, "cap_add:");
-        for (String cap : added) {
-            assertTrue(
-                    ALLOWED_NGINX_CAP_ADD.contains(cap),
-                    "nginx cap_add 仅允许绑定 80/443 与降权所需的最小能力集合，禁止授予多余权限: " + cap);
-        }
     }
 
     private static void assertTmpfsHardened(String yamlBlock, String label, List<String> requiredMounts) {

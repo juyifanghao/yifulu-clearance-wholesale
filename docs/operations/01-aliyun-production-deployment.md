@@ -14,46 +14,40 @@
   ▼
 阿里云 SLB / Nginx (deploy/nginx-cdn-oss.conf)
   ├── 公有商品图片 ──► 阿里云 CDN ──► OSS 公有桶 (WebP + Vary: Accept)
-  └── /api/* & /console/* ──► ECS 双实例 app-1 / app-2 (deploy/docker-compose.prod.yml)
+  └── /api/* & /console/* ──► 生产应用容器 (compose.prod.yaml, STORE_BACKEND=mysql-v2)
                                 ├── 托管 RDS MySQL 8.0 (VPC 内网, UTC, V2 61 表)
-                                ├── 托管 Tair / Redis (VPC 内网, 分布式限流与缓存)
-                                ├── OSS 私有桶 (水单/资质/发票/举证, <=60s 预签名 URL)
-                                ├── 阿里云短信 API (ACS3-HMAC-SHA256)
+                                ├── OSS / S3 私有桶 (可选 STORAGE_BACKEND=s3, <=60s 预签名 URL)
                                 └── 微信支付 APIv3 / 物流网关 (HTTPS 独立出网)
 ```
 
 | 资产路径 | 职责 | 强制安全加固基线（由 `DeployArtifactsSecurityTest` 与 `check_delivery.py` 守护） |
 |---|---|---|
+| [compose.prod.yaml](../../compose.prod.yaml) / `.env.prod.example` / `.env.backup.example` | **唯一生产 Compose 编排入口**（`LIVE_MODE=true` + `STORE_BACKEND=mysql-v2`）与环境变量模板 | 全必填敏感变量 `${VAR:?...}` 零默认值（含 `PII_KEYS`、`PII_ACTIVE_KEY_ID`、`PII_BLIND_INDEX_KEY`）、严禁注入 `BACKUP_ENCRYPTION_KEY`、`user: "10001:10001"`、`cap_drop: [ALL]`、`pids_limit: 256`、`read_only: true`、`tmpfs` 强制 `rw,noexec,nosuid,nodev`、`no-new-privileges:true` |
 | [deploy/Dockerfile](../../deploy/Dockerfile) | Maven/JDK 17 多阶段构建 + JRE 17 运行镜像 | 非 root `yifulu`（UID/GID `10001`）、`JAVA_TOOL_OPTIONS` `-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC`、数组 `ENTRYPOINT`、`SIGTERM` 优雅停机、`/api/health` 探活 |
-| [deploy/docker-compose.prod.yml](../../deploy/docker-compose.prod.yml) | 双实例 `app-1`/`app-2` + `nginx` 生产编排模板 | 全敏感变量 `${VAR:?must be set}` 零默认值、`user: "10001:10001"`、`cap_drop: [ALL]`、`pids_limit: 256`、`read_only: true`、`tmpfs` 强制 `rw,noexec,nosuid,nodev`、`no-new-privileges` |
 | [deploy/nginx-cdn-oss.conf](../../deploy/nginx-cdn-oss.conf) | TLS 终止、CSP、边缘限流、API 反代与 OSS WebP 透传 | TLS 1.2+/1.3、HSTS、零 `'unsafe-inline'` 脚本 CSP、`limit_req_zone`、`/api/` 透传链路追踪头、静态与商品图缓存策略 |
-| `compose.prod.yaml` / `.env.prod.example` / `.env.backup.example` | 单机隔离生产验收编排与环境变量模板 | 严禁将 `BACKUP_ENCRYPTION_KEY` 注入在线应用容器；所有 `.env` / `.env.*`（除 `*.example`）由 `.gitignore` 与 `.dockerignore` 双重忽略 |
 
 ---
 
-## 2. 云服务接入代码组件（`market-infrastructure`）
+## 2. 已接入生产路径的云服务组件（`market-infrastructure`）
 
 | 能力 | 生产实现类 | 关键安全与降级语义 |
 |---|---|---|
-| 对象存储（OSS 公私双桶） | `S3ObjectStorageAdapter`、`S3SigV4Signer`、`S3ObjectKeyGuard`、`S3StorageConfig` | 遵循 AWS S3 Signature V4 兼容协议；强制公有桶（仅商品实拍图 + CDN HTTPS）与私有桶（水单/资质/发票/售后举证/入库单）**物理分桶且禁止同名**；私有下载经服务端鉴权后签发 `<= 60` 秒预签名 URL；`S3ObjectKeyGuard` 拦截路径穿越与非法键名 |
-| 阿里云短信服务 | `AliyunSmsAdapter`、`AliyunAcs3Signer`、`AliyunSmsConfig` | 采用阿里云 OpenAPI V3 `ACS3-HMAC-SHA256` 签名；生产端点固定 `https://dysmsapi.aliyuncs.com`；日志与异常严格脱敏手机号（前 3 后 4 掩码），禁止输出明文手机号、验证码或 `AccessKeySecret` |
-| 分布式限流（Redis/Tair） | `FixedWindowRedisRateLimiter`、`MinimalRespClient`、`InMemorySlidingWindowRateLimiter` | 支持显式 `FailureMode`：登录、短信验证码、支付下单、退款复核等安全关键路径强制 `FAIL_CLOSED`（Redis 异常时拒绝放行，严禁静默绕过风控）；公开只读浏览按需配置 `FAIL_OPEN` 并由 Nginx `limit_req_zone` 兜底 |
+| 对象存储（S3/OSS 公私双桶） | `S3ObjectStorageAdapter`、`S3SigV4Signer`、`S3ObjectKeyGuard`、`S3StorageConfig` | 遵循 AWS S3 Signature V4 兼容协议（通过 `STORAGE_BACKEND=s3` 装配）；强制公有桶（仅商品实拍图 + CDN HTTPS）与私有桶（水单/资质/发票/售后举证/入库单）**物理分桶且禁止同名**；私有下载经服务端鉴权后签发 `<= 60` 秒预签名 URL；`S3ObjectKeyGuard` 拦截路径穿越与非法键名 |
 | 微信登录与支付 APIv3 | `WechatIdentityAdapter`、`WechatV3Gateway`、`WechatV3Crypto` | 默认全部关闭；开启前须完成合规审批与小额 0.01 元实单联调，详见 [微信接入与资金边界](../微信接入与资金边界.md) |
 
 ---
 
-## 3. 生产启动 Fail-Fast 8 大安全红线
+## 3. 生产启动 Fail-Fast 安全核查
 
-当 `APP_PROFILE=prod` 时，启动阶段强制执行 `ProdConfigFailFastGuard.verifyOrThrow(System.getenv())`，任一违规立即拒绝启动且仅输出违规键名（绝不泄露密钥值）：
+生产启动前应先执行 `python3 tools/check_prod_env.py --app-env /etc/yifulu/app.env --backup-env /etc/yifulu/backup.env`，应用启动期由 `MarketConfiguration`、`RelationalEngineFactory` 与 `RuntimeWiring` 强制校验（任一违规立即拒绝启动）：
 
-1. 严禁开启 `DEV_MODE=true`、`ALLOW_TEST_PAY=true`、任何测试/模拟支付通道或 `memory` / `h2` / `file` 存储后端；
-2. `DB_JDBC_URL` 必须显式包含 `serverTimezone=UTC` 且不得为 H2；
-3. 数据库口令非空、长度 ≥ 16 且不得命中弱口令黑名单；
-4. `PII_MASTER_KEY` 与 `BLIND_INDEX_PEPPER` 解码后 ≥ 32 字节（256 bit）、不含 `dev`/`test`/`default` 占位字样且二者严格不等；
-5. 阿里云 OSS 端点与 CDN 必须为 HTTPS、公私双桶不同名，且 `OSS_PRESIGN_MAX_TTL_SECONDS` 严格限定在 `1..60` 秒内；
-6. `CORS_ALLOWED_ORIGINS` 禁止通配符 `*`，每项须为合法 HTTPS 源；
-7. 会话 Cookie 必须同时启用 `SESSION_COOKIE_SECURE=true` 与 `SESSION_COOKIE_HTTP_ONLY=true`；
-8. 必须配置真实合规的企业主体阿里云 ICP 备案号 `YIFULU_ICP_FILING_NO`。
+1. `LIVE_MODE=true` 禁止开启 `TEST_PAYMENTS_ENABLED=true`、`WECHAT_PAY_SIMULATOR_ENABLED=true` 或本地文件存储后端；
+2. `STORE_BACKEND=mysql-v2` 强制 MySQL JDBC URL 携带 `serverTimezone=UTC`；
+3. `PICKUP_SECRET` 长度 ≥ 32 字符；
+4. `PII_KEYS`、`PII_ACTIVE_KEY_ID` 与 `PII_BLIND_INDEX_KEY` 必须为合法高熵 256-bit 密钥、禁止开发派生或全常量弱密钥，且与离机 `BACKUP_ENCRYPTION_KEY` 严格隔离；
+5. 启用 `STORAGE_BACKEND=s3` 时，公私双桶不同名、`LIVE_MODE=true` 强制 HTTPS 且预签名 TTL `<= 60` 秒；
+6. `PII_ALLOW_PLAINTEXT_READ` 默认 `false`（存在未加密明文敏感行即阻断启动）；
+7. `TRUSTED_PROXY_CIDRS` 显式限定可信反向代理网段，禁止盲信 `X-Forwarded-For`。
 
 ---
 
@@ -64,4 +58,4 @@
 - **合规与域名**：企业主体阿里云 ICP 备案、HTTPS 证书与自动续期、微信小程序合法 `request` / `downloadFile` 域名配置与提审通过；
 - **云资源与密钥托管**：ECS 双可用区节点、RDS MySQL 8.0 VPC 内网白名单与自动物理+Binlog 备份、Tair/Redis 鉴权、OSS 最小权限 RAM 子账号、KMS 密钥托管；
 - **资金与外部通道实测**：微信普通商户号 APIv3 证书只读挂载（`0400` 属主 UID `10001`）、0.01 元真实付款/退款/次日账单对账闭环、真实物流服务商联调；
-- **诚实状态声明**：当前仓库中容器安全模板与 `ProdConfigFailFastGuard` 均已通过单元测试与静态门禁，但**尚未执行云端真实阿里云主机部署、多实例压测与真实资金 0.01 元联调**。
+- **诚实状态声明**：当前仓库中 `compose.prod.yaml`、`deploy/` 容器安全模板与 `check_prod_env.py` 均已通过单元测试与静态门禁，但**尚未执行云端真实阿里云主机部署、多实例压测与真实资金 0.01 元联调**。

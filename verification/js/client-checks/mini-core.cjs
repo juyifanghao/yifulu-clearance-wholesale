@@ -262,14 +262,7 @@ async function registerChecks(ctx) {
         assert(registry[m[1]], "unknown command " + m[1] + " in " + file);
     }
   });
-  await test("C016", "管理端源码和旧操作台均不使用危险HTML注入", () => {
-    const legacy = fs.readFileSync(
-      path.join(root, "tools/legacy-operator/ui.js"),
-      "utf8",
-    );
-    assert(!legacy.includes(".innerHTML"));
-    assert(legacy.includes("textContent"));
-    assert(!legacy.includes("payment.testConfirm"));
+  await test("C016", "管理端源码不使用危险HTML注入", () => {
     const walk = (dir) =>
       fs
         .readdirSync(dir, { withFileTypes: true })

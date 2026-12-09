@@ -177,8 +177,11 @@ class DockerSmokeUnitTests(unittest.TestCase):
             return tuple(int(part) for part in re.findall(r"\d+", raw))
 
         compose_prod = (ROOT / "compose.prod.yaml").read_text(encoding="utf-8")
+        self.assertFalse((ROOT / "deploy" / "docker-compose.prod.yml").exists())
         self.assertRegex(compose_prod, r"(?m)^\s*cap_drop:\s*(?:\[\s*ALL\s*\]|\r?\n\s*-\s*ALL\b)")
         self.assertIn("pids_limit: 256", compose_prod)
+        self.assertIn('STORE_BACKEND: "mysql-v2"', compose_prod)
+        self.assertIn('PII_BLIND_INDEX_KEY: "${PII_BLIND_INDEX_KEY:?', compose_prod)
         self.assertIn(
             'JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError}"',
             compose_prod,

@@ -38,7 +38,6 @@ TRACKED_GENERATED_ARTIFACTS = (
     "docs/api/command-registry.json",
     "clients/admin-web/src/generated/contracts.ts",
     "clients/mini-program/generated/commands.js",
-    "tools/legacy-operator/contracts.js",
 )
 
 MAVEN_MODULES = (
