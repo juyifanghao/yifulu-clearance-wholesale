@@ -12,16 +12,20 @@ import java.util.function.Supplier;
 
 /**
  * 原生 Spring MVC HTTP 请求上下文属性常量与强类型读写辅助。
- * 在预检过滤器、参数解析器、控制器与响应信封切面之间共享 {@code requestId}、{@code clientIp}、
- * 已鉴权 {@code Actor}、预检标记与命令事务结论，避免二次解析与重复扣减限流配额。
+ * 在预检过滤器、参数解析器、控制器、异常处理与响应信封切面之间共享 {@code requestId}、{@code clientIp}、
+ * 已鉴权 {@code Actor}、预检标记、请求耗时起点、日志状态与命令事务结论，避免二次解析与重复扣减限流配额。
  */
 public final class RequestContext {
     public static final String REQUEST_ID = RequestContext.class.getName() + ".REQUEST_ID";
     public static final String CLIENT_IP = RequestContext.class.getName() + ".CLIENT_IP";
     public static final String ACTOR = RequestContext.class.getName() + ".ACTOR";
+    public static final String ACTOR_ID_OVERRIDE = RequestContext.class.getName() + ".ACTOR_ID_OVERRIDE";
     public static final String PREFLIGHT_VERIFIED = RequestContext.class.getName() + ".PREFLIGHT_VERIFIED";
     public static final String COMMAND_OUTCOME_SUPPLIER = RequestContext.class.getName() + ".COMMAND_OUTCOME_SUPPLIER";
     public static final String COMMAND_ENDPOINT = RequestContext.class.getName() + ".COMMAND_ENDPOINT";
+    public static final String START_NANOS = RequestContext.class.getName() + ".START_NANOS";
+    public static final String ACCESS_LOG_SKIPPED = RequestContext.class.getName() + ".ACCESS_LOG_SKIPPED";
+    public static final String ACCESS_LOG_HANDLED = RequestContext.class.getName() + ".ACCESS_LOG_HANDLED";
 
     private static final String HEADER_REQUEST_ID = "X-Request-Id";
     private static final String HEADER_AUTHORIZATION = "Authorization";
@@ -72,6 +76,14 @@ public final class RequestContext {
         return attr instanceof String s ? s : null;
     }
 
+    public static String resolveClientIp(HttpServletRequest request) {
+        if (request == null) {
+            return "unknown";
+        }
+        String cached = getClientIp(request);
+        return cached != null && !cached.isBlank() ? cached : request.getRemoteAddr();
+    }
+
     public static void setClientIp(HttpServletRequest request, String clientIp) {
         Objects.requireNonNull(request, "request");
         request.setAttribute(CLIENT_IP, clientIp);
@@ -88,6 +100,22 @@ public final class RequestContext {
     public static void setActor(HttpServletRequest request, Actor actor) {
         Objects.requireNonNull(request, "request");
         request.setAttribute(ACTOR, actor);
+    }
+
+    public static void setActorIdOverride(HttpServletRequest request, String actorId) {
+        Objects.requireNonNull(request, "request");
+        request.setAttribute(ACTOR_ID_OVERRIDE, actorId);
+    }
+
+    public static String resolveActorId(HttpServletRequest request) {
+        if (request == null) {
+            return "anonymous";
+        }
+        Object override = request.getAttribute(ACTOR_ID_OVERRIDE);
+        if (override instanceof String s && !s.isBlank()) {
+            return s;
+        }
+        return getActor(request).map(Actor::userId).orElse("anonymous");
     }
 
     public static boolean isPreflightVerified(HttpServletRequest request) {
@@ -139,6 +167,38 @@ public final class RequestContext {
     public static void setCommandEndpoint(HttpServletRequest request, boolean commandEndpoint) {
         Objects.requireNonNull(request, "request");
         request.setAttribute(COMMAND_ENDPOINT, commandEndpoint);
+    }
+
+    public static void setStartNanos(HttpServletRequest request, long startNanos) {
+        Objects.requireNonNull(request, "request");
+        request.setAttribute(START_NANOS, startNanos);
+    }
+
+    public static long getStartNanos(HttpServletRequest request) {
+        if (request != null && request.getAttribute(START_NANOS) instanceof Long nanos) {
+            return nanos;
+        }
+        return System.nanoTime();
+    }
+
+    public static void skipAccessLog(HttpServletRequest request) {
+        if (request != null) {
+            request.setAttribute(ACCESS_LOG_SKIPPED, Boolean.TRUE);
+        }
+    }
+
+    public static boolean isAccessLogSkipped(HttpServletRequest request) {
+        return request != null && Boolean.TRUE.equals(request.getAttribute(ACCESS_LOG_SKIPPED));
+    }
+
+    public static void markAccessLogHandled(HttpServletRequest request) {
+        if (request != null) {
+            request.setAttribute(ACCESS_LOG_HANDLED, Boolean.TRUE);
+        }
+    }
+
+    public static boolean isAccessLogHandled(HttpServletRequest request) {
+        return request != null && Boolean.TRUE.equals(request.getAttribute(ACCESS_LOG_HANDLED));
     }
 
     public static String extractBearerToken(HttpServletRequest request) {

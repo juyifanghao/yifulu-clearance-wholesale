@@ -1,42 +1,75 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.api.dto.DedicatedRequests;
+import com.yifulu.market.api.dto.LogoutResponseDTO;
+import com.yifulu.market.api.dto.ReadResponses;
+import com.yifulu.market.cases.IdentityCases;
+import com.yifulu.market.cases.ReadOnlyCaseRuntime;
+import com.yifulu.market.trigger.ApiRateLimiters;
+import com.yifulu.market.trigger.ReadModelMapper;
 import jakarta.servlet.http.HttpServletRequest;
-import java.io.IOException;
-import org.springframework.http.ResponseEntity;
+import java.util.Objects;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 账号注册、登录、微信登录与会话登出控制器。 */
+/** 账号注册、登录、微信登录与会话登出原生强类型控制器（4 条端点）。 */
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
-    private final ApiRouter router;
-    private final SpringHttpAdapter adapter;
+    private final ReadOnlyCaseRuntime runtime;
+    private final IdentityCases identity;
+    private final ApiRateLimiters rateLimiters;
 
-    public AuthController(ApiRouter router, SpringHttpAdapter adapter) {
-        this.router = router;
-        this.adapter = adapter;
+    public AuthController(
+            ReadOnlyCaseRuntime runtime, IdentityCases identity, ApiRateLimiters rateLimiters) {
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.identity = Objects.requireNonNull(identity, "identity");
+        this.rateLimiters = Objects.requireNonNull(rateLimiters, "rateLimiters");
     }
 
     @PostMapping("/register")
-    public ResponseEntity<byte[]> register(HttpServletRequest request) throws IOException {
-        return adapter.executePublic(request, router::register);
+    public ReadResponses.LoginResult register(
+            @RequestBody DedicatedRequests.Credentials credentials,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            HttpServletRequest request) {
+        String ipKey = rateLimiters.acquireAuthIp(RequestContext.resolveClientIp(request));
+        if (!runtime.settings().pcStorefrontEnabled()) {
+            String bearer = authorization != null && authorization.startsWith("Bearer ")
+                    ? authorization.substring(7).strip()
+                    : "";
+            identity.authorizeRegistration(bearer);
+        }
+        String normalizedLogin = ApiRateLimiters.normalizeLoginKey(credentials.login());
+        rateLimiters.acquireAuthAccount(ipKey, normalizedLogin);
+        return ReadModelMapper.from(identity.register(credentials.login(), credentials.password()));
     }
 
     @PostMapping("/login")
-    public ResponseEntity<byte[]> login(HttpServletRequest request) throws IOException {
-        return adapter.executePublic(request, router::login);
+    public ReadResponses.LoginResult login(
+            @RequestBody DedicatedRequests.Credentials credentials, HttpServletRequest request) {
+        String ipKey = rateLimiters.acquireAuthIp(RequestContext.resolveClientIp(request));
+        String normalizedLogin = ApiRateLimiters.normalizeLoginKey(credentials.login());
+        rateLimiters.acquireAuthAccount(ipKey, normalizedLogin);
+        var result = rateLimiters.executeAuthLoginProtected(
+                normalizedLogin, () -> identity.login(credentials.login(), credentials.password()));
+        return ReadModelMapper.from(result);
     }
 
     @PostMapping("/wechat")
-    public ResponseEntity<byte[]> wechatLogin(HttpServletRequest request) throws IOException {
-        return adapter.executePublic(request, router::wechatLogin);
+    public ReadResponses.LoginResult wechatLogin(
+            @RequestBody DedicatedRequests.WechatCode wechatCode, HttpServletRequest request) {
+        rateLimiters.acquireAuthIp(RequestContext.resolveClientIp(request));
+        return ReadModelMapper.from(identity.wechat(wechatCode.code()));
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<byte[]> logout(HttpServletRequest request) throws IOException {
-        return adapter.executePublic(request, router::logout);
+    public LogoutResponseDTO logout(HttpServletRequest request) {
+        rateLimiters.acquireAuthIp(RequestContext.resolveClientIp(request));
+        identity.logout(RequestContext.extractBearerToken(request));
+        return new LogoutResponseDTO(true);
     }
 }

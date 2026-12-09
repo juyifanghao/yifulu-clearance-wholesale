@@ -22,10 +22,10 @@ import java.util.UUID;
 /**
  * HTTP 状态码映射、路由分类与标准 JSON 响应信封构造器（无框架纯 JDK）。
  */
-final class HttpStatusMapper {
-    static final int DEFAULT_MAX_BODY_BYTES = 262_144;
-    static final int RECONCILE_MAX_BODY_BYTES = 2 * 1024 * 1024;
-    static final int UPLOAD_MAX_BODY_BYTES = 4_000_000;
+public final class HttpStatusMapper {
+    public static final int DEFAULT_MAX_BODY_BYTES = 262_144;
+    public static final int RECONCILE_MAX_BODY_BYTES = 2 * 1024 * 1024;
+    public static final int UPLOAD_MAX_BODY_BYTES = 4_000_000;
 
     private static final Map<String, String> JSON_SECURITY_HEADERS = Map.of(
             "Cache-Control", "no-store",
@@ -39,15 +39,15 @@ final class HttpStatusMapper {
     private HttpStatusMapper() {
     }
 
-    static boolean isUploadRoute(String method, String path) {
+    public static boolean isUploadRoute(String method, String path) {
         return "POST".equalsIgnoreCase(method) && "/api/commands/evidence.upload".equals(path);
     }
 
-    static boolean isReconcileRoute(String method, String path) {
+    public static boolean isReconcileRoute(String method, String path) {
         return "POST".equalsIgnoreCase(method) && "/api/commands/finance.reconcile".equals(path);
     }
 
-    static int maxBodyBytes(String method, String path) {
+    public static int maxBodyBytes(String method, String path) {
         if (isUploadRoute(method, path)) {
             return UPLOAD_MAX_BODY_BYTES;
         }
@@ -57,7 +57,7 @@ final class HttpStatusMapper {
         return DEFAULT_MAX_BODY_BYTES;
     }
 
-    static boolean isCommandWriteRoute(String method, String path) {
+    public static boolean isCommandWriteRoute(String method, String path) {
         return "POST".equals(method) && path != null && (path.startsWith("/api/commands/")
                 || "/api/wechat/refund-abnormal-resolve".equals(path)
                 || "/api/waybills/issue".equals(path));
@@ -113,7 +113,7 @@ final class HttpStatusMapper {
                 Collections.unmodifiableMap(headers));
     }
 
-    static long elapsedMillis(long startNanos) {
+    public static long elapsedMillis(long startNanos) {
         return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
     }
 
@@ -159,7 +159,7 @@ final class HttpStatusMapper {
         return new Response(status, "application/json; charset=utf-8", envelope.encode(codec), JSON_SECURITY_HEADERS);
     }
 
-    static int httpStatus(BusinessException failure) {
+    public static int httpStatus(BusinessException failure) {
         if (failure == null) {
             return 422;
         }
@@ -170,7 +170,7 @@ final class HttpStatusMapper {
         return httpStatus(failure.code());
     }
 
-    static int httpStatus(String errorCode) {
+    public static int httpStatus(String errorCode) {
         if (errorCode == null || errorCode.isBlank()) {
             return 422;
         }

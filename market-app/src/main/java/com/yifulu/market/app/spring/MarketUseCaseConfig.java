@@ -37,8 +37,10 @@ import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckoutStockRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
+import com.yifulu.market.trigger.ApiRateLimiters;
 import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.trigger.CommandCatalog;
+import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -253,6 +255,11 @@ public class MarketUseCaseConfig {
     }
 
     @Bean
+    ApiRateLimiters apiRateLimiters(Clock clock) {
+        return new ApiRateLimiters(clock);
+    }
+
+    @Bean
     ApiRouter apiRouter(
             ActorAuthorization actorAuthorization,
             CaseRuntime caseRuntime,
@@ -265,12 +272,13 @@ public class MarketUseCaseConfig {
             QueryFacade queries,
             ReliabilityJobs jobs,
             CommandCatalog commandCatalog,
+            ApiRateLimiters rateLimiters,
             ObjectProvider<WechatPaymentCases> wechatPaymentProvider,
             WechatShippingSyncCases wechatShipping,
             LogisticsQueryCases logistics) {
         var apiRouter = new ApiRouter(
                 actorAuthorization, caseRuntime, maintenance, reconciliation, identity,
-                fulfillment, suppliers, evidence, queries, jobs, commandCatalog);
+                fulfillment, suppliers, evidence, queries, jobs, commandCatalog, rateLimiters);
         var wechat = wechatPaymentProvider.getIfAvailable();
         if (wechat != null) {
             apiRouter.enableWechat(wechat);

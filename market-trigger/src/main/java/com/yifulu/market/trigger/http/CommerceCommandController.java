@@ -1,0 +1,147 @@
+package com.yifulu.market.trigger.http;
+
+import com.yifulu.market.api.dto.CheckoutPreviewResponseDTO;
+import com.yifulu.market.api.dto.CommandRequests;
+import com.yifulu.market.api.dto.CommandResponses;
+import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.cases.AppointmentCases;
+import com.yifulu.market.cases.CartCases;
+import com.yifulu.market.cases.CheckoutCases;
+import com.yifulu.market.cases.QuotationCases;
+import com.yifulu.market.cases.ReadOnlyCaseRuntime;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.trigger.CommandRequestMapper;
+import com.yifulu.market.trigger.CommandResponseMapper;
+import com.yifulu.market.trigger.TradeResponseMapper;
+import java.util.Objects;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 进货车、议价报价、预约看货、结算预览与下单命令控制器（11 条显式端点）。 */
+@RestController
+@RequestMapping("/api/commands")
+public class CommerceCommandController {
+    private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
+
+    private final TradeResponseMapper trade;
+    private final CartCases cart;
+    private final QuotationCases quotations;
+    private final AppointmentCases appointments;
+    private final CheckoutCases checkout;
+
+    public CommerceCommandController(
+            ReadOnlyCaseRuntime runtime,
+            CartCases cart,
+            QuotationCases quotations,
+            AppointmentCases appointments,
+            CheckoutCases checkout) {
+        this.trade = new TradeResponseMapper(Objects.requireNonNull(runtime, "runtime").codec());
+        this.cart = Objects.requireNonNull(cart, "cart");
+        this.quotations = Objects.requireNonNull(quotations, "quotations");
+        this.appointments = Objects.requireNonNull(appointments, "appointments");
+        this.checkout = Objects.requireNonNull(checkout, "checkout");
+    }
+
+    @CommandEndpoint("cart.change")
+    @PostMapping("/cart.change")
+    public CommandResponses.Cart changeCart(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody ScalarRequests.CartChange request) {
+        return CommandResponseMapper.from(cart.cart(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("cart.batchChange")
+    @PostMapping("/cart.batchChange")
+    public CommandResponses.Cart batchChangeCart(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody ScalarRequests.CartBatchChange request) {
+        return CommandResponseMapper.from(cart.batchCart(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("quotation.request")
+    @PostMapping("/quotation.request")
+    public CommandResponses.Quotation requestQuotation(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody ScalarRequests.QuoteRequest request) {
+        return CommandResponseMapper.from(quotations.requestQuote(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("quotation.issue")
+    @PostMapping("/quotation.issue")
+    public CommandResponses.Quotation issueQuotation(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody ScalarRequests.QuoteIssue request) {
+        return CommandResponseMapper.from(quotations.issueQuote(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("quotation.accept")
+    @PostMapping("/quotation.accept")
+    public CommandResponses.Quotation acceptQuotation(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody ScalarRequests.QuoteId request) {
+        return CommandResponseMapper.from(quotations.acceptQuote(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("quotation.withdraw")
+    @PostMapping("/quotation.withdraw")
+    public CommandResponses.Quotation withdrawQuotation(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody ScalarRequests.QuoteId request) {
+        return CommandResponseMapper.from(quotations.withdrawQuote(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("appointment.request")
+    @PostMapping("/appointment.request")
+    public CommandResponses.Appointment requestAppointment(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody ScalarRequests.AppointmentCreate request) {
+        return CommandResponseMapper.from(appointments.appointment(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("appointment.reply")
+    @PostMapping("/appointment.reply")
+    public CommandResponses.Appointment replyAppointment(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody ScalarRequests.AppointmentReply request) {
+        return CommandResponseMapper.from(appointments.appointmentReply(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("appointment.cancel")
+    @PostMapping("/appointment.cancel")
+    public CommandResponses.Appointment cancelAppointment(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody ScalarRequests.AppointmentId request) {
+        return CommandResponseMapper.from(appointments.cancelAppointment(actor, idempotencyKey, request));
+    }
+
+    @CommandEndpoint("checkout.preview")
+    @PostMapping("/checkout.preview")
+    public CheckoutPreviewResponseDTO previewCheckout(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody CommandRequests.PreviewRequestDTO request) {
+        return trade.from(checkout.preview(actor, idempotencyKey, CommandRequestMapper.from(request)));
+    }
+
+    @CommandEndpoint("order.place")
+    @PostMapping("/order.place")
+    public TradeOrderResponseDTO placeOrder(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestBody ScalarRequests.PlaceOrder request) {
+        return trade.from(checkout.place(actor, idempotencyKey, request));
+    }
+}

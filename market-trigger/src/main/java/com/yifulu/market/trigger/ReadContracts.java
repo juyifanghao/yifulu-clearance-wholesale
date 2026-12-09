@@ -72,6 +72,20 @@ public final class ReadContracts {
                 review -> ReadModelMapper.from(review, codec));
     }
 
+    public TradeResponseMapper trade() {
+        return trade;
+    }
+
+    public com.yifulu.market.api.dto.HttpData projectResource(ReadView view, boolean buyer, Object aggregate) {
+        return (com.yifulu.market.api.dto.HttpData) resource(view, buyer).apply(aggregate);
+    }
+
+    public java.util.List<Object> projectPageItems(
+            ReadView view, boolean buyer, boolean enrich, java.util.List<?> items) {
+        var shape = row(view, buyer, enrich);
+        return items.stream().map(shape::apply).toList();
+    }
+
     static final ResponseShape MERCHANT = model(Merchant.class, CommandResponses.Merchant.class,
             CommandResponseMapper::from);
     static final ResponseShape STOREFRONT = model(Storefront.class, CommandResponses.Storefront.class,
