@@ -1,6 +1,16 @@
 import type { FormEvent } from "react";
-import { ModalDialog, PresetReasonPills } from "../../../components/Overlays";
-import { CopyId, Icon } from "../../../components/ui";
+import { ArrowRightOutlined } from "@ant-design/icons";
+import {
+  Alert,
+  Button,
+  Input,
+  InputNumber,
+  Modal,
+  Segmented,
+  Space,
+  Tag,
+} from "antd";
+import { CopyId } from "../../../components/primitives";
 import type { Product, ToastMessage } from "../../../types";
 import {
   STOCK_REASON_PRESETS,
@@ -31,7 +41,7 @@ export interface InventoryAdjustModalProps {
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
-/** 库存调整无状态弹窗子组件（兼容受控模式与独立 target 渲染） */
+/** 库存调整弹窗子组件（Ant Design v6 Modal + Segmented + InputNumber） */
 export function InventoryAdjustModal({
   adjustTarget: controlledTarget,
   target: legacyTarget,
@@ -41,7 +51,6 @@ export function InventoryAdjustModal({
   adjustBusy = false,
   adjustError = "",
   previewStock: controlledPreviewStock,
-  isDirty = false,
   onClose,
   onChangeDir,
   onChangeQty,
@@ -60,120 +69,113 @@ export function InventoryAdjustModal({
       ? computeInventoryAdjustPreview(adjustTarget.stock, adjustDir, adjustQty)
           .previewStock
       : 0);
+  const subDisabled = adjustTarget
+    ? isInventoryAdjustSubDisabled(adjustTarget)
+    : false;
 
   return (
-    <ModalDialog
+    <Modal
       open={Boolean(adjustTarget)}
-      dirty={isDirty}
-      busy={adjustBusy}
-      title={
-        adjustTarget ? `调整商品库存 · ${adjustTarget.title}` : "调整库存"
-      }
-      subtitle={
-        adjustTarget ? (
-          <span>
-            库存编号 <CopyId id={adjustTarget.stockId ?? adjustTarget.id} /> ·
-            当前可售 <b>{adjustTarget.stock}</b> {adjustTarget.unit ?? "件"}
-          </span>
-        ) : undefined
-      }
-      onClose={onClose}
+      title={adjustTarget ? `调整商品库存 · ${adjustTarget.title}` : "调整库存"}
+      onCancel={() => !adjustBusy && onClose()}
+      footer={null}
+      destroyOnHidden
     >
       {adjustTarget && (
-        <form onSubmit={(event) => void onSubmit?.(event)}>
-          <div className="segmented modal-segmented">
-            <button
-              type="button"
-              className={adjustDir === "add" ? "selected" : ""}
-              onClick={() => onChangeDir?.("add")}
-            >
-              + 入库增加
-            </button>
-            <button
-              type="button"
-              disabled={isInventoryAdjustSubDisabled(adjustTarget)}
-              title={
-                isInventoryAdjustSubDisabled(adjustTarget)
-                  ? "整批买断清仓批次固定为 1 批，不支持出库核减"
-                  : undefined
-              }
-              className={adjustDir === "sub" ? "selected" : ""}
-              onClick={() => onChangeDir?.("sub")}
-            >
-              - 出库核减
-            </button>
+        <form
+          className="space-y-4"
+          onSubmit={(event) => void onSubmit?.(event)}
+        >
+          <div className="text-dense text-ink-muted">
+            库存编号 <CopyId id={adjustTarget.stockId ?? adjustTarget.id} /> ·
+            当前可售 <strong>{adjustTarget.stock}</strong>{" "}
+            {adjustTarget.unit ?? "件"}
           </div>
 
-          <div className="form-grid mt-14">
-            <label className="form-field">
-              <span>
+          <Segmented<InventoryAdjustDirection>
+            block
+            value={adjustDir}
+            options={[
+              { label: "+ 入库增加", value: "add" },
+              {
+                label: "- 出库核减",
+                value: "sub",
+                disabled: subDisabled,
+              },
+            ]}
+            onChange={(val) => onChangeDir?.(val)}
+          />
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <div className="mb-1 text-console font-medium text-ink-primary">
                 {adjustDir === "add" ? "入库增加数量" : "出库核减数量"}{" "}
-                <em>*</em>
-              </span>
-              <input
-                type="number"
+                <span className="text-status-danger">*</span>
+              </div>
+              <InputNumber
                 min={1}
                 step={1}
-                value={adjustQty}
-                onChange={(event) => onChangeQty?.(event.target.value)}
+                precision={0}
+                value={adjustQty ? Number(adjustQty) : null}
+                onChange={(val) =>
+                  onChangeQty?.(val == null ? "" : String(val))
+                }
+                className="w-full"
               />
-            </label>
-            <div className="form-field">
-              <span>调整后预计可售库存</span>
-              <div className="stock-preview-pill">
-                <span>{adjustTarget.stock}</span>
-                <Icon name="arrow" size={14} />
-                <strong>{previewStock}</strong>
-                <small>{adjustTarget.unit ?? "件"}</small>
+            </div>
+            <div>
+              <div className="mb-1 text-console font-medium text-ink-primary">
+                调整后预计可售库存
+              </div>
+              <div className="flex h-8 items-center gap-2 rounded-md border border-line bg-canvas-subtle px-3 text-console">
+                <span className="text-ink-muted">{adjustTarget.stock}</span>
+                <ArrowRightOutlined className="text-2xs text-ink-muted" />
+                <strong className="text-ink-primary">{previewStock}</strong>
+                <span className="text-caption text-ink-muted">
+                  {adjustTarget.unit ?? "件"}
+                </span>
               </div>
             </div>
           </div>
 
-          <div className="mt-14">
-            <PresetReasonPills
-              options={[...STOCK_REASON_PRESETS]}
-              value={adjustReason}
-              onSelect={(value) => onChangeReason?.(value)}
-              label="盘点事由："
-            />
-            <label className="form-field mt-10">
-              <span>
-                调整原因说明 <em>*</em>
-              </span>
-              <input
+          <div className="space-y-2">
+            <div className="text-dense text-ink-muted">盘点事由：</div>
+            <Space size={[6, 6]} wrap>
+              {STOCK_REASON_PRESETS.map((preset) => (
+                <Tag
+                  key={preset}
+                  color={adjustReason.trim() === preset ? "blue" : "default"}
+                  className="m-0 cursor-pointer"
+                  onClick={() => onChangeReason?.(preset)}
+                >
+                  {preset}
+                </Tag>
+              ))}
+            </Space>
+            <div>
+              <div className="mb-1 text-console font-medium text-ink-primary">
+                调整原因说明 <span className="text-status-danger">*</span>
+              </div>
+              <Input
                 value={adjustReason}
                 onChange={(event) => onChangeReason?.(event.target.value)}
                 placeholder="例如：日常到货入库补货"
               />
-            </label>
+            </div>
           </div>
 
-          {adjustError && (
-            <div className="form-error">
-              <Icon name="alert" size={15} />
-              <span>{adjustError}</span>
-            </div>
-          )}
+          {adjustError && <Alert type="error" showIcon title={adjustError} />}
 
-          <div className="modal-form-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={adjustBusy}
-              onClick={onClose}
-            >
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button disabled={adjustBusy} onClick={onClose}>
               取消
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={adjustBusy}
-            >
-              {adjustBusy ? "提交保存中…" : "确认更新库存"}
-            </button>
+            </Button>
+            <Button type="primary" htmlType="submit" loading={adjustBusy}>
+              确认更新库存
+            </Button>
           </div>
         </form>
       )}
-    </ModalDialog>
+    </Modal>
   );
 }

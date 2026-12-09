@@ -1,4 +1,4 @@
-import { formatCategory } from "../../../components/ui";
+import { formatCategory } from "../../../utils/format";
 import {
   buildInventoryKpiSummary,
   canReduceInventoryStock,

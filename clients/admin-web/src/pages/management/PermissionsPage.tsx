@@ -1,30 +1,57 @@
-import type { CommandResponsesRoleDefinition, EnrichedROLE_BINDINGSStaff } from "../../generated/contracts";
-import { type AccessContext, ANONYMOUS_ACCESS, hasPermission, isPlatformAdmin } from "../../domain/accessControl";
+import { useMemo, useState } from "react";
+import {
+  ArrowRightOutlined,
+  PlusOutlined,
+  SafetyCertificateOutlined,
+  TeamOutlined,
+  UserSwitchOutlined,
+} from "@ant-design/icons";
+import { Alert, Button, Card, Space, Tag } from "antd";
+import { RoleBindingsSection } from "../../components/RoleBindingsSection";
+import { ROLE_CODE_LABEL } from "../../constants/domainLabels";
+import {
+  ANONYMOUS_ACCESS,
+  canReadWorkspaceResource,
+  hasPermission,
+  isPlatformAdmin,
+  type AccessContext,
+} from "../../domain/accessControl";
 import {
   buildMemberAccountIndex,
   buildQuickPickAccounts,
   formatMemberTargetLabel,
-  normalizeRoleBindingItem,
   type RoleBindingMemberItem,
 } from "../../domain/permissionMembers";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../../services/api";
+import {
+  flattenInfinitePages,
+  isForbiddenQueryError,
+  useGovernanceRolesQuery,
+  usePlatformMerchantsQuery,
+  useRoleBindingMutation,
+} from "../../queries/platformQueries";
 import type { LiveUser, Merchant, ToastMessage } from "../../types";
-import { Icon, PageTitle, QueryErrorBanner } from "../../components/ui";
-import { ROLE_CODE_LABEL } from "../../constants/domainLabels";
-import { classifyQueryError, type QueryErrorInfo } from "../../utils/useRequestEpoch";
-import { RoleBindingsSection } from "../../components/RoleBindingsSection";
+import { classifyQueryError } from "../../utils/useRequestEpoch";
 import { PlatformRoleGrantModal } from "./permissions/PlatformRoleGrantModal";
-import { RoleBindingModal, type RoleBindRequest } from "./permissions/RoleBindingModal";
-import { RoleEditorDrawer, type RemoteRoleItem, type RoleEditorTarget } from "./permissions/RoleEditorDrawer";
-import { UserStatusModal, type UserStatusRequest } from "./permissions/UserStatusModal";
+import {
+  RoleBindingModal,
+  type RoleBindRequest,
+} from "./permissions/RoleBindingModal";
+import {
+  RoleEditorDrawer,
+  type RemoteRoleItem,
+  type RoleEditorTarget,
+} from "./permissions/RoleEditorDrawer";
+import {
+  UserStatusModal,
+  type UserStatusRequest,
+} from "./permissions/UserStatusModal";
 
 export function PermissionsPage({
   access = ANONYMOUS_ACCESS,
   isPlatform,
   liveUser,
   merchantId: activeMerchantId,
-  merchants = [],
+  merchants: propMerchants,
   onNotify,
 }: {
   access?: AccessContext;
@@ -37,68 +64,77 @@ export function PermissionsPage({
   const [roleEditor, setRoleEditor] = useState<RoleEditorTarget | null>(null);
   const [grantModal, setGrantModal] = useState(false);
   const [bindModal, setBindModal] = useState<RoleBindRequest | null>(null);
-  const [statusModal, setStatusModal] = useState<UserStatusRequest | null>(null);
-  const [remoteRoles, setRemoteRoles] = useState<RemoteRoleItem[]>([]);
-  const [remoteBindings, setRemoteBindings] = useState<RoleBindingMemberItem[]>([]);
+  const [statusModal, setStatusModal] = useState<UserStatusRequest | null>(
+    null,
+  );
   const [bindingKeyword, setBindingKeyword] = useState("");
-  const [loadError, setLoadError] = useState<QueryErrorInfo | null>(null);
 
   const currentMerchant = useMemo(() => {
     if (!liveUser?.merchants?.length) return undefined;
-    return liveUser.merchants.find((m) => m.id === activeMerchantId) ?? liveUser.merchants[0];
+    return (
+      liveUser.merchants.find((m) => m.id === activeMerchantId) ??
+      liveUser.merchants[0]
+    );
   }, [liveUser, activeMerchantId]);
 
   const merchantId = currentMerchant?.id ?? "";
-  const liveRoles = isPlatform ? (liveUser?.platformRoles ?? []) : (currentMerchant?.roles ?? []);
-  const livePermissions = isPlatform ? (liveUser?.permissions ?? []) : (currentMerchant?.permissions ?? []);
+  const liveRoles = useMemo(
+    () =>
+      isPlatform
+        ? (liveUser?.platformRoles ?? [])
+        : (currentMerchant?.roles ?? []),
+    [isPlatform, liveUser?.platformRoles, currentMerchant?.roles],
+  );
+  const livePermissions = useMemo(
+    () =>
+      isPlatform
+        ? (liveUser?.permissions ?? [])
+        : (currentMerchant?.permissions ?? []),
+    [isPlatform, liveUser?.permissions, currentMerchant?.permissions],
+  );
   const isAdmin = isPlatformAdmin(access);
-  const canManageRoles = hasPermission(access, isPlatform ? "platform.role.manage" : "merchant.staff.manage");
+  const canManageRoles = hasPermission(
+    access,
+    isPlatform ? "platform.role.manage" : "merchant.staff.manage",
+  );
+  const canReadMerchants = canReadWorkspaceResource(access, "merchants");
 
-  const merchantNameById = useMemo(() => new Map(merchants.map((m) => [m.id, m.name])), [merchants]);
+  const rolesQuery = useGovernanceRolesQuery(liveUser?.id, {
+    isPlatform,
+    merchantId,
+    enabled: canManageRoles,
+  });
+  const merchantsQuery = usePlatformMerchantsQuery(
+    liveUser?.id,
+    isPlatform && propMerchants === undefined && canReadMerchants,
+  );
 
-  const loadGovernanceRoles = useCallback(async () => {
-    if (!canManageRoles) {
-      setRemoteRoles([]);
-      setRemoteBindings([]);
-      setLoadError(null);
-      return;
-    }
-    setLoadError(null);
-    const scope = isPlatform ? "platform" : "merchant";
-    const targetMerchant = isPlatform ? undefined : merchantId;
-    const [rolesRes, bindingsRes] = await Promise.allSettled([
-      api.query<CommandResponsesRoleDefinition>("roles", scope, targetMerchant),
-      api.query<EnrichedROLE_BINDINGSStaff>("roleBindings", scope, targetMerchant, undefined, undefined, { enrich: true }),
-    ]);
-    const failure = [rolesRes, bindingsRes].find(
-      (res): res is PromiseRejectedResult =>
-        res.status === "rejected" &&
-        (res.reason as { code?: string } | undefined)?.code !== "FORBIDDEN",
+  const merchants = useMemo(
+    () => propMerchants ?? flattenInfinitePages(merchantsQuery.data?.pages),
+    [propMerchants, merchantsQuery.data?.pages],
+  );
+  const remoteRoles = useMemo<RemoteRoleItem[]>(
+    () => (canManageRoles ? (rolesQuery.data?.roles ?? []) : []),
+    [canManageRoles, rolesQuery.data?.roles],
+  );
+  const remoteBindings = useMemo<RoleBindingMemberItem[]>(
+    () => (canManageRoles ? (rolesQuery.data?.bindings ?? []) : []),
+    [canManageRoles, rolesQuery.data?.bindings],
+  );
+
+  const loadError = useMemo(() => {
+    if (!canManageRoles || !rolesQuery.error) return null;
+    if (isForbiddenQueryError(rolesQuery.error)) return null;
+    return classifyQueryError(
+      rolesQuery.error,
+      "读取角色与成员授权记录失败，请稍后重试",
     );
-    if (failure) {
-      setLoadError(classifyQueryError(failure.reason, "读取角色与成员授权记录失败，请稍后重试"));
-    }
-    if (rolesRes.status === "fulfilled") {
-      setRemoteRoles(
-        rolesRes.value.items.map((item) => ({
-          id: String(item.id ?? ""),
-          code: String(item.code ?? item.id ?? ""),
-          name: String(item.name ?? item.code ?? "自定义角色"),
-          scopeType: String(item.scopeType ?? (isPlatform ? "PLATFORM" : "MERCHANT")),
-          scopeId: String(item.scopeId ?? ""),
-          permissions: Array.isArray(item.permissions) ? item.permissions : [],
-          enabled: item.enabled !== false,
-        })),
-      );
-    }
-    if (bindingsRes.status === "fulfilled") {
-      setRemoteBindings(bindingsRes.value.items.map(normalizeRoleBindingItem));
-    }
-  }, [isPlatform, merchantId, canManageRoles]);
+  }, [canManageRoles, rolesQuery.error]);
 
-  useEffect(() => {
-    void loadGovernanceRoles();
-  }, [loadGovernanceRoles]);
+  const merchantNameById = useMemo(
+    () => new Map(merchants.map((m) => [m.id, m.name])),
+    [merchants],
+  );
 
   const memberAccountIndex = useMemo(
     () => buildMemberAccountIndex(liveUser, remoteBindings, merchants),
@@ -106,7 +142,12 @@ export function PermissionsPage({
   );
 
   const knownAccounts = useMemo(
-    () => buildQuickPickAccounts({ liveUser, bindings: remoteBindings, merchants }),
+    () =>
+      buildQuickPickAccounts({
+        liveUser,
+        bindings: remoteBindings,
+        merchants,
+      }),
     [liveUser, remoteBindings, merchants],
   );
 
@@ -122,43 +163,86 @@ export function PermissionsPage({
     [liveUser, remoteBindings, merchants],
   );
 
-  const roleById = useMemo(() => new Map(remoteRoles.map((r) => [r.id, r])), [remoteRoles]);
-  const activeCountByRole = new Map<string, number>();
-  for (const b of remoteBindings) {
-    if (b.enabled) activeCountByRole.set(b.roleId, (activeCountByRole.get(b.roleId) ?? 0) + 1);
-  }
+  const roleById = useMemo(
+    () => new Map(remoteRoles.map((r) => [r.id, r])),
+    [remoteRoles],
+  );
 
-  const scopeLabel = isPlatform ? "平台全局" : (currentMerchant?.name ?? "当前店铺");
-  const roles = [
+  const activeCountByRole = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const b of remoteBindings) {
+      if (b.enabled) {
+        counts.set(b.roleId, (counts.get(b.roleId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [remoteBindings]);
+
+  const scopeLabel = isPlatform
+    ? "平台全局"
+    : (currentMerchant?.name ?? "当前店铺");
+
+  const roles = useMemo(
+    () => [
+      {
+        id: "session-self",
+        name: liveRoles.length
+          ? liveRoles.map((code) => ROLE_CODE_LABEL[code] ?? code).join(" / ")
+          : "当前登录岗位",
+        scope: `${scopeLabel} · 当前会话`,
+        members: 1,
+        permissions: livePermissions.length,
+        enabled: true,
+        bindableRoleId: "",
+        editableRole: undefined as RemoteRoleItem | undefined,
+      },
+      ...remoteRoles.map((item) => ({
+        id: item.id || item.code,
+        name: ROLE_CODE_LABEL[item.code] ?? item.name,
+        scope: scopeLabel,
+        members: activeCountByRole.get(item.id) ?? 0,
+        permissions: item.permissions.length,
+        enabled: item.enabled,
+        bindableRoleId: item.id,
+        editableRole: item.code === "ADMIN" ? undefined : item,
+      })),
+    ],
+    [liveRoles, scopeLabel, livePermissions.length, remoteRoles, activeCountByRole],
+  );
+
+  const toggleBindingMutation = useRoleBindingMutation(
+    liveUser?.id,
+    { isPlatform, merchantId },
     {
-      id: "session-self",
-      name: liveRoles.length
-        ? liveRoles.map((code) => ROLE_CODE_LABEL[code] ?? code).join(" / ")
-        : "当前登录岗位",
-      scope: `${scopeLabel} · 当前会话`,
-      members: 1,
-      permissions: livePermissions.length,
-      color: "blue",
-      bindableRoleId: "",
-      editableRole: undefined as RemoteRoleItem | undefined,
+      onSuccess: (_res, vars) => {
+        const targetLabel = formatMemberTargetLabel(
+          vars.userId,
+          memberAccountIndex,
+        );
+        onNotify(
+          vars.enabled
+            ? `已恢复启用成员 ${targetLabel} 的角色绑定`
+            : `已解除成员 ${targetLabel} 的角色绑定`,
+          "info",
+        );
+      },
+      onError: (cause) => {
+        onNotify(
+          cause instanceof Error ? cause.message : "更新绑定状态失败",
+          "warning",
+        );
+      },
     },
-    ...remoteRoles.map((item, idx) => ({
-      id: item.id || item.code,
-      name: ROLE_CODE_LABEL[item.code] ?? item.name,
-      scope: `${scopeLabel}${item.enabled ? "" : " · 已停用"}`,
-      members: activeCountByRole.get(item.id) ?? 0,
-      permissions: item.permissions.length,
-      color: ["purple", "orange", "green"][idx % 3],
-      bindableRoleId: item.id,
-      editableRole: item.code === "ADMIN" ? undefined : item,
-    })),
-  ];
+  );
 
   const openBindModal = (prefillRoleId?: string, prefillUserId?: string) => {
     const defaultScopeType = isPlatform ? "PLATFORM" : "MERCHANT";
     setBindModal({
       defaultScopeType,
-      defaultScopeId: defaultScopeType === "MERCHANT" ? merchantId || merchants[0]?.id || "" : "",
+      defaultScopeId:
+        defaultScopeType === "MERCHANT"
+          ? merchantId || merchants[0]?.id || ""
+          : "",
       defaultRoleId: prefillRoleId || remoteRoles[0]?.id || "",
       prefillUserId: prefillUserId || "",
     });
@@ -168,125 +252,176 @@ export function PermissionsPage({
     setStatusModal({ prefillUserId, enableAccount });
   };
 
-  const toggleExistingBinding = async (binding: RoleBindingMemberItem) => {
-    try {
-      await api.runCommand("role.binding", {
-        userId: binding.ownerId, roleId: binding.roleId, scopeType: binding.scopeType,
-        scopeId: binding.scopeType === "PLATFORM" ? "" : binding.scopeId, enabled: !binding.enabled,
-      });
-      await loadGovernanceRoles();
-      const targetLabel = formatMemberTargetLabel(binding.ownerId, memberAccountIndex);
-      onNotify(
-        !binding.enabled ? `已恢复启用成员 ${targetLabel} 的角色绑定` : `已解除成员 ${targetLabel} 的角色绑定`,
-        "info",
-      );
-    } catch (cause) {
-      onNotify(cause instanceof Error ? cause.message : "更新绑定状态失败", "warning");
+  const toggleExistingBinding = (binding: RoleBindingMemberItem) => {
+    toggleBindingMutation.submit({
+      userId: binding.ownerId,
+      roleId: binding.roleId,
+      scopeType: binding.scopeType,
+      scopeId: binding.scopeType === "PLATFORM" ? "" : binding.scopeId,
+      enabled: !binding.enabled,
+    });
+  };
+
+  const reloadRoles = async () => {
+    if (canManageRoles) {
+      await rolesQuery.refetch();
     }
   };
 
   return (
-    <div className="list-page">
-      <PageTitle
-        title={isPlatform ? "角色与权限" : "员工与权限"}
-        action={
-          <div className="page-title-actions">
-            {isPlatform && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={!isAdmin}
-                  title={isAdmin ? "停用违规账号或恢复受限账号" : "仅系统管理员可操作"}
-                  onClick={() => openUserStatusModal()}
-                >
-                  <Icon name="user" size={16} />
-                  账号启用/停用
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={!isAdmin}
-                  title={isAdmin ? undefined : "仅系统管理员可分配平台岗位角色"}
-                  onClick={() => setGrantModal(true)}
-                >
-                  <Icon name="shield" size={16} />
-                  授予平台岗位
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={!canManageRoles}
-              title={canManageRoles ? undefined : "当前账号无角色绑定权限"}
-              onClick={() => openBindModal()}
-            >
-              <Icon name="users" size={16} />
-              分配角色成员
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={!canManageRoles}
-              title={canManageRoles ? undefined : "当前账号无角色管理权限"}
-              onClick={() => setRoleEditor({ mode: "create" })}
-            >
-              <Icon name="plus" size={16} />
-              新建角色
-            </button>
-          </div>
-        }
-      />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="m-0 text-xl font-bold text-ink-primary">
+            {isPlatform ? "角色与权限" : "员工与权限"}
+          </h1>
+          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+            管理岗位角色定义、细粒度操作权限矩阵与成员账号授权绑定
+          </p>
+        </div>
 
-      <QueryErrorBanner
-        error={loadError}
-        title="权限与角色数据加载失败"
-        onRetry={() => void loadGovernanceRoles()}
-      />
+        <Space size={8} wrap>
+          {isPlatform && (
+            <>
+              <Button
+                icon={<UserSwitchOutlined />}
+                disabled={!isAdmin}
+                title={
+                  isAdmin ? "停用违规账号或恢复受限账号" : "仅系统管理员可操作"
+                }
+                onClick={() => openUserStatusModal()}
+              >
+                账号启用/停用
+              </Button>
+              <Button
+                type="primary"
+                icon={<SafetyCertificateOutlined />}
+                disabled={!isAdmin}
+                title={
+                  isAdmin ? undefined : "仅系统管理员可分配平台岗位角色"
+                }
+                onClick={() => setGrantModal(true)}
+              >
+                授予平台岗位
+              </Button>
+            </>
+          )}
+          <Button
+            icon={<TeamOutlined />}
+            disabled={!canManageRoles}
+            title={canManageRoles ? undefined : "当前账号无角色绑定权限"}
+            onClick={() => openBindModal()}
+          >
+            分配角色成员
+          </Button>
+          <Button
+            icon={<PlusOutlined />}
+            disabled={!canManageRoles}
+            title={canManageRoles ? undefined : "当前账号无角色管理权限"}
+            onClick={() => setRoleEditor({ mode: "create" })}
+          >
+            新建角色
+          </Button>
+        </Space>
+      </div>
 
-      <div className="role-grid">
+      {loadError && (
+        <Alert
+          type="error"
+          showIcon
+          title="权限与角色数据加载失败"
+          description={loadError.message}
+          action={
+            <Button size="small" onClick={() => void reloadRoles()}>
+              重新加载
+            </Button>
+          }
+        />
+      )}
+
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
         {roles.map((role) => {
           const editableRole = role.editableRole;
           return (
-            <div className="role-card" key={role.id}>
-              <div className={`role-avatar role-${role.color}`}>
-                <Icon name="users" size={21} />
-              </div>
-              <div className="role-body">
-                <div className="role-title"><b>{role.name}</b></div>
-                <span className="role-scope">{role.scope}</span>
-                <div className="role-meta">
-                  <span><b>{role.members}</b> 在岗成员</span>
-                  <span><b>{role.permissions}</b> 项权限</span>
+            <Card
+              key={role.id}
+              size="small"
+              className="border-line shadow-card"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-console font-semibold text-ink-primary">
+                    {role.name}
+                  </div>
+                  <div className="mt-0.5 text-caption text-ink-muted">
+                    {role.scope}
+                  </div>
                 </div>
                 {role.bindableRoleId ? (
-                  <div className="role-card-actions">
-                    {editableRole && (
-                      <button
-                        type="button"
-                        className="role-edit"
-                        disabled={!canManageRoles}
-                        onClick={() => setRoleEditor({ mode: "edit", role: editableRole })}
-                      >
-                        编辑权限
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="role-edit"
-                      disabled={!canManageRoles}
-                      title={canManageRoles ? undefined : "当前账号无角色绑定管理权限"}
-                      onClick={() => openBindModal(role.bindableRoleId)}
-                    >
-                      分配成员 <Icon name="arrow" size={13} />
-                    </button>
-                  </div>
+                  <Tag
+                    color={role.enabled ? "success" : "default"}
+                    className="m-0"
+                  >
+                    {role.enabled ? "启用中" : "已停用"}
+                  </Tag>
                 ) : (
-                  <span className="role-scope role-scope-note">当前账号权限</span>
+                  <Tag color="blue" className="m-0">
+                    当前会话
+                  </Tag>
                 )}
               </div>
-            </div>
+
+              <div className="mt-3 flex items-center gap-4 text-dense text-ink-secondary">
+                <span>
+                  <strong className="text-ink-primary">{role.members}</strong>{" "}
+                  在岗成员
+                </span>
+                <span>
+                  <strong className="text-ink-primary">
+                    {role.permissions}
+                  </strong>{" "}
+                  项权限
+                </span>
+              </div>
+
+              <div className="mt-3 border-t border-line pt-2.5">
+                {role.bindableRoleId ? (
+                  <Space size={8}>
+                    {editableRole && (
+                      <Button
+                        type="link"
+                        size="small"
+                        className="px-0"
+                        disabled={!canManageRoles}
+                        onClick={() =>
+                          setRoleEditor({ mode: "edit", role: editableRole })
+                        }
+                      >
+                        编辑权限
+                      </Button>
+                    )}
+                    <Button
+                      type="link"
+                      size="small"
+                      className="px-0"
+                      disabled={!canManageRoles}
+                      title={
+                        canManageRoles
+                          ? undefined
+                          : "当前账号无角色绑定管理权限"
+                      }
+                      onClick={() => openBindModal(role.bindableRoleId)}
+                    >
+                      分配成员 <ArrowRightOutlined />
+                    </Button>
+                  </Space>
+                ) : (
+                  <span className="text-caption text-ink-muted">
+                    当前账号权限
+                  </span>
+                )}
+              </div>
+            </Card>
           );
         })}
       </div>
@@ -299,11 +434,15 @@ export function PermissionsPage({
         bindings={remoteBindings}
         roleById={roleById}
         merchantNameById={merchantNameById}
+        loading={canManageRoles && rolesQuery.isPending}
+        bindingBusy={toggleBindingMutation.isPending}
         loadError={loadError}
         keyword={bindingKeyword}
         onKeywordChange={setBindingKeyword}
-        onRefresh={() => void loadGovernanceRoles()}
-        onManageUserStatus={(userId, enableAccount) => openUserStatusModal(userId, enableAccount)}
+        onRefresh={() => void reloadRoles()}
+        onManageUserStatus={(userId, enableAccount) =>
+          openUserStatusModal(userId, enableAccount)
+        }
         onToggleBinding={toggleExistingBinding}
       />
 
@@ -314,22 +453,24 @@ export function PermissionsPage({
         manageableStatusAccounts={manageableStatusAccounts}
         memberAccountIndex={memberAccountIndex}
         onClose={() => setStatusModal(null)}
-        onSaved={loadGovernanceRoles}
+        onSaved={reloadRoles}
         onNotify={onNotify}
       />
 
       <PlatformRoleGrantModal
         open={Boolean(grantModal && isPlatform)}
+        liveUserId={liveUser?.id}
         knownAccounts={knownAccounts}
         memberAccountIndex={memberAccountIndex}
         onClose={() => setGrantModal(false)}
-        onSaved={loadGovernanceRoles}
+        onSaved={reloadRoles}
         onNotify={onNotify}
       />
 
       <RoleBindingModal
         request={bindModal}
         isPlatform={isPlatform}
+        liveUserId={liveUser?.id}
         merchantId={merchantId}
         merchants={merchants}
         remoteRoles={remoteRoles}
@@ -337,17 +478,18 @@ export function PermissionsPage({
         knownAccounts={knownAccounts}
         memberAccountIndex={memberAccountIndex}
         onClose={() => setBindModal(null)}
-        onSaved={loadGovernanceRoles}
+        onSaved={reloadRoles}
         onNotify={onNotify}
       />
 
       <RoleEditorDrawer
         editor={roleEditor}
         isPlatform={isPlatform}
+        liveUserId={liveUser?.id}
         merchantId={merchantId}
         scopeLabel={scopeLabel}
         onClose={() => setRoleEditor(null)}
-        onSaved={loadGovernanceRoles}
+        onSaved={reloadRoles}
         onNotify={onNotify}
       />
     </div>

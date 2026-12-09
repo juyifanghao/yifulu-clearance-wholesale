@@ -123,11 +123,18 @@ const MERCHANT_STATUS_MAP: Readonly<Record<Merchant["status"] | "APPLIED", Conso
 const ORDER_STATUS_MAP: Readonly<Record<string, ConsoleStatusMeta>> = {
   PENDING_PAYMENT: { label: ORDER_RAW_STATE_LABEL.PENDING_PAYMENT, color: "warning" },
   ACTIVE: { label: ORDER_RAW_STATE_LABEL.ACTIVE, color: "processing" },
+  TO_SHIP: { label: "待发货", color: "warning" },
+  PARTIALLY_SHIPPED: { label: "部分发货", color: "processing" },
+  SHIPPED: { label: "已发货", color: "processing" },
+  IN_TRANSIT: { label: "配送中", color: "processing" },
+  PENDING_RECEIPT: { label: "待收货", color: "warning" },
   COMPLETED: { label: ORDER_RAW_STATE_LABEL.COMPLETED, color: "success" },
   CANCELLED: { label: ORDER_RAW_STATE_LABEL.CANCELLED, color: "default" },
   CLOSED: { label: ORDER_RAW_STATE_LABEL.CLOSED, color: "default" },
   CLOSING: { label: ORDER_RAW_STATE_LABEL.CLOSING, color: "warning" },
+  AFTER_SALES: { label: "售后中", color: "error" },
   PAYMENT_EXCEPTION: { label: ORDER_RAW_STATE_LABEL.PAYMENT_EXCEPTION, color: "error" },
+  SHIPPING_EXCEPTION: { label: "发货异常", color: "error" },
 };
 
 const AFTERSALES_STATUS_MAP: Readonly<Record<string, ConsoleStatusMeta>> = {

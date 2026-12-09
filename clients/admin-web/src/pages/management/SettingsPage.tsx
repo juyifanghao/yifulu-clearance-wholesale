@@ -1,13 +1,29 @@
-import { useEffect, useMemo } from "react";
+import { useMemo, useState } from "react";
+import { ReloadOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
+import { Button, Space } from "antd";
 import {
-  type AccessContext,
   ANONYMOUS_ACCESS,
   hasPermission,
   isPlatformAdmin,
+  type AccessContext,
 } from "../../domain/accessControl";
-import { api } from "../../services/api";
-import type { LiveUser, ShopInfo, ToastMessage } from "../../types";
-import { Icon, PageTitle } from "../../components/ui";
+import { formatShanghaiTimeOnly } from "../../domain/dateTime";
+import {
+  flattenInfinitePages,
+  isForbiddenQueryError,
+  usePlatformAuditLogsQuery,
+  usePlatformHealthQuery,
+  usePlatformPiiStatusQuery,
+  useReencryptPiiMutation,
+  useRunSystemJobsMutation,
+} from "../../queries/platformQueries";
+import type {
+  LiveUser,
+  ShopInfo,
+  SystemJobsResult,
+  ToastMessage,
+} from "../../types";
+import { classifyQueryError } from "../../utils/useRequestEpoch";
 import { AccountInfoPanel } from "./settings/AccountInfoPanel";
 import { AuditLogsPanel } from "./settings/AuditLogsPanel";
 import {
@@ -15,19 +31,13 @@ import {
   ScheduledJobsPanel,
 } from "./settings/PlatformOpsPanels";
 import { SystemHealthPanel } from "./settings/SystemHealthPanel";
-import { resolveAccountSummary } from "./settings/settingsModel";
-import { useAuditLogs } from "./settings/useAuditLogs";
-import { usePlatformHealth } from "./settings/usePlatformHealth";
-import { usePlatformOpsTools } from "./settings/usePlatformOpsTools";
-
-/** 稳定的模块级 API 适配器，避免组件重渲染重建回调并保持 api 实例的 this 绑定 */
-const SETTINGS_API = {
-  health: () => api.health(),
-  loadAuditLogsPage: (cursor?: string) => api.loadAuditLogsPage(cursor),
-  loadPiiEncryptionStatus: () => api.loadPiiEncryptionStatus(),
-  reencryptPii: (batchLimit?: number) => api.reencryptPii(batchLimit),
-  runSystemJobs: () => api.runSystemJobs(),
-};
+import {
+  ALL_AUDIT_GROUPS,
+  filterAuditLogs,
+  formatPiiReencryptNotice,
+  formatSystemJobsNotice,
+  resolveAccountSummary,
+} from "./settings/settingsModel";
 
 export interface SettingsPageProps {
   isPlatform?: boolean;
@@ -40,8 +50,7 @@ export interface SettingsPageProps {
 }
 
 /**
- * 系统设置 / 账号与店铺摘要入口协调组件。
- * 具体状态机与展示面板已拆解至 ./settings/* 子模块。
+ * 系统设置与运维审计中心（Ant Design v6 + TanStack Query 自主订阅）。
  */
 export function SettingsPage({
   isPlatform = false,
@@ -55,57 +64,100 @@ export function SettingsPage({
   const canReadAudit = hasPermission(access, "platform.audit.read");
   const isAdmin = isPlatformAdmin(access);
 
-  const { health, healthLoading, healthError, loadHealthStatus } =
-    usePlatformHealth({
-      isPlatform,
-      healthApi: SETTINGS_API,
+  const [auditQuery, setAuditQuery] = useState("");
+  const [auditGroup, setAuditGroup] = useState(ALL_AUDIT_GROUPS);
+  const [auditDateRange, setAuditDateRange] = useState<
+    [string, string] | null
+  >(null);
+  const [lastJobsResult, setLastJobsResult] =
+    useState<SystemJobsResult | null>(null);
+  const [lastJobsAt, setLastJobsAt] = useState("");
+
+  const healthQuery = usePlatformHealthQuery(isPlatform);
+  const auditLogsQuery = usePlatformAuditLogsQuery(
+    liveUser?.id,
+    isPlatform && canReadAudit,
+  );
+  const piiQuery = usePlatformPiiStatusQuery(
+    liveUser?.id,
+    isPlatform && isAdmin,
+  );
+
+  const runJobsMutation = useRunSystemJobsMutation(liveUser?.id, {
+    onSuccess: (res) => {
+      setLastJobsResult(res);
+      setLastJobsAt(formatShanghaiTimeOnly());
+      onNotify?.(formatSystemJobsNotice(res), "success");
+    },
+    onError: (cause) => {
+      onNotify?.(
+        cause instanceof Error ? cause.message : "执行系统巡检失败",
+        "warning",
+      );
+    },
+  });
+
+  const reencryptPiiMutation = useReencryptPiiMutation(liveUser?.id, {
+    onSuccess: (res) => {
+      const notice = formatPiiReencryptNotice(res);
+      onNotify?.(notice.text, notice.tone);
+    },
+    onError: (cause) => {
+      onNotify?.(
+        cause instanceof Error ? cause.message : "执行敏感数据重加密失败",
+        "warning",
+      );
+    },
+  });
+
+  const auditLogs = useMemo(
+    () => flattenInfinitePages(auditLogsQuery.data?.pages),
+    [auditLogsQuery.data?.pages],
+  );
+
+  const visibleAuditLogs = useMemo(() => {
+    const base = filterAuditLogs(auditLogs, auditGroup, auditQuery);
+    if (!auditDateRange) return base;
+    const [startDay, endDay] = auditDateRange;
+    return base.filter((entry) => {
+      const day = entry.occurredAt.split(" ")[0] ?? "";
+      if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return true;
+      return day >= startDay && day <= endDay;
     });
+  }, [auditLogs, auditGroup, auditQuery, auditDateRange]);
 
-  const {
-    auditLogs,
-    visibleAuditLogs,
-    auditLoading,
-    auditLoadingMore,
-    auditError,
-    auditNextCursor,
-    auditQuery,
-    setAuditQuery,
-    auditGroup,
-    setAuditGroup,
-    loadAudit,
-    loadMoreAudit,
-  } = useAuditLogs({
-    isPlatform,
-    access,
-    canReadAudit,
-    auditApi: SETTINGS_API,
-    onNotify,
-  });
+  const healthError = useMemo(
+    () =>
+      healthQuery.error
+        ? classifyQueryError(
+            healthQuery.error,
+            "服务运行状态读取失败，请检查网络后重试",
+          )
+        : null,
+    [healthQuery.error],
+  );
 
-  const {
-    jobsRunning,
-    lastJobsResult,
-    lastJobsAt,
-    piiStatus,
-    piiLoading,
-    piiRotating,
-    piiError,
-    loadPiiStatus,
-    handleReencryptPii,
-    handleRunSystemJobs,
-  } = usePlatformOpsTools({
-    isPlatform,
-    isAdmin,
-    canReadAudit,
-    opsApi: SETTINGS_API,
-    onReloadAudit: loadAudit,
-    onNotify,
-  });
+  const auditError = useMemo(
+    () =>
+      auditLogsQuery.error && !isForbiddenQueryError(auditLogsQuery.error)
+        ? classifyQueryError(
+            auditLogsQuery.error,
+            "读取平台审计日志失败，请稍后刷新重试",
+          )
+        : null,
+    [auditLogsQuery.error],
+  );
 
-  useEffect(() => {
-    void loadHealthStatus();
-    void loadPiiStatus();
-  }, [loadHealthStatus, loadPiiStatus]);
+  const piiError = useMemo(
+    () =>
+      piiQuery.error && !isForbiddenQueryError(piiQuery.error)
+        ? classifyQueryError(
+            piiQuery.error,
+            "读取敏感聚合加密状态失败，请稍后重试",
+          )
+        : null,
+    [piiQuery.error],
+  );
 
   const { displayShopName, activeRoles, activePermissions } = useMemo(
     () =>
@@ -119,52 +171,62 @@ export function SettingsPage({
     [isPlatform, liveUser, merchantId, merchantName, shopInfo],
   );
 
+  const handleRefreshAll = () => {
+    void healthQuery.refetch();
+    if (canReadAudit) void auditLogsQuery.refetch();
+    if (isAdmin) void piiQuery.refetch();
+  };
+
   return (
-    <div className="list-page">
-      <PageTitle
-        title={isPlatform ? "系统设置" : "账号与店铺摘要"}
-        action={
-          isPlatform ? (
-            <div className="page-title-actions">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={healthLoading || auditLoading}
-                onClick={() => {
-                  void loadHealthStatus();
-                  void loadAudit();
-                  void loadPiiStatus();
-                }}
-              >
-                <Icon name="refresh" size={15} />
-                刷新运行状态
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={!isAdmin || jobsRunning}
-                title={
-                  isAdmin
-                    ? "立即执行超时未付关单、领域消息投递与支付发货同步巡检"
-                    : "仅系统管理员可执行后台巡检调度"
-                }
-                onClick={() => void handleRunSystemJobs()}
-              >
-                <Icon name="shield" size={16} />
-                {jobsRunning ? "正在执行巡检…" : "立即执行系统巡检"}
-              </button>
-            </div>
-          ) : undefined
-        }
-      />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="m-0 text-xl font-bold text-ink-primary">
+            {isPlatform ? "系统设置" : "账号与店铺摘要"}
+          </h1>
+          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+            {isPlatform
+              ? "查看外部支付物流通道状态、触发定时巡检调度与检索全站操作审计流水"
+              : "查看当前店铺登录岗位与细粒度授权明细"}
+          </p>
+        </div>
+
+        {isPlatform && (
+          <Space size={8} wrap>
+            <Button
+              icon={<ReloadOutlined />}
+              loading={healthQuery.isFetching || auditLogsQuery.isFetching}
+              onClick={handleRefreshAll}
+            >
+              刷新运行状态
+            </Button>
+            <Button
+              type="primary"
+              icon={<SafetyCertificateOutlined />}
+              disabled={!isAdmin}
+              loading={runJobsMutation.isPending}
+              title={
+                isAdmin
+                  ? "立即执行超时未付关单、领域消息投递与支付发货同步巡检"
+                  : "仅系统管理员可执行后台巡检调度"
+              }
+              onClick={() => runJobsMutation.submit(undefined)}
+            >
+              {runJobsMutation.isPending
+                ? "正在执行巡检…"
+                : "立即执行系统巡检"}
+            </Button>
+          </Space>
+        )}
+      </div>
 
       {isPlatform && (
-        <div className="settings-grid mb-18">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <SystemHealthPanel
-            health={health}
-            healthLoading={healthLoading}
+            health={healthQuery.data ?? null}
+            healthLoading={healthQuery.isFetching}
             healthError={healthError}
-            onRetry={() => void loadHealthStatus()}
+            onRetry={() => void healthQuery.refetch()}
           />
           <ScheduledJobsPanel
             isAdmin={isAdmin}
@@ -176,12 +238,12 @@ export function SettingsPage({
 
       {isPlatform && isAdmin && (
         <PiiEncryptionPanel
-          piiStatus={piiStatus}
-          piiLoading={piiLoading}
-          piiRotating={piiRotating}
+          piiStatus={piiQuery.data ?? null}
+          piiLoading={piiQuery.isPending}
+          piiRotating={reencryptPiiMutation.isPending}
           piiError={piiError}
-          onRetry={() => void loadPiiStatus()}
-          onReencrypt={() => void handleReencryptPii()}
+          onRetry={() => void piiQuery.refetch()}
+          onReencrypt={() => reencryptPiiMutation.submit(200)}
         />
       )}
 
@@ -190,16 +252,17 @@ export function SettingsPage({
           canReadAudit={canReadAudit}
           auditLogsCount={auditLogs.length}
           visibleAuditLogs={visibleAuditLogs}
-          auditLoading={auditLoading}
-          auditLoadingMore={auditLoadingMore}
+          auditLoading={auditLogsQuery.isPending}
+          auditLoadingMore={auditLogsQuery.isFetchingNextPage}
           auditError={auditError}
-          auditNextCursor={auditNextCursor}
+          hasMoreAudit={Boolean(auditLogsQuery.hasNextPage)}
           auditQuery={auditQuery}
           auditGroup={auditGroup}
           onQueryChange={setAuditQuery}
           onGroupChange={setAuditGroup}
-          onRetry={() => void loadAudit()}
-          onLoadMore={() => void loadMoreAudit()}
+          onDateRangeChange={setAuditDateRange}
+          onRetry={() => void auditLogsQuery.refetch()}
+          onLoadMore={() => void auditLogsQuery.fetchNextPage()}
         />
       )}
 

@@ -1,31 +1,71 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Icon, PageTitle, formatCategory } from "../components/ui";
+import {
+  AppstoreOutlined,
+  CheckOutlined,
+  PlusOutlined,
+  UnorderedListOutlined,
+} from "@ant-design/icons";
+import { Alert, Button, Space } from "antd";
 import { productStatusLabel } from "../constants/domainLabels";
-import { ANONYMOUS_ACCESS, hasPermission, type AccessContext } from "../domain/accessControl";
-import { api } from "../services/api";
+import {
+  ANONYMOUS_ACCESS,
+  canReadWorkspaceResource,
+  hasPermission,
+  type AccessContext,
+} from "../domain/accessControl";
+import {
+  flattenInfinitePages,
+  isForbiddenQueryError,
+  useBatchModerateListingsMutation,
+  useModerateListingMutation,
+  usePlatformProductsQuery,
+} from "../queries/platformQueries";
 import type {
-  PlatformSection, Product, ProductMode, ProductStatus, SearchSeed, ToastMessage,
+  PlatformSection,
+  Product,
+  ProductMode,
+  ProductStatus,
+  SearchSeed,
+  ToastMessage,
 } from "../types";
+import { formatCategory } from "../utils/format";
 import { CategoryDictionaryModal } from "./products/CategoryDictionaryModal";
 import { ProductEditor } from "./products/ProductEditor";
 import { ProductInspectionDrawer } from "./products/ProductInspectionDrawer";
 import {
-  ProductBatchSuspendModal, ProductRejectModal, ProductSuspendModal,
+  ProductBatchSuspendModal,
+  ProductRejectModal,
+  ProductSuspendModal,
   type ProductActionModalState,
 } from "./products/ProductModerationModals";
 import { ProductTable } from "./products/ProductTable";
-import { buildProductStatusTabs, getProductPageTitle } from "./products/productHelpers";
+import {
+  buildProductStatusTabs,
+  getProductPageTitle,
+} from "./products/productHelpers";
 
 export { ProductEditor };
 
 export function ProductPage({
-  mode, products, isPlatform, access = ANONYMOUS_ACCESS,
-  memberMerchantIds = [], searchSeed, hasMoreProducts = false, loadingMoreProducts = false,
-  onLoadMoreProducts, onStatus, onProductUpdated, onNotify, onNavigate,
+  mode,
+  products: propProducts,
+  isPlatform,
+  liveUserId,
+  access = ANONYMOUS_ACCESS,
+  memberMerchantIds = [],
+  searchSeed,
+  hasMoreProducts: propHasMore,
+  loadingMoreProducts: propLoadingMore,
+  onLoadMoreProducts,
+  onStatus,
+  onProductUpdated,
+  onNotify,
+  onNavigate,
 }: {
   mode: ProductMode | "all";
-  products: Product[];
+  products?: Product[];
   isPlatform: boolean;
+  liveUserId?: string;
   merchantId?: string;
   access?: AccessContext;
   memberMerchantIds?: string[];
@@ -33,14 +73,29 @@ export function ProductPage({
   hasMoreProducts?: boolean;
   loadingMoreProducts?: boolean;
   onLoadMoreProducts?: () => void;
-  onSave: (product: Product) => void;
-  onStatus: (product: Product, status: ProductStatus) => void;
+  onSave?: (product: Product) => void;
+  onStatus?: (product: Product, status: ProductStatus) => void | Promise<boolean>;
   onProductUpdated?: (product: Product) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
   onNavigate: (section: PlatformSection) => void;
 }) {
+  const isAutonomous = propProducts === undefined;
+  const canReadProducts = canReadWorkspaceResource(access, "products");
+  const canReadInventory = canReadWorkspaceResource(access, "inventory");
+
+  const productsQuery = usePlatformProductsQuery(liveUserId, {
+    enabled: isAutonomous && canReadProducts,
+    canReadInventory,
+  });
+
+  const products = useMemo(
+    () => propProducts ?? flattenInfinitePages(productsQuery.data?.pages),
+    [propProducts, productsQuery.data?.pages],
+  );
+
   const modeProducts = useMemo(
-    () => products.filter((product) => mode === "all" || product.mode === mode),
+    () =>
+      products.filter((product) => mode === "all" || product.mode === mode),
     [products, mode],
   );
   const pendingCountInMode = useMemo(
@@ -50,13 +105,16 @@ export function ProductPage({
 
   const [filter, setFilter] = useState(() => ({
     query: "",
-    status: isPlatform && mode !== "all" && pendingCountInMode > 0 ? "待审核" : "全部状态",
+    status:
+      isPlatform && mode !== "all" && pendingCountInMode > 0
+        ? "待审核"
+        : "全部状态",
     category: "全部类目",
   }));
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [batchBusy, setBatchBusy] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [actionModal, setActionModal] = useState<ProductActionModalState>(null);
+  const [actionModal, setActionModal] =
+    useState<ProductActionModalState>(null);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
 
   const prevModeRef = useRef(mode);
@@ -66,7 +124,10 @@ export function ProductPage({
       setSelectedIds(new Set());
       setFilter((prev) => ({
         ...prev,
-        status: isPlatform && mode !== "all" && pendingCountInMode > 0 ? "待审核" : "全部状态",
+        status:
+          isPlatform && mode !== "all" && pendingCountInMode > 0
+            ? "待审核"
+            : "全部状态",
       }));
     }
   }, [mode, isPlatform, pendingCountInMode]);
@@ -74,7 +135,11 @@ export function ProductPage({
   useEffect(() => {
     if (!searchSeed) return;
     if (searchSeed.section === "products" || searchSeed.section === mode) {
-      setFilter((prev) => ({ ...prev, query: searchSeed.keyword, status: "全部状态" }));
+      setFilter((prev) => ({
+        ...prev,
+        query: searchSeed.keyword,
+        status: "全部状态",
+      }));
     }
   }, [searchSeed, mode]);
 
@@ -84,17 +149,28 @@ export function ProductPage({
   );
 
   const canManageCatalog = hasPermission(access, "platform.catalog.manage");
-  const categories = Array.from(
-    new Set(modeProducts.map((product) => product.category).filter(Boolean)),
+  const categories = useMemo(
+    () =>
+      Array.from(
+        new Set(modeProducts.map((product) => product.category).filter(Boolean)),
+      ),
+    [modeProducts],
   );
-  const filtered = modeProducts.filter(
-    (product) =>
-      (!filter.query ||
-        `${product.title}${product.merchantName}${product.category}${formatCategory(product.category)}${product.skuCode ?? ""}`
-          .toLowerCase()
-          .includes(filter.query.trim().toLowerCase())) &&
-      (filter.category === "全部类目" || product.category === filter.category) &&
-      (filter.status === "全部状态" || productStatusLabel[product.status] === filter.status),
+
+  const filtered = useMemo(
+    () =>
+      modeProducts.filter(
+        (product) =>
+          (!filter.query ||
+            `${product.title}${product.merchantName}${product.category}${formatCategory(product.category)}${product.skuCode ?? ""}`
+              .toLowerCase()
+              .includes(filter.query.trim().toLowerCase())) &&
+          (filter.category === "全部类目" ||
+            product.category === filter.category) &&
+          (filter.status === "全部状态" ||
+            productStatusLabel[product.status] === filter.status),
+      ),
+    [modeProducts, filter],
   );
 
   const canReviewProduct = (product: Product) => {
@@ -113,14 +189,79 @@ export function ProductPage({
     return true;
   };
 
+  const moderateMutation = useModerateListingMutation(liveUserId, {
+    onSuccess: (updated, vars) => {
+      onProductUpdated?.(updated);
+      onNotify?.(
+        vars.status === "PUBLISHED" ? "审核通过，商品已上架" : "商品已下架",
+        "success",
+      );
+    },
+    onError: (cause) => {
+      onNotify?.(
+        cause instanceof Error ? cause.message : "操作失败，请重试",
+        "warning",
+      );
+    },
+  });
+
+  const batchMutation = useBatchModerateListingsMutation(liveUserId, {
+    onSuccess: (res, vars) => {
+      for (const updated of res.updatedProducts) {
+        onProductUpdated?.(updated);
+      }
+      setActionModal(null);
+      setSelectedIds(new Set());
+      if (vars.status === "PUBLISHED") {
+        if (res.ok > 0) {
+          onNotify?.(
+            res.failed > 0
+              ? `批量审核完成：通过 ${res.ok} 款，${res.failed} 款因状态冲突跳过`
+              : `已批量审核通过 ${res.ok} 款商品并同步上架`,
+            res.failed > 0 ? "info" : "success",
+          );
+        } else {
+          onNotify?.("所选商品未能完成审核，请刷新列表重试", "warning");
+        }
+      } else if (res.ok > 0) {
+        onNotify?.(
+          res.failed > 0
+            ? `已下架 ${res.ok} 款商品，${res.failed} 款操作失败`
+            : `已批量下架 ${res.ok} 款商品`,
+          "info",
+        );
+      } else {
+        onNotify?.("批量下架未成功，请刷新后重试", "warning");
+      }
+    },
+  });
+
+  const handleSingleStatus = (
+    product: Product,
+    nextStatus: Extract<ProductStatus, "PUBLISHED" | "SUSPENDED">,
+  ) => {
+    if (onStatus) {
+      void onStatus(product, nextStatus);
+      return;
+    }
+    moderateMutation.submit({
+      product,
+      status: nextStatus,
+      surface: isPlatform ? "platform" : "merchant",
+    });
+  };
+
   const allFilteredSelected =
     filtered.length > 0 && filtered.every((item) => selectedIds.has(item.id));
 
   const toggleSelectAll = () => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (allFilteredSelected) filtered.forEach((item) => next.delete(item.id));
-      else filtered.forEach((item) => next.add(item.id));
+      if (allFilteredSelected) {
+        filtered.forEach((item) => next.delete(item.id));
+      } else {
+        filtered.forEach((item) => next.add(item.id));
+      }
       return next;
     });
   };
@@ -139,186 +280,173 @@ export function ProductPage({
     [modeProducts, selectedIds],
   );
   const batchApprovable = selectedProducts.filter(
-    (p) => isPlatform && p.status === "PENDING_REVIEW" && !p.conditionReviewRequired && canReviewProduct(p),
+    (p) =>
+      isPlatform &&
+      p.status === "PENDING_REVIEW" &&
+      !p.conditionReviewRequired &&
+      canReviewProduct(p),
   );
   const batchSuspendable = selectedProducts.filter(
     (p) => p.status === "PUBLISHED" && canSuspendProduct(p),
   );
 
-  const handleBatchApprove = async () => {
+  const handleBatchApprove = () => {
     if (batchApprovable.length === 0) return;
-    setBatchBusy(true);
-    let ok = 0;
-    let failed = 0;
-    for (const item of batchApprovable) {
-      try {
-        const updated = await api.updateProductStatus(item, "PUBLISHED");
-        onProductUpdated?.(updated);
-        ok += 1;
-      } catch {
-        failed += 1;
-      }
-    }
-    setBatchBusy(false);
-    setSelectedIds(new Set());
-    if (ok > 0) {
-      onNotify?.(
-        failed > 0
-          ? `批量审核完成：通过 ${ok} 款，${failed} 款因状态冲突跳过`
-          : `已批量审核通过 ${ok} 款商品并同步上架`,
-        failed > 0 ? "info" : "success",
-      );
-    } else {
-      onNotify?.("所选商品未能完成审核，请刷新列表重试", "warning");
-    }
+    batchMutation.submit({
+      products: batchApprovable,
+      status: "PUBLISHED",
+      surface: "platform",
+    });
   };
 
-  const handleBatchSuspend = async (reason: string) => {
+  const handleBatchSuspend = (reason: string) => {
     if (batchSuspendable.length === 0) return;
-    setBatchBusy(true);
-    let ok = 0;
-    let failed = 0;
-    for (const item of batchSuspendable) {
-      try {
-        const updated = isPlatform
-          ? await api.suspendListingWithReason(item, reason)
-          : await api.updateProductStatus(item, "SUSPENDED");
-        onProductUpdated?.(updated);
-        ok += 1;
-      } catch {
-        failed += 1;
-      }
-    }
-    setBatchBusy(false);
-    setActionModal(null);
-    setSelectedIds(new Set());
-    if (ok > 0) {
-      onNotify?.(
-        failed > 0 ? `已下架 ${ok} 款商品，${failed} 款操作失败` : `已批量下架 ${ok} 款商品`,
-        "info",
-      );
-    } else {
-      onNotify?.("批量下架未成功，请刷新后重试", "warning");
-    }
+    batchMutation.submit({
+      products: batchSuspendable,
+      status: "SUSPENDED",
+      reason: isPlatform ? reason : undefined,
+      surface: isPlatform ? "platform" : "merchant",
+    });
   };
+
+  const hasMoreProducts = isAutonomous
+    ? Boolean(productsQuery.hasNextPage)
+    : Boolean(propHasMore);
+  const loadingMoreProducts = isAutonomous
+    ? productsQuery.isFetchingNextPage
+    : Boolean(propLoadingMore);
+  const handleLoadMore = isAutonomous
+    ? () => void productsQuery.fetchNextPage()
+    : onLoadMoreProducts;
 
   const title = getProductPageTitle(isPlatform, mode);
   const statusTabs = buildProductStatusTabs(modeProducts);
 
+  const loadError =
+    isAutonomous &&
+    productsQuery.error &&
+    !isForbiddenQueryError(productsQuery.error)
+      ? productsQuery.error
+      : null;
+
   return (
-    <div className="list-page">
-      <PageTitle
-        title={title}
-        action={
-          !isPlatform && (
-            <button
-              type="button"
-              className="btn btn-primary"
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="m-0 text-xl font-bold text-ink-primary">{title}</h1>
+          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+            统一管理双板块提审队列、实物成色披露核验、违规商品下架与平台类目字典
+          </p>
+        </div>
+
+        <Space size={8} wrap>
+          {!isPlatform && (
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
               disabled
               title="请在商家工作台的「清仓批次」或「商品与报价」发布商品"
             >
-              <Icon name="plus" size={16} />
               {mode === "clearance" ? "发布清仓商品" : "发布批发商品"}
-            </button>
-          )
-        }
-      >
-        {isPlatform && (
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!canManageCatalog}
-            title={canManageCatalog ? undefined : "当前角色无类目管理权限"}
-            onClick={() => setCategoryModalOpen(true)}
-          >
-            <Icon name="clipboard" size={16} />
-            类目管理
-          </button>
-        )}
-        {isPlatform && mode !== "all" && (
-          <button type="button" className="btn btn-secondary" onClick={() => onNavigate("products")}>
-            <Icon name="list" size={16} />
-            全部商品
-          </button>
-        )}
-      </PageTitle>
-
-      <div className="filter-bar">
-        <div className="filter-search">
-          <Icon name="search" size={17} />
-          <input
-            value={filter.query}
-            onChange={(e) => setFilter((prev) => ({ ...prev, query: e.target.value }))}
-            placeholder="搜索商品名称、货号、商家或类目"
-          />
-          {filter.query && (
-            <button
-              type="button"
-              className="quick-search-clear"
-              onClick={() => setFilter((prev) => ({ ...prev, query: "" }))}
-              aria-label="清空关键词"
-            >
-              <Icon name="close" size={13} />
-            </button>
+            </Button>
           )}
-        </div>
-        <select
-          value={filter.category}
-          onChange={(e) => setFilter((prev) => ({ ...prev, category: e.target.value }))}
-          aria-label="按商品类目筛选"
-        >
-          <option value="全部类目">全部类目</option>
-          {categories.map((cat) => (
-            <option key={cat} value={cat}>
-              {formatCategory(cat)}
-            </option>
-          ))}
-        </select>
-        <span className="filter-spacer" />
+          {isPlatform && (
+            <Button
+              type="primary"
+              icon={<AppstoreOutlined />}
+              disabled={!canManageCatalog}
+              title={canManageCatalog ? undefined : "当前角色无类目管理权限"}
+              onClick={() => setCategoryModalOpen(true)}
+            >
+              类目管理
+            </Button>
+          )}
+          {isPlatform && mode !== "all" && (
+            <Button
+              icon={<UnorderedListOutlined />}
+              onClick={() => onNavigate("products")}
+            >
+              全部商品
+            </Button>
+          )}
+        </Space>
       </div>
 
+      {Boolean(loadError) && (
+        <Alert
+          type="error"
+          showIcon
+          title="商品列表读取失败"
+          description={
+            loadError instanceof Error ? loadError.message : "请稍后重试"
+          }
+          action={
+            <Button size="small" onClick={() => void productsQuery.refetch()}>
+              重新加载
+            </Button>
+          }
+        />
+      )}
+
       {selectedProducts.length > 0 && (
-        <div className="batch-action-bar" role="region" aria-label="批量操作栏">
-          <span className="batch-count">
-            已勾选 <b>{selectedProducts.length}</b> 款商品
+        <div
+          role="region"
+          aria-label="批量操作栏"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-platform-border bg-brand-platform-soft px-4 py-2.5"
+        >
+          <span className="text-console text-ink-primary">
+            已勾选 <strong>{selectedProducts.length}</strong> 款商品
           </span>
-          <div className="batch-buttons">
+          <Space size={8} wrap>
             {isPlatform && (
-              <button
-                type="button"
-                className="btn btn-primary btn-xs"
-                disabled={batchBusy || batchApprovable.length === 0}
-                title={batchApprovable.length === 0 ? "勾选项中没有您可审核通过的待审商品" : undefined}
-                onClick={() => void handleBatchApprove()}
+              <Button
+                type="primary"
+                size="small"
+                icon={<CheckOutlined />}
+                loading={batchMutation.isPending}
+                disabled={batchApprovable.length === 0}
+                title={
+                  batchApprovable.length === 0
+                    ? "勾选项中没有您可审核通过的待审商品"
+                    : undefined
+                }
+                onClick={handleBatchApprove}
               >
-                <Icon name="check" size={14} />
                 批量审核通过（{batchApprovable.length}）
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              disabled={batchBusy || batchSuspendable.length === 0}
-              title={batchSuspendable.length === 0 ? "勾选项中没有您可下架的在售商品" : undefined}
+            <Button
+              size="small"
+              danger
+              loading={batchMutation.isPending}
+              disabled={batchSuspendable.length === 0}
+              title={
+                batchSuspendable.length === 0
+                  ? "勾选项中没有您可下架的在售商品"
+                  : undefined
+              }
               onClick={() => setActionModal({ kind: "batchSuspend" })}
             >
               批量下架（{batchSuspendable.length}）
-            </button>
-            <button
-              type="button"
-              className="link-button"
-              disabled={batchBusy}
+            </Button>
+            <Button
+              type="link"
+              size="small"
+              disabled={batchMutation.isPending}
               onClick={() => setSelectedIds(new Set())}
             >
               取消选择
-            </button>
-          </div>
+            </Button>
+          </Space>
         </div>
       )}
 
       <ProductTable
         mode={mode}
         isPlatform={isPlatform}
+        query={filter.query}
+        category={filter.category}
+        categories={categories}
         status={filter.status}
         statusTabs={statusTabs}
         filtered={filtered}
@@ -326,17 +454,25 @@ export function ProductPage({
         allFilteredSelected={allFilteredSelected}
         canManageCatalog={canManageCatalog}
         memberMerchantIds={memberMerchantIds}
+        loading={isAutonomous && productsQuery.isPending}
+        statusBusy={moderateMutation.isPending}
         hasMoreProducts={hasMoreProducts}
         loadingMoreProducts={loadingMoreProducts}
         canReviewProduct={canReviewProduct}
+        onQueryChange={(query) => setFilter((prev) => ({ ...prev, query }))}
+        onCategoryChange={(category) =>
+          setFilter((prev) => ({ ...prev, category }))
+        }
         onStatusChange={(status) => setFilter((prev) => ({ ...prev, status }))}
         onToggleSelectAll={toggleSelectAll}
         onToggleSelectRow={toggleSelectRow}
         onOpenDetail={setDetailId}
-        onStatus={onStatus}
+        onStatus={handleSingleStatus}
         onOpenReject={(product) => setActionModal({ kind: "reject", product })}
-        onOpenSuspend={(product) => setActionModal({ kind: "suspend", product })}
-        onLoadMoreProducts={onLoadMoreProducts}
+        onOpenSuspend={(product) =>
+          setActionModal({ kind: "suspend", product })
+        }
+        onLoadMoreProducts={handleLoadMore}
       />
 
       <ProductInspectionDrawer
@@ -346,15 +482,18 @@ export function ProductPage({
         canReviewProduct={canReviewProduct}
         canSuspendProduct={canSuspendProduct}
         onClose={() => setDetailId(null)}
-        onApprove={(product) => onStatus(product, "PUBLISHED")}
+        onApprove={(product) => handleSingleStatus(product, "PUBLISHED")}
         onOpenReject={(product) => setActionModal({ kind: "reject", product })}
-        onOpenSuspend={(product) => setActionModal({ kind: "suspend", product })}
+        onOpenSuspend={(product) =>
+          setActionModal({ kind: "suspend", product })
+        }
       />
 
       {actionModal?.kind === "reject" && (
         <ProductRejectModal
           key={actionModal.product.id}
           product={actionModal.product}
+          liveUserId={liveUserId}
           onClose={() => setActionModal(null)}
           onProductUpdated={onProductUpdated}
           onNotify={onNotify}
@@ -365,6 +504,7 @@ export function ProductPage({
         <ProductSuspendModal
           key={actionModal.product.id}
           product={actionModal.product}
+          liveUserId={liveUserId}
           onClose={() => setActionModal(null)}
           onProductUpdated={onProductUpdated}
           onNotify={onNotify}
@@ -375,14 +515,18 @@ export function ProductPage({
         <ProductBatchSuspendModal
           isPlatform={isPlatform}
           count={batchSuspendable.length}
-          busy={batchBusy}
+          busy={batchMutation.isPending}
           onSubmit={handleBatchSuspend}
           onClose={() => setActionModal(null)}
         />
       )}
 
       {categoryModalOpen && isPlatform && (
-        <CategoryDictionaryModal onClose={() => setCategoryModalOpen(false)} onNotify={onNotify} />
+        <CategoryDictionaryModal
+          liveUserId={liveUserId}
+          onClose={() => setCategoryModalOpen(false)}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

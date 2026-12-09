@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { backofficeWorkspacesForUser } from "../domain/accessControl";
+import { queryKeys } from "../queries/queryKeys";
 import type { Product, ShopInfo, Workspace } from "../types";
 import { useAppQueryClient } from "./useAppQueryClient";
 import { useWorkspaceActions } from "./workspace/useWorkspaceActions";
@@ -51,7 +52,15 @@ export function useWorkspaceDatasets({
     [access, currentMerchant?.state, isPlatform, merchantId],
   );
   const isWorkspaceEnabled = useMemo(() => {
-    if (sessionChecking || !liveUser || workspace === "buyer" || workspace === "supplier") return false;
+    if (
+      sessionChecking ||
+      !liveUser ||
+      workspace === "buyer" ||
+      workspace === "supplier" ||
+      workspace === "platform"
+    ) {
+      return false;
+    }
     return access.kind === "authenticated" && backofficeWorkspacesForUser(liveUser).includes(workspace);
   }, [access.kind, liveUser, sessionChecking, workspace]);
 
@@ -67,6 +76,8 @@ export function useWorkspaceDatasets({
   const bumpWorkspaceEpoch = useCallback(() => {
     abortInFlightMutations();
     void queryClient.cancelQueries({ queryKey: WORKSPACE_QUERY_ROOT_KEY });
+    void queryClient.cancelQueries({ queryKey: queryKeys.platform.all() });
+    void queryClient.cancelQueries({ queryKey: queryKeys.supplier.all() });
     if (!isWorkspaceEnabled) return;
     if (queryClient.getQueryData(datasetsQueryKey) === undefined) {
       queryClient.setQueryData(datasetsQueryKey, EMPTY_WORKSPACE_DATASETS);
@@ -80,7 +91,11 @@ export function useWorkspaceDatasets({
     abortInFlightMutations();
     setLoadingMoreKey(null);
     void queryClient.cancelQueries({ queryKey: WORKSPACE_QUERY_ROOT_KEY });
+    void queryClient.cancelQueries({ queryKey: queryKeys.platform.all() });
+    void queryClient.cancelQueries({ queryKey: queryKeys.supplier.all() });
     queryClient.removeQueries({ queryKey: WORKSPACE_QUERY_ROOT_KEY });
+    queryClient.removeQueries({ queryKey: queryKeys.platform.all() });
+    queryClient.removeQueries({ queryKey: queryKeys.supplier.all() });
   }, [abortInFlightMutations, queryClient]);
 
   const {

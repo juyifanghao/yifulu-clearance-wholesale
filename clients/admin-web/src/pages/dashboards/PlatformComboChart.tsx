@@ -3,7 +3,7 @@ import {
   type DailyBucket,
   type PlatformDashboardWindow,
 } from "../../domain/platformDashboardModel";
-import { compactMoney } from "../../components/ui";
+import { compactMoney } from "../../utils/format";
 
 /** 平台经营看板 SVG 复合图色板（全部复用 00-design-tokens.css 原语，像素零漂移）。 */
 const PLATFORM_CHART_COLORS = {
@@ -26,7 +26,7 @@ export interface PlatformComboChartProps {
 export function PlatformComboChart({
   series,
   windowValue,
-  className = "platform-combo-chart",
+  className,
 }: PlatformComboChartProps) {
   const {
     width,
@@ -44,12 +44,13 @@ export function PlatformComboChart({
   } = buildPlatformChartLayout(series, windowValue);
 
   return (
-    <div className={className}>
+    <div className={["pt-1.5", className].filter(Boolean).join(" ")}>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         preserveAspectRatio="none"
         role="img"
         aria-label="成交金额与订单趋势图"
+        className="block h-40 w-full overflow-visible"
       >
         <defs>
           <linearGradient id="platBarGrad" x1="0" y1="0" x2="0" y2="1">
@@ -128,17 +129,30 @@ export function PlatformComboChart({
           ) : null,
         )}
       </svg>
-      <div className={isDetailedDaily ? "chart-labels is-daily" : "chart-labels"}>
+      <div
+        className={
+          isDetailedDaily
+            ? "grid grid-flow-col auto-cols-fr gap-0.5 pt-1 text-caption text-ink-muted"
+            : "flex items-center justify-between pt-1 text-caption text-ink-muted"
+        }
+      >
         {labelIndices.map((idx) => {
           const bucket = series[idx];
+          if (!bucket) return null;
           return (
             <span
               key={bucket.label}
-              className={isDetailedDaily ? "chart-label-item" : undefined}
+              className={
+                isDetailedDaily
+                  ? "flex flex-col items-center text-center leading-tight whitespace-nowrap"
+                  : undefined
+              }
             >
               <span>{bucket.label}</span>
               {showOrderCountInAxis && bucket.count > 0 ? (
-                <small className="chart-label-count">({bucket.count}单)</small>
+                <small className="text-2xs font-semibold text-ink-muted">
+                  ({bucket.count}单)
+                </small>
               ) : null}
             </span>
           );

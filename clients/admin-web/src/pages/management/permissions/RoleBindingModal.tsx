@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Alert, Button, Input, Modal, Select, Space, Tag } from "antd";
+import { ROLE_CODE_LABEL } from "../../../constants/domainLabels";
 import {
   formatMemberTargetLabel,
   formatSelectedAccountHint,
   type MemberAccountMeta,
 } from "../../../domain/permissionMembers";
-import { api } from "../../../services/api";
+import { useRoleBindingMutation } from "../../../queries/platformQueries";
 import type { Merchant, ToastMessage } from "../../../types";
-import { AccountQuickPickBar, ModalDialog } from "../../../components/Overlays";
-import { Icon, shortId } from "../../../components/ui";
-import { ROLE_CODE_LABEL } from "../../../constants/domainLabels";
+import { shortId } from "../../../utils/format";
 import type { RemoteRoleItem } from "./RoleEditorDrawer";
 
 export interface RoleBindRequest {
@@ -21,6 +21,7 @@ export interface RoleBindRequest {
 export function RoleBindingModal({
   request,
   isPlatform,
+  liveUserId,
   merchantId,
   merchants,
   remoteRoles,
@@ -33,6 +34,7 @@ export function RoleBindingModal({
 }: {
   request: RoleBindRequest | null;
   isPlatform: boolean;
+  liveUserId?: string;
   merchantId: string;
   merchants: Merchant[];
   remoteRoles: RemoteRoleItem[];
@@ -49,7 +51,6 @@ export function RoleBindingModal({
   );
   const [bindScopeId, setBindScopeId] = useState("");
   const [bindRoleId, setBindRoleId] = useState("");
-  const [bindBusy, setBindBusy] = useState(false);
   const [bindError, setBindError] = useState("");
 
   useEffect(() => {
@@ -66,113 +67,193 @@ export function RoleBindingModal({
     [bindUserId, memberAccountIndex],
   );
 
-  const submitRoleBinding = async (event: FormEvent) => {
+  const bindingMutation = useRoleBindingMutation(
+    liveUserId,
+    { isPlatform, merchantId },
+    {
+      onSuccess: async (_res, vars) => {
+        await onSaved();
+        const rObj = roleById.get(vars.roleId);
+        const rName = rObj
+          ? (ROLE_CODE_LABEL[rObj.code] ?? rObj.name)
+          : shortId(vars.roleId, 6);
+        const targetLabel = formatMemberTargetLabel(
+          vars.userId,
+          memberAccountIndex,
+        );
+        onNotify(`已将角色「${rName}」分配给成员 ${targetLabel}`, "success");
+        onClose();
+        setBindUserId("");
+      },
+      onError: (cause) => {
+        setBindError(
+          cause instanceof Error ? cause.message : "角色绑定变更失败",
+        );
+      },
+    },
+  );
+
+  const submitRoleBinding = (event: FormEvent) => {
     event.preventDefault();
     const targetUser = bindUserId.trim();
     const targetRole = bindRoleId.trim();
-    const effectiveScopeId = bindScopeType === "PLATFORM" ? "" : bindScopeId.trim();
-    if (!targetUser) return setBindError("请选择或输入目标成员账号编号");
-    if (!targetRole) return setBindError("请选择要分配的角色");
+    const effectiveScopeId =
+      bindScopeType === "PLATFORM" ? "" : bindScopeId.trim();
+    if (!targetUser) {
+      setBindError("请选择或输入目标成员账号编号");
+      return;
+    }
+    if (!targetRole) {
+      setBindError("请选择要分配的角色");
+      return;
+    }
     if (bindScopeType === "MERCHANT" && !effectiveScopeId) {
-      return setBindError("商家范围授权请选择对应的所属店铺");
+      setBindError("商家范围授权请选择对应的所属店铺");
+      return;
     }
-    setBindBusy(true);
     setBindError("");
-    try {
-      await api.runCommand("role.binding", {
-        userId: targetUser, roleId: targetRole, scopeType: bindScopeType,
-        scopeId: effectiveScopeId, enabled: true,
-      });
-      await onSaved();
-      const rObj = roleById.get(targetRole);
-      const rName = rObj ? (ROLE_CODE_LABEL[rObj.code] ?? rObj.name) : shortId(targetRole, 6);
-      const targetLabel = formatMemberTargetLabel(targetUser, memberAccountIndex);
-      onNotify(`已将角色「${rName}」分配给成员 ${targetLabel}`, "success");
-      onClose();
-      setBindUserId("");
-    } catch (cause) {
-      setBindError(cause instanceof Error ? cause.message : "角色绑定变更失败");
-    } finally {
-      setBindBusy(false);
-    }
+    bindingMutation.submit({
+      userId: targetUser,
+      roleId: targetRole,
+      scopeType: bindScopeType,
+      scopeId: effectiveScopeId,
+      enabled: true,
+    });
   };
 
   return (
-    <ModalDialog
+    <Modal
       open={Boolean(request)}
       title="分配角色成员"
-      dirty={Boolean(bindUserId.trim())}
-      busy={bindBusy}
-      onClose={() => !bindBusy && onClose()}
+      onCancel={() => !bindingMutation.isPending && onClose()}
+      footer={null}
+      destroyOnHidden
     >
-      <form onSubmit={submitRoleBinding}>
-        <AccountQuickPickBar accounts={knownAccounts} value={bindUserId} onSelect={setBindUserId} label="已知成员快捷填入：" />
-        <div className="form-grid mt-10">
-          <label className="form-field full">
-            <span>目标成员账号编号 <em>*</em></span>
-            <input
-              value={bindUserId}
-              onChange={(e) => setBindUserId(e.target.value)}
-              placeholder="点击上方快捷选择，或粘贴成员账号编号"
-            />
-            {bindSelectedHint && <div className="selected-account-hint">{bindSelectedHint}</div>}
-          </label>
-          <label className="form-field">
-            <span>适用范围 <em>*</em></span>
-            <select
+      <form className="space-y-4" onSubmit={submitRoleBinding}>
+        {knownAccounts.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="text-dense text-ink-muted">已知成员快捷填入：</div>
+            <Space size={[6, 6]} wrap>
+              {knownAccounts.map(([uid, name]) => (
+                <Tag
+                  key={uid}
+                  color={bindUserId === uid ? "blue" : "default"}
+                  className="m-0 cursor-pointer"
+                  onClick={() => setBindUserId(uid)}
+                >
+                  {name}
+                </Tag>
+              ))}
+            </Space>
+          </div>
+        )}
+
+        <div>
+          <div className="mb-1 text-console font-medium text-ink-primary">
+            目标成员账号编号 <span className="text-status-danger">*</span>
+          </div>
+          <Input
+            value={bindUserId}
+            onChange={(e) => setBindUserId(e.target.value)}
+            placeholder="点击上方快捷选择，或粘贴成员账号编号"
+          />
+          {bindSelectedHint && (
+            <div className="mt-1 text-caption text-ink-muted">
+              {bindSelectedHint}
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <div className="mb-1 text-console font-medium text-ink-primary">
+              适用范围 <span className="text-status-danger">*</span>
+            </div>
+            <Select
               value={bindScopeType}
-              onChange={(e) => {
-                const next = e.target.value as "PLATFORM" | "MERCHANT";
+              className="w-full"
+              onChange={(next: "PLATFORM" | "MERCHANT") => {
                 setBindScopeType(next);
                 if (next === "PLATFORM") setBindScopeId("");
-                else if (!bindScopeId) setBindScopeId(merchantId || merchants[0]?.id || "");
+                else if (!bindScopeId) {
+                  setBindScopeId(merchantId || merchants[0]?.id || "");
+                }
               }}
-            >
-              {isPlatform && <option value="PLATFORM">平台全局</option>}
-              <option value="MERCHANT">指定商家</option>
-            </select>
-          </label>
-          <label className="form-field">
-            <span>所属商家{bindScopeType === "MERCHANT" && <em> *</em>}</span>
+              options={[
+                ...(isPlatform
+                  ? [{ label: "平台全局", value: "PLATFORM" as const }]
+                  : []),
+                { label: "指定商家", value: "MERCHANT" as const },
+              ]}
+            />
+          </div>
+
+          <div>
+            <div className="mb-1 text-console font-medium text-ink-primary">
+              所属商家
+              {bindScopeType === "MERCHANT" && (
+                <span className="text-status-danger"> *</span>
+              )}
+            </div>
             {bindScopeType === "PLATFORM" ? (
-              <input value="平台全局" disabled readOnly />
+              <Input value="平台全局" disabled readOnly />
             ) : merchants.length > 0 ? (
-              <select value={bindScopeId} onChange={(e) => setBindScopeId(e.target.value)}>
-                <option value="">-- 请选择商家 --</option>
-                {merchants.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-              </select>
+              <Select
+                value={bindScopeId || undefined}
+                placeholder="-- 请选择商家 --"
+                onChange={setBindScopeId}
+                className="w-full"
+                options={merchants.map((m) => ({ label: m.name, value: m.id }))}
+              />
             ) : (
-              <input value={bindScopeId} onChange={(e) => setBindScopeId(e.target.value)} placeholder="输入所属商家编号" />
+              <Input
+                value={bindScopeId}
+                onChange={(e) => setBindScopeId(e.target.value)}
+                placeholder="输入所属商家编号"
+              />
             )}
-          </label>
-          <label className="form-field full">
-            <span>选择分配角色 <em>*</em></span>
-            {remoteRoles.length > 0 ? (
-              <select value={bindRoleId} onChange={(e) => setBindRoleId(e.target.value)}>
-                <option value="">-- 请选择角色 --</option>
-                {remoteRoles.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {ROLE_CODE_LABEL[r.code] ?? r.name}（{r.permissions.length} 项权限）
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input value={bindRoleId} onChange={(e) => setBindRoleId(e.target.value)} placeholder="请先新建角色" />
-            )}
-          </label>
+          </div>
         </div>
-        {bindError && (
-          <div className="form-error"><Icon name="alert" size={15} /><span>{bindError}</span></div>
-        )}
-        <div className="modal-form-actions">
-          <button type="button" className="btn btn-secondary" disabled={bindBusy} onClick={onClose}>
+
+        <div>
+          <div className="mb-1 text-console font-medium text-ink-primary">
+            选择分配角色 <span className="text-status-danger">*</span>
+          </div>
+          {remoteRoles.length > 0 ? (
+            <Select
+              value={bindRoleId || undefined}
+              placeholder="-- 请选择角色 --"
+              onChange={setBindRoleId}
+              className="w-full"
+              options={remoteRoles.map((r) => ({
+                label: `${ROLE_CODE_LABEL[r.code] ?? r.name}（${r.permissions.length} 项权限）`,
+                value: r.id,
+              }))}
+            />
+          ) : (
+            <Input
+              value={bindRoleId}
+              onChange={(e) => setBindRoleId(e.target.value)}
+              placeholder="请先新建角色"
+            />
+          )}
+        </div>
+
+        {bindError && <Alert type="error" showIcon title={bindError} />}
+
+        <div className="flex items-center justify-end gap-2 pt-2">
+          <Button disabled={bindingMutation.isPending} onClick={onClose}>
             取消
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={bindBusy}>
-            {bindBusy ? "保存中…" : "确认提交授权"}
-          </button>
+          </Button>
+          <Button
+            type="primary"
+            htmlType="submit"
+            loading={bindingMutation.isPending}
+          >
+            确认提交授权
+          </Button>
         </div>
       </form>
-    </ModalDialog>
+    </Modal>
   );
 }

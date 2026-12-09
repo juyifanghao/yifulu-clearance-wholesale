@@ -3,10 +3,12 @@ import {
   useEffect,
   useMemo,
   useReducer,
-  useRef,
   type FormEvent,
 } from "react";
-import { api } from "../../../services/api";
+import {
+  usePlatformCategoriesQuery,
+  useSaveCategoryMutation,
+} from "../../../queries/platformQueries";
 import type { CategoryOption, MarketScene, ToastMessage } from "../../../types";
 import { validateCategoryDraft, type CategoryPreset } from "../productHelpers";
 import {
@@ -18,6 +20,7 @@ import {
 } from "./categoryDictionaryModel";
 
 export interface UseCategoryDictionaryFormOptions {
+  liveUserId?: string;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
@@ -36,11 +39,12 @@ export interface UseCategoryDictionaryFormResult {
   applyPreset: (preset: CategoryPreset) => void;
   selectForEdit: (item: CategoryOption) => void;
   resetDraft: () => void;
-  handleSubmit: (event: FormEvent) => Promise<void>;
+  handleSubmit: (event: FormEvent) => void;
 }
 
-/** 平台类目字典表单状态、列表拉取与保存提交流程 Hook */
+/** 平台类目字典表单状态、TanStack Query 列表拉取与 useCommandMutation 保存流程 Hook */
 export function useCategoryDictionaryForm({
+  liveUserId,
   onNotify,
 }: UseCategoryDictionaryFormOptions): UseCategoryDictionaryFormResult {
   const [state, dispatch] = useReducer(
@@ -48,25 +52,46 @@ export function useCategoryDictionaryForm({
     undefined,
     createInitialCategoryDictionaryState,
   );
-  // 同步防重复提交锁：拦截连点保存触发重复写命令
-  const savingRef = useRef(false);
+
+  const categoriesQuery = usePlatformCategoriesQuery(liveUserId, true);
+
+  useEffect(() => {
+    if (categoriesQuery.isPending) {
+      dispatch({ type: "LOAD_START" });
+    } else if (categoriesQuery.data) {
+      dispatch({ type: "LOAD_SUCCESS", items: categoriesQuery.data });
+    } else if (categoriesQuery.error) {
+      dispatch({
+        type: "LOAD_ERROR",
+        error:
+          categoriesQuery.error instanceof Error
+            ? categoriesQuery.error.message
+            : "读取类目列表失败",
+      });
+    }
+  }, [
+    categoriesQuery.isPending,
+    categoriesQuery.data,
+    categoriesQuery.error,
+  ]);
+
+  const saveCategoryMutation = useSaveCategoryMutation(liveUserId, {
+    onSuccess: (_saved, payload) => {
+      dispatch({ type: "SAVE_LIVE_SUCCESS" });
+      onNotify?.(`类目「${payload.name}」已保存生效`, "success");
+    },
+    onError: (cause) => {
+      dispatch({
+        type: "SAVE_ERROR",
+        error: cause instanceof Error ? cause.message : "类目保存失败",
+      });
+    },
+  });
 
   const loadCategories = useCallback(async () => {
     dispatch({ type: "LOAD_START" });
-    try {
-      const list = await api.loadAllPlatformCategories();
-      dispatch({ type: "LOAD_SUCCESS", items: list });
-    } catch (cause) {
-      dispatch({
-        type: "LOAD_ERROR",
-        error: cause instanceof Error ? cause.message : "读取类目列表失败",
-      });
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadCategories();
-  }, [loadCategories]);
+    await categoriesQuery.refetch();
+  }, [categoriesQuery]);
 
   const isDirty = isCategoryDictionaryDirty(state);
 
@@ -117,9 +142,8 @@ export function useCategoryDictionaryForm({
   }, []);
 
   const handleSubmit = useCallback(
-    async (event: FormEvent) => {
+    (event: FormEvent) => {
       event.preventDefault();
-      if (savingRef.current) return;
       const validated = validateCategoryDraft({
         code: state.code,
         name: state.name,
@@ -132,27 +156,12 @@ export function useCategoryDictionaryForm({
         dispatch({ type: "SET_ERROR", error: validated.error });
         return;
       }
-
-      const { payload } = validated;
-      savingRef.current = true;
+      if (saveCategoryMutation.isLocked()) return;
       dispatch({ type: "SAVE_START" });
-      try {
-        await api.saveCategory(payload);
-        await loadCategories();
-        dispatch({ type: "SAVE_LIVE_SUCCESS" });
-        onNotify?.(`类目「${payload.name}」已保存生效`, "success");
-      } catch (cause) {
-        dispatch({
-          type: "SAVE_ERROR",
-          error: cause instanceof Error ? cause.message : "类目保存失败",
-        });
-      } finally {
-        savingRef.current = false;
-      }
+      saveCategoryMutation.submit(validated.payload);
     },
     [
-      loadCategories,
-      onNotify,
+      saveCategoryMutation,
       state.code,
       state.enabled,
       state.name,
@@ -163,7 +172,10 @@ export function useCategoryDictionaryForm({
   );
 
   return {
-    state,
+    state: {
+      ...state,
+      saving: state.saving || saveCategoryMutation.isPending,
+    },
     isDirty,
     rootCategories,
     categoryNameByCode,

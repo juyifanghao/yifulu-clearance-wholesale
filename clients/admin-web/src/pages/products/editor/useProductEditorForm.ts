@@ -1,10 +1,15 @@
-import { useCallback, useReducer, useRef } from "react";
+import { useCallback, useReducer } from "react";
+import { parseYuanToCents } from "../../../domain/money";
 import type {
   CommandResponsesClearanceLot,
   CommandResponsesWholesaleOffer,
 } from "../../../generated/contracts";
-import { parseYuanToCents } from "../../../domain/money";
-import { api } from "../../../services/api";
+import {
+  platformQueryKeys,
+  uploadImageEvidence,
+} from "../../../queries/platformQueries";
+import { useCommandMutation } from "../../../queries/useCommandMutation";
+import { httpClient } from "../../../services/httpClient";
 import type { Product, ProductMode } from "../../../types";
 import { validateProductEditorFields } from "../productHelpers";
 import {
@@ -23,6 +28,7 @@ import {
 export interface UseProductEditorFormOptions {
   mode: ProductMode;
   merchantId?: string;
+  liveUserId?: string;
   onSave: (product: Product) => void;
 }
 
@@ -39,10 +45,11 @@ export interface UseProductEditorFormResult {
   submit: () => Promise<void>;
 }
 
-/** 商品编辑器表单状态与提交流程 Hook（内置同步防重入提交锁） */
+/** 商品编辑器表单状态与 useCommandMutation 同步防重入提交流程 Hook */
 export function useProductEditorForm({
   mode,
   merchantId,
+  liveUserId,
   onSave,
 }: UseProductEditorFormOptions): UseProductEditorFormResult {
   const [state, dispatch] = useReducer(
@@ -50,8 +57,6 @@ export function useProductEditorForm({
     mode,
     createInitialProductEditorState,
   );
-  // 同步提交锁：在 React 提交 busy=true 渲染前立即拦截双击重复提审
-  const submittingRef = useRef(false);
 
   const priceCents = parseYuanToCents(state.price);
   const fieldError = validateProductEditorFields(
@@ -60,6 +65,76 @@ export function useProductEditorForm({
     state.stock,
   );
   const isDirty = isProductEditorDirty(state) && !state.saved;
+
+  const submitMutation = useCommandMutation<
+    {
+      merchantId: string;
+      priceCents: number;
+      imageFile: File;
+      snapshot: ProductEditorState;
+    },
+    Product
+  >({
+    mutationFn: async (vars) => {
+      const evidence = await uploadImageEvidence(vars.imageFile, "platform");
+      let created:
+        | CommandResponsesClearanceLot
+        | CommandResponsesWholesaleOffer;
+      if (mode === "clearance") {
+        created = await httpClient.command<
+          "clearance.create",
+          CommandResponsesClearanceLot
+        >(
+          "clearance.create",
+          buildClearanceCreatePayload({
+            merchantId: vars.merchantId,
+            state: vars.snapshot,
+            priceCents: vars.priceCents,
+            evidenceId: evidence.id,
+          }),
+          { surface: "platform" },
+        );
+      } else {
+        created = await httpClient.command<
+          "wholesale.create",
+          CommandResponsesWholesaleOffer
+        >(
+          "wholesale.create",
+          buildWholesaleCreatePayload({
+            merchantId: vars.merchantId,
+            state: vars.snapshot,
+            priceCents: vars.priceCents,
+            evidenceId: evidence.id,
+          }),
+          { surface: "platform" },
+        );
+      }
+      return buildSavedProduct({
+        id: created.id,
+        listingId: created.id,
+        mode,
+        merchantId: vars.merchantId,
+        merchantName: "当前商家",
+        state: vars.snapshot,
+      });
+    },
+    invalidateKeys: [
+      platformQueryKeys.productsPrefix(liveUserId),
+      platformQueryKeys.inventoryPrefix(liveUserId),
+      platformQueryKeys.dashboardPrefix(liveUserId),
+    ],
+    onSuccess: (product) => {
+      onSave(product);
+      dispatch({ type: "SUBMIT_SUCCESS" });
+    },
+    onError: (cause) => {
+      dispatch({
+        type: "SUBMIT_ERROR",
+        error:
+          cause instanceof Error ? cause.message : "提交失败，请检查字段和图片",
+      });
+    },
+  });
 
   const nextStep = useCallback(() => {
     dispatch({ type: "NEXT_STEP" });
@@ -85,7 +160,7 @@ export function useProductEditorForm({
   }, []);
 
   const submit = useCallback(async () => {
-    if (submittingRef.current) return;
+    if (submitMutation.isLocked()) return;
     if (fieldError || priceCents === null) {
       dispatch({ type: "CLEAR_SAVED" });
       return;
@@ -107,53 +182,20 @@ export function useProductEditorForm({
       return;
     }
 
-    submittingRef.current = true;
     dispatch({ type: "SUBMIT_START" });
-    try {
-      const evidence = await api.uploadEvidence(check.imageFile);
-      let created: CommandResponsesClearanceLot | CommandResponsesWholesaleOffer;
-      if (mode === "clearance") {
-        created = await api.createClearance(
-          buildClearanceCreatePayload({
-            merchantId: check.merchantId,
-            state,
-            priceCents: check.priceCents,
-            evidenceId: evidence.id,
-          }),
-        );
-      } else {
-        created = await api.createWholesale(
-          buildWholesaleCreatePayload({
-            merchantId: check.merchantId,
-            state,
-            priceCents: check.priceCents,
-            evidenceId: evidence.id,
-          }),
-        );
-      }
-      const product = buildSavedProduct({
-        id: created.id,
-        listingId: created.id,
-        mode,
-        merchantId: check.merchantId,
-        merchantName: "当前商家",
-        state,
-      });
-      onSave(product);
-      dispatch({ type: "SUBMIT_SUCCESS" });
-    } catch (cause) {
-      dispatch({
-        type: "SUBMIT_ERROR",
-        error:
-          cause instanceof Error ? cause.message : "提交失败，请检查字段和图片",
-      });
-    } finally {
-      submittingRef.current = false;
-    }
-  }, [fieldError, merchantId, mode, onSave, priceCents, state]);
+    await submitMutation.submitAsync({
+      merchantId: check.merchantId,
+      priceCents: check.priceCents,
+      imageFile: check.imageFile,
+      snapshot: state,
+    });
+  }, [fieldError, merchantId, mode, priceCents, state, submitMutation]);
 
   return {
-    state,
+    state: {
+      ...state,
+      busy: state.busy || submitMutation.isPending,
+    },
     priceCents,
     fieldError,
     isDirty,

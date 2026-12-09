@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { api } from "../../../services/api";
+import { useAdjustInventoryMutation } from "../../../queries/platformQueries";
 import type { Product, ToastMessage } from "../../../types";
 import {
   STOCK_REASON_PRESETS,
@@ -22,6 +22,9 @@ interface InventoryAdjustDraft {
 }
 
 export interface UseInventoryPageActionsOptions {
+  liveUserId?: string;
+  scope?: "platform" | "merchant";
+  merchantId?: string;
   onProductUpdated?: (product: Product) => void;
   onNotify?: (text: string, tone?: ToastMessage["tone"]) => void;
 }
@@ -40,22 +43,46 @@ export interface InventoryPageActionsState {
   changeAdjustDir: (nextDir: InventoryAdjustDirection) => void;
   setAdjustQty: (qty: string) => void;
   setAdjustReason: (reason: string) => void;
-  submitAdjustInventory: (event: FormEvent) => Promise<void>;
+  submitAdjustInventory: (event: FormEvent) => void;
 }
 
-/** 封装库存调整弹窗草稿状态、提交忙态锁与回调刷新 */
+/** 封装库存调整弹窗草稿状态、useCommandMutation 同步防双点锁与缓存失效 */
 export function useInventoryPageActions({
+  liveUserId,
+  scope = "platform",
+  merchantId,
   onProductUpdated,
   onNotify,
 }: UseInventoryPageActionsOptions): InventoryPageActionsState {
   const [draft, setDraft] = useState<InventoryAdjustDraft | null>(null);
-  const [adjustBusy, setAdjustBusy] = useState(false);
   const [adjustError, setAdjustError] = useState("");
 
   const adjustTarget = draft?.target ?? null;
   const adjustDir = draft?.direction ?? "add";
   const adjustQty = draft?.qty ?? "10";
   const adjustReason = draft?.reason ?? STOCK_REASON_PRESETS[0];
+
+  const adjustMutation = useAdjustInventoryMutation(liveUserId, {
+    onSuccess: (updated, vars) => {
+      onProductUpdated?.(updated);
+      onNotify?.(
+        formatInventoryAdjustSuccessMessage(
+          updated,
+          vars.signedDelta >= 0 ? "add" : "sub",
+          Math.abs(vars.signedDelta),
+        ),
+        "success",
+      );
+      setDraft(null);
+    },
+    onError: (cause) => {
+      setAdjustError(
+        cause instanceof Error ? cause.message : "库存调整失败，请重试",
+      );
+    },
+  });
+
+  const adjustBusy = adjustMutation.isPending;
 
   const previewStock = adjustTarget
     ? computeInventoryAdjustPreview(adjustTarget.stock, adjustDir, adjustQty)
@@ -105,9 +132,9 @@ export function useInventoryPageActions({
     setDraft((prev) => (prev ? { ...prev, reason } : prev));
   };
 
-  const submitAdjustInventory = async (event: FormEvent) => {
+  const submitAdjustInventory = (event: FormEvent) => {
     event.preventDefault();
-    if (!draft || adjustBusy) return;
+    if (!draft) return;
     const validation = validateInventoryAdjustInput(
       draft.target,
       draft.direction,
@@ -118,32 +145,14 @@ export function useInventoryPageActions({
       setAdjustError(validation.error);
       return;
     }
-
-    setAdjustBusy(true);
     setAdjustError("");
-    try {
-      const updated = await api.adjustInventory(
-        draft.target,
-        validation.signedDelta,
-        validation.reason,
-      );
-      onProductUpdated?.(updated);
-      onNotify?.(
-        formatInventoryAdjustSuccessMessage(
-          updated,
-          draft.direction,
-          validation.parsedQty,
-        ),
-        "success",
-      );
-      setDraft(null);
-    } catch (cause) {
-      setAdjustError(
-        cause instanceof Error ? cause.message : "库存调整失败，请重试",
-      );
-    } finally {
-      setAdjustBusy(false);
-    }
+    adjustMutation.submit({
+      product: draft.target,
+      signedDelta: validation.signedDelta,
+      reason: validation.reason,
+      scope,
+      merchantId,
+    });
   };
 
   return {

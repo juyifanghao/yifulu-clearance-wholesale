@@ -1,26 +1,28 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { CommandResponsesAfterSalesCase } from "../../../generated/contracts";
+import { Alert, Button, Card, Descriptions, Drawer, Timeline } from "antd";
+import { ConsoleEvidencePreviewGroup } from "../../../components/console/ConsoleEvidenceUpload";
+import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
+import { CopyId } from "../../../components/primitives";
+import { AFTERSALES_RAW_LABEL } from "../../../constants/domainLabels";
+import { hasAnyPermission, type AccessContext } from "../../../domain/accessControl";
+import { resolveAfterSalesTimelineLabel } from "../../../domain/afterSalesTimeline";
 import {
-  type AccessContext,
-  hasAnyPermission,
-} from "../../../domain/accessControl";
-import { api } from "../../../services/api";
+  useRequestAfterSalesRefundMutation,
+  useReviewAfterSalesMutation,
+} from "../../../queries/platformQueries";
 import type {
   AfterSalesItem,
   PlatformSection,
   ToastMessage,
 } from "../../../types";
-import { Drawer } from "../../../components/Overlays";
-import { EvidenceImage } from "../../../components/EvidenceImage";
-import { CopyId, Icon, StatusBadge, money } from "../../../components/ui";
-import { resolveAfterSalesTimelineLabel } from "../../../domain/afterSalesTimeline";
-import { AFTERSALES_RAW_LABEL } from "../../../constants/domainLabels";
+import { money } from "../../../utils/format";
 import { AfterSalesArbitrationForm } from "./AfterSalesArbitrationForm";
 import { OrderPackages } from "./OrderPackages";
 
 export function AfterSalesDetailDrawer({
   activeCase,
   isPlatform,
+  liveUserId,
   access,
   canDecide,
   canRequestPlatformRefund,
@@ -33,6 +35,7 @@ export function AfterSalesDetailDrawer({
 }: {
   activeCase: AfterSalesItem | null;
   isPlatform: boolean;
+  liveUserId?: string;
   access: AccessContext;
   canDecide: boolean;
   canRequestPlatformRefund: boolean;
@@ -48,7 +51,6 @@ export function AfterSalesDetailDrawer({
     "ACCEPT_RETURN" | "REQUIRE_RESHIP"
   >("ACCEPT_RETURN");
   const [decisionReason, setDecisionReason] = useState("");
-  const [caseBusy, setCaseBusy] = useState(false);
   const [caseError, setCaseError] = useState("");
 
   const activeCaseId = activeCase?.id ?? null;
@@ -65,159 +67,131 @@ export function AfterSalesDetailDrawer({
     activeCase.rawState === "DISPUTED" &&
     Boolean(activeCase.returnTracking);
 
-  const submitPlatformArbitration = async (event: FormEvent) => {
+  const reviewMutation = useReviewAfterSalesMutation(liveUserId, {
+    onSuccess: (updated, vars) => {
+      onActiveCaseChange(updated);
+      onAfterSalesUpdated?.(updated);
+      onNotify?.(
+        vars.approve
+          ? updated.rawState === "APPROVED"
+            ? "平台仲裁通过，现可生成退款申请单"
+            : "平台仲裁通过，等待买家寄回退货商品"
+          : "平台仲裁已驳回该争议申诉",
+        vars.approve ? "success" : "info",
+      );
+      setDecisionReason("");
+    },
+    onError: (cause) => {
+      const msg = cause instanceof Error ? cause.message : "售后争议裁决失败";
+      setCaseError(msg);
+      onNotify?.(msg, "warning");
+    },
+  });
+
+  const requestRefundMutation = useRequestAfterSalesRefundMutation(liveUserId, {
+    onSuccess: (updated) => {
+      onActiveCaseChange(updated);
+      onAfterSalesUpdated?.(updated);
+      onNotify?.("退款申请单已生成，请财务执行退款", "success");
+    },
+    onError: (cause) => {
+      const msg = cause instanceof Error ? cause.message : "生成退款单失败";
+      setCaseError(msg);
+      onNotify?.(msg, "warning");
+    },
+  });
+
+  const caseBusy =
+    reviewMutation.isPending || requestRefundMutation.isPending;
+
+  const submitPlatformArbitration = (event: FormEvent) => {
     event.preventDefault();
     if (!activeCase) return;
     if (!decisionReason.trim()) {
       setCaseError("请填写平台裁决意见");
       return;
     }
-    setCaseBusy(true);
     setCaseError("");
-    try {
-      const raw = await api.runCommand<
-        "aftersales.review",
-        CommandResponsesAfterSalesCase
-      >("aftersales.review", {
-        afterSalesId: activeCase.id,
-        approve: decisionApprove,
-        ...(decisionApprove && decidingReturnedGoods
-          ? { returnDisposition }
-          : {}),
-        reason: decisionReason.trim(),
-      });
-      const mapped = api.mapAfterSalesRecord(raw);
-      const updated: AfterSalesItem = {
-        ...mapped,
-        item: activeCase.item,
-      };
-      onActiveCaseChange(updated);
-      onAfterSalesUpdated?.(updated);
-      onNotify?.(
-        decisionApprove
-          ? updated.rawState === "APPROVED"
-            ? "平台仲裁通过，现可生成退款申请单"
-            : "平台仲裁通过，等待买家寄回退货商品"
-          : "平台仲裁已驳回该争议申诉",
-        decisionApprove ? "success" : "info",
-      );
-      setDecisionReason("");
-    } catch (cause) {
-      const msg = cause instanceof Error ? cause.message : "售后争议裁决失败";
-      setCaseError(msg);
-      onNotify?.(msg, "warning");
-    } finally {
-      setCaseBusy(false);
-    }
+    reviewMutation.submit({
+      activeCase,
+      approve: decisionApprove,
+      returnDisposition:
+        decisionApprove && decidingReturnedGoods
+          ? returnDisposition
+          : undefined,
+      reason: decisionReason.trim(),
+    });
   };
 
-  const submitRequestRefund = async () => {
+  const submitRequestRefund = () => {
     if (!activeCase) return;
-    setCaseBusy(true);
     setCaseError("");
-    try {
-      await api.runCommand("refund.request", {
-        afterSalesId: activeCase.id,
-      });
-      const refreshed = await api
-        .resource<CommandResponsesAfterSalesCase>("aftersales", activeCase.id)
-        .catch(() => null);
-      const updated: AfterSalesItem = refreshed
-        ? { ...api.mapAfterSalesRecord(refreshed), item: activeCase.item }
-        : { ...activeCase, rawState: "REFUNDING", status: "处理中" };
-      onActiveCaseChange(updated);
-      onAfterSalesUpdated?.(updated);
-      onNotify?.("退款申请单已生成，请财务执行退款", "success");
-    } catch (cause) {
-      const msg = cause instanceof Error ? cause.message : "生成退款单失败";
-      setCaseError(msg);
-      onNotify?.(msg, "warning");
-    } finally {
-      setCaseBusy(false);
-    }
+    requestRefundMutation.submit(activeCase);
   };
 
   return (
     <Drawer
       open={Boolean(activeCase)}
-      width="lg"
-      dirty={Boolean(decisionReason.trim())}
-      busy={caseBusy}
+      size="large"
       title="售后详情"
-      badge={
+      extra={
         activeCase ? (
-          <StatusBadge
-            status={
+          <ConsoleStatusTag
+            domain="afterSales"
+            code={activeCase.rawState}
+            labelOverride={
               AFTERSALES_RAW_LABEL[activeCase.rawState ?? ""] ??
               activeCase.status
             }
           />
         ) : null
       }
-      subtitle={
-        activeCase
-          ? `${activeCase.type === "RETURN_REFUND" ? "退货退款" : "仅退款"} · 买家：${activeCase.buyer}`
-          : undefined
-      }
       onClose={() => !caseBusy && onActiveCaseChange(null)}
       footer={
-        <>
-          <span />
-          <button
-            type="button"
-            className="btn btn-secondary"
+        <div className="flex items-center justify-end">
+          <Button
             disabled={caseBusy}
             onClick={() => onActiveCaseChange(null)}
           >
             关闭
-          </button>
-        </>
+          </Button>
+        </div>
       }
     >
       {activeCase && (
-        <>
-          <dl className="detail-kv-grid">
-            <div>
-              <dt>售后工单编号</dt>
-              <dd>
-                <CopyId id={activeCase.id} />
-              </dd>
-            </div>
-            <div>
-              <dt>关联交易订单</dt>
-              <dd>
-                <CopyId id={activeCase.order} />
-              </dd>
-            </div>
-            <div>
-              <dt>涉及商品</dt>
-              <dd>{activeCase.item}</dd>
-            </div>
-            <div>
-              <dt>申请退款金额</dt>
-              <dd>
-                <strong className="price-text">
-                  {activeCase.amount != null ? money(activeCase.amount) : "—"}
-                </strong>
-              </dd>
-            </div>
-            <div>
-              <dt>买家诉求原因</dt>
-              <dd>{activeCase.reason}</dd>
-            </div>
-            <div>
-              <dt>最近审核 / 申诉说明</dt>
-              <dd>{activeCase.decisionReason || "—"}</dd>
-            </div>
+        <div className="space-y-4">
+          <div className="text-dense text-ink-muted">
+            {activeCase.type === "RETURN_REFUND" ? "退货退款" : "仅退款"} ·
+            买家：{activeCase.buyer}
+          </div>
+
+          <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
+            <Descriptions.Item label="售后工单编号">
+              <CopyId id={activeCase.id} />
+            </Descriptions.Item>
+            <Descriptions.Item label="关联交易订单">
+              <CopyId id={activeCase.order} />
+            </Descriptions.Item>
+            <Descriptions.Item label="涉及商品">
+              {activeCase.item}
+            </Descriptions.Item>
+            <Descriptions.Item label="申请退款金额">
+              <strong className="text-status-danger">
+                {activeCase.amount != null ? money(activeCase.amount) : "—"}
+              </strong>
+            </Descriptions.Item>
+            <Descriptions.Item label="买家诉求原因">
+              {activeCase.reason}
+            </Descriptions.Item>
+            <Descriptions.Item label="最近审核 / 申诉说明">
+              {activeCase.decisionReason || "—"}
+            </Descriptions.Item>
             {activeCase.returnTracking && (
-              <div className="full">
-                <dt>买家退货物流信息</dt>
-                <dd>
-                  {activeCase.returnCarrier} · {activeCase.returnTracking}
-                </dd>
-              </div>
+              <Descriptions.Item label="买家退货物流信息" span={2}>
+                {activeCase.returnCarrier} · {activeCase.returnTracking}
+              </Descriptions.Item>
             )}
-          </dl>
+          </Descriptions>
 
           {isPlatform &&
             hasAnyPermission(access, [
@@ -226,21 +200,16 @@ export function AfterSalesDetailDrawer({
             ]) && (
               <OrderPackages key={activeCase.order} orderId={activeCase.order} />
             )}
+
           {activeCase.evidenceIds && activeCase.evidenceIds.length > 0 && (
-            <div className="drawer-sub-section">
-              <div className="form-section-title">
+            <div className="space-y-2">
+              <div className="text-console font-semibold text-ink-primary">
                 买家举证照片（{activeCase.evidenceIds.length} 张）
               </div>
-              <div className="evidence-gallery-grid">
-                {activeCase.evidenceIds.map((evId, idx) => (
-                  <EvidenceImage
-                    key={evId}
-                    evidenceId={evId}
-                    alt={`售后举证凭证 ${idx + 1}`}
-                    compact
-                  />
-                ))}
-              </div>
+              <ConsoleEvidencePreviewGroup
+                evidenceIds={activeCase.evidenceIds}
+                labelPrefix="售后举证凭证"
+              />
             </div>
           )}
 
@@ -264,49 +233,45 @@ export function AfterSalesDetailDrawer({
           )}
 
           {isPlatform && activeCase.rawState === "APPROVED" && (
-            <div className="arbitration-box mt-14">
-              <div className="form-section-title section-title-top">
-                发起售后退款
-              </div>
-              <p className="arbitration-desc">
+            <Card
+              size="small"
+              title="发起售后退款"
+              className="border-line bg-canvas-subtle"
+            >
+              <p className="mb-3 text-console text-ink-secondary">
                 审核已通过，生成退款单后将由财务执行原路退回。
               </p>
-              <div className="category-form-actions">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={
-                    caseBusy ||
-                    !canRequestPlatformRefund ||
-                    isSelfArbitration(activeCase)
-                  }
-                  title={
-                    !canRequestPlatformRefund
-                      ? "需财务核验权限，请由所属商家或平台财务生成退款单"
-                      : isSelfArbitration(activeCase)
-                        ? "不能为本人或所属商家生成平台退款单，请由独立财务处理"
-                        : undefined
-                  }
-                  onClick={() => void submitRequestRefund()}
-                >
-                  {caseBusy ? "生成中…" : "生成退款单"}
-                </button>
-              </div>
-            </div>
+              <Button
+                type="primary"
+                loading={caseBusy}
+                disabled={
+                  !canRequestPlatformRefund || isSelfArbitration(activeCase)
+                }
+                title={
+                  !canRequestPlatformRefund
+                    ? "需财务核验权限，请由所属商家或平台财务生成退款单"
+                    : isSelfArbitration(activeCase)
+                      ? "不能为本人或所属商家生成平台退款单，请由独立财务处理"
+                      : undefined
+                }
+                onClick={submitRequestRefund}
+              >
+                生成退款单
+              </Button>
+            </Card>
           )}
 
           {isPlatform && activeCase.rawState === "REFUNDING" && (
-            <div className="arbitration-box mt-14">
-              <div className="form-section-title section-title-top">
-                待财务打款
-              </div>
-              <p className="arbitration-desc">
+            <Card
+              size="small"
+              title="待财务打款"
+              className="border-line bg-canvas-subtle"
+            >
+              <p className="mb-3 text-console text-ink-secondary">
                 已生成退款单，请前往「财务与对账」完成打款。
               </p>
               {onNavigate && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
+                <Button
                   disabled={!canGoFinance}
                   title={
                     canGoFinance
@@ -319,23 +284,20 @@ export function AfterSalesDetailDrawer({
                   }}
                 >
                   前往财务与对账
-                </button>
+                </Button>
               )}
-            </div>
+            </Card>
           )}
 
-          {caseError && (
-            <div className="form-error">
-              <Icon name="alert" size={15} />
-              <span>{caseError}</span>
-            </div>
-          )}
+          {caseError && <Alert type="error" showIcon title={caseError} />}
 
           {activeCase.timeline && activeCase.timeline.length > 0 && (
-            <div className="drawer-sub-section">
-              <div className="form-section-title">售后协商与裁决记录</div>
-              <div className="timeline-list">
-                {activeCase.timeline.map((entry, idx) => {
+            <div className="space-y-2.5">
+              <div className="text-console font-semibold text-ink-primary">
+                售后协商与裁决记录
+              </div>
+              <Timeline
+                items={activeCase.timeline.map((entry, idx) => {
                   const { actorLabel, actionLabel } =
                     resolveAfterSalesTimelineLabel(
                       entry.actorRole,
@@ -344,23 +306,29 @@ export function AfterSalesDetailDrawer({
                       AFTERSALES_RAW_LABEL[entry.targetState] ??
                         entry.targetState,
                     );
-                  return (
-                    <div className="timeline-item" key={idx}>
-                      <span className="timeline-dot" />
-                      <div>
-                        <b>
+                  return {
+                    key: `${entry.occurredAt}-${idx}`,
+                    content: (
+                      <div className="space-y-0.5">
+                        <div className="text-console font-semibold text-ink-primary">
                           [{actorLabel}] {actionLabel}
-                        </b>
-                        {entry.note && <span>{entry.note}</span>}
-                        <small>{entry.occurredAt}</small>
+                        </div>
+                        {entry.note && (
+                          <div className="text-console text-ink-secondary">
+                            {entry.note}
+                          </div>
+                        )}
+                        <div className="text-caption text-ink-muted">
+                          {entry.occurredAt}
+                        </div>
                       </div>
-                    </div>
-                  );
+                    ),
+                  };
                 })}
-              </div>
+              />
             </div>
           )}
-        </>
+        </div>
       )}
     </Drawer>
   );

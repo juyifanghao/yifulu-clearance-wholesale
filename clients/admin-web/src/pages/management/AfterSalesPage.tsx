@@ -1,24 +1,37 @@
+import { useMemo, useState } from "react";
+import { SafetyCertificateOutlined, SearchOutlined } from "@ant-design/icons";
 import {
-  type AccessContext,
+  Alert,
+  Button,
+  Card,
+  Input,
+  Select,
+  Statistic,
+  Tabs,
+  type TableProps,
+} from "antd";
+import { ConsoleStatusTag } from "../../components/console/ConsoleStatusTag";
+import { ConsoleTableCard } from "../../components/console/ConsoleTableCard";
+import { CopyId } from "../../components/primitives";
+import { Avatar } from "../../components/ui/StatusBadges";
+import {
   ANONYMOUS_ACCESS,
+  canReadWorkspaceResource,
+  canSeeSection,
   hasPermission,
+  type AccessContext,
 } from "../../domain/accessControl";
-import { useState } from "react";
+import {
+  flattenInfinitePages,
+  isForbiddenQueryError,
+  usePlatformAfterSalesQuery,
+} from "../../queries/platformQueries";
 import type {
   AfterSalesItem,
   PlatformSection,
   ToastMessage,
 } from "../../types";
-import {
-  Avatar,
-  CopyId,
-  EmptyState,
-  Icon,
-  PageTitle,
-  StatusBadge,
-  canSeeSection,
-  money,
-} from "../../components/ui";
+import { money } from "../../utils/format";
 import { AfterSalesDetailDrawer } from "./aftersales/AfterSalesDetailDrawer";
 import {
   filterAfterSalesItems,
@@ -26,19 +39,19 @@ import {
 } from "./aftersales/afterSalesListModel";
 
 export function AfterSalesPage({
-  isPlatform,
-  items: liveItems,
+  isPlatform = true,
+  items: propItems,
   access = ANONYMOUS_ACCESS,
   liveUserId,
   memberMerchantIds = [],
-  hasMoreAfterSales = false,
-  loadingMoreAfterSales = false,
+  hasMoreAfterSales: propHasMore,
+  loadingMoreAfterSales: propLoadingMore,
   onLoadMoreAfterSales,
   onAfterSalesUpdated,
   onNavigate,
   onNotify,
 }: {
-  isPlatform: boolean;
+  isPlatform?: boolean;
   items?: AfterSalesItem[];
   access?: AccessContext;
   liveUserId?: string;
@@ -55,7 +68,17 @@ export function AfterSalesPage({
   const [typeFilter, setTypeFilter] = useState("全部类型");
   const [activeCase, setActiveCase] = useState<AfterSalesItem | null>(null);
 
-  const items: AfterSalesItem[] = liveItems ?? [];
+  const isAutonomous = propItems === undefined;
+  const canReadAfterSales = canReadWorkspaceResource(access, "afterSales");
+  const afterSalesQuery = usePlatformAfterSalesQuery(
+    liveUserId,
+    isAutonomous && canReadAfterSales,
+  );
+
+  const items = useMemo(
+    () => propItems ?? flattenInfinitePages(afterSalesQuery.data?.pages),
+    [propItems, afterSalesQuery.data?.pages],
+  );
 
   const canDecide = hasPermission(access, "platform.aftersales.decide");
   const canRequestPlatformRefund = hasPermission(
@@ -70,200 +93,260 @@ export function AfterSalesPage({
         (item.merchantId && memberMerchantIds.includes(item.merchantId)),
     );
 
-  const { pending, disputed, inProgress, resolved, totalAmount } =
-    summarizeAfterSalesItems(items);
-  const visible = filterAfterSalesItems(items, tab, typeFilter, query);
+  const { pending, disputed, inProgress, resolved, totalAmount } = useMemo(
+    () => summarizeAfterSalesItems(items),
+    [items],
+  );
+  const visible = useMemo(
+    () => filterAfterSalesItems(items, tab, typeFilter, query),
+    [items, tab, typeFilter, query],
+  );
 
-  return (
-    <div className="list-page">
-      <PageTitle
-        title={isPlatform ? "售后与纠纷仲裁" : "售后服务"}
-        action={
-          isPlatform ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setTab("平台介入")}
-            >
-              <Icon name="shield" size={16} />
-              待仲裁争议（{disputed}）
-            </button>
-          ) : undefined
-        }
-      />
-      <div className="after-sales-cards">
-        <div>
-          <span>待商家初审</span>
-          <b>{pending}</b>
-        </div>
-        <div>
-          <span>平台介入待裁决</span>
-          <b className={disputed > 0 ? "danger-text" : undefined}>{disputed}</b>
-        </div>
-        <div>
-          <span>申请退款总额</span>
-          <b>{totalAmount > 0 ? money(totalAmount) : "¥0"}</b>
-        </div>
-        <div>
-          <span>处理中 / 已完结</span>
-          <b>
-            {inProgress} / {resolved}
-          </b>
-        </div>
-      </div>
+  const hasMoreAfterSales = isAutonomous
+    ? Boolean(afterSalesQuery.hasNextPage)
+    : Boolean(propHasMore);
+  const loadingMoreAfterSales = isAutonomous
+    ? afterSalesQuery.isFetchingNextPage
+    : Boolean(propLoadingMore);
+  const handleLoadMore = isAutonomous
+    ? () => void afterSalesQuery.fetchNextPage()
+    : onLoadMoreAfterSales;
 
-      <div className="filter-bar">
-        <div className="filter-search">
-          <Icon name="search" size={17} />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索售后单号、订单号、买家或商品名称"
-          />
-          {query && (
-            <button
-              type="button"
-              className="quick-search-clear"
-              onClick={() => setQuery("")}
-              aria-label="清空搜索"
-            >
-              <Icon name="close" size={13} />
-            </button>
+  const columns: TableProps<AfterSalesItem>["columns"] = [
+    {
+      title: "售后单与类型",
+      key: "caseInfo",
+      render: (_, item) => (
+        <div>
+          <CopyId id={item.id} />
+          <div className="mt-0.5 text-caption text-ink-muted">
+            {item.type === "RETURN_REFUND" ? "退货退款" : "仅退款"}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "收货买家 / 订单",
+      key: "buyer",
+      render: (_, item) => (
+        <div className="flex items-center gap-2">
+          <Avatar text={item.buyer} />
+          <div>
+            <div className="text-console font-medium text-ink-primary">
+              {item.buyer}
+            </div>
+            <div className="text-caption text-ink-muted">
+              <CopyId id={item.order} />
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "商品与退款额",
+      key: "item",
+      render: (_, item) => (
+        <div>
+          <div className="max-w-52 truncate text-console font-medium text-ink-primary">
+            {item.item}
+          </div>
+          {item.amount != null && (
+            <div className="text-caption font-semibold text-status-danger">
+              申请退款：{money(item.amount)}
+            </div>
           )}
         </div>
-        <select
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
-          aria-label="按售后类型筛选"
-        >
-          <option value="全部类型">全部售后类型</option>
-          <option value="仅退款">仅退款</option>
-          <option value="退货退款">退货退款</option>
-        </select>
+      ),
+    },
+    {
+      title: "申请原因",
+      key: "reason",
+      render: (_, item) => (
+        <div className="max-w-56">
+          <div className="text-console text-ink-secondary">{item.reason}</div>
+          {item.decisionReason && (
+            <div className="mt-0.5 truncate text-caption text-ink-muted">
+              裁决说明：{item.decisionReason}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "状态",
+      key: "status",
+      render: (_, item) => (
+        <ConsoleStatusTag
+          domain="afterSales"
+          code={item.rawState}
+          labelOverride={item.status}
+        />
+      ),
+    },
+    {
+      title: "申请时间",
+      dataIndex: "time",
+      key: "time",
+      render: (time: string) => (
+        <span className="text-dense text-ink-muted">{time}</span>
+      ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      fixed: "right",
+      render: (_, item) =>
+        isPlatform ? (
+          <Button
+            type="link"
+            size="small"
+            danger={item.rawState === "DISPUTED"}
+            onClick={() => setActiveCase(item)}
+          >
+            {item.rawState === "DISPUTED"
+              ? "仲裁裁决"
+              : item.rawState === "APPROVED"
+                ? "发起退款"
+                : "查看工单"}
+          </Button>
+        ) : (
+          <Button
+            type="link"
+            size="small"
+            onClick={() => setActiveCase(item)}
+          >
+            查看详情
+          </Button>
+        ),
+    },
+  ];
+
+  const loadError =
+    isAutonomous &&
+    afterSalesQuery.error &&
+    !isForbiddenQueryError(afterSalesQuery.error)
+      ? afterSalesQuery.error
+      : null;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="m-0 text-xl font-bold text-ink-primary">
+            {isPlatform ? "售后与纠纷仲裁" : "售后服务"}
+          </h1>
+          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+            核查买卖双方举证凭证、包裹交付链路与争议工单仲裁裁决
+          </p>
+        </div>
+        {isPlatform && (
+          <Button
+            type="primary"
+            icon={<SafetyCertificateOutlined />}
+            onClick={() => setTab("平台介入")}
+          >
+            待仲裁争议（{disputed}）
+          </Button>
+        )}
       </div>
 
-      <div className="table-card">
-        <div className="table-tabs large-tabs">
-          {[
-            { label: "全部", count: items.length },
-            { label: "待处理", count: pending },
-            { label: "平台介入", count: disputed },
-            { label: "处理中", count: inProgress },
-            { label: "已处理", count: resolved },
-          ].map((entry) => (
-            <button
-              type="button"
-              key={entry.label}
-              className={tab === entry.label ? "active" : ""}
-              onClick={() => setTab(entry.label)}
-            >
-              {entry.label} <em>{entry.count}</em>
-            </button>
-          ))}
-        </div>
-        {visible.length === 0 ? (
-          <EmptyState
-            title="暂无匹配的售后工单"
-            desc="调整状态标签或搜索关键词后再试"
+      {Boolean(loadError) && (
+        <Alert
+          type="error"
+          showIcon
+          title="售后工单读取失败"
+          description={
+            loadError instanceof Error ? loadError.message : "请稍后重试"
+          }
+          action={
+            <Button size="small" onClick={() => void afterSalesQuery.refetch()}>
+              重新加载
+            </Button>
+          }
+        />
+      )}
+
+      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+        <Card size="small" className="border-line shadow-card">
+          <Statistic title="待商家初审" value={pending} />
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic
+            title="平台介入待裁决"
+            value={disputed}
+            styles={{
+              content: disputed > 0 ? { color: "#dc2626" } : undefined,
+            }}
           />
-        ) : (
-          <div className="data-table aftersales-table">
-            <div className="data-thead">
-              <span>售后单与类型</span>
-              <span>收货买家 / 订单</span>
-              <span>商品与退款额</span>
-              <span>申请原因</span>
-              <span>状态</span>
-              <span>申请时间</span>
-              <span>操作</span>
-            </div>
-            {visible.map((item) => (
-              <div className="data-tr" key={item.id}>
-                <span>
-                  <CopyId id={item.id} />
-                  <small>
-                    {item.type === "RETURN_REFUND" ? "退货退款" : "仅退款"}
-                  </small>
-                </span>
-                <span className="buyer-cell">
-                  <Avatar text={item.buyer} />
-                  <span>
-                    <b>{item.buyer}</b>
-                    <small>
-                      <CopyId id={item.order} />
-                    </small>
-                  </span>
-                </span>
-                <span>
-                  <b>{item.item}</b>
-                  {item.amount != null && (
-                    <small className="price-text">
-                      申请退款：{money(item.amount)}
-                    </small>
-                  )}
-                </span>
-                <span>
-                  {item.reason}
-                  {item.decisionReason && (
-                    <small className="muted-text">
-                      裁决说明：{item.decisionReason}
-                    </small>
-                  )}
-                </span>
-                <span>
-                  <StatusBadge status={item.status} />
-                </span>
-                <span className="muted-text">{item.time}</span>
-                <span className="row-actions">
-                  {isPlatform ? (
-                    <button
-                      type="button"
-                      className={
-                        item.rawState === "DISPUTED"
-                          ? "link-button link-red"
-                          : item.rawState === "APPROVED"
-                            ? "link-button link-green"
-                            : "link-button"
-                      }
-                      onClick={() => setActiveCase(item)}
-                    >
-                      {item.rawState === "DISPUTED"
-                        ? "仲裁裁决"
-                        : item.rawState === "APPROVED"
-                          ? "发起退款"
-                          : "查看工单"}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="link-button"
-                      onClick={() => setActiveCase(item)}
-                    >
-                      查看详情
-                    </button>
-                  )}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-        {hasMoreAfterSales && onLoadMoreAfterSales && (
-          <div className="table-load-more-bar">
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              disabled={loadingMoreAfterSales}
-              onClick={onLoadMoreAfterSales}
-            >
-              {loadingMoreAfterSales ? "正在加载…" : "加载更多售后工单"}
-            </button>
-          </div>
-        )}
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic
+            title="申请退款总额"
+            value={totalAmount > 0 ? money(totalAmount) : "¥0"}
+          />
+        </Card>
+        <Card size="small" className="border-line shadow-card">
+          <Statistic
+            title="处理中 / 已完结"
+            value={`${inProgress} / ${resolved}`}
+          />
+        </Card>
       </div>
+
+      <ConsoleTableCard<AfterSalesItem>
+        header={
+          <Tabs
+            activeKey={tab}
+            onChange={setTab}
+            className="-mb-px"
+            items={[
+              { key: "全部", label: `全部 (${items.length})` },
+              { key: "待处理", label: `待处理 (${pending})` },
+              { key: "平台介入", label: `平台介入 (${disputed})` },
+              { key: "处理中", label: `处理中 (${inProgress})` },
+              { key: "已处理", label: `已处理 (${resolved})` },
+            ]}
+          />
+        }
+        toolbar={
+          <>
+            <Input
+              allowClear
+              prefix={<SearchOutlined className="text-ink-placeholder" />}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索售后单号、订单号、买家或商品名称"
+              className="w-72 sm:w-88"
+            />
+            <Select
+              value={typeFilter}
+              onChange={setTypeFilter}
+              aria-label="按售后类型筛选"
+              className="w-40"
+              options={[
+                { label: "全部售后类型", value: "全部类型" },
+                { label: "仅退款", value: "仅退款" },
+                { label: "退货退款", value: "退货退款" },
+              ]}
+            />
+          </>
+        }
+        columns={columns}
+        dataSource={visible}
+        rowKey="id"
+        loading={isAutonomous && afterSalesQuery.isPending}
+        hasMore={hasMoreAfterSales}
+        loadingMore={loadingMoreAfterSales}
+        onLoadMore={handleLoadMore}
+        loadMoreText="加载更多售后工单"
+        emptyTitle="暂无匹配的售后工单"
+        emptyDescription="调整状态标签或搜索关键词后再试"
+      />
 
       <AfterSalesDetailDrawer
         activeCase={activeCase}
         isPlatform={isPlatform}
+        liveUserId={liveUserId}
         access={access}
         canDecide={canDecide}
         canRequestPlatformRefund={canRequestPlatformRefund}

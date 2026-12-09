@@ -1,13 +1,11 @@
-import { Drawer } from "../../../components/Overlays";
+import { ReloadOutlined } from "@ant-design/icons";
+import { Button, Descriptions, Drawer, Table, type TableProps } from "antd";
+import { ConsoleStatusTag } from "../../../components/console/ConsoleStatusTag";
+import { CopyId } from "../../../components/primitives";
 import { ProductThumb } from "../../../components/ProductThumb";
-import {
-  CopyId,
-  Icon,
-  StatusBadge,
-  modeLabel,
-  money,
-} from "../../../components/ui";
+import { resolveOrderStatusCode } from "../../../domain/orderModel";
 import type { Order, OrderLineItem, Product } from "../../../types";
+import { modeLabel, money } from "../../../utils/format";
 import {
   resolveOrderPaymentStateLabel,
   resolveOrderRawStateLabel,
@@ -21,7 +19,7 @@ export interface OrderDetailDrawerProps {
   onClose: () => void;
 }
 
-/** 订单详情无状态抽屉子组件 */
+/** 订单详情抽屉子组件（Ant Design v6 Drawer + Descriptions + Table） */
 export function OrderDetailDrawer({
   detailOrder,
   refreshingDetail,
@@ -29,163 +27,180 @@ export function OrderDetailDrawer({
   onRefresh,
   onClose,
 }: OrderDetailDrawerProps) {
+  const lineColumns: TableProps<OrderLineItem>["columns"] = detailOrder
+    ? [
+        {
+          title: "商品信息",
+          key: "product",
+          render: (_, line) => (
+            <div className="flex items-center gap-2.5">
+              <ProductThumb product={resolveThumbProduct(detailOrder, line)} />
+              <div className="min-w-0">
+                <div className="text-console font-medium text-ink-primary">
+                  {line.title}
+                </div>
+                {line.listingId && (
+                  <div className="mt-0.5 text-caption text-ink-muted">
+                    <CopyId id={line.listingId} />
+                  </div>
+                )}
+              </div>
+            </div>
+          ),
+        },
+        {
+          title: "下单数",
+          dataIndex: "quantity",
+          key: "quantity",
+          align: "right",
+          render: (qty: number) => <strong>{qty}</strong>,
+        },
+        {
+          title: "已发 / 已收",
+          key: "progress",
+          render: (_, line) => (
+            <span className="text-dense text-ink-secondary">
+              已发 <strong>{line.shipped}</strong> / 已收{" "}
+              <strong>{line.received}</strong>
+            </span>
+          ),
+        },
+        {
+          title: "行小计",
+          dataIndex: "amount",
+          key: "amount",
+          align: "right",
+          render: (amount: number) => (
+            <strong className="font-semibold text-ink-primary">
+              {money(amount)}
+            </strong>
+          ),
+        },
+      ]
+    : [];
+
   return (
     <Drawer
       open={Boolean(detailOrder)}
-      width="lg"
+      size="large"
       title="订单详情"
-      badge={detailOrder ? <StatusBadge status={detailOrder.status} /> : null}
-      subtitle={
+      extra={
         detailOrder ? (
-          <span>
-            {modeLabel[detailOrder.mode]} · 所属店铺：{detailOrder.merchant} ·
-            下单于 {detailOrder.createdAt}
-          </span>
+          <ConsoleStatusTag
+            domain="order"
+            code={resolveOrderStatusCode(detailOrder)}
+            labelOverride={detailOrder.status}
+          />
         ) : null
       }
       onClose={onClose}
       footer={
-        <>
+        <div className="flex items-center justify-between gap-2">
           {detailOrder ? (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={refreshingDetail}
+            <Button
+              icon={<ReloadOutlined />}
+              loading={refreshingDetail}
               onClick={() => void onRefresh()}
             >
-              <Icon name="refresh" size={14} />
-              {refreshingDetail ? "同步中…" : "刷新最新状态"}
-            </button>
+              刷新最新状态
+            </Button>
           ) : (
             <span />
           )}
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            关闭
-          </button>
-        </>
+          <Button onClick={onClose}>关闭</Button>
+        </div>
       }
     >
       {detailOrder && (
-        <>
-          <dl className="detail-kv-grid">
-            <div>
-              <dt>订单编号</dt>
-              <dd>
-                <CopyId id={detailOrder.id} />
-              </dd>
-            </div>
-            <div>
-              <dt>所属店铺</dt>
-              <dd>{detailOrder.merchant}</dd>
-            </div>
-            <div>
-              <dt>订单阶段</dt>
-              <dd>{resolveOrderRawStateLabel(detailOrder)}</dd>
-            </div>
-            <div>
-              <dt>资金状态</dt>
-              <dd>{resolveOrderPaymentStateLabel(detailOrder)}</dd>
-            </div>
-            <div>
-              <dt>应付总额</dt>
-              <dd>
-                <strong className="price-text">
-                  {money(detailOrder.amount)}
-                </strong>
-              </dd>
-            </div>
-            <div>
-              <dt>交付方式</dt>
-              <dd>
-                {detailOrder.delivery === "自提" ? "门店自提" : "快递物流配送"}
-              </dd>
-            </div>
-            <div>
-              <dt>收货人与联系电话</dt>
-              <dd>
-                {detailOrder.deliveryInfo?.receiver || detailOrder.buyer}
-                {detailOrder.deliveryInfo?.phone &&
-                detailOrder.deliveryInfo.phone !== "—"
-                  ? ` · ${detailOrder.deliveryInfo.phone}`
-                  : ""}
-              </dd>
-            </div>
-            <div>
-              <dt>
-                {detailOrder.delivery === "自提"
-                  ? "自提门店与地址"
-                  : "收货详细地址"}
-              </dt>
-              <dd>
-                {detailOrder.deliveryInfo?.pickupPointName
-                  ? `${detailOrder.deliveryInfo.pickupPointName} · ${detailOrder.deliveryInfo.address}`
-                  : detailOrder.deliveryInfo?.address || "—"}
-              </dd>
-            </div>
-            {detailOrder.deliveryInfo?.pickupPointHours && (
-              <div className="full">
-                <dt>门店营业时间与电话</dt>
-                <dd>
-                  {detailOrder.deliveryInfo.pickupPointHours}
-                  {detailOrder.deliveryInfo.pickupPointPhone
-                    ? ` · ${detailOrder.deliveryInfo.pickupPointPhone}`
-                    : ""}
-                </dd>
-              </div>
-            )}
-          </dl>
+        <div className="space-y-5">
+          <div className="text-dense text-ink-muted">
+            {modeLabel[detailOrder.mode]} · 所属店铺：{detailOrder.merchant} ·
+            下单于 {detailOrder.createdAt}
+          </div>
 
-          <div className="drawer-sub-section">
-            <div className="form-section-title">
+          <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
+            <Descriptions.Item label="订单编号">
+              <CopyId id={detailOrder.id} />
+            </Descriptions.Item>
+            <Descriptions.Item label="所属店铺">
+              {detailOrder.merchant}
+            </Descriptions.Item>
+            <Descriptions.Item label="订单阶段">
+              {resolveOrderRawStateLabel(detailOrder)}
+            </Descriptions.Item>
+            <Descriptions.Item label="资金状态">
+              {resolveOrderPaymentStateLabel(detailOrder)}
+            </Descriptions.Item>
+            <Descriptions.Item label="应付总额">
+              <strong className="text-ink-primary">
+                {money(detailOrder.amount)}
+              </strong>
+            </Descriptions.Item>
+            <Descriptions.Item label="交付方式">
+              {detailOrder.delivery === "自提" ? "门店自提" : "快递物流配送"}
+            </Descriptions.Item>
+            <Descriptions.Item label="收货人与联系电话">
+              {detailOrder.deliveryInfo?.receiver || detailOrder.buyer}
+              {detailOrder.deliveryInfo?.phone &&
+              detailOrder.deliveryInfo.phone !== "—"
+                ? ` · ${detailOrder.deliveryInfo.phone}`
+                : ""}
+            </Descriptions.Item>
+            <Descriptions.Item
+              label={
+                detailOrder.delivery === "自提"
+                  ? "自提门店与地址"
+                  : "收货详细地址"
+              }
+            >
+              {detailOrder.deliveryInfo?.pickupPointName
+                ? `${detailOrder.deliveryInfo.pickupPointName} · ${detailOrder.deliveryInfo.address}`
+                : detailOrder.deliveryInfo?.address || "—"}
+            </Descriptions.Item>
+            {detailOrder.deliveryInfo?.pickupPointHours && (
+              <Descriptions.Item label="门店营业时间与电话" span={2}>
+                {detailOrder.deliveryInfo.pickupPointHours}
+                {detailOrder.deliveryInfo.pickupPointPhone
+                  ? ` · ${detailOrder.deliveryInfo.pickupPointPhone}`
+                  : ""}
+              </Descriptions.Item>
+            )}
+          </Descriptions>
+
+          <div className="space-y-2.5">
+            <div className="text-console font-semibold text-ink-primary">
               订单商品明细（{detailOrder.lines?.length ?? 1} 项）
             </div>
             {detailOrder.lines && detailOrder.lines.length > 0 ? (
-              <div className="drawer-line-table">
-                <div className="drawer-line-head">
-                  <span>商品信息</span>
-                  <span>下单数</span>
-                  <span>已发 / 已收</span>
-                  <span>行小计</span>
-                </div>
-                {detailOrder.lines.map((line) => (
-                  <div className="drawer-line-row" key={line.id}>
-                    <span className="product-info-cell">
-                      <ProductThumb
-                        product={resolveThumbProduct(detailOrder, line)}
-                      />
-                      <span>
-                        <b>{line.title}</b>
-                        {line.listingId && (
-                          <small>
-                            <CopyId id={line.listingId} />
-                          </small>
-                        )}
+              <div className="overflow-hidden rounded-lg border border-line">
+                <Table<OrderLineItem>
+                  columns={lineColumns}
+                  dataSource={detailOrder.lines}
+                  rowKey="id"
+                  size="small"
+                  pagination={false}
+                  scroll={{ x: "max-content" }}
+                  footer={() => (
+                    <div className="flex items-center justify-between text-console">
+                      <span className="text-ink-secondary">
+                        订单实付/应付合计
                       </span>
-                    </span>
-                    <span>
-                      <b>{line.quantity}</b>
-                    </span>
-                    <span>
-                      已发 <b>{line.shipped}</b> / 已收 <b>{line.received}</b>
-                    </span>
-                    <strong className="price-text">{money(line.amount)}</strong>
-                  </div>
-                ))}
-                <div className="drawer-line-foot">
-                  <span>订单实付/应付合计</span>
-                  <strong>{money(detailOrder.amount)}</strong>
-                </div>
+                      <strong className="text-base font-bold text-ink-primary">
+                        {money(detailOrder.amount)}
+                      </strong>
+                    </div>
+                  )}
+                />
               </div>
             ) : (
-              <div className="detail-kv-grid">
-                <div className="full">
-                  <dt>采购商品</dt>
-                  <dd>{detailOrder.item}</dd>
-                </div>
-              </div>
+              <Descriptions bordered size="small" column={1}>
+                <Descriptions.Item label="采购商品">
+                  {detailOrder.item}
+                </Descriptions.Item>
+              </Descriptions>
             )}
           </div>
-        </>
+        </div>
       )}
     </Drawer>
   );
