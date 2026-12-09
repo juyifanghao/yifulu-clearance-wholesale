@@ -25,6 +25,8 @@ PUBLIC = {"/api/catalog", "/api/catalog/{listingId}", "/api/categories", "/api/h
 ISSUE_SESSION = {"/api/auth/login", "/api/auth/register", "/api/auth/wechat"}
 PROVIDER = {"/api/supplier-api/shipments", "/api/wechat/notify/{accountKey}"}
 DELETE_ACCOUNT = "/api/commands/identity.deleteAccount"
+# 已退役历史兼容命令一律 422 闭环拒绝且不落命令回执，不存在重放语义
+RETIRED_LEGACY_NO_RECEIPT = "Retired legacy command fails closed with 422 and creates no command receipt."
 POST_WITHOUT_REPLAY = {
     "/api/admin/reencrypt-pii": "Each batch selects current pending records and has no receipt.",
     "/api/admin/run-jobs": "Each invocation runs the currently eligible jobs.",
@@ -32,6 +34,11 @@ POST_WITHOUT_REPLAY = {
     "/api/auth/logout": "Logout consumes the current session; reuse requires authentication and returns 401.",
     "/api/auth/register": "Creates a new account and session; there is no command receipt.",
     "/api/auth/wechat": "Code exchange issues a session and has no keyed result.",
+    "/api/commands/aftersales.attributeRefundSource": RETIRED_LEGACY_NO_RECEIPT,
+    "/api/commands/inventory.recordLegacyStocktake": RETIRED_LEGACY_NO_RECEIPT,
+    "/api/commands/inventory.verifyLegacyFulfillment": RETIRED_LEGACY_NO_RECEIPT,
+    "/api/commands/inventory.verifyLegacyRestockUnit": RETIRED_LEGACY_NO_RECEIPT,
+    "/api/commands/shipment.attributeHistoricalRefund": RETIRED_LEGACY_NO_RECEIPT,
     "/api/pickup-code/lookup": "Lookup previews an eligible shipment; no redemption or command receipt.",
     "/api/suppliers/{supplierId}/api-key": "Issuance rotates the current supplier credential.",
     "/api/wechat/close": "Requires current CLOSING state and verifies current provider state; no original result receipt.",

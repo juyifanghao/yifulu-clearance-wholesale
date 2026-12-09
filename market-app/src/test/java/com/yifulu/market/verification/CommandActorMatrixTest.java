@@ -1,8 +1,11 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.cases.Commands.*;
+import com.yifulu.market.api.dto.RecordLegacyStocktake;
 import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.api.dto.VerifyLegacyFulfillment;
+import com.yifulu.market.api.dto.VerifyLegacyRestockUnit;
+import com.yifulu.market.cases.Commands.*;
 import com.yifulu.market.domain.shared.*;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -166,6 +169,32 @@ class CommandActorMatrixTest {
             }
             completed.computeIfAbsent(who, ignored -> new ArrayList<>()).add(req);
             return result;
+        }
+
+        /** 对已退役命令执行真实 HTTP 越权拒绝与独立仲裁 422 闭环拒绝断言，确认零命令回执落库。 */
+        Request writeRetired(Actor who, String name, Object payload, String retiredCode) {
+            var req = as(new Request("POST", "/api/commands/" + name, Map.of(), Map.of("idempotency-key", f.key()),
+                    f.json.encode(payload), "local"), who);
+            variants.put(req, subject(who) + "/retired");
+            long before = f.count(CommandReceipt.class);
+            denied(as(req, reader), "FORBIDDEN");
+            denied(as(req, OTHER), "FORBIDDEN");
+            witness(req, reader, "different-role-first", "FORBIDDEN", "error-only");
+            witness(req, OTHER, "other-merchant-first", "FORBIDDEN", "error-only");
+            assertEquals(before, f.count(CommandReceipt.class), name);
+            var response = router.handle(req);
+            assertEquals(422, response.status(), req.path());
+            var body = (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+            assertEquals(retiredCode, body.get("code"), req.path());
+            assertFalse(body.containsKey("data"), req.path());
+            assertEquals(before, f.count(CommandReceipt.class), name);
+            witness(req, who, "first", retiredCode, "retired-fail-closed");
+            denied(as(req, OTHER), "FORBIDDEN");
+            denied(as(req, reader), "FORBIDDEN");
+            witness(req, OTHER, "other-merchant", "FORBIDDEN", "error-only");
+            witness(req, reader, "different-role", "FORBIDDEN", "error-only");
+            assertEquals(before, f.count(CommandReceipt.class), name);
+            return req;
         }
 
         void fields(Actor actor, String command, String fields) {
@@ -813,6 +842,59 @@ class CommandActorMatrixTest {
             }
             s.revokeAndCheck();
             s.denied(s.as(download, SUPPORT), "NOT_FOUND");
+        }
+    }
+
+    /** 验证 5 条退役历史命令在真实 ApiRouter 下保持独立鉴权拒绝、422 业务闭环拒绝与撤权后 403，且零回执零变更。 */
+    @Test
+    void retiredLegacyCommandsMatrix() {
+        try (var s = new Scenario()) {
+            var f = s.f;
+            var offer = f.offer(1, 1, 10);
+            var order = f.order(offer.id(), 2);
+            f.paid(order);
+            String lineId = order.lines().get(0).lineId();
+            var shipment = f.ship(order, 1);
+            String buyerProof = f.proof(BUYER, "AFTERSALES").id();
+            var afterSales = f.after.open(BUYER, f.key(), new AfterSalesOpen(
+                    order.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "部分仅退款", List.of(buyerProof),
+                    "PRE_RECEIPT", null));
+            f.after.review(SELLER, f.key(), new AfterSalesReview(afterSales.id(), true, "同意"));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(afterSales.id()));
+            f.after.confirmRefund(FINANCE, f.key(),
+                    new RefundConfirm(refund.id(), "REF-MATRIX-RETIRE-1", refund.amountCents()));
+            InventoryItem stockBefore = f.get(InventoryItem.class, offer.id());
+            String supportPhoto = f.proof(SUPPORT, "AFTERSALES").id();
+
+            var retiredRequests = List.of(
+                    s.writeRetired(SUPPORT, "aftersales.attributeRefundSource",
+                            new AttributeRefundSource(afterSales.id(), lineId, "UNSHIPPED", 1, buyerProof, "退役矩阵验证"),
+                            "HISTORICAL_REFUND_QUANTITY_EXCEEDED"),
+                    s.writeRetired(SUPPORT, "inventory.recordLegacyStocktake",
+                            new RecordLegacyStocktake(stockBefore.id(), stockBefore.version(), stockBefore.onHand(),
+                                    supportPhoto, "退役矩阵验证"),
+                            "NO_LEGACY_STOCK_REVIEW"),
+                    s.writeRetired(SUPPORT, "inventory.verifyLegacyFulfillment",
+                            new VerifyLegacyFulfillment(stockBefore.id(), stockBefore.version(), order.id(),
+                                    supportPhoto, "退役矩阵验证"),
+                            "NO_PENDING_LEGACY_FULFILLMENT"),
+                    s.writeRetired(SUPPORT, "inventory.verifyLegacyRestockUnit",
+                            new VerifyLegacyRestockUnit(afterSales.id(), lineId, 1, "TAG-MATRIX-1", supportPhoto,
+                                    "退役矩阵验证"),
+                            "NOT_LEGACY_RESTOCK_SOURCE"),
+                    s.writeRetired(SUPPORT, "shipment.attributeHistoricalRefund",
+                            new AttributeHistoricalRefund(shipment.id(), lineId, 1, "退役矩阵验证"),
+                            "HISTORICAL_REFUND_QUANTITY_EXCEEDED"));
+            assertEquals(stockBefore, f.get(InventoryItem.class, offer.id()));
+
+            // 撤销独立仲裁平台角色后，5 条退役命令必须一律返回 403 且不生成命令回执
+            f.identity.grant(ADMIN, f.key(), new RoleChange(SUPPORT.userId(), Set.of()));
+            long receiptsAfterRevoke = f.count(CommandReceipt.class);
+            for (var req : retiredRequests) {
+                s.denied(req, "FORBIDDEN");
+                s.witness(req, SUPPORT, "revoked", "FORBIDDEN", "error-only");
+            }
+            assertEquals(receiptsAfterRevoke, f.count(CommandReceipt.class));
         }
     }
 }
