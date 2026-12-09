@@ -2,7 +2,6 @@ import { canReadWorkspaceResource, type AccessContext } from "./accessControl";
 import type { DashboardSummary, LiveUser, Merchant, Order, Product, Workspace } from "../types";
 
 export const LIVE_LOW_STOCK_THRESHOLD = 5;
-export const DEMO_LOW_STOCK_THRESHOLD = 1000;
 export const MAX_DASHBOARD_STOCK_ALERTS = 5;
 
 export type MerchantStockAlertAction = "load_more" | "navigate_inventory";
@@ -40,7 +39,6 @@ export type MerchantStockAlertState =
     };
 
 export interface MerchantStockAlertInput {
-  live: boolean;
   canInventory: boolean;
   products: readonly Product[];
   summaryLowStockItems?: number | null;
@@ -57,11 +55,10 @@ function normalizeSummaryCount(value: number | null | undefined): number | null 
 }
 
 export function resolveMerchantStockAlertState({
-  live,
   canInventory,
   products,
   summaryLowStockItems,
-  lowStockThreshold,
+  lowStockThreshold = LIVE_LOW_STOCK_THRESHOLD,
   hasMoreProducts = false,
   canLoadMoreProducts,
   maxVisibleItems = MAX_DASHBOARD_STOCK_ALERTS,
@@ -69,7 +66,7 @@ export function resolveMerchantStockAlertState({
   if (!canInventory) {
     return {
       kind: "forbidden",
-      headerCount: live ? "—" : 0,
+      headerCount: "—",
       items: [],
       loadedLowStockCount: 0,
       unloadedLowStockCount: 0,
@@ -79,9 +76,7 @@ export function resolveMerchantStockAlertState({
     };
   }
 
-  const threshold =
-    lowStockThreshold ??
-    (live ? LIVE_LOW_STOCK_THRESHOLD : DEMO_LOW_STOCK_THRESHOLD);
+  const threshold = lowStockThreshold;
   const hasMore = Boolean(hasMoreProducts);
   const canLoadMore = hasMore && (canLoadMoreProducts ?? true);
   const summaryCount = normalizeSummaryCount(summaryLowStockItems);
@@ -91,13 +86,11 @@ export function resolveMerchantStockAlertState({
     .sort((left, right) => left.stock - right.stock);
   const items = matched.slice(0, maxVisibleItems);
   const loadedLowStockCount = matched.length;
-  const headerCount: number | string = live
-    ? (summaryCount ?? "—")
-    : items.length;
+  const headerCount: number | string = summaryCount ?? "—";
 
   if (items.length > 0) {
     const unloadedLowStockCount =
-      live && summaryCount !== null && summaryCount > loadedLowStockCount
+      summaryCount !== null && summaryCount > loadedLowStockCount
         ? summaryCount - loadedLowStockCount
         : 0;
     const showMoreHint = unloadedLowStockCount > 0 && hasMore;
@@ -119,7 +112,7 @@ export function resolveMerchantStockAlertState({
     };
   }
 
-  if (live && (summaryCount ?? 0) > 0) {
+  if ((summaryCount ?? 0) > 0) {
     const count = summaryCount ?? 0;
     return {
       kind: "unloaded_alerts",
@@ -137,7 +130,7 @@ export function resolveMerchantStockAlertState({
     };
   }
 
-  if (live && summaryCount === null && hasMore) {
+  if (summaryCount === null && hasMore) {
     return {
       kind: "partial_clean",
       headerCount,
@@ -227,14 +220,12 @@ export type DashboardRefreshTarget =
   | { readonly scope: "merchant"; readonly merchantId: string };
 
 export function resolveDashboardRefreshTarget({
-  isLive,
   hasLiveUser,
   sessionChecking,
   workspace,
   merchantId,
   access,
 }: {
-  isLive: boolean;
   hasLiveUser: boolean;
   sessionChecking: boolean;
   workspace: Workspace;
@@ -242,7 +233,6 @@ export function resolveDashboardRefreshTarget({
   access: AccessContext;
 }): DashboardRefreshTarget | null {
   if (
-    !isLive ||
     !hasLiveUser ||
     sessionChecking ||
     access.kind !== "authenticated" ||

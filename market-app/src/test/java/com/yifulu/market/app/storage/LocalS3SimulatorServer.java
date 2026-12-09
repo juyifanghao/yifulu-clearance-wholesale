@@ -31,8 +31,8 @@ import javax.crypto.spec.SecretKeySpec;
 /**
  * 独立实现 AWS SigV4 验签与过期校验的本地 S3 协议仿真 HTTP 服务器（用于端口 18105 真实端到端测试）。
  *
- * <p>刻意不复用生产 {@code S3SigV4Signer} 的签名计算逻辑，确保自证试验中一旦破坏生产签名器，
- * 本服务端验签会真实返回 {@code 403 Forbidden}。
+ * <p>独立验证官方 AWS SDK v2 客户端发出的标准 AWS SigV4 签名与预签名查询参数，
+ * 一旦签名被篡改或预签名过期，本服务端验签会真实返回 {@code 403 Forbidden}。
  */
 final class LocalS3SimulatorServer implements AutoCloseable {
 
@@ -127,6 +127,7 @@ final class LocalS3SimulatorServer implements AutoCloseable {
 
     private void handleExchange(HttpExchange exchange) throws IOException {
         try {
+            exchange.getResponseHeaders().set("Connection", "close");
             byte[] requestBody = exchange.getRequestBody().readAllBytes();
             if (!authenticateRequest(exchange, requestBody)) {
                 sendText(exchange, 403, "SignatureDoesNotMatch");
@@ -221,7 +222,7 @@ final class LocalS3SimulatorServer implements AutoCloseable {
         if (amzDate == null || !amzDate.startsWith(dateStamp) || contentSha == null) {
             return false;
         }
-        if (!sha256Hex(requestBody).equals(contentSha)) {
+        if (!"UNSIGNED-PAYLOAD".equals(contentSha) && !sha256Hex(requestBody).equals(contentSha)) {
             return false;
         }
         String canonicalHeaders = buildCanonicalHeadersFromExchange(exchange.getRequestHeaders(), signedHeaders);
@@ -398,6 +399,11 @@ final class LocalS3SimulatorServer implements AutoCloseable {
     }
 
     private static void sendText(HttpExchange exchange, int status, String message) throws IOException {
+        if ("HEAD".equalsIgnoreCase(exchange.getRequestMethod())) {
+            exchange.sendResponseHeaders(status, -1);
+            exchange.close();
+            return;
+        }
         byte[] bytes = message.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=UTF-8");
         exchange.sendResponseHeaders(status, bytes.length);

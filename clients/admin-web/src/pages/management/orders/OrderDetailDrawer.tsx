@@ -15,7 +15,6 @@ import {
 
 export interface OrderDetailDrawerProps {
   detailOrder: Order | null;
-  isLive: boolean;
   refreshingDetail: boolean;
   resolveThumbProduct: (order: Order, line?: OrderLineItem) => Product;
   onRefresh: () => Promise<void>;
@@ -25,7 +24,6 @@ export interface OrderDetailDrawerProps {
 /** 订单详情无状态抽屉子组件 */
 export function OrderDetailDrawer({
   detailOrder,
-  isLive,
   refreshingDetail,
   resolveThumbProduct,
   onRefresh,
@@ -48,7 +46,7 @@ export function OrderDetailDrawer({
       onClose={onClose}
       footer={
         <>
-          {isLive && detailOrder ? (
+          {detailOrder ? (
             <button
               type="button"
               className="btn btn-secondary"

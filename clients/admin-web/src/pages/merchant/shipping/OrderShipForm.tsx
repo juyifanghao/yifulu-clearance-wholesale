@@ -1,5 +1,4 @@
 import { Icon } from "../../../components/ui";
-import { api } from "../../../services/api";
 import type { HealthStatus, Order, OrderLineItem } from "../../../types";
 import { WaybillPreviewCard } from "../shared";
 import { availableToShip } from "./shippingHelpers";
@@ -76,7 +75,7 @@ export function OrderShipForm({
                 placeholder="请填写真实物流单号"
               />
             </label>
-            {api.isLive() && health?.waybillConfigured && canShip && (
+            {health?.waybillConfigured && canShip && (
               <div className="waybill-action-row">
                 <span>
                   {health.waybillProvider === "SIMULATOR"

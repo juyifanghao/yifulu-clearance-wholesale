@@ -8,7 +8,7 @@ merchant: 空串（回执按 actor + command + idempotencyKey 哈希索引，不
 states:
   - name: COMMITTED
     description: 常规写命令单事务落库的不可变幂等回执（resultType 为对应返回聚合类型码），重放时须重新鉴权并校验参数指纹
-    source: market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:392-418
+    source: market-case/src/main/java/com/yifulu/market/cases/DefaultCommandKernel.java:192-235
   - name: WaybillPending
     description: 电子面单取号两阶段协议中间态（resultType=WaybillPending），先落意图再事务外调用承运商取号
     source: market-case/src/main/java/com/yifulu/market/cases/LogisticsQueryCases.java:176-179
@@ -22,9 +22,9 @@ transitions:
   - from: null
     to: COMMITTED
     trigger_type: internal
-    trigger: CaseSupport.executeAndRecord
+    trigger: DefaultCommandKernel.executeAndRecord
     guard: 全部标准写命令在主业务事务内与业务聚合、AuditEntry 原子同提交创建，永不再改写
-    source: market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:392-400
+    source: market-case/src/main/java/com/yifulu/market/cases/DefaultCommandKernel.java:192-211
   - from: null
     to: WaybillPending
     trigger_type: command

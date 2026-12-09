@@ -124,7 +124,7 @@ export async function loadMerchantWholesaleCatalog(
 ): Promise<MerchantWholesaleCatalogPage> {
   const details = new Map<string, MerchantWholesaleDetail>();
   const inventoryKnownIds = new Set<string>();
-  if (!api.isLive() || !merchantId) {
+  if (!merchantId) {
     return { items: [], details, inventoryKnownIds, nextCursor: null };
   }
   const canReadInv = options?.canReadInventory !== false;
@@ -256,7 +256,7 @@ export async function loadMerchantOfferDetail(
   offerId: string,
   signal?: AbortSignal,
 ): Promise<MerchantWholesaleDetail | null> {
-  if (!api.isLive() || !offerId) return null;
+  if (!offerId) return null;
   const raw = await merchantRequest<CommandResponsesWholesaleOffer>(
     `/api/resources/offers/${encodeURIComponent(offerId)}`,
     { signal },
@@ -271,20 +271,6 @@ export async function loadMerchantMixedPolicies(
   merchantId: string,
   signal?: AbortSignal,
 ): Promise<MerchantMixedPolicy[]> {
-  if (!api.isLive()) {
-    return [
-      {
-        id: "mix_demo_qty",
-        version: 0,
-        merchantId,
-        thresholdType: "QUANTITY",
-        minimum: 20,
-        waiveSkuMinimum: true,
-        quantityUnit: "箱",
-        enabled: true,
-      },
-    ];
-  }
   if (!merchantId) return [];
   const page = await merchantQueryPage<CommandResponsesMixedBatchPolicy>({
     view: "mixed",

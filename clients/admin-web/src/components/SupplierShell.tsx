@@ -104,7 +104,7 @@ export function SupplierShell({
 
   useEffect(() => {
     setResubmitOpen(false);
-    if (!isRejected || !selectedMerchantId || !api.isLive()) {
+    if (!isRejected || !selectedMerchantId) {
       setRejectionReason("");
       return;
     }
@@ -296,7 +296,7 @@ export function SupplierShell({
                   </p>
                 )}
               </div>
-              {isRejected && merchantOwner && selectedMerchantId && api.isLive() && (
+              {isRejected && merchantOwner && selectedMerchantId && (
                 <button
                   type="button"
                   className="supplier-outline-button supplier-state-banner-cta"

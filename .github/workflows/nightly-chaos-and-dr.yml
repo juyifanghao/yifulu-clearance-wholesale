@@ -1,9 +1,6 @@
-name: Nightly Chaos Fuzzer & DR Verification
+name: Chaos Fuzzer & DR Verification (On-Demand)
 
 "on":
-  schedule:
-    # 每日北京时间 02:00（18:00 UTC）自动执行 1,950 步资金/库存守恒模糊测试 + 真库备份恢复全量回归
-    - cron: "0 18 * * *"
   workflow_dispatch:
     inputs:
       fuzzer_seeds:

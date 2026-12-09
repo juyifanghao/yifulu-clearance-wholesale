@@ -1,4 +1,7 @@
 package com.yifulu.market.infrastructure.gateway.wechat;
+import com.wechat.pay.java.core.auth.WechatPay2Credential;
+import com.wechat.pay.java.core.cipher.RSASigner;
+import com.wechat.pay.java.core.util.NonceUtil;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.infrastructure.gateway.GatewayErrorCode;
@@ -28,7 +31,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
@@ -43,8 +45,8 @@ public final class WechatV3Gateway implements WechatPayPort {
     public interface Wire {
         WechatPayWireResponse send(String method, String path, Map<String, String> headers, String body);
     }
-    private record MerchantCredentials(WechatPayAccountConfig spec, PrivateKey privateKey, String apiKey,
-            Map<String, PublicKey> trusted) {}
+    private record MerchantCredentials(WechatPayAccountConfig spec, RSASigner signer, WechatPay2Credential credential,
+            String apiKey, Map<String, PublicKey> trusted) {}
     private final Map<String, MerchantCredentials> accounts = new HashMap<>();
     private final Codec codec;
     private final Clock clock;
@@ -88,8 +90,11 @@ public final class WechatV3Gateway implements WechatPayPort {
                 for (var e : accountConfig.trustedPublicKeyFiles().entrySet())
                     trusted.put(e.getKey(), WechatV3Crypto.publicKey(Files.readString(Path.of(e.getValue()))));
                 require(!trusted.isEmpty(), PaymentErrorCode.WECHAT_PUBLIC_KEY_NOT_CONFIGURED);
-                MerchantCredentials credentials = new MerchantCredentials(accountConfig,
-                        WechatV3Crypto.privateKey(Files.readString(Path.of(accountConfig.privateKeyFile()))),
+                PrivateKey privateKey = WechatV3Crypto
+                        .privateKey(Files.readString(Path.of(accountConfig.privateKeyFile())));
+                RSASigner signer = new RSASigner(accountConfig.merchantSerial(), privateKey);
+                WechatPay2Credential credential = new WechatPay2Credential(accountConfig.mchId(), signer);
+                MerchantCredentials credentials = new MerchantCredentials(accountConfig, signer, credential,
                         apiKey, Map.copyOf(trusted));
                 require(accounts.putIfAbsent(accountConfig.key(), credentials) == null
                         && parties.add(accountConfig.merchantId() + ":" + accountConfig.payeeRef()),
@@ -185,15 +190,9 @@ public final class WechatV3Gateway implements WechatPayPort {
     }
     private Map<String, Object> call(MerchantCredentials credentials, String method, String path,
             Map<String, Object> payload) {
-        String body = payload == null ? "" : codec.encode(payload),
-                nonce = UUID.randomUUID().toString().replace("-", ""),
-                ts = Long.toString(clock.instant().getEpochSecond());
-        String sig = WechatV3Crypto.sign(credentials.privateKey(),
-                method + "\n" + path + "\n" + ts + "\n" + nonce + "\n" + body + "\n");
-        String auth = "WECHATPAY2-SHA256-RSA2048 mchid=\"" + credentials.spec().mchId() + "\",nonce_str=\"" + nonce
-                + "\",signature=\"" + sig + "\",timestamp=\"" + ts + "\",serial_no=\""
-                + credentials.spec().merchantSerial()
-                + "\"";
+        String body = payload == null ? "" : codec.encode(payload);
+        String auth = credentials.credential().getAuthorization(
+                URI.create("https://api.mch.weixin.qq.com" + path), method, body);
         WechatPayWireResponse response = wire.send(method, path,
                 Map.of("Authorization", auth, "Accept", "application/json",
                         "Content-Type", "application/json", "User-Agent", "YifuluMarket/2.0"),
@@ -220,11 +219,11 @@ public final class WechatV3Gateway implements WechatPayPort {
         var result = call(credentials, "POST", prefix(credentials) + "/jsapi", payload);
         String prepay = string(result, "prepay_id");
         Checks.text(prepay, "PREPAY_ID", 200);
-        String nonce = UUID.randomUUID().toString().replace("-", ""),
+        String nonce = NonceUtil.createNonce(32),
                 ts = Long.toString(clock.instant().getEpochSecond()), pack = "prepay_id=" + prepay;
         return new Prepay(ts, nonce, pack, "RSA",
-                WechatV3Crypto.sign(credentials.privateKey(),
-                        credentials.spec().appId() + "\n" + ts + "\n" + nonce + "\n" + pack + "\n"));
+                credentials.signer().sign(
+                        credentials.spec().appId() + "\n" + ts + "\n" + nonce + "\n" + pack + "\n").getSign());
     }
     public PaymentFact query(String merchant, String payee, String no) {
         var credentials = account(merchant, payee);

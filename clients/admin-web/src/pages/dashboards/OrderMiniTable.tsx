@@ -49,7 +49,7 @@ export function OrderMiniTable({ orders, products = [] }: OrderMiniTableProps) {
   const [lazyThumbs, setLazyThumbs] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (!api.isLive() || orders.length === 0) return;
+    if (orders.length === 0) return;
     let cancelled = false;
     for (const order of orders.slice(0, 5)) {
       if (!order.evidenceId || order.imageUrl) continue;

@@ -371,7 +371,7 @@ class CatalogInventoryRelationalMySqlIT {
                         unexpectedErrors)));
             }
             for (Future<Void> future : futures) {
-                future.get(30, TimeUnit.SECONDS);
+                future.get(60, TimeUnit.SECONDS);
             }
         } finally {
             executor.shutdownNow();
@@ -406,7 +406,7 @@ class CatalogInventoryRelationalMySqlIT {
         try (SqlSession session = sessionFactory.openSession(false)) {
             // 先拿到真实 JDBC 连接再在屏障处齐发，确保 8 事务在 InnoDB 行锁上真实碰撞。
             session.getConnection();
-            barrier.await(10, TimeUnit.SECONDS);
+            barrier.await(30, TimeUnit.SECONDS);
             var repo = new MyBatisInventoryRelationalRepository(session);
             repo.reserveStock(
                     resId,

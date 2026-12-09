@@ -45,7 +45,7 @@ COMMAND_ID_JAVA = (
 )
 JDBC_REPOSITORY_JAVA = (
     REPO_ROOT
-    / "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/persistence/JdbcRepository.java"
+    / "market-infrastructure/src/main/java/com/yifulu/market/infrastructure/mybatis/payment/UniqueClaimMapper.java"
 )
 DOMAIN_SRC_ROOT = REPO_ROOT / "market-domain/src/main/java"
 
@@ -3513,7 +3513,7 @@ class InvariantCatalogTest(unittest.TestCase):
                 )
                 src_text = self._read_stripped_java(src_path)
                 const_map = _extract_file_claim_const_map(src_text)
-                is_jdbc_claim_repo = src_path.name == "JdbcRepository.java" and "unique_claim" in src_text
+                is_jdbc_claim_repo = src_path.name == "UniqueClaimMapper.java" and "unique_claim" in src_text
                 file_hits_rule_ns = bool(formula_claim_namespaces) and _text_hits_claim_namespaces(
                     src_text, formula_claim_namespaces, const_map
                 )
@@ -3526,7 +3526,7 @@ class InvariantCatalogTest(unittest.TestCase):
                     f"{label}({rule_id}) 的 source 文件 {src_rel} 与规则涉及聚合/类型 {sorted(referenced_types)}"
                     f" 或声明的 unique_claim 命名空间 {formula_claim_namespaces} 缺乏关联",
                 )
-                if formula_claim_namespaces and src_path.name != "JdbcRepository.java":
+                if formula_claim_namespaces and src_path.name != "UniqueClaimMapper.java":
                     slice_called_ns = _extract_claim_call_namespaces(src_slice, const_map)
                     if slice_called_ns:
                         self.assertFalse(
@@ -3557,7 +3557,7 @@ class InvariantCatalogTest(unittest.TestCase):
                 ]
                 covered_rule_claim_namespaces.update(hit_ns_in_slice)
                 slice_hit_ns = (
-                    (src_path.name == "JdbcRepository.java" and "unique_claim" in src_slice)
+                    (src_path.name == "UniqueClaimMapper.java" and "unique_claim" in src_slice)
                     or bool(hit_ns_in_slice)
                 )
                 slice_subtokens = _extract_identifier_subtokens(src_slice)

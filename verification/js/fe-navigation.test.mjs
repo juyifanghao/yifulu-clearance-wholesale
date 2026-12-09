@@ -13,7 +13,7 @@ const {
   VALID_SECTIONS, PLATFORM_MENU_GROUPS, SHELL_MERCHANT_MENU_GROUPS, SUPPLIER_NAV_GROUPS,
   SUPPLIER_PAGE_META, getSupplierPageMeta, workspaceFromHash, sectionFromHash, resolveSyncedHash,
 } = await loadDomain("navigation.ts");
-const { canSeeSection } = await loadDomain("accessControl.ts");
+const { PLATFORM_PERMISSION_CODES, canSeeSection } = await loadDomain("accessControl.ts");
 
 test("workspace routing matches whole path segments", () => {
   for (const [hash, expected] of [
@@ -34,21 +34,19 @@ test("section routing reads the first platform or merchant path segment", () => 
   ]) assert.equal(sectionFromHash(hash), expected, hash);
 });
 
-test("hash sync preserves workspace paths and selects the buyer base for the mode", () => {
-  for (const live of [false, true]) {
-    for (const [workspace, base] of [
-      ["buyer", live ? "#market" : "#buyer"], ["platform", "#platform"],
-      ["merchant", "#merchant"], ["supplier", "#supplier"],
-    ]) {
-      for (const hash of [base, base + "/finance", base + "/shop/1"]) {
-        assert.equal(resolveSyncedHash(workspace, hash, live), null, hash);
-      }
-      for (const hash of ["", base + "x", "#unknown/orders"]) {
-        assert.equal(resolveSyncedHash(workspace, hash, live), base, hash);
-      }
+test("hash sync preserves workspace paths and normalizes buyer hashes to #market", () => {
+  for (const [workspace, base] of [
+    ["buyer", "#market"], ["platform", "#platform"],
+    ["merchant", "#merchant"], ["supplier", "#supplier"],
+  ]) {
+    for (const hash of [base, base + "/finance", base + "/shop/1"]) {
+      assert.equal(resolveSyncedHash(workspace, hash), null, hash);
     }
-    assert.equal(resolveSyncedHash("buyer", live ? "#buyer" : "#market", live), live ? "#market" : "#buyer");
+    for (const hash of ["", base + "x", "#unknown/orders"]) {
+      assert.equal(resolveSyncedHash(workspace, hash), base, hash);
+    }
   }
+  assert.equal(resolveSyncedHash("buyer", "#buyer"), "#market");
 });
 
 const sections = [
@@ -56,14 +54,24 @@ const sections = [
   "aftersales", "quotes", "inventory", "suppliers", "permissions", "settings",
 ];
 
-test("valid sections are immutable and every menu entry is visible in its demo scope", () => {
+test("valid sections are immutable and every menu entry is visible to full-scope actors", () => {
   assert.deepEqual([...VALID_SECTIONS], [...sections, "finance"]);
   assert.ok(Object.isFrozen(VALID_SECTIONS));
   for (const method of ["add", "delete", "clear"]) assert.equal(VALID_SECTIONS[method], undefined);
   VALID_SECTIONS.forEach((_value, _key, set) => assert.equal(set, VALID_SECTIONS));
-  for (const [scope, groups] of [
-    ["platform", PLATFORM_MENU_GROUPS], ["merchant", SHELL_MERCHANT_MENU_GROUPS],
-    ["merchant", SUPPLIER_NAV_GROUPS],
+  const fullPlatformAccess = {
+    kind: "authenticated", scope: "platform", userId: "u_admin",
+    platformRoles: ["ADMIN"], memberMerchantIds: [], permissions: [...PLATFORM_PERMISSION_CODES],
+  };
+  const fullMerchantAccess = {
+    kind: "authenticated", scope: "merchant", userId: "u_owner",
+    merchantId: "m_1", merchantState: "ACTIVE", isMerchantOwner: true,
+    merchantRoles: ["OWNER"], permissions: [],
+  };
+  for (const [scope, groups, access] of [
+    ["platform", PLATFORM_MENU_GROUPS, fullPlatformAccess],
+    ["merchant", SHELL_MERCHANT_MENU_GROUPS, fullMerchantAccess],
+    ["merchant", SUPPLIER_NAV_GROUPS, fullMerchantAccess],
   ]) {
     assert.ok(Object.isFrozen(groups));
     for (const group of groups) {
@@ -71,7 +79,7 @@ test("valid sections are immutable and every menu entry is visible in its demo s
       for (const item of group.items) {
         assert.ok(Object.isFrozen(item));
         assert.ok(VALID_SECTIONS.has(item.section), item.section);
-        assert.equal(canSeeSection(scope, item.section, { kind: "demo", scope }), true, item.section);
+        assert.equal(canSeeSection(scope, item.section, access), true, item.section);
       }
     }
   }

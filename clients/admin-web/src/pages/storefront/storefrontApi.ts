@@ -92,7 +92,6 @@ export function shopLogoUrl(merchantId: string): string {
 }
 
 export async function fetchStorefrontCapabilities(): Promise<StorefrontCapabilities> {
-  if (!api.isLive()) return DEFAULT_STOREFRONT_CAPABILITIES;
   try {
     return resolveStorefrontCapabilities(await storefrontApi.health());
   } catch {

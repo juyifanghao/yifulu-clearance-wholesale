@@ -18,7 +18,7 @@ class CiScopeClassifierTests(unittest.TestCase):
     def test_main_push_and_manual_dispatch_always_force_full(self) -> None:
         d_push = ci_scope.classify_ci_scope(["docs/README.md"], event_name="push", ref="refs/heads/main")
         self.assertEqual(d_push.mode, "full")
-        self.assertTrue(all([d_push.run_fe_static, d_push.run_e2e_runtime, d_push.run_docker_smoke, d_push.run_spring_browser_e2e, d_push.run_java_mysql]))
+        self.assertTrue(all([d_push.run_backend_unit, d_push.run_frontend, d_push.run_mysql_it, d_push.run_docker_smoke]))
         self.assertFalse(d_push.openapi_changed)
 
         d_oa = ci_scope.classify_ci_scope(["docs/api/openapi.json"], event_name="push", ref="refs/heads/main")
@@ -37,42 +37,41 @@ class CiScopeClassifierTests(unittest.TestCase):
             "Dockerfile",
             ".github/workflows/quality-gate.yml",
             "db/migration/V9__add_index.sql",
+            "db/migration-v2/V6__add_index.sql",
             "tools/check_delivery.py",
         ):
             d = ci_scope.classify_ci_scope([path], event_name="pull_request")
             self.assertEqual(d.mode, "full", f"Expected full for {path}")
-            self.assertTrue(d.run_java_mysql and d.run_docker_smoke and d.run_spring_browser_e2e)
+            self.assertTrue(d.run_backend_unit and d.run_frontend and d.run_mysql_it and d.run_docker_smoke)
 
     def test_docs_only_pr_skips_heavy_runtime_shards(self) -> None:
         d = ci_scope.classify_ci_scope(["docs/README.md", "AGENTS.md"], event_name="pull_request")
         self.assertEqual(d.mode, "scoped_pr")
-        self.assertTrue(d.run_fe_static)
-        self.assertFalse(d.run_e2e_runtime)
+        self.assertFalse(d.run_backend_unit)
+        self.assertFalse(d.run_frontend)
+        self.assertFalse(d.run_mysql_it)
         self.assertFalse(d.run_docker_smoke)
-        self.assertFalse(d.run_spring_browser_e2e)
-        self.assertFalse(d.run_java_mysql)
 
-    def test_pure_frontend_pr_runs_fe_and_e2e_but_skips_mysql_and_docker(self) -> None:
+    def test_pure_frontend_pr_runs_frontend_gate_only(self) -> None:
         d = ci_scope.classify_ci_scope(["clients/admin-web/src/pages/Products.tsx"], event_name="pull_request")
         self.assertEqual(d.mode, "scoped_pr")
-        self.assertTrue(d.run_fe_static)
-        self.assertTrue(d.run_e2e_runtime)
+        self.assertTrue(d.run_frontend)
+        self.assertFalse(d.run_backend_unit)
+        self.assertFalse(d.run_mysql_it)
         self.assertFalse(d.run_docker_smoke)
-        self.assertFalse(d.run_spring_browser_e2e)
-        self.assertFalse(d.run_java_mysql)
 
-    def test_deploy_only_pr_runs_static_and_docker_smoke(self) -> None:
+    def test_deploy_only_pr_runs_docker_smoke_only(self) -> None:
         d = ci_scope.classify_ci_scope(["deploy/nginx-cdn-oss.conf"], event_name="pull_request")
         self.assertEqual(d.mode, "scoped_pr")
-        self.assertTrue(d.run_fe_static)
         self.assertTrue(d.run_docker_smoke)
-        self.assertFalse(d.run_java_mysql)
-        self.assertFalse(d.run_e2e_runtime)
+        self.assertFalse(d.run_backend_unit)
+        self.assertFalse(d.run_frontend)
+        self.assertFalse(d.run_mysql_it)
 
-    def test_java_change_forces_full_five_shards(self) -> None:
+    def test_java_change_forces_full_four_gates(self) -> None:
         d = ci_scope.classify_ci_scope(["market-case/src/main/java/com/yifulu/market/cases/OrderCases.java"], event_name="pull_request")
         self.assertEqual(d.mode, "full")
-        self.assertTrue(d.run_java_mysql and d.run_spring_browser_e2e and d.run_docker_smoke)
+        self.assertTrue(d.run_backend_unit and d.run_frontend and d.run_mysql_it and d.run_docker_smoke)
 
 
 class ParallelPythonTestRunnerTests(unittest.TestCase):
@@ -122,7 +121,9 @@ class SuperCiWorkflowGuardTests(unittest.TestCase):
         self.assertIn("cyclonedx", sec)
         self.assertNotIn("self-hosted", sec)
 
-        self.assertIn("cron:", nightly)
+        self.assertNotIn("schedule:", nightly)
+        self.assertNotIn("cron:", nightly)
+        self.assertIn("workflow_dispatch:", nightly)
         self.assertIn("verification.fuzzer", nightly)
         self.assertIn("mvn -B -ntp -T 1C -Pmysql-it clean verify", nightly)
         self.assertNotIn("self-hosted", nightly)
@@ -130,6 +131,10 @@ class SuperCiWorkflowGuardTests(unittest.TestCase):
         self.assertIn("detect-scope:", qg)
         self.assertIn("tools/ci_scope.py", qg)
         self.assertIn("Quality Gate Dashboard", qg)
+        for gate in ("gate-backend-unit:", "gate-frontend:", "gate-mysql-it:", "gate-docker-smoke:"):
+            self.assertIn(gate, qg)
+        for retired in ("check_readability_ratchet.py", "tools/verify.py", "tools/naming/audit.py"):
+            self.assertNotIn(retired, qg)
 
 
 if __name__ == "__main__":

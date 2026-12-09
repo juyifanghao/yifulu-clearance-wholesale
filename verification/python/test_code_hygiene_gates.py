@@ -218,13 +218,11 @@ class AgentDocHygieneGateTests(unittest.TestCase):
             (root / "README.md").write_text("[Docs](docs/README.md)\n", encoding="utf-8")
             delivery.check_agent_doc_hygiene(root)
 
-    def test_agents_md_exceeding_byte_ceiling_fails_gate(self) -> None:
+    def test_agents_md_without_byte_ceiling_ratchet_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            (root / "AGENTS.md").write_text("# Rules\n" + ("x" * (delivery.AGENTS_MD_MAX_BYTES + 1)), encoding="utf-8")
-            with self.assertRaises(AssertionError) as ctx:
-                delivery.check_agent_doc_hygiene(root)
-            self.assertIn("exceeds post-ablation ratchet ceiling", str(ctx.exception))
+            (root / "AGENTS.md").write_text("# Rules\n" + ("x" * 1500), encoding="utf-8")
+            delivery.check_agent_doc_hygiene(root)
 
     def test_agents_md_phantom_archived_symbols_fail_gate(self) -> None:
         for symbol in ("BuyerRef", "WMS", "openapi-p0-vnext"):

@@ -1,6 +1,7 @@
 package com.yifulu.market;
 import com.yifulu.market.api.dto.ScalarRequests;
 
+import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.CaseSupport;
 import com.yifulu.market.cases.EvidenceCases;
@@ -12,9 +13,9 @@ import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
-import com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import com.yifulu.market.types.BusinessException;
@@ -26,8 +27,10 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -37,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
+import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,8 +61,18 @@ class EvidencePublicationIT {
     Path files;
     private String schema;
     private Connection admin;
-    private JdbcUnitOfWork.ConnectionFactory connections;
-    private JdbcUnitOfWork observer;
+    private static final Map<String, String> V2_ENGINE_ENV = Map.of(
+            "LIVE_MODE", "false",
+            "STORE_BACKEND", RelationalEngineFactory.STORE_BACKEND_MYSQL_V2,
+            "PICKUP_SECRET", "publication-it-only-synthetic-credential-2026");
+
+    @FunctionalInterface
+    private interface ConnectionFactory {
+        Connection open() throws SQLException;
+    }
+
+    private ConnectionFactory connections;
+    private CatalogUnitOfWork observer;
     private EvidenceCases uploads;
     private IdentityCases identity;
     private Actor actor;
@@ -78,10 +92,11 @@ class EvidencePublicationIT {
             statement.execute("CREATE DATABASE " + name + " CHARACTER SET utf8mb4");
         }
         schema = name;
-        String testUrl = parts.group(1) + name + (parts.group(3) == null ? "" : parts.group(3));
-        Flyway.configure().dataSource(testUrl, user, password).locations("classpath:db/migration").load().migrate();
+        String testUrl = RelationalEngineFactory.ensureUtcJdbcUrl(
+                parts.group(1) + name + (parts.group(3) == null ? "" : parts.group(3)));
+        Flyway.configure().dataSource(testUrl, user, password).locations("classpath:db/migration-v2").load().migrate();
         connections = () -> DriverManager.getConnection(testUrl, user, password);
-        observer = new JdbcUnitOfWork(connections, codec);
+        observer = openUow(connections);
         var support = support(observer);
         identity = new IdentityCases(support, null, new AuthorizationCases(support));
         actor = new Actor(identity.register("publication_user", PASSWORD).userId());
@@ -98,12 +113,25 @@ class EvidencePublicationIT {
         }
     }
 
-    private CaseSupport support(JdbcUnitOfWork db) {
-        return new CaseSupport(db, codec, security, Clock.systemUTC(), Settings.local());
+    private static CatalogUnitOfWork openUow(ConnectionFactory factory) {
+        DataSource ds = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> {
+                    if ("getConnection".equals(method.getName())) {
+                        return factory.open();
+                    }
+                    throw new UnsupportedOperationException("DataSource." + method.getName());
+                });
+        return RelationalEngineFactory.createUnitOfWork(ds, V2_ENGINE_ENV);
     }
 
-    private EvidenceCases uploader(JdbcUnitOfWork.ConnectionFactory factory) {
-        return new EvidenceCases(support(new JdbcUnitOfWork(factory, codec)), new LocalBlobStore(files));
+    private CaseSupport support(CatalogUnitOfWork db) {
+        return new CaseSupport(db, codec, security, Clock.tickMillis(ZoneOffset.UTC), Settings.local());
+    }
+
+    private EvidenceCases uploader(ConnectionFactory factory) {
+        return new EvidenceCases(support(openUow(factory)), new LocalBlobStore(files));
     }
 
     private static ScalarRequests.EvidenceUpload paymentImage() {
@@ -170,8 +198,8 @@ class EvidencePublicationIT {
         var fault = new CommitFault(Failure.LOST_ACK);
         var command = paymentImage();
         var unknown = assertThrows(IllegalStateException.class, () -> uploader(fault).upload(actor, KEY, command));
-        assertEquals("Database commit outcome unknown", unknown.getMessage());
-        assertEquals("08006", assertInstanceOf(SQLException.class, unknown.getCause()).getSQLState());
+        assertEquals("数据库事务提交结果不确定", unknown.getMessage());
+        assertEquals("08006", findSqlCause(unknown).getSQLState());
         assertEquals(1, fault.publicationAttempts.get());
         assertTrue(fault.fired.get(), "The Evidence transaction must have actually committed");
         // A corrected implementation may conservatively retain the file without any recovery query.
@@ -260,7 +288,7 @@ class EvidencePublicationIT {
         private String storageKey;
 
         EvidenceCases client() {
-            return new EvidenceCases(support(new JdbcUnitOfWork(connections, codec)), this);
+            return new EvidenceCases(support(openUow(connections)), this);
         }
 
         Path awaitFile() throws InterruptedException {
@@ -358,7 +386,7 @@ class EvidencePublicationIT {
             beforeCommit.countDown();
             assertTrue(allowCommit.await(30, TimeUnit.SECONDS), "Invoice commit gate timed out");
         }));
-        JdbcUnitOfWork.ConnectionFactory editConnections = () -> {
+        ConnectionFactory editConnections = () -> {
             var physical = connections.open();
             try (var stmt = physical.createStatement()) {
                 stmt.execute("SET SESSION innodb_lock_wait_timeout=2");
@@ -368,7 +396,7 @@ class EvidencePublicationIT {
                 throw e;
             }
         };
-        var editor = new AuthorizationCases(support(new JdbcUnitOfWork(editConnections, codec)));
+        var editor = new AuthorizationCases(support(openUow(editConnections)));
         var pool = Executors.newSingleThreadExecutor();
         try {
             var invoice = invoicePdf();
@@ -424,7 +452,7 @@ class EvidencePublicationIT {
         LOST_ACK, DEADLOCK, ROLLBACK
     }
 
-    private final class CommitFault implements JdbcUnitOfWork.ConnectionFactory {
+    private final class CommitFault implements ConnectionFactory {
         private final Failure failure;
         private final AtomicBoolean fired = new AtomicBoolean();
         private final AtomicInteger publicationAttempts = new AtomicInteger();
@@ -468,7 +496,7 @@ class EvidencePublicationIT {
                     if (method.getName().equals("commit")) {
                         String evidenceId;
                         try (var stmt = physical.prepareStatement(
-                                "SELECT aggregate_id FROM aggregate_snapshot WHERE aggregate_type='Evidence' LIMIT 1");
+                                "SELECT id FROM evidence LIMIT 1");
                                 var rows = stmt.executeQuery()) {
                             evidenceId = rows.next() ? rows.getString(1) : null;
                         }
@@ -481,5 +509,17 @@ class EvidencePublicationIT {
                         throw e.getCause();
                     }
                 });
+    }
+
+    private static SQLException findSqlCause(Throwable failure) {
+        Throwable cursor = failure;
+        while (cursor != null) {
+            if (cursor instanceof SQLException sqlEx) {
+                return sqlEx;
+            }
+            cursor = cursor.getCause();
+        }
+        fail("Expected SQLException in cause chain of " + failure);
+        return null;
     }
 }

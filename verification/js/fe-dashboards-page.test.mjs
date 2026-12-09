@@ -176,23 +176,19 @@ test("merchantDashboardModel.selectTrendXAxisLabels 与 buildOrderDistribution �
     "11/30",
   ]);
 
-  const liveDist = merchantModel.buildOrderDistribution(
-    [],
-    {
-      scope: "merchant",
-      merchantId: "m_001",
-      window: "7d",
-      generatedAt: "2026-12-05T02:00:00Z",
-      ordersByState: {
-        COMPLETED: 4,
-        ACTIVE: 3,
-        PENDING_PAYMENT: 2,
-        CANCELLED: 1,
-        DISPUTED: 2,
-      },
+  const liveDist = merchantModel.buildOrderDistribution({
+    scope: "merchant",
+    merchantId: "m_001",
+    window: "7d",
+    generatedAt: "2026-12-05T02:00:00Z",
+    ordersByState: {
+      COMPLETED: 4,
+      ACTIVE: 3,
+      PENDING_PAYMENT: 2,
+      CANCELLED: 1,
+      DISPUTED: 2,
     },
-    true,
-  );
+  });
   assert.equal(liveDist.visible, true);
   assert.equal(liveDist.total, 12);
   assert.equal(liveDist.segments.find((s) => s.label === "其他状态")?.count, 2);
@@ -200,7 +196,7 @@ test("merchantDashboardModel.selectTrendXAxisLabels 与 buildOrderDistribution �
   assert.equal(liveDist.donutArcs[0].dashOffset, 0);
   assert.ok(liveDist.donutArcs[1].dashOffset < 0);
 
-  const liveMissingDist = merchantModel.buildOrderDistribution([], null, true);
+  const liveMissingDist = merchantModel.buildOrderDistribution(null);
   assert.equal(liveMissingDist.visible, false);
   assert.equal(liveMissingDist.total, 0);
 });

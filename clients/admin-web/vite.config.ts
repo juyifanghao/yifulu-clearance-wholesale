@@ -14,6 +14,10 @@ export default defineConfig({
               test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
             },
             {
+              name: "vendor-router-query",
+              test: /node_modules[\\/](react-router|react-router-dom|@tanstack)[\\/]/,
+            },
+            {
               name: "error-catalog",
               test: /src[\\/]domain[\\/]errorCatalog\.ts$/,
             },

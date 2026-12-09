@@ -34,9 +34,7 @@ import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
-import com.yifulu.market.infrastructure.persistence.FileUnitOfWork;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -410,46 +408,49 @@ class MerchantPayeeBackfillTest {
     @Test
     void runtimeWiringBackfillsLegacyDemoPayeesAtStartupPersistsAcrossRestartAndSkipsEmptyDbWrite(
             @TempDir Path tempDir) throws Exception {
-        // 1. 空白目录启动 RuntimeWiring 不产生无谓磁盘写事务
+        // 1. 空白库启动 RuntimeWiring 不产生无谓写事务
         Path emptyDir = tempDir.resolve("empty");
         Files.createDirectories(emptyDir);
+        var emptyWrites = new AtomicInteger();
+        var emptyUow = new MemoryUnitOfWork() {
+            @Override
+            public synchronized <T> T transact(Function<Repository, T> work) {
+                emptyWrites.incrementAndGet();
+                return super.transact(work);
+            }
+        };
         try (var emptyRt = new RuntimeWiring(Map.of(
-                "STORE_BACKEND", "file",
+                "STORE_BACKEND", "mysql-v2",
                 "DATA_DIR", emptyDir.toString(),
-                "PICKUP_SECRET", TEST_SECRET))) {
-            assertFalse(
-                    Files.exists(emptyDir.resolve("local-database.json")),
-                    "Empty DB startup should perform zero write transactions");
+                "PICKUP_SECRET", TEST_SECRET), null, null, null, emptyUow, null)) {
+            assertEquals(0, emptyWrites.get(), "Empty DB startup should perform zero write transactions");
         }
 
-        // 2. 构造预置存量 local-database.json（含三大演示在营商家，零 merchantPayee 占位）
+        // 2. 构造预置存量库（含三大演示在营商家，零 merchantPayee 占位）
         Path legacyDir = tempDir.resolve("legacy");
         Files.createDirectories(legacyDir);
-        Path dbFile = legacyDir.resolve("local-database.json");
         var codec = new RecordJsonCodec();
         var security = new SecurityAdapter(TEST_SECRET);
-        var cipher = AggregateEnvelopeCipher.fromEnvironment(Map.of(), false, TEST_SECRET, codec);
-        try (var seedStore = new FileUnitOfWork(dbFile, codec, cipher)) {
-            seedLegacyMerchant(
-                    seedStore, "mer_demo_self", "usr_demo_self", MerchantState.ACTIVE,
-                    "demo-payee-yifulu-self", SellerType.SELF_OPERATED);
-            seedLegacyMerchant(
-                    seedStore, "mer_demo_factory", "usr_demo_factory", MerchantState.ACTIVE,
-                    "demo-payee-jinggong-factory", SellerType.FACTORY);
-            seedLegacyMerchant(
-                    seedStore, "mer_demo_merchant", "usr_demo_merchant", MerchantState.SUSPENDED,
-                    "demo-payee-huanan-merchant", SellerType.MERCHANT);
-            assertEquals(Optional.empty(), seedStore.readOnly(
-                    tx -> tx.claimOwner("merchantPayee", payeeKey(security, "demo-payee-yifulu-self"))));
-        }
+        var sharedStore = new MemoryUnitOfWork();
+        seedLegacyMerchant(
+                sharedStore, "mer_demo_self", "usr_demo_self", MerchantState.ACTIVE,
+                "demo-payee-yifulu-self", SellerType.SELF_OPERATED);
+        seedLegacyMerchant(
+                sharedStore, "mer_demo_factory", "usr_demo_factory", MerchantState.ACTIVE,
+                "demo-payee-jinggong-factory", SellerType.FACTORY);
+        seedLegacyMerchant(
+                sharedStore, "mer_demo_merchant", "usr_demo_merchant", MerchantState.SUSPENDED,
+                "demo-payee-huanan-merchant", SellerType.MERCHANT);
+        assertEquals(Optional.empty(), sharedStore.readOnly(
+                tx -> tx.claimOwner("merchantPayee", payeeKey(security, "demo-payee-yifulu-self"))));
 
         // 3. 启动 RuntimeWiring 自动回填，并在重启后依然持久生效，HTTP merchant.review 返回 409 UNIQUE_CLAIM_CONFLICT
         try (var rt = new RuntimeWiring(Map.of(
-                "STORE_BACKEND", "file",
+                "STORE_BACKEND", "mysql-v2",
                 "DATA_DIR", legacyDir.toString(),
                 "PICKUP_SECRET", TEST_SECRET,
                 "BOOTSTRAP_ADMIN_LOGIN", "admin_176",
-                "BOOTSTRAP_ADMIN_PASSWORD", "Admin#176StrongPass!"))) {
+                "BOOTSTRAP_ADMIN_PASSWORD", "Admin#176StrongPass!"), null, null, null, sharedStore, null)) {
             assertEquals(
                     Optional.of("mer_demo_self"),
                     rt.support.uow.readOnly(
@@ -466,9 +467,9 @@ class MerchantPayeeBackfillTest {
 
         // 重启后验证：通过真实 HTTP ApiRouter 提交新商家申请并尝试绑定 demo-payee-yifulu-self -> 409 UNIQUE_CLAIM_CONFLICT
         try (var restarted = new RuntimeWiring(Map.of(
-                "STORE_BACKEND", "file",
+                "STORE_BACKEND", "mysql-v2",
                 "DATA_DIR", legacyDir.toString(),
-                "PICKUP_SECRET", TEST_SECRET))) {
+                "PICKUP_SECRET", TEST_SECRET), null, null, null, sharedStore, null)) {
             var adminLogin = restarted.identity.login("admin_176", "Admin#176StrongPass!");
             var reviewerReg = restarted.identity.register("rev_http_176", "Reviewer#176Pass!");
             var applicantReg = restarted.identity.register("app_http_176", "Applicant#176Pass!");
@@ -513,30 +514,29 @@ class MerchantPayeeBackfillTest {
             throws Exception {
         Path dupDir = tempDir.resolve("legacy-dups");
         Files.createDirectories(dupDir);
-        Path dbFile = dupDir.resolve("local-database.json");
         var codec = new RecordJsonCodec();
         var security = new SecurityAdapter(TEST_SECRET);
-        var cipher = AggregateEnvelopeCipher.fromEnvironment(Map.of(), false, TEST_SECRET, codec);
-        try (var seedStore = new FileUnitOfWork(dbFile, codec, cipher)) {
-            seedLegacyMerchant(
-                    seedStore, "mer_dup_self", "usr_dup_self", MerchantState.ACTIVE,
-                    "demo-payee-yifulu-self", SellerType.SELF_OPERATED);
-            seedLegacyMerchant(
-                    seedStore, "mer_dup_third", "usr_dup_third", MerchantState.SUSPENDED,
-                    "  DEMO-PAYEE-YIFULU-SELF  ", SellerType.MERCHANT);
-        }
+        var dupStore = new MemoryUnitOfWork();
+        seedLegacyMerchant(
+                dupStore, "mer_dup_self", "usr_dup_self", MerchantState.ACTIVE,
+                "demo-payee-yifulu-self", SellerType.SELF_OPERATED);
+        seedLegacyMerchant(
+                dupStore, "mer_dup_third", "usr_dup_third", MerchantState.SUSPENDED,
+                "  DEMO-PAYEE-YIFULU-SELF  ", SellerType.MERCHANT);
 
         var startupLog = new RecordingDiagnosticLog();
         try (var rt = new RuntimeWiring(
                 Map.of(
-                        "STORE_BACKEND", "file",
+                        "STORE_BACKEND", "mysql-v2",
                         "DATA_DIR", dupDir.toString(),
                         "PICKUP_SECRET", TEST_SECRET,
                         "BOOTSTRAP_ADMIN_LOGIN", "admin_dup_176",
                         "BOOTSTRAP_ADMIN_PASSWORD", "Admin#Dup176Strong!"),
                 null,
                 null,
-                startupLog)) {
+                startupLog,
+                dupStore,
+                null)) {
             String expectedKey = payeeKey(security, "demo-payee-yifulu-self");
             assertEquals(
                     Optional.of("!ambiguous"),

@@ -70,13 +70,6 @@
         <directory>src/main/resources</directory>
       </resource>
       <resource>
-        <directory>${project.basedir}/../db/migration</directory>
-        <targetPath>db/migration</targetPath>
-        <includes>
-          <include>V*.sql</include>
-        </includes>
-      </resource>
-      <resource>
         <directory>${project.basedir}/../db/migration-v2</directory>
         <targetPath>db/migration-v2</targetPath>
         <includes>
@@ -110,12 +103,6 @@
         <artifactId>build-helper-maven-plugin</artifactId>
         <version>3.6.0</version>
         <executions>
-          <execution>
-            <id>flyway-migrations</id>
-            <phase>generate-sources</phase>
-            <goals><goal>add-source</goal></goals>
-            <configuration><sources><source>src/main/flyway</source></sources></configuration>
-          </execution>
           <execution>
             <id>verification-sources</id>
             <phase>generate-test-sources</phase>

@@ -11,13 +11,21 @@ const { createRoot } = admin("react-dom/client");
 const {
   api, useConsoleSession, useConsoleSessionExpiry, useConsoleToasts, useWorkspaceDatasets,
   formatPlatformRole, formatMerchantRole, computePlatformPendingCounts, replaceById,
+  useRuntimeHealth, createAppQueryClient, registerAppQueryClient,
 } = await testImports();
 
 async function testImports() {
   // Import the same API singleton as the hooks so tests can control just the I/O.
   const src = fileURLToPath(new URL("../../clients/admin-web/src/", import.meta.url)).replaceAll("\\", "/");
   const entry = "virtual:console-hooks-test";
-  const modules = ["services/api", "hooks/useConsoleSession", "hooks/useConsoleToasts", "hooks/useWorkspaceDatasets"];
+  const modules = [
+    "services/api",
+    "hooks/useConsoleSession",
+    "hooks/useConsoleToasts",
+    "hooks/useWorkspaceDatasets",
+    "hooks/useAppQueryClient",
+    "app/useRuntimeHealth",
+  ];
   const storage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: () => null } });
   try {
@@ -96,22 +104,18 @@ const datasets = {
   pendingOrderCount: 3,
 };
 
-test("missing summary falls back to loaded records with mode-specific finance counts", () => {
-  for (const isLive of [true, false]) {
-    assert.deepEqual(computePlatformPendingCounts({ ...datasets, dashboardSummary: null, isLive }),
-      { merchants: 1, clearance: 1, wholesale: 1, orders: 3, aftersales: 2, finance: isLive ? 0 : 2 });
-  }
+test("missing summary falls back to loaded records with zero finance badge", () => {
+  assert.deepEqual(computePlatformPendingCounts({ ...datasets, dashboardSummary: null }),
+    { merchants: 1, clearance: 1, wholesale: 1, orders: 3, aftersales: 2, finance: 0 });
 });
 
-test("summary counts win per field, including zero, and live finance sums all three queues", () => {
+test("summary counts win per field, including zero, and finance sums all three queues", () => {
   const dashboardSummary = {
     pendingMerchantReviews: 0, pendingClearanceReviews: 8, disputedAfterSales: 0,
     pendingShipments: 99, pendingPayments: 1, pendingRefunds: 3, pendingInvoices: 5,
   };
-  for (const isLive of [true, false]) {
-    assert.deepEqual(computePlatformPendingCounts({ ...datasets, dashboardSummary, isLive }),
-      { merchants: 0, clearance: 8, wholesale: 1, orders: 3, aftersales: 0, finance: isLive ? 9 : 2 });
-  }
+  assert.deepEqual(computePlatformPendingCounts({ ...datasets, dashboardSummary }),
+    { merchants: 0, clearance: 8, wholesale: 1, orders: 3, aftersales: 0, finance: 9 });
 });
 
 test("record replacement preserves order, unrelated records and the original list", () => {
@@ -596,6 +600,55 @@ test("issue #300: merchant updateProduct reconciles lowStockItems synchronously,
   assert.equal(loadDashboardCall.mock.callCount(), callsBeforeObsoleteCallbacks);
   assert.equal(probe.value.dashboardSummary?.merchantId, "b");
   assert.equal(probe.value.dashboardSummary?.lowStockItems, 0);
+});
+
+test("useRuntimeHealth caches /api/health via TanStack Query and propagates allowedSellerTypes", async t => {
+  const healthDeferred = deferred();
+  t.mock.method(api, "health", () => healthDeferred.promise);
+  const observedFlags = [];
+  const probe = mountHook(t, useRuntimeHealth, (enabled) => observedFlags.push(enabled));
+  assert.equal(probe.value.healthChecking, true);
+  assert.equal(probe.value.allowedSellerTypes, undefined);
+
+  await act(async () => {
+    healthDeferred.resolve({
+      status: "ok",
+      pcStorefrontEnabled: true,
+      allowedSellerTypes: ["SELF_OPERATED", "FACTORY"],
+    });
+  });
+  assert.equal(probe.value.healthChecking, false);
+  assert.deepEqual(probe.value.allowedSellerTypes, ["SELF_OPERATED", "FACTORY"]);
+  assert.equal(observedFlags.at(-1), true);
+});
+
+test("useRuntimeHealth fails closed to pcStorefrontEnabled=false when /api/health rejects", async t => {
+  t.mock.method(api, "health", () => Promise.reject(new Error("health down")));
+  const failedFlags = [];
+  const failProbe = mountHook(t, useRuntimeHealth, (enabled) => failedFlags.push(enabled));
+  await act(async () => {});
+  assert.equal(failProbe.value.healthChecking, false);
+  assert.equal(failProbe.value.allowedSellerTypes, undefined);
+  assert.equal(failedFlags.at(-1), false);
+});
+
+test("session reset listener clears session-scoped TanStack Query caches while preserving runtime-health", () => {
+  const client = createAppQueryClient();
+  const unregister = registerAppQueryClient(client);
+  try {
+    client.setQueryData(["runtime-health"], { status: "ok", pcStorefrontEnabled: true });
+    client.setQueryData(["workspace", "datasets", "u1:platform:none", "1111110"], { products: [{ id: "p1" }] });
+    client.setQueryData(["workspace", "dashboard", "u1:platform:none", "7d"], { scope: "platform" });
+
+    api.clearSession();
+
+    assert.deepEqual(client.getQueryData(["runtime-health"]), { status: "ok", pcStorefrontEnabled: true });
+    assert.equal(client.getQueryData(["workspace", "datasets", "u1:platform:none", "1111110"]), undefined);
+    assert.equal(client.getQueryData(["workspace", "dashboard", "u1:platform:none", "7d"]), undefined);
+  } finally {
+    unregister();
+    client.clear();
+  }
 });
 
 import "./fe-loadmore-epoch-invariants.test.mjs";

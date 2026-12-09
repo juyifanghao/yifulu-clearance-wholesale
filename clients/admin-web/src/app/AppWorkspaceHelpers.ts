@@ -33,18 +33,134 @@ export interface WorkspaceIdentitySummary {
   readonly memberMerchantIds: string[];
 }
 
-/** 计算工作区对应的标准 URL Hash，并在发生变化时通过回调写入 history */
+export interface RouterLocationLike {
+  readonly pathname: string;
+  readonly search?: string;
+  readonly hash?: string;
+}
+
+/** 计算工作区对应的标准 URL Hash，并在发生变化时通过回调写入路由 */
 export function syncHashForWorkspace(
   targetWorkspace: Workspace,
   currentHash: string,
-  isLive: boolean,
   replaceHash: (nextHash: string) => void,
 ): string | null {
-  const nextHash = resolveSyncedHash(targetWorkspace, currentHash, isLive);
+  const nextHash = resolveSyncedHash(targetWorkspace, currentHash);
   if (nextHash !== null) {
     replaceHash(nextHash);
   }
   return nextHash;
+}
+
+/** 将 React Router Location 还原为既有无前导斜杠 Hash（如 #platform/orders、#market） */
+export function hashFromRouterLocation(location: RouterLocationLike): string {
+  const trimmedPath = location.pathname.replace(/^\/+/, "");
+  const search = location.search ?? "";
+  const trailingHash = location.hash ?? "";
+  if (!trimmedPath) {
+    return search || trailingHash ? `#market${search}${trailingHash}` : "";
+  }
+  return `#${trimmedPath}${search}${trailingHash}`;
+}
+
+/** 将标准 Hash（如 #platform/orders、#market）转换为 HashRouter 内部路径 */
+export function hashToRouterPath(targetHash: string): string {
+  const withoutPound = targetHash.startsWith("#") ? targetHash.slice(1) : targetHash;
+  const normalized = withoutPound.replace(/^\/+/, "");
+  return normalized ? `/${normalized}` : "/market";
+}
+
+/** 生成工作台及模块对应的 HashRouter 目标路径 */
+export function buildWorkspaceSectionPath(
+  workspace: Workspace,
+  section: PlatformSection = "dashboard",
+): string {
+  if (workspace === "buyer") return "/market";
+  if (workspace === "supplier") return "/supplier";
+  return section === "dashboard" ? `/${workspace}` : `/${workspace}/${section}`;
+}
+
+/** 将 HashRouter 默认写入的 #/foo URL 规范化为无斜杠 #foo，保持与既有商城及外链 100% 兼容 */
+export function normalizeRouterHashUrl(
+  url?: string | URL | null,
+): string | URL | null | undefined {
+  if (typeof url !== "string") return url;
+  const slashHashIndex = url.indexOf("#/");
+  if (slashHashIndex === -1) return url;
+  const prefix = url.slice(0, slashHashIndex);
+  const rest = url.slice(slashHashIndex + 2);
+  return `${prefix}#${rest || "market"}`;
+}
+
+/**
+ * 为 HashRouter 适配浏览器与单测宿主 Window：
+ * 1. 保持既有 #market / #merchant / #platform / #supplier 无斜杠 URL 形态；
+ * 2. 兼容单测最小 DOM 缺失 location.origin 与仅派发 hashchange 事件的场景。
+ */
+export function createHashRouterWindow(win: Window): Window {
+  let fallbackState: unknown = null;
+  const wrappedLocation = new Proxy(win.location, {
+    get(target, prop) {
+      if (prop === "origin") {
+        return target.origin || "http://localhost";
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const wrappedHistory = new Proxy(win.history, {
+    get(target, prop) {
+      if (prop === "state") {
+        return target.state ?? fallbackState;
+      }
+      if (prop === "pushState") {
+        return (data: unknown, unused: string, url?: string | URL | null) => {
+          fallbackState = data;
+          target.pushState(data, unused, normalizeRouterHashUrl(url));
+        };
+      }
+      if (prop === "replaceState") {
+        return (data: unknown, unused: string, url?: string | URL | null) => {
+          fallbackState = data;
+          target.replaceState(data, unused, normalizeRouterHashUrl(url));
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(win, {
+    get(target, prop) {
+      if (prop === "location") return wrappedLocation;
+      if (prop === "history") return wrappedHistory;
+      if (prop === "addEventListener") {
+        return (
+          type: string,
+          listener: EventListenerOrEventListenerObject,
+          options?: boolean | AddEventListenerOptions,
+        ) => {
+          target.addEventListener(type, listener, options);
+          if (type === "popstate") {
+            target.addEventListener("hashchange", listener, options);
+          }
+        };
+      }
+      if (prop === "removeEventListener") {
+        return (
+          type: string,
+          listener: EventListenerOrEventListenerObject,
+          options?: boolean | EventListenerOptions,
+        ) => {
+          target.removeEventListener(type, listener, options);
+          if (type === "popstate") {
+            target.removeEventListener("hashchange", listener, options);
+          }
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 /** 当在线模式关闭 PC 买家商城时，计算当前账号应回退的后台工作台 */
@@ -78,19 +194,17 @@ export function resolvePostLoginWorkspace({
 /** 工作台切换守卫：区分买家商城开关、未登录后台切换与已登录权限校验 */
 export function resolveWorkspaceSwitchDecision({
   next,
-  isLive,
   pcStorefrontEnabled,
   liveUser,
   availableWorkspaces,
 }: {
   next: Workspace;
-  isLive: boolean;
   pcStorefrontEnabled: boolean;
   liveUser: LiveUser | null;
   availableWorkspaces: readonly Workspace[];
 }): WorkspaceSwitchDecision {
   if (next === "buyer") {
-    if (isLive && !pcStorefrontEnabled) {
+    if (!pcStorefrontEnabled) {
       return {
         action: "switch",
         workspace: resolveBackofficeFallbackWorkspace(liveUser),
@@ -99,7 +213,7 @@ export function resolveWorkspaceSwitchDecision({
     }
     return { action: "switch", workspace: "buyer", resetSection: false };
   }
-  if (isLive && !liveUser) {
+  if (!liveUser) {
     return { action: "switch", workspace: next, resetSection: true };
   }
   if (!availableWorkspaces.includes(next)) {
@@ -122,36 +236,22 @@ export function createQuickSearchSeed(
 
 /** 汇总当前工作台壳层头部所需的商家名、操作员姓名与角色标签 */
 export function resolveWorkspaceIdentity({
-  isLive,
   isPlatform,
   liveUser,
   currentMerchant,
   shopInfo,
-  demoMerchantName,
 }: {
-  isLive: boolean;
   isPlatform: boolean;
   liveUser: LiveUser | null;
   currentMerchant: LiveUser["merchants"][number] | undefined;
   shopInfo: ShopInfo | null;
-  demoMerchantName: string;
 }): WorkspaceIdentitySummary {
   const merchantId = currentMerchant?.id ?? "m-001";
-  const merchantName = isLive
-    ? shopInfo?.shopName || currentMerchant?.name || "未命名商家"
-    : demoMerchantName;
-  const userName = isLive
-    ? (liveUser?.login ?? "")
-    : isPlatform
-      ? "平台演示员"
-      : "商家演示员";
-  const userRoleLabel = isLive
-    ? isPlatform
-      ? formatPlatformRole(liveUser)
-      : formatMerchantRole(currentMerchant)
-    : isPlatform
-      ? "演示管理员"
-      : "演示负责人";
+  const merchantName = shopInfo?.shopName || currentMerchant?.name || "未命名商家";
+  const userName = liveUser?.login ?? "";
+  const userRoleLabel = isPlatform
+    ? formatPlatformRole(liveUser)
+    : formatMerchantRole(currentMerchant);
   const memberMerchantIds = liveUser?.merchants.map((m) => m.id) ?? [];
   return {
     merchantId,

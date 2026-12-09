@@ -198,56 +198,6 @@ export function resolveQuickPickupFallbackLocation(order: Order): string {
     : "门店自提处";
 }
 
-export function buildMockQuickPickupShipment(
-  order: Order,
-  merchantId: string,
-  active: Record<string, number>,
-  fallbackLoc: string,
-  expiresIso: string,
-): MerchantShipment {
-  return {
-    id: `ship_pk_${Date.now()}`,
-    version: 0,
-    ownerId: order.buyerId ?? "",
-    merchantId,
-    orderId: order.id,
-    method: "PICKUP",
-    quantities: active,
-    received: {},
-    carrier: "",
-    carrierCode: "",
-    trackingNo: "",
-    trackingCorrectionCount: 0,
-    previousCarrier: "",
-    previousTrackingNo: "",
-    fulfillmentMode: "COMPANY_WAREHOUSE",
-    supplierId: "",
-    pickupLocation:
-      order.deliveryInfo?.pickupPointName || fallbackLoc || "门店自提处",
-    pickupExpiresAt: expiresIso,
-    state: "READY",
-  };
-}
-
-export function applyMockStationHandover(
-  existingShipment: MerchantShipment,
-  delta: Record<string, number>,
-): MerchantShipment {
-  const received = { ...existingShipment.received };
-  for (const [line, qty] of Object.entries(delta)) {
-    received[line] = (received[line] ?? 0) + qty;
-  }
-  const done = Object.entries(existingShipment.quantities).every(
-    ([line, qty]) => received[line] === qty,
-  );
-  return {
-    ...existingShipment,
-    received,
-    version: existingShipment.version + 1,
-    state: done ? "RECEIVED" : "READY",
-  };
-}
-
 export interface ShippingOpGuard {
   isCurrent: () => boolean;
   finish: (onClear: () => void) => void;

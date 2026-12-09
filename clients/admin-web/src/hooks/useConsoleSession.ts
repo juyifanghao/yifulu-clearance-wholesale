@@ -43,11 +43,9 @@ export const formatMerchantRole = (
 };
 
 export function computeAvailableWorkspaces(
-  isLive: boolean,
   pcStorefrontEnabled: boolean,
   user: LiveUser | null | undefined,
 ): Workspace[] {
-  if (!isLive) return ["platform", "merchant", "buyer"];
   if (pcStorefrontEnabled) {
     return user ? workspacesForUser(user) : ["buyer"];
   }
@@ -58,7 +56,7 @@ export function useConsoleSession(pcStorefrontEnabled: boolean) {
   const [liveUser, setLiveUser] = useState<LiveUser | null>(null);
   const [selectedMerchantId, setSelectedMerchantId] = useState<string>("");
   const [sessionChecking, setSessionChecking] = useState(() =>
-    Boolean(api.isLive() && api.hasSession()),
+    Boolean(api.hasSession()),
   );
 
   const currentMerchant = useMemo(() => {
@@ -81,10 +79,6 @@ export function useConsoleSession(pcStorefrontEnabled: boolean) {
 
   const restoreEpoch = useRef(0);
   useEffect(() => {
-    if (!api.isLive()) {
-      setSessionChecking(false);
-      return;
-    }
     if (!api.hasSession()) {
       setSessionChecking(false);
       return;
@@ -112,7 +106,7 @@ export function useConsoleSession(pcStorefrontEnabled: boolean) {
   }, []);
 
   const availableWorkspaces: Workspace[] = useMemo(
-    () => computeAvailableWorkspaces(api.isLive(), pcStorefrontEnabled, liveUser),
+    () => computeAvailableWorkspaces(pcStorefrontEnabled, liveUser),
     [liveUser, pcStorefrontEnabled],
   );
 

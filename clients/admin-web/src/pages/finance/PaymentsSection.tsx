@@ -41,8 +41,6 @@ export function PaymentsSection({
   canVerify,
   isMakerCheckerBlocked,
   onMutated,
-  onDemoPaymentConfirmed,
-  onDemoPaymentClosed,
   onSwitchTab,
   onNotify,
 }: {
@@ -55,8 +53,6 @@ export function PaymentsSection({
   canVerify: boolean;
   isMakerCheckerBlocked: (ownerId: string, merchantId: string) => boolean;
   onMutated: () => Promise<void>;
-  onDemoPaymentConfirmed: (paymentId: string, providerTradeNo: string) => void;
-  onDemoPaymentClosed?: (paymentId: string, orderId: string) => void;
   onSwitchTab?: (tab: "refunds") => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }) {
@@ -147,17 +143,15 @@ export function PaymentsSection({
     target: BankVerificationTarget,
   ) => {
     let orderBecamePaymentException = false;
-    if (api.isLive()) {
-      await api.runCommand("payment.verifyBank", payload);
-      if (payload.approve && isMounted()) {
-        const latestOrd = await api
-          .resource<{ state?: string }>("orders", target.payment.orderId)
-          .catch(() => null);
-        orderBecamePaymentException = latestOrd?.state === "PAYMENT_EXCEPTION";
-      }
-      if (!isMounted()) return;
-      await onMutated();
+    await api.runCommand("payment.verifyBank", payload);
+    if (payload.approve && isMounted()) {
+      const latestOrd = await api
+        .resource<{ state?: string }>("orders", target.payment.orderId)
+        .catch(() => null);
+      orderBecamePaymentException = latestOrd?.state === "PAYMENT_EXCEPTION";
     }
+    if (!isMounted()) return;
+    await onMutated();
     if (!isMounted()) return;
     if (!payload.approve) {
       onNotify("银行转账水单已驳回，已通知买家核实重传", "info");
@@ -179,10 +173,7 @@ export function PaymentsSection({
     setReverseModal(payment);
   };
 
-  const bankTransferDisabledReason = resolveBankTransferDisabledReason(
-    api.isLive(),
-    health,
-  );
+  const bankTransferDisabledReason = resolveBankTransferDisabledReason(health);
 
   return (
     <>
@@ -243,7 +234,7 @@ export function PaymentsSection({
               : undefined;
           const testDisabledReason =
             verifyPermOrMakerReason ??
-            (api.isLive() && (!health?.testPayments || health?.liveMode)
+            (!health?.testPayments || health?.liveMode
               ? "当前未启用测试收款通道"
               : undefined);
           const { showBankVerify, showBankClaim, bankDisabledReason } =
@@ -375,8 +366,6 @@ export function PaymentsSection({
         onCloseUnpaid={() => setCloseModal(null)}
         onCloseReverse={() => setReverseModal(null)}
         onMutated={onMutated}
-        onDemoPaymentConfirmed={onDemoPaymentConfirmed}
-        onDemoPaymentClosed={onDemoPaymentClosed}
         onNotify={onNotify}
       />
 
@@ -394,16 +383,14 @@ export function PaymentsSection({
         onClose={() => setClaimModalState({ open: false, preset: null })}
         onSubmitClaim={async (payload) => {
           let orderBecamePaymentException = false;
-          if (api.isLive()) {
-            await api.runCommand("payment.claimBank", payload);
-            if (!isMounted()) return;
-            const latestOrd = await api
-              .resource<{ state?: string }>("orders", payload.orderId)
-              .catch(() => null);
-            orderBecamePaymentException = latestOrd?.state === "PAYMENT_EXCEPTION";
-            if (!isMounted()) return;
-            await onMutated();
-          }
+          await api.runCommand("payment.claimBank", payload);
+          if (!isMounted()) return;
+          const latestOrd = await api
+            .resource<{ state?: string }>("orders", payload.orderId)
+            .catch(() => null);
+          orderBecamePaymentException = latestOrd?.state === "PAYMENT_EXCEPTION";
+          if (!isMounted()) return;
+          await onMutated();
           if (!isMounted()) return;
           if (orderBecamePaymentException) {
             onNotify(

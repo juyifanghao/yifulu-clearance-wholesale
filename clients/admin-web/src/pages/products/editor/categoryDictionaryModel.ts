@@ -30,47 +30,8 @@ export type CategoryDictionaryAction =
   | { type: "RESET_DRAFT" }
   | { type: "SET_ERROR"; error: string }
   | { type: "SAVE_START" }
-  | { type: "SAVE_DEMO_SUCCESS"; payload: CategoryOption }
   | { type: "SAVE_LIVE_SUCCESS" }
   | { type: "SAVE_ERROR"; error: string };
-
-/** Demo 模式下默认展示的内置演示类目 */
-export const DEMO_INITIAL_CATEGORIES: readonly CategoryOption[] = Object.freeze(
-  [
-    {
-      code: "GENERAL",
-      name: "日用百货",
-      parentCode: "",
-      scenes: ["CLEARANCE", "WHOLESALE"] as MarketScene[],
-      sortOrder: 10,
-      enabled: true,
-    },
-    {
-      code: "EQUIPMENT",
-      name: "商用设备",
-      parentCode: "",
-      scenes: ["CLEARANCE"] as MarketScene[],
-      sortOrder: 20,
-      enabled: true,
-    },
-    {
-      code: "PACKAGING",
-      name: "包装耗材",
-      parentCode: "",
-      scenes: ["WHOLESALE"] as MarketScene[],
-      sortOrder: 30,
-      enabled: true,
-    },
-  ],
-);
-
-/** 创建演示类目的深拷贝列表，避免外部修改污染常量 */
-export function cloneDemoInitialCategories(): CategoryOption[] {
-  return DEMO_INITIAL_CATEGORIES.map((item) => ({
-    ...item,
-    scenes: [...(item.scenes ?? [])],
-  }));
-}
 
 /** 创建类目字典弹窗初始状态 */
 export function createInitialCategoryDictionaryState(): CategoryDictionaryState {
@@ -114,14 +75,6 @@ export function selectRootCategories(
   return items.filter(
     (item) => !item.parentCode && item.code !== normalizedCode,
   );
-}
-
-/** Demo 模式下按编码覆盖或追加已保存的类目 */
-export function upsertDemoCategory(
-  items: readonly CategoryOption[],
-  payload: CategoryOption,
-): CategoryOption[] {
-  return [...items.filter((item) => item.code !== payload.code), payload];
 }
 
 /** 类目字典表单状态机，收敛原有 10 个分散 useState */
@@ -191,15 +144,6 @@ export function categoryDictionaryReducer(
       return { ...state, error: action.error };
     case "SAVE_START":
       return { ...state, saving: true, error: "" };
-    case "SAVE_DEMO_SUCCESS":
-      return {
-        ...state,
-        saving: false,
-        items: upsertDemoCategory(state.items, action.payload),
-        code: "",
-        name: "",
-        parentCode: "",
-      };
     case "SAVE_LIVE_SUCCESS":
       return {
         ...state,

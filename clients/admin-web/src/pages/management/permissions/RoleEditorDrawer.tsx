@@ -95,27 +95,23 @@ export function RoleEditorDrawer({
     try {
       if (editor.mode === "create") {
         const normalizedCode = roleCode.trim().toUpperCase();
-        if (api.isLive()) {
-          await api.runCommand("role.create", {
-            scopeType: isPlatform ? "PLATFORM" : "MERCHANT",
-            scopeId: isPlatform ? "" : merchantId,
-            code: normalizedCode,
-            name: roleName.trim(),
-            permissions: selectedPermissions,
-          });
-          await onSaved();
-        }
+        await api.runCommand("role.create", {
+          scopeType: isPlatform ? "PLATFORM" : "MERCHANT",
+          scopeId: isPlatform ? "" : merchantId,
+          code: normalizedCode,
+          name: roleName.trim(),
+          permissions: selectedPermissions,
+        });
+        await onSaved();
         onNotify(`角色「${roleName.trim()}」已创建`, "success");
       } else if (editor.role) {
-        if (api.isLive()) {
-          await api.runCommand("role.update", {
-            roleId: editor.role.id,
-            name: roleName.trim(),
-            permissions: selectedPermissions,
-            enabled: roleEnabled,
-          });
-          await onSaved();
-        }
+        await api.runCommand("role.update", {
+          roleId: editor.role.id,
+          name: roleName.trim(),
+          permissions: selectedPermissions,
+          enabled: roleEnabled,
+        });
+        await onSaved();
         onNotify(`角色「${roleName.trim()}」权限已更新`, "success");
       }
       onClose();

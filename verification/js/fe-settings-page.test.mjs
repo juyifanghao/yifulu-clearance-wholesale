@@ -347,9 +347,45 @@ test.describe("SettingsPage 拆解模块纯函数、权限显隐与并发隔离�
     }
   });
 
+  const SAMPLE_AUDIT_LOGS = [
+    {
+      id: "aud_demo_01",
+      version: 1,
+      ownerId: "usr_platform_admin",
+      merchantId: "mer_self_01",
+      command: "ApproveMerchant",
+      targetType: "Merchant",
+      targetId: "mer_self_01",
+      requestKey: "req_demo_01",
+      occurredAt: "2026-12-01 09:30:00",
+    },
+    {
+      id: "aud_demo_02",
+      version: 1,
+      ownerId: "usr_platform_ops",
+      merchantId: "mer_self_01",
+      command: "PublishListing",
+      targetType: "Listing",
+      targetId: "lst_demo_201",
+      requestKey: "req_demo_02",
+      occurredAt: "2026-12-01 10:15:00",
+    },
+    {
+      id: "aud_demo_03",
+      version: 1,
+      ownerId: "usr_platform_finance",
+      merchantId: "",
+      command: "VerifyBankVoucher",
+      targetType: "BankVoucher",
+      targetId: "voc_demo_088",
+      requestKey: "req_demo_03",
+      occurredAt: "2026-12-01 11:00:00",
+    },
+  ];
+
   test("filterAuditLogs 按业务领域与中英文关键词准确筛选", () => {
     const sample = [
-      ...settingsModel.DEMO_AUDIT_LOGS,
+      ...SAMPLE_AUDIT_LOGS,
       {
         id: "aud_sec_01",
         version: 1,
@@ -396,20 +432,20 @@ test.describe("SettingsPage 拆解模块纯函数、权限显隐与并发隔离�
 
   test("appendUniqueAuditLogs 按 id 去重并保持原顺序且不修改入参", () => {
     const prev = [
-      settingsModel.DEMO_AUDIT_LOGS[0],
-      settingsModel.DEMO_AUDIT_LOGS[1],
+      SAMPLE_AUDIT_LOGS[0],
+      SAMPLE_AUDIT_LOGS[1],
     ];
     const nextPage = [
-      { ...settingsModel.DEMO_AUDIT_LOGS[1], occurredAt: "dup_from_prev" },
-      settingsModel.DEMO_AUDIT_LOGS[2],
-      { ...settingsModel.DEMO_AUDIT_LOGS[2], occurredAt: "dup_within_page" },
+      { ...SAMPLE_AUDIT_LOGS[1], occurredAt: "dup_from_prev" },
+      SAMPLE_AUDIT_LOGS[2],
+      { ...SAMPLE_AUDIT_LOGS[2], occurredAt: "dup_within_page" },
     ];
     const merged = settingsModel.appendUniqueAuditLogs(prev, nextPage);
     assert.deepEqual(
       merged.map((x) => x.id),
       ["aud_demo_01", "aud_demo_02", "aud_demo_03"],
     );
-    assert.equal(merged[1].occurredAt, settingsModel.DEMO_AUDIT_LOGS[1].occurredAt);
+    assert.equal(merged[1].occurredAt, SAMPLE_AUDIT_LOGS[1].occurredAt);
     assert.equal(prev.length, 2);
   });
 

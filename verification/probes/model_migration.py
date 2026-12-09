@@ -38,7 +38,7 @@ def audit_paths(before, after):
     if result.returncode != 1:
         raise RuntimeError(f"Review stale Java names or paths (git grep returned {result.returncode})")
     frozen = ["db/migration", "market-app/src/test/resources", "docs/api/openapi.json", "docs/api/command-registry.json",
-              "clients/admin-web/src/generated", "clients/mini-program/generated", "tools/legacy-operator/contracts.js"]
+              "clients/admin-web/src/generated", "clients/mini-program/generated"]
     subprocess.run(["git", "diff", "--exit-code", before, after, "--", *frozen], cwd=ROOT, check=True)
     print(f"Checked {len(names)} renamed Java paths; test resources and published contracts match", flush=True)
 

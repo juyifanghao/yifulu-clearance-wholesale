@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""易富路混合 B2B（批发 + 清仓）一键本地演示启动器。
+"""易富路混合 B2B（批发 + 清仓）一键本地演示启动器（Spring Boot + MySQL V2）。
 
 功能：
-1. 若缺失或过期编译产物（.build）自动运行 tools/verify.py；若缺失或过期管理端静态产物（static/console）自动运行 tools/build_console.py。
-2. 启动本地 JDK HttpServer 宿主（LocalServer）：
-   STORE_BACKEND=file, LIVE_MODE=false, WECHAT_PAY_SIMULATOR_ENABLED=true,
+1. 若缺失或过期管理端静态产物（static/console）自动运行 tools/build_console.py；若缺失或过期后端 fat-jar 自动运行 Maven package。
+2. 启动 Spring Boot 宿主（MarketApplication）：
+   STORE_BACKEND=mysql-v2, LIVE_MODE=false, WECHAT_PAY_SIMULATOR_ENABLED=true,
    TEST_PAYMENTS_ENABLED=true, ALLOWED_CATEGORIES=GENERAL,HARDWARE,APPAREL,OFFICE,PACKAGING,EQUIPMENT,DISPLAY
 3. 自动执行 tools/seed_demo.py 幂等灌入 7 大类目、3 类卖家、3 家直营自提门店、商品缩略图及样例交易。
 4. 打印中文演示信息框（管理端 URL、微信开发者工具配置片段、各角色演示账号口令与提货码）。
@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -36,31 +37,37 @@ ALLOWED_CATEGORIES = "GENERAL,HARDWARE,APPAREL,OFFICE,PACKAGING,EQUIPMENT,DISPLA
 
 
 def _production_java_sources() -> list[Path]:
-    return sorted(
-        p
-        for p in ROOT.glob("market-*/src/main/java/**/*.java")
-        if "/app/spring/" not in p.as_posix()
+    return sorted(ROOT.glob("market-*/src/main/java/**/*.java"))
+
+
+def _find_fat_jar() -> Path | None:
+    target = ROOT / "market-app" / "target"
+    if not target.is_dir():
+        return None
+    jars = sorted(
+        p for p in target.glob("market-app-*.jar")
+        if not p.name.endswith(".original") and p.is_file()
     )
+    return jars[-1] if jars else None
 
 
-def _backend_stale_reason(entry_class: Path) -> str | None:
-    if not entry_class.is_file():
-        return "未检测到 .build 编译产物"
-    sources = _production_java_sources()
-    sources_manifest = ROOT / ".build" / "sources.txt"
-    if not sources_manifest.is_file():
-        return "未检测到 .build/sources.txt 编译清单"
-    recorded = {
-        line.strip().strip('"').replace("\\", "/")
-        for line in sources_manifest.read_text(encoding="utf-8", errors="replace").splitlines()
-        if line.strip()
-    }
-    current = {str(p).replace("\\", "/") for p in sources}
-    if not current.issubset(recorded):
-        return "检测到新增后端 Java 源文件"
-    entry_mtime = entry_class.stat().st_mtime
-    if any(p.stat().st_mtime > entry_mtime for p in sources):
+def _resolve_mvn() -> str:
+    for candidate in ("mvn.cmd", "mvn"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    raise SystemExit("未在 PATH 中找到 Maven (mvn)，请安装 Maven 或先构建 market-app fat-jar。")
+
+
+def _backend_stale_reason(fat_jar: Path | None) -> str | None:
+    if fat_jar is None or not fat_jar.is_file():
+        return "未检测到 market-app Spring Boot fat-jar 产物"
+    jar_mtime = fat_jar.stat().st_mtime
+    if any(p.stat().st_mtime > jar_mtime for p in _production_java_sources()):
         return "检测到后端 Java 源码已更新"
+    console_index = ROOT / "market-app" / "src" / "main" / "resources" / "static" / "console" / "index.html"
+    if console_index.is_file() and console_index.stat().st_mtime > jar_mtime:
+        return "检测到管理端静态资源已更新"
     return None
 
 
@@ -103,13 +110,16 @@ def _node_modules_reusable() -> bool:
     return True
 
 
-def ensure_backend_compiled(force: bool = False) -> None:
-    entry_class = ROOT / ".build" / "com" / "yifulu" / "market" / "app" / "LocalServer.class"
-    reason = "已指定 --rebuild 强制重编" if force else _backend_stale_reason(entry_class)
-    if reason is None:
-        return
-    print(f"[1/4] {reason}，正在调用 tools/verify.py 编译后端源码...")
-    subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py")], cwd=ROOT, check=True)
+def ensure_backend_packaged(force: bool = False) -> Path:
+    fat_jar = _find_fat_jar()
+    reason = "已指定 --rebuild 强制重编" if force else _backend_stale_reason(fat_jar)
+    if reason is not None:
+        print(f"[2/4] {reason}，正在调用 Maven 打包 Spring Boot fat-jar...")
+        subprocess.run([_resolve_mvn(), "-B", "-ntp", "package"], cwd=ROOT, check=True)
+        fat_jar = _find_fat_jar()
+    if fat_jar is None or not fat_jar.is_file():
+        raise SystemExit("未在 market-app/target/ 下找到打包后的 Spring Boot fat-jar。")
+    return fat_jar
 
 
 def ensure_console_built(force: bool = False) -> None:
@@ -117,7 +127,7 @@ def ensure_console_built(force: bool = False) -> None:
     reason = "已指定 --rebuild 强制重构" if force else _console_stale_reason(console_index)
     if reason is None:
         return
-    print(f"[2/4] {reason}，正在调用 tools/build_console.py 构建管理端...")
+    print(f"[1/4] {reason}，正在调用 tools/build_console.py 构建管理端...")
     cmd = [sys.executable, str(ROOT / "tools" / "build_console.py")]
     if _node_modules_reusable():
         cmd.append("--skip-install")
@@ -194,16 +204,16 @@ def http_get_bytes(url: str) -> tuple[int, str, bytes]:
 
 
 def wait_for_server(proc: subprocess.Popen[Any], base_url: str, log_path: Path) -> None:
-    for _ in range(180):
+    for _ in range(300):
         if proc.poll() is not None:
             tail = log_path.read_text(encoding="utf-8", errors="replace")[-2000:] if log_path.is_file() else ""
-            raise RuntimeError(f"LocalServer 进程提前退出 (code={proc.returncode}):\n{tail}")
+            raise RuntimeError(f"Spring Boot 进程提前退出 (code={proc.returncode}):\n{tail}")
         try:
             health = http_get_json(f"{base_url}/api/health")
             if isinstance(health, dict) and health.get("status") == "UP":
                 return
         except Exception:
-            time.sleep(0.15)
+            time.sleep(0.2)
     raise RuntimeError(f"等待 {base_url}/api/health 就绪超时")
 
 
@@ -237,7 +247,7 @@ def verify_seeded_state(base_url: str, admin_login: str, admin_password: str, se
 
     no_redirect = urllib.request.build_opener(_NoRedirect)
     root_resp = no_redirect.open(urllib.request.Request(f"{base_url}/", method="GET"), timeout=10)
-    assert root_resp.status == 302 and root_resp.headers.get("Location") == "/console/", (
+    assert root_resp.status == 302 and (root_resp.headers.get("Location") or "").endswith("/console/"), (
         f"根路径 / 未重定向到 /console/: status={root_resp.status}, Location={root_resp.headers.get('Location')}"
     )
 
@@ -414,7 +424,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--data-dir",
         default=os.environ.get("DATA_DIR", str(ROOT / "runtime-data" / "demo")),
-        help="本地文件存储目录（默认 runtime-data/demo）",
+        help="本地证据与日志目录（默认 runtime-data/demo）",
+    )
+    parser.add_argument(
+        "--jdbc-url",
+        default=os.environ.get("JDBC_URL", ""),
+        help="MySQL 8 JDBC URL（默认读取 JDBC_URL 环境变量）",
+    )
+    parser.add_argument(
+        "--db-user",
+        default=os.environ.get("DB_USER", ""),
+        help="MySQL 用户名（默认读取 DB_USER 环境变量）",
+    )
+    parser.add_argument(
+        "--db-password",
+        default=os.environ.get("DB_PASSWORD", ""),
+        help="MySQL 密码（默认读取 DB_PASSWORD 环境变量）",
     )
     parser.add_argument(
         "--admin-login",
@@ -450,8 +475,16 @@ def main(argv: list[str] | None = None) -> int:
             f"端口 {host}:{port} 已被占用。请先停止旧实例，或通过 --port 指定空闲端口（同一 data-dir 仅允许单实例运行）。"
         )
 
-    ensure_backend_compiled(force=args.rebuild)
+    jdbc_url = args.jdbc_url.strip()
+    db_user = args.db_user.strip()
+    db_password = args.db_password
+    if not jdbc_url or not db_user:
+        raise SystemExit(
+            "Spring Boot mysql-v2 模式需要 MySQL 连接参数：请通过 --jdbc-url / --db-user / --db-password 或环境变量 JDBC_URL / DB_USER / DB_PASSWORD 提供。"
+        )
+
     ensure_console_built(force=args.rebuild)
+    fat_jar = ensure_backend_packaged(force=args.rebuild)
 
     bootstrap = load_or_create_bootstrap(
         data_dir,
@@ -464,9 +497,13 @@ def main(argv: list[str] | None = None) -> int:
     env = {
         **os.environ,
         "BIND_HOST": host,
+        "SERVER_ADDRESS": host,
         "PORT": str(port),
         "DATA_DIR": str(data_dir),
-        "STORE_BACKEND": "file",
+        "STORE_BACKEND": "mysql-v2",
+        "JDBC_URL": jdbc_url,
+        "DB_USER": db_user,
+        "DB_PASSWORD": db_password,
         "LIVE_MODE": "false",
         "WECHAT_PAY_SIMULATOR_ENABLED": "true",
         "WECHAT_PAY_ENABLED": "false",
@@ -496,16 +533,17 @@ def main(argv: list[str] | None = None) -> int:
     proc: subprocess.Popen[Any] | None = None
     log_handle = log_path.open("a", encoding="utf-8")
     try:
-        print(f"[3/4] 正在启动 LocalServer ({base_url}, data_dir={data_dir})...")
+        print(f"[3/4] 正在启动 Spring Boot ({base_url}, STORE_BACKEND=mysql-v2, data_dir={data_dir})...")
         proc = subprocess.Popen(
             [
                 "java",
                 "-Dfile.encoding=UTF-8",
                 "-Dsun.stdout.encoding=UTF-8",
                 "-Dsun.stderr.encoding=UTF-8",
-                "-cp",
-                str(ROOT / ".build"),
-                "com.yifulu.market.app.LocalServer",
+                "-jar",
+                str(fat_jar),
+                f"--server.address={host}",
+                f"--server.port={port}",
             ],
             cwd=ROOT,
             env=env,
@@ -548,10 +586,10 @@ def main(argv: list[str] | None = None) -> int:
         print("服务持续运行中（日志位于 demo-server.log）。按 Ctrl+C 安全停止演示服务...")
         while True:
             if proc.poll() is not None:
-                raise RuntimeError(f"LocalServer 意外退出，返回码 {proc.returncode}")
+                raise RuntimeError(f"Spring Boot 意外退出，返回码 {proc.returncode}")
             time.sleep(1.0)
     except KeyboardInterrupt:
-        print("\n收到中断信号，正在安全停止 LocalServer...")
+        print("\n收到中断信号，正在安全停止 Spring Boot...")
         return 0
     finally:
         stop_server(proc, connect_host, port)

@@ -5,7 +5,6 @@ import {
 } from "./accessControl";
 import { resolveClearanceLotState } from "./clearanceValidity";
 import { centsToYuan, formatMoneyYuan } from "./money";
-import { isOrderPendingPayment } from "./orderModel";
 import { buildPlatformFinanceTodoItem } from "./platformFinanceTodo";
 import { formatCategory } from "../utils/format";
 import type {
@@ -107,13 +106,12 @@ export interface PlatformDashboardViewModel {
 
 export interface PlatformDashboardInput {
   products: readonly Product[];
-  orders: readonly Order[];
-  merchants: readonly Merchant[];
-  afterSales: readonly AfterSalesItem[];
+  orders?: readonly Order[];
+  merchants?: readonly Merchant[];
+  afterSales?: readonly AfterSalesItem[];
   summary?: DashboardSummary | null;
   access: AccessContext;
   windowValue: PlatformDashboardWindow;
-  isLive: boolean;
   nowMs?: number;
 }
 
@@ -196,17 +194,11 @@ export function buildPlatformChartLayout(
 
 export function buildPlatformDashboardViewModel({
   products,
-  orders,
-  merchants,
-  afterSales,
   summary,
   access,
   windowValue,
-  isLive,
   nowMs,
 }: PlatformDashboardInput): PlatformDashboardViewModel {
-  const serverBacked =
-    isLive || access.kind === "authenticated" || summary != null;
   const parsedSummaryTime = summary?.generatedAt
     ? Date.parse(summary.generatedAt)
     : Number.NaN;
@@ -223,101 +215,56 @@ export function buildPlatformDashboardViewModel({
   const canReconcile = hasPermission(access, "platform.reconciliation.read");
   const canFinance = canSeeSection("platform", "finance", access);
 
-  const showMoney = serverBacked
-    ? canReconcile &&
-      summary != null &&
-      summary.window === windowValue &&
-      summary.paidGmvCents != null
-    : canReconcile;
+  const showMoney =
+    canReconcile &&
+    summary != null &&
+    summary.window === windowValue &&
+    summary.paidGmvCents != null;
 
-  const paidDemoOrders = serverBacked
-    ? []
-    : orders.filter((item) => item.paymentState === "PAID");
-  const paidOrdersCount = serverBacked
-    ? readOptionalCount(summary?.paidOrders)
-    : paidDemoOrders.length;
-  const paidAmount = serverBacked
-    ? centsToYuan(summary?.paidGmvCents)
-    : paidDemoOrders.reduce((sum, item) => sum + item.amount, 0);
-  const refundedCents = serverBacked
-    ? readOptionalCount(summary?.refundedCents)
-    : 0;
-  const ordersCreated = serverBacked
-    ? readOptionalCount(summary?.ordersCreated)
-    : orders.length;
+  const paidOrdersCount = readOptionalCount(summary?.paidOrders);
+  const paidAmount = centsToYuan(summary?.paidGmvCents);
+  const refundedCents = readOptionalCount(summary?.refundedCents);
+  const ordersCreated = readOptionalCount(summary?.ordersCreated);
 
   const pendingMerchantsCount = !canMerchants
     ? null
-    : serverBacked
-      ? readOptionalCount(summary?.pendingMerchantReviews)
-      : merchants.filter((item) => item.status === "PENDING").length;
+    : readOptionalCount(summary?.pendingMerchantReviews);
   const activeMerchantsCount = !canMerchants
     ? null
-    : serverBacked
-      ? readOptionalCount(summary?.activeMerchants)
-      : merchants.filter((item) => item.status === "ACTIVE").length;
+    : readOptionalCount(summary?.activeMerchants);
 
-  // On-sale counts strictly include active PUBLISHED listings (never PENDING_REVIEW or expired lots).
   const publishedClearanceCount = !canClearance
     ? null
-    : serverBacked
-      ? readOptionalCount(summary?.publishedClearanceListings)
-      : products.filter(
-          (item) =>
-            item.mode === "clearance" && isProductOnSale(item, refNowMs),
-        ).length;
+    : readOptionalCount(summary?.publishedClearanceListings);
   const pendingClearanceCount = !canClearance
     ? null
-    : serverBacked
-      ? readOptionalCount(summary?.pendingClearanceReviews)
-      : products.filter(
-          (item) =>
-            item.mode === "clearance" && item.status === "PENDING_REVIEW",
-        ).length;
+    : readOptionalCount(summary?.pendingClearanceReviews);
 
   const publishedWholesaleCount = !canWholesale
     ? null
-    : serverBacked
-      ? readOptionalCount(summary?.publishedWholesaleListings)
-      : products.filter(
-          (item) =>
-            item.mode === "wholesale" && isProductOnSale(item, refNowMs),
-        ).length;
+    : readOptionalCount(summary?.publishedWholesaleListings);
   const pendingWholesaleCount = !canWholesale
     ? null
-    : serverBacked
-      ? readOptionalCount(summary?.pendingWholesaleReviews)
-      : products.filter(
-          (item) =>
-            item.mode === "wholesale" && item.status === "PENDING_REVIEW",
-        ).length;
+    : readOptionalCount(summary?.pendingWholesaleReviews);
 
   const pendingProductsCount = !canCatalogListings
     ? null
-    : serverBacked
-      ? readOptionalCount(summary?.pendingListingReviews) ??
-        (canClearance && canWholesale
-          ? pendingClearanceCount != null && pendingWholesaleCount != null
-            ? pendingClearanceCount + pendingWholesaleCount
-            : null
-          : canClearance
-            ? pendingClearanceCount
-            : pendingWholesaleCount)
-      : (pendingClearanceCount ?? 0) + (pendingWholesaleCount ?? 0);
+    : readOptionalCount(summary?.pendingListingReviews) ??
+      (canClearance && canWholesale
+        ? pendingClearanceCount != null && pendingWholesaleCount != null
+          ? pendingClearanceCount + pendingWholesaleCount
+          : null
+        : canClearance
+          ? pendingClearanceCount
+          : pendingWholesaleCount);
 
   const disputedAfterSalesCount = !canAfterSales
     ? null
-    : serverBacked
-      ? readOptionalCount(summary?.disputedAfterSales)
-      : afterSales.filter(
-          (item) => item.status === "平台介入" || item.rawState === "DISPUTED",
-        ).length;
+    : readOptionalCount(summary?.disputedAfterSales);
 
   const pendingPaymentOrdersCount = !canOrderRead
     ? null
-    : serverBacked
-      ? readOptionalCount(summary?.pendingPaymentOrders)
-      : orders.filter(isOrderPendingPayment).length;
+    : readOptionalCount(summary?.pendingPaymentOrders);
 
   const productReviewTarget: PlatformSection | null =
     canClearance && canWholesale
@@ -420,10 +367,7 @@ export function buildPlatformDashboardViewModel({
   }
 
   const todoItems: PlatformTodoItemVM[] = [];
-  if (
-    canMerchants &&
-    (!serverBacked || summary == null || pendingMerchantsCount != null)
-  ) {
+  if (canMerchants && (summary == null || pendingMerchantsCount != null)) {
     todoItems.push({
       key: "merchants",
       title: "商家入驻审核",
@@ -444,7 +388,7 @@ export function buildPlatformDashboardViewModel({
   if (
     canCatalogListings &&
     productReviewTarget != null &&
-    (!serverBacked || summary == null || pendingProductsCount != null)
+    (summary == null || pendingProductsCount != null)
   ) {
     const productTodoSubtitle =
       pendingProductsCount == null
@@ -477,10 +421,7 @@ export function buildPlatformDashboardViewModel({
     });
   }
 
-  if (
-    canAfterSales &&
-    (!serverBacked || summary == null || disputedAfterSalesCount != null)
-  ) {
+  if (canAfterSales && (summary == null || disputedAfterSalesCount != null)) {
     todoItems.push({
       key: "aftersales",
       title: "争议售后裁决",
@@ -505,12 +446,12 @@ export function buildPlatformDashboardViewModel({
     summary.pendingRefunds != null ||
     summary.pendingInvoices != null;
 
-  if (canFinance && (!serverBacked || hasFinanceSummaryQueue)) {
+  if (canFinance && hasFinanceSummaryQueue) {
     todoItems.push(buildPlatformFinanceTodoItem(summary));
   } else if (
     !canFinance &&
     canOrderRead &&
-    (!serverBacked || summary == null || pendingPaymentOrdersCount != null)
+    (summary == null || pendingPaymentOrdersCount != null)
   ) {
     todoItems.push({
       key: "orders",
@@ -549,7 +490,7 @@ export function buildPlatformDashboardViewModel({
     publishedWholesaleCount != null ||
     pendingProductsCount != null;
   const catalogAuthorized =
-    canCatalogListings && (!serverBacked || summary == null || hasAnyCatalogSummaryField);
+    canCatalogListings && (summary == null || hasAnyCatalogSummaryField);
 
   const pills: PlatformBoardPillVM[] = [];
   if (catalogAuthorized) {
@@ -612,7 +553,7 @@ export function buildPlatformDashboardViewModel({
   const knownOnSaleTotal =
     (publishedClearanceCount ?? 0) + (publishedWholesaleCount ?? 0);
   const emptyCategoriesMessage =
-    serverBacked && summary == null
+    summary == null
       ? "商品分布统计加载中..."
       : knownOnSaleTotal > 0
         ? "暂无已加载的在售商品类目数据"

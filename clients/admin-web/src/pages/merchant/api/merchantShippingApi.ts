@@ -1,6 +1,5 @@
 import {
   mapTradeOrder,
-  shipmentStatusFields,
   type RawTradeOrder,
 } from "../../../domain/orderModel";
 import type {
@@ -104,7 +103,7 @@ export async function loadMerchantShipmentsPage(
     signal?: AbortSignal;
   },
 ): Promise<PagedResult<MerchantShipment>> {
-  if (!api.isLive() || !merchantId) {
+  if (!merchantId) {
     return { items: [], nextCursor: null };
   }
   const page = await merchantQueryPage<CommandResponsesShipment>({
@@ -153,7 +152,7 @@ export async function loadMerchantOrdersPage(
     signal?: AbortSignal;
   },
 ): Promise<PagedResult<Order>> {
-  if (!api.isLive() || !merchantId) {
+  if (!merchantId) {
     return { items: [], nextCursor: null };
   }
   const page = await merchantQueryPage<FinanceOrderResponseDTO>({
@@ -189,23 +188,6 @@ export async function shipMerchantOrder(
     order.delivery === "物流"
       ? (payload.carrierCode ?? resolveCarrierCode(payload.carrier))
       : "";
-  if (!api.isLive()) {
-    const lines = (order.lines ?? []).map((line) => ({
-      ...line,
-      shipped: Math.min(
-        line.quantity,
-        line.shipped + (payload.quantities[line.id] ?? 0),
-      ),
-    }));
-    const total = lines.reduce((sum, line) => sum + line.quantity, 0);
-    const shipped = lines.reduce((sum, line) => sum + line.shipped, 0);
-    return {
-      ...order,
-      lines,
-      ...shipmentStatusFields(order, shipped, total),
-      version: (order.version ?? 0) + 1,
-    };
-  }
   await withMerchantError(() =>
     api.runCommand<"shipment.create", CommandResponsesShipment>(
       "shipment.create",
@@ -252,10 +234,6 @@ export async function correctMerchantShipmentTracking(payload: {
 export async function lookupPickupCode(
   merchantId: string,
   code: string,
-  mockContext?: {
-    shipments: MerchantShipment[];
-    orders: Order[];
-  },
 ): Promise<PickupCodeLookupPreview> {
   const trimmed = code.trim();
   if (!/^\d{8}$/.test(trimmed)) {
@@ -266,47 +244,6 @@ export async function lookupPickupCode(
     };
     err.code = "INVALID_PICKUP_CODE";
     throw err;
-  }
-  if (!api.isLive()) {
-    const ready = mockContext?.shipments.find(
-      (s) => s.method === "PICKUP" && s.state === "READY",
-    );
-    if (!ready) {
-      const err = new Error(
-        MERCHANT_ERROR_MESSAGES.INVALID_PICKUP_CODE,
-      ) as Error & { code?: string };
-      err.code = "INVALID_PICKUP_CODE";
-      throw err;
-    }
-    const ord = mockContext?.orders.find((o) => o.id === ready.orderId);
-    const lines: PickupCodeLookupLine[] = (ord?.lines ?? [])
-      .filter((l) => (ready.quantities[l.id] ?? 0) > (ready.received[l.id] ?? 0))
-      .map((l) => ({
-        lineId: l.id,
-        title: l.title,
-        shipmentQty:
-          (ready.quantities[l.id] ?? 0) - (ready.received[l.id] ?? 0),
-        orderedQty: l.quantity,
-        receivedQty: l.received,
-      }));
-    const willComplete = (ord?.lines ?? []).every(
-      (l) =>
-        l.received +
-          (ready.quantities[l.id] ?? 0) -
-          (ready.received[l.id] ?? 0) >=
-        l.quantity,
-    );
-    return {
-      shipmentId: ready.id,
-      orderId: ready.orderId,
-      merchantId: ready.merchantId || merchantId,
-      receiver: ord?.deliveryInfo?.receiver || ord?.buyer || "自提客户",
-      phone: ord?.deliveryInfo?.phone || "—",
-      pickupLocation: ready.pickupLocation || "门店自提处",
-      pickupExpiresAt: ready.pickupExpiresAt,
-      lines,
-      willCompleteOrder: willComplete,
-    };
   }
   const raw = await merchantRequest<RawPickupCodeLookupResponse>(
     "/api/pickup-code/lookup",

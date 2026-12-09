@@ -2,8 +2,6 @@ import { shortCode } from "../../../utils/format";
 import type { MerchantAfterSalesDetail } from "../api/merchantAfterSalesApi";
 import type { MerchantStorefrontView } from "../api/merchantStoreApi";
 
-export { fallbackMockDetails } from "./afterSalesFallback";
-
 /** 商家端售后列表筛选页签类型 */
 export type AfterSalesTab =
   | "ALL"
@@ -176,7 +174,6 @@ export function resolveReviewSubmission(params: {
       ok: true;
       effectiveReason: string;
       busyKey: "approve-refund" | "approve" | "reject";
-      mockNextState: string;
       successMessage: string;
     } {
   if (!params.canReview) {
@@ -195,13 +192,6 @@ export function resolveReviewSubmission(params: {
     : params.approve
       ? "approve"
       : "reject";
-  const mockNextState = !params.approve
-    ? "REJECTED"
-    : params.type === "RETURN_REFUND"
-      ? "RETURN_REQUIRED"
-      : params.alsoRequestRefund
-        ? "REFUNDING"
-        : "APPROVED";
   const successMessage = !params.approve
     ? "已驳回该售后申请"
     : params.type === "RETURN_REFUND"
@@ -209,7 +199,7 @@ export function resolveReviewSubmission(params: {
       : params.alsoRequestRefund
         ? "已同意售后并生成正式退款单，移交财务打款"
         : "售后初审已通过，可继续发起退款申请";
-  return { ok: true, effectiveReason, busyKey, mockNextState, successMessage };
+  return { ok: true, effectiveReason, busyKey, successMessage };
 }
 
 /** 校验退货拆箱验货提交参数并生成规范化结果 */
@@ -224,7 +214,6 @@ export function resolveInspectSubmission(params: {
       trimmedNote: string;
       alsoRequestRefund: boolean;
       busyKey: "inspect" | "inspect-refund";
-      mockNextState: string;
       successMessage: string;
     } {
   if (!params.canReview) {
@@ -235,12 +224,6 @@ export function resolveInspectSubmission(params: {
     return { ok: false, error: "请填写退货实物验收记录" };
   }
   const alsoRequestRefund = params.decision === "acceptAndRefund";
-  const mockNextState =
-    params.decision === "reject"
-      ? "REJECTED"
-      : alsoRequestRefund
-        ? "REFUNDING"
-        : "APPROVED";
   const successMessage =
     params.decision === "reject"
       ? "已记录验货拒收，买家可提交申诉"
@@ -252,26 +235,6 @@ export function resolveInspectSubmission(params: {
     trimmedNote,
     alsoRequestRefund,
     busyKey: alsoRequestRefund ? "inspect-refund" : "inspect",
-    mockNextState,
     successMessage,
   };
-}
-
-/** 非实时模式下原地推进单条售后工单状态与版本号 */
-export function applyMockCaseMutation(
-  cases: ReadonlyArray<MerchantAfterSalesDetail>,
-  targetId: string,
-  nextState: string,
-  reasonText?: string,
-): MerchantAfterSalesDetail[] {
-  return cases.map((item) =>
-    item.id === targetId
-      ? {
-          ...item,
-          state: nextState,
-          decisionReason: reasonText || item.decisionReason,
-          version: item.version + 1,
-        }
-      : item,
-  );
 }

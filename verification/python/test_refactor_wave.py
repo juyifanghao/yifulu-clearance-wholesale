@@ -191,15 +191,17 @@ class RefactorWavePlanValidationTests(unittest.TestCase):
         self.assertEqual(refactor_wave.resolve_spec_command(["python", "-V"]), [sys.executable, "-V"])
         self.assertEqual(refactor_wave.resolve_spec_command(["python3", "-V"]), [sys.executable, "-V"])
 
-    def test_quality_gate_parallel_artifacts_preserve_paths_and_hidden_build_dir(self) -> None:
+    def test_quality_gate_core_four_gates_and_caching(self) -> None:
         qg = (REPO_ROOT / ".github" / "workflows" / "quality-gate.yml").read_text(encoding="utf-8")
-        self.assertIn("include-hidden-files: true", qg)
-        self.assertIn("path: verification/results", qg)
-        self.assertIn("path: market-app/target/surefire-reports", qg)
+        for gate in ("gate-backend-unit:", "gate-frontend:", "gate-mysql-it:", "gate-docker-smoke:"):
+            self.assertIn(gate, qg)
+        self.assertIn("path: market-app/target/surefire-reports/", qg)
         self.assertIn("docker/build-push-action@v6", qg)
         self.assertIn("if: always() && !cancelled()", qg)
         self.assertGreaterEqual(qg.count("python -m pip install -r tools/requirements.txt"), 3)
-        self.assertGreaterEqual(qg.count("cache: maven"), 3)
+        self.assertGreaterEqual(qg.count("cache: maven"), 2)
+        self.assertNotIn("tools/verify.py", qg)
+        self.assertNotIn(".build/", qg)
 
 
 class RealGitWaveOrchestratorTests(unittest.TestCase):

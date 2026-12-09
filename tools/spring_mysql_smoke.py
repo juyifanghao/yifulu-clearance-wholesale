@@ -32,7 +32,7 @@ def main():
     env = {
         **os.environ,
         'PORT': str(port),
-        'STORE_BACKEND': 'mysql',
+        'STORE_BACKEND': 'mysql-v2',
         'JDBC_URL': jdbc_url,
         'DB_USER': db_user,
         'DB_PASSWORD': db_password,
@@ -92,7 +92,7 @@ def main():
 
             summary = {
                 'spring_boot_started': True,
-                'hikari_pool_started': 'yifulu-clearance-wholesale-hikari' in logs,
+                'hikari_pool_started': 'yifulu-relational-v2-hikari' in logs,
                 'flyway_migrated': 'db.flyway.migrated' in logs,
                 'structured_json_logs': '"@timestamp"' in logs and '"smoke-login-0002"' in logs,
                 'health_up': (

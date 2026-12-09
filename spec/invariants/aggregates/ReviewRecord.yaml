@@ -33,7 +33,7 @@ transitions:
   - from: null
     to: RECORDED
     trigger_type: internal
-    trigger: CaseSupport.recordReview
+    trigger: DefaultEventJournal.recordReview
     guard: 在商家审核/停用/恢复/改卖家类型、商品审核、水单核验/银行直认、退款取消、历史退款归属、历史盘点/返仓核验等高风险写命令事务内原子追加
-    source: market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:427-431
+    source: market-case/src/main/java/com/yifulu/market/cases/DefaultEventJournal.java:49-60
 exits: {}

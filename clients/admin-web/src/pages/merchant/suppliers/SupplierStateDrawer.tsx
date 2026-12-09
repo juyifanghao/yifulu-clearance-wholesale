@@ -13,7 +13,6 @@ export interface SupplierStateDrawerProps {
   item: SupplierItem;
   nextState: "ACTIVE" | "DISABLED";
   onLiveSaved: () => Promise<void>;
-  onMockUpdated: (supplierId: string, state: "ACTIVE" | "DISABLED") => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }
@@ -22,7 +21,6 @@ export function SupplierStateDrawer({
   item,
   nextState,
   onLiveSaved,
-  onMockUpdated,
   onNotify,
   onClose,
 }: SupplierStateDrawerProps) {
@@ -50,17 +48,13 @@ export function SupplierStateDrawer({
     setBusy(true);
     setModalError("");
     try {
-      if (api.isLive()) {
-        await api.runCommand("supplier.setState", {
-          supplierId: item.id,
-          state: nextState,
-          reason: stateReason.trim(),
-        });
-        if (!mountedRef.current) return;
-        await onLiveSaved();
-      } else {
-        onMockUpdated(item.id, nextState);
-      }
+      await api.runCommand("supplier.setState", {
+        supplierId: item.id,
+        state: nextState,
+        reason: stateReason.trim(),
+      });
+      if (!mountedRef.current) return;
+      await onLiveSaved();
       if (!mountedRef.current) return;
       onNotify(
         nextState === "ACTIVE" ? "代发供应商已恢复启用" : "代发供应商已停用",

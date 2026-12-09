@@ -110,7 +110,6 @@ export type AccessScope = "platform" | "merchant";
 export type AccessContext =
   | { readonly kind: "loading" }
   | { readonly kind: "anonymous" }
-  | { readonly kind: "demo"; readonly scope: AccessScope }
   | {
       readonly kind: "authenticated";
       readonly scope: "platform";
@@ -134,11 +133,10 @@ export const LOADING_ACCESS = Object.freeze({ kind: "loading" } as const);
 export const ANONYMOUS_ACCESS = Object.freeze({ kind: "anonymous" } as const);
 type User = LiveUser | null | undefined;
 
-export function resolveAccessContext({ isLive, sessionChecking, workspace, liveUser, currentMerchant }: {
-  isLive: boolean; sessionChecking?: boolean; workspace: Workspace; liveUser: User;
+export function resolveAccessContext({ sessionChecking, workspace, liveUser, currentMerchant }: {
+  sessionChecking?: boolean; workspace: Workspace; liveUser: User;
   currentMerchant?: LiveUser["merchants"][number] | null;
 }): AccessContext {
-  if (!isLive) return workspace === "platform" || workspace === "merchant" ? { kind: "demo", scope: workspace } : ANONYMOUS_ACCESS;
   if (sessionChecking) return LOADING_ACCESS;
   if (!liveUser) return ANONYMOUS_ACCESS;
   if (workspace === "platform") return {
@@ -237,12 +235,12 @@ export const SECTION_PERMISSIONS: Readonly<Record<AccessScope, SectionPermission
 
 type MaybeAccess = AccessContext | null | undefined;
 function hasScope(access: MaybeAccess): access is Extract<AccessContext, { scope: AccessScope }> {
-  return access?.kind === "authenticated" || access?.kind === "demo";
+  return access?.kind === "authenticated";
 }
 
 export function hasPermission(access: MaybeAccess, permission: PermissionCode): boolean {
   if (!hasScope(access) || !PERMISSION_LABELS[permission] || !permission.startsWith(access.scope + ".")) return false;
-  return access.kind === "demo" || (access.scope === "merchant" && access.isMerchantOwner) || access.permissions.includes(permission);
+  return (access.scope === "merchant" && access.isMerchantOwner) || access.permissions.includes(permission);
 }
 
 export function hasAnyPermission(access: MaybeAccess, permissions: readonly PermissionCode[]): boolean {
@@ -257,7 +255,7 @@ export function canSeeSection(workspace: AccessScope, section: PlatformSection, 
 }
 
 export function isPlatformAdmin(access: MaybeAccess): boolean {
-  return hasScope(access) && access.scope === "platform" && (access.kind === "demo" || access.platformRoles.includes("ADMIN"));
+  return hasScope(access) && access.scope === "platform" && access.platformRoles.includes("ADMIN");
 }
 
 type Resource = "merchants" | "products" | "inventory" | "orders" | "quotes" | "afterSales" | "dashboard";
@@ -270,7 +268,7 @@ export function canReadWorkspaceResource(access: MaybeAccess, resource: Resource
     case "orders":
     case "quotes": return canSeeSection(access.scope, resource, access);
     case "afterSales": return canSeeSection(access.scope, "aftersales", access);
-    case "dashboard": return access.kind === "demo" || (access.scope === "merchant" && access.isMerchantOwner) || access.permissions.length > 0;
+    case "dashboard": return (access.scope === "merchant" && access.isMerchantOwner) || access.permissions.length > 0;
     default: return false;
   }
 }
@@ -278,7 +276,6 @@ export function canReadWorkspaceResource(access: MaybeAccess, resource: Resource
 const sortedUnique = (values: readonly string[]) => [...new Set(values)].sort();
 export function getAccessEpochKey(access: AccessContext): string {
   if (!hasScope(access)) return access.kind;
-  if (access.kind === "demo") return JSON.stringify([access.kind, access.scope]);
   return JSON.stringify([access.kind, access.scope, access.userId, sortedUnique(access.permissions),
     ...(access.scope === "platform"
       ? [sortedUnique(access.platformRoles), sortedUnique(access.memberMerchantIds)]

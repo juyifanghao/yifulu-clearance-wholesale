@@ -5,6 +5,7 @@ import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
+import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
@@ -124,15 +125,21 @@ class AccountDeletionConcurrencyIT {
             activeTestSchema = testDb;
             try {
                 try (HikariDataSource rawPool = pool(testJdbcUrl, user, password)) {
-                    MarketFlywayMigrator.migrate(rawPool, DiagnosticLogPort.NOOP, "classpath:db/migration");
+                    MarketFlywayMigrator.migrateRelationalV2(rawPool, DiagnosticLogPort.NOOP,
+                            "classpath:db/migration-v2");
                     DataSource hookedDs = wrapDataSource(rawPool);
 
                     String adminLogin = "pr57_admin_" + suffix;
                     String adminPass = "Pr57#StrongAdminPass_2026!";
+                    var env = runtimeEnv(testJdbcUrl, user, password, dataDir, adminLogin, adminPass);
 
                     try (var rt = new RuntimeWiring(
-                            runtimeEnv(testJdbcUrl, user, password, dataDir, adminLogin, adminPass),
-                            hookedDs)) {
+                            env,
+                            hookedDs,
+                            null,
+                            null,
+                            RelationalEngineFactory.createUnitOfWork(hookedDs, env),
+                            null)) {
                         var adminAuth = rt.identity.login(adminLogin, adminPass);
                         var sellerAuth = rt.identity.register("pr57_seller_" + suffix, USER_PASS);
                         var financeAuth = rt.identity.register("pr57_finance_" + suffix, USER_PASS);
@@ -845,7 +852,7 @@ class AccountDeletionConcurrencyIT {
                         "SELECT COUNT(*) FROM performance_schema.data_lock_waits w "
                                 + "JOIN performance_schema.data_locks d "
                                 + "ON d.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID "
-                                + "WHERE d.OBJECT_SCHEMA = ? AND d.OBJECT_NAME = 'aggregate_snapshot'")) {
+                                + "WHERE d.OBJECT_SCHEMA = ? AND d.OBJECT_NAME = 'user_account'")) {
                     ps.setString(1, schemaName);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next() && rs.getInt(1) >= 1) {
@@ -864,7 +871,7 @@ class AccountDeletionConcurrencyIT {
             }
             Thread.sleep(15);
         }
-        throw new AssertionError("Expected active InnoDB row lock wait on " + schemaName + ".aggregate_snapshot");
+        throw new AssertionError("Expected active InnoDB row lock wait on " + schemaName + ".user_account");
     }
 
     private static DataSource wrapDataSource(DataSource delegate) {
@@ -922,9 +929,9 @@ class AccountDeletionConcurrencyIT {
                                 && Integer.valueOf(1).equals(args[0]) && args[1] instanceof String s) {
                             param1[0] = s;
                         }
-                        if ("executeQuery".equals(mName)
-                                && sql.endsWith(" FOR UPDATE")
-                                && "UserAccount".equals(param1[0])) {
+                        if (("execute".equals(mName) || "executeQuery".equals(mName))
+                                && sql.contains("FROM user_account")
+                                && sql.trim().endsWith("FOR UPDATE")) {
                             TxHook hook = TX_HOOK.get();
                             if (hook != null && hook.beforeUserForUpdate != null
                                     && hook.lockFired.compareAndSet(false, true)) {
@@ -933,9 +940,7 @@ class AccountDeletionConcurrencyIT {
                         }
                         Object out = method.invoke(delegate, args);
                         if ("close".equals(mName)
-                                && sql.startsWith(
-                                        "SELECT aggregate_id, payload, payload_schema_version FROM aggregate_snapshot WHERE aggregate_type=?")
-                                && "Appointment".equals(param1[0])) {
+                                && sql.contains("FROM appointment")) {
                             TxHook hook = TX_HOOK.get();
                             if (hook != null && hook.afterDeleteObligationScan != null
                                     && hook.scanFired.compareAndSet(false, true)) {
@@ -1047,7 +1052,7 @@ class AccountDeletionConcurrencyIT {
             String bootstrapPassword) {
         var env = new LinkedHashMap<String, String>();
         env.put("LIVE_MODE", "false");
-        env.put("STORE_BACKEND", "mysql");
+        env.put("STORE_BACKEND", "mysql-v2");
         env.put("JDBC_URL", jdbcUrl);
         env.put("DB_USER", user);
         env.put("DB_PASSWORD", password == null ? "" : password);
@@ -1063,7 +1068,7 @@ class AccountDeletionConcurrencyIT {
 
     private static HikariDataSource pool(String url, String user, String password) {
         var cfg = new HikariConfig();
-        cfg.setJdbcUrl(url);
+        cfg.setJdbcUrl(RelationalEngineFactory.ensureUtcJdbcUrl(url));
         cfg.setUsername(user);
         cfg.setPassword(password);
         cfg.setMaximumPoolSize(16);

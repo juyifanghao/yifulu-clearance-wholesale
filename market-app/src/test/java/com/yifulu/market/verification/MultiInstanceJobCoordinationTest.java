@@ -50,9 +50,7 @@ import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckout
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
-import com.yifulu.market.infrastructure.persistence.FileUnitOfWork;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
 import java.nio.file.Path;
@@ -323,13 +321,10 @@ class MultiInstanceJobCoordinationTest {
     }
 
     @Test
-    void leaseMutualExclusionRenewalFencedTakeoverAndFrozenClockSequentialRuns(@TempDir Path tempDir)
+    void leaseMutualExclusionRenewalFencedTakeoverAndFrozenClockSequentialRuns()
             throws Exception {
         var clock = new AtomicClock();
-        var cipher = AggregateEnvelopeCipher.fromDerivedSecret(
-                "0123456789abcdef0123456789abcdef", new RecordJsonCodec(), false);
-        try (var db = new FileUnitOfWork(
-                tempDir.resolve("lease-store.json"), new RecordJsonCodec(), cipher)) {
+        try (var db = new MemoryUnitOfWork()) {
             var uploads = new AtomicInteger();
             var nodeA = createNode("instance-A", db, clock, idleWechatPort(),
                     noopConfiguredShippingPort(uploads), Duration.ofSeconds(20), ignored -> {

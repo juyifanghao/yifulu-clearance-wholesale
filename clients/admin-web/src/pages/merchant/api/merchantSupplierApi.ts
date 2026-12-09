@@ -1,5 +1,4 @@
 import { isRecord } from "../../../services/apiBoundary";
-import { api } from "../../../services/api";
 import type {
   FulfillmentDispatchItem,
   SupplierItem,
@@ -11,32 +10,6 @@ export async function loadMerchantSuppliers(
   merchantId: string,
   signal?: AbortSignal,
 ): Promise<SupplierItem[]> {
-  if (!api.isLive()) {
-    return [
-      {
-        id: "sup-demo-1",
-        version: 0,
-        merchantId,
-        name: "义乌源头日百直发一厂",
-        contactName: "陈厂长",
-        contactPhone: "13800138101",
-        state: "ACTIVE",
-        memberUserIds: [],
-        note: "16:00 前截单当日揽收",
-      },
-      {
-        id: "sup-demo-2",
-        version: 0,
-        merchantId,
-        name: "佛山精工五金代发云仓",
-        contactName: "周主管",
-        contactPhone: "13900139202",
-        state: "ACTIVE",
-        memberUserIds: [],
-        note: "默认发顺丰/中通快运",
-      },
-    ];
-  }
   if (!merchantId) return [];
   const page = await merchantQueryPage<SupplierItem>({
     view: "suppliers",
@@ -62,7 +35,7 @@ export async function loadSupplierDispatchesPage(
     signal?: AbortSignal;
   },
 ): Promise<PagedResult<FulfillmentDispatchItem>> {
-  if (!api.isLive() || !supplierId) {
+  if (!supplierId) {
     return { items: [], nextCursor: null };
   }
   return merchantQueryPage<FulfillmentDispatchItem>({
@@ -121,7 +94,7 @@ export async function loadSupplierShipmentsPage(
     signal?: AbortSignal;
   },
 ): Promise<PagedResult<SupplierShipmentItem>> {
-  if (!api.isLive() || !supplierId) {
+  if (!supplierId) {
     return { items: [], nextCursor: null };
   }
   const page = await merchantQueryPage<unknown>({
@@ -146,7 +119,7 @@ export async function loadMerchantDispatchesPage(
     signal?: AbortSignal;
   },
 ): Promise<PagedResult<FulfillmentDispatchItem>> {
-  if (!api.isLive() || !merchantId) {
+  if (!merchantId) {
     return { items: [], nextCursor: null };
   }
   return merchantQueryPage<FulfillmentDispatchItem>({

@@ -1,0 +1,210 @@
+package com.yifulu.market.infrastructure.mybatis.engine;
+
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository.CatalogQuery;
+import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
+import com.yifulu.market.domain.shared.Aggregate;
+import com.yifulu.market.domain.shared.ReadRepository.CompositeCursor;
+import com.yifulu.market.domain.shared.ReadRepository.NewestEntry;
+import com.yifulu.market.domain.shared.ReadRepository.NewestPage;
+import com.yifulu.market.domain.shared.Repository.Query;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import org.apache.ibatis.session.SqlSession;
+
+/**
+ * 关系型目录检索与聚合游标分页水合读模型适配器。
+ *
+ * <p>负责公开商品目录检索、店铺目录及通用游标分页、按订单下推分页与有序批量水合，
+ * 完整保持原有索引下推与 UTC 毫秒游标语义。
+ */
+final class RelationalCatalogQueryAdapter {
+    private final AggregateAdapterRegistry registry;
+    private final IdentityMerchantAggregateAdapter identityMerchant;
+
+    RelationalCatalogQueryAdapter(
+            AggregateAdapterRegistry registry,
+            IdentityMerchantAggregateAdapter identityMerchant) {
+        this.registry = Objects.requireNonNull(registry, "registry");
+        this.identityMerchant = Objects.requireNonNull(identityMerchant, "identityMerchant");
+    }
+
+    List<String> searchCatalogIds(SqlSession session, CatalogQuery catalogQuery) {
+        Objects.requireNonNull(catalogQuery, "catalogQuery");
+        LocalDateTime activeAtUtc = toUtcDateTime(catalogQuery.activeAt());
+        String keywordLike = catalogQuery.keyword() == null ? null : escapeLikeKeyword(catalogQuery.keyword());
+        String afterId = catalogQuery.afterId() == null ? "" : catalogQuery.afterId();
+        return session.getMapper(RelationalEngineQueryMapper.class).searchCatalogIds(
+                activeAtUtc,
+                catalogQuery.scene(),
+                catalogQuery.category(),
+                catalogQuery.merchantId(),
+                catalogQuery.spuId(),
+                catalogQuery.saleMode(),
+                keywordLike,
+                afterId,
+                catalogQuery.limit());
+    }
+
+    @SuppressWarnings("unchecked")
+    <T extends Aggregate> List<T> query(SqlSession session, Class<T> type, Query query) {
+        Objects.requireNonNull(query, "query");
+        RelationalAggregateTable table = RelationalAggregateTable.of(type);
+        if (table.isStaticallyEmptyFilter(query.ownerId(), query.merchantId(), query.state())) {
+            return List.of();
+        }
+        String afterId = query.afterId() == null ? "" : query.afterId();
+        if (type == PickupPoint.class
+                && query.ownerId() == null
+                && query.merchantId() != null
+                && "ACTIVE".equals(query.state())) {
+            return (List<T>) identityMerchant.listEnabledPickupPointsPage(
+                    session, query.merchantId(), afterId, query.limit());
+        }
+        List<String> ids = session.getMapper(RelationalEngineQueryMapper.class).selectAggregateIdsByFilter(
+                table, query.ownerId(), query.merchantId(), query.state(), afterId, query.limit());
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return hydrateOrderedList(session, type, ids);
+    }
+
+    <T extends Aggregate> NewestPage<T> queryNewestPage(SqlSession session, Class<T> type, Query query) {
+        Objects.requireNonNull(query, "query");
+        RelationalAggregateTable table = RelationalAggregateTable.of(type);
+        if (table.isStaticallyEmptyFilter(query.ownerId(), query.merchantId(), query.state())) {
+            return new NewestPage<>(List.of(), null);
+        }
+        CompositeCursor cursor = null;
+        if (query.afterId() != null) {
+            cursor = resolveNewestCursor(session, table, query).orElse(null);
+            if (cursor == null) {
+                return new NewestPage<>(List.of(), null);
+            }
+        }
+        LocalDateTime cursorTime = cursor == null ? null : fromEpochMillis(cursor.updatedAtMs());
+        String cursorId = cursor == null ? null : cursor.aggregateId();
+        List<KeyTimestampRow> keyRows = session.getMapper(RelationalEngineQueryMapper.class)
+                .selectAggregateNewestKeysByFilter(
+                        table,
+                        query.ownerId(),
+                        query.merchantId(),
+                        query.state(),
+                        cursor != null,
+                        cursorTime,
+                        cursorId,
+                        query.limit());
+        return hydrateNewestPage(session, type, keyRows, query.limit());
+    }
+
+    <T extends Aggregate> Optional<NewestPage<T>> queryNewestPageByOrderId(
+            SqlSession session, Class<T> type, String orderId, Query query) {
+        Objects.requireNonNull(query, "query");
+        if (orderId == null || orderId.isBlank()) {
+            return Optional.empty();
+        }
+        RelationalAggregateTable table = RelationalAggregateTable.of(type);
+        if (!table.supportsOrderIdPushdown()) {
+            return Optional.empty();
+        }
+        if (table.isStaticallyEmptyFilter(query.ownerId(), query.merchantId(), query.state())) {
+            return Optional.of(new NewestPage<>(List.of(), null));
+        }
+        CompositeCursor cursor = null;
+        if (query.afterId() != null) {
+            cursor = resolveOrderIdNewestCursor(session, table, orderId, query).orElse(null);
+            if (cursor == null) {
+                return Optional.of(new NewestPage<>(List.of(), null));
+            }
+        }
+        LocalDateTime cursorTime = cursor == null ? null : fromEpochMillis(cursor.updatedAtMs());
+        String cursorId = cursor == null ? null : cursor.aggregateId();
+        List<KeyTimestampRow> keyRows = session.getMapper(RelationalEngineQueryMapper.class)
+                .selectAggregateNewestKeysByOrderId(
+                        table, orderId, query.ownerId(), query.merchantId(), query.state(),
+                        cursor != null, cursorTime, cursorId, query.limit());
+        return Optional.of(hydrateNewestPage(session, type, keyRows, query.limit()));
+    }
+
+    <T extends Aggregate> NewestPage<T> hydrateNewestPage(
+            SqlSession session, Class<T> type, List<KeyTimestampRow> keyRows, int limit) {
+        if (keyRows.isEmpty()) {
+            return new NewestPage<>(List.of(), null);
+        }
+        List<String> ids = keyRows.stream().map(KeyTimestampRow::id).toList();
+        Map<String, T> loadedById = registry.findAllByIds(session, type, ids);
+        var entries = new ArrayList<NewestEntry<T>>(keyRows.size());
+        for (KeyTimestampRow keyRow : keyRows) {
+            T loaded = loadedById.get(keyRow.id());
+            if (loaded != null) {
+                entries.add(new NewestEntry<>(loaded, toEpochMillis(keyRow.sortTime())));
+            }
+        }
+        String nextCursor = entries.size() < limit || entries.isEmpty()
+                ? null
+                : entries.get(entries.size() - 1).cursor();
+        return new NewestPage<>(List.copyOf(entries), nextCursor);
+    }
+
+    private <T extends Aggregate> List<T> hydrateOrderedList(SqlSession session, Class<T> type, List<String> ids) {
+        Map<String, T> loadedById = registry.findAllByIds(session, type, ids);
+        var items = new ArrayList<T>(loadedById.size());
+        for (String id : ids) {
+            T item = loadedById.get(id);
+            if (item != null) {
+                items.add(item);
+            }
+        }
+        return List.copyOf(items);
+    }
+
+    private Optional<CompositeCursor> resolveNewestCursor(
+            SqlSession session, RelationalAggregateTable table, Query query) {
+        Optional<CompositeCursor> parsed = CompositeCursor.tryParse(query.afterId());
+        if (parsed.isPresent()) {
+            return parsed;
+        }
+        LocalDateTime sortTime = session.getMapper(RelationalEngineQueryMapper.class).selectAggregateSortTimeById(
+                table, query.afterId(), query.ownerId(), query.merchantId(), query.state());
+        if (sortTime == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new CompositeCursor(toEpochMillis(sortTime), query.afterId()));
+    }
+
+    private Optional<CompositeCursor> resolveOrderIdNewestCursor(
+            SqlSession session, RelationalAggregateTable table, String orderId, Query query) {
+        Optional<CompositeCursor> parsed = CompositeCursor.tryParse(query.afterId());
+        if (parsed.isPresent()) {
+            return parsed;
+        }
+        LocalDateTime sortTime = session.getMapper(RelationalEngineQueryMapper.class)
+                .selectAggregateSortTimeByIdAndOrderId(
+                        table, query.afterId(), orderId, query.ownerId(), query.merchantId(), query.state());
+        return sortTime == null
+                ? Optional.empty()
+                : Optional.of(new CompositeCursor(toEpochMillis(sortTime), query.afterId()));
+    }
+
+    private static String escapeLikeKeyword(String keyword) {
+        return "%" + keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+    }
+
+    static LocalDateTime toUtcDateTime(Instant instant) {
+        return LocalDateTime.ofInstant(instant.truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
+    }
+
+    static long toEpochMillis(LocalDateTime dateTime) {
+        return dateTime == null ? 0L : dateTime.toInstant(ZoneOffset.UTC).toEpochMilli();
+    }
+
+    static LocalDateTime fromEpochMillis(long epochMillis) {
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMillis), ZoneOffset.UTC);
+    }
+}

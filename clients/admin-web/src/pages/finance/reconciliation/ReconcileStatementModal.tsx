@@ -82,25 +82,19 @@ export function ReconcileStatementModal({
     void runExclusive(
       setActionBusy,
       async ({ isMounted }) => {
-        if (api.isLive()) {
-          const result = await api.runCommand<
-            "finance.reconcile",
-            PlatformReconciliationItem
-          >("finance.reconcile", checked.payload);
-          if (!isMounted()) return;
-          await onCompleted();
-          if (!isMounted()) return;
-          onNotify(
-            result.mismatches.length === 0
-              ? `对账核对完成（核对 ${result.comparedRows} 笔，账实一致）`
-              : `对账发现 ${result.mismatches.length} 项差异，请点击「查看明细」核查`,
-            result.mismatches.length === 0 ? "success" : "warning",
-          );
-        } else {
-          await onCompleted();
-          if (!isMounted()) return;
-          onNotify("对账批次已生成", "success");
-        }
+        const result = await api.runCommand<
+          "finance.reconcile",
+          PlatformReconciliationItem
+        >("finance.reconcile", checked.payload);
+        if (!isMounted()) return;
+        await onCompleted();
+        if (!isMounted()) return;
+        onNotify(
+          result.mismatches.length === 0
+            ? `对账核对完成（核对 ${result.comparedRows} 笔，账实一致）`
+            : `对账发现 ${result.mismatches.length} 项差异，请点击「查看明细」核查`,
+          result.mismatches.length === 0 ? "success" : "warning",
+        );
         onClose();
       },
       (cause) =>

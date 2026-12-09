@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { isOrderCompleted } from "../../../domain/orderModel";
-import { api } from "../../../services/api";
 import type { Order, ToastMessage } from "../../../types";
 import { formatMerchantError } from "../merchantApi";
 import {
@@ -11,14 +10,12 @@ import {
   type MerchantShipment,
 } from "../api/merchantShippingApi";
 import {
-  applyMockPickupDelta,
   shouldApplyAutoTabAfterRefresh,
   tabForOrder,
   type ShippingTab,
 } from "./shippingHelpers";
 import {
   INITIAL_STATION_STATE,
-  applyMockStationHandover,
   type PickupStationState,
   type ShippingDataState,
   type ShippingQuickState,
@@ -28,7 +25,6 @@ import {
 export function usePickupVerificationStation({
   effectiveMerchantId,
   canVerifyPickup,
-  shipments,
   mergedOrders,
   manualTabEpochRef,
   getGate,
@@ -41,7 +37,6 @@ export function usePickupVerificationStation({
 }: {
   effectiveMerchantId: string;
   canVerifyPickup: boolean;
-  shipments: MerchantShipment[];
   mergedOrders: Order[];
   manualTabEpochRef: MutableRefObject<number>;
   getGate: () => ShippingWriteGate;
@@ -69,54 +64,32 @@ export function usePickupVerificationStation({
     async (
       targetOrderId: string,
       verifiedShipment: MerchantShipment,
-      deltaByLine: Record<string, number>,
       fallbackOrder?: Order,
       capturedTabEpoch = manualTabEpochRef.current,
       isCurrentOp: () => boolean = () => true,
     ) => {
       const replaceShipment = (list: MerchantShipment[]) =>
         list.map((s) => (s.id === verifiedShipment.id ? verifiedShipment : s));
-      if (api.isLive()) {
-        const [authoritativeOrder, freshShipments] = await Promise.all([
-          loadMerchantOrderById(targetOrderId, fallbackOrder, fallbackOrder?.merchant),
-          effectiveMerchantId ? loadMerchantShipmentsPage(effectiveMerchantId) : Promise.resolve(null),
-        ]);
-        if (!isCurrentOp()) return;
-        setData((prev) => ({
-          ...prev,
-          shipments: freshShipments ? freshShipments.items : replaceShipment(prev.shipments),
-          shipmentsNextCursor: freshShipments ? freshShipments.nextCursor : prev.shipmentsNextCursor,
-        }));
-        syncUpdatedOrder(authoritativeOrder);
-        const completedWhole =
-          authoritativeOrder.state === "COMPLETED" || isOrderCompleted(authoritativeOrder);
-        if (shouldApplyAutoTabAfterRefresh(capturedTabEpoch, manualTabEpochRef.current)) {
-          onApplyAutoTab(completedWhole ? "DONE" : tabForOrder(authoritativeOrder));
-        }
-        onNotify(
-          completedWhole ? "核销成功 · 整单已完成" : "本批提货核销成功 · 订单仍有剩余明细待交付",
-          "success",
-        );
-        return;
-      }
-
+      const [authoritativeOrder, freshShipments] = await Promise.all([
+        loadMerchantOrderById(targetOrderId, fallbackOrder, fallbackOrder?.merchant),
+        effectiveMerchantId ? loadMerchantShipmentsPage(effectiveMerchantId) : Promise.resolve(null),
+      ]);
       if (!isCurrentOp()) return;
-
-      setData((prev) => ({ ...prev, shipments: replaceShipment(prev.shipments) }));
-      if (fallbackOrder) {
-        const nextOrder = applyMockPickupDelta(fallbackOrder, deltaByLine);
-        syncUpdatedOrder(nextOrder);
-        const completedWhole = nextOrder.state === "COMPLETED";
-        if (shouldApplyAutoTabAfterRefresh(capturedTabEpoch, manualTabEpochRef.current)) {
-          onApplyAutoTab(completedWhole ? "DONE" : tabForOrder(nextOrder));
-        }
-        onNotify(
-          completedWhole ? "核销成功 · 整单已完成" : "本批提货核销成功 · 订单仍有剩余明细待交付",
-          "success",
-        );
-      } else {
-        onNotify("本批提货核销成功", "success");
+      setData((prev) => ({
+        ...prev,
+        shipments: freshShipments ? freshShipments.items : replaceShipment(prev.shipments),
+        shipmentsNextCursor: freshShipments ? freshShipments.nextCursor : prev.shipmentsNextCursor,
+      }));
+      syncUpdatedOrder(authoritativeOrder);
+      const completedWhole =
+        authoritativeOrder.state === "COMPLETED" || isOrderCompleted(authoritativeOrder);
+      if (shouldApplyAutoTabAfterRefresh(capturedTabEpoch, manualTabEpochRef.current)) {
+        onApplyAutoTab(completedWhole ? "DONE" : tabForOrder(authoritativeOrder));
       }
+      onNotify(
+        completedWhole ? "核销成功 · 整单已完成" : "本批提货核销成功 · 订单仍有剩余明细待交付",
+        "success",
+      );
     },
     [effectiveMerchantId, manualTabEpochRef, onApplyAutoTab, onNotify, setData, syncUpdatedOrder],
   );
@@ -145,10 +118,7 @@ export function usePickupVerificationStation({
     onClearDrawerSelection();
     stationRef.current?.scrollIntoView({ block: "start" });
     try {
-      const preview = await lookupPickupCode(effectiveMerchantId, cleanCode, {
-        shipments: shipment ? [shipment] : shipments,
-        orders: mergedOrders,
-      });
+      const preview = await lookupPickupCode(effectiveMerchantId, cleanCode);
       if (!guard.isCurrent()) return;
       if (shipment && preview.shipmentId !== shipment.id) {
         patchStation({ error: "提货码与所选包裹不符，请重新核对" });
@@ -181,22 +151,13 @@ export function usePickupVerificationStation({
     patchStation({ error: "", verifyBusy: true });
     const tabEpochAtHandover = manualTabEpochRef.current;
     try {
-      const existingShipment = shipments.find((s) => s.id === currentPreview.shipmentId);
       const fallbackOrder = mergedOrders.find((o) => o.id === currentPreview.orderId);
-      const delta = Object.fromEntries(currentPreview.lines.map((line) => [line.lineId, line.shipmentQty]));
-      let verified: MerchantShipment;
-      if (api.isLive()) {
-        verified = await verifyMerchantPickupCode(currentPreview.shipmentId, currentCode);
-      } else {
-        if (!existingShipment) throw new Error("包裹已变更，请重新查码");
-        verified = applyMockStationHandover(existingShipment, delta);
-      }
+      const verified = await verifyMerchantPickupCode(currentPreview.shipmentId, currentCode);
       if (!guard.isCurrent()) return;
       patchStation({ preview: null, verifiedCode: "", code: "" });
       await syncVerifiedPickupAuthoritative(
         currentPreview.orderId,
         verified,
-        delta,
         fallbackOrder,
         tabEpochAtHandover,
         guard.isCurrent,

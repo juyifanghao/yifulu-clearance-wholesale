@@ -90,9 +90,7 @@ const clearSessionCaches = () => {
 };
 
 export const configuredBase = configuredApiBase;
-export const liveMode =
-  String(import.meta.env.VITE_LIVE_MODE ?? "false") === "true" ||
-  configuredBase.length > 0;
+export const liveMode = true;
 const tokenKey = "yifulu.market.console.token";
 const altTokenKey = "market.console.token";
 const withStorage = <T>(fn: (s: Storage) => T): T | undefined => {
@@ -244,7 +242,7 @@ export const getCachedOrderMediaUrl = (
 };
 
 export const apiCoreMethods = {
-  isLive: () => liveMode,
+  isLive: () => true,
   hasSession: () => Boolean(token),
   clearSession,
   async login(login: string, password: string): Promise<LiveSession> {
@@ -329,7 +327,7 @@ export const apiCoreMethods = {
     orderId: string,
     evidenceId: string,
   ): Promise<string | undefined> {
-    if (!liveMode || !orderId || !evidenceId) return undefined;
+    if (!orderId || !evidenceId) return undefined;
     const cacheKey = `${orderId}:${evidenceId}`;
     const hit = orderMediaCache.get(cacheKey);
     if (hit) return hit;

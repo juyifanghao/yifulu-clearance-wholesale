@@ -1,7 +1,10 @@
 package com.yifulu.market.app.spring;
 
 import com.yifulu.market.app.RuntimeWiring;
+import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
+import com.yifulu.market.trigger.http.ApiRequestPreflightFilter;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -55,7 +58,7 @@ class MarketApplicationTests {
     @DynamicPropertySource
     static void registerProperties(DynamicPropertyRegistry registry) {
         registry.add("LIVE_MODE", () -> "false");
-        registry.add("STORE_BACKEND", () -> "file");
+        registry.add("STORE_BACKEND", () -> "mysql-v2");
         registry.add("DATA_DIR", () -> TEST_ROOT.resolve("data").toString());
         registry.add("DISK_MIN_FREE_BYTES", () -> "1024");
         registry.add("PICKUP_SECRET", () -> "spring-boot-test-pickup-secret-not-for-prod-0123456789");
@@ -69,6 +72,11 @@ class MarketApplicationTests {
 
     @TestConfiguration
     static class TestShippingConfig {
+        @Bean
+        CatalogUnitOfWork testCatalogUnitOfWork() {
+            return new MemoryUnitOfWork();
+        }
+
         @Bean
         WechatShippingPort testWechatShippingPort() {
             return new WechatShippingPort() {
@@ -96,7 +104,7 @@ class MarketApplicationTests {
     MarketConfiguration.JobRunner jobRunner;
 
     @Autowired
-    MarketController marketController;
+    ApiRequestPreflightFilter preflightFilter;
 
     @Autowired
     org.springframework.context.ApplicationContext appContext;
@@ -322,29 +330,29 @@ class MarketApplicationTests {
         assertEquals(413, multipartLogin413.statusCode());
         assertTrue(multipartLogin413.body().contains("\"code\":\"REQUEST_TOO_LARGE\""));
 
-        // 3) 零字节流读取探针验证：MarketController 在前置鉴权失败或 Content-Length 超限时绝不触碰 getInputStream() 且带 Connection: close
+        // 3) 零字节流读取探针验证：ApiRequestPreflightFilter 在前置鉴权失败或 Content-Length 超限时绝不触碰 getInputStream() 且带 Connection: close
         var streamTouches = new AtomicInteger();
         var unauthServletReq = zeroReadGuardRequest("POST", "/api/commands/evidence.upload", 1_000_000L,
                 "127.0.0.1", Map.of("Authorization", "Bearer fake-invalid-token", "Content-Length", "1000000"),
                 streamTouches);
-        var directUnauth = marketController.handle(unauthServletReq);
-        assertEquals(401, directUnauth.getStatusCode().value());
-        assertEquals("close", directUnauth.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        var directUnauth = runPreflightReject(unauthServletReq);
+        assertEquals(401, directUnauth.getStatus());
+        assertEquals("close", directUnauth.getHeader(org.springframework.http.HttpHeaders.CONNECTION));
         assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called for unauthenticated upload");
 
         var oversizeUploadReq = zeroReadGuardRequest("POST", "/api/commands/evidence.upload", 4_000_001L,
                 "127.0.0.1", Map.of("Authorization", "Bearer fake-invalid-token", "Content-Length", "4000001"),
                 streamTouches);
-        var directUpload413 = marketController.handle(oversizeUploadReq);
-        assertEquals(413, directUpload413.getStatusCode().value());
-        assertEquals("close", directUpload413.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        var directUpload413 = runPreflightReject(oversizeUploadReq);
+        assertEquals(413, directUpload413.getStatus());
+        assertEquals("close", directUpload413.getHeader(org.springframework.http.HttpHeaders.CONNECTION));
         assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called when Content-Length > 4MB");
 
         var oversizeNonUploadReq = zeroReadGuardRequest("POST", "/api/auth/login", 300_000L,
                 "127.0.0.1", Map.of("Content-Length", "300000"), streamTouches);
-        var directLogin413 = marketController.handle(oversizeNonUploadReq);
-        assertEquals(413, directLogin413.getStatusCode().value());
-        assertEquals("close", directLogin413.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        var directLogin413 = runPreflightReject(oversizeNonUploadReq);
+        assertEquals(413, directLogin413.getStatus());
+        assertEquals("close", directLogin413.getHeader(org.springframework.http.HttpHeaders.CONNECTION));
         assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called when Content-Length > 256KB");
 
         // 4) 合法会话正常完成 evidence.upload HTTP 调用
@@ -391,9 +399,9 @@ class MarketApplicationTests {
         var streamTouches = new AtomicInteger();
         var unauthGuardReq = zeroReadGuardRequest("POST", "/api/commands/finance.reconcile", 500_000L,
                 "127.0.0.1", Map.of("Content-Length", "500000"), streamTouches);
-        var directUnauth = marketController.handle(unauthGuardReq);
-        assertEquals(401, directUnauth.getStatusCode().value());
-        assertEquals("close", directUnauth.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        var directUnauth = runPreflightReject(unauthGuardReq);
+        assertEquals(401, directUnauth.getStatus());
+        assertEquals("close", directUnauth.getHeader(org.springframework.http.HttpHeaders.CONNECTION));
         assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called for unauthenticated reconcile");
 
         var oversizeReconReq = zeroReadGuardRequest("POST", "/api/commands/finance.reconcile",
@@ -402,9 +410,9 @@ class MarketApplicationTests {
                 Map.of("Content-Length",
                         Long.toString(com.yifulu.market.trigger.ApiRouter.RECONCILE_MAX_BODY_BYTES + 1L)),
                 streamTouches);
-        var directOversize = marketController.handle(oversizeReconReq);
-        assertEquals(413, directOversize.getStatusCode().value());
-        assertEquals("close", directOversize.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        var directOversize = runPreflightReject(oversizeReconReq);
+        assertEquals(413, directOversize.getStatus());
+        assertEquals("close", directOversize.getHeader(org.springframework.http.HttpHeaders.CONNECTION));
         assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called when Content-Length > 2MiB");
 
         // 3) Buyer session (no platform.reconciliation.read): 500 KB HTTP -> 403 FORBIDDEN & 0 body bytes read
@@ -413,9 +421,9 @@ class MarketApplicationTests {
                 "127.0.0.1",
                 Map.of("Authorization", "Bearer " + buyerSession.token(), "Content-Length", "500000"),
                 streamTouches);
-        var directBuyer403 = marketController.handle(buyerGuardReq);
-        assertEquals(403, directBuyer403.getStatusCode().value());
-        assertEquals("close", directBuyer403.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONNECTION));
+        var directBuyer403 = runPreflightReject(buyerGuardReq);
+        assertEquals(403, directBuyer403.getStatus());
+        assertEquals("close", directBuyer403.getHeader(org.springframework.http.HttpHeaders.CONNECTION));
         assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called for non-finance reconcile");
 
         var buyerHttp = client.send(
@@ -480,10 +488,20 @@ class MarketApplicationTests {
         assertTrue(ok5kRes.body().contains("\"status\":\"MISMATCH_DETECTED\""));
     }
 
+    private org.springframework.mock.web.MockHttpServletResponse runPreflightReject(
+            jakarta.servlet.http.HttpServletRequest request) throws Exception {
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        preflightFilter.doFilter(request, response, (req, res) -> {
+            throw new AssertionError("FilterChain must NOT be invoked when preflight rejects request");
+        });
+        return response;
+    }
+
     private static jakarta.servlet.http.HttpServletRequest zeroReadGuardRequest(String method, String uri,
             long contentLength, String remoteAddr, Map<String, String> headers, AtomicInteger streamTouches) {
         var ciHeaders = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
         ciHeaders.putAll(headers);
+        var attributes = new java.util.HashMap<String, Object>();
         return (jakarta.servlet.http.HttpServletRequest) java.lang.reflect.Proxy.newProxyInstance(
                 MarketApplicationTests.class.getClassLoader(),
                 new Class<?>[]{jakarta.servlet.http.HttpServletRequest.class},
@@ -499,6 +517,16 @@ class MarketApplicationTests {
                     case "getHeaders" -> {
                         String val = ciHeaders.get((String) args[0]);
                         yield java.util.Collections.enumeration(val == null ? List.of() : List.of(val));
+                    }
+                    case "getDispatcherType" -> jakarta.servlet.DispatcherType.REQUEST;
+                    case "getAttribute" -> attributes.get((String) args[0]);
+                    case "setAttribute" -> {
+                        attributes.put((String) args[0], args[1]);
+                        yield null;
+                    }
+                    case "removeAttribute" -> {
+                        attributes.remove((String) args[0]);
+                        yield null;
                     }
                     case "getInputStream" -> {
                         streamTouches.incrementAndGet();

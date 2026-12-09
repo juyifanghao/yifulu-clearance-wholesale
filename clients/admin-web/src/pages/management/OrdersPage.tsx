@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import type { PlatformOrderTab } from "../../domain/orderModel";
-import { api } from "../../services/api";
 import type { Order, Product, SearchSeed, ToastMessage } from "../../types";
 import { OrderDetailDrawer } from "./orders/OrderDetailDrawer";
 import {
@@ -92,7 +91,6 @@ export function OrdersPage({
       />
       <OrderDetailDrawer
         detailOrder={detailOrder}
-        isLive={api.isLive()}
         refreshingDetail={refreshingDetail}
         resolveThumbProduct={resolveThumbProduct}
         onRefresh={handleRefreshDetailOrder}

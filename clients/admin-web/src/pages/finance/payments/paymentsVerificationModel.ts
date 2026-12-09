@@ -77,10 +77,9 @@ export function isBankVerificationDraftDirty(
 }
 
 export function resolveBankTransferDisabledReason(
-  isLive: boolean,
   health: HealthStatus | null,
 ): string | undefined {
-  return isLive && health !== null && health.bankTransfer === false
+  return health !== null && health.bankTransfer === false
     ? "当前环境未启用银行对公转账通道"
     : undefined;
 }

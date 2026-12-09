@@ -1,44 +1,5 @@
 import type { AfterSalesItem } from "../../../types";
 
-export const MOCK_AFTERSALES_ITEMS: AfterSalesItem[] = [
-  {
-    id: "AS-20261116003",
-    order: "YL202611150021",
-    buyer: "宁波拾光便利店",
-    item: "不锈钢操作台与货架整批",
-    reason: "与描述不符",
-    status: "待处理",
-    time: "今天 10:20",
-    rawState: "APPLIED",
-    type: "REFUND_ONLY",
-    amount: 320,
-  },
-  {
-    id: "AS-20261115008",
-    order: "YL202611130006",
-    buyer: "青岛麦田咖啡",
-    item: "二手立式冰柜 500L",
-    reason: "商品有运输损伤",
-    status: "平台介入",
-    time: "昨天 16:42",
-    rawState: "DISPUTED",
-    type: "REFUND_ONLY",
-    amount: 150,
-  },
-  {
-    id: "AS-20261114002",
-    order: "YL202611140009",
-    buyer: "王女士",
-    item: "黑色展示架",
-    reason: "少发 2 件",
-    status: "已处理",
-    time: "11-14 11:30",
-    rawState: "REFUNDED",
-    type: "REFUND_ONLY",
-    amount: 88,
-  },
-];
-
 export function summarizeAfterSalesItems(items: AfterSalesItem[]) {
   return {
     pending: items.filter((item) => item.status === "待处理").length,

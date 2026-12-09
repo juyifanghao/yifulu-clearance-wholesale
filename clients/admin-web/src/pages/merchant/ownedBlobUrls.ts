@@ -51,8 +51,6 @@ function revokeUrlMap(localUrls: Map<string, string>) {
 export async function uploadMerchantGalleryFiles(
   files: ReadonlyArray<File>,
   deps: {
-    isLive: boolean;
-    mockPrefix: string;
     uploadProductImage: (file: File) => Promise<string>;
     getCachedEvidenceUrl: (evidenceId: string) => string | undefined;
     isMounted: () => boolean;
@@ -69,9 +67,7 @@ export async function uploadMerchantGalleryFiles(
         revokeUrlMap(localUrls);
         return { uploaded: [], localUrls };
       }
-      const id = deps.isLive
-        ? await deps.uploadProductImage(file)
-        : `${deps.mockPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const id = await deps.uploadProductImage(file);
       if (!deps.isMounted()) {
         revokeUrlMap(localUrls);
         return { uploaded: [], localUrls };

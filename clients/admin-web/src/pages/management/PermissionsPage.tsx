@@ -19,13 +19,6 @@ import { RoleBindingModal, type RoleBindRequest } from "./permissions/RoleBindin
 import { RoleEditorDrawer, type RemoteRoleItem, type RoleEditorTarget } from "./permissions/RoleEditorDrawer";
 import { UserStatusModal, type UserStatusRequest } from "./permissions/UserStatusModal";
 
-const DEMO_PLATFORM_ROLES = [
-  { id: "demo-admin", name: "平台管理员", scope: "平台全局", members: 2, permissions: 10, color: "blue", bindableRoleId: "role_demo_admin", editableRole: undefined },
-  { id: "demo-reviewer", name: "准入与商品审核员", scope: "平台全局", members: 4, permissions: 4, color: "purple", bindableRoleId: "role_demo_reviewer", editableRole: undefined },
-  { id: "demo-finance", name: "财务核验员", scope: "平台全局", members: 2, permissions: 2, color: "orange", bindableRoleId: "role_demo_finance", editableRole: undefined },
-  { id: "demo-support", name: "售后与客服专员", scope: "平台全局", members: 3, permissions: 2, color: "green", bindableRoleId: "role_demo_support", editableRole: undefined },
-];
-
 export function PermissionsPage({
   access = ANONYMOUS_ACCESS,
   isPlatform,
@@ -64,7 +57,7 @@ export function PermissionsPage({
   const merchantNameById = useMemo(() => new Map(merchants.map((m) => [m.id, m.name])), [merchants]);
 
   const loadGovernanceRoles = useCallback(async () => {
-    if (!api.isLive() || !canManageRoles) {
+    if (!canManageRoles) {
       setRemoteRoles([]);
       setRemoteBindings([]);
       setLoadError(null);
@@ -136,34 +129,30 @@ export function PermissionsPage({
   }
 
   const scopeLabel = isPlatform ? "平台全局" : (currentMerchant?.name ?? "当前店铺");
-  const roles = api.isLive()
-    ? [
-        {
-          id: "session-self",
-          name: liveRoles.length
-            ? liveRoles.map((code) => ROLE_CODE_LABEL[code] ?? code).join(" / ")
-            : "当前登录岗位",
-          scope: `${scopeLabel} · 当前会话`,
-          members: 1,
-          permissions: livePermissions.length,
-          color: "blue",
-          bindableRoleId: "",
-          editableRole: undefined as RemoteRoleItem | undefined,
-        },
-        ...remoteRoles.map((item, idx) => ({
-          id: item.id || item.code,
-          name: ROLE_CODE_LABEL[item.code] ?? item.name,
-          scope: `${scopeLabel}${item.enabled ? "" : " · 已停用"}`,
-          members: activeCountByRole.get(item.id) ?? 0,
-          permissions: item.permissions.length,
-          color: ["purple", "orange", "green"][idx % 3],
-          bindableRoleId: item.id,
-          editableRole: item.code === "ADMIN" ? undefined : item,
-        })),
-      ]
-    : isPlatform
-      ? DEMO_PLATFORM_ROLES
-      : [{ id: "m-owner", name: "店铺负责人", scope: "演示商家", members: 1, permissions: 16, color: "blue", bindableRoleId: "", editableRole: undefined }];
+  const roles = [
+    {
+      id: "session-self",
+      name: liveRoles.length
+        ? liveRoles.map((code) => ROLE_CODE_LABEL[code] ?? code).join(" / ")
+        : "当前登录岗位",
+      scope: `${scopeLabel} · 当前会话`,
+      members: 1,
+      permissions: livePermissions.length,
+      color: "blue",
+      bindableRoleId: "",
+      editableRole: undefined as RemoteRoleItem | undefined,
+    },
+    ...remoteRoles.map((item, idx) => ({
+      id: item.id || item.code,
+      name: ROLE_CODE_LABEL[item.code] ?? item.name,
+      scope: `${scopeLabel}${item.enabled ? "" : " · 已停用"}`,
+      members: activeCountByRole.get(item.id) ?? 0,
+      permissions: item.permissions.length,
+      color: ["purple", "orange", "green"][idx % 3],
+      bindableRoleId: item.id,
+      editableRole: item.code === "ADMIN" ? undefined : item,
+    })),
+  ];
 
   const openBindModal = (prefillRoleId?: string, prefillUserId?: string) => {
     const defaultScopeType = isPlatform ? "PLATFORM" : "MERCHANT";
@@ -180,7 +169,6 @@ export function PermissionsPage({
   };
 
   const toggleExistingBinding = async (binding: RoleBindingMemberItem) => {
-    if (!api.isLive()) return;
     try {
       await api.runCommand("role.binding", {
         userId: binding.ownerId, roleId: binding.roleId, scopeType: binding.scopeType,
@@ -304,7 +292,6 @@ export function PermissionsPage({
       </div>
 
       <RoleBindingsSection
-        isLive={api.isLive()}
         isPlatform={isPlatform}
         isAdmin={isAdmin}
         canManageRoles={canManageRoles}

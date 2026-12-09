@@ -65,6 +65,11 @@ const {
   reexportedPendingCounts,
   reexportedReplaceById,
   syncHashForWorkspace,
+  hashFromRouterLocation,
+  hashToRouterPath,
+  buildWorkspaceSectionPath,
+  normalizeRouterHashUrl,
+  createHashRouterWindow,
   resolveBackofficeFallbackWorkspace,
   resolvePostLoginWorkspace,
   resolveWorkspaceSwitchDecision,
@@ -183,17 +188,12 @@ test("computePlatformPendingCounts：优先使用看板摘要（含 0 值），�
   };
 
   assert.deepEqual(
-    computePlatformPendingCounts({ ...base, dashboardSummary: null, isLive: true }),
+    computePlatformPendingCounts({ ...base, dashboardSummary: null }),
     { merchants: 1, clearance: 1, wholesale: 1, orders: 6, aftersales: 2, finance: 0 },
-  );
-  assert.deepEqual(
-    computePlatformPendingCounts({ ...base, dashboardSummary: null, isLive: false }),
-    { merchants: 1, clearance: 1, wholesale: 1, orders: 6, aftersales: 2, finance: 2 },
   );
   assert.deepEqual(
     computePlatformPendingCounts({
       ...base,
-      isLive: true,
       dashboardSummary: {
         pendingMerchantReviews: 0,
         pendingClearanceReviews: 4,
@@ -286,12 +286,12 @@ test("工作区模型辅助函数：作用域键、游标提取、403 过滤与�
 test("syncHashForWorkspace 与工作台切换/登录后落点/快捷搜索/身份信息纯逻辑回归", () => {
   const historyCalls = [];
   assert.equal(
-    syncHashForWorkspace("platform", "#merchant/orders", true, (h) => historyCalls.push(h)),
+    syncHashForWorkspace("platform", "#merchant/orders", (h) => historyCalls.push(h)),
     "#platform",
   );
   assert.deepEqual(historyCalls, ["#platform"]);
   assert.equal(
-    syncHashForWorkspace("platform", "#platform/orders", true, (h) => historyCalls.push(h)),
+    syncHashForWorkspace("platform", "#platform/orders", (h) => historyCalls.push(h)),
     null,
   );
   assert.deepEqual(historyCalls, ["#platform"]);
@@ -327,7 +327,6 @@ test("syncHashForWorkspace 与工作台切换/登录后落点/快捷搜索/身�
   assert.deepEqual(
     resolveWorkspaceSwitchDecision({
       next: "buyer",
-      isLive: true,
       pcStorefrontEnabled: false,
       liveUser: merchantOnlyUser,
       availableWorkspaces: ["merchant"],
@@ -337,7 +336,6 @@ test("syncHashForWorkspace 与工作台切换/登录后落点/快捷搜索/身�
   assert.deepEqual(
     resolveWorkspaceSwitchDecision({
       next: "platform",
-      isLive: true,
       pcStorefrontEnabled: true,
       liveUser: merchantOnlyUser,
       availableWorkspaces: ["merchant", "buyer"],
@@ -347,7 +345,6 @@ test("syncHashForWorkspace 与工作台切换/登录后落点/快捷搜索/身�
   assert.deepEqual(
     resolveWorkspaceSwitchDecision({
       next: "merchant",
-      isLive: true,
       pcStorefrontEnabled: true,
       liveUser: merchantOnlyUser,
       availableWorkspaces: ["merchant", "buyer"],
@@ -362,12 +359,10 @@ test("syncHashForWorkspace 与工作台切换/登录后落点/快捷搜索/身�
   });
 
   const identity = resolveWorkspaceIdentity({
-    isLive: true,
     isPlatform: false,
     liveUser: merchantOnlyUser,
     currentMerchant: merchantOnlyUser.merchants[0],
     shopInfo: { merchantId: "m_1", shopName: "华东五金旗舰仓" },
-    demoMerchantName: "演示商家",
   });
   assert.equal(identity.merchantId, "m_1");
   assert.equal(identity.merchantName, "华东五金旗舰仓");
@@ -463,4 +458,53 @@ test("PlatformWorkspaceContent 与 WorkspaceLoadingFallback：无权模块渲染
   });
   assert.match(container.textContent, /暂无该模块访问权限/);
   assert.equal(typeof MerchantWorkspaceContent, "function");
+});
+
+test("HashRouter 无斜杠 URL 适配与 Location/Section 路径双向映射保持 100% 兼容", () => {
+  assert.equal(hashFromRouterLocation({ pathname: "/" }), "");
+  assert.equal(hashFromRouterLocation({ pathname: "/market" }), "#market");
+  assert.equal(
+    hashFromRouterLocation({ pathname: "/platform/orders", search: "?q=1" }),
+    "#platform/orders?q=1",
+  );
+  assert.equal(hashToRouterPath("#platform/finance"), "/platform/finance");
+  assert.equal(hashToRouterPath("#/merchant/quotes"), "/merchant/quotes");
+  assert.equal(hashToRouterPath(""), "/market");
+  assert.equal(buildWorkspaceSectionPath("buyer", "orders"), "/market");
+  assert.equal(buildWorkspaceSectionPath("supplier", "orders"), "/supplier");
+  assert.equal(buildWorkspaceSectionPath("platform", "dashboard"), "/platform");
+  assert.equal(buildWorkspaceSectionPath("platform", "orders"), "/platform/orders");
+  assert.equal(buildWorkspaceSectionPath("merchant", "quotes"), "/merchant/quotes");
+
+  assert.equal(normalizeRouterHashUrl("#/merchant"), "#merchant");
+  assert.equal(normalizeRouterHashUrl("#/platform/orders"), "#platform/orders");
+  assert.equal(normalizeRouterHashUrl("#/"), "#market");
+  assert.equal(normalizeRouterHashUrl("http://localhost/#/supplier"), "http://localhost/#supplier");
+  assert.equal(normalizeRouterHashUrl(undefined), undefined);
+
+  const events = [];
+  const baseWin = Object.assign(new EventTarget(), {
+    location: { hash: "#market", href: "http://localhost/#market", pathname: "/", search: "" },
+    history: {
+      replaceState(_state, _title, url) {
+        if (typeof url === "string") baseWin.location.hash = url;
+      },
+      pushState(_state, _title, url) {
+        if (typeof url === "string") baseWin.location.hash = url;
+      },
+    },
+  });
+  const adapted = createHashRouterWindow(baseWin);
+  assert.equal(adapted.location.origin, "http://localhost");
+  adapted.history.replaceState({ idx: 0 }, "", "#/merchant");
+  assert.equal(baseWin.location.hash, "#merchant");
+  assert.deepEqual(adapted.history.state, { idx: 0 });
+  const onPop = () => events.push(baseWin.location.hash);
+  adapted.addEventListener("popstate", onPop);
+  baseWin.location.hash = "#platform/orders";
+  baseWin.dispatchEvent(new Event("hashchange"));
+  assert.deepEqual(events, ["#platform/orders"]);
+  adapted.removeEventListener("popstate", onPop);
+  baseWin.dispatchEvent(new Event("hashchange"));
+  assert.deepEqual(events, ["#platform/orders"]);
 });

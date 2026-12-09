@@ -16,6 +16,8 @@ const graph = new Map(files.map(file => [file, new Map()]));
 const violations = new Set();
 const baseUI = new Set(["Overlays.tsx", "overlayStack.ts", "primitives.tsx", "ui.tsx"]
   .map(file => `components/${file}`));
+const headlessInfraPackagePattern = /^(?:react-router(?:-dom)?|@tanstack\/(?:react-query|query-core))(?:\/|$)/;
+const headlessInfraForbiddenLayerPattern = /^(?:domain|constants|utils|services)\//;
 
 function addEdge(file, specifier, runtime) {
   const local = specifier.startsWith(".") || specifier.startsWith("/src/");
@@ -27,6 +29,9 @@ function addEdge(file, specifier, runtime) {
     .find(candidate => graph.has(candidate));
   if (file.startsWith("generated/") && (!local || !base.startsWith("generated/"))) {
     violations.add(`generated boundary: ${file} -> ${target || (local ? base : specifier)}`);
+  }
+  if (!local && headlessInfraPackagePattern.test(specifier) && headlessInfraForbiddenLayerPattern.test(file)) {
+    violations.add(`headless infra boundary: ${file} -> ${specifier}`);
   }
   if (!target) return;
   const edges = graph.get(file);
@@ -818,10 +823,10 @@ function checkCycles(label, runtimeOnly) {
 
 for (const file of files) {
   let forbidden;
-  if (file.startsWith("services/")) forbidden = /^(components|pages|hooks)\//;
-  else if (file.startsWith("hooks/")) forbidden = /^(components|pages)\//;
-  else if (/^(utils|constants|domain)\//.test(file)) forbidden = /^(services|components|pages|hooks)\//;
-  else if (baseUI.has(file)) forbidden = /^(services|pages|hooks)\//;
+  if (file.startsWith("services/")) forbidden = /^(app|components|pages|hooks)\//;
+  else if (file.startsWith("hooks/")) forbidden = /^(app|components|pages)\//;
+  else if (/^(utils|constants|domain)\//.test(file)) forbidden = /^(app|services|components|pages|hooks)\//;
+  else if (baseUI.has(file)) forbidden = /^(app|services|pages|hooks)\//;
   else continue;
 
   // Follow barrels and helpers as well as direct imports. Report a shortest path.

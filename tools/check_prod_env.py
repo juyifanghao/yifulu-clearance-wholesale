@@ -111,6 +111,7 @@ def validate(
         "PICKUP_SECRET",
         "PII_KEYS",
         "PII_ACTIVE_KEY_ID",
+        "PII_BLIND_INDEX_KEY",
         "TRUSTED_PROXY_CIDRS",
         "FUNDS_APPROVAL_REF",
         "CATEGORY_APPROVAL_REF",
@@ -121,6 +122,9 @@ def validate(
 
     if app.get("LIVE_MODE", "true").lower() != "true":
         errors.append("LIVE_MODE must be 'true' in production")
+    store_backend = app.get("STORE_BACKEND", "mysql-v2").strip()
+    if store_backend != "mysql-v2":
+        errors.append("STORE_BACKEND must be 'mysql-v2' in production")
     if app.get("TEST_PAYMENTS_ENABLED", "false").lower() != "false":
         errors.append("TEST_PAYMENTS_ENABLED must be 'false' in production")
     if app.get("WECHAT_PAY_SIMULATOR_ENABLED", "false").lower() != "false":
@@ -177,6 +181,21 @@ def validate(
             elif active_kid not in pii_decoded:
                 errors.append("PII_ACTIVE_KEY_ID does not match any key id configured in PII_KEYS")
 
+    blind_index_key: bytes | None = None
+    raw_bidx = app.get("PII_BLIND_INDEX_KEY", "").strip()
+    if raw_bidx:
+        try:
+            bidx_decoded = decode_key_32b(raw_bidx, "PII_BLIND_INDEX_KEY")
+            v2_dev_bidx = hashlib.sha256(f"yfl-v2-blind-index:{pickup_secret}".encode("utf-8")).digest()
+            if bidx_decoded in forbidden_dev_keys or (pickup_secret and bidx_decoded == v2_dev_bidx):
+                errors.append("PII_BLIND_INDEX_KEY matches dev-derived key material (forbidden in LIVE_MODE)")
+            elif any(bidx_decoded == pkey for pkey in pii_decoded.values()):
+                errors.append("PII_BLIND_INDEX_KEY must not reuse any key in PII_KEYS")
+            else:
+                blind_index_key = bidx_decoded
+        except ValueError as exc:
+            errors.append(str(exc))
+
     if app.get("PII_ALLOW_PLAINTEXT_READ", "false").lower() != "false":
         warnings.append(
             "PII_ALLOW_PLAINTEXT_READ is not 'false'; ensure legacy rows are rotated via /api/admin/reencrypt-pii and flip back to 'false' before opening traffic"
@@ -231,6 +250,8 @@ def validate(
                         if bkey == pkey:
                             errors.append("BACKUP_ENCRYPTION_KEY must not reuse any key in PII_KEYS")
                             break
+                    if blind_index_key is not None and bkey == blind_index_key:
+                        errors.append("BACKUP_ENCRYPTION_KEY must not reuse PII_BLIND_INDEX_KEY")
                 except ValueError as exc:
                     errors.append(str(exc))
             for rkey in ("RESTORE_VERIFY_JDBC_URL", "RESTORE_VERIFY_USER", "RESTORE_VERIFY_PASSWORD"):

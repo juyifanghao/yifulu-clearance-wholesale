@@ -46,18 +46,6 @@ export async function loadMerchantStorefront(
     signal?: AbortSignal;
   },
 ): Promise<MerchantStorefrontView> {
-  if (!api.isLive()) {
-    return {
-      merchantId,
-      sellerType: normalizeSellerType(fallbackSellerType),
-      shopName: fallbackName,
-      logoRef: "",
-      intro: "源头现货直发，支持整批采购与多门店自提。",
-      servicePhone: "400-800-0001",
-      pickupAddress: "深圳市龙岗区一号中心仓自提区",
-      categories: ["GENERAL", "PACKAGING", "EQUIPMENT"],
-    };
-  }
   try {
     const publicShop = await merchantRequest<ShopInfo | null>(
       `/api/shops/${encodeURIComponent(merchantId)}`,
@@ -133,32 +121,6 @@ export async function loadMerchantPickupPoints(
   merchantId: string,
   signal?: AbortSignal,
 ): Promise<PickupPointItem[]> {
-  if (!api.isLive()) {
-    return [
-      {
-        id: "pp-demo-1",
-        version: 0,
-        merchantId,
-        name: "中心直营一店",
-        address: "深圳市福田区华强北路 101 号",
-        contactPhone: "0755-88880001",
-        businessHours: "09:00-21:00",
-        enabled: true,
-        updatedAt: new Date().toISOString(),
-      },
-      {
-        id: "pp-demo-2",
-        version: 0,
-        merchantId,
-        name: "龙岗平湖仓储二店",
-        address: "深圳市龙岗区平湖华南城二号仓",
-        contactPhone: "0755-88880002",
-        businessHours: "08:30-18:00",
-        enabled: true,
-        updatedAt: new Date().toISOString(),
-      },
-    ];
-  }
   const page = await merchantQueryPage<CommandResponsesPickupPoint>({
     view: "pickupPoints",
     scope: "merchant",

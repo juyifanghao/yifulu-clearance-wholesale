@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../../../services/api";
 import type { ToastMessage } from "../../../types";
 import type { ClearanceLotRecord } from "../api/merchantClearanceApi";
 import {
@@ -74,9 +73,7 @@ export function useClearanceLotActions({
       busyLotIdRef.current = lot.lotId;
       setBusyLotId(lot.lotId);
       try {
-        if (api.isLive()) {
-          await suspendMerchantListing(lot.listingId, "商家下架调整清仓信息");
-        }
+        await suspendMerchantListing(lot.listingId, "商家下架调整清仓信息");
         if (!isActive(epoch)) return;
         let nextLot = applyClearanceLotSuspendPatch(
           lot,
@@ -122,9 +119,7 @@ export function useClearanceLotActions({
       busyLotIdRef.current = lot.lotId;
       setBusyLotId(lot.lotId);
       try {
-        if (api.isLive()) {
-          await resubmitMerchantListing(lot.listingId);
-        }
+        await resubmitMerchantListing(lot.listingId);
         if (!isActive(epoch)) return;
         updateLot(lot.lotId, (current) =>
           applyClearanceLotResubmitPatch(current),

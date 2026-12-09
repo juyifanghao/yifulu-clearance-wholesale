@@ -1,8 +1,12 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import java.time.Instant;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -13,6 +17,14 @@ class PickupCountIT {
     void countsOnlyActivePointsOnThePageAcrossJdbcChunks() throws Exception {
         IsolatedFulfillmentDatabase.verify(f -> {
             f.db.transact(tx -> {
+                for (String merchant : List.of("page", "other", "outside")) {
+                    String owner = "owner-" + merchant;
+                    tx.save(new UserAccount(owner, 0, owner, "", "", Set.of(), true), -1);
+                    tx.save(new Merchant(
+                            merchant, 0, owner, "Pickup Merchant " + merchant, "ev-" + merchant,
+                            Set.of("GENERAL"), Map.of(), "ACTIVE", "test", "payee-" + merchant,
+                            false, SellerType.MERCHANT), -1);
+                }
                 for (int i = 0; i < 5; i++) {
                     String merchant = i == 4 ? "outside" : i == 3 ? "other" : "page";
                     tx.save(new PickupPoint("pickup-" + i, 0, merchant, "test point", "test address",

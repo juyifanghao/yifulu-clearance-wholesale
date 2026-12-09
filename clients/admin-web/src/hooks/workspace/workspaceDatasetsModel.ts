@@ -1,4 +1,3 @@
-import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { canReadWorkspaceResource, type AccessContext } from "../../domain/accessControl";
 import { resolvePlatformFinanceQueueCount } from "../../domain/platformFinanceTodo";
 import type {
@@ -26,27 +25,43 @@ export type PagedResourceKey =
 
 export type NextCursorMap = Partial<Record<PagedResourceKey, string | null>>;
 
-export interface WorkspaceDatasetRefs {
-  readonly workspaceEpochRef: MutableRefObject<number>;
-  readonly dashboardRefreshSeqRef: MutableRefObject<number>;
-  readonly workspaceScopeKeyRef: MutableRefObject<string>;
-  readonly productsRef: MutableRefObject<Product[]>;
+export interface WorkspaceDatasetsSnapshot {
+  readonly merchantList: Merchant[];
+  readonly products: Product[];
+  readonly orderList: Order[];
+  readonly quoteList: Quote[];
+  readonly afterSalesList: AfterSalesItem[];
+  readonly shopInfo: ShopInfo | null;
+  readonly nextCursors: NextCursorMap;
+  readonly loadError: QueryErrorInfo | null;
 }
 
-export interface WorkspaceDatasetSetters {
-  readonly setMerchantList: Dispatch<SetStateAction<Merchant[]>>;
-  readonly setProducts: Dispatch<SetStateAction<Product[]>>;
-  readonly setDemoMerchantName: Dispatch<SetStateAction<string>>;
-  readonly setOrderList: Dispatch<SetStateAction<Order[]>>;
-  readonly setQuoteList: Dispatch<SetStateAction<Quote[]>>;
-  readonly setAfterSalesList: Dispatch<SetStateAction<AfterSalesItem[]>>;
-  readonly setDashboardSummary: Dispatch<SetStateAction<DashboardSummary | null>>;
-  readonly setShopInfo: Dispatch<SetStateAction<ShopInfo | null>>;
-  readonly setNextCursors: Dispatch<SetStateAction<NextCursorMap>>;
-  readonly setLoadingMoreKey: Dispatch<SetStateAction<PagedResourceKey | null>>;
-  readonly setWorkspaceLoadError: Dispatch<SetStateAction<QueryErrorInfo | null>>;
-  readonly setLiveLoading: Dispatch<SetStateAction<boolean>>;
-}
+export const EMPTY_WORKSPACE_DATASETS: WorkspaceDatasetsSnapshot = Object.freeze({
+  merchantList: [],
+  products: [],
+  orderList: [],
+  quoteList: [],
+  afterSalesList: [],
+  shopInfo: null,
+  nextCursors: {},
+  loadError: null,
+});
+
+export const WORKSPACE_QUERY_ROOT_KEY = ["workspace"] as const;
+
+export type WorkspaceDatasetsQueryKey = readonly [
+  "workspace",
+  "datasets",
+  string,
+  string,
+];
+
+export type WorkspaceDashboardQueryKey = readonly [
+  "workspace",
+  "dashboard",
+  string,
+  "7d" | "30d",
+];
 
 export interface WorkspaceDatasetContext {
   readonly workspace: Workspace;
@@ -69,13 +84,46 @@ export interface WorkspaceReadPermissions {
   readonly canLoadShop: boolean;
 }
 
-/** 构造工作区作用域隔离键，用于在切账号/切店铺/切工作台时重置视图和作废旧请求 */
+/** 构造工作区作用域隔离键，用于在切账号/切店铺/切工作台时重置视图和隔离 Query 缓存 */
 export function buildWorkspaceScopeKey(
   liveUserId: string | undefined,
   workspace: Workspace,
   merchantId: string | undefined,
 ): string {
   return `${liveUserId ?? "anon"}:${workspace}:${merchantId ?? "none"}`;
+}
+
+export function serializeWorkspacePermissions(perms: WorkspaceReadPermissions): string {
+  return [
+    perms.canReadMerchants,
+    perms.canReadProducts,
+    perms.canReadInventory,
+    perms.canReadOrders,
+    perms.canReadQuotes,
+    perms.canReadAfterSales,
+    perms.canLoadShop,
+  ]
+    .map((flag) => (flag ? "1" : "0"))
+    .join("");
+}
+
+export function buildWorkspaceDatasetsQueryKey(
+  workspaceScopeKey: string,
+  perms: WorkspaceReadPermissions,
+): WorkspaceDatasetsQueryKey {
+  return [
+    "workspace",
+    "datasets",
+    workspaceScopeKey,
+    serializeWorkspacePermissions(perms),
+  ] as const;
+}
+
+export function buildWorkspaceDashboardQueryKey(
+  workspaceScopeKey: string,
+  dashboardWindow: "7d" | "30d",
+): WorkspaceDashboardQueryKey {
+  return ["workspace", "dashboard", workspaceScopeKey, dashboardWindow] as const;
 }
 
 /** 按主键不可变替换列表中的单条记录，保持原有顺序与其他项引用不变 */
@@ -124,15 +172,18 @@ export function extractNextCursor(
   return res.status === "fulfilled" ? (res.value.nextCursor ?? null) : null;
 }
 
+export function isForbiddenWorkspaceError(reason: unknown): boolean {
+  const candidate = reason as { code?: string; status?: number } | undefined;
+  return candidate?.code === "FORBIDDEN" || candidate?.status === 403;
+}
+
 /** 查找工作区并行加载中的首个非 403/FORBIDDEN 异常失败项 */
 export function findUnexpectedWorkspaceFailure(
   results: readonly PromiseSettledResult<unknown>[],
 ): PromiseRejectedResult | undefined {
   return results.find(
     (result): result is PromiseRejectedResult =>
-      result.status === "rejected" &&
-      (result.reason as { code?: string; status?: number } | undefined)?.code !== "FORBIDDEN" &&
-      (result.reason as { status?: number } | undefined)?.status !== 403,
+      result.status === "rejected" && !isForbiddenWorkspaceError(result.reason),
   );
 }
 
@@ -162,14 +213,12 @@ export function computePlatformPendingCounts({
   products,
   pendingOrderCount,
   afterSalesList,
-  isLive,
 }: {
   dashboardSummary: DashboardSummary | null;
   enrichedMerchants: Merchant[];
   products: Product[];
   pendingOrderCount: number;
   afterSalesList: AfterSalesItem[];
-  isLive: boolean;
 }): PlatformPendingCounts {
   return {
     merchants:
@@ -189,6 +238,6 @@ export function computePlatformPendingCounts({
       dashboardSummary?.disputedAfterSales != null
         ? Number(dashboardSummary.disputedAfterSales)
         : afterSalesList.filter((a) => a.status === "平台介入" || a.rawState === "DISPUTED").length,
-    finance: isLive ? (resolvePlatformFinanceQueueCount(dashboardSummary) ?? 0) : 2,
+    finance: resolvePlatformFinanceQueueCount(dashboardSummary) ?? 0,
   };
 }

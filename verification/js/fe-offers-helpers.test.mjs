@@ -211,7 +211,7 @@ test("Issue #155: resolveOfferDisplayReason hides generic self-suspend notes whi
   }
 });
 
-test("offersCatalogModel: mergeWholesaleCatalogItems 区分离线与在线模式并仅回填缺失主图", () => {
+test("offersCatalogModel: mergeWholesaleCatalogItems 仅在目录加载后合并并回填缺失主图", () => {
   const props = [
     { id: "w1", mode: "wholesale", title: "A", imageUrl: "https://img/a.png" },
     { id: "w2", mode: "wholesale", title: "B", imageUrl: "https://img/b.png" },
@@ -222,14 +222,10 @@ test("offersCatalogModel: mergeWholesaleCatalogItems 区分离线与在线模式
     { id: "w2", mode: "wholesale", title: "B-live", imageUrl: "https://img/live-b.png" },
   ];
   assert.deepEqual(
-    catalogModel.mergeWholesaleCatalogItems(props, live, { isLive: false, catalogLoaded: false }).map((p) => p.id),
-    ["w1", "w2"],
-  );
-  assert.deepEqual(
-    catalogModel.mergeWholesaleCatalogItems(props, live, { isLive: true, catalogLoaded: false }),
+    catalogModel.mergeWholesaleCatalogItems(props, live, { catalogLoaded: false }),
     [],
   );
-  const merged = catalogModel.mergeWholesaleCatalogItems(props, live, { isLive: true, catalogLoaded: true });
+  const merged = catalogModel.mergeWholesaleCatalogItems(props, live, { catalogLoaded: true });
   assert.equal(merged[0].imageUrl, "https://img/a.png");
   assert.equal(merged[1].imageUrl, "https://img/live-b.png");
 });

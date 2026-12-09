@@ -6,9 +6,7 @@ import {
 } from "../../../constants/domainLabels";
 import type {
   AuditLogItem,
-  HealthStatus,
   LiveUser,
-  PiiEncryptionStatusInfo,
   PiiReencryptResult,
   ShopInfo,
   SystemJobsResult,
@@ -17,74 +15,6 @@ import type {
 
 /** 审计日志筛选默认全部领域值 */
 export const ALL_AUDIT_GROUPS = "全部操作";
-
-/** 演示模式下的默认审计日志列表 */
-export const DEMO_AUDIT_LOGS: AuditLogItem[] = [
-  {
-    id: "aud_demo_01",
-    version: 0,
-    ownerId: "usr_platform_admin",
-    merchantId: "mer_self_01",
-    command: "ReviewMerchant",
-    targetType: "Merchant",
-    targetId: "mer_self_01",
-    requestKey: "req_demo_01",
-    occurredAt: "2026-11-24 10:15:08",
-  },
-  {
-    id: "aud_demo_02",
-    version: 0,
-    ownerId: "usr_platform_reviewer",
-    merchantId: "mer_factory_01",
-    command: "ReviewListing",
-    targetType: "Listing",
-    targetId: "lst_demo_201",
-    requestKey: "req_demo_02",
-    occurredAt: "2026-11-24 09:42:31",
-  },
-  {
-    id: "aud_demo_03",
-    version: 0,
-    ownerId: "usr_platform_finance",
-    merchantId: "mer_self_01",
-    command: "VerifyBankReceipt",
-    targetType: "PaymentVoucher",
-    targetId: "voc_demo_088",
-    requestKey: "req_demo_03",
-    occurredAt: "2026-11-24 09:18:12",
-  },
-];
-
-/** 演示模式下的默认服务健康与通道状态 */
-export const DEMO_HEALTH_STATUS: HealthStatus = {
-  status: "UP",
-  liveMode: false,
-  testPayments: true,
-  bankTransfer: true,
-  wechatPayments: false,
-  wechatPaySimulator: true,
-  wechatPayMode: "SIMULATOR",
-  wechatShippingUpload: false,
-  logisticsTrackingConfigured: false,
-};
-
-/** 演示模式下的默认敏感聚合加密状态 */
-export const DEMO_PII_ENCRYPTION_STATUS: PiiEncryptionStatusInfo = {
-  sensitiveTypeCount: 10,
-  unencryptedCount: 0,
-  staleKeyCount: 0,
-  activeKeyId: "dev-derived",
-  allowPlaintextRead: true,
-  fullyEncrypted: true,
-};
-
-/** 演示模式下的手动系统巡检模拟结果 */
-export const DEMO_SYSTEM_JOBS_RESULT: SystemJobsResult = {
-  expiredOrders: 0,
-  deliveredEvents: 2,
-  wechatSweep: { checked: 1, failures: 0 },
-  wechatShippingSweep: { synced: 0, failed: 0, skipped: 0 },
-};
 
 /**
  * 按业务领域与关键词筛选审计日志列表（纯函数）。
