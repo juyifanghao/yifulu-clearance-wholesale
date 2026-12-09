@@ -15,9 +15,9 @@ transitions:
   - from: null
     to: RECORDED
     trigger_type: internal
-    trigger: CaseSupport.executeAndRecord
+    trigger: DefaultCommandKernel.executeAndRecord
     guard: 每次写命令主事务提交时自动与业务聚合及 CommandReceipt 原子落库
-    source: market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:397-399
+    source: market-case/src/main/java/com/yifulu/market/cases/DefaultCommandKernel.java:201-210
   - from: null
     to: RECORDED
     trigger_type: internal

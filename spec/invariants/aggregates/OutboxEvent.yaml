@@ -21,9 +21,9 @@ transitions:
   - from: null
     to: NEW
     trigger_type: internal
-    trigger: CaseSupport.emit
+    trigger: DefaultEventJournal.emit
     guard: 任意业务写命令或定时任务在主事务内发射受控 OutboxEventType 事件，严禁放入 PII 明文
-    source: market-case/src/main/java/com/yifulu/market/cases/CaseSupport.java:420-425
+    source: market-case/src/main/java/com/yifulu/market/cases/DefaultEventJournal.java:22-35
   - from: NEW
     to: SENT
     trigger_type: job
