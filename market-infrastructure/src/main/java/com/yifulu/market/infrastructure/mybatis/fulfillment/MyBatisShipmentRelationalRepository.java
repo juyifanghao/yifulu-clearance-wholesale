@@ -223,7 +223,8 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
                             shipment.externalShipmentNo(),
                             shipment.trackingCorrectionCount(),
                             shipment.previousCarrier(),
-                            shipment.previousTrackingNo());
+                            shipment.previousTrackingNo(),
+                            FulfillmentSqlErrors.toNullableUtcDateTime(shipment.shippedAt()));
                     writeLines(mapper, shipment, false);
                     return null;
                 },
@@ -440,6 +441,7 @@ public final class MyBatisShipmentRelationalRepository implements ShipmentRelati
                 row.previousCarrier(),
                 row.previousTrackingNo(),
                 inTransitRefunded,
-                Set.of());
+                Set.of(),
+                FulfillmentSqlErrors.fromNullableUtcDateTime(row.createdAt()));
     }
 }

@@ -262,6 +262,12 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         Checks.text(note, "DISPUTE_REASON", 1000);
         return copy(AfterSalesState.DISPUTED, note, returnCarrier, returnTracking, reviewDeadline, entry);
     }
+    /** 商家超过 reviewDeadline 未初审，系统自动升级至平台仲裁（保留订单退款预算冻结）。 */
+    public AfterSalesCase escalateReviewTimeout(String note, TimelineEntry entry) {
+        require(stateEnum() == AfterSalesState.APPLIED, AfterSalesErrorCode.INVALID_AFTERSALES_STATE);
+        Checks.text(note, "DISPUTE_REASON", 1000);
+        return copy(AfterSalesState.DISPUTED, note, returnCarrier, returnTracking, reviewDeadline, entry);
+    }
     public AfterSalesCase returnGoods(String carrier, String tracking) {
         return returnGoods(carrier, tracking, null);
     }
@@ -336,7 +342,14 @@ public record AfterSalesCase(String id, long version, String ownerId, String mer
         return AfterSalesState.RETURN_REQUIRED.name().equals(decision.targetState())
                 && !now.isBefore(decision.occurredAt().plus(Duration.ofDays(7)));
     }
+    public boolean reviewTimeoutExpired(Instant now) {
+        return stateEnum() == AfterSalesState.APPLIED
+                && reviewDeadline != null
+                && !now.isBefore(reviewDeadline);
+    }
     public boolean windowExpired(Instant now) {
-        return stateEnum() == AfterSalesState.REJECTED && !now.isBefore(reviewDeadline) || returnShipmentOverdue(now);
+        return reviewTimeoutExpired(now)
+                || (stateEnum() == AfterSalesState.REJECTED && !now.isBefore(reviewDeadline))
+                || returnShipmentOverdue(now);
     }
 }

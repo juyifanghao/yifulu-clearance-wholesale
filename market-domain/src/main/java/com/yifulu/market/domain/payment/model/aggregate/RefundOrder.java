@@ -7,6 +7,7 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.AggregateCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 /** 持久化退款意图；网络超时 UNKNOWN 不允许换单号重退。 */
@@ -15,6 +16,8 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
         String afterSalesId, long amountCents, String state, String providerRefundNo,
         Instant confirmedAt, String requestedBy, String authorizedBy, Instant authorizedAt,
         Instant providerRefundedAt, String settlementChannel, String providerStatus) implements Aggregate {
+    /** 微信退款滞留 UNKNOWN 超过该对账保护窗后，允许独立财务凭线下回单人工收口。 */
+    public static final Duration DEFAULT_UNKNOWN_OFFLINE_RESOLVE_AFTER = Duration.ofHours(24);
     public RefundOrder {
         Checks.amount(amountCents);
         BusinessException.require(amountCents > 0, PaymentErrorCode.INVALID_REFUND_AMOUNT);
@@ -66,6 +69,18 @@ public record RefundOrder(String id, long version, String ownerId, String mercha
     }
     public boolean isActive() {
         return stateEnum().isActive();
+    }
+    /** 判断 UNKNOWN 退款单是否已超过自动查单对账保护窗，可交独立财务线下收口。 */
+    public boolean isStaleUnknown(Instant now, Duration staleWindow) {
+        Checks.notNull(now, "NOW");
+        Checks.notNull(staleWindow, "STALE_WINDOW");
+        return isUnknown()
+                && authorizedAt != null
+                && !now.isBefore(authorizedAt.plus(staleWindow));
+    }
+    /** 仅允许 ABNORMAL 或已过保护窗的滞留 UNKNOWN 退款单走线下收口通道。 */
+    public boolean isEligibleForOfflineResolution(Instant now, Duration unknownStaleWindow) {
+        return isAbnormal() || isStaleUnknown(now, unknownStaleWindow);
     }
     public RefundOrder(String id, long version, String ownerId, String merchantId, String orderId, String paymentId,
             String afterSalesId, long amountCents, String state, String providerRefundNo,

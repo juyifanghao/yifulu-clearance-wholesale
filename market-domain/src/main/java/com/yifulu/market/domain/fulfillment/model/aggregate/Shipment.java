@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
+import java.time.Duration;
 import java.time.Instant;
 import static com.yifulu.market.types.BusinessException.require;
 @AggregateCode("Shipment")
@@ -22,7 +23,23 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         FulfillmentMode fulfillmentMode, String supplierId, String dispatchId, String trackingSource,
         String carrierCode, String externalShipmentNo, Integer trackingCorrectionCount,
         String previousCarrier, String previousTrackingNo,
-        Map<String, Integer> inTransitRefunded, Set<String> refundCasesBeforeDispatch) implements Aggregate {
+        Map<String, Integer> inTransitRefunded, Set<String> refundCasesBeforeDispatch,
+        Instant shippedAt) implements Aggregate {
+    /** 快递包裹默认超时自动确认收货窗口（15 天）。 */
+    public static final Duration DEFAULT_AUTO_CONFIRM_RECEIPT_AFTER = Duration.ofDays(15);
+
+    public Shipment(String id, long version, String ownerId, String merchantId, String orderId, DeliveryMethod method,
+            Map<String, Integer> quantities, Map<String, Integer> received, String carrier, String trackingNo,
+            String pickupLocation, Instant pickupExpiresAt, String pickupHash, String state,
+            FulfillmentMode fulfillmentMode, String supplierId, String dispatchId, String trackingSource,
+            String carrierCode, String externalShipmentNo, Integer trackingCorrectionCount,
+            String previousCarrier, String previousTrackingNo, Map<String, Integer> inTransitRefunded,
+            Set<String> refundCasesBeforeDispatch) {
+        this(id, version, ownerId, merchantId, orderId, method, quantities, received, carrier, trackingNo,
+                pickupLocation, pickupExpiresAt, pickupHash, state, fulfillmentMode, supplierId, dispatchId,
+                trackingSource, carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier,
+                previousTrackingNo, inTransitRefunded, refundCasesBeforeDispatch, null);
+    }
     public Shipment(String id, long version, String ownerId, String merchantId, String orderId, DeliveryMethod method,
             Map<String, Integer> quantities, Map<String, Integer> received, String carrier, String trackingNo,
             String pickupLocation, Instant pickupExpiresAt, String pickupHash, String state,
@@ -32,7 +49,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         this(id, version, ownerId, merchantId, orderId, method, quantities, received, carrier, trackingNo,
                 pickupLocation, pickupExpiresAt, pickupHash, state, fulfillmentMode, supplierId, dispatchId,
                 trackingSource, carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier,
-                previousTrackingNo, inTransitRefunded, Set.of());
+                previousTrackingNo, inTransitRefunded, Set.of(), null);
     }
     public Shipment(String id, long version, String ownerId, String merchantId, String orderId, DeliveryMethod method,
             Map<String, Integer> quantities, Map<String, Integer> received, String carrier, String trackingNo,
@@ -44,7 +61,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 pickupLocation, pickupExpiresAt, pickupHash, state, fulfillmentMode, supplierId, dispatchId,
                 trackingSource,
                 carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier, previousTrackingNo,
-                Map.of());
+                Map.of(), Set.of(), null);
     }
     public static final Set<String> TRACKING_SOURCES = Set.of("OPS_MANUAL", "SUPPLIER_PORTAL", "SUPPLIER_API",
             "E_WAYBILL");
@@ -166,7 +183,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 (done ? ShipmentState.RECEIVED : ShipmentState.PARTIALLY_RECEIVED).name(),
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
-                refundCasesBeforeDispatch), delta);
+                refundCasesBeforeDispatch, shippedAt), delta);
     }
     public Shipment refundInTransit(Map<String, Integer> delta) {
         require(method == DeliveryMethod.SHIP, SharedDomainErrorCode.INVALID_REFUND_SHIPMENT);
@@ -186,7 +203,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received, carrier,
                 trackingNo, pickupLocation, pickupExpiresAt, pickupHash, nextState.name(), fulfillmentMode, supplierId,
                 dispatchId, trackingSource, carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier,
-                previousTrackingNo, refunds, refundCasesBeforeDispatch);
+                previousTrackingNo, refunds, refundCasesBeforeDispatch, shippedAt);
     }
     /** READY parcels can already have a receipt for the undisputed part of the batch. */
     public Map<String, Integer> outstandingPickupQuantities() {
@@ -215,7 +232,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                 (next.equals(quantities) ? ShipmentState.RECEIVED : ShipmentState.READY).name(),
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
-                refundCasesBeforeDispatch);
+                refundCasesBeforeDispatch, shippedAt);
     }
     public Shipment extendPickup(Instant expiresAt, Instant now) {
         require(isReadyForPickup(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
@@ -224,7 +241,7 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
                 carrier, trackingNo, pickupLocation, expiresAt, pickupHash, state, fulfillmentMode, supplierId,
                 dispatchId, trackingSource, carrierCode, externalShipmentNo, trackingCorrectionCount, previousCarrier,
-                previousTrackingNo, inTransitRefunded, refundCasesBeforeDispatch);
+                previousTrackingNo, inTransitRefunded, refundCasesBeforeDispatch, shippedAt);
     }
     /** 退款只扣未交接数量。已有核销的包裹在剩余件数退完时保留实际交接记录。 */
     public Shipment reduceOrCancelReadyPickup(Map<String, Integer> cancelledQty) {
@@ -255,14 +272,14 @@ public record Shipment(String id, long version, String ownerId, String merchantI
                     carrier, trackingNo, pickupLocation, pickupExpiresAt, "", ShipmentState.CANCELLED.name(),
                     fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                     trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
-                    refundCasesBeforeDispatch);
+                    refundCasesBeforeDispatch, shippedAt);
         }
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, nextQty, received,
                 carrier, trackingNo, pickupLocation, pickupExpiresAt, pickupHash,
                 (nextQty.equals(received) ? ShipmentState.RECEIVED : ShipmentState.READY).name(),
                 fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
                 trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
-                refundCasesBeforeDispatch);
+                refundCasesBeforeDispatch, shippedAt);
     }
     /** 买家签收前最多允许更正一次物流单号并保留原单号快照。 */
     public Shipment correctTracking(String newCarrier, String newCarrierCode, String newTrackingNo) {
@@ -284,7 +301,8 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
                 resolvedCarrier, resolvedTracking, pickupLocation, pickupExpiresAt, pickupHash, state,
                 fulfillmentMode, supplierId, dispatchId, trackingSource, resolvedCode, externalShipmentNo,
-                trackingCorrectionCount + 1, carrier, trackingNo, inTransitRefunded, refundCasesBeforeDispatch);
+                trackingCorrectionCount + 1, carrier, trackingNo, inTransitRefunded, refundCasesBeforeDispatch,
+                shippedAt);
     }
     public static String inferCarrierCode(String carrierName) {
         if (carrierName == null || carrierName.isBlank())
@@ -316,5 +334,58 @@ public record Shipment(String id, long version, String ownerId, String merchantI
         if (trimmedCarrierName.contains("安能"))
             return "ANE";
         return "";
+    }
+    /** 判断快递包裹是否达到超时自动确认收货条件。 */
+    public boolean autoConfirmReceiptDue(Instant now, Instant fallbackShippedAt, Duration autoConfirmAfter) {
+        Checks.notNull(now, "NOW");
+        Checks.notNull(autoConfirmAfter, "AUTO_CONFIRM_AFTER");
+        if (method != DeliveryMethod.SHIP) {
+            return false;
+        }
+        ShipmentState current = stateEnum();
+        if (current != ShipmentState.SHIPPED && current != ShipmentState.PARTIALLY_RECEIVED) {
+            return false;
+        }
+        Instant effectiveShippedAt = shippedAt != null ? shippedAt : fallbackShippedAt;
+        return effectiveShippedAt != null && !now.isBefore(effectiveShippedAt.plus(autoConfirmAfter));
+    }
+    /** 计算当前快递包裹剩余可签收累计数量（扣除在途已退件数），用于超时自动确认收货。 */
+    public Map<String, Integer> fullReceivableCumulative() {
+        var cumulative = new TreeMap<String, Integer>();
+        quantities.forEach((line, qty) -> {
+            int maxReceivable = qty - inTransitRefunded.getOrDefault(line, 0);
+            cumulative.put(line, Math.max(received.getOrDefault(line, 0), maxReceivable));
+        });
+        return cumulative;
+    }
+    /** 判断门店自提单是否已过提货截止时间（pickupExpiresAt）。 */
+    public boolean pickupExpired(Instant now) {
+        Checks.notNull(now, "NOW");
+        return isReadyForPickup() && pickupExpiresAt != null && !now.isBefore(pickupExpiresAt);
+    }
+    /** 自提单超过 pickupExpiresAt 后自动过期关闭：零核销转 CANCELLED 并清空提货码，部分核销按实收收敛为 RECEIVED。 */
+    public Shipment expirePickup(Instant now) {
+        require(isReadyForPickup(), FulfillmentErrorCode.PICKUP_ALREADY_USED_OR_UNAVAILABLE);
+        require(pickupExpiresAt != null && !now.isBefore(pickupExpiresAt),
+                FulfillmentErrorCode.INVALID_PICKUP_EXPIRY);
+        var outstanding = outstandingPickupQuantities();
+        if (outstanding.isEmpty()) {
+            return new Shipment(id, version + 1, ownerId, merchantId, orderId, method, quantities, received,
+                    carrier, trackingNo, pickupLocation, pickupExpiresAt, "", ShipmentState.RECEIVED.name(),
+                    fulfillmentMode, supplierId, dispatchId, trackingSource, carrierCode, externalShipmentNo,
+                    trackingCorrectionCount, previousCarrier, previousTrackingNo, inTransitRefunded,
+                    refundCasesBeforeDispatch, shippedAt);
+        }
+        Shipment reduced = reduceOrCancelReadyPickup(outstanding);
+        if (reduced.pickupHash() != null && !reduced.pickupHash().isEmpty()) {
+            return new Shipment(reduced.id(), reduced.version(), reduced.ownerId(), reduced.merchantId(),
+                    reduced.orderId(), reduced.method(), reduced.quantities(), reduced.received(),
+                    reduced.carrier(), reduced.trackingNo(), reduced.pickupLocation(), reduced.pickupExpiresAt(),
+                    "", reduced.state(), reduced.fulfillmentMode(), reduced.supplierId(), reduced.dispatchId(),
+                    reduced.trackingSource(), reduced.carrierCode(), reduced.externalShipmentNo(),
+                    reduced.trackingCorrectionCount(), reduced.previousCarrier(), reduced.previousTrackingNo(),
+                    reduced.inTransitRefunded(), reduced.refundCasesBeforeDispatch(), reduced.shippedAt());
+        }
+        return reduced;
     }
 }

@@ -3,14 +3,6 @@
 # 阶段 0 不修改产品代码；本清单作为阶段 2 后端重建与 TLA+ 模型的必审缺陷基线。
 
 gaps:
-  - id: GAP-TRADE-01
-    aggregate: TradeOrder
-    state: ACTIVE
-    exit: timeout
-    severity: P1
-    summary: 发货后买家长期不确认收货时缺少自动确认收货超时任务，订单永久停留在 ACTIVE
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:148-156
-
   - id: GAP-TRADE-02
     aggregate: TradeOrder
     state: PAYMENT_EXCEPTION
@@ -27,21 +19,13 @@ gaps:
     summary: 异常付款订单无法主动放弃或关闭，只能由独立财务执行全额异常退款冲正
     source: market-domain/src/main/java/com/yifulu/market/domain/trade/model/aggregate/TradeOrder.java:231-235
 
-  - id: GAP-AFTERSALES-01
-    aggregate: AfterSalesCase
-    state: APPLIED
-    exit: timeout
-    severity: P0
-    summary: 售后创建时虽写入 reviewDeadline，但 ReliabilityJobs.expire 未扫描 APPLIED 且 windowExpired 未覆盖 APPLIED；商家不审核将永久冻结订单退款预算并阻塞发货/收货/开票/注销
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:153-154
-
   - id: GAP-AFTERSALES-02
     aggregate: AfterSalesCase
     state: DISPUTED
     exit: timeout
     severity: P1
     summary: 平台仲裁阶段缺少超时兜底或自动升级机制，长期不仲裁将持续冻结订单退款预算
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:153-154
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:430-435
 
   - id: GAP-AFTERSALES-03
     aggregate: AfterSalesCase
@@ -83,14 +67,6 @@ gaps:
     summary: 退款申请创建后若财务长期未审批授权，无超时告警升级或自动收敛机制（WechatCompensationJob 刻意跳过 REQUESTED）
     source: market-case/src/main/java/com/yifulu/market/cases/WechatCompensationJob.java:43-85
 
-  - id: GAP-REFUND-02
-    aggregate: RefundOrder
-    state: UNKNOWN
-    exit: abandon
-    severity: P1
-    summary: 微信退款处于 UNKNOWN 时既禁止 REFUND_CANCEL、禁止 REFUND_CONFIRM，又无法走 WECHAT_REFUND_ABNORMAL_RESOLVE（要求状态为 ABNORMAL）；若渠道配置失效或长期失联，缺少人工核实后转异常的收敛出口
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:440-449
-
   - id: GAP-REFUND-03
     aggregate: RefundOrder
     state: ABNORMAL
@@ -106,30 +82,6 @@ gaps:
     severity: P1
     summary: 首次提交水单虽写入 PaymentOrder.verificationDeadlineAt，但 ReliabilityJobs.expire 遇到存在 SUBMITTED 水单的银行支付单仅将订单转 CLOSING，不自动超时驳回或关闭水单
     source: market-case/src/main/java/com/yifulu/market/cases/PaymentCases.java:148-163
-
-  - id: GAP-SHIPMENT-01
-    aggregate: Shipment
-    state: SHIPPED
-    exit: timeout
-    severity: P1
-    summary: 快递包裹发出后缺少超时自动确认收货机制，买家不手动签收则包裹永久停留 SHIPPED
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-258
-
-  - id: GAP-SHIPMENT-02
-    aggregate: Shipment
-    state: PARTIALLY_RECEIVED
-    exit: timeout
-    severity: P1
-    summary: 包裹部分签收后剩余件数缺少超时自动确认收货机制
-    source: market-case/src/main/java/com/yifulu/market/cases/FulfillmentCases.java:229-258
-
-  - id: GAP-SHIPMENT-03
-    aggregate: Shipment
-    state: READY
-    exit: timeout
-    severity: P1
-    summary: 自提单 pickupExpiresAt 过期后仅在核销/查码时报错 PICKUP_CODE_EXPIRED，无后台任务自动过期关闭，须商家延期或买家走售后退款
-    source: market-case/src/main/java/com/yifulu/market/cases/PickupHandoverFlow.java:180-182
 
   - id: GAP-DISPATCH-01
     aggregate: FulfillmentDispatch
@@ -321,7 +273,7 @@ gaps:
     exit: abandon
     severity: P2
     summary: OutboxEvent 进入 DEAD 后仍被 ReliabilityJobs.dispatch 按 3600s 周期无限重试，缺少人工归档或丢弃永久毒丸事件的出口
-    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:86-91
+    source: market-case/src/main/java/com/yifulu/market/cases/ReliabilityJobs.java:90-95
 
   - id: GAP-WXSHIP-01
     aggregate: WechatShippingSync

@@ -57,83 +57,89 @@ transitions:
     trigger_type: endpoint
     trigger: WechatPaymentCases.sendRefund
     guard: 事务外调用微信退款接口抛出 BusinessException 时转 UNKNOWN，保持同一 out_refund_no 与退款冻结预算（含 sweep -> reconcileRefund 遇 WECHAT_HTTP_404 后重放 sendRefund 抛异常的路径）
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:516-532
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:517-533
   - from: EXECUTING
     to: UNKNOWN
     trigger_type: job
     trigger: WechatPaymentCases.sweep
     guard: 微信补偿扫描 reconcileRefund 查单遇 WECHAT_HTTP_404 时以同一 out_refund_no 调用 sendRefund，若外呼再抛异常则推进至 UNKNOWN
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:588-597
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:589-598
   - from: EXECUTING
     to: SUCCEEDED
     trigger_type: channel
     trigger: WechatPaymentCases.applyRefund
     guard: 微信同步返回、回调或 WechatCompensationJob.sweep 查单确认 status=SUCCESS 且金额/流水号一致
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:537-568
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:538-569
   - from: UNKNOWN
     to: SUCCEEDED
     trigger_type: channel
     trigger: WechatPaymentCases.applyRefund
     guard: WechatCompensationJob.sweep 或人工重试/回调以原 out_refund_no 查单确认 SUCCESS
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:537-586
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:538-587
   - from: ABNORMAL
     to: SUCCEEDED
     trigger_type: channel
     trigger: WechatPaymentCases.applyRefund
     guard: 微信渠道后续补推/回调确认退款 SUCCESS
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:537-568
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:538-569
   - from: EXECUTING
     to: ABNORMAL
     trigger_type: channel
     trigger: WechatPaymentCases.applyRefund
     guard: 微信返回终态 ABNORMAL 或 CLOSED，记录 providerStatus 交由财务线下收口或取消
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:569-585
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:570-586
   - from: UNKNOWN
     to: ABNORMAL
     trigger_type: channel
     trigger: WechatPaymentCases.applyRefund
     guard: 补偿查单或回调返回 ABNORMAL 或 CLOSED
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:569-585
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:570-586
   - from: ABNORMAL
     to: ABNORMAL
     trigger_type: channel
     trigger: WechatPaymentCases.applyRefund
     guard: 处于 ABNORMAL 时微信渠道回调或查单返回不同的异常 providerStatus（ABNORMAL <-> CLOSED），调用 abnormal(status) 持久化更新并直接决定 cancellable() 是否开放 REFUND_CANCEL 出口
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:571-585
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:572-586
   - from: EXECUTING
     to: SUCCEEDED
     trigger_type: job
     trigger: WechatPaymentCases.sweep
     timeout_transition: true
     guard: 微信补偿定时任务（WechatPaymentCases.sweep -> WechatCompensationJob.sweep -> reconcileRefund）周期按原 out_refund_no 查单收敛确认 SUCCESS
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:588-597
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:589-598
   - from: EXECUTING
     to: ABNORMAL
     trigger_type: job
     trigger: WechatPaymentCases.sweep
     timeout_transition: true
     guard: 微信补偿定时任务（reconcileRefund）周期按原 out_refund_no 查单收敛确认 ABNORMAL 或 CLOSED
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:588-597
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:589-598
   - from: UNKNOWN
     to: SUCCEEDED
     trigger_type: job
     trigger: WechatPaymentCases.sweep
     timeout_transition: true
     guard: 微信补偿定时任务（reconcileRefund）周期扫描 UNKNOWN 单并按原 out_refund_no 查单收敛确认 SUCCESS（404 时用同一 out_refund_no 重放）
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:588-597
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:589-598
   - from: UNKNOWN
     to: ABNORMAL
     trigger_type: job
     trigger: WechatPaymentCases.sweep
     timeout_transition: true
     guard: 微信补偿定时任务（reconcileRefund）周期扫描 UNKNOWN 单并按原 out_refund_no 查单收敛确认 ABNORMAL 或 CLOSED
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:588-597
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:589-598
   - from: ABNORMAL
     to: SUCCEEDED
     trigger_type: command
     trigger: WECHAT_REFUND_ABNORMAL_RESOLVE
     guard: 独立财务凭线下银行打款回单号按 BANK 通道人工收口已标记 ABNORMAL 的微信退款单
-    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:424-477
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:424-478
+  - from: UNKNOWN
+    to: SUCCEEDED
+    trigger_type: command
+    trigger: WECHAT_REFUND_ABNORMAL_RESOLVE
+    guard: 微信退款滞留 UNKNOWN 超过静默对账保护窗（默认 24 小时，isStaleUnknown）后，独立财务凭线下银行打款回单号按 BANK 通道双人复核收口（不自动恢复库存）
+    source: market-case/src/main/java/com/yifulu/market/cases/WechatPaymentCases.java:424-478
   - from: REQUESTED
     to: CANCELLED
     trigger_type: command
@@ -145,7 +151,7 @@ transitions:
     trigger_type: command
     trigger: REFUND_CANCEL
     guard: 仅当 providerStatus==CLOSED 时允许独立财务取消，释放订单退款预算并关闭关联售后单
-    source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/RefundOrder.java:161-173
+    source: market-domain/src/main/java/com/yifulu/market/domain/payment/model/aggregate/RefundOrder.java:176-188
 exits:
   REQUESTED:
     success:
@@ -196,9 +202,9 @@ exits:
       target: SUCCEEDED | ABNORMAL
       mechanism: WechatCompensationJob.sweep 持续按原 out_refund_no 轮询查单直至渠道返回明确状态
     abandon:
-      status: MISSING_EXIT
-      gap_id: GAP-REFUND-02
-      reason: UNKNOWN 态既禁止 REFUND_CANCEL 与 REFUND_CONFIRM，也不满足 WECHAT_REFUND_ABNORMAL_RESOLVE（要求 ABNORMAL）；若微信渠道永久失联缺少人工核实转异常出口
+      status: DEFINED
+      target: SUCCEEDED
+      mechanism: 滞留 UNKNOWN 超过 24 小时对账保护窗后，独立财务可经 WECHAT_REFUND_ABNORMAL_RESOLVE 凭线下银行回单按双人复核收口（保护窗内拒绝并维持查单收敛）
   ABNORMAL:
     success:
       status: DEFINED

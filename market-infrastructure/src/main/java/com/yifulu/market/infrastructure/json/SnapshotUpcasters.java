@@ -2,6 +2,7 @@ package com.yifulu.market.infrastructure.json;
 
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
+import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
@@ -64,6 +65,7 @@ public final class SnapshotUpcasters {
                 .register(PaymentOrder.class, defaultField("verificationDeadlineAt", null))
                 .register(PaymentOrder.class, defaultField("prepayRequestedAt", null))
                 .register(PaymentOrder.class, defaultField("payerOpenId", ""))
+                .register(Shipment.class, defaultField("shippedAt", null))
                 .register(WechatShippingSync.class, defaultField("payerOpenId", ""))
                 .register(Reconciliation.class, map -> {
                     if (map.containsKey("comparedPayments") && map.get("comparedPayments") != null) {

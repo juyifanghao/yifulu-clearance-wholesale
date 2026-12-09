@@ -197,7 +197,7 @@ final class RelationalBatchConverters {
                 FulfillmentMode.parse(row.fulfillmentMode()), row.supplierId(), row.dispatchId(),
                 row.trackingSource(), row.carrierCode(), row.externalShipmentNo(),
                 row.trackingCorrectionCount(), row.previousCarrier(), row.previousTrackingNo(),
-                inTransitRefunded, Set.of());
+                inTransitRefunded, Set.of(), toInstant(row.createdAt()));
     }
 
     static FulfillmentDispatch toDispatch(
