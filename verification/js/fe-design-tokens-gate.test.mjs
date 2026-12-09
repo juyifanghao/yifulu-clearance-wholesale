@@ -12,6 +12,7 @@ const ENTRY_CSS_FILES = ["styles.css", "merchant.css", "storefront.css"];
 
 const STOREFRONT_SCOPE_KEY = [
   ".sf-floating-market-bar",
+  ".sf-modal-backdrop",
   ".sf-root",
   ".sf-standalone-auth",
 ].join(",");
@@ -324,7 +325,7 @@ function parseTokenScopes(tokensText) {
       errors.push(`${TOKENS_REL_PATH}:${lineNumberAt(cleaned, block.offset)} -> 未登记的设计变量作用域选择器: ${block.selector}`);
       continue;
     }
-    const scopeName = isRoot ? ":root" : ".sf-root, .sf-standalone-auth, .sf-floating-market-bar";
+    const scopeName = isRoot ? ":root" : ".sf-root, .sf-standalone-auth, .sf-floating-market-bar, .sf-modal-backdrop";
     const targetMap = isRoot ? rootDefs : storefrontDefs;
     for (const decl of block.declarations) {
       if (!decl.isCustomProp) continue;
@@ -535,7 +536,7 @@ test("门禁扫描器负向单元测试：拦截跨作用域泄露、跨选择�
 
   // F3b：00-design-tokens.css 中 :root 禁止引用商城作用域 --sf-*
   const rootLeak = validateTokenScopes(
-    ":root { --primary: var(--sf-brand); }\n.sf-root, .sf-standalone-auth, .sf-floating-market-bar { --sf-brand: #ff5000; }",
+    ":root { --primary: var(--sf-brand); }\n.sf-root, .sf-standalone-auth, .sf-floating-market-bar, .sf-modal-backdrop { --sf-brand: #ff5000; }",
   );
   assert.ok(rootLeak.errors.some((e) => e.includes("跨作用域非法引用") && e.includes("--sf-brand")));
 
@@ -560,7 +561,7 @@ test("门禁扫描器负向单元测试：拦截跨作用域泄露、跨选择�
 
   // F4c：00-design-tokens.css 块末省略分号的循环依赖与同块重复定义必须拦截
   const cycleRes = validateTokenScopes(
-    ":root { --primary: #2563eb; --primary: #1d4ed8 }\n.sf-root, .sf-standalone-auth, .sf-floating-market-bar { --sf-shadow-modal: var(--sf-shadow-hover); --sf-shadow-hover: var(--sf-shadow-modal) }",
+    ":root { --primary: #2563eb; --primary: #1d4ed8 }\n.sf-root, .sf-standalone-auth, .sf-floating-market-bar, .sf-modal-backdrop { --sf-shadow-modal: var(--sf-shadow-hover); --sf-shadow-hover: var(--sf-shadow-modal) }",
   );
   assert.ok(cycleRes.errors.some((e) => e.includes("重复定义变量 --primary")));
   assert.ok(cycleRes.errors.some((e) => e.includes("设计变量循环依赖") && e.includes("--sf-shadow-modal")));

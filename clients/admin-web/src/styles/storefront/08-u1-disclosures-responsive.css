@@ -2,18 +2,18 @@
 .sf-popconfirm {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 3px 8px;
   border-radius: 8px;
   background: var(--color-warning-orange-soft);
   border: 1px solid var(--color-warning-orange-accent);
   font-size: 12px;
+  max-width: 100%;
+  flex-shrink: 0;
 }
 
-.sf-popconfirm-text {
-  font-weight: 700;
-  color: var(--color-warning-orange-ink);
-}
+.sf-popconfirm-text { font-weight: 700; color: var(--color-warning-orange-ink); white-space: nowrap; }
 
 .sf-popconfirm-ok,
 .sf-popconfirm-cancel {
@@ -23,13 +23,11 @@
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.sf-popconfirm-ok {
-  background: var(--sf-brand);
-  color: var(--color-surface);
-}
-
+.sf-popconfirm-ok { background: var(--sf-brand); color: var(--color-surface); }
 .sf-popconfirm-cancel {
   background: var(--color-surface);
   border: 1px solid var(--sf-border-strong);
@@ -493,6 +491,7 @@
 .sf-bank-guide-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
 }

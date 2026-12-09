@@ -89,6 +89,16 @@ export function StorefrontHeader({
   const merchantEntry = resolveMerchantEntry(user);
   const hasSupplier = hasSupplierWorkspace(user);
   const hasPlatform = hasPlatformWorkspace(user);
+  const showOpenShopLink =
+    capabilities.externalMerchantEntryEnabled &&
+    !merchantEntry.hasMerchantCenter &&
+    !merchantEntry.ownerRejectedMerchant;
+  const hasTrailingUtilityAction =
+    merchantEntry.hasMerchantCenter ||
+    Boolean(merchantEntry.ownerRejectedMerchant) ||
+    showOpenShopLink ||
+    hasSupplier ||
+    hasPlatform;
 
   useEffect(() => {
     setHistoryItems(loadSearchHistory(historyScopeId));
@@ -173,42 +183,18 @@ export function StorefrontHeader({
           </div>
 
           <nav className="sf-util-right" aria-label="买家快捷导航">
-            <button
-              type="button"
-              className={`sf-util-link ${pageView === "market" ? "sf-util-highlight" : ""}`}
-              onClick={onGoHome}
-            >
-              商城首页
-            </button>
+            <button type="button" className={`sf-util-link ${pageView === "market" ? "sf-util-highlight" : ""}`} onClick={onGoHome}>商城首页</button>
             <span className="sf-util-sep">|</span>
-            <button
-              type="button"
-              className="sf-util-link"
-              onClick={() => onOpenBuyerCenter("orders")}
-            >
-              我的订单
-            </button>
+            <button type="button" className="sf-util-link" onClick={() => onOpenBuyerCenter("orders")}>我的订单</button>
             {capabilities.clearanceEnabled && (
               <>
                 <span className="sf-util-sep">|</span>
-                <button
-                  type="button"
-                  className="sf-util-link"
-                  onClick={() => onOpenBuyerCenter("quotes")}
-                >
-                  议价与看货
-                </button>
+                <button type="button" className="sf-util-link" onClick={() => onOpenBuyerCenter("quotes")}>议价与看货</button>
               </>
             )}
             <span className="sf-util-sep">|</span>
-            <button
-              type="button"
-              className="sf-util-link"
-              onClick={() => onOpenBuyerCenter("invoices")}
-            >
-              我的发票
-            </button>
-            <span className="sf-util-sep">|</span>
+            <button type="button" className="sf-util-link" onClick={() => onOpenBuyerCenter("invoices")}>我的发票</button>
+            {hasTrailingUtilityAction && <span className="sf-util-sep">|</span>}
             {merchantEntry.hasMerchantCenter && (
               <button
                 type="button"
@@ -220,25 +206,11 @@ export function StorefrontHeader({
               </button>
             )}
             {merchantEntry.ownerRejectedMerchant && (
-              <button
-                type="button"
-                className="sf-util-link sf-util-highlight"
-                onClick={onOpenShopApply}
-              >
-                入驻已驳回 · 重新提交
-              </button>
+              <button type="button" className="sf-util-link sf-util-highlight" onClick={onOpenShopApply}>入驻已驳回 · 重新提交</button>
             )}
-            {capabilities.externalMerchantEntryEnabled &&
-              !merchantEntry.hasMerchantCenter &&
-              !merchantEntry.ownerRejectedMerchant && (
-                <button
-                  type="button"
-                  className="sf-util-link sf-util-highlight"
-                  onClick={onOpenShopApply}
-                >
-                  免费开店
-                </button>
-              )}
+            {showOpenShopLink && (
+              <button type="button" className="sf-util-link sf-util-highlight" onClick={onOpenShopApply}>免费开店</button>
+            )}
             {hasSupplier && (
               <button
                 type="button"
