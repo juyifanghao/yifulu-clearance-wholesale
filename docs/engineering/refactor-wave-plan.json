@@ -54,7 +54,7 @@
             {
               "id": "be-core-verify",
               "tier": "l2",
-              "command": ["python", "tools/verify.py"]
+              "command": ["mvn", "-B", "-ntp", "-pl", "market-app", "-am", "-Dsurefire.failIfNoSpecifiedTests=false", "-Dtest=OfflineVerificationTest,ApiDocumentationGateTest", "test"]
             }
           ]
         },
@@ -114,7 +114,7 @@
             {
               "id": "w1-openapi-and-http-matrix",
               "tier": "l2",
-              "command": ["python", "tools/verify.py"]
+              "command": ["mvn", "-B", "-ntp", "-pl", "market-app", "-am", "-Dsurefire.failIfNoSpecifiedTests=false", "-Dtest=ApiDocumentationGateTest,OpenApiExportRunnerTest,OfflineVerificationTest", "test"]
             }
           ]
         },

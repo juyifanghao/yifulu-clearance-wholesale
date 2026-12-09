@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Smart path-aware CI scope classifier for GitHub Actions `quality-gate.yml`.
+"""Smart path-aware CI scope classifier for GitHub Actions `quality-gate.yml` (Core 4 Gates).
 
 Guarantees zero quality regression:
-- `push` to `main` and `workflow_dispatch` ALWAYS force `mode=full` (every shard runs).
+- `push` to `main` and `workflow_dispatch` ALWAYS force `mode=full` (all 4 Core Gates run).
 - Any high-risk infrastructure/build/migration/workflow change ALWAYS forces `mode=full`.
 - Any git diff failure or ambiguous file list ALWAYS fails closed to `mode=full`.
-- On scoped `pull_request` events, only shards provably unaffected by the diff are skipped
-  (e.g., docs-only PR skips MySQL ITs, Chrome E2E, and Docker build; pure frontend UI PR
-  skips Java MySQL ITs and Docker build while still running FE gates + Chrome E2E).
+- On scoped `pull_request` events, only gates provably unaffected by the diff are skipped
+  (e.g., docs/Python-tooling PR skips heavy Maven/FE/MySQL/Docker jobs while the aggregator
+  still runs `check_delivery.py` and parallel Python tests; pure frontend PR runs only
+  `gate-frontend`; pure deploy PR runs only `gate-docker-smoke`).
 """
 from __future__ import annotations
 
@@ -33,9 +34,7 @@ FULL_TRIGGER_PREFIXES = (
     "compose.prod.yaml",
     "db/migration/",
     "db/migration-v2/",
-    "db/migration.lock.json",
     "tools/check_delivery.py",
-    "tools/verify.py",
     "tools/ci_scope.py",
     "tools/build_console.py",
     "tools/requirements.txt",
@@ -49,7 +48,6 @@ JAVA_PREFIXES = (
     "tools/check_api_docs.py",
     "tools/check_response_coverage.py",
     "tools/check_command_http_matrix.py",
-    "tools/naming/",
 )
 
 FRONTEND_PREFIXES = (
@@ -86,11 +84,10 @@ DOCS_ONLY_PREFIXES = (
 class CiScopeDecision:
     mode: str  # "full" | "scoped_pr"
     reason: str
-    run_fe_static: bool = True
-    run_e2e_runtime: bool = True
+    run_backend_unit: bool = True
+    run_frontend: bool = True
+    run_mysql_it: bool = True
     run_docker_smoke: bool = True
-    run_spring_browser_e2e: bool = True
-    run_java_mysql: bool = True
     openapi_changed: bool = False
     changed_files: tuple[str, ...] = ()
 
@@ -98,11 +95,10 @@ class CiScopeDecision:
         return {
             "mode": self.mode,
             "reason": self.reason,
-            "run_fe_static": "true" if self.run_fe_static else "false",
-            "run_e2e_runtime": "true" if self.run_e2e_runtime else "false",
+            "run_backend_unit": "true" if self.run_backend_unit else "false",
+            "run_frontend": "true" if self.run_frontend else "false",
+            "run_mysql_it": "true" if self.run_mysql_it else "false",
             "run_docker_smoke": "true" if self.run_docker_smoke else "false",
-            "run_spring_browser_e2e": "true" if self.run_spring_browser_e2e else "false",
-            "run_java_mysql": "true" if self.run_java_mysql else "false",
             "openapi_changed": "true" if self.openapi_changed else "false",
             "changed_count": str(len(self.changed_files)),
         }
@@ -138,7 +134,7 @@ def classify_ci_scope(
     if event_name != "pull_request":
         return CiScopeDecision(
             mode="full",
-            reason=f"event `{event_name}` requires full 5-shard verification",
+            reason=f"event `{event_name}` requires full Core 4 Gates verification",
             openapi_changed=openapi_changed and event_name == "push" and ref == "refs/heads/main",
             changed_files=files,
         )
@@ -186,16 +182,15 @@ def classify_ci_scope(
             changed_files=files,
         )
 
-    # Docs / non-runtime governance only: run fast static/FE/Python gate + aggregator static delivery only!
+    # Docs / non-runtime governance only: aggregator still runs parallel Python tests + check_delivery.py.
     if not has_java and not has_frontend and not has_docker and not has_tools_or_py:
         return CiScopeDecision(
             mode="scoped_pr",
-            reason="docs/governance-only PR (fast static + baseline + delivery verification)",
-            run_fe_static=True,
-            run_e2e_runtime=False,
+            reason="docs/governance-only PR (aggregator Python + static delivery safety checks)",
+            run_backend_unit=False,
+            run_frontend=False,
+            run_mysql_it=False,
             run_docker_smoke=False,
-            run_spring_browser_e2e=False,
-            run_java_mysql=False,
             changed_files=files,
         )
 
@@ -203,25 +198,23 @@ def classify_ci_scope(
     if has_tools_or_py and not has_java and not has_frontend and not has_docker:
         return CiScopeDecision(
             mode="scoped_pr",
-            reason="pure Python tooling/governance PR (fast FE/Python static gate + delivery check)",
-            run_fe_static=True,
-            run_e2e_runtime=False,
+            reason="pure Python tooling/governance PR (aggregator parallel Python tests + delivery check)",
+            run_backend_unit=False,
+            run_frontend=False,
+            run_mysql_it=False,
             run_docker_smoke=False,
-            run_spring_browser_e2e=False,
-            run_java_mysql=False,
             changed_files=files,
         )
 
-    # Pure frontend / mini-program UI PR (no Java, no Docker/package-lock): run FE + Chrome E2E, skip MySQL IT & Docker!
+    # Pure frontend / mini-program UI PR (no Java, no Docker/package-lock): run gate-frontend only!
     if has_frontend and not has_java and not has_docker and not has_tools_or_py:
         return CiScopeDecision(
             mode="scoped_pr",
-            reason="pure frontend/mini-program PR (FE gates + HTTP/Chrome E2E; skipping untouched Java MySQL IT & Docker)",
-            run_fe_static=True,
-            run_e2e_runtime=True,
+            reason="pure frontend/mini-program PR (frontend lint/build/test:fe-all; skipping backend/MySQL/Docker)",
+            run_backend_unit=False,
+            run_frontend=True,
+            run_mysql_it=False,
             run_docker_smoke=False,
-            run_spring_browser_e2e=False,
-            run_java_mysql=False,
             changed_files=files,
         )
 
@@ -229,19 +222,18 @@ def classify_ci_scope(
     if has_docker and not has_java and not has_frontend:
         return CiScopeDecision(
             mode="scoped_pr",
-            reason="deploy/docker-only PR (FE/Python static + Docker hardened container smoke)",
-            run_fe_static=True,
-            run_e2e_runtime=False,
+            reason="deploy/docker-only PR (Docker build & Spring Boot startup smoke + delivery check)",
+            run_backend_unit=False,
+            run_frontend=False,
+            run_mysql_it=False,
             run_docker_smoke=True,
-            run_spring_browser_e2e=False,
-            run_java_mysql=False,
             changed_files=files,
         )
 
-    # Java or mixed full-stack change: run all 5 shards!
+    # Java or mixed full-stack change: run all 4 Core Gates!
     return CiScopeDecision(
         mode="full",
-        reason="Java/API/full-stack change requires full 5-shard verification",
+        reason="Java/API/full-stack change requires full Core 4 Gates verification",
         changed_files=files,
     )
 

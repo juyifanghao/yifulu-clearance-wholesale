@@ -44,15 +44,20 @@ class ApiDocumentationGateTest {
     void publishedOpenApiMeetsFullDocumentationAndAntiSlopStandards() throws Exception {
         Path root = findRepoRoot();
 
-        Path tempOut = Files.createTempFile("openapi-gate-check-", ".json");
+        Path tempDir = Files.createTempDirectory("openapi-gate-check-");
         try {
+            Path tempOut = tempDir.resolve("openapi.json");
             ApiSchemaExporter.main(new String[]{tempOut.toString()});
             String committed = Files.readString(root.resolve("docs/api/openapi.json"), StandardCharsets.UTF_8);
             String exported = Files.readString(tempOut, StandardCharsets.UTF_8);
             assertEquals(committed, exported,
-                    "docs/api/openapi.json 与 ApiSchemaExporter 实时导出结果存在漂移，请运行 python tools/verify.py");
+                    "docs/api/openapi.json 与 ApiSchemaExporter 实时导出结果存在漂移，请运行 "
+                            + "mvn -B -ntp -pl market-app -am -Dsurefire.failIfNoSpecifiedTests=false "
+                            + "-Dtest=OpenApiExportRunnerTest -Dmarket.export.openapi=true test");
         } finally {
-            Files.deleteIfExists(tempOut);
+            Files.deleteIfExists(tempDir.resolve("openapi.json"));
+            Files.deleteIfExists(tempDir.resolve("command-registry.json"));
+            Files.deleteIfExists(tempDir);
         }
 
         Process proc = new ProcessBuilder(pythonExecutable(), root.resolve("tools/check_api_docs.py").toString())
