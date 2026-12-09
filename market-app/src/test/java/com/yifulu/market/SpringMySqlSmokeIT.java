@@ -74,7 +74,7 @@ class SpringMySqlSmokeIT {
                 pb.redirectOutput(logFile.toFile());
                 var env = pb.environment();
                 env.put("PORT", String.valueOf(port));
-                env.put("STORE_BACKEND", "mysql");
+                env.put("STORE_BACKEND", "mysql-v2");
                 env.put("JDBC_URL", prefixUrl + coldDb + querySuffix);
                 env.put("DB_USER", user);
                 env.put("DB_PASSWORD", password);
@@ -138,7 +138,7 @@ class SpringMySqlSmokeIT {
                     assertTrue(meRes.body().contains("\"ADMIN\""));
 
                     String logs = Files.readString(logFile, StandardCharsets.UTF_8);
-                    assertTrue(logs.contains("yifulu-clearance-wholesale-hikari"), "Hikari pool must start");
+                    assertTrue(logs.contains("yifulu-relational-v2-hikari"), "Hikari pool must start");
                     assertTrue(logs.contains("db.flyway.migrated"), "Flyway cold migration must log completion");
                     assertTrue(logs.contains("\"@timestamp\"") && logs.contains("\"ci-smoke-login-002\""),
                             "Structured JSON logs must include @timestamp and correlated requestId");

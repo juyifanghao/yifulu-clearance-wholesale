@@ -2,9 +2,10 @@ package com.yifulu.market.app.spring;
 
 import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.api.Transport.Response;
-import com.yifulu.market.app.LocalServer;
 import com.yifulu.market.app.RuntimeWiring;
+import java.net.URLDecoder;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
@@ -41,7 +42,7 @@ public class MarketController {
 
         Map<String, String> query;
         try {
-            query = LocalServer.query(servlet.getQueryString());
+            query = parseQuery(servlet.getQueryString());
         } catch (IllegalArgumentException e) {
             return toResponseEntity(runtime.router.invalidRequest(method, path, headers, clientIp), true);
         }
@@ -75,6 +76,22 @@ public class MarketController {
             }
         }
         return headers;
+    }
+
+    static Map<String, String> parseQuery(String raw) {
+        var map = new LinkedHashMap<String, String>();
+        if (raw == null || raw.isEmpty()) {
+            return map;
+        }
+        for (String pair : raw.split("&")) {
+            String[] p = pair.split("=", 2);
+            String k = URLDecoder.decode(p[0], StandardCharsets.UTF_8);
+            if (map.containsKey(k)) {
+                throw new IllegalArgumentException("Duplicate query parameter");
+            }
+            map.put(k, p.length == 2 ? URLDecoder.decode(p[1], StandardCharsets.UTF_8) : "");
+        }
+        return map;
     }
 
     private static ResponseEntity<byte[]> toResponseEntity(Response response, boolean forceClose) {

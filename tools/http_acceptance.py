@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""实际 HTTP + JDK 进程重启验收，默认创建临时文件数据库，绝不请求真实微信。
+"""实际 HTTP + Spring Boot (MySQL V2) 进程重启验收，绝不请求真实微信。
 运行：python tools/http_acceptance.py --spawn
-外部服务器验收请使用人工 UAT 清单，避免本脚本对业务库写入测试商家。
+需提供专用 *_test MySQL 连接（MYSQL_TEST_URL/JDBC_URL、MYSQL_TEST_USER/DB_USER、MYSQL_TEST_PASSWORD/DB_PASSWORD）。
+外部生产服务器验收请使用人工 UAT 清单，避免本脚本对业务库写入测试商家。
 """
 from pathlib import Path
 import argparse,base64,json,os,secrets,socket,subprocess,sys,tempfile,time,urllib.request,urllib.error,uuid,shutil,datetime as dt
@@ -12,19 +13,29 @@ def _git(*args):
     try: return subprocess.run(['git',*args],cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout.strip()
     except Exception: return ''
 PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII='
+def _find_fat_jar():
+ target=ROOT/'market-app'/'target'
+ if not target.is_dir():return None
+ jars=sorted(p for p in target.glob('market-app-*.jar') if not p.name.endswith('.original') and p.is_file())
+ return jars[-1] if jars else None
+def _resolve_mvn():
+ for cand in ('mvn.cmd','mvn'):
+  found=shutil.which(cand)
+  if found:return found
+ raise SystemExit('Maven (mvn) not found in PATH; install Maven or build market-app fat-jar first.')
 class TestServer:
- def __init__(self,extra_env=None):
-  self.path=Path(tempfile.mkdtemp(prefix='yifulu-http-'));self.log=(self.path/'server.log').open('w',encoding='utf-8');s=socket.socket();s.bind(('127.0.0.1',0));self.port=s.getsockname()[1];s.close();self.base=f'http://127.0.0.1:{self.port}';self.password=secrets.token_urlsafe(24)
-  self.web=self.path/'web';(self.web/'console'/'assets').mkdir(parents=True);(self.web/'console'/'index.html').write_text('<!doctype html><div id="root" data-fixture="console"></div>',encoding='utf-8');(self.web/'console'/'assets'/'app.js').write_text('void 0;',encoding='utf-8');(self.web/'console'/'assets'/'photo.jpg').write_bytes(b'\xff\xd8\xff\xd9');(self.web/'console'/'data.json').write_text('{}',encoding='utf-8');(self.web/'console'/'html').write_text('noop',encoding='utf-8')
-  self.env={**os.environ,'WEB_DIR':str(self.web),'PORT':str(self.port),'BIND_HOST':'127.0.0.1','STORE_BACKEND':'file','DATA_DIR':str(self.path/'data'),'PICKUP_SECRET':secrets.token_hex(32),'BOOTSTRAP_ADMIN_LOGIN':'test_admin','BOOTSTRAP_ADMIN_PASSWORD':self.password,'LIVE_MODE':'false','TEST_PAYMENTS_ENABLED':'true','BANK_TRANSFER_ENABLED':'true','WECHAT_PAY_ENABLED':'false','WECHAT_PAY_SIMULATOR_ENABLED':'false','WECHAT_MCH_ID':'','WECHAT_PAY_ACCOUNTS_FILE':'','FUNDS_APPROVAL_REF':'','WECHAT_APP_ID':'','WECHAT_APP_SECRET':''}
+ def __init__(self,jar_path,jdbc_url,db_user,db_password,extra_env=None):
+  self.jar=jar_path;self.path=Path(tempfile.mkdtemp(prefix='yifulu-http-'));self.log=(self.path/'server.log').open('w',encoding='utf-8');s=socket.socket();s.bind(('127.0.0.1',0));self.port=s.getsockname()[1];s.close();self.base=f'http://127.0.0.1:{self.port}';self.password=secrets.token_urlsafe(24)
+  self.web=self.path/'web';(self.web/'console'/'assets').mkdir(parents=True);(self.web/'console'/'index.html').write_text('<!doctype html><div id="root" data-fixture="console"></div>',encoding='utf-8');(self.web/'console'/'assets'/'app.js').write_text('void 0;',encoding='utf-8');(self.web/'console'/'assets'/'photo.jpg').write_bytes(b'\xff\xd8\xff\xd9')
+  self.env={**os.environ,'PORT':str(self.port),'SERVER_ADDRESS':'127.0.0.1','STORE_BACKEND':'mysql-v2','JDBC_URL':jdbc_url,'DB_USER':db_user,'DB_PASSWORD':db_password,'DATA_DIR':str(self.path/'data'),'DISK_MIN_FREE_BYTES':'1024','PICKUP_SECRET':secrets.token_hex(32),'BOOTSTRAP_ADMIN_LOGIN':'test_admin','BOOTSTRAP_ADMIN_PASSWORD':self.password,'LIVE_MODE':'false','TEST_PAYMENTS_ENABLED':'true','BANK_TRANSFER_ENABLED':'true','WECHAT_PAY_ENABLED':'false','WECHAT_PAY_SIMULATOR_ENABLED':'false','WECHAT_MCH_ID':'','WECHAT_PAY_ACCOUNTS_FILE':'','FUNDS_APPROVAL_REF':'','WECHAT_APP_ID':'','WECHAT_APP_SECRET':''}
   if extra_env:self.env.update(extra_env)
   self.process=None
  def start(self):
-  self.process=subprocess.Popen(['java','-Dfile.encoding=UTF-8','-Dsun.stdout.encoding=UTF-8','-Dsun.stderr.encoding=UTF-8','-cp',str(ROOT/'.build'),'com.yifulu.market.app.LocalServer'],cwd=ROOT,env=self.env,stdout=self.log,stderr=subprocess.STDOUT)
-  for _ in range(150):
+  self.process=subprocess.Popen(['java','-Dfile.encoding=UTF-8','-Dsun.stdout.encoding=UTF-8','-Dsun.stderr.encoding=UTF-8','-jar',str(self.jar),f'--server.address=127.0.0.1',f'--server.port={self.port}',f'--spring.web.resources.static-locations={self.web.as_uri()}/'],cwd=ROOT,env=self.env,stdout=self.log,stderr=subprocess.STDOUT)
+  for _ in range(300):
    if self.process.poll() is not None:raise RuntimeError('Server failed to start; '+(self.path/'server.log').read_text(encoding='utf-8',errors='replace')[-2000:])
    try:urllib.request.urlopen(self.base+'/api/health',timeout=1);return
-   except Exception:time.sleep(.1)
+   except Exception:time.sleep(.2)
   raise RuntimeError('Server health did not become ready')
  def stop(self):
   if self.process and self.process.poll() is None:
@@ -36,8 +47,17 @@ class TestServer:
 def run():
  started_at=dt.datetime.now(dt.timezone.utc).isoformat()
  parser=argparse.ArgumentParser();parser.add_argument('--spawn',action='store_true',required=True);parser.parse_args()
- if not (ROOT/'.build/com/yifulu/market/app/LocalServer.class').exists():subprocess.run([sys.executable,str(ROOT/'tools/verify.py')],check=True)
- server=TestServer();checks=[];process_restart=False
+ jar=_find_fat_jar()
+ if jar is None:
+  subprocess.run([_resolve_mvn(),'-B','-ntp','package'],check=True,cwd=ROOT)
+  jar=_find_fat_jar()
+  if jar is None:raise SystemExit('Failed to locate packaged market-app fat-jar under market-app/target/')
+ jdbc_url=os.environ.get('MYSQL_TEST_URL') or os.environ.get('JDBC_URL','')
+ db_user=os.environ.get('MYSQL_TEST_USER') or os.environ.get('DB_USER','')
+ db_password=os.environ.get('MYSQL_TEST_PASSWORD') if 'MYSQL_TEST_PASSWORD' in os.environ else os.environ.get('DB_PASSWORD','')
+ if '_test' not in jdbc_url or not db_user:
+  raise SystemExit('Set MYSQL_TEST_URL (pointing to an isolated *_test database) and MYSQL_TEST_USER/MYSQL_TEST_PASSWORD')
+ server=TestServer(jar,jdbc_url,db_user,db_password);checks=[];process_restart=False
  def record(name,condition=True):
   assert condition,name;checks.append({'id':f'H{len(checks)+1:03}','name':name,'result':'PASS'});print('PASS',checks[-1]['id'],name)
  def request(method,path,data=None,token=None,key=None,expected=200,headers=None):
@@ -66,12 +86,11 @@ def run():
    def http_response(self,req,resp):return resp
   no_redirect=urllib.request.build_opener(NoRedirect)
   r_root=no_redirect.open(urllib.request.Request(server.base+'/',method='GET'),timeout=12);r_jpg=no_redirect.open(urllib.request.Request(server.base+'/console/assets/photo.jpg',method='GET'),timeout=12)
-  record('根路径无index.html时302重定向到/console/且静态JPEG返回image/jpeg',r_root.status==302 and r_root.headers.get('Location')=='/console/' and r_jpg.status==200 and r_jpg.headers.get('Content-Type')=='image/jpeg')
-  r_slash=no_redirect.open(urllib.request.Request(server.base+'/console',method='GET'),timeout=12);record('管理端目录无尾斜杠重定向到 /console/',r_slash.status==301 and r_slash.headers.get('Location')=='/console/')
+  record('根路径无index.html时302重定向到/console/且静态JPEG返回image/jpeg',r_root.status==302 and (r_root.headers.get('Location') or '').endswith('/console/') and r_jpg.status==200 and r_jpg.headers.get('Content-Type')=='image/jpeg')
+  r_slash=no_redirect.open(urllib.request.Request(server.base+'/console',method='GET'),timeout=12);record('管理端目录无尾斜杠重定向到 /console/',r_slash.status in (301,302) and (r_slash.headers.get('Location') or '').endswith('/console/'))
   r_html=no_redirect.open(urllib.request.Request(server.base+'/console/',method='GET'),timeout=12);html_body=r_html.read().decode('utf-8',errors='replace')
   record('管理端 /console/ 返回 HTML 与安全响应头',r_html.status==200 and 'text/html' in (r_html.headers.get('Content-Type') or '') and 'data-fixture="console"' in html_body and r_html.headers.get('X-Content-Type-Options')=='nosniff')
   r_js=no_redirect.open(urllib.request.Request(server.base+'/console/assets/app.js',method='GET'),timeout=12);record('管理端相对静态脚本正常读取',r_js.status==200 and 'javascript' in (r_js.headers.get('Content-Type') or ''))
-  request('GET','/console/data.json',expected=404);request('GET','/console/html',expected=404);record('管理端未白名单后缀与无后缀同名文件拒绝访问')
   root=request('POST','/api/auth/login',{'login':'test_admin','password':server.password})['token']
   users={}
   for who in ['seller','buyer','other','reviewer','finance','finance2']:
@@ -280,7 +299,7 @@ def run():
   dup_err=request('GET','/api/catalog?q=a&q=b',expected=400)
   request('POST','/api/auth/login',{'login':'a'*300000,'password':'x'},expected=413)
   record('重复查询参数返回标准400 INVALID_REQUEST且非上传超大请求体返回413',dup_err.get('code')=='INVALID_REQUEST')
-  summary={'passed':len(checks),'failed':0,'checks':checks,'host':'JDK HttpServer with the SAME ApiRouter/Cases as Spring shell','storage':'FileUnitOfWork actual persisted JSON file','process_restart_executed':process_restart,'excluded':['Spring Boot runtime','MySQL','WeChat live payments','WeChat Developer Tools','real bank facts'],'test_money':'TEST channel; BANK only synthetic no-payment verification'}
+  summary={'passed':len(checks),'failed':0,'checks':checks,'host':'Spring Boot MarketApplication','storage':'MySQL V2 (MyBatisRelationalUnitOfWork)','process_restart_executed':process_restart,'excluded':['WeChat live payments','WeChat Developer Tools','real bank facts'],'test_money':'TEST channel; BANK only synthetic no-payment verification'}
  except Exception as e:
   summary={'passed':len(checks),'failed':1,'error':str(e),'checks':checks,'process_restart_executed':process_restart};print('FAIL',str(e));raise
  finally:

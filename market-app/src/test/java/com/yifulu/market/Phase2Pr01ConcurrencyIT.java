@@ -5,6 +5,7 @@ import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
+import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.IdentityCases;
@@ -94,15 +95,20 @@ class Phase2Pr01ConcurrencyIT {
         try (Connection adminConn = DriverManager.getConnection(baseJdbcUrl, user, password)) {
             recreateDatabase(adminConn, testDb);
             try (HikariDataSource rawPool = pool(testJdbcUrl, user, password)) {
-                MarketFlywayMigrator.migrate(rawPool, DiagnosticLogPort.NOOP, "classpath:db/migration");
+                MarketFlywayMigrator.migrateRelationalV2(rawPool, DiagnosticLogPort.NOOP, "classpath:db/migration-v2");
                 DataSource barrierDs = wrapWechatClaimBarrier(rawPool, watchWechatClaim, wechatClaimBarrier);
 
                 String adminLogin = "pr01_admin_" + suffix;
                 String adminPass = "Pr01#StrongAdminPass_2026!";
+                var env = runtimeEnv(testJdbcUrl, user, password, dataDir, adminLogin, adminPass);
 
                 try (var rt = new RuntimeWiring(
-                        runtimeEnv(testJdbcUrl, user, password, dataDir, adminLogin, adminPass),
-                        barrierDs)) {
+                        env,
+                        barrierDs,
+                        null,
+                        null,
+                        RelationalEngineFactory.createUnitOfWork(barrierDs, env),
+                        null)) {
                     var adminAuth = rt.identity.login(adminLogin, adminPass);
                     var sellerAuth = rt.identity.register("pr01_seller_" + suffix, USER_PASS);
                     var reviewerAuth = rt.identity.register("pr01_reviewer_" + suffix, USER_PASS);
@@ -402,7 +408,7 @@ class Phase2Pr01ConcurrencyIT {
             String bootstrapPassword) {
         var env = new LinkedHashMap<String, String>();
         env.put("LIVE_MODE", "false");
-        env.put("STORE_BACKEND", "mysql");
+        env.put("STORE_BACKEND", "mysql-v2");
         env.put("JDBC_URL", jdbcUrl);
         env.put("DB_USER", user);
         env.put("DB_PASSWORD", password == null ? "" : password);
@@ -418,7 +424,7 @@ class Phase2Pr01ConcurrencyIT {
 
     private static HikariDataSource pool(String url, String user, String password) {
         var cfg = new HikariConfig();
-        cfg.setJdbcUrl(url);
+        cfg.setJdbcUrl(RelationalEngineFactory.ensureUtcJdbcUrl(url));
         cfg.setUsername(user);
         cfg.setPassword(password);
         cfg.setMaximumPoolSize(16);

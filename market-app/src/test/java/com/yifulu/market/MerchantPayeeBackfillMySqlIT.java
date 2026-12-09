@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
+import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.cases.ActorAuthorization;
 import com.yifulu.market.cases.AuthorizationCases;
 import com.yifulu.market.cases.CaseRuntime;
@@ -30,8 +31,6 @@ import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
-import com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork;
-import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -123,13 +122,11 @@ class MerchantPayeeBackfillMySqlIT {
     void mysqlBackfillsLegacyActiveAndSuspendedMerchantsWithoutUniqueClaimIdempotently() throws Exception {
         withEphemeralDatabase((url, user, password, suffix) -> {
             var codec = new RecordJsonCodec();
-            var cipher = AggregateEnvelopeCipher.fromDerivedSecret(TEST_SECRET, codec, false);
             Actor reviewer = new Actor("usr_mysql_rev_" + suffix);
             Actor applicant = new Actor("usr_mysql_app_" + suffix);
 
             try (var pool = pool(url, user, password, 4);
-                    var uow = new JdbcUnitOfWork(pool, codec, cipher)) {
-                uow.prepareCatalog();
+                    var uow = RelationalEngineFactory.createUnitOfWork(pool, v2Env())) {
                 seedLegacyMerchant(
                         uow, "mer_sql_active", "usr_sql_act", MerchantState.ACTIVE,
                         "mysql-legacy-active-acct", SellerType.SELF_OPERATED);
@@ -194,14 +191,12 @@ class MerchantPayeeBackfillMySqlIT {
             throws Exception {
         withEphemeralDatabase((url, user, password, suffix) -> {
             var codec = new RecordJsonCodec();
-            var cipher = AggregateEnvelopeCipher.fromDerivedSecret(TEST_SECRET, codec, false);
             Actor reviewer = new Actor("usr_mysql_dup_rev_" + suffix);
             Actor appOk = new Actor("usr_mysql_dup_ok_" + suffix);
             Actor appBlocked = new Actor("usr_mysql_dup_blk_" + suffix);
 
             try (var pool = pool(url, user, password, 4);
-                    var uow = new JdbcUnitOfWork(pool, codec, cipher)) {
-                uow.prepareCatalog();
+                    var uow = RelationalEngineFactory.createUnitOfWork(pool, v2Env())) {
                 seedLegacyMerchant(
                         uow, "mer_sql_dup_b", "usr_sql_db", MerchantState.ACTIVE,
                         "mysql-shared-dup-9001", SellerType.SELF_OPERATED);
@@ -264,7 +259,6 @@ class MerchantPayeeBackfillMySqlIT {
     void mysqlMultiConnectionConcurrentReviewMerchantAndBackfillContentionAllowsSingleWinner() throws Exception {
         withEphemeralDatabase((url, user, password, suffix) -> {
             var codec = new RecordJsonCodec();
-            var cipher = AggregateEnvelopeCipher.fromDerivedSecret(TEST_SECRET, codec, false);
             Actor reviewerOne = new Actor("usr_sql_race_rev1_" + suffix);
             Actor reviewerTwo = new Actor("usr_sql_race_rev2_" + suffix);
             Actor appBfRace = new Actor("usr_sql_app_bf_" + suffix);
@@ -273,8 +267,7 @@ class MerchantPayeeBackfillMySqlIT {
 
             ExecutorService threads = Executors.newFixedThreadPool(2);
             try (var pool = pool(url, user, password, 6);
-                    var uow = new JdbcUnitOfWork(pool, codec, cipher)) {
-                uow.prepareCatalog();
+                    var uow = RelationalEngineFactory.createUnitOfWork(pool, v2Env())) {
                 seedLegacyMerchant(
                         uow, "mer_sql_race_legacy", "usr_sql_rl1", MerchantState.ACTIVE,
                         "mysql-race-legacy-payee", SellerType.SELF_OPERATED);
@@ -530,7 +523,7 @@ class MerchantPayeeBackfillMySqlIT {
             }
             try {
                 try (var initPool = pool(ephemeralUrl, user, password, 2)) {
-                    MarketFlywayMigrator.migrate(initPool, DiagnosticLogPort.NOOP, "classpath:db/migration");
+                    MarketFlywayMigrator.migrateRelationalV2(initPool, DiagnosticLogPort.NOOP, "classpath:db/migration-v2");
                 }
                 action.run(ephemeralUrl, user, password, suffix);
             } finally {
@@ -541,9 +534,16 @@ class MerchantPayeeBackfillMySqlIT {
         }
     }
 
+    private static Map<String, String> v2Env() {
+        return Map.of(
+                "LIVE_MODE", "false",
+                "STORE_BACKEND", RelationalEngineFactory.STORE_BACKEND_MYSQL_V2,
+                "PICKUP_SECRET", TEST_SECRET);
+    }
+
     private static HikariDataSource pool(String jdbcUrl, String user, String password, int maxPoolSize) {
         var config = new HikariConfig();
-        config.setJdbcUrl(jdbcUrl);
+        config.setJdbcUrl(RelationalEngineFactory.ensureUtcJdbcUrl(jdbcUrl));
         config.setUsername(user);
         config.setPassword(password);
         config.setMaximumPoolSize(maxPoolSize);

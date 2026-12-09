@@ -9,6 +9,7 @@ import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.operations.model.aggregate.*;
 import com.yifulu.market.domain.payment.model.aggregate.*;
+import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 
 import java.time.Instant;
 import java.nio.file.Path;
@@ -283,7 +284,8 @@ public class JobCursorRecoveryTest {
             }
         };
         try (var rt = new RuntimeWiring(Map.of("DATA_DIR", dir, "PICKUP_SECRET",
-                "synthetic-only-for-job-verification-0001", "DISK_MIN_FREE_BYTES", "0"), null, port)) {
+                "synthetic-only-for-job-verification-0001", "DISK_MIN_FREE_BYTES", "0"), null, port, null,
+                new MemoryUnitOfWork(), null)) {
             var uow = RuntimeWiring.class.getDeclaredField("uow");
             uow.setAccessible(true);
             var f = new Fixture((CatalogUnitOfWork) uow.get(rt));

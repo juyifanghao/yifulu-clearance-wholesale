@@ -60,28 +60,33 @@ public class MarketConfiguration {
 
     @Bean(destroyMethod = "close")
     RuntimeWiring runtime(Environment springEnv, ObjectProvider<WechatShippingPort> shippingPortOverride,
+            ObjectProvider<CatalogUnitOfWork> uowOverrideProvider,
             DiagnosticLogPort diagnosticLogPort) {
         Map<String, String> env = resolveEnvironment(springEnv);
-        String backend = env.getOrDefault("STORE_BACKEND", "file");
+        String backend = env.getOrDefault("STORE_BACKEND", RelationalEngineFactory.STORE_BACKEND_MYSQL_V2);
         boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
-        boolean mysqlLegacy = "mysql".equals(backend);
-        boolean mysqlV2 = RelationalEngineFactory.STORE_BACKEND_MYSQL_V2.equals(backend);
+        if (!RelationalEngineFactory.STORE_BACKEND_MYSQL_V2.equals(backend)) {
+            throw new IllegalArgumentException(
+                    "Unsupported STORE_BACKEND: " + backend + " (only mysql-v2 is supported)");
+        }
         HikariDataSource pool = null;
-        CatalogUnitOfWork uowOverride = null;
+        CatalogUnitOfWork uowOverride = uowOverrideProvider.getIfAvailable();
+        boolean ownsUow = (uowOverride == null);
+        if (!ownsUow && live) {
+            throw new IllegalStateException("Custom CatalogUnitOfWork override is forbidden when LIVE_MODE=true");
+        }
         try {
-            if (mysqlLegacy || mysqlV2) {
-                pool = buildHikariPool(env, mysqlV2);
+            if (ownsUow) {
+                pool = buildHikariPool(env);
                 MarketFlywayMigrator.migrateIfEnabled(pool, env, diagnosticLogPort);
-                if (mysqlV2) {
-                    uowOverride = RelationalEngineFactory.createUnitOfWork(pool, env);
-                }
+                uowOverride = RelationalEngineFactory.createUnitOfWork(pool, env);
             }
             BlobPort blobStoreOverride = RelationalEngineFactory.resolveBlobPort(env, live);
             return new RuntimeWiring(
                     env, pool, shippingPortOverride.getIfAvailable(), diagnosticLogPort, uowOverride,
                     blobStoreOverride);
         } catch (RuntimeException | Error ex) {
-            if (uowOverride != null) {
+            if (ownsUow && uowOverride != null) {
                 try {
                     uowOverride.close();
                 } catch (RuntimeException closeEx) {
@@ -94,13 +99,12 @@ public class MarketConfiguration {
         }
     }
 
-    private static HikariDataSource buildHikariPool(Map<String, String> env, boolean ensureUtcTimezone) {
+    private static HikariDataSource buildHikariPool(Map<String, String> env) {
         var cfg = new HikariConfig();
-        String jdbcUrl = required(env, "JDBC_URL");
-        cfg.setJdbcUrl(ensureUtcTimezone ? RelationalEngineFactory.ensureUtcJdbcUrl(jdbcUrl) : jdbcUrl);
+        cfg.setJdbcUrl(RelationalEngineFactory.ensureUtcJdbcUrl(required(env, "JDBC_URL")));
         cfg.setUsername(required(env, "DB_USER"));
         cfg.setPassword(required(env, "DB_PASSWORD"));
-        cfg.setPoolName(ensureUtcTimezone ? "yifulu-relational-v2-hikari" : "yifulu-clearance-wholesale-hikari");
+        cfg.setPoolName("yifulu-relational-v2-hikari");
         cfg.setMaximumPoolSize(Integer.parseInt(env.getOrDefault("DB_POOL_MAX", "20")));
         cfg.setMinimumIdle(Integer.parseInt(env.getOrDefault("DB_POOL_MIN_IDLE", "4")));
         cfg.setConnectionTimeout(Long.parseLong(env.getOrDefault("DB_CONN_TIMEOUT_MS", "5000")));

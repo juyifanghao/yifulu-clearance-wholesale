@@ -34,8 +34,6 @@ import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.shared.UnitOfWork;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.logging.StructuredJsonLogger;
-import com.yifulu.market.infrastructure.persistence.FileUnitOfWork;
-import com.yifulu.market.infrastructure.persistence.JdbcUnitOfWork;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
@@ -92,10 +90,11 @@ public final class RuntimeWiring implements AutoCloseable {
     public RuntimeWiring(Map<String, String> env, DataSource mysqlPool, WechatShippingPort shippingPortOverride,
             DiagnosticLogPort logOverride, CatalogUnitOfWork uowOverride, BlobPort blobStoreOverride) {
         boolean live = Boolean.parseBoolean(env.getOrDefault("LIVE_MODE", "false"));
-        String backend = env.getOrDefault("STORE_BACKEND", "file");
+        String backend = env.getOrDefault("STORE_BACKEND", "mysql-v2");
         boolean wechatSimulator = wechatPaySimulatorEnabled(env, live);
-        if (live && !backend.equals("mysql") && !backend.equals("mysql-v2"))
-            throw new IllegalArgumentException("Production requires MySQL, not local snapshot storage");
+        if (!"mysql-v2".equals(backend))
+            throw new IllegalArgumentException(
+                    "Unsupported STORE_BACKEND: " + backend + " (only mysql-v2 is supported)");
         String secret = env.get("PICKUP_SECRET");
         if (secret == null || secret.length() < 32)
             throw new IllegalArgumentException("Set PICKUP_SECRET (32+ random characters)");
@@ -106,12 +105,10 @@ public final class RuntimeWiring implements AutoCloseable {
         var security = new SecurityAdapter(secret);
         var envelopeCipher = AggregateEnvelopeCipher.fromEnvironment(env, live, secret, codec);
         Path dataDir = Path.of(env.getOrDefault("DATA_DIR", "./runtime-data"));
-        uow = resolveUnitOfWork(backend, env, mysqlPool, dataDir, codec, envelopeCipher, uowOverride);
-        this.activePiiKeyId = uowOverride != null ? uow.activeEncryptionKeyId() : envelopeCipher.activeKeyId();
+        uow = resolveUnitOfWork(uowOverride);
+        this.activePiiKeyId = uow.activeEncryptionKeyId();
         try {
             verifyPiiPlaintextGate(envelopeCipher);
-            if (uow instanceof JdbcUnitOfWork jdbc)
-                jdbc.prepareCatalog();
             var settings = buildSettings(env, live);
             support = new CaseSupport(uow, codec, security, clock, settings, this.log);
             var authorization = new AuthorizationCases(support, support, support, support);
@@ -301,22 +298,12 @@ public final class RuntimeWiring implements AutoCloseable {
     public UnitOfWork.PiiEncryptionStatus piiEncryptionStatus() {
         return uow.piiEncryptionStatus();
     }
-    private static CatalogUnitOfWork resolveUnitOfWork(String backend, Map<String, String> env, DataSource mysqlPool,
-            Path dataDir, RecordJsonCodec codec, AggregateEnvelopeCipher envelopeCipher,
-            CatalogUnitOfWork uowOverride) {
+    private static CatalogUnitOfWork resolveUnitOfWork(CatalogUnitOfWork uowOverride) {
         if (uowOverride != null) {
             return uowOverride;
         }
-        if (backend.equals("mysql")) {
-            return mysqlPool != null
-                    ? new JdbcUnitOfWork(mysqlPool, codec, envelopeCipher)
-                    : new JdbcUnitOfWork(required(env, "JDBC_URL"), required(env, "DB_USER"),
-                            required(env, "DB_PASSWORD"), codec, envelopeCipher);
-        }
-        if (backend.equals("file")) {
-            return new FileUnitOfWork(dataDir.resolve("local-database.json"), codec, envelopeCipher);
-        }
-        throw new IllegalArgumentException("Unknown STORE_BACKEND");
+        throw new IllegalArgumentException(
+                "STORE_BACKEND=mysql-v2 requires a relational CatalogUnitOfWork (boot via MarketApplication / RelationalEngineFactory)");
     }
     private static String required(Map<String, String> env, String key) {
         String v = env.get(key);

@@ -38,6 +38,16 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork {
         claims = nextClaims;
         updatedAt = nextUpdatedAt;
     }
+    /** Test-only helper for hydrating historical snapshots with arbitrary persisted versions. */
+    public synchronized void loadSnapshot(Aggregate aggregate) {
+        String key = AggregateTypes.name(aggregate.getClass()) + ":" + aggregate.id();
+        data.put(key, aggregate);
+        updatedAt.put(key, nextUpdatedSeq());
+    }
+    /** Test-only helper for hydrating historical unique claims. */
+    public synchronized void loadClaim(String namespace, String key, String ownerId) {
+        claims.put(namespace + ":" + key, ownerId);
+    }
     @Override
     public synchronized <T> T transact(Function<Repository, T> work) {
         var next = new HashMap<>(data);
