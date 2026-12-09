@@ -697,7 +697,7 @@ async function checkJsonFallbacks(checker, kind, nodeFlags) {
 
 function inspect(file, source, kind, walk) {
   const ancestors = [];
-  const checkDictionaries = /^(services|pages)\//.test(file);
+  const checkDictionaries = /^(services|queries|pages)\//.test(file);
   function visit(node) {
     inspectApiBoundary(file, node, ancestors, kind);
     inspectCanonicalDeclaration(file, node, kind);
@@ -823,10 +823,11 @@ function checkCycles(label, runtimeOnly) {
 
 for (const file of files) {
   let forbidden;
-  if (file.startsWith("services/")) forbidden = /^(app|components|pages|hooks)\//;
+  if (file.startsWith("services/")) forbidden = /^(app|components|pages|hooks|queries)\//;
+  else if (file.startsWith("queries/")) forbidden = /^(app|components|pages)\//;
   else if (file.startsWith("hooks/")) forbidden = /^(app|components|pages)\//;
-  else if (/^(utils|constants|domain)\//.test(file)) forbidden = /^(app|services|components|pages|hooks)\//;
-  else if (baseUI.has(file)) forbidden = /^(app|services|pages|hooks)\//;
+  else if (/^(utils|constants|domain)\//.test(file)) forbidden = /^(app|services|queries|components|pages|hooks)\//;
+  else if (baseUI.has(file)) forbidden = /^(app|services|queries|pages|hooks)\//;
   else continue;
 
   // Follow barrels and helpers as well as direct imports. Report a shortest path.

@@ -1,6 +1,11 @@
 import { createElement, lazy } from "react";
 
 /** 集中声明各工作台与业务页面的 React.lazy 懒加载分包入口 */
+export const ConsoleThemeProvider = lazy(() =>
+  import("../components/theme/ConsoleThemeProvider").then((m) => ({
+    default: m.ConsoleThemeProvider,
+  })),
+);
 export const PlatformDashboard = lazy(() =>
   import("../pages/Dashboards").then((m) => ({ default: m.PlatformDashboard })),
 );
