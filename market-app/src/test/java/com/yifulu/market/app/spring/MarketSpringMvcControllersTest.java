@@ -2,6 +2,7 @@ package com.yifulu.market.app.spring;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -19,16 +20,29 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.trigger.CommandCatalog;
+import com.yifulu.market.trigger.http.AfterSalesCommandController;
 import com.yifulu.market.trigger.http.AuthController;
-import com.yifulu.market.trigger.http.CommandController;
+import com.yifulu.market.trigger.http.CommandEndpoint;
+import com.yifulu.market.trigger.http.CommerceCommandController;
+import com.yifulu.market.trigger.http.FulfillmentCommandController;
+import com.yifulu.market.trigger.http.GovernanceCommandController;
+import com.yifulu.market.trigger.http.InvoiceCommandController;
+import com.yifulu.market.trigger.http.ListingCommandController;
+import com.yifulu.market.trigger.http.MerchantCommandController;
+import com.yifulu.market.trigger.http.PaymentCommandController;
 import com.yifulu.market.trigger.http.PlatformOpsController;
 import com.yifulu.market.trigger.http.PublicCatalogController;
 import com.yifulu.market.trigger.http.QueryResourceController;
+import com.yifulu.market.trigger.http.StrictRecordJsonHttpMessageConverter;
+import com.yifulu.market.trigger.http.SupplierCommandController;
 import com.yifulu.market.trigger.http.WechatLogisticsController;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
@@ -43,12 +57,16 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 /**
- * 原生 Spring MVC {@code @RestController} 路由与预检过滤链 MockMvc 验证：
- * 证明不存在 {@code /api/**} 兜底映射，全部核心路由由对应领域控制器直接分发，
- * 且完整保持 JSON 信封、错误码、幂等回放、二进制流与预检拒绝契约。
+ * 原生 Spring MVC 14 个领域 {@code @RestController}（117 条显式强类型端点）与预检过滤链 MockMvc 验证：
+ * 证明不存在 {@code /api/**} 兜底映射与 {@code /api/commands/{commandName}} 通配壳，
+ * 全部 80 条写命令与 37 条专用路由由 14 个强类型控制器直接分发，
+ * 且完整保持 JSON 信封、严格 JSON 边界错误码、双类型命令错误序、幂等回放、二进制/CSV/204 透传与零字节预检契约。
  */
 @SpringBootTest(classes = {MarketApplication.class, MarketSpringMvcControllersTest.TestConfig.class})
 @AutoConfigureMockMvc
@@ -56,6 +74,61 @@ class MarketSpringMvcControllersTest {
     private static final Path TEST_ROOT = initTestRoot();
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String PNG_1X1_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII=";
+
+    private static final Set<String> DEDICATED_API_PATTERNS = Set.of(
+            "/api/health",
+            "/api/categories",
+            "/api/catalog",
+            "/api/catalog/{listingId}",
+            "/api/shops/{merchantId}",
+            "/api/shops/{merchantId}/logo",
+            "/api/media/{listingId}/{evidenceId}",
+            "/api/auth/register",
+            "/api/auth/login",
+            "/api/auth/wechat",
+            "/api/auth/logout",
+            "/api/me",
+            "/api/dashboard",
+            "/api/cart",
+            "/api/command-receipts",
+            "/api/query",
+            "/api/reports/supplier-reconciliation",
+            "/api/resources/{view}/{id}",
+            "/api/orders/{orderId}/aftersales-pools",
+            "/api/order-media/{orderId}/{evidenceId}",
+            "/api/evidence/{id}",
+            "/api/wechat/notify/{accountKey}",
+            "/api/wechat/simulator/pay",
+            "/api/wechat/prepay",
+            "/api/wechat/query",
+            "/api/wechat/close",
+            "/api/wechat/refund",
+            "/api/wechat/refund-abnormal-resolve",
+            "/api/supplier-api/shipments",
+            "/api/suppliers/{supplierId}/api-key",
+            "/api/pickup-code/lookup",
+            "/api/pickup-code/{shipmentId}",
+            "/api/shipments/{shipmentId}/tracking",
+            "/api/waybills/issue",
+            "/api/admin/run-jobs",
+            "/api/admin/pii-encryption-status",
+            "/api/admin/reencrypt-pii");
+
+    private static final Set<Class<?>> EXPECTED_14_CONTROLLERS = Set.of(
+            AuthController.class,
+            PublicCatalogController.class,
+            QueryResourceController.class,
+            WechatLogisticsController.class,
+            PlatformOpsController.class,
+            MerchantCommandController.class,
+            SupplierCommandController.class,
+            ListingCommandController.class,
+            CommerceCommandController.class,
+            PaymentCommandController.class,
+            FulfillmentCommandController.class,
+            AfterSalesCommandController.class,
+            GovernanceCommandController.class,
+            InvoiceCommandController.class);
 
     private static Path initTestRoot() {
         try {
@@ -74,6 +147,7 @@ class MarketSpringMvcControllersTest {
         registry.add("PICKUP_SECRET", () -> "spring-mvc-mock-test-pickup-secret-0123456789abcdef");
         registry.add("BOOTSTRAP_ADMIN_LOGIN", () -> "");
         registry.add("TEST_PAYMENTS_ENABLED", () -> "true");
+        registry.add("BANK_TRANSFER_ENABLED", () -> "false");
         registry.add("WECHAT_PAY_ENABLED", () -> "false");
         registry.add("WECHAT_PAY_SIMULATOR_ENABLED", () -> "false");
         registry.add("market.jobs.delay", () -> "3600000");
@@ -94,83 +168,97 @@ class MarketSpringMvcControllersTest {
     RuntimeWiring runtime;
 
     @Autowired
+    CommandCatalog commandCatalog;
+
+    @Autowired
     @Qualifier("requestMappingHandlerMapping")
     RequestMappingHandlerMapping handlerMapping;
 
+    @Autowired
+    RequestMappingHandlerAdapter handlerAdapter;
+
     @Test
-    void handlerMappingContainsExplicitDomainControllersAndZeroApiCatchAll() {
-        Set<String> registeredPatterns = handlerMapping.getHandlerMethods().keySet().stream()
+    void handlerMappingRegistersAll117ExplicitEndpointsAcross14ControllersWithZeroWildcardAndCorrectMvcConfig() {
+        // 1. 验证 MarketWebMvcConfig 将 StrictRecordJsonHttpMessageConverter 注册在转换器首位且无重复
+        var converters = handlerAdapter.getMessageConverters();
+        assertFalse(converters.isEmpty());
+        assertInstanceOf(StrictRecordJsonHttpMessageConverter.class, converters.get(0),
+                "StrictRecordJsonHttpMessageConverter must be first in messageConverters");
+        long strictConverterCount = converters.stream()
+                .filter(StrictRecordJsonHttpMessageConverter.class::isInstance)
+                .count();
+        assertEquals(1, strictConverterCount, "StrictRecordJsonHttpMessageConverter must not be duplicated");
+        assertTrue(handlerAdapter.getCustomArgumentResolvers() != null
+                && handlerAdapter.getCustomArgumentResolvers().stream()
+                        .anyMatch(AuthenticatedActorResolver.class::isInstance),
+                "AuthenticatedActorResolver must be registered in MVC argument resolvers");
+
+        // 2. 验证 117 条显式 /api/* 路由（37 专用 + 80 写命令）与零通配
+        Map<RequestMappingInfo, HandlerMethod> mappings = handlerMapping.getHandlerMethods();
+        Set<String> allApiPatterns = mappings.keySet().stream()
                 .flatMap(info -> info.getPatternValues().stream())
-                .collect(Collectors.toSet());
+                .filter(p -> p.equals("/api") || p.startsWith("/api/"))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
 
-        assertFalse(registeredPatterns.contains("/api/**"),
+        assertFalse(allApiPatterns.contains("/api/**"),
                 "Legacy /api/** catch-all mapping must not exist in Spring MVC");
+        assertFalse(allApiPatterns.contains("/api/commands/{commandName}"),
+                "Legacy wildcard /api/commands/{commandName} mapping must not exist in Spring MVC");
 
-        for (String requiredPattern : Set.of(
-                "/api/health",
-                "/api/categories",
-                "/api/catalog",
-                "/api/catalog/{listingId}",
-                "/api/shops/{merchantId}",
-                "/api/shops/{merchantId}/logo",
-                "/api/media/{listingId}/{evidenceId}",
-                "/api/auth/register",
-                "/api/auth/login",
-                "/api/auth/wechat",
-                "/api/auth/logout",
-                "/api/commands/{commandName}",
-                "/api/me",
-                "/api/dashboard",
-                "/api/cart",
-                "/api/command-receipts",
-                "/api/query",
-                "/api/reports/supplier-reconciliation",
-                "/api/resources/{view}/{id}",
-                "/api/orders/{orderId}/aftersales-pools",
-                "/api/order-media/{orderId}/{evidenceId}",
-                "/api/evidence/{id}",
-                "/api/wechat/notify/{accountKey}",
-                "/api/wechat/simulator/pay",
-                "/api/wechat/prepay",
-                "/api/wechat/query",
-                "/api/wechat/close",
-                "/api/wechat/refund",
-                "/api/wechat/refund-abnormal-resolve",
-                "/api/supplier-api/shipments",
-                "/api/suppliers/{supplierId}/api-key",
-                "/api/pickup-code/lookup",
-                "/api/pickup-code/{shipmentId}",
-                "/api/shipments/{shipmentId}/tracking",
-                "/api/waybills/issue",
-                "/api/admin/run-jobs",
-                "/api/admin/pii-encryption-status",
-                "/api/admin/reencrypt-pii")) {
-            assertTrue(registeredPatterns.contains(requiredPattern),
-                    "Missing explicit Spring MVC mapping: " + requiredPattern);
-        }
-
-        Set<Class<?>> controllerClasses = handlerMapping.getHandlerMethods().values().stream()
-                .map(hm -> hm.getBeanType())
+        Set<String> expectedCommandPatterns = commandCatalog.commands().stream()
+                .map(spec -> "/api/commands/" + spec.name())
                 .collect(Collectors.toSet());
-        assertTrue(controllerClasses.contains(PublicCatalogController.class));
-        assertTrue(controllerClasses.contains(AuthController.class));
-        assertTrue(controllerClasses.contains(CommandController.class));
-        assertTrue(controllerClasses.contains(QueryResourceController.class));
-        assertTrue(controllerClasses.contains(WechatLogisticsController.class));
-        assertTrue(controllerClasses.contains(PlatformOpsController.class));
+        assertEquals(80, expectedCommandPatterns.size(), "CommandCatalog must contain exactly 80 commands");
+        assertEquals(37, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 37");
+
+        Set<String> expectedAll117 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
+        expectedAll117.addAll(expectedCommandPatterns);
+        assertEquals(117, expectedAll117.size(), "Total expected explicit /api/* endpoints must be 117");
+        assertEquals(expectedAll117, allApiPatterns,
+                "Registered Spring MVC /api/* patterns must exactly match the 117 explicit endpoints");
+
+        // 3. 验证 14 个领域控制器全部注册且全部 82 条写命令端点标注 @CommandEndpoint
+        Set<Class<?>> apiControllerClasses = mappings.entrySet().stream()
+                .filter(e -> e.getKey().getPatternValues().stream()
+                        .anyMatch(p -> p.equals("/api") || p.startsWith("/api/")))
+                .map(e -> e.getValue().getBeanType())
+                .collect(Collectors.toSet());
+        assertEquals(EXPECTED_14_CONTROLLERS, apiControllerClasses,
+                "Exactly the 14 native domain @RestController classes must own /api/* routes");
+
+        Set<String> commandAnnotatedPatterns = new LinkedHashSet<>();
+        for (var entry : mappings.entrySet()) {
+            HandlerMethod hm = entry.getValue();
+            for (String pattern : entry.getKey().getPatternValues()) {
+                if (pattern.startsWith("/api/commands/")
+                        || "/api/wechat/refund-abnormal-resolve".equals(pattern)
+                        || "/api/waybills/issue".equals(pattern)) {
+                    assertTrue(hm.hasMethodAnnotation(CommandEndpoint.class),
+                            "Command write endpoint must be annotated with @CommandEndpoint: " + pattern);
+                    commandAnnotatedPatterns.add(pattern);
+                }
+            }
+        }
+        assertEquals(82, commandAnnotatedPatterns.size(),
+                "All 82 command write endpoints (80 /api/commands/* + 2 dedicated) must carry @CommandEndpoint");
     }
 
     @Test
     void nativeSpringMvcRoutesPublicAuthCommandsQueriesResourcesAdminAndWechatEndToEnd() throws Exception {
-        // 1. Public catalog & health routes -> PublicCatalogController
-        mockMvc.perform(get("/api/health").header("X-Request-Id", "req-mvc-health-1"))
+        // 1. Public catalog & health routes -> PublicCatalogController (含 bankPayee 禁用时物理缺席校验)
+        var healthRes = mockMvc.perform(get("/api/health").header("X-Request-Id", "req-mvc-health-1"))
                 .andExpect(status().isOk())
                 .andExpect(handler().handlerType(PublicCatalogController.class))
                 .andExpect(header().string("X-Request-Id", "req-mvc-health-1"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.requestId").value("req-mvc-health-1"))
-                .andExpect(jsonPath("$.data.status").value("UP"));
+                .andExpect(jsonPath("$.data.status").value("UP"))
+                .andExpect(jsonPath("$.data.bankTransfer").value(false))
+                .andExpect(jsonPath("$.data.bankPayee").doesNotExist())
+                .andReturn();
+        assertFalse(healthRes.getResponse().getContentAsString(StandardCharsets.UTF_8).contains("\"bankPayee\""),
+                "bankPayee must be physically absent when BANK_TRANSFER_ENABLED=false");
 
         mockMvc.perform(get("/api/categories").queryParam("scene", "CLEARANCE"))
                 .andExpect(status().isOk())
@@ -218,7 +306,20 @@ class MarketSpringMvcControllersTest {
                 .andExpect(handler().handlerType(QueryResourceController.class))
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 
-        // 4. Command execution + idempotency replay + resource/binary read -> CommandController & QueryResourceController
+        mockMvc.perform(get("/api/cart").header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(handler().handlerType(QueryResourceController.class))
+                .andExpect(jsonPath("$.data.ownerId").value(buyerUserId))
+                .andExpect(jsonPath("$.data.items").isArray());
+
+        mockMvc.perform(get("/api/query")
+                .queryParam("view", "orders")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(handler().handlerType(QueryResourceController.class))
+                .andExpect(jsonPath("$.data.items").isArray());
+
+        // 4. Command execution + idempotency replay + resource/binary read -> GovernanceCommandController & QueryResourceController
         String uploadBody = "{\"mediaType\":\"image/png\",\"base64\":\"" + PNG_1X1_BASE64
                 + "\",\"purpose\":\"AFTERSALES\"}";
         var uploadResult = mockMvc.perform(post("/api/commands/evidence.upload")
@@ -228,7 +329,7 @@ class MarketSpringMvcControllersTest {
                 .header("X-Request-Id", "req-mvc-cmd-001")
                 .content(uploadBody))
                 .andExpect(status().isOk())
-                .andExpect(handler().handlerType(CommandController.class))
+                .andExpect(handler().handlerType(GovernanceCommandController.class))
                 .andExpect(header().string("X-Request-Id", "req-mvc-cmd-001"))
                 .andExpect(jsonPath("$.txOutcome").value("COMMITTED"))
                 .andExpect(jsonPath("$.replayed").value(false))
@@ -243,7 +344,7 @@ class MarketSpringMvcControllersTest {
                 .header("Idempotency-Key", "idem-mvc-evidence-01")
                 .content(uploadBody))
                 .andExpect(status().isOk())
-                .andExpect(handler().handlerType(CommandController.class))
+                .andExpect(handler().handlerType(GovernanceCommandController.class))
                 .andExpect(jsonPath("$.txOutcome").value("COMMITTED"))
                 .andExpect(jsonPath("$.replayed").value(true))
                 .andExpect(jsonPath("$.data.id").value(evidenceId));
@@ -261,16 +362,75 @@ class MarketSpringMvcControllersTest {
                 .andExpect(handler().handlerType(QueryResourceController.class))
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
 
+        // 未知命令不再匹配任何通配 Controller，由 GlobalApiExceptionHandler 输出 404 + txOutcome=UNKNOWN
         mockMvc.perform(post("/api/commands/no.such.command")
                 .contentType(MediaType.APPLICATION_JSON)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken)
                 .content("{}"))
                 .andExpect(status().isNotFound())
-                .andExpect(handler().handlerType(CommandController.class))
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"))
                 .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
 
-        // 5. WeChat & Logistics routes -> WechatLogisticsController
+        // 5. Strict JSON 边界错误码 + 双类型命令错误序保真 + 已退役库存兼容命令 422 闭环
+        mockMvc.perform(post("/api/commands/order.cancel")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken)
+                .header("Idempotency-Key", "idem-strict-unknown-1")
+                .content("{\"orderId\":\"ord_1\",\"unexpectedField\":true}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(handler().handlerType(PaymentCommandController.class))
+                .andExpect(jsonPath("$.code").value("UNKNOWN_FIELD_unexpectedField"))
+                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+
+        mockMvc.perform(post("/api/commands/order.cancel")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken)
+                .header("Idempotency-Key", "idem-strict-dup-1")
+                .content("{\"orderId\":\"a\",\"orderId\":\"b\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(handler().handlerType(PaymentCommandController.class))
+                .andExpect(jsonPath("$.code").value("DUPLICATE_JSON_FIELD"))
+                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+
+        mockMvc.perform(post("/api/commands/inventory.adjust")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken)
+                .header("Idempotency-Key", "idem-strict-int-1")
+                .content("{\"stockId\":\"st_1\",\"expectedVersion\":1,\"delta\":1.5,\"reason\":\"盘点\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(handler().handlerType(ListingCommandController.class))
+                .andExpect(jsonPath("$.code").value("JSON_INTEGER_REQUIRED"))
+                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+
+        mockMvc.perform(post("/api/commands/order.cancel")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken)
+                .content(""))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("INVALID_JSON"))
+                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+
+        // 双类型命令 clearance.create 错误序保真：nested Disclosure null 字段优先报 INVALID_RECORD_Disclosure
+        String badDualClearance = """
+                {"merchantId":"mer_1","title":"清仓","category":"GENERAL","saleMode":"LOT",
+                "assets":[],"priceCents":100,"negotiable":false,
+                "disclosure":{"condition":null,"defects":"","manufactureYear":2025,"publicLocation":"杭州",
+                "images":[],"handoverTerms":"自提","afterSalesTerms":"无","policyVersion":"v1",
+                "ownershipDeclaration":"自有"},
+                "deliveryMethods":["BAD_METHOD"],"deliveryFeeCents":0,"expiresAt":"2026-12-31T00:00:00Z",
+                "fulfillmentMode":"COMPANY_WAREHOUSE","supplierId":"","supplierSkuCode":"","supplierCostCents":null}
+                """;
+        mockMvc.perform(post("/api/commands/clearance.create")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken)
+                .header("Idempotency-Key", "idem-dual-order-1")
+                .content(badDualClearance))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(handler().handlerType(ListingCommandController.class))
+                .andExpect(jsonPath("$.code").value("INVALID_RECORD_Disclosure"))
+                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
+
+        // 6. WeChat & Logistics routes -> WechatLogisticsController
         mockMvc.perform(post("/api/wechat/simulator/pay")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"paymentId\":\"pay_1\",\"outcome\":\"SUCCESS\"}"))
@@ -285,7 +445,7 @@ class MarketSpringMvcControllersTest {
                 .andExpect(handler().handlerType(WechatLogisticsController.class))
                 .andExpect(jsonPath("$.code").value("WECHAT_PAY_NOT_CONFIGURED"));
 
-        // 6. Platform Ops routes -> PlatformOpsController
+        // 7. Platform Ops & Admin routes -> PlatformOpsController & QueryResourceController (含 CSV 透传与 batchLimit 冲突)
         mockMvc.perform(get("/api/admin/pii-encryption-status")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken))
                 .andExpect(status().isForbidden())
@@ -307,7 +467,69 @@ class MarketSpringMvcControllersTest {
                 .andExpect(handler().handlerType(PlatformOpsController.class))
                 .andExpect(jsonPath("$.data.activeKeyId").isNotEmpty());
 
-        // 7. Logout invalidates token
+        mockMvc.perform(post("/api/admin/reencrypt-pii")
+                .queryParam("batchLimit", "10")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminSession.token())
+                .content("{\"batchLimit\":20}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(handler().handlerType(PlatformOpsController.class))
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+
+        mockMvc.perform(post("/api/admin/reencrypt-pii")
+                .queryParam("batchLimit", "10")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminSession.token()))
+                .andExpect(status().isOk())
+                .andExpect(handler().handlerType(PlatformOpsController.class))
+                .andExpect(jsonPath("$.data.batchLimit").value(10));
+
+        // 管理员对账报表 JSON 与 CSV 透传
+        mockMvc.perform(get("/api/reports/supplier-reconciliation")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminSession.token()))
+                .andExpect(status().isOk())
+                .andExpect(handler().handlerType(QueryResourceController.class))
+                .andExpect(jsonPath("$.data.rows").isArray());
+
+        mockMvc.perform(get("/api/reports/supplier-reconciliation")
+                .queryParam("format", "csv")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminSession.token()))
+                .andExpect(status().isOk())
+                .andExpect(handler().handlerType(QueryResourceController.class))
+                .andExpect(content().contentType("text/csv;charset=UTF-8"))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"supplier-reconciliation.csv\""));
+
+        // 管理员看板（按权限精确输出，无越权 null 字段）
+        mockMvc.perform(get("/api/dashboard")
+                .queryParam("scope", "platform")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminSession.token()))
+                .andExpect(status().isOk())
+                .andExpect(handler().handlerType(QueryResourceController.class))
+                .andExpect(jsonPath("$.data.scope").value("platform"))
+                .andExpect(jsonPath("$.data.publishedListings").doesNotExist());
+
+        // 管理员触发已退役库存兼容命令 -> 422 NO_LEGACY_STOCK_REVIEW + txOutcome=REJECTED
+        runtime.support.uow.transact(tx -> {
+            tx.save(new com.yifulu.market.domain.merchant.model.aggregate.Merchant(
+                    "mer_legacy_1", 0, buyerUserId, "历史盘点测试商家", "qual-legacy", Set.of("GENERAL"),
+                    Map.of(), "ACTIVE", "审批通过", "payee_legacy", false,
+                    com.yifulu.market.domain.shared.model.valobj.SellerType.MERCHANT), -1);
+            tx.save(new com.yifulu.market.domain.inventory.model.aggregate.InventoryItem(
+                    "st_legacy", 0, "mer_legacy_1", 10, 0, 0, true, 0, 0), -1);
+            return null;
+        });
+        mockMvc.perform(post("/api/commands/inventory.recordLegacyStocktake")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminSession.token())
+                .header("Idempotency-Key", "idem-legacy-stocktake-1")
+                .content(
+                        "{\"stockId\":\"st_legacy\",\"expectedVersion\":0,\"countedOnHand\":1,\"physicalEvidenceId\":\"\",\"reason\":\"legacy\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(handler().handlerType(ListingCommandController.class))
+                .andExpect(jsonPath("$.code").value("NO_LEGACY_STOCK_REVIEW"))
+                .andExpect(jsonPath("$.txOutcome").value("REJECTED"));
+
+        // 8. Logout invalidates token
         mockMvc.perform(post("/api/auth/logout")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken))
                 .andExpect(status().isOk())
@@ -334,7 +556,7 @@ class MarketSpringMvcControllersTest {
                 .andExpect(header().string("X-Request-Id", "req-mvc-413-001"))
                 .andExpect(jsonPath("$.code").value("REQUEST_TOO_LARGE"));
 
-        // 2. Unauthenticated evidence.upload with large Content-Length -> 401 UNAUTHORIZED + Connection: close
+        // 2. Unauthenticated evidence.upload with large Content-Length -> 401 UNAUTHORIZED + Connection: close + txOutcome
         mockMvc.perform(post("/api/commands/evidence.upload")
                 .contentType(MediaType.APPLICATION_JSON)
                 .header(HttpHeaders.CONTENT_LENGTH, "1000000")
@@ -342,7 +564,8 @@ class MarketSpringMvcControllersTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().string(HttpHeaders.CONNECTION, "close"))
                 .andExpect(header().string("X-Request-Id", "req-mvc-401-001"))
-                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+                .andExpect(jsonPath("$.txOutcome").value("UNKNOWN"));
 
         // 3. Duplicate query parameter -> 400 INVALID_REQUEST + Connection: close
         mockMvc.perform(get("/api/catalog?category=GENERAL&category=EQUIPMENT")
@@ -384,5 +607,108 @@ class MarketSpringMvcControllersTest {
         }
         assertEquals(429, lastStatus, "Expected 429 RATE_LIMITED after repeated failed logins, lastBody=" + lastBody);
         assertTrue(lastBody.contains("\"code\":\"RATE_LIMITED\""), lastBody);
+    }
+
+    @Test
+    void wechatNotifyPassesVerbatimRawBodyAndReturns204NoContentWithoutEnvelope() throws Exception {
+        var capturedRawBody = new java.util.concurrent.atomic.AtomicReference<String>();
+        var capturedAccountKey = new java.util.concurrent.atomic.AtomicReference<String>();
+        var capturedSignature = new java.util.concurrent.atomic.AtomicReference<String>();
+        com.yifulu.market.domain.payment.adapter.port.WechatPayPort stubPort = new com.yifulu.market.domain.payment.adapter.port.WechatPayPort() {
+            @Override
+            public boolean configured(String merchantId, String payeeRef) {
+                return true;
+            }
+
+            @Override
+            public Prepay prepay(PayRequest request) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public PaymentFact query(String merchantId, String payeeRef, String outTradeNo) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void close(String merchantId, String payeeRef, String outTradeNo) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public RefundFact refund(RefundRequest request) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public RefundFact queryRefund(String merchantId, String payeeRef, String outRefundNo) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Notification notification(String accountKey, Map<String, String> headers, String rawBody) {
+                capturedAccountKey.set(accountKey);
+                capturedSignature.set(headers.get("wechatpay-signature"));
+                capturedRawBody.set(rawBody);
+                return new Notification("evt_204", "OTHER", null, null);
+            }
+        };
+
+        var wechatCases = new com.yifulu.market.cases.WechatPaymentCases(
+                runtime.support.kernel(),
+                runtime.support.authorization(),
+                runtime.support.journal(),
+                runtime.support.runtime(),
+                new com.yifulu.market.cases.PaymentCases(
+                        runtime.support.kernel(),
+                        runtime.support.authorization(),
+                        runtime.support.journal(),
+                        runtime.support.runtime(),
+                        stubPort,
+                        com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository::new),
+                new com.yifulu.market.cases.AfterSalesCases(
+                        runtime.support.kernel(),
+                        runtime.support.authorization(),
+                        runtime.support.journal(),
+                        runtime.support.runtime(),
+                        com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository::new),
+                stubPort);
+        var controller = new WechatLogisticsController(
+                runtime.support.authorization(),
+                runtime.support.runtime(),
+                runtime.identity,
+                new com.yifulu.market.cases.FulfillmentCases(
+                        runtime.support.kernel(),
+                        runtime.support.authorization(),
+                        runtime.support.journal(),
+                        runtime.support.runtime(),
+                        com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository::new),
+                new com.yifulu.market.cases.SupplierCases(runtime.support),
+                new com.yifulu.market.trigger.ApiRateLimiters(runtime.support.runtime().clock()),
+                java.util.Optional.of(wechatCases),
+                java.util.Optional.empty());
+        MockMvc standalone = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .setMessageConverters(
+                        new StrictRecordJsonHttpMessageConverter(runtime.support.runtime().codec()),
+                        new org.springframework.http.converter.StringHttpMessageConverter(StandardCharsets.UTF_8))
+                .setControllerAdvice(
+                        new CommandOutcomeResponseBodyAdvice(),
+                        new com.yifulu.market.trigger.http.GlobalApiExceptionHandler(runtime.support.runtime()))
+                .build();
+
+        String rawVerbatim = "{  \"id\" : \"evt_raw_sig_1\" ,\n \"resource\" : { \"ciphertext\" : \"abc==\" } }";
+        var res = standalone.perform(post("/api/wechat/notify/mch_live_1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("Wechatpay-Signature", "sig-verify-001")
+                .content(rawVerbatim))
+                .andExpect(status().isNoContent())
+                .andReturn();
+
+        assertEquals("", res.getResponse().getContentAsString(StandardCharsets.UTF_8),
+                "204 No Content response must NOT be wrapped into JSON envelope");
+        assertEquals("mch_live_1", capturedAccountKey.get());
+        assertEquals("sig-verify-001", capturedSignature.get());
+        assertEquals(rawVerbatim, capturedRawBody.get(),
+                "WeChat notify raw body must arrive verbatim for signature verification");
     }
 }

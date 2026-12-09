@@ -16,32 +16,32 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 
-final class CommandRequestMapper {
+public final class CommandRequestMapper {
     private CommandRequestMapper() {
     }
 
-    static Commands.MerchantReview from(CommandRequests.MerchantReviewRequestDTO r) {
+    public static Commands.MerchantReview from(CommandRequests.MerchantReviewRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.MerchantReview(r.merchantId(), r.approve(), r.reason(), r.payeeRef(),
                 enumValue(SellerType.class, r.sellerType()));
     }
 
-    static Commands.MerchantSellerTypeChange from(CommandRequests.MerchantSellerTypeChangeRequestDTO r) {
+    public static Commands.MerchantSellerTypeChange from(CommandRequests.MerchantSellerTypeChangeRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.MerchantSellerTypeChange(r.merchantId(), enumValue(SellerType.class, r.sellerType()),
                 r.reason());
     }
 
-    static Commands.CategorySave from(CommandRequests.CategorySaveRequestDTO r) {
+    public static Commands.CategorySave from(CommandRequests.CategorySaveRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.CategorySave(r.code(), r.name(), r.parentCode(), enumValues(MarketScene.class, r.scenes()),
                 r.sortOrder(), r.enabled());
     }
 
-    static Commands.ClearanceCreate from(CommandRequests.ClearanceCreateRequestDTO r) {
+    public static Commands.ClearanceCreate from(CommandRequests.ClearanceCreateRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.ClearanceCreate(r.merchantId(), r.title(), r.category(), r.saleMode(),
@@ -51,7 +51,7 @@ final class CommandRequestMapper {
                 r.supplierCostCents());
     }
 
-    static Commands.ClearanceRevise from(CommandRequests.ClearanceReviseRequestDTO r) {
+    public static Commands.ClearanceRevise from(CommandRequests.ClearanceReviseRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.ClearanceRevise(r.lotId(), r.expectedVersion(), r.title(), r.priceCents(), r.negotiable(),
@@ -60,7 +60,7 @@ final class CommandRequestMapper {
                 r.supplierSkuCode(), r.supplierCostCents());
     }
 
-    static Commands.WholesaleCreate from(CommandRequests.WholesaleCreateRequestDTO r) {
+    public static Commands.WholesaleCreate from(CommandRequests.WholesaleCreateRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.WholesaleCreate(r.merchantId(), r.spuId(), r.skuCode(), r.title(), r.category(), r.unit(),
@@ -70,7 +70,7 @@ final class CommandRequestMapper {
                 r.supplierSkuCode(), r.supplierCostCents());
     }
 
-    static Commands.WholesaleRevise from(CommandRequests.WholesaleReviseRequestDTO r) {
+    public static Commands.WholesaleRevise from(CommandRequests.WholesaleReviseRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.WholesaleRevise(r.offerId(), r.expectedVersion(), r.title(), r.description(), r.images(),
@@ -79,14 +79,14 @@ final class CommandRequestMapper {
                 r.supplierCostCents());
     }
 
-    static Commands.Reprice from(CommandRequests.RepriceRequestDTO r) {
+    public static Commands.Reprice from(CommandRequests.RepriceRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.Reprice(r.offerId(), r.expectedVersion(), r.minOrderQty(), r.purchaseStep(),
                 mapList(r.tiers(), CommandRequestMapper::from));
     }
 
-    static Commands.Preview from(CommandRequests.PreviewRequestDTO r) {
+    public static Commands.Preview from(CommandRequests.PreviewRequestDTO r) {
         if (r == null)
             return null;
         return new Commands.Preview(mapList(r.selections(), CommandRequestMapper::from), from(r.delivery()),

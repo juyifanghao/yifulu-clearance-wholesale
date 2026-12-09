@@ -184,20 +184,37 @@ public final class ApiRouter {
             QueryFacade queries,
             ReliabilityJobs jobs,
             CommandCatalog catalog) {
+        this(authorization, runtime, maintenance, reconciliation, identity, fulfillment, suppliers, evidenceCases,
+                queries, jobs, catalog, new ApiRateLimiters(Objects.requireNonNull(runtime, "runtime").clock()));
+    }
+
+    public ApiRouter(
+            ActorAuthorization authorization,
+            ReadOnlyCaseRuntime runtime,
+            PlatformMaintenanceCases maintenance,
+            ReconciliationCases reconciliation,
+            IdentityCases identity,
+            FulfillmentCases fulfillment,
+            SupplierCases suppliers,
+            EvidenceCases evidenceCases,
+            QueryFacade queries,
+            ReliabilityJobs jobs,
+            CommandCatalog catalog,
+            ApiRateLimiters rateLimiters) {
         Objects.requireNonNull(authorization, "authorization");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(maintenance, "maintenance");
         this.reconciliation = Objects.requireNonNull(reconciliation, "reconciliation");
         this.identity = identity;
         this.fulfillment = fulfillment;
-        this.rateLimiters = new ApiRateLimiters(this.runtime.clock());
+        this.rateLimiters = Objects.requireNonNull(rateLimiters, "rateLimiters");
         this.publicRoutes = new PublicRouteHandler(
                 this.runtime,
                 identity,
                 fulfillment,
                 evidenceCases,
                 queries,
-                rateLimiters);
+                this.rateLimiters);
         this.specialRoutes = new SpecialRouteDispatcher(
                 authorization,
                 this.runtime,
@@ -208,7 +225,7 @@ public final class ApiRouter {
                 evidenceCases,
                 queries,
                 jobs,
-                rateLimiters);
+                this.rateLimiters);
         for (var spec : catalog.commands()) {
             if (handlers.putIfAbsent(spec.name(), spec) != null) {
                 throw new IllegalArgumentException("Duplicate command " + spec.name());

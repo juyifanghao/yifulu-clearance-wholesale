@@ -10,7 +10,7 @@ import java.util.function.Supplier;
 /**
  * 路由入口限流与防暴力破解协作者：统一持有认证、供应商发货、证据上传、财务对账与自提核销 14 个有界限流/失败桶。
  */
-final class ApiRateLimiters {
+public final class ApiRateLimiters {
     static final int AUTH_IP_LIMIT_PER_MIN = 60;
     static final int AUTH_ACCOUNT_LIMIT_PER_MIN = 15;
     static final int MAX_AUTH_ACCOUNT_FAILURES = 20;
@@ -42,7 +42,7 @@ final class ApiRateLimiters {
     private final LruRateLimiter.SlidingFailureBucket pickupActorFailures;
     private final LruRateLimiter.SlidingFailureBucket pickupIpFailures;
 
-    ApiRateLimiters(Clock clock) {
+    public ApiRateLimiters(Clock clock) {
         this.authIpLimits = new LruRateLimiter(clock);
         this.authAccountLimits = new LruRateLimiter(clock);
         this.authAccountFailureLimiter = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
@@ -59,27 +59,27 @@ final class ApiRateLimiters {
         this.pickupIpFailures = new LruRateLimiter.SlidingFailureBucket(clock, FAILURE_WINDOW_MS);
     }
 
-    void acquireUpload(String userId, String clientIp) {
+    public void acquireUpload(String userId, String clientIp) {
         uploadLimits.acquire(userId, UPLOAD_LIMIT_PER_MIN);
         uploadIpLimits.acquire(normalizeIpKey(clientIp), UPLOAD_IP_LIMIT_PER_MIN);
     }
 
-    void acquireReconcile(String userId, String clientIp) {
+    public void acquireReconcile(String userId, String clientIp) {
         reconcileLimits.acquire(userId, RECONCILE_LIMIT_PER_MIN);
         reconcileIpLimits.acquire(normalizeIpKey(clientIp), RECONCILE_IP_LIMIT_PER_MIN);
     }
 
-    String acquireAuthIp(String remoteAddress) {
+    public String acquireAuthIp(String remoteAddress) {
         String ipKey = normalizeIpKey(remoteAddress);
         authIpLimits.acquire(ipKey, AUTH_IP_LIMIT_PER_MIN);
         return ipKey;
     }
 
-    void acquireAuthAccount(String ipKey, String normalizedLogin) {
+    public void acquireAuthAccount(String ipKey, String normalizedLogin) {
         authAccountLimits.acquire(ipKey + "|" + normalizedLogin, AUTH_ACCOUNT_LIMIT_PER_MIN);
     }
 
-    String acquireSupplierShipIngress(String remoteAddress, String supplierId) {
+    public String acquireSupplierShipIngress(String remoteAddress, String supplierId) {
         String ipKey = normalizeIpKey(remoteAddress);
         supplierShipIpLimits.acquire(ipKey, SUPPLIER_IP_CEILING_PER_MIN);
         if (supplierId == null || supplierId.isBlank()) {
@@ -88,11 +88,11 @@ final class ApiRateLimiters {
         return ipKey;
     }
 
-    void acquireSupplierShipVerified(String verifiedSupplierId) {
+    public void acquireSupplierShipVerified(String verifiedSupplierId) {
         supplierShipLimits.acquire("sup:" + verifiedSupplierId, SUPPLIER_ID_LIMIT_PER_MIN);
     }
 
-    <T> T executeAuthLoginProtected(String normalizedLogin, Supplier<T> loginAction) {
+    public <T> T executeAuthLoginProtected(String normalizedLogin, Supplier<T> loginAction) {
         if (normalizedLogin == null || normalizedLogin.isEmpty()) {
             return loginAction.get();
         }
@@ -113,7 +113,7 @@ final class ApiRateLimiters {
         }
     }
 
-    String executeSupplierAuthProtected(String ipKey, String rawSupplierId, Supplier<String> authAction) {
+    public String executeSupplierAuthProtected(String ipKey, String rawSupplierId, Supplier<String> authAction) {
         String pairKey = ipKey + "|" + normalizeSupplierKey(rawSupplierId);
         var pairPermit = supplierAuthPairFailures.reserve(pairKey, MAX_SUPPLIER_AUTH_PAIR_FAILURES);
         LruRateLimiter.SlidingFailureBucket.Permit ipPermit = null;
@@ -136,7 +136,8 @@ final class ApiRateLimiters {
         }
     }
 
-    <T> T executePickupProtected(String userId, String remoteAddress, String merchantId, Supplier<T> pickupAction) {
+    public <T> T executePickupProtected(String userId, String remoteAddress, String merchantId,
+            Supplier<T> pickupAction) {
         String actorKey = userId + "|" + merchantId;
         String ipKey = normalizeIpKey(remoteAddress) + "|" + merchantId;
         var actorPermit = pickupActorFailures.reserve(actorKey, MAX_PICKUP_ACTOR_FAILURES);
@@ -160,14 +161,14 @@ final class ApiRateLimiters {
         }
     }
 
-    static String normalizeIpKey(String remoteAddress) {
+    public static String normalizeIpKey(String remoteAddress) {
         if (remoteAddress == null || remoteAddress.isBlank()) {
             return "unknown";
         }
         return LruRateLimiter.boundedKey(remoteAddress.strip());
     }
 
-    static String normalizeLoginKey(String login) {
+    public static String normalizeLoginKey(String login) {
         if (login == null) {
             return "";
         }
@@ -175,7 +176,7 @@ final class ApiRateLimiters {
         return normalized.length() <= 96 ? normalized : LruRateLimiter.boundedKey(normalized);
     }
 
-    static String normalizeSupplierKey(String supplierId) {
+    public static String normalizeSupplierKey(String supplierId) {
         if (supplierId == null || supplierId.isBlank()) {
             return "missing";
         }

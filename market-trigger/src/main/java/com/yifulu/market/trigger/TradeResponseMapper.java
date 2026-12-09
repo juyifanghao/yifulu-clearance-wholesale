@@ -2,10 +2,10 @@ package com.yifulu.market.trigger;
 
 import com.yifulu.market.api.dto.BuyerOrderLineResponseDTO;
 import com.yifulu.market.api.dto.CheckoutPreviewResponseDTO;
+import com.yifulu.market.api.dto.ClosedOrderResponseDTO;
 import com.yifulu.market.api.dto.DeliveryResponseDTO;
 import com.yifulu.market.api.dto.FinanceOrderLineResponseDTO;
 import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
-import com.yifulu.market.api.dto.HttpData;
 import com.yifulu.market.api.dto.LinePricingResponseDTO;
 import com.yifulu.market.api.dto.RefundBudgetResponseDTO;
 import com.yifulu.market.api.dto.TradeOrderResponseDTO;
@@ -23,10 +23,10 @@ import com.yifulu.market.types.Codec;
 import java.util.Map;
 
 /** 命令执行与幂等重放共用的买家交易披露边界。 */
-final class TradeResponseMapper {
+public final class TradeResponseMapper {
     private final Codec codec;
 
-    TradeResponseMapper(Codec codec) {
+    public TradeResponseMapper(Codec codec) {
         this.codec = codec;
     }
 
@@ -96,7 +96,7 @@ final class TradeResponseMapper {
                 budget.inTransitRefundedQty(), unshipped, parcels);
     }
 
-    CheckoutPreviewResponseDTO from(CheckoutQuote quote) {
+    public CheckoutPreviewResponseDTO from(CheckoutQuote quote) {
         return new CheckoutPreviewResponseDTO(
                 quote.id(),
                 quote.version(),
@@ -115,7 +115,7 @@ final class TradeResponseMapper {
                 quote.fromCart());
     }
 
-    TradeOrderResponseDTO from(TradeOrder order) {
+    public TradeOrderResponseDTO from(TradeOrder order) {
         return from(order, from(order.delivery()));
     }
 
@@ -141,11 +141,11 @@ final class TradeResponseMapper {
                 order.expiresAt(),
                 order.sellerType());
     }
-    FinanceOrderResponseDTO forFinance(TradeOrder order) {
+    public FinanceOrderResponseDTO forFinance(TradeOrder order) {
         return forFinance(order, from(order.delivery()));
     }
 
-    HttpData closedOrder(
+    public ClosedOrderResponseDTO closedOrder(
             ActorAuthorization authorization, ReadOnlyCaseRuntime runtime, Actor actor, TradeOrder order) {
         var disclosure = ClosedOrderDisclosure.forReader(authorization, runtime, actor, order);
         if (disclosure == ClosedOrderDisclosure.OWNER)

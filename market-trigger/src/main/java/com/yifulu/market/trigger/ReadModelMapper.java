@@ -16,11 +16,11 @@ import com.yifulu.market.domain.operations.model.aggregate.OutboxEvent;
 import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort.Prepay;
 
-final class ReadModelMapper {
+public final class ReadModelMapper {
     private ReadModelMapper() {
     }
 
-    static ReadResponses.Invoice from(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest value) {
+    public static ReadResponses.Invoice from(com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest value) {
         return new ReadResponses.Invoice(
                 value.id(),
                 value.version(),
@@ -54,12 +54,12 @@ final class ReadModelMapper {
                 value.history().stream().map(ReadModelMapper::from).toList());
     }
 
-    static ReadResponses.InvoiceDocument from(TaxInvoiceDocument doc) {
+    public static ReadResponses.InvoiceDocument from(TaxInvoiceDocument doc) {
         return new ReadResponses.InvoiceDocument(doc.number(), doc.blueInvoiceNo(), doc.evidenceId(),
                 doc.amountCents(), doc.registeredAt(), doc.verifiedAt());
     }
 
-    static ReadResponses.FulfillmentDispatch from(SupplierDispatchView view) {
+    public static ReadResponses.FulfillmentDispatch from(SupplierDispatchView view) {
         var value = view.dispatch();
         return new ReadResponses.FulfillmentDispatch(
                 value.id(),
@@ -78,7 +78,7 @@ final class ReadModelMapper {
                 view.shippableQty());
     }
 
-    static ReadResponses.DispatchLine from(DispatchLine value) {
+    public static ReadResponses.DispatchLine from(DispatchLine value) {
         return new ReadResponses.DispatchLine(
                 value.lineId(),
                 value.listingId(),
@@ -88,7 +88,7 @@ final class ReadModelMapper {
                 value.supplierCostCents());
     }
 
-    static ReadResponses.ReviewRecord from(ReviewRecord value, Codec codec) {
+    public static ReadResponses.ReviewRecord from(ReviewRecord value, Codec codec) {
         return new ReadResponses.ReviewRecord(
                 value.id(),
                 value.version(),
@@ -103,7 +103,7 @@ final class ReadModelMapper {
                 value.reviewedAt());
     }
 
-    static ReadResponses.AuditEntry from(AuditEntry value) {
+    public static ReadResponses.AuditEntry from(AuditEntry value) {
         return new ReadResponses.AuditEntry(
                 value.id(),
                 value.version(),
@@ -116,7 +116,7 @@ final class ReadModelMapper {
                 value.occurredAt());
     }
 
-    static ReadResponses.InboxEntry from(InboxEntry value) {
+    public static ReadResponses.InboxEntry from(InboxEntry value) {
         return new ReadResponses.InboxEntry(
                 value.id(),
                 value.version(),
@@ -127,7 +127,7 @@ final class ReadModelMapper {
                 value.occurredAt());
     }
 
-    static ReadResponses.OutboxEvent from(OutboxEvent value) {
+    public static ReadResponses.OutboxEvent from(OutboxEvent value) {
         return new ReadResponses.OutboxEvent(
                 value.id(),
                 value.version(),
@@ -144,14 +144,14 @@ final class ReadModelMapper {
                 value.nextAttemptAt());
     }
 
-    static ReadResponses.LoginResult from(LoginResult value) {
+    public static ReadResponses.LoginResult from(LoginResult value) {
         return new ReadResponses.LoginResult(
                 value.token(),
                 value.userId(),
                 value.platformRoles());
     }
 
-    static ReadResponses.Prepay from(Prepay value) {
+    public static ReadResponses.Prepay from(Prepay value) {
         return new ReadResponses.Prepay(
                 value.timeStamp(),
                 value.nonceStr(),
@@ -160,7 +160,7 @@ final class ReadModelMapper {
                 value.paySign());
     }
 
-    static ReadResponses.WaybillResult from(WaybillResult value) {
+    public static ReadResponses.WaybillResult from(WaybillResult value) {
         return new ReadResponses.WaybillResult(
                 value.provider(),
                 value.waybillId(),
@@ -169,7 +169,7 @@ final class ReadModelMapper {
                 value.printPayload());
     }
 
-    static ReadResponses.TrackingResult from(TrackingResult value) {
+    public static ReadResponses.TrackingResult from(TrackingResult value) {
         return new ReadResponses.TrackingResult(
                 value.provider(),
                 value.carrierCode(),
@@ -179,7 +179,7 @@ final class ReadModelMapper {
                 value.fetchedAt());
     }
 
-    static ReadResponses.TrackingEvent from(TrackingEvent value) {
+    public static ReadResponses.TrackingEvent from(TrackingEvent value) {
         return new ReadResponses.TrackingEvent(
                 value.time(),
                 value.status(),
@@ -187,7 +187,7 @@ final class ReadModelMapper {
                 value.location());
     }
 
-    static ReadResponses.AfterSalesPools from(
+    public static ReadResponses.AfterSalesPools from(
             com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability value) {
         var lines = new java.util.LinkedHashMap<String, ReadResponses.AfterSalesLinePool>();
         value.lines().forEach((lineId, pool) -> lines.put(lineId, new ReadResponses.AfterSalesLinePool(

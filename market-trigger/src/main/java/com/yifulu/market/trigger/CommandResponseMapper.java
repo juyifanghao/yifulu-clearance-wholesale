@@ -35,108 +35,108 @@ import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer.Tier;
 
 /** 统一命令与读契约响应映射门面，按业务域委托给专用映射器。 */
-final class CommandResponseMapper {
+public final class CommandResponseMapper {
     private CommandResponseMapper() {
     }
 
-    static CommandResponses.AfterSalesCase from(AfterSalesCase value) {
+    public static CommandResponses.AfterSalesCase from(AfterSalesCase value) {
         return CommerceResponseMapper.from(value);
     }
-    static CommandResponses.TimelineEntry from(TimelineEntry value) {
+    public static CommandResponses.TimelineEntry from(TimelineEntry value) {
         return CommerceResponseMapper.from(value);
     }
-    static CommandResponses.Allocation from(Allocation value) {
+    public static CommandResponses.Allocation from(Allocation value) {
         return CommerceResponseMapper.from(value);
     }
-    static CommandResponses.Cart from(Cart value) {
+    public static CommandResponses.Cart from(Cart value) {
         return CommerceResponseMapper.from(value);
     }
-    static CommandResponses.Item from(Item value) {
+    public static CommandResponses.Item from(Item value) {
         return CommerceResponseMapper.from(value);
     }
-    static CommandResponses.Quotation from(Quotation value) {
+    public static CommandResponses.Quotation from(Quotation value) {
         return CommerceResponseMapper.from(value);
     }
 
-    static CommandResponses.Category from(Category value) {
+    public static CommandResponses.Category from(Category value) {
         return CatalogResponseMapper.from(value);
     }
-    static CommandResponses.ClearanceLot from(ClearanceLot value) {
+    public static CommandResponses.ClearanceLot from(ClearanceLot value) {
         return CatalogResponseMapper.from(value);
     }
-    static CommandResponses.AssetLine from(AssetLine value) {
+    public static CommandResponses.AssetLine from(AssetLine value) {
         return CatalogResponseMapper.from(value);
     }
-    static CommandResponses.Disclosure from(Disclosure value) {
+    public static CommandResponses.Disclosure from(Disclosure value) {
         return CatalogResponseMapper.from(value);
     }
-    static CommandResponses.Listing from(Listing value) {
+    public static CommandResponses.Listing from(Listing value) {
         return CatalogResponseMapper.from(value);
     }
-    static CommandResponses.InventoryItem from(InventoryItem value) {
+    public static CommandResponses.InventoryItem from(InventoryItem value) {
         return CatalogResponseMapper.from(value);
     }
-    static CommandResponses.MixedBatchPolicy from(MixedBatchPolicy value) {
+    public static CommandResponses.MixedBatchPolicy from(MixedBatchPolicy value) {
         return CatalogResponseMapper.from(value);
     }
-    static CommandResponses.WholesaleOffer from(WholesaleOffer value) {
+    public static CommandResponses.WholesaleOffer from(WholesaleOffer value) {
         return CatalogResponseMapper.from(value);
     }
-    static CommandResponses.Tier from(Tier value) {
+    public static CommandResponses.Tier from(Tier value) {
         return CatalogResponseMapper.from(value);
     }
 
-    static CommandResponses.Shipment from(Shipment value) {
+    public static CommandResponses.Shipment from(Shipment value) {
         return FulfillmentResponseMapper.from(value);
     }
-    static CommandResponses.WechatShippingSync from(WechatShippingSync value) {
+    public static CommandResponses.WechatShippingSync from(WechatShippingSync value) {
         return FulfillmentResponseMapper.from(value);
     }
 
-    static CommandResponses.InvoiceProfile from(InvoiceProfile value) {
+    public static CommandResponses.InvoiceProfile from(InvoiceProfile value) {
         return PaymentAndInvoiceResponseMapper.from(value);
     }
-    static CommandResponses.InvoiceRequest from(InvoiceRequest value) {
+    public static CommandResponses.InvoiceRequest from(InvoiceRequest value) {
         return PaymentAndInvoiceResponseMapper.from(value);
     }
-    static CommandResponses.PaymentOrder from(PaymentOrder value) {
+    public static CommandResponses.PaymentOrder from(PaymentOrder value) {
         return PaymentAndInvoiceResponseMapper.from(value);
     }
-    static CommandResponses.PaymentVoucher from(PaymentVoucher value) {
+    public static CommandResponses.PaymentVoucher from(PaymentVoucher value) {
         return PaymentAndInvoiceResponseMapper.from(value);
     }
-    static CommandResponses.RefundOrder from(RefundOrder value) {
+    public static CommandResponses.RefundOrder from(RefundOrder value) {
         return PaymentAndInvoiceResponseMapper.from(value);
     }
 
-    static CommandResponses.RoleBinding from(RoleBinding value) {
+    public static CommandResponses.RoleBinding from(RoleBinding value) {
         return GovernanceResponseMapper.from(value);
     }
-    static CommandResponses.RoleDefinition from(RoleDefinition value) {
+    public static CommandResponses.RoleDefinition from(RoleDefinition value) {
         return GovernanceResponseMapper.from(value);
     }
-    static CommandResponses.UserAccount from(UserAccount value) {
+    public static CommandResponses.UserAccount from(UserAccount value) {
         return GovernanceResponseMapper.from(value);
     }
-    static CommandResponses.Merchant from(Merchant value) {
+    public static CommandResponses.Merchant from(Merchant value) {
         return GovernanceResponseMapper.from(value);
     }
-    static CommandResponses.PickupPoint from(PickupPoint value) {
+    public static CommandResponses.PickupPoint from(PickupPoint value) {
         return GovernanceResponseMapper.from(value);
     }
-    static CommandResponses.Storefront from(Storefront value) {
+    public static CommandResponses.Storefront from(Storefront value) {
         return GovernanceResponseMapper.from(value);
     }
-    static CommandResponses.Supplier from(Supplier value) {
+    public static CommandResponses.Supplier from(Supplier value) {
         return GovernanceResponseMapper.from(value);
     }
-    static CommandResponses.Evidence from(Evidence value) {
+    public static CommandResponses.Evidence from(Evidence value) {
         return GovernanceResponseMapper.from(value);
     }
-    static CommandResponses.Appointment from(Appointment value) {
+    public static CommandResponses.Appointment from(Appointment value) {
         return GovernanceResponseMapper.from(value);
     }
-    static CommandResponses.Reconciliation from(Reconciliation value) {
+    public static CommandResponses.Reconciliation from(Reconciliation value) {
         return GovernanceResponseMapper.from(value);
     }
 }

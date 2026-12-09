@@ -1,6 +1,8 @@
 package com.yifulu.market.trigger.http;
 
+import com.yifulu.market.api.dto.CommandRequests;
 import com.yifulu.market.api.dto.HttpData;
+import com.yifulu.market.cases.Commands;
 import com.yifulu.market.trigger.HttpEnvelope;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
@@ -10,6 +12,7 @@ import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.springframework.http.HttpInputMessage;
@@ -33,6 +36,16 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
     private static final String API_DTO_PACKAGE = "com.yifulu.market.api.dto";
     private static final MediaType UTF8_APPLICATION_JSON = new MediaType(
             MediaType.APPLICATION_JSON, StandardCharsets.UTF_8);
+    private static final Map<Class<?>, Class<?>> DUAL_CONTRACT_PUBLISHED_TYPES = Map.of(
+            CommandRequests.MerchantReviewRequestDTO.class, Commands.MerchantReview.class,
+            CommandRequests.MerchantSellerTypeChangeRequestDTO.class, Commands.MerchantSellerTypeChange.class,
+            CommandRequests.CategorySaveRequestDTO.class, Commands.CategorySave.class,
+            CommandRequests.ClearanceCreateRequestDTO.class, Commands.ClearanceCreate.class,
+            CommandRequests.ClearanceReviseRequestDTO.class, Commands.ClearanceRevise.class,
+            CommandRequests.WholesaleCreateRequestDTO.class, Commands.WholesaleCreate.class,
+            CommandRequests.WholesaleReviseRequestDTO.class, Commands.WholesaleRevise.class,
+            CommandRequests.RepriceRequestDTO.class, Commands.Reprice.class,
+            CommandRequests.PreviewRequestDTO.class, Commands.Preview.class);
 
     private final Codec codec;
 
@@ -83,7 +96,20 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
             codec.decode(rawUtf8, clazz);
             throw codecException("INVALID_JSON");
         }
-        Object decoded = codec.decode(rawUtf8, clazz);
+        Class<?> publishedType = DUAL_CONTRACT_PUBLISHED_TYPES.get(clazz);
+        Object decoded;
+        if (publishedType == null) {
+            decoded = codec.decode(rawUtf8, clazz);
+        } else {
+            Object fields = codec.parse(rawUtf8);
+            try {
+                decoded = codec.convert(fields, clazz);
+            } catch (BusinessException dtoError) {
+                // 9 条双类型命令的错误序保真：拒绝时按历史 publishedType 校验一次嵌套构造错误序，成功转换绝不放行。
+                codec.convert(fields, publishedType);
+                throw dtoError;
+            }
+        }
         if (decoded == null) {
             throw codecException("JSON_EXPECTED_OBJECT");
         }

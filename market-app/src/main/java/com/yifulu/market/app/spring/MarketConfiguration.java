@@ -144,6 +144,26 @@ public class MarketConfiguration {
     }
 
     @Bean
+    ApiRouter.HealthProbe healthProbe(RuntimeWiring runtime) {
+        return new ApiRouter.HealthProbe() {
+            @Override
+            public boolean storageHealthy() {
+                return runtime.storageHealthy();
+            }
+
+            @Override
+            public boolean diskHealthy() {
+                return runtime.diskHealthy();
+            }
+
+            @Override
+            public boolean schedulerHealthy() {
+                return runtime.schedulerHealthy();
+            }
+        };
+    }
+
+    @Bean
     HealthIndicator marketStorage(RuntimeWiring runtime) {
         return () -> runtime.storageHealthy() ? Health.up().build() : Health.down().build();
     }
