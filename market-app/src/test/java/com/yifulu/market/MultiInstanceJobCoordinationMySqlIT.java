@@ -511,6 +511,7 @@ class MultiInstanceJobCoordinationMySqlIT {
     }
 
     private static Merchant bootstrapActorsAndMerchant(MySqlWorkerInstance worker) {
+        var auth = new AuthorizationCases(worker.support());
         worker.uow().transact(tx -> {
             for (Actor actor : List.of(SELLER, BUYER, REVIEWER, FINANCE)) {
                 Set<String> roles = actor.equals(REVIEWER)
@@ -520,10 +521,13 @@ class MultiInstanceJobCoordinationMySqlIT {
                 if (tx.find(UserAccount.class, actor.userId()).isEmpty()) {
                     tx.save(new UserAccount(actor.userId(), 0, actor.userId(), "", openId, roles, true), -1);
                 }
+                if (!roles.isEmpty()) {
+                    auth.replacePresetRoles(tx, actor.userId(), "PLATFORM", "", roles);
+                }
             }
             return null;
         });
-        new AuthorizationCases(worker.support()).migrateLegacyRoles();
+        auth.migrateLegacyRoles();
         Evidence qual = worker.evidence().upload(
                 SELLER, "k_" + UUID.randomUUID(),
                 new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"));

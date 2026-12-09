@@ -27,6 +27,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -126,7 +127,7 @@ class EvidencePublicationIT {
     }
 
     private CaseSupport support(CatalogUnitOfWork db) {
-        return new CaseSupport(db, codec, security, Clock.systemUTC(), Settings.local());
+        return new CaseSupport(db, codec, security, Clock.tickMillis(ZoneOffset.UTC), Settings.local());
     }
 
     private EvidenceCases uploader(ConnectionFactory factory) {
@@ -197,8 +198,8 @@ class EvidencePublicationIT {
         var fault = new CommitFault(Failure.LOST_ACK);
         var command = paymentImage();
         var unknown = assertThrows(IllegalStateException.class, () -> uploader(fault).upload(actor, KEY, command));
-        assertEquals("Database commit outcome unknown", unknown.getMessage());
-        assertEquals("08006", assertInstanceOf(SQLException.class, unknown.getCause()).getSQLState());
+        assertEquals("数据库事务提交结果不确定", unknown.getMessage());
+        assertEquals("08006", findSqlCause(unknown).getSQLState());
         assertEquals(1, fault.publicationAttempts.get());
         assertTrue(fault.fired.get(), "The Evidence transaction must have actually committed");
         // A corrected implementation may conservatively retain the file without any recovery query.
@@ -508,5 +509,17 @@ class EvidencePublicationIT {
                         throw e.getCause();
                     }
                 });
+    }
+
+    private static SQLException findSqlCause(Throwable failure) {
+        Throwable cursor = failure;
+        while (cursor != null) {
+            if (cursor instanceof SQLException sqlEx) {
+                return sqlEx;
+            }
+            cursor = cursor.getCause();
+        }
+        fail("Expected SQLException in cause chain of " + failure);
+        return null;
     }
 }

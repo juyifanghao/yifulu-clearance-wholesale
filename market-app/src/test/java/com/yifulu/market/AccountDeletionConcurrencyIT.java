@@ -929,9 +929,9 @@ class AccountDeletionConcurrencyIT {
                                 && Integer.valueOf(1).equals(args[0]) && args[1] instanceof String s) {
                             param1[0] = s;
                         }
-                        if ("executeQuery".equals(mName)
+                        if (("execute".equals(mName) || "executeQuery".equals(mName))
                                 && sql.contains("FROM user_account")
-                                && sql.endsWith(" FOR UPDATE")) {
+                                && sql.trim().endsWith("FOR UPDATE")) {
                             TxHook hook = TX_HOOK.get();
                             if (hook != null && hook.beforeUserForUpdate != null
                                     && hook.lockFired.compareAndSet(false, true)) {

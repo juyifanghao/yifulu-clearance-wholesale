@@ -2,11 +2,16 @@ package com.yifulu.market;
 
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.model.valobj.SellerType;
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.DriverManager;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -34,8 +39,13 @@ class RepositoryContractMySqlIT {
     @Test
     void mysqlStoreHonoursContract() throws Exception {
         withIsolatedV2Pool((pool, suffix) -> {
+            String prefix = "rc_" + suffix;
             try (var db = RelationalEngineFactory.createUnitOfWork(pool, ENGINE_ENV)) {
-                RepositoryContract.verify(db, "rc_" + suffix);
+                db.transact(tx -> {
+                    seedMerchantParent(tx, prefix + "-owner", prefix + "-merchant");
+                    return null;
+                });
+                RepositoryContract.verify(db, prefix);
             }
         });
     }
@@ -47,6 +57,7 @@ class RepositoryContractMySqlIT {
             try (var dbA = RelationalEngineFactory.createUnitOfWork(pool, ENGINE_ENV);
                     var dbB = RelationalEngineFactory.createUnitOfWork(pool, ENGINE_ENV)) {
                 dbA.transact(tx -> {
+                    seedMerchantParent(tx, "u-lock", "m-lock");
                     tx.save(new InventoryItem(stockId, 0, "m-lock", 10, 0, 0, true), -1);
                     return null;
                 });
@@ -94,6 +105,23 @@ class RepositoryContractMySqlIT {
                 }
             }
         });
+    }
+
+    private static void seedMerchantParent(Repository tx, String ownerId, String merchantId) {
+        tx.save(new UserAccount(ownerId, 0, ownerId, "", "", Set.of(), true), -1);
+        tx.save(new Merchant(
+                merchantId,
+                0,
+                ownerId,
+                "Contract Merchant",
+                "ev-contract-" + merchantId,
+                Set.of("GENERAL"),
+                Map.of(),
+                "ACTIVE",
+                "contract-test",
+                "payee-" + merchantId,
+                false,
+                SellerType.MERCHANT), -1);
     }
 
     @FunctionalInterface

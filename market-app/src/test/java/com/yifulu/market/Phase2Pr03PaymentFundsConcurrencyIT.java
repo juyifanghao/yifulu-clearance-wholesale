@@ -247,8 +247,9 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
                         rt.support.uow.transact(tx -> {
                             var cur = tx.getForUpdate(RefundOrder.class, refWxId);
                             var auth = cur.authorize(finCheckerAuth.userId(), rt.support.now());
+                            tx.save(auth, cur.version());
                             var abn = auth.abnormal();
-                            tx.save(abn, cur.version());
+                            tx.save(abn, auth.version());
                             return null;
                         });
 

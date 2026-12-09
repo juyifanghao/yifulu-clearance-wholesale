@@ -6,6 +6,7 @@ import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
+import com.yifulu.market.domain.shared.model.valobj.FulfillmentMode;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
@@ -116,17 +117,23 @@ class CheckoutSharedStockIdReservationIT {
 
     private static Pair setupSharedStock(CoreVerification.Fixture f, String stockId, int onHand) {
         String img = f.proof(SELLER, "PRODUCT").id();
-        var offerA = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
-                f.merchant.id(), "spu-it-a-" + stockId, "SKU-IT-A-" + stockId, "IT共享A", "GENERAL", "件",
-                1, 1, List.of(new WholesaleOffer.Tier(1, 1000)), "",
-                Set.of(DeliveryMethod.SHIP), 200, "说明A", List.of(img), onHand));
-        var offerB = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
-                f.merchant.id(), "spu-it-b-" + stockId, "SKU-IT-B-" + stockId, "IT共享B", "GENERAL", "件",
-                1, 1, List.of(new WholesaleOffer.Tier(1, 1500)), "",
-                Set.of(DeliveryMethod.SHIP), 300, "说明B", List.of(img), onHand));
+        String offerAId = "off_a_" + stockId;
+        String offerBId = "off_b_" + stockId;
+        var offerA = new WholesaleOffer(
+                offerAId, 0, f.merchant.id(), "spu-it-a-" + stockId, "SKU-IT-A-" + stockId, "IT共享A",
+                "GENERAL", "件", 1, 1, List.of(new WholesaleOffer.Tier(1, 1000)), "",
+                Set.of(DeliveryMethod.SHIP), 200, "说明A", List.of(img), Map.of(),
+                FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
+        var offerB = new WholesaleOffer(
+                offerBId, 0, f.merchant.id(), "spu-it-b-" + stockId, "SKU-IT-B-" + stockId, "IT共享B",
+                "GENERAL", "件", 1, 1, List.of(new WholesaleOffer.Tier(1, 1500)), "",
+                Set.of(DeliveryMethod.SHIP), 300, "说明B", List.of(img), Map.of(),
+                FulfillmentMode.COMPANY_WAREHOUSE, "", "", null);
         String listingA = "lst_a_" + stockId;
         String listingB = "lst_b_" + stockId;
         f.db.transact(tx -> {
+            tx.save(offerA, -1);
+            tx.save(offerB, -1);
             tx.save(new InventoryItem(stockId, 0, f.merchant.id(), onHand, 0, 0, true), -1);
             tx.save(new Listing(listingA, 0, f.merchant.id(), "WHOLESALE", offerA.id(), offerA.version(),
                     "PUBLISHED", "通过", f.time.instant(), stockId), -1);

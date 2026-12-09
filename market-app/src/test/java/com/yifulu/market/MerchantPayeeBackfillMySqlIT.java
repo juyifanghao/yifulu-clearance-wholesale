@@ -417,6 +417,7 @@ class MerchantPayeeBackfillMySqlIT {
         uow.transact(tx -> {
             for (Actor rev : reviewers) {
                 seedUserIfAbsent(tx, rev.userId(), Set.of("REVIEWER"));
+                authorization.replacePresetRoles(tx, rev.userId(), "PLATFORM", "", Set.of("REVIEWER"));
             }
             for (Actor app : applicants) {
                 seedUserIfAbsent(tx, app.userId(), Set.of());

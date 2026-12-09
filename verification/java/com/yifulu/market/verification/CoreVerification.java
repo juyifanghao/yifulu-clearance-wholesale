@@ -187,8 +187,11 @@ public final class CoreVerification {
                             : (a == FINANCE || a == FINANCE_CHECKER)
                                     ? Set.of("FINANCE")
                                     : a == SUPPORT ? Set.of("SUPPORT") : a == ADMIN ? Set.of("ADMIN") : Set.of();
-                    if (tx.find(UserAccount.class, a.userId()).isEmpty())
+                    if (tx.find(UserAccount.class, a.userId()).isEmpty()) {
                         tx.save(new UserAccount(a.userId(), 0, a.userId(), "", "", roles, true), -1);
+                        if (!roles.isEmpty())
+                            authorization.replacePresetRoles(tx, a.userId(), "PLATFORM", "", roles);
+                    }
                 }
                 return null;
             });
