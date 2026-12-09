@@ -83,6 +83,7 @@ export function StorefrontApp({
   const nav = useStorefrontNavigation({
     user,
     allItems: data.allItems,
+    clearanceEnabled: data.capabilities.clearanceEnabled,
     suppressMountResetRef,
     requireLogin,
     onCloseCart: handleCloseCartDrawer,
@@ -132,6 +133,7 @@ export function StorefrontApp({
       activeUserIdRef.current = nextUserId;
       setSessionResetEpoch((n) => n + 1);
       setLocalSessionChecking(false);
+      dispatchFilter({ type: "CLEAR_KEYWORD" });
       dismissTransientOverlays();
     },
     [dismissTransientOverlays],
@@ -200,10 +202,13 @@ export function StorefrontApp({
       setAuthModal({
         open: true,
         mode: "login",
-        prompt: "请登录会员账号后查看采购订单、议价看货与发票记录",
+        prompt: data.capabilities.clearanceEnabled
+          ? "请登录会员账号后查看采购订单、议价看货与发票记录"
+          : "请登录会员账号后查看采购订单与发票记录",
       });
     }
   }, [
+    data.capabilities.clearanceEnabled,
     effectiveSessionChecking,
     nav.route.buyerTab,
     nav.route.pageView,
@@ -313,7 +318,7 @@ export function StorefrontApp({
         }}
         onOpenShopApply={handleOpenShopApply}
         onSwitchWorkspace={onSwitchWorkspace}
-        onLogout={() => { void onLogout(); }}
+        onLogout={() => { dispatchFilter({ type: "CLEAR_KEYWORD" }); void onLogout(); }}
       />
 
       <StorefrontRecoveryBanner
@@ -376,6 +381,7 @@ export function StorefrontApp({
 
       <StorefrontOverlays
         user={user}
+        capabilities={data.capabilities}
         cartOpen={cartOpen}
         cart={data.cart}
         cartLoading={data.cartLoading}

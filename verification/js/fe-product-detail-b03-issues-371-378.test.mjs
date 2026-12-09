@@ -17,6 +17,10 @@ const srcRoot = fileURLToPath(
   new URL("../../clients/admin-web/src/", import.meta.url),
 ).replaceAll("\\", "/");
 
+async function flushMicrotasks(rounds = 8) {
+  for (let i = 0; i < rounds; i += 1) await Promise.resolve();
+}
+
 function createFakeDom() {
   class FakeNode extends EventTarget {
     constructor(nodeType) {
@@ -204,6 +208,7 @@ const apiHarness = {
   },
   requestQuotation: async () => ({ id: "quo_1" }),
   requestAppointment: async () => ({ id: "apt_1" }),
+  loadShop: async () => null,
 };
 globalThis.__b03DetailHarness = apiHarness;
 
@@ -249,7 +254,11 @@ async function loadModules() {
                   `  loadCatalogDetail: (id) => globalThis.__b03DetailHarness.loadCatalogDetail(id),`,
                   `  requestQuotation: (...args) => globalThis.__b03DetailHarness.requestQuotation(...args),`,
                   `  requestAppointment: (...args) => globalThis.__b03DetailHarness.requestAppointment(...args),`,
+                  `  loadShop: (...args) => globalThis.__b03DetailHarness.loadShop?.(...args) ?? Promise.resolve(null),`,
                   `};`,
+                  `export function shopLogoUrl(merchantId) {`,
+                  `  return \`/api/shops/\${encodeURIComponent(merchantId)}/logo\`;`,
+                  `}`,
                   `export function translateStorefrontError(cause, fallback = "操作失败") {`,
                   `  return formatSurfaceError(cause, "buyer", fallback);`,
                   `}`,
@@ -913,8 +922,99 @@ test("#378 & #360 CSS: clearance shop guarantee copy, SOLD_OUT/RESERVED stock pi
   assert.match(css, /\.sf-stock-pill\.is-sold-out\s*\{/);
   assert.match(css, /\.sf-stock-pill\.is-reserved\s*\{/);
   assert.match(css, /\.sf-shop-logo-lg\s*\{[^}]*overflow:\s*hidden;/s);
+  assert.match(css, /\.sf-shop-avatar\s*\{[^}]*overflow:\s*hidden;/s);
   assert.match(
     css,
     /\.sf-shop-logo-img\s*\{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*object-fit:\s*cover;/s,
   );
+  assert.match(css, /\.sf-user-kpi-grid\.is-three-col\s*\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
+});
+
+test("#389 (#360 residual): ProductDetailModal loads shop logoRef, renders <img> inside .sf-shop-avatar, guards stale switches, and falls back on error/missing", async () => {
+  const itemA = {
+    id: "lst_logo_a",
+    scene: "WHOLESALE",
+    merchantId: "m_logo_a",
+    merchantName: "星辰包装厂",
+    available: 50,
+    availability: "AVAILABLE",
+    title: "测试胶带A",
+    category: "PACKAGING",
+    priceCents: 1000,
+    unit: "箱",
+    minOrderQty: 1,
+    purchaseStep: 1,
+    tiers: [{ threshold: 1, unitPriceCents: 1000 }],
+  };
+  const itemB = {
+    ...itemA,
+    id: "lst_logo_b",
+    merchantId: "m_logo_b",
+    merchantName: "无标商行",
+    title: "测试胶带B",
+  };
+
+  let resolveSlowShopA;
+  const prevLoadCatalog = apiHarness.loadCatalogDetail;
+  const prevLoadShop = apiHarness.loadShop;
+  apiHarness.loadCatalogDetail = async (id) => (id === itemA.id ? itemA : itemB);
+  apiHarness.loadShop = async (merchantId) => {
+    if (merchantId === "m_logo_a") {
+      return { merchantId: "m_logo_a", shopName: "星辰包装厂", logoRef: "ev_logo_a" };
+    }
+    return { merchantId: "m_logo_b", shopName: "无标商行", logoRef: "" };
+  };
+
+  try {
+    await withFakeDom(async ({ container, root }) => {
+      await act(async () => {
+        root.render(createElement(ProductDetailModal, baseProps(itemA)));
+        await flushMicrotasks(8);
+      });
+
+      const avatarA = walkElements(container, (el) => el.className.includes("sf-shop-avatar"))[0];
+      assert.ok(avatarA);
+      let img = walkElements(avatarA, (el) => el.tagName === "IMG" && el.className.includes("sf-shop-logo-img"))[0];
+      assert.ok(img, "ProductDetailShopPanel must render <img> when shop has logoRef");
+      assert.match(img.getAttribute("src"), /\/api\/shops\/m_logo_a\/logo$/);
+
+      // Error fallback to initial char
+      await act(async () => {
+        reactPropsOf(img).onError();
+        await flushMicrotasks(4);
+      });
+      assert.equal(
+        walkElements(avatarA, (el) => el.tagName === "IMG").length,
+        0,
+        "Broken shop logo must fall back to merchant initial",
+      );
+      assert.equal(avatarA.textContent.trim(), "星");
+
+      // Switch to merchant B (no logoRef) while a slow merchant A response resolves later
+      apiHarness.loadShop = async (merchantId) => {
+        if (merchantId === "m_logo_a") {
+          return new Promise((r) => { resolveSlowShopA = r; });
+        }
+        return { merchantId: "m_logo_b", shopName: "无标商行" };
+      };
+      await act(async () => {
+        root.render(createElement(ProductDetailModal, baseProps(itemA)));
+        await flushMicrotasks(4);
+      });
+      await act(async () => {
+        root.render(createElement(ProductDetailModal, baseProps(itemB)));
+        await flushMicrotasks(8);
+      });
+      await act(async () => {
+        resolveSlowShopA?.({ merchantId: "m_logo_a", shopName: "星辰包装厂", logoRef: "ev_stale_a" });
+        await flushMicrotasks(8);
+      });
+      const avatarB = walkElements(container, (el) => el.className.includes("sf-shop-avatar"))[0];
+      assert.equal(walkElements(avatarB, (el) => el.tagName === "IMG").length, 0);
+      assert.equal(avatarB.textContent.trim(), "无");
+    });
+  } finally {
+    apiHarness.loadCatalogDetail = prevLoadCatalog;
+    apiHarness.loadShop = prevLoadShop;
+  }
 });

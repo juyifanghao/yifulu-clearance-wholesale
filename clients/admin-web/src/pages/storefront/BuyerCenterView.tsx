@@ -40,6 +40,7 @@ import {
   type BuyerCenterQueryErrors,
   type InvoiceModalTarget,
 } from "./buyer-center/buyerCenterModels";
+import { DEFAULT_STOREFRONT_CAPABILITIES, type StorefrontCapabilities } from "./app/storefrontCatalogRules";
 import { BuyerOrdersTab } from "./buyer-center/BuyerOrdersTab";
 import { BuyerInquiriesTab } from "./buyer-center/BuyerInquiriesTab";
 import { BuyerAfterSalesTab } from "./buyer-center/BuyerAfterSalesTab";
@@ -48,6 +49,7 @@ import { BuyerCenterNav } from "./buyer-center/BuyerCenterNav";
 
 export function BuyerCenterView({
   userId,
+  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   activeTab,
   initialOrderBucket = "ALL",
   initialInquirySubTab = "quotes",
@@ -63,6 +65,7 @@ export function BuyerCenterView({
   onNotify,
 }: {
   userId?: string;
+  capabilities?: StorefrontCapabilities;
   activeTab: BuyerCenterTab;
   initialOrderBucket?: BuyerOrderBucket;
   initialInquirySubTab?: BuyerInquirySubTab;
@@ -73,18 +76,14 @@ export function BuyerCenterView({
   onOpenProductById: (listingId: string) => void;
   onPayOrder: (order: BuyerOrder) => void;
   onCheckoutWithQuote: (selections: CheckoutSelection[]) => void;
-  onReorder: (
-    entries: Array<{ listingId: string; quantity: number }>,
-  ) => Promise<void>;
+  onReorder: (entries: Array<{ listingId: string; quantity: number }>) => Promise<void>;
   onDataChanged?: () => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
   const { nextEpoch, isCurrent } = useRequestEpoch(userId ?? "buyer-center");
   const [loadStatus, setLoadStatus] = useState({ loading: true, error: "" });
-  const [datasets, setDatasets] =
-    useState<BuyerCenterDatasets>(INITIAL_DATASETS);
-  const [queryErrors, setQueryErrors] =
-    useState<BuyerCenterQueryErrors>(INITIAL_QUERY_ERRORS);
+  const [datasets, setDatasets] = useState<BuyerCenterDatasets>(INITIAL_DATASETS);
+  const [queryErrors, setQueryErrors] = useState<BuyerCenterQueryErrors>(INITIAL_QUERY_ERRORS);
   const [pickupCodes, setPickupCodes] = useState<Record<string, string>>({});
   const [quoteNowMs, setQuoteNowMs] = useState(() => Date.now());
   const [trackingModal, setTrackingModal] = useState<{
@@ -311,6 +310,7 @@ export function BuyerCenterView({
       <div className="sf-center-layout">
         <BuyerCenterNav
           activeTab={activeTab}
+          clearanceEnabled={capabilities.clearanceEnabled || activeTab === "quotes"}
           pendingOrdersCount={
             bucketCounts.PENDING_PAY +
             bucketCounts.PENDING_RECEIVE +
@@ -336,6 +336,7 @@ export function BuyerCenterView({
               <BuyerOrdersTab
                 key={tabInstanceKey}
                 actionGateRef={actionGateRef}
+                capabilities={capabilities}
                 initialOrderBucket={initialOrderBucket}
                 orders={orders}
                 shipments={shipments}

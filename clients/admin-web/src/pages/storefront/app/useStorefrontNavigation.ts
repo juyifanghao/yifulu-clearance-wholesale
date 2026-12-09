@@ -28,6 +28,7 @@ import {
 export interface UseStorefrontNavigationParams {
   user: LiveUser | null;
   allItems: CatalogItem[];
+  clearanceEnabled?: boolean;
   suppressMountResetRef: MutableRefObject<boolean>;
   requireLogin: (
     action: (loggedUser: LiveUser) => void,
@@ -40,6 +41,7 @@ export interface UseStorefrontNavigationParams {
 export function useStorefrontNavigation({
   user,
   allItems,
+  clearanceEnabled = true,
   suppressMountResetRef,
   requireLogin,
   onCloseCart,
@@ -178,9 +180,9 @@ export function useStorefrontNavigation({
         dispatchRoute({ type: "OPEN_BUYER_CENTER", tab, orderBucket, inquirySub });
         pushStorefrontHash(buildBuyerHash(tab));
         window.scrollTo(0, 0);
-      }, "请登录后查看订单、议价看货与发票记录");
+      }, clearanceEnabled ? "请登录后查看订单、议价看货与发票记录" : "请登录后查看订单与发票记录");
     },
-    [onCloseCart, requireLogin, suppressMountResetRef],
+    [clearanceEnabled, onCloseCart, requireLogin, suppressMountResetRef],
   );
 
   const handleBuyerTabChange = useCallback(

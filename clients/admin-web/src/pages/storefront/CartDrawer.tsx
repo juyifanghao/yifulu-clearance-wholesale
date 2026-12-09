@@ -1,4 +1,8 @@
 import type { CartView, CheckoutSelection } from "./storefrontTypes";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  type StorefrontCapabilities,
+} from "./app/storefrontCatalogRules";
 import { SfIcon } from "./StorefrontIcons";
 import { CartMerchantGroupCard } from "./cart/CartMerchantGroupCard";
 import { useCartDrawerActions } from "./cart/useCartDrawerActions";
@@ -6,6 +10,7 @@ import { useCartDrawerActions } from "./cart/useCartDrawerActions";
 export interface CartDrawerProps {
   open: boolean;
   isLoggedIn: boolean;
+  capabilities?: StorefrontCapabilities;
   cart: CartView | null;
   loading: boolean;
   onClose: () => void;
@@ -24,6 +29,7 @@ export interface CartDrawerProps {
 export function CartDrawer({
   open,
   isLoggedIn,
+  capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
   cart,
   loading,
   onClose,
@@ -136,13 +142,17 @@ export function CartDrawer({
           ) : groups.length === 0 ? (
             <div className="sf-state-box">
               <h3>进货单还是空的</h3>
-              <p>去源头批发频道挑选好货，整箱阶梯价更划算</p>
+              <p>
+                {capabilities.wholesaleEnabled
+                  ? "去源头批发频道挑选好货，整箱阶梯价更划算"
+                  : "去企业清仓频道挑选特卖好货"}
+              </p>
               <button
                 type="button"
                 className="sf-btn sf-btn-outline"
                 onClick={onClose}
               >
-                去逛批发大市场
+                {capabilities.wholesaleEnabled ? "去逛批发大市场" : "去逛清仓大市场"}
               </button>
             </div>
           ) : (

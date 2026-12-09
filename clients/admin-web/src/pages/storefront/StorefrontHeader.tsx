@@ -146,7 +146,7 @@ export function StorefrontHeader({
                 <button
                   type="button"
                   className="sf-util-link sf-util-logout"
-                  onClick={onLogout}
+                  onClick={() => { setHistoryOpen(false); onLogout(); }}
                 >
                   退出
                 </button>
@@ -188,14 +188,18 @@ export function StorefrontHeader({
             >
               我的订单
             </button>
-            <span className="sf-util-sep">|</span>
-            <button
-              type="button"
-              className="sf-util-link"
-              onClick={() => onOpenBuyerCenter("quotes")}
-            >
-              议价与看货
-            </button>
+            {capabilities.clearanceEnabled && (
+              <>
+                <span className="sf-util-sep">|</span>
+                <button
+                  type="button"
+                  className="sf-util-link"
+                  onClick={() => onOpenBuyerCenter("quotes")}
+                >
+                  议价与看货
+                </button>
+              </>
+            )}
             <span className="sf-util-sep">|</span>
             <button
               type="button"
@@ -271,9 +275,11 @@ export function StorefrontHeader({
             <span className="sf-brand-copy">
               <strong>易富路</strong>
               <small>
-                {capabilities.clearanceEnabled
+                {capabilities.wholesaleEnabled && capabilities.clearanceEnabled
                   ? "源头批发 & 企业清仓"
-                  : "源头批发直采"}
+                  : capabilities.clearanceEnabled
+                    ? "企业清仓特卖"
+                    : "源头批发直采"}
               </small>
             </span>
           </button>
@@ -330,7 +336,8 @@ export function StorefrontHeader({
                     )
                   }
                   placeholder={
-                    scene === "CLEARANCE"
+                    scene === "CLEARANCE" ||
+                    (!capabilities.wholesaleEnabled && capabilities.clearanceEnabled)
                       ? "搜撤场货架、不锈钢设备、断码尾货…"
                       : scene === "WHOLESALE" || !capabilities.clearanceEnabled
                         ? "搜奶茶杯、胶带、五金工具、办公耗材…"
