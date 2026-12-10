@@ -24,7 +24,7 @@ services:
     depends_on:
       mysql: {condition: service_healthy}
     environment:
-      STORE_BACKEND: mysql
+      STORE_BACKEND: mysql-v2
       JDBC_URL: jdbc:mysql://mysql:3306/yifulu_market_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
       DB_USER: market
       DB_PASSWORD: ${MYSQL_PASSWORD}

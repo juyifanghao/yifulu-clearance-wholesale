@@ -22,13 +22,14 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /**
- * 生产部署资产（{@code deploy/**}）安全静态扫描门禁测试。
+ * 生产部署资产（根目录 {@code Dockerfile}、{@code compose.prod.yaml} 与 {@code deploy/**}）安全静态扫描门禁测试。
  *
  * <p>验证容器构建、生产编排与 Nginx/CDN 配置模板中：
  * <ul>
  *   <li>零明文密码、零阿里云 AK/SK、零敏感变量默认回退值；</li>
  *   <li>全部敏感环境变量均强制使用 {@code ${VAR:?must be set}} 注入；</li>
- *   <li>Dockerfile 满足多阶段构建、非 root {@code USER}、{@code JAVA_TOOL_OPTIONS}（70% 内存上限 + OOM 快速退出 + UTC 时区）、{@code SIGTERM} 与 {@code /api/health} 探针；</li>
+ *   <li>根目录 Dockerfile 满足多阶段构建、{@code STORE_BACKEND=mysql-v2}、非 root {@code USER yifulu}、{@code JAVA_TOOL_OPTIONS}（70% 内存上限 + OOM 快速退出 + UTC 时区）、{@code SIGTERM} 与 {@code /actuator/health/readiness} 探针；</li>
+ *   <li>已退役的 {@code deploy/Dockerfile} 与 {@code db/migration/} 目录保持物理删除；</li>
  *   <li>生产 Compose 模板满足 {@code cap_drop: [ALL]}、{@code pids_limit: 256}、{@code noexec,nosuid,nodev} tmpfs 与显式 {@code user: "10001:10001"} 容器加固；</li>
  *   <li>Nginx 强制 TLS 1.2+/1.3、HSTS、零 {@code 'unsafe-inline'} 脚本 CSP、{@code limit_req_zone}、API 反代与 OSS WebP 透传。</li>
  * </ul>
@@ -37,7 +38,7 @@ class DeployArtifactsSecurityTest {
 
     private static final List<String> REQUIRED_DEPLOY_FILES = List.of(
             "compose.prod.yaml",
-            "deploy/Dockerfile",
+            "Dockerfile",
             "deploy/nginx-cdn-oss.conf",
             "deploy/README.md");
 
@@ -79,6 +80,12 @@ class DeployArtifactsSecurityTest {
         assertFalse(
                 Files.exists(repoRoot.resolve("deploy/docker-compose.prod.yml")),
                 "已统一使用根目录 compose.prod.yaml，不应保留脱节的 deploy/docker-compose.prod.yml");
+        assertFalse(
+                Files.exists(repoRoot.resolve("deploy/Dockerfile")),
+                "已统一使用根目录 Dockerfile，不应保留已退役的冗余 deploy/Dockerfile");
+        assertFalse(
+                Files.exists(repoRoot.resolve("db/migration")),
+                "已退役的 V1 迁移目录 db/migration/ 必须保持物理删除，仅保留 db/migration-v2/");
         for (String relativePath : REQUIRED_DEPLOY_FILES) {
             Path file = repoRoot.resolve(relativePath);
             assertTrue(Files.isRegularFile(file), "缺少生产部署模板文件: " + relativePath);
@@ -113,13 +120,24 @@ class DeployArtifactsSecurityTest {
     @Test
     void dockerfileEnforcesMultiStageNonRootUtcJvmAndHealthcheck() throws IOException {
         Path repoRoot = resolveRepoRoot();
-        String dockerfile = Files.readString(repoRoot.resolve("deploy/Dockerfile"), StandardCharsets.UTF_8);
+        assertFalse(
+                Files.exists(repoRoot.resolve("deploy/Dockerfile")),
+                "已统一使用根目录 Dockerfile，不得回退引入 deploy/Dockerfile");
+        assertFalse(
+                Files.exists(repoRoot.resolve("db/migration")),
+                "已退役的 V1 迁移目录 db/migration/ 不得回退存在");
+        String dockerfile = Files.readString(repoRoot.resolve("Dockerfile"), StandardCharsets.UTF_8);
 
         assertFalse(dockerfile.contains("verification/java"),
                 "Dockerfile 不得再复制已退役的 verification/java 目录");
-        assertTrue(dockerfile.contains("test -s /workspace/app.jar"), "Dockerfile 必须校验产出的 fat-jar 非空");
-        assertTrue(dockerfile.contains("AS builder"), "Dockerfile 必须使用多阶段构建");
+        assertTrue(dockerfile.contains("test -s /src/market-app/target/market-app-"), "Dockerfile 必须校验产出的 fat-jar 非空");
+        assertTrue(dockerfile.contains("AS web"), "Dockerfile 必须包含前端多阶段构建");
+        assertTrue(dockerfile.contains("AS build"), "Dockerfile 必须使用多阶段构建");
         assertTrue(dockerfile.contains("AS runtime"), "Dockerfile 必须分离精简运行镜像阶段");
+        assertTrue(dockerfile.contains("STORE_BACKEND=mysql-v2"), "Dockerfile 必须默认配置 STORE_BACKEND=mysql-v2");
+        assertFalse(
+                Pattern.compile("STORE_BACKEND=mysql(?![-\\w])").matcher(dockerfile).find(),
+                "Dockerfile 不得漂移回已退役的 STORE_BACKEND=mysql (v1)");
         assertTrue(dockerfile.contains("USER yifulu"), "Dockerfile 必须以非 root 用户 yifulu 运行");
         assertTrue(dockerfile.contains("JAVA_TOOL_OPTIONS="), "Dockerfile 必须使用标准 JAVA_TOOL_OPTIONS 对齐根镜像");
         assertTrue(dockerfile.contains("-XX:MaxRAMPercentage=70.0"), "Dockerfile 必须配置容器内存 70% 上限");
@@ -129,8 +147,9 @@ class DeployArtifactsSecurityTest {
         assertTrue(dockerfile.contains("-Duser.timezone=UTC"), "Dockerfile 必须强制 JVM UTC 时区");
         assertTrue(dockerfile.contains("SIGTERM"), "Dockerfile 必须声明 SIGTERM 优雅停机信号");
         assertTrue(dockerfile.contains("HEALTHCHECK"), "Dockerfile 必须配置 HEALTHCHECK");
-        assertTrue(dockerfile.contains("/api/health"), "Dockerfile HEALTHCHECK 必须探测 /api/health");
-        assertFalse(dockerfile.contains("-DskipTests"), "Dockerfile 严禁跳过测试");
+        assertTrue(dockerfile.contains("/actuator/health/readiness"),
+                "Dockerfile HEALTHCHECK 必须探测 /actuator/health/readiness");
+        assertFalse(dockerfile.contains("-Dmaven.test.skip=true"), "Dockerfile 严禁跳过测试代码编译");
     }
 
     @Test

@@ -67,7 +67,7 @@ class PrePrCheckTest(unittest.TestCase):
         self.assertNotIn("client-contracts", names)
 
     def test_migration_and_tools_changes_trigger_python_and_delivery_gates(self) -> None:
-        scope = pre_pr_check.classify_changes(["db/migration/V5__catalog_source_keys.sql", "tools/pre_pr_check.py"])
+        scope = pre_pr_check.classify_changes(["db/migration-v2/V5__query_pushdown_indexes.sql", "tools/pre_pr_check.py"])
         self.assertTrue(scope.python_or_git)
         self.assertTrue(scope.docs_or_migration)
 

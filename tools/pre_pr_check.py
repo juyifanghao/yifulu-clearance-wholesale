@@ -139,7 +139,7 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
             or p.startswith(".githooks/")
             or p.startswith(".github/")
             or p.startswith("verification/python/")
-            or p.startswith("db/migration/")
+            or p.startswith("db/migration-v2/")
             or p == "db/migration.lock.json"
         ):
             python_or_git = True
@@ -147,7 +147,7 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
                 targeted_py_tests.add(p)
             else:
                 broad_python_change = True
-        if p.startswith("docs/") or p == "AGENTS.md" or p.startswith("db/migration/") or p == "db/migration.lock.json":
+        if p.startswith("docs/") or p == "AGENTS.md" or p.startswith("db/migration-v2/") or p == "db/migration.lock.json":
             docs_or_migration = True
 
     ordered_modules = tuple(m for m in MAVEN_MODULES if m in touched_modules)

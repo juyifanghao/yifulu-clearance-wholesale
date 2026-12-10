@@ -100,7 +100,7 @@ FORBIDDEN_BASENAMES = frozenset(
 )
 
 HIGH_RISK_PREFIXES = (
-    "db/migration/",
+    "db/migration-v2/",
     "market-app/src/main/flyway/",
     "market-domain/src/main/java/",
     "market-case/src/main/java/com/yifulu/market/cases/ReadAccessPolicy.java",
@@ -130,7 +130,7 @@ GENERATED_OR_EXCLUDED_BUDGET_PREFIXES = (
     "docs/api/command-registry.json",
     "clients/admin-web/src/generated/",
     "clients/mini-program/generated/",
-    "db/migration/",
+    "db/migration-v2/",
     "clients/admin-web/package-lock.json",
 )
 

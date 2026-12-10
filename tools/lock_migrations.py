@@ -11,7 +11,7 @@ if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 R = Path(__file__).resolve().parents[1]
-MIGRATIONS = R / 'db/migration'
+MIGRATIONS = R / 'db/migration-v2'
 LOCK = R / 'db/migration.lock.json'
 
 
