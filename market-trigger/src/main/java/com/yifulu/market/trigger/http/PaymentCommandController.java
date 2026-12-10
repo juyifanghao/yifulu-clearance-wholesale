@@ -1,9 +1,19 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.ClosedOrderResponseDTO;
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.ScalarRequests;
-import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.api.dto.payment.BankClaimRequestDTO;
+import com.yifulu.market.api.dto.payment.BankVerifyRequestDTO;
+import com.yifulu.market.api.dto.payment.CloseUnpaidRequestDTO;
+import com.yifulu.market.api.dto.payment.LatePaymentRefundRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentOrderResponseDTO;
+import com.yifulu.market.api.dto.payment.PaymentVoucherResponseDTO;
+import com.yifulu.market.api.dto.payment.RefundOrderResponseDTO;
+import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
+import com.yifulu.market.api.dto.payment.VoucherSubmitRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
+import jakarta.validation.Valid;
+import com.yifulu.market.api.dto.trade.ClosedOrderResponseDTO;
+import com.yifulu.market.api.dto.trade.TradeOrderResponseDTO;
 import com.yifulu.market.cases.ActorAuthorization;
 import com.yifulu.market.cases.AfterSalesCases;
 import com.yifulu.market.cases.PaymentCases;
@@ -47,52 +57,52 @@ public class PaymentCommandController {
     public TradeOrderResponseDTO cancelOrder(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.OrderId request) {
+            @Valid @RequestBody OrderIdRequestDTO request) {
         return trade.from(payments.cancel(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("payment.create")
     @PostMapping("/payment.create")
-    public CommandResponses.PaymentOrder createPayment(
+    public PaymentOrderResponseDTO createPayment(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.PaymentCreate request) {
+            @Valid @RequestBody PaymentCreateRequestDTO request) {
         return CommandResponseMapper.from(payments.create(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("payment.voucher")
     @PostMapping("/payment.voucher")
-    public CommandResponses.PaymentVoucher submitVoucher(
+    public PaymentVoucherResponseDTO submitVoucher(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.VoucherSubmit request) {
+            @Valid @RequestBody VoucherSubmitRequestDTO request) {
         return CommandResponseMapper.from(payments.voucher(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("payment.verifyBank")
     @PostMapping("/payment.verifyBank")
-    public CommandResponses.PaymentVoucher verifyBank(
+    public PaymentVoucherResponseDTO verifyBank(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.BankVerify request) {
+            @Valid @RequestBody BankVerifyRequestDTO request) {
         return CommandResponseMapper.from(payments.verifyBank(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("payment.claimBank")
     @PostMapping("/payment.claimBank")
-    public CommandResponses.PaymentOrder claimBank(
+    public PaymentOrderResponseDTO claimBank(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.BankClaim request) {
+            @Valid @RequestBody BankClaimRequestDTO request) {
         return CommandResponseMapper.from(payments.claimBank(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("payment.testConfirm")
     @PostMapping("/payment.testConfirm")
-    public CommandResponses.PaymentOrder testConfirm(
+    public PaymentOrderResponseDTO testConfirm(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.TestPayment request) {
+            @Valid @RequestBody TestPaymentRequestDTO request) {
         return CommandResponseMapper.from(payments.testConfirm(actor, idempotencyKey, request));
     }
 
@@ -101,16 +111,16 @@ public class PaymentCommandController {
     public ClosedOrderResponseDTO closeUnpaid(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.CloseUnpaid request) {
+            @Valid @RequestBody CloseUnpaidRequestDTO request) {
         return trade.closedOrder(authorization, runtime, actor, payments.confirmUnpaid(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("payment.reverseLate")
     @PostMapping("/payment.reverseLate")
-    public CommandResponses.RefundOrder reverseLatePayment(
+    public RefundOrderResponseDTO reverseLatePayment(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.LatePaymentRefund request) {
+            @Valid @RequestBody LatePaymentRefundRequestDTO request) {
         return CommandResponseMapper.from(afterSales.resolveLatePayment(actor, idempotencyKey, request));
     }
 }

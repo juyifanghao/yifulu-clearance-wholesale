@@ -1,5 +1,8 @@
 package com.yifulu.market.app.storage;
 
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -14,7 +17,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.app.spring.BrowserSecurityFilter;
 import com.yifulu.market.app.spring.MarketApplication;
 import com.yifulu.market.cases.Commands;
@@ -290,13 +292,13 @@ class P1OssPublicPrivateAndMultipartTest {
                 .at("/data/id").asText();
         var merchant = merchantCases.apply(
                 new Actor(seller.userId()), "p1-pub-m-apply",
-                new ScalarRequests.MerchantApply("公有图直链测试商行", qualId, Set.of("GENERAL")));
+                new MerchantApplyRequestDTO("公有图直链测试商行", qualId, Set.of("GENERAL")));
         merchantCases.reviewMerchant(
                 new Actor(reviewer.userId()), "p1-pub-m-review",
                 new Commands.MerchantReview(merchant.id(), true, "approved", "payee-pub-1"));
         merchantCases.saveStorefront(
                 new Actor(seller.userId()), "p1-pub-sf",
-                new ScalarRequests.StorefrontSave(merchant.id(), "公有图测试店", logoId, "intro", "13800001111", "杭州"));
+                new StorefrontSaveRequestDTO(merchant.id(), "公有图测试店", logoId, "intro", "13800001111", "杭州"));
 
         // 1. 访问 GET /api/shops/{merchantId}/logo -> 302 直返公有 CDN URL（零字节读堆）
         var logoResp = mockMvc.perform(get("/api/shops/{merchantId}/logo", merchant.id()))
@@ -462,7 +464,7 @@ class P1OssPublicPrivateAndMultipartTest {
             identityCases.grant(
                     new Actor(adminId),
                     "p1-grant-" + login,
-                    new ScalarRequests.RoleChange(session.userId(), platformRoles));
+                    new RoleChangeRequestDTO(session.userId(), platformRoles));
         }
         return session;
     }

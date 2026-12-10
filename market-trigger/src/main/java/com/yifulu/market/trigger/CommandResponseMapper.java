@@ -1,6 +1,37 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.CommandResponses;
+import com.yifulu.market.api.dto.aftersales.AfterSalesCaseResponseDTO;
+import com.yifulu.market.api.dto.aftersales.AllocationResponseDTO;
+import com.yifulu.market.api.dto.aftersales.TimelineEntryResponseDTO;
+import com.yifulu.market.api.dto.cart.CartItemResponseDTO;
+import com.yifulu.market.api.dto.cart.CartResponseDTO;
+import com.yifulu.market.api.dto.catalog.AssetLineResponseDTO;
+import com.yifulu.market.api.dto.catalog.CategoryResponseDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceLotResponseDTO;
+import com.yifulu.market.api.dto.catalog.DisclosureResponseDTO;
+import com.yifulu.market.api.dto.catalog.ListingResponseDTO;
+import com.yifulu.market.api.dto.catalog.MixedBatchPolicyResponseDTO;
+import com.yifulu.market.api.dto.catalog.TierResponseDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleOfferResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipmentResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.WechatShippingSyncResponseDTO;
+import com.yifulu.market.api.dto.identity.RoleBindingResponseDTO;
+import com.yifulu.market.api.dto.identity.RoleDefinitionResponseDTO;
+import com.yifulu.market.api.dto.identity.UserAccountResponseDTO;
+import com.yifulu.market.api.dto.inventory.InventoryItemResponseDTO;
+import com.yifulu.market.api.dto.merchant.MerchantResponseDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointResponseDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
+import com.yifulu.market.api.dto.merchant.SupplierResponseDTO;
+import com.yifulu.market.api.dto.operations.EvidenceResponseDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileResponseDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestResponseDTO;
+import com.yifulu.market.api.dto.payment.PaymentOrderResponseDTO;
+import com.yifulu.market.api.dto.payment.PaymentVoucherResponseDTO;
+import com.yifulu.market.api.dto.payment.ReconciliationResponseDTO;
+import com.yifulu.market.api.dto.payment.RefundOrderResponseDTO;
+import com.yifulu.market.api.dto.trade.AppointmentResponseDTO;
+import com.yifulu.market.api.dto.trade.QuotationResponseDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase.TimelineEntry;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
@@ -39,107 +70,107 @@ public final class CommandResponseMapper {
     private CommandResponseMapper() {
     }
 
-    public static CommandResponses.AfterSalesCase from(AfterSalesCase value) {
+    public static AfterSalesCaseResponseDTO from(AfterSalesCase value) {
         return CommerceResponseMapper.from(value);
     }
-    public static CommandResponses.TimelineEntry from(TimelineEntry value) {
+    public static TimelineEntryResponseDTO from(TimelineEntry value) {
         return CommerceResponseMapper.from(value);
     }
-    public static CommandResponses.Allocation from(Allocation value) {
+    public static AllocationResponseDTO from(Allocation value) {
         return CommerceResponseMapper.from(value);
     }
-    public static CommandResponses.Cart from(Cart value) {
+    public static CartResponseDTO from(Cart value) {
         return CommerceResponseMapper.from(value);
     }
-    public static CommandResponses.Item from(Item value) {
+    public static CartItemResponseDTO from(Item value) {
         return CommerceResponseMapper.from(value);
     }
-    public static CommandResponses.Quotation from(Quotation value) {
+    public static QuotationResponseDTO from(Quotation value) {
         return CommerceResponseMapper.from(value);
     }
 
-    public static CommandResponses.Category from(Category value) {
+    public static CategoryResponseDTO from(Category value) {
         return CatalogResponseMapper.from(value);
     }
-    public static CommandResponses.ClearanceLot from(ClearanceLot value) {
+    public static ClearanceLotResponseDTO from(ClearanceLot value) {
         return CatalogResponseMapper.from(value);
     }
-    public static CommandResponses.AssetLine from(AssetLine value) {
+    public static AssetLineResponseDTO from(AssetLine value) {
         return CatalogResponseMapper.from(value);
     }
-    public static CommandResponses.Disclosure from(Disclosure value) {
+    public static DisclosureResponseDTO from(Disclosure value) {
         return CatalogResponseMapper.from(value);
     }
-    public static CommandResponses.Listing from(Listing value) {
+    public static ListingResponseDTO from(Listing value) {
         return CatalogResponseMapper.from(value);
     }
-    public static CommandResponses.InventoryItem from(InventoryItem value) {
+    public static InventoryItemResponseDTO from(InventoryItem value) {
         return CatalogResponseMapper.from(value);
     }
-    public static CommandResponses.MixedBatchPolicy from(MixedBatchPolicy value) {
+    public static MixedBatchPolicyResponseDTO from(MixedBatchPolicy value) {
         return CatalogResponseMapper.from(value);
     }
-    public static CommandResponses.WholesaleOffer from(WholesaleOffer value) {
+    public static WholesaleOfferResponseDTO from(WholesaleOffer value) {
         return CatalogResponseMapper.from(value);
     }
-    public static CommandResponses.Tier from(Tier value) {
+    public static TierResponseDTO from(Tier value) {
         return CatalogResponseMapper.from(value);
     }
 
-    public static CommandResponses.Shipment from(Shipment value) {
+    public static ShipmentResponseDTO from(Shipment value) {
         return FulfillmentResponseMapper.from(value);
     }
-    public static CommandResponses.WechatShippingSync from(WechatShippingSync value) {
+    public static WechatShippingSyncResponseDTO from(WechatShippingSync value) {
         return FulfillmentResponseMapper.from(value);
     }
 
-    public static CommandResponses.InvoiceProfile from(InvoiceProfile value) {
+    public static InvoiceProfileResponseDTO from(InvoiceProfile value) {
         return PaymentAndInvoiceResponseMapper.from(value);
     }
-    public static CommandResponses.InvoiceRequest from(InvoiceRequest value) {
+    public static InvoiceRequestResponseDTO from(InvoiceRequest value) {
         return PaymentAndInvoiceResponseMapper.from(value);
     }
-    public static CommandResponses.PaymentOrder from(PaymentOrder value) {
+    public static PaymentOrderResponseDTO from(PaymentOrder value) {
         return PaymentAndInvoiceResponseMapper.from(value);
     }
-    public static CommandResponses.PaymentVoucher from(PaymentVoucher value) {
+    public static PaymentVoucherResponseDTO from(PaymentVoucher value) {
         return PaymentAndInvoiceResponseMapper.from(value);
     }
-    public static CommandResponses.RefundOrder from(RefundOrder value) {
+    public static RefundOrderResponseDTO from(RefundOrder value) {
         return PaymentAndInvoiceResponseMapper.from(value);
     }
 
-    public static CommandResponses.RoleBinding from(RoleBinding value) {
+    public static RoleBindingResponseDTO from(RoleBinding value) {
         return GovernanceResponseMapper.from(value);
     }
-    public static CommandResponses.RoleDefinition from(RoleDefinition value) {
+    public static RoleDefinitionResponseDTO from(RoleDefinition value) {
         return GovernanceResponseMapper.from(value);
     }
-    public static CommandResponses.UserAccount from(UserAccount value) {
+    public static UserAccountResponseDTO from(UserAccount value) {
         return GovernanceResponseMapper.from(value);
     }
-    public static CommandResponses.Merchant from(Merchant value) {
+    public static MerchantResponseDTO from(Merchant value) {
         return GovernanceResponseMapper.from(value);
     }
-    public static CommandResponses.PickupPoint from(PickupPoint value) {
+    public static PickupPointResponseDTO from(PickupPoint value) {
         return GovernanceResponseMapper.from(value);
     }
-    public static CommandResponses.Storefront from(Storefront value) {
+    public static StorefrontResponseDTO from(Storefront value) {
         return GovernanceResponseMapper.from(value);
     }
-    public static CommandResponses.Supplier from(Supplier value) {
+    public static SupplierResponseDTO from(Supplier value) {
         return GovernanceResponseMapper.from(value);
     }
-    public static CommandResponses.Evidence from(Evidence value) {
+    public static EvidenceResponseDTO from(Evidence value) {
         return GovernanceResponseMapper.from(value);
     }
-    public static CommandResponses.Evidence from(Evidence value, String publicUrl) {
+    public static EvidenceResponseDTO from(Evidence value, String publicUrl) {
         return GovernanceResponseMapper.from(value, publicUrl);
     }
-    public static CommandResponses.Appointment from(Appointment value) {
+    public static AppointmentResponseDTO from(Appointment value) {
         return GovernanceResponseMapper.from(value);
     }
-    public static CommandResponses.Reconciliation from(Reconciliation value) {
+    public static ReconciliationResponseDTO from(Reconciliation value) {
         return GovernanceResponseMapper.from(value);
     }
 }

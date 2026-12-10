@@ -1,12 +1,15 @@
 package com.yifulu.market.app.spring;
 
-import com.yifulu.market.api.dto.ApiCommandErrorResponseDTO;
-import com.yifulu.market.api.dto.ApiCommandResponseDTO;
-import com.yifulu.market.api.dto.ApiDataResponseDTO;
-import com.yifulu.market.api.dto.ApiErrorResponseDTO;
-import com.yifulu.market.api.dto.CommandRequests;
-import com.yifulu.market.api.dto.HttpData;
-import com.yifulu.market.api.dto.PageResponseDTO;
+import com.yifulu.market.api.dto.common.DeliveryMethod;
+import com.yifulu.market.api.dto.common.FulfillmentMode;
+import com.yifulu.market.api.dto.common.MarketScene;
+import com.yifulu.market.api.dto.common.SellerType;
+import com.yifulu.market.api.dto.common.ApiCommandErrorResponseDTO;
+import com.yifulu.market.api.dto.common.ApiCommandResponseDTO;
+import com.yifulu.market.api.dto.common.ApiDataResponseDTO;
+import com.yifulu.market.api.dto.common.ApiErrorResponseDTO;
+import com.yifulu.market.api.dto.common.HttpData;
+import com.yifulu.market.api.dto.common.PageResponseDTO;
 import com.yifulu.market.cases.ReadView;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.ReadContracts;
@@ -171,10 +174,10 @@ public class MarketOpenApiConfig {
 
             registerJavaType(converters, schemas, ApiErrorResponseDTO.class);
             registerJavaType(converters, schemas, ApiCommandErrorResponseDTO.class);
-            registerEnumSchema(schemas, CommandRequests.DeliveryMethod.class);
-            registerEnumSchema(schemas, CommandRequests.FulfillmentMode.class);
-            registerEnumSchema(schemas, CommandRequests.MarketScene.class);
-            registerEnumSchema(schemas, CommandRequests.SellerType.class);
+            registerEnumSchema(schemas, DeliveryMethod.class);
+            registerEnumSchema(schemas, FulfillmentMode.class);
+            registerEnumSchema(schemas, MarketScene.class);
+            registerEnumSchema(schemas, SellerType.class);
 
             var reads = new ReadContracts(codec);
             for (ReadView view : ReadView.values()) {
@@ -208,7 +211,11 @@ public class MarketOpenApiConfig {
     }
 
     static String resolveMarketSchemaName(Class<?> cls) {
-        if (cls == null || !API_DTO_PACKAGE.equals(cls.getPackageName())) {
+        if (cls == null) {
+            return null;
+        }
+        String pkg = cls.getPackageName();
+        if (!API_DTO_PACKAGE.equals(pkg) && !pkg.startsWith(API_DTO_PACKAGE + ".")) {
             return null;
         }
         Class<?> enclosing = cls.getEnclosingClass();
@@ -399,28 +406,28 @@ public class MarketOpenApiConfig {
             return true;
         }
         return switch (schemaName) {
-            case "CommandResponsesAfterSalesCase" -> Set.of("returnCarrier", "returnTracking").contains(field);
-            case "CommandResponsesListing" -> "publishedAt".equals(field);
-            case "CommandResponsesShipment" ->
+            case "AfterSalesCaseResponseDTO" -> Set.of("returnCarrier", "returnTracking").contains(field);
+            case "ListingResponseDTO" -> "publishedAt".equals(field);
+            case "ShipmentResponseDTO" ->
                 Set.of("pickupExpiresAt", "pickupLocation", "carrier", "trackingNo").contains(field);
-            case "ReadResponsesInvoiceDocument" -> Set.of("amountCents", "verifiedAt").contains(field);
-            case "ReadResponsesInvoice", "CommandResponsesInvoiceRequest" ->
+            case "InvoiceDocumentResponseDTO" -> Set.of("amountCents", "verifiedAt").contains(field);
+            case "InvoiceResponseDTO", "InvoiceRequestResponseDTO" ->
                 Set.of("issuedAt", "redFlushedAt").contains(field);
-            case "CommandResponsesQuotation" -> Set.of("expiresAt", "orderId").contains(field);
-            case "CommandResponsesPaymentOrder" -> Set.of("providerTradeNo", "paidAt", "voucherDeadlineAt",
+            case "QuotationResponseDTO" -> Set.of("expiresAt", "orderId").contains(field);
+            case "PaymentOrderResponseDTO" -> Set.of("providerTradeNo", "paidAt", "voucherDeadlineAt",
                     "verificationDeadlineAt", "prepayRequestedAt").contains(field);
-            case "CommandResponsesPaymentVoucher" -> Set.of("reviewedBy", "bankReference", "payerNote").contains(field);
-            case "CommandResponsesRefundOrder" -> Set.of("providerRefundNo", "confirmedAt", "authorizedAt",
+            case "PaymentVoucherResponseDTO" -> Set.of("reviewedBy", "bankReference", "payerNote").contains(field);
+            case "RefundOrderResponseDTO" -> Set.of("providerRefundNo", "confirmedAt", "authorizedAt",
                     "providerRefundedAt", "afterSalesId", "authorizedBy").contains(field);
-            case "CommandResponsesReconciliation" ->
+            case "ReconciliationResponseDTO" ->
                 Set.of("periodStart", "periodEnd", "channel", "payeeRef").contains(field);
-            case "CommandResponsesWechatShippingSync" -> Set.of("syncedAt", "nextAttemptAt").contains(field);
-            case "ReadResponsesDispatchLine" -> "supplierCostCents".equals(field);
-            case "CommandResponsesWholesaleOffer", "CommandResponsesClearanceLot" ->
+            case "WechatShippingSyncResponseDTO" -> Set.of("syncedAt", "nextAttemptAt").contains(field);
+            case "DispatchLineResponseDTO" -> "supplierCostCents".equals(field);
+            case "WholesaleOfferResponseDTO", "ClearanceLotResponseDTO" ->
                 "supplierCostCents".equals(field) || "publishedAt".equals(field);
             case "BuyerOrderLineResponseDTO", "FinanceOrderLineResponseDTO" ->
                 "quotationId".equals(field) || "supplierCostCents".equals(field);
-            case "CommandResponsesEvidence" -> "publicUrl".equals(field);
+            case "EvidenceResponseDTO" -> "publicUrl".equals(field);
             case "PageResponseDTO" -> "nextCursor".equals(field);
             default -> false;
         };
@@ -431,52 +438,52 @@ public class MarketOpenApiConfig {
             return true;
         }
         return switch (schemaName) {
-            case "ScalarRequestsAfterSalesReview" -> "returnDisposition".equals(field);
-            case "ScalarRequestsAfterSalesOpen" -> Set.of("refundPool", "shipmentId").contains(field);
-            case "ScalarRequestsAttributeHistoricalRefund" ->
+            case "AfterSalesReviewRequestDTO" -> "returnDisposition".equals(field);
+            case "AfterSalesOpenRequestDTO" -> Set.of("refundPool", "shipmentId").contains(field);
+            case "AttributeHistoricalRefundRequestDTO" ->
                 Set.of("afterSalesId", "refundReceiptEvidenceId", "carrierEvidenceId").contains(field);
-            case "CommandRequestsMerchantReviewRequestDTO" -> "sellerType".equals(field);
-            case "ScalarRequestsPickupPointCreate" -> "businessHours".equals(field);
-            case "ScalarRequestsPickupPointUpdate" -> "businessHours".equals(field) || "enabled".equals(field);
-            case "ScalarRequestsCartItemMutation" -> Set.of("quantity", "delta", "selected").contains(field);
+            case "MerchantReviewRequestDTO" -> "sellerType".equals(field);
+            case "PickupPointCreateRequestDTO" -> "businessHours".equals(field);
+            case "PickupPointUpdateRequestDTO" -> "businessHours".equals(field) || "enabled".equals(field);
+            case "CartItemMutationRequestDTO" -> Set.of("quantity", "delta", "selected").contains(field);
             case "FinanceOrderLineResponseDTO" -> "supplierCostCents".equals(field);
             case "HealthResponseDTO" -> "bankPayee".equals(field);
-            case "ScalarRequestsCartBatchChange" -> "expectedVersion".equals(field);
-            case "CommandRequestsPreviewRequestDTO", "CommandRequestsPlaceOrderRequestDTO" ->
+            case "CartBatchChangeRequestDTO" -> "expectedVersion".equals(field);
+            case "PreviewRequestDTO", "PlaceOrderRequestDTO" ->
                 "pickupPointId".equals(field) || "fromCart".equals(field);
-            case "ScalarRequestsShip" -> Set.of("pickupLocation", "carrierCode").contains(field);
-            case "CommandRequestsClearanceCreateRequestDTO",
-                    "CommandRequestsClearanceReviseRequestDTO",
-                    "CommandRequestsWholesaleCreateRequestDTO",
-                    "CommandRequestsWholesaleReviseRequestDTO" ->
+            case "ShipRequestDTO" -> Set.of("pickupLocation", "carrierCode").contains(field);
+            case "ClearanceCreateRequestDTO",
+                    "ClearanceReviseRequestDTO",
+                    "WholesaleCreateRequestDTO",
+                    "WholesaleReviseRequestDTO" ->
                 Set.of("fulfillmentMode", "supplierId", "supplierSkuCode", "supplierCostCents").contains(field);
-            case "ScalarRequestsDispatchShip", "ScalarRequestsSupplierApiShip", "ScalarRequestsCorrectTracking" ->
+            case "DispatchShipRequestDTO", "SupplierApiShipRequestDTO", "CorrectTrackingRequestDTO" ->
                 "carrierCode".equals(field);
-            case "ScalarRequestsSupplierCreate", "ScalarRequestsSupplierUpdate" ->
+            case "SupplierCreateRequestDTO", "SupplierUpdateRequestDTO" ->
                 Set.of("contactName", "contactPhone", "note").contains(field);
-            case "CommandRequestsDelivery" ->
+            case "DeliveryRequestDTO" ->
                 Set.of("address", "pickupPointId", "pickupPointName", "pickupPointPhone", "pickupPointHours")
                         .contains(field);
-            case "ScalarRequestsInvoiceProfileSave" ->
+            case "InvoiceProfileSaveRequestDTO" ->
                 Set.of("profileId", "taxId", "email", "bankName", "bankAccount", "registerAddress", "registerPhone")
                         .contains(field);
-            case "ScalarRequestsInvoiceRequestCreate" -> Set.of("profileId", "invoiceType", "buyerKind", "title",
+            case "InvoiceRequestCreateRequestDTO" -> Set.of("profileId", "invoiceType", "buyerKind", "title",
                     "taxId", "email", "bankName", "bankAccount", "registerAddress", "registerPhone").contains(field);
-            case "ScalarRequestsInvoiceMarkRedFlushed" ->
+            case "InvoiceMarkRedFlushedRequestDTO" ->
                 Set.of("redFlushEvidenceId", "actualRedAmountCents").contains(field);
-            case "ScalarRequestsWaybillIssue" ->
+            case "WaybillIssueRequestDTO" ->
                 Set.of("merchantId", "orderId", "supplierId", "dispatchId").contains(field);
-            case "ScalarRequestsBankVerify" -> "receivedAt".equals(field) || "note".equals(field);
-            case "ScalarRequestsBankClaim" -> "note".equals(field);
-            case "ScalarRequestsReturnInspect" -> "approved".equals(field);
-            case "ScalarRequestsRefundConfirm", "DedicatedRequestsAbnormalRefundResolution" ->
+            case "BankVerifyRequestDTO" -> "receivedAt".equals(field) || "note".equals(field);
+            case "BankClaimRequestDTO" -> "note".equals(field);
+            case "ReturnInspectRequestDTO" -> "approved".equals(field);
+            case "RefundConfirmRequestDTO", "AbnormalRefundResolutionRequestDTO" ->
                 "refundedAt".equals(field);
-            case "ScalarRequestsStatementRow" ->
+            case "StatementRowRequestDTO" ->
                 Set.of("providerTradeNo", "entryType", "channel", "payeeRef", "providerRefundNo", "occurredAt")
                         .contains(field);
-            case "ScalarRequestsReconcile" ->
+            case "ReconcileRequestDTO" ->
                 Set.of("periodStart", "periodEnd", "channel", "payeeRef").contains(field);
-            case "DedicatedRequestsReencryptPiiRequest" -> "batchLimit".equals(field);
+            case "ReencryptPiiRequestDTO" -> "batchLimit".equals(field);
             default -> false;
         };
     }

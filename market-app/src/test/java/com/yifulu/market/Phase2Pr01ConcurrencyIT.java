@@ -1,6 +1,11 @@
 package com.yifulu.market;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
@@ -114,18 +119,18 @@ class Phase2Pr01ConcurrencyIT {
                     var buyerAuth = rt.identity.register("pr01_buyer_" + suffix, USER_PASS);
 
                     invokeOk(rt, adminAuth.token(), "platform.roles",
-                            new ScalarRequests.RoleChange(reviewerAuth.userId(), Set.of("REVIEWER")));
+                            new RoleChangeRequestDTO(reviewerAuth.userId(), Set.of("REVIEWER")));
 
                     Evidence sellerQual = invokeAs(rt, sellerAuth.token(), "evidence.upload",
-                            new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"),
+                            new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "QUALIFICATION"),
                             Evidence.class);
                     Merchant mer = invokeAs(rt, sellerAuth.token(), "merchant.apply",
-                            new ScalarRequests.MerchantApply("PR01并发锁序商行", sellerQual.id(), Set.of("GENERAL")),
+                            new MerchantApplyRequestDTO("PR01并发锁序商行", sellerQual.id(), Set.of("GENERAL")),
                             Merchant.class);
                     invokeOk(rt, reviewerAuth.token(), "merchant.review",
                             new Commands.MerchantReview(mer.id(), true, "审核通过", "payee-pr01-self", "SELF_OPERATED"));
                     Evidence prodImg = invokeAs(rt, sellerAuth.token(), "evidence.upload",
-                            new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"), Evidence.class);
+                            new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "PRODUCT"), Evidence.class);
 
                     // 1. 12 rounds of CyclicBarrier: suspendListing vs order.place on separate MySQL connections
                     for (int round = 0; round < 12; round++) {
@@ -136,7 +141,7 @@ class Phase2Pr01ConcurrencyIT {
                                         Set.of(DeliveryMethod.SHIP), 0, "desc", List.of(prodImg.id()), 10),
                                 WholesaleOffer.class);
                         invokeOk(rt, reviewerAuth.token(), "listing.review",
-                                new ScalarRequests.ListingReview(offer.id(), offer.version(), true, "通过"));
+                                new ListingReviewRequestDTO(offer.id(), offer.version(), true, "通过"));
 
                         CheckoutQuote quote = invokeAs(rt, buyerAuth.token(), "checkout.preview",
                                 new Commands.Preview(List.of(new Commands.Selection(offer.id(), 3, "")),
@@ -152,7 +157,7 @@ class Phase2Pr01ConcurrencyIT {
                         Future<HttpOutcome> suspendFuture = executor.submit(() -> {
                             barrier.await(10, TimeUnit.SECONDS);
                             return invokeRaw(rt, sellerAuth.token(), "listing.suspend",
-                                    new ScalarRequests.ListingSuspend(offer.id(), "并发下架"));
+                                    new ListingSuspendRequestDTO(offer.id(), "并发下架"));
                         });
 
                         HttpOutcome placeOut = placeFuture.get(20, TimeUnit.SECONDS);
@@ -184,7 +189,7 @@ class Phase2Pr01ConcurrencyIT {
                                         Set.of(DeliveryMethod.SHIP), 0, "desc", List.of(prodImg.id()), 10),
                                 WholesaleOffer.class);
                         Listing reviewedOffer = invokeAs(rt, reviewerAuth.token(), "listing.review",
-                                new ScalarRequests.ListingReview(reprOffer.id(), reprOffer.version(), true, "通过"),
+                                new ListingReviewRequestDTO(reprOffer.id(), reprOffer.version(), true, "通过"),
                                 Listing.class);
 
                         CyclicBarrier reprBarrier = new CyclicBarrier(2);
@@ -197,7 +202,7 @@ class Phase2Pr01ConcurrencyIT {
                         Future<HttpOutcome> suspFuture = executor.submit(() -> {
                             reprBarrier.await(10, TimeUnit.SECONDS);
                             return invokeRaw(rt, sellerAuth.token(), "listing.suspend",
-                                    new ScalarRequests.ListingSuspend(reprOffer.id(), "并发调价与下架"));
+                                    new ListingSuspendRequestDTO(reprOffer.id(), "并发调价与下架"));
                         });
                         HttpOutcome reprOut = reprFuture.get(20, TimeUnit.SECONDS);
                         HttpOutcome suspOut = suspFuture.get(20, TimeUnit.SECONDS);
@@ -220,7 +225,7 @@ class Phase2Pr01ConcurrencyIT {
                                         Set.of(DeliveryMethod.SHIP), 0, "desc", List.of(prodImg.id()), 50),
                                 WholesaleOffer.class);
                         invokeOk(rt, reviewerAuth.token(), "listing.review",
-                                new ScalarRequests.ListingReview(itemOffer.id(), itemOffer.version(), true, "通过"));
+                                new ListingReviewRequestDTO(itemOffer.id(), itemOffer.version(), true, "通过"));
                         multiSelections.add(new Commands.Selection(itemOffer.id(), 1, ""));
                         // Interleave PENDING_REVIEW sibling offers to scramble secondary index order vs listing_id ASC
                         invokeOk(rt, sellerAuth.token(), "wholesale.create",
@@ -245,7 +250,7 @@ class Phase2Pr01ConcurrencyIT {
                         Future<HttpOutcome> merSuspend = executor.submit(() -> {
                             merBarrier.await(10, TimeUnit.SECONDS);
                             return invokeRaw(rt, reviewerAuth.token(), "merchant.suspend",
-                                    new ScalarRequests.MerchantStatusReason(mer.id(), "并发冻结商家" + roundIdx));
+                                    new MerchantStatusReasonRequestDTO(mer.id(), "并发冻结商家" + roundIdx));
                         });
                         HttpOutcome multiPlaceOut = multiPlace.get(20, TimeUnit.SECONDS);
                         HttpOutcome merSuspendOut = merSuspend.get(20, TimeUnit.SECONDS);
@@ -256,7 +261,7 @@ class Phase2Pr01ConcurrencyIT {
                                                 .contains(multiPlaceOut.code()),
                                 "Unexpected multiPlace outcome: " + multiPlaceOut);
                         invokeOk(rt, reviewerAuth.token(), "merchant.restore",
-                                new ScalarRequests.MerchantStatusReason(mer.id(), "恢复商家" + mRound));
+                                new MerchantStatusReasonRequestDTO(mer.id(), "恢复商家" + mRound));
                     }
 
                     // 3. Real two-connection CyclicBarrier on IdentityCases.wechat first login for identical openId

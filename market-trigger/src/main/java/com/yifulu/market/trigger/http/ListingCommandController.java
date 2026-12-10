@@ -1,8 +1,21 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.CommandRequests;
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.catalog.ClearanceCreateRequestDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceLotResponseDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceReviseRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingResponseDTO;
+import com.yifulu.market.api.dto.catalog.ListingResubmitRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
+import com.yifulu.market.api.dto.catalog.MixedBatchPolicyResponseDTO;
+import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
+import com.yifulu.market.api.dto.catalog.RepriceRequestDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleCreateRequestDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleOfferResponseDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleReviseRequestDTO;
+import com.yifulu.market.api.dto.inventory.InventoryItemResponseDTO;
+import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
+import jakarta.validation.Valid;
 import com.yifulu.market.cases.InventoryCases;
 import com.yifulu.market.cases.ListingLifecycleCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -31,96 +44,96 @@ public class ListingCommandController {
 
     @CommandEndpoint("clearance.create")
     @PostMapping("/clearance.create")
-    public CommandResponses.ClearanceLot createClearance(
+    public ClearanceLotResponseDTO createClearance(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody CommandRequests.ClearanceCreateRequestDTO request) {
+            @Valid @RequestBody ClearanceCreateRequestDTO request) {
         return CommandResponseMapper.from(
                 listings.clearance(actor, idempotencyKey, CommandRequestMapper.from(request)));
     }
 
     @CommandEndpoint("clearance.revise")
     @PostMapping("/clearance.revise")
-    public CommandResponses.ClearanceLot reviseClearance(
+    public ClearanceLotResponseDTO reviseClearance(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody CommandRequests.ClearanceReviseRequestDTO request) {
+            @Valid @RequestBody ClearanceReviseRequestDTO request) {
         return CommandResponseMapper.from(
                 listings.reviseClearance(actor, idempotencyKey, CommandRequestMapper.from(request)));
     }
 
     @CommandEndpoint("wholesale.create")
     @PostMapping("/wholesale.create")
-    public CommandResponses.WholesaleOffer createWholesale(
+    public WholesaleOfferResponseDTO createWholesale(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody CommandRequests.WholesaleCreateRequestDTO request) {
+            @Valid @RequestBody WholesaleCreateRequestDTO request) {
         return CommandResponseMapper.from(
                 listings.wholesale(actor, idempotencyKey, CommandRequestMapper.from(request)));
     }
 
     @CommandEndpoint("wholesale.revise")
     @PostMapping("/wholesale.revise")
-    public CommandResponses.WholesaleOffer reviseWholesale(
+    public WholesaleOfferResponseDTO reviseWholesale(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody CommandRequests.WholesaleReviseRequestDTO request) {
+            @Valid @RequestBody WholesaleReviseRequestDTO request) {
         return CommandResponseMapper.from(
                 listings.reviseWholesale(actor, idempotencyKey, CommandRequestMapper.from(request)));
     }
 
     @CommandEndpoint("wholesale.mixed")
     @PostMapping("/wholesale.mixed")
-    public CommandResponses.MixedBatchPolicy createMixedPolicy(
+    public MixedBatchPolicyResponseDTO createMixedPolicy(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.MixedCreate request) {
+            @Valid @RequestBody MixedCreateRequestDTO request) {
         return CommandResponseMapper.from(listings.mixed(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("wholesale.reprice")
     @PostMapping("/wholesale.reprice")
-    public CommandResponses.WholesaleOffer repriceWholesale(
+    public WholesaleOfferResponseDTO repriceWholesale(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody CommandRequests.RepriceRequestDTO request) {
+            @Valid @RequestBody RepriceRequestDTO request) {
         return CommandResponseMapper.from(
                 listings.reprice(actor, idempotencyKey, CommandRequestMapper.from(request)));
     }
 
     @CommandEndpoint("listing.review")
     @PostMapping("/listing.review")
-    public CommandResponses.Listing reviewListing(
+    public ListingResponseDTO reviewListing(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.ListingReview request) {
+            @Valid @RequestBody ListingReviewRequestDTO request) {
         return CommandResponseMapper.from(listings.reviewListing(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("listing.suspend")
     @PostMapping("/listing.suspend")
-    public CommandResponses.Listing suspendListing(
+    public ListingResponseDTO suspendListing(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.ListingSuspend request) {
+            @Valid @RequestBody ListingSuspendRequestDTO request) {
         return CommandResponseMapper.from(listings.suspendListing(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("listing.resubmit")
     @PostMapping("/listing.resubmit")
-    public CommandResponses.Listing resubmitListing(
+    public ListingResponseDTO resubmitListing(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.ListingResubmit request) {
+            @Valid @RequestBody ListingResubmitRequestDTO request) {
         return CommandResponseMapper.from(listings.resubmitListing(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("inventory.adjust")
     @PostMapping("/inventory.adjust")
-    public CommandResponses.InventoryItem adjustInventory(
+    public InventoryItemResponseDTO adjustInventory(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.StockAdjust request) {
+            @Valid @RequestBody StockAdjustRequestDTO request) {
         return CommandResponseMapper.from(inventory.stock(actor, idempotencyKey, request));
     }
 }

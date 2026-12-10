@@ -1,15 +1,15 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.BankClaim;
-import com.yifulu.market.api.dto.ScalarRequests.CloseUnpaid;
-import com.yifulu.market.api.dto.ScalarRequests.CorrectTracking;
-import com.yifulu.market.api.dto.ScalarRequests.EvidenceUpload;
-import com.yifulu.market.api.dto.ScalarRequests.InvoiceProfileDelete;
-import com.yifulu.market.api.dto.ScalarRequests.InvoiceProfileSave;
-import com.yifulu.market.api.dto.ScalarRequests.InvoiceReject;
-import com.yifulu.market.api.dto.ScalarRequests.InvoiceRequestCreate;
-import com.yifulu.market.api.dto.ScalarRequests.OrderId;
-import com.yifulu.market.api.dto.ScalarRequests.PaymentCreate;
+import com.yifulu.market.api.dto.fulfillment.CorrectTrackingRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.payment.BankClaimRequestDTO;
+import com.yifulu.market.api.dto.payment.CloseUnpaidRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileDeleteRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileSaveRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRejectRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import com.yifulu.market.cases.CommandId;
 import com.yifulu.market.cases.PaymentCases;
 import com.yifulu.market.cases.WechatPaymentCases;
@@ -73,12 +73,12 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
             var order = f.order(offer.id(), 2);
             f.paid(order);
 
-            var profile = f.invoices.saveProfile(BUYER, f.key(), new InvoiceProfileSave(
+            var profile = f.invoices.saveProfile(BUYER, f.key(), new InvoiceProfileSaveRequestDTO(
                     null, "SPECIAL", "ENTERPRISE", "测试采购有限公司", "91310000123456789A",
                     "buyer@example.com", "测试银行", "6222000011112222", "上海市测试路1号", "021-88886666"));
 
             var first = f.invoices.request(BUYER, f.key(),
-                    InvoiceRequestCreate.fromProfile(order.id(), profile.id()));
+                    InvoiceRequestCreateRequestDTO.fromProfile(order.id(), profile.id()));
             assertEquals(0L, first.version());
             assertEquals("SPECIAL", first.invoiceType());
             assertEquals("ENTERPRISE", first.buyerKind());
@@ -91,15 +91,15 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
             assertEquals("021-88886666", first.registerPhone());
             assertEquals(order.totalCents(), first.amountCents());
 
-            f.invoices.reject(FINANCE, f.key(), new InvoiceReject(first.id(), "抬头需改普票"));
-            f.invoices.deleteProfile(BUYER, f.key(), new InvoiceProfileDelete(profile.id()));
+            f.invoices.reject(FINANCE, f.key(), new InvoiceRejectRequestDTO(first.id(), "抬头需改普票"));
+            f.invoices.deleteProfile(BUYER, f.key(), new InvoiceProfileDeleteRequestDTO(profile.id()));
 
             BusinessException deletedEx = assertThrows(BusinessException.class,
                     () -> f.invoices.request(BUYER, f.key(),
-                            InvoiceRequestCreate.fromProfile(order.id(), profile.id())));
+                            InvoiceRequestCreateRequestDTO.fromProfile(order.id(), profile.id())));
             assertSame(InvoiceErrorCode.INVOICE_PROFILE_DELETED, deletedEx.errorCode().orElseThrow());
 
-            var resubmitted = f.invoices.request(BUYER, f.key(), new InvoiceRequestCreate(
+            var resubmitted = f.invoices.request(BUYER, f.key(), new InvoiceRequestCreateRequestDTO(
                     order.id(), null, "NORMAL", "PERSONAL", "张三",
                     "", "personal@example.com", "", "", "", ""));
             assertTrue(resubmitted.version() > first.version());
@@ -118,7 +118,7 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
 
             // 场景 1：尚未创建 PaymentOrder 的待付自营单直接银行认领
             var order1 = f.order(offer.id(), 1);
-            var claimed1 = f.pay.claimBank(FINANCE, f.key(), new BankClaim(
+            var claimed1 = f.pay.claimBank(FINANCE, f.key(), new BankClaimRequestDTO(
                     order1.id(), "BNK-DIRECT-001", order1.totalCents(), order1.payeeRef(), f.time.instant(), "直认"));
             assertSame(PaymentChannel.BANK, claimed1.channelEnum());
             assertTrue(claimed1.isPaid());
@@ -128,12 +128,13 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
 
             // 场景 2：曾建 TEST 支付单后关单取消的订单，迟到银行到账切回 BANK 并转 PAYMENT_EXCEPTION
             var order2 = f.order(offer.id(), 1);
-            var testPay = f.pay.create(BUYER, f.key(), new PaymentCreate(order2.id(), "TEST"));
-            f.pay.cancel(BUYER, f.key(), new OrderId(order2.id()));
-            f.pay.confirmUnpaid(FINANCE, f.key(), new CloseUnpaid(order2.id(), testPay.id(), "UNPAID-CHECK-1"));
+            var testPay = f.pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(order2.id(), "TEST"));
+            f.pay.cancel(BUYER, f.key(), new OrderIdRequestDTO(order2.id()));
+            f.pay.confirmUnpaid(FINANCE, f.key(),
+                    new CloseUnpaidRequestDTO(order2.id(), testPay.id(), "UNPAID-CHECK-1"));
             assertSame(TradeOrderState.CANCELLED, f.get(TradeOrder.class, order2.id()).stateEnum());
 
-            var claimed2 = f.pay.claimBank(FINANCE, f.key(), new BankClaim(
+            var claimed2 = f.pay.claimBank(FINANCE, f.key(), new BankClaimRequestDTO(
                     order2.id(), "BNK-LATE-002", order2.totalCents(), order2.payeeRef(), f.time.instant(), "迟到款"));
             assertSame(PaymentChannel.BANK, claimed2.channelEnum());
             assertTrue(claimed2.isPaid());
@@ -206,9 +207,9 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
 
             // 场景 1：404 且在 120s 预下单窗口内必须拒关（PAYMENT_RESULT_UNKNOWN）；过窗口后关单释放库存
             var order1 = f.order(offer.id(), 1);
-            var pay1 = wxPayCases.create(BUYER, f.key(), new PaymentCreate(order1.id(), "WECHAT"));
+            var pay1 = wxPayCases.create(BUYER, f.key(), new PaymentCreateRequestDTO(order1.id(), "WECHAT"));
             wxCases.prepare(BUYER, pay1.id());
-            wxPayCases.cancel(BUYER, f.key(), new OrderId(order1.id()));
+            wxPayCases.cancel(BUYER, f.key(), new OrderIdRequestDTO(order1.id()));
             assertSame(TradeOrderState.CLOSING, f.get(TradeOrder.class, order1.id()).stateEnum());
 
             BusinessException inflightEx = assertThrows(BusinessException.class,
@@ -228,8 +229,8 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
             mode.set("NOTPAY");
             var order2 = f.order(offer.id(), 1);
             expectedAmount.set(order2.totalCents());
-            var pay2 = wxPayCases.create(BUYER, f.key(), new PaymentCreate(order2.id(), "WECHAT"));
-            wxPayCases.cancel(BUYER, f.key(), new OrderId(order2.id()));
+            var pay2 = wxPayCases.create(BUYER, f.key(), new PaymentCreateRequestDTO(order2.id(), "WECHAT"));
+            wxPayCases.cancel(BUYER, f.key(), new OrderIdRequestDTO(order2.id()));
             TradeOrder closed2 = wxCases.close(BUYER, pay2.id());
             assertSame(TradeOrderState.CANCELLED, closed2.stateEnum());
             assertTrue(f.get(PaymentOrder.class, pay2.id()).isClosed());
@@ -242,26 +243,26 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
         try (var f = new MarketTestWorld()) {
             BusinessException badBase64 = assertThrows(BusinessException.class,
                     () -> f.evidenceCases.upload(BUYER, f.key(),
-                            new EvidenceUpload("image/png", "%%%not-base64%%%", "PRODUCT")));
+                            new EvidenceUploadRequestDTO("image/png", "%%%not-base64%%%", "PRODUCT")));
             assertSame(OperationsErrorCode.INVALID_FILE_ENCODING, badBase64.errorCode().orElseThrow());
 
             String plainTextB64 = Base64.getEncoder()
                     .encodeToString("plain-text-not-a-valid-image".getBytes(StandardCharsets.UTF_8));
             BusinessException badMagic = assertThrows(BusinessException.class,
                     () -> f.evidenceCases.upload(BUYER, f.key(),
-                            new EvidenceUpload("image/png", plainTextB64, "PRODUCT")));
+                            new EvidenceUploadRequestDTO("image/png", plainTextB64, "PRODUCT")));
             assertSame(OperationsErrorCode.UNSUPPORTED_FILE_TYPE, badMagic.errorCode().orElseThrow());
 
             BusinessException invoicePng = assertThrows(BusinessException.class,
                     () -> f.evidenceCases.upload(FINANCE, f.key(),
-                            new EvidenceUpload("image/png", PNG, "INVOICE")));
+                            new EvidenceUploadRequestDTO("image/png", PNG, "INVOICE")));
             assertSame(OperationsErrorCode.UNSUPPORTED_FILE_TYPE, invoicePng.errorCode().orElseThrow());
 
             String idempotencyKey = f.key();
             var uploaded = f.evidenceCases.upload(FINANCE, idempotencyKey,
-                    new EvidenceUpload("application/pdf", PDF, "INVOICE"));
+                    new EvidenceUploadRequestDTO("application/pdf", PDF, "INVOICE"));
             var replayed = f.evidenceCases.upload(FINANCE, idempotencyKey,
-                    new EvidenceUpload("application/pdf", PDF, "INVOICE"));
+                    new EvidenceUploadRequestDTO("application/pdf", PDF, "INVOICE"));
             assertEquals(uploaded.id(), replayed.id());
             assertEquals("application/pdf", replayed.mediaType());
         }
@@ -292,7 +293,7 @@ class W310aPaymentInvoiceSyncCharacterizationTest {
 
             // 模拟更正单号事件，验证已存在同步单会更新承运商与单号
             f.fulfill.correctTracking(SELLER, f.key(),
-                    new CorrectTracking(shipment.id(), "顺丰速运", "SF", "SF9988776655", "修正单号"));
+                    new CorrectTrackingRequestDTO(shipment.id(), "顺丰速运", "SF", "SF9988776655", "修正单号"));
             OutboxEvent correctedEvent = new OutboxEvent("out_2", 0, order.merchantId(),
                     OutboxEventType.SHIPMENT_TRACKING_CORRECTED.eventCode(), "Shipment", shipment.id(), 1,
                     SELLER.userId(), f.time.instant(), Map.of(), "NEW", 0, f.time.instant());

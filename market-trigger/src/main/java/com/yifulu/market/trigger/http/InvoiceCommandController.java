@@ -1,7 +1,14 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.payment.InvoiceIssueRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceMarkRedFlushedRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileDeleteRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileResponseDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileSaveRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRejectRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestResponseDTO;
+import jakarta.validation.Valid;
 import com.yifulu.market.cases.InvoiceCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.CommandResponseMapper;
@@ -26,55 +33,55 @@ public class InvoiceCommandController {
 
     @CommandEndpoint("invoice.profileSave")
     @PostMapping("/invoice.profileSave")
-    public CommandResponses.InvoiceProfile saveInvoiceProfile(
+    public InvoiceProfileResponseDTO saveInvoiceProfile(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.InvoiceProfileSave request) {
+            @Valid @RequestBody InvoiceProfileSaveRequestDTO request) {
         return CommandResponseMapper.from(invoices.saveProfile(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("invoice.profileDelete")
     @PostMapping("/invoice.profileDelete")
-    public CommandResponses.InvoiceProfile deleteInvoiceProfile(
+    public InvoiceProfileResponseDTO deleteInvoiceProfile(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.InvoiceProfileDelete request) {
+            @Valid @RequestBody InvoiceProfileDeleteRequestDTO request) {
         return CommandResponseMapper.from(invoices.deleteProfile(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("invoice.request")
     @PostMapping("/invoice.request")
-    public CommandResponses.InvoiceRequest requestInvoice(
+    public InvoiceRequestResponseDTO requestInvoice(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.InvoiceRequestCreate request) {
+            @Valid @RequestBody InvoiceRequestCreateRequestDTO request) {
         return CommandResponseMapper.from(invoices.request(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("invoice.issue")
     @PostMapping("/invoice.issue")
-    public CommandResponses.InvoiceRequest issueInvoice(
+    public InvoiceRequestResponseDTO issueInvoice(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.InvoiceIssue request) {
+            @Valid @RequestBody InvoiceIssueRequestDTO request) {
         return CommandResponseMapper.from(invoices.issue(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("invoice.reject")
     @PostMapping("/invoice.reject")
-    public CommandResponses.InvoiceRequest rejectInvoice(
+    public InvoiceRequestResponseDTO rejectInvoice(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.InvoiceReject request) {
+            @Valid @RequestBody InvoiceRejectRequestDTO request) {
         return CommandResponseMapper.from(invoices.reject(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("invoice.markRedFlushed")
     @PostMapping("/invoice.markRedFlushed")
-    public CommandResponses.InvoiceRequest markRedFlushed(
+    public InvoiceRequestResponseDTO markRedFlushed(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.InvoiceMarkRedFlushed request) {
+            @Valid @RequestBody InvoiceMarkRedFlushedRequestDTO request) {
         return CommandResponseMapper.from(invoices.markRedFlushed(actor, idempotencyKey, request));
     }
 }

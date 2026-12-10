@@ -1,6 +1,14 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.CommandResponses;
+import com.yifulu.market.api.dto.catalog.AssetLineResponseDTO;
+import com.yifulu.market.api.dto.catalog.CategoryResponseDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceLotResponseDTO;
+import com.yifulu.market.api.dto.catalog.DisclosureResponseDTO;
+import com.yifulu.market.api.dto.catalog.ListingResponseDTO;
+import com.yifulu.market.api.dto.catalog.MixedBatchPolicyResponseDTO;
+import com.yifulu.market.api.dto.catalog.TierResponseDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleOfferResponseDTO;
+import com.yifulu.market.api.dto.inventory.InventoryItemResponseDTO;
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot.AssetLine;
@@ -19,10 +27,10 @@ final class CatalogResponseMapper {
     private CatalogResponseMapper() {
     }
 
-    static CommandResponses.Category from(Category value) {
+    static CategoryResponseDTO from(Category value) {
         if (value == null)
             return null;
-        return new CommandResponses.Category(
+        return new CategoryResponseDTO(
                 value.id(),
                 value.version(),
                 value.code(),
@@ -35,10 +43,10 @@ final class CatalogResponseMapper {
                 value.enabled());
     }
 
-    static CommandResponses.ClearanceLot from(ClearanceLot value) {
+    static ClearanceLotResponseDTO from(ClearanceLot value) {
         if (value == null)
             return null;
-        return new CommandResponses.ClearanceLot(
+        return new ClearanceLotResponseDTO(
                 value.id(),
                 value.version(),
                 value.merchantId(),
@@ -66,20 +74,20 @@ final class CatalogResponseMapper {
                 value.stockId());
     }
 
-    static CommandResponses.AssetLine from(AssetLine value) {
+    static AssetLineResponseDTO from(AssetLine value) {
         if (value == null)
             return null;
-        return new CommandResponses.AssetLine(
+        return new AssetLineResponseDTO(
                 value.assetRef(),
                 value.name(),
                 value.quantity(),
                 value.unit());
     }
 
-    static CommandResponses.Disclosure from(Disclosure value) {
+    static DisclosureResponseDTO from(Disclosure value) {
         if (value == null)
             return null;
-        return new CommandResponses.Disclosure(
+        return new DisclosureResponseDTO(
                 value.condition(),
                 value.defects(),
                 value.manufactureYear(),
@@ -91,10 +99,10 @@ final class CatalogResponseMapper {
                 value.ownershipDeclaration());
     }
 
-    static CommandResponses.Listing from(Listing value) {
+    static ListingResponseDTO from(Listing value) {
         if (value == null)
             return null;
-        return new CommandResponses.Listing(
+        return new ListingResponseDTO(
                 value.id(),
                 value.version(),
                 value.merchantId(),
@@ -107,10 +115,10 @@ final class CatalogResponseMapper {
                 value.stockId());
     }
 
-    static CommandResponses.InventoryItem from(InventoryItem value) {
+    static InventoryItemResponseDTO from(InventoryItem value) {
         if (value == null)
             return null;
-        return new CommandResponses.InventoryItem(
+        return new InventoryItemResponseDTO(
                 value.id(),
                 value.version(),
                 value.merchantId(),
@@ -121,10 +129,10 @@ final class CatalogResponseMapper {
                 value.refundRestockQuota());
     }
 
-    static CommandResponses.MixedBatchPolicy from(MixedBatchPolicy value) {
+    static MixedBatchPolicyResponseDTO from(MixedBatchPolicy value) {
         if (value == null)
             return null;
-        return new CommandResponses.MixedBatchPolicy(
+        return new MixedBatchPolicyResponseDTO(
                 value.id(),
                 value.version(),
                 value.merchantId(),
@@ -135,10 +143,10 @@ final class CatalogResponseMapper {
                 value.enabled());
     }
 
-    static CommandResponses.WholesaleOffer from(WholesaleOffer value) {
+    static WholesaleOfferResponseDTO from(WholesaleOffer value) {
         if (value == null)
             return null;
-        return new CommandResponses.WholesaleOffer(
+        return new WholesaleOfferResponseDTO(
                 value.id(),
                 value.version(),
                 value.merchantId(),
@@ -170,10 +178,10 @@ final class CatalogResponseMapper {
                 value.stockId());
     }
 
-    static CommandResponses.Tier from(Tier value) {
+    static TierResponseDTO from(Tier value) {
         if (value == null)
             return null;
-        return new CommandResponses.Tier(
+        return new TierResponseDTO(
                 value.threshold(),
                 value.unitPriceCents());
     }

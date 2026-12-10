@@ -1,4 +1,11 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.payment.BankClaimRequestDTO;
+import com.yifulu.market.api.dto.payment.BankVerifyRequestDTO;
+import com.yifulu.market.api.dto.payment.CloseUnpaidRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
+import com.yifulu.market.api.dto.payment.VoucherSubmitRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.domain.trade.model.valobj.OrderPaymentState;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
@@ -8,7 +15,6 @@ import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.inventory.adapter.repository.PaymentReservationRepository;
 import java.util.function.Function;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -62,7 +68,7 @@ public final class PaymentCases {
         this.wechat = wechat;
         this.reservations = reservations;
     }
-    public PaymentOrder create(Actor buyer, String key, ScalarRequests.PaymentCreate command) {
+    public PaymentOrder create(Actor buyer, String key, PaymentCreateRequestDTO command) {
         return commandKernel.write(buyer, CommandId.PAYMENT_CREATE, key, command, PaymentOrder.class,
                 tx -> authorization.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
@@ -113,7 +119,7 @@ public final class PaymentCases {
                     return paymentOrder;
                 });
     }
-    public PaymentVoucher voucher(Actor buyer, String key, ScalarRequests.VoucherSubmit command) {
+    public PaymentVoucher voucher(Actor buyer, String key, VoucherSubmitRequestDTO command) {
         return commandKernel.write(buyer, CommandId.PAYMENT_VOUCHER, key, command, PaymentVoucher.class,
                 tx -> authorization.owner(buyer, tx.get(PaymentOrder.class, command.paymentId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
@@ -221,7 +227,7 @@ public final class PaymentCases {
             }
         }
     }
-    public PaymentVoucher verifyBank(Actor voucherReviewer, String key, ScalarRequests.BankVerify command) {
+    public PaymentVoucher verifyBank(Actor voucherReviewer, String key, BankVerifyRequestDTO command) {
         return commandKernel.write(voucherReviewer, CommandId.PAYMENT_VERIFY_BANK, key, command, PaymentVoucher.class,
                 tx -> authorization.platform(tx, voucherReviewer, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     Checks.notNull(command, "BANK_VERIFY");
@@ -277,7 +283,7 @@ public final class PaymentCases {
                             CommonErrorCode.MAKER_CHECKER_REQUIRED);
                 });
     }
-    public PaymentOrder claimBank(Actor bankClaimOperator, String key, ScalarRequests.BankClaim command) {
+    public PaymentOrder claimBank(Actor bankClaimOperator, String key, BankClaimRequestDTO command) {
         return commandKernel.write(bankClaimOperator, CommandId.PAYMENT_CLAIM_BANK, key, command, PaymentOrder.class,
                 tx -> authorization.platform(tx, bankClaimOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     Checks.notNull(command, "BANK_CLAIM");
@@ -323,7 +329,7 @@ public final class PaymentCases {
     }
 
     private PaymentOrder confirmExistingBankClaim(Repository tx, Actor bankClaimOperator, PaymentOrder existing,
-            boolean wasSucceeded, String bankReference, ScalarRequests.BankClaim command) {
+            boolean wasSucceeded, String bankReference, BankClaimRequestDTO command) {
         var targetPayment = existing;
         if (!targetPayment.isBank()) {
             require(targetPayment.isClosed(), PaymentErrorCode.NOT_BANK_PAYMENT);
@@ -339,7 +345,7 @@ public final class PaymentCases {
     }
 
     private PaymentOrder createAndConfirmBankClaim(Repository tx, Actor bankClaimOperator, TradeOrder order,
-            String bankReference, ScalarRequests.BankClaim command) {
+            String bankReference, BankClaimRequestDTO command) {
         require((order.stateEnum().isPayableWindow() || order.stateEnum().isCancelled())
                 && order.paymentStateEnum() == OrderPaymentState.UNPAID,
                 TradeErrorCode.ORDER_NOT_PAYABLE);
@@ -353,7 +359,7 @@ public final class PaymentCases {
         return applyFact(tx, bankClaimOperator, paymentOrder, command.amountCents(),
                 command.payeeRef(), bankReference, command.receivedAt());
     }
-    public PaymentOrder testConfirm(Actor financeOperator, String key, ScalarRequests.TestPayment command) {
+    public PaymentOrder testConfirm(Actor financeOperator, String key, TestPaymentRequestDTO command) {
         return commandKernel.write(financeOperator, CommandId.PAYMENT_TEST_CONFIRM, key, command, PaymentOrder.class,
                 tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     require(!runtime.settings().liveMode() && runtime.settings().testPaymentEnabled(),
@@ -425,7 +431,7 @@ public final class PaymentCases {
         eventJournal.emit(tx, recordingActor, OutboxEventType.PAYMENT_CONFIRMED, confirmed);
         return confirmed;
     }
-    public TradeOrder cancel(Actor buyer, String key, ScalarRequests.OrderId command) {
+    public TradeOrder cancel(Actor buyer, String key, OrderIdRequestDTO command) {
         return commandKernel.write(buyer, CommandId.ORDER_CANCEL, key, command, TradeOrder.class,
                 tx -> authorization.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
@@ -444,7 +450,7 @@ public final class PaymentCases {
                     return cancelAndRelease(tx, buyer, order);
                 });
     }
-    public TradeOrder confirmUnpaid(Actor financeOperator, String key, ScalarRequests.CloseUnpaid command) {
+    public TradeOrder confirmUnpaid(Actor financeOperator, String key, CloseUnpaidRequestDTO command) {
         return commandKernel.write(financeOperator, CommandId.PAYMENT_CLOSE_UNPAID, key, command, TradeOrder.class,
                 tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     String closeRef = Checks.text(command.bankCheckReference(), "CLOSE_EVIDENCE", 200);

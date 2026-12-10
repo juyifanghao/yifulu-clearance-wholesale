@@ -1,9 +1,47 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.FinanceOrderResponseDTO;
-import com.yifulu.market.api.dto.ReadResponses;
-import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesCaseResponseDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesPoolsResponseDTO;
+import com.yifulu.market.api.dto.aftersales.AllocationResponseDTO;
+import com.yifulu.market.api.dto.aftersales.TimelineEntryResponseDTO;
+import com.yifulu.market.api.dto.cart.CartItemResponseDTO;
+import com.yifulu.market.api.dto.catalog.AssetLineResponseDTO;
+import com.yifulu.market.api.dto.catalog.CategoryResponseDTO;
+import com.yifulu.market.api.dto.catalog.ClearanceLotResponseDTO;
+import com.yifulu.market.api.dto.catalog.DisclosureResponseDTO;
+import com.yifulu.market.api.dto.catalog.ListingResponseDTO;
+import com.yifulu.market.api.dto.catalog.MixedBatchPolicyResponseDTO;
+import com.yifulu.market.api.dto.catalog.TierResponseDTO;
+import com.yifulu.market.api.dto.catalog.WholesaleOfferResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.FulfillmentDispatchResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipmentResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.TrackingResultResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.WaybillResultResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.WechatShippingSyncResponseDTO;
+import com.yifulu.market.api.dto.identity.LoginResultResponseDTO;
+import com.yifulu.market.api.dto.identity.RoleBindingResponseDTO;
+import com.yifulu.market.api.dto.identity.RoleDefinitionResponseDTO;
+import com.yifulu.market.api.dto.inventory.InventoryItemResponseDTO;
+import com.yifulu.market.api.dto.merchant.MerchantResponseDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointResponseDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontResponseDTO;
+import com.yifulu.market.api.dto.merchant.SupplierResponseDTO;
+import com.yifulu.market.api.dto.operations.AuditEntryResponseDTO;
+import com.yifulu.market.api.dto.operations.InboxEntryResponseDTO;
+import com.yifulu.market.api.dto.operations.OutboxEventResponseDTO;
+import com.yifulu.market.api.dto.operations.ReviewRecordResponseDTO;
+import com.yifulu.market.api.dto.payment.InvoiceDocumentResponseDTO;
+import com.yifulu.market.api.dto.payment.InvoiceProfileResponseDTO;
+import com.yifulu.market.api.dto.payment.InvoiceResponseDTO;
+import com.yifulu.market.api.dto.payment.PaymentOrderResponseDTO;
+import com.yifulu.market.api.dto.payment.PaymentVoucherResponseDTO;
+import com.yifulu.market.api.dto.payment.PrepayResponseDTO;
+import com.yifulu.market.api.dto.payment.ReconciliationResponseDTO;
+import com.yifulu.market.api.dto.payment.RefundOrderResponseDTO;
+import com.yifulu.market.api.dto.trade.AppointmentResponseDTO;
+import com.yifulu.market.api.dto.trade.QuotationResponseDTO;
+import com.yifulu.market.api.dto.trade.FinanceOrderResponseDTO;
+import com.yifulu.market.api.dto.trade.TradeOrderResponseDTO;
 import com.yifulu.market.cases.ReadView;
 import com.yifulu.market.types.Codec;
 import static com.yifulu.market.trigger.ResponseShape.ENUM;
@@ -68,7 +106,7 @@ public final class ReadContracts {
         trade = new TradeResponseMapper(codec);
         buyerOrder = model(TradeOrder.class, TradeOrderResponseDTO.class, trade::from);
         visibleOrder = model(TradeOrder.class, FinanceOrderResponseDTO.class, trade::forFinance);
-        reviewRecord = model(ReviewRecord.class, ReadResponses.ReviewRecord.class,
+        reviewRecord = model(ReviewRecord.class, ReviewRecordResponseDTO.class,
                 review -> ReadModelMapper.from(review, codec));
     }
 
@@ -76,8 +114,8 @@ public final class ReadContracts {
         return trade;
     }
 
-    public com.yifulu.market.api.dto.HttpData projectResource(ReadView view, boolean buyer, Object aggregate) {
-        return (com.yifulu.market.api.dto.HttpData) resource(view, buyer).apply(aggregate);
+    public com.yifulu.market.api.dto.common.HttpData projectResource(ReadView view, boolean buyer, Object aggregate) {
+        return (com.yifulu.market.api.dto.common.HttpData) resource(view, buyer).apply(aggregate);
     }
 
     public java.util.List<Object> projectPageItems(
@@ -86,82 +124,82 @@ public final class ReadContracts {
         return items.stream().map(shape::apply).toList();
     }
 
-    static final ResponseShape MERCHANT = model(Merchant.class, CommandResponses.Merchant.class,
+    static final ResponseShape MERCHANT = model(Merchant.class, MerchantResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape STOREFRONT = model(Storefront.class, CommandResponses.Storefront.class,
+    static final ResponseShape STOREFRONT = model(Storefront.class, StorefrontResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape PICKUP_POINT = model(PickupPoint.class, CommandResponses.PickupPoint.class,
+    static final ResponseShape PICKUP_POINT = model(PickupPoint.class, PickupPointResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape SUPPLIER = model(Supplier.class, CommandResponses.Supplier.class,
+    static final ResponseShape SUPPLIER = model(Supplier.class, SupplierResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape CATEGORY = model(Category.class, CommandResponses.Category.class,
+    static final ResponseShape CATEGORY = model(Category.class, CategoryResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape ROLE_DEFINITION = model(RoleDefinition.class, CommandResponses.RoleDefinition.class,
+    static final ResponseShape ROLE_DEFINITION = model(RoleDefinition.class, RoleDefinitionResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape ROLE_BINDING = model(RoleBinding.class, CommandResponses.RoleBinding.class,
+    static final ResponseShape ROLE_BINDING = model(RoleBinding.class, RoleBindingResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape LISTING = model(Listing.class, CommandResponses.Listing.class,
+    static final ResponseShape LISTING = model(Listing.class, ListingResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape CLEARANCE_LOT = model(ClearanceLot.class, CommandResponses.ClearanceLot.class,
+    static final ResponseShape CLEARANCE_LOT = model(ClearanceLot.class, ClearanceLotResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape WHOLESALE_OFFER = model(WholesaleOffer.class, CommandResponses.WholesaleOffer.class,
+    static final ResponseShape WHOLESALE_OFFER = model(WholesaleOffer.class, WholesaleOfferResponseDTO.class,
             CommandResponseMapper::from);
     static final ResponseShape MIXED_BATCH_POLICY = model(MixedBatchPolicy.class,
-            CommandResponses.MixedBatchPolicy.class, CommandResponseMapper::from);
-    static final ResponseShape INVENTORY_ITEM = model(InventoryItem.class, CommandResponses.InventoryItem.class,
+            MixedBatchPolicyResponseDTO.class, CommandResponseMapper::from);
+    static final ResponseShape INVENTORY_ITEM = model(InventoryItem.class, InventoryItemResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape QUOTATION = model(Quotation.class, CommandResponses.Quotation.class,
+    static final ResponseShape QUOTATION = model(Quotation.class, QuotationResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape APPOINTMENT = model(Appointment.class, CommandResponses.Appointment.class,
+    static final ResponseShape APPOINTMENT = model(Appointment.class, AppointmentResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape PAYMENT_ORDER = model(PaymentOrder.class, CommandResponses.PaymentOrder.class,
+    static final ResponseShape PAYMENT_ORDER = model(PaymentOrder.class, PaymentOrderResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape PAYMENT_VOUCHER = model(PaymentVoucher.class, CommandResponses.PaymentVoucher.class,
+    static final ResponseShape PAYMENT_VOUCHER = model(PaymentVoucher.class, PaymentVoucherResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape REFUND_ORDER = model(RefundOrder.class, CommandResponses.RefundOrder.class,
+    static final ResponseShape REFUND_ORDER = model(RefundOrder.class, RefundOrderResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape SHIPMENT = model(Shipment.class, CommandResponses.Shipment.class,
+    static final ResponseShape SHIPMENT = model(Shipment.class, ShipmentResponseDTO.class,
             CommandResponseMapper::from);
     static final ResponseShape FULFILLMENT_DISPATCH = model(SupplierDispatchView.class,
-            ReadResponses.FulfillmentDispatch.class, ReadModelMapper::from);
+            FulfillmentDispatchResponseDTO.class, ReadModelMapper::from);
     static final ResponseShape WECHAT_SHIPPING_SYNC = model(WechatShippingSync.class,
-            CommandResponses.WechatShippingSync.class, CommandResponseMapper::from);
-    static final ResponseShape AFTER_SALES_CASE = model(AfterSalesCase.class, CommandResponses.AfterSalesCase.class,
+            WechatShippingSyncResponseDTO.class, CommandResponseMapper::from);
+    static final ResponseShape AFTER_SALES_CASE = model(AfterSalesCase.class, AfterSalesCaseResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape INVOICE_PROFILE = model(InvoiceProfile.class, CommandResponses.InvoiceProfile.class,
+    static final ResponseShape INVOICE_PROFILE = model(InvoiceProfile.class, InvoiceProfileResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape INVOICE_REQUEST = model(InvoiceRequest.class, ReadResponses.Invoice.class,
+    static final ResponseShape INVOICE_REQUEST = model(InvoiceRequest.class, InvoiceResponseDTO.class,
             ReadModelMapper::from);
-    static final ResponseShape INVOICE_DOCUMENT = model(TaxInvoiceDocument.class, ReadResponses.InvoiceDocument.class,
+    static final ResponseShape INVOICE_DOCUMENT = model(TaxInvoiceDocument.class, InvoiceDocumentResponseDTO.class,
             ReadModelMapper::from);
-    static final ResponseShape RECONCILIATION = model(Reconciliation.class, CommandResponses.Reconciliation.class,
+    static final ResponseShape RECONCILIATION = model(Reconciliation.class, ReconciliationResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape INBOX_ENTRY = model(InboxEntry.class, ReadResponses.InboxEntry.class,
+    static final ResponseShape INBOX_ENTRY = model(InboxEntry.class, InboxEntryResponseDTO.class,
             ReadModelMapper::from);
-    static final ResponseShape AUDIT_ENTRY = model(AuditEntry.class, ReadResponses.AuditEntry.class,
+    static final ResponseShape AUDIT_ENTRY = model(AuditEntry.class, AuditEntryResponseDTO.class,
             ReadModelMapper::from);
-    static final ResponseShape OUTBOX_EVENT = model(OutboxEvent.class, ReadResponses.OutboxEvent.class,
+    static final ResponseShape OUTBOX_EVENT = model(OutboxEvent.class, OutboxEventResponseDTO.class,
             ReadModelMapper::from);
-    static final ResponseShape ITEM = model(Item.class, CommandResponses.Item.class, CommandResponseMapper::from);
-    static final ResponseShape ASSET_LINE = model(AssetLine.class, CommandResponses.AssetLine.class,
+    static final ResponseShape ITEM = model(Item.class, CartItemResponseDTO.class, CommandResponseMapper::from);
+    static final ResponseShape ASSET_LINE = model(AssetLine.class, AssetLineResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape TIER = model(Tier.class, CommandResponses.Tier.class, CommandResponseMapper::from);
-    static final ResponseShape TIMELINE_ENTRY = model(TimelineEntry.class, CommandResponses.TimelineEntry.class,
+    static final ResponseShape TIER = model(Tier.class, TierResponseDTO.class, CommandResponseMapper::from);
+    static final ResponseShape TIMELINE_ENTRY = model(TimelineEntry.class, TimelineEntryResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape ALLOCATION = model(Allocation.class, CommandResponses.Allocation.class,
+    static final ResponseShape ALLOCATION = model(Allocation.class, AllocationResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape DISCLOSURE = model(Disclosure.class, CommandResponses.Disclosure.class,
+    static final ResponseShape DISCLOSURE = model(Disclosure.class, DisclosureResponseDTO.class,
             CommandResponseMapper::from);
-    static final ResponseShape LOGIN_RESULT = model(LoginResult.class, ReadResponses.LoginResult.class,
+    static final ResponseShape LOGIN_RESULT = model(LoginResult.class, LoginResultResponseDTO.class,
             ReadModelMapper::from);
-    static final ResponseShape PREPAY = model(Prepay.class, ReadResponses.Prepay.class, ReadModelMapper::from);
-    static final ResponseShape TRACKING_RESULT = model(TrackingResult.class, ReadResponses.TrackingResult.class,
+    static final ResponseShape PREPAY = model(Prepay.class, PrepayResponseDTO.class, ReadModelMapper::from);
+    static final ResponseShape TRACKING_RESULT = model(TrackingResult.class, TrackingResultResponseDTO.class,
             ReadModelMapper::from);
-    static final ResponseShape WAYBILL_RESULT = model(WaybillResult.class, ReadResponses.WaybillResult.class,
+    static final ResponseShape WAYBILL_RESULT = model(WaybillResult.class, WaybillResultResponseDTO.class,
             ReadModelMapper::from);
     static final ResponseShape AFTER_SALES_POOLS = model(
             com.yifulu.market.domain.aftersales.model.valobj.RefundPoolAvailability.class,
-            ReadResponses.AfterSalesPools.class, ReadModelMapper::from);
+            AfterSalesPoolsResponseDTO.class, ReadModelMapper::from);
 
     static final ResponseShape TEXTS = list(TEXT);
     static final ResponseShape PUBLIC_LOT = fields()

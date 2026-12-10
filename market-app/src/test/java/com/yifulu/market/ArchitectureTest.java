@@ -138,7 +138,8 @@ class ArchitectureTest {
                             .and(com.tngtech.archunit.base.DescribedPredicate.not(resideInAnyPackage(
                                     "org.springframework.web..",
                                     "org.springframework.http..",
-                                    "org.springframework.stereotype.."))));
+                                    "org.springframework.stereotype..",
+                                    "org.springframework.validation.."))));
 
     @ArchTest
     static final ArchRule infrastructure_does_not_depend_inward_on_application = noClasses()
@@ -162,7 +163,7 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule non_spring_packages_remain_pure_jdk = noClasses()
             .that()
-            .resideInAnyPackage("com.yifulu.market.types..", "com.yifulu.market.api..", "com.yifulu.market.app..")
+            .resideInAnyPackage("com.yifulu.market.types..", "com.yifulu.market.app..")
             .and()
             .resideOutsideOfPackage("com.yifulu.market.app.spring..")
             .should()
@@ -175,6 +176,23 @@ class ArchitectureTest {
                     "com.zaxxer..",
                     "jakarta..",
                     "com.yifulu.market.app.spring..");
+
+    @ArchTest
+    static final ArchRule api_package_only_uses_jdk_types_and_jakarta_validation = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market.api..")
+            .should()
+            .dependOnClassesThat(
+                    resideInAnyPackage(
+                            "org.springframework..",
+                            "org.slf4j..",
+                            "ch.qos.logback..",
+                            "org.flywaydb..",
+                            "com.zaxxer..",
+                            "com.yifulu.market.app.spring..")
+                            .or(resideInAnyPackage("jakarta..")
+                                    .and(com.tngtech.archunit.base.DescribedPredicate.not(
+                                            resideInAnyPackage("jakarta.validation..")))));
 
     /**
      * Domain must be deterministic: time and identity enter through injected ports, never wall-clock/random.
@@ -285,7 +303,13 @@ class ArchitectureTest {
             .orShould().haveSimpleNameEndingWith("CommandRegistry")
             .orShould().haveSimpleName("Transport")
             .orShould().haveSimpleName("StandaloneRuntimeAssembler")
-            .orShould().haveSimpleName("RuntimeWiring");
+            .orShould().haveSimpleName("RuntimeWiring")
+            .orShould().haveSimpleName("ScalarRequests")
+            .orShould().haveSimpleName("CommandRequests")
+            .orShould().haveSimpleName("CommandResponses")
+            .orShould().haveSimpleName("DedicatedRequests")
+            .orShould().haveSimpleName("DedicatedResponses")
+            .orShould().haveSimpleName("ReadResponses");
 
     private static final Set<String> ALLOWED_BINARY_MEDIA_CONTROLLER_METHODS = Set.of(
             "com.yifulu.market.trigger.http.PublicCatalogController#shopLogo",

@@ -1,5 +1,7 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.api.dto.fulfillment.CorrectTrackingRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.WechatShippingRetryRequestDTO;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.spring.MarketConfiguration;
@@ -171,7 +173,7 @@ public class JobCursorRecoveryTest {
         f.time.add(600);
         job.sweep();
         eq(calls.get(), 1);
-        var retry = new com.yifulu.market.api.dto.ScalarRequests.WechatShippingRetry(row.id());
+        var retry = new WechatShippingRetryRequestDTO(row.id());
         reject("FORBIDDEN", () -> job.retry(BUYER, "manual-reviewed", retry));
         eq(job.retry(FINANCE, "manual-reviewed", retry).state(), "PENDING");
         var reset = f.get(WechatShippingSync.class, row.id());
@@ -203,7 +205,7 @@ public class JobCursorRecoveryTest {
                     int call = tracking.size();
                     if (call == 1) {
                         f.fulfill.correctTracking(SELLER, f.key(),
-                                new com.yifulu.market.api.dto.ScalarRequests.CorrectTracking(
+                                new CorrectTrackingRequestDTO(
                                         sync.shipmentId(), "顺丰速运", "SF", latest, "核实面单"));
                         f.jobs.dispatch();
                         eq(new WechatShippingSyncCases(f.s, this).sweep().get("synced"), changedTracking ? 1 : 0);

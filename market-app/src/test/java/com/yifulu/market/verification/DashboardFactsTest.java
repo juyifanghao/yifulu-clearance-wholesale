@@ -1,6 +1,18 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.LatePaymentRefundRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
+import com.yifulu.market.api.dto.payment.StatementRowRequestDTO;
+import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.PaymentCases;
 import com.yifulu.market.cases.WechatPaymentCases;
@@ -29,12 +41,13 @@ class DashboardFactsTest {
             String line = order.lines().get(0).lineId();
             f.ship(order, 1);
             var proof = f.proof(BUYER, "AFTERSALES").id();
-            var claim = f.after.open(BUYER, f.key(), new AfterSalesOpen(
+            var claim = f.after.open(BUYER, f.key(), new AfterSalesOpenRequestDTO(
                     order.id(), "REFUND_ONLY", Map.of(line, 2), false, "未发部分退款", List.of(proof),
                     "PRE_RECEIPT", null));
-            f.after.review(SELLER, f.key(), new AfterSalesReview(claim.id(), true, "同意"));
-            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(claim.id()));
-            f.after.confirmRefund(FINANCE, f.key(), new RefundConfirm(refund.id(), "REF-DASH-1", refund.amountCents()));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(claim.id(), true, "同意"));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesIdRequestDTO(claim.id()));
+            f.after.confirmRefund(FINANCE, f.key(),
+                    new RefundConfirmRequestDTO(refund.id(), "REF-DASH-1", refund.amountCents()));
 
             var afterRefund = f.get(TradeOrder.class, order.id());
             assertEquals(1, afterRefund.shippableQuantity(line));
@@ -56,7 +69,7 @@ class DashboardFactsTest {
     void pendingShipmentsExcludesPureSupplierDropshipOrders() {
         try (var f = new MarketTestWorld()) {
             var supplier = f.suppliers.create(SELLER, f.key(),
-                    new SupplierCreate(f.merchant.id(), "代发测试厂", "", "", ""));
+                    new SupplierCreateRequestDTO(f.merchant.id(), "代发测试厂", "", "", ""));
             String imgId = f.proof(SELLER, "PRODUCT").id();
             var dropshipOffer = f.listings.wholesale(
                     SELLER,
@@ -85,7 +98,7 @@ class DashboardFactsTest {
             f.listings.reviewListing(
                     REVIEWER,
                     f.key(),
-                    new ListingReview(dropshipOffer.id(), 0, true, "ok"));
+                    new ListingReviewRequestDTO(dropshipOffer.id(), 0, true, "ok"));
 
             var dropshipOrder = f.order(dropshipOffer.id(), 2);
             f.paid(dropshipOrder);
@@ -104,20 +117,20 @@ class DashboardFactsTest {
             var offer = f.offer(1, 1, 8);
             var normal = f.paid(f.order(offer.id(), 1));
             var expired = f.order(offer.id(), 1);
-            var late = f.pay.create(BUYER, f.key(), new PaymentCreate(expired.id(), "TEST"));
+            var late = f.pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(expired.id(), "TEST"));
             f.time.add(1801);
             f.jobs.expire();
             f.pay.testConfirm(FINANCE, f.key(),
-                    new TestPayment(late.id(), late.amountCents(), late.payeeRef(), "late"));
+                    new TestPaymentRequestDTO(late.id(), late.amountCents(), late.payeeRef(), "late"));
             assertEquals("PAYMENT_EXCEPTION", f.get(TradeOrder.class, expired.id()).state());
             f.order(offer.id(), 1);
             var day = normal.paidAt().atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString();
             for (boolean reversed : List.of(false, true)) {
                 if (reversed) {
                     var refund = f.after.resolveLatePayment(FINANCE, f.key(),
-                            new LatePaymentRefund(expired.id(), "reverse"));
+                            new LatePaymentRefundRequestDTO(expired.id(), "reverse"));
                     f.after.confirmRefund(FINANCE_CHECKER, f.key(),
-                            new RefundConfirm(refund.id(), "reversal", refund.amountCents()));
+                            new RefundConfirmRequestDTO(refund.id(), "reversal", refund.amountCents()));
                     assertEquals("REFUNDED_EXCEPTION", f.get(TradeOrder.class, expired.id()).paymentState());
                 }
                 var states = (Map<?, ?>) f.query.dashboard(SELLER, "merchant", f.merchant.id(), "7d")
@@ -200,24 +213,24 @@ class DashboardFactsTest {
             String shop = f.merchant.id();
             var end = f.time.instant();
             var start = end.minusSeconds(3600);
-            var problem = List.of(new StatementRow("unmatched", 10, 0));
+            var problem = List.of(new StatementRowRequestDTO("unmatched", 10, 0));
             for (String payee : List.of("first", "second", "first")) {
                 var snapshot = f.reconciliation.reconcile(FINANCE, f.key(),
-                        new Reconcile(shop, "original", problem, start, end, "BANK", payee));
+                        new ReconcileRequestDTO(shop, "original", problem, start, end, "BANK", payee));
                 assertEquals("MISMATCH_DETECTED", snapshot.status());
             }
             assertEquals(2L, f.query.dashboard(FINANCE, "platform", null, "all").get("reconciliationMismatches"));
             f.time.add(1);
             for (String payee : List.of("first", "second")) {
                 var corrected = f.reconciliation.reconcile(FINANCE, f.key(),
-                        new Reconcile(shop, "revised", List.of(), start, end, "BANK", payee));
+                        new ReconcileRequestDTO(shop, "revised", List.of(), start, end, "BANK", payee));
                 assertEquals("MATCHED", corrected.status());
                 assertEquals(payee.equals("first") ? 1L : 0L,
                         f.query.dashboard(FINANCE, "platform", null, "all").get("reconciliationMismatches"));
             }
             f.time.add(1);
             f.reconciliation.reconcile(FINANCE, f.key(),
-                    new Reconcile(shop, "later", problem, start, end, "BANK", "first"));
+                    new ReconcileRequestDTO(shop, "later", problem, start, end, "BANK", "first"));
             f.time.add(86401);
             assertEquals(0L, f.query.dashboard(FINANCE, "platform", null, "24h").get("reconciliationMismatches"));
             assertEquals(1L, f.query.dashboard(FINANCE, "platform", null, "all").get("reconciliationMismatches"));
@@ -230,12 +243,12 @@ class DashboardFactsTest {
             var order = f.order(f.offer(1, 1, 8).id(), 1);
             f.paid(order);
             var claim = f.refund(order, 1);
-            f.after.review(SELLER, f.key(), new AfterSalesReview(claim.id(), true, "approved"));
-            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(claim.id()));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(claim.id(), true, "approved"));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesIdRequestDTO(claim.id()));
             var refundedAt = f.time.instant();
             f.time.add(86401);
             f.after.confirmRefund(FINANCE, f.key(),
-                    new RefundConfirm(refund.id(), "external-fact", refund.amountCents(), refundedAt));
+                    new RefundConfirmRequestDTO(refund.id(), "external-fact", refund.amountCents(), refundedAt));
             assertEquals(0L, f.query.dashboard(FINANCE, "platform", null, "24h").get("refundedCents"));
             var week = f.query.dashboard(FINANCE, "platform", null, "7d");
             assertEquals(refund.amountCents(), week.get("refundedCents"));
@@ -248,10 +261,10 @@ class DashboardFactsTest {
         try (var f = new MarketTestWorld()) {
             var staff = new Actor(f.identity.register("inventory_reader", "Inventory#12345").userId());
             var shop = f.merchant.id();
-            var role = f.authorization.create(SELLER, f.key(), new RoleCreate("MERCHANT", shop, "STOCK_READ",
+            var role = f.authorization.create(SELLER, f.key(), new RoleCreateRequestDTO("MERCHANT", shop, "STOCK_READ",
                     "Stock", Set.of("merchant.inventory.read")));
             f.authorization.bind(SELLER, f.key(),
-                    new RoleBindingChange(staff.userId(), role.id(), "MERCHANT", shop, true));
+                    new RoleBindingChangeRequestDTO(staff.userId(), role.id(), "MERCHANT", shop, true));
             var offer = f.offer(1, 1, 6);
             assertEquals(0L, f.query.dashboard(staff, "merchant", shop, "all").get("lowStockItems"));
             f.order(offer.id(), 1);
@@ -273,13 +286,13 @@ class DashboardFactsTest {
             var pay = new PaymentCases(f.s, port, TransactionalPaymentReservationRepository::new);
             var wx = new WechatPaymentCases(f.s, pay, f.after, port);
             var order = f.order(f.offer(1, 1, 3).id(), 1);
-            var payment = pay.create(BUYER, f.key(), new PaymentCreate(order.id(), "WECHAT"));
+            var payment = pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(order.id(), "WECHAT"));
             port.fact = f.wechatPaymentFact(payment);
             wx.query(BUYER, payment.id());
             var claim = f.refund(order, 1);
-            f.after.review(SELLER, f.key(), new AfterSalesReview(claim.id(), true, "approved"));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(claim.id(), true, "approved"));
             assertEquals(1L, f.query.dashboard(SELLER, "merchant", f.merchant.id(), "all").get("pendingAfterSales"));
-            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(claim.id()));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesIdRequestDTO(claim.id()));
             assertEquals("EXECUTING", wx.executeRefund(FINANCE, refund.id()).state());
             assertEquals(1L, f.query.dashboard(FINANCE, "platform", null, "all").get("pendingRefunds"));
         }

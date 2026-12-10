@@ -1,12 +1,12 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.ApiCommandErrorResponseDTO;
-import com.yifulu.market.api.dto.ApiErrorResponseDTO;
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.LogoutResponseDTO;
-import com.yifulu.market.api.dto.PageResponseDTO;
-import com.yifulu.market.api.dto.PickupCodeResponseDTO;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.catalog.CategoryResponseDTO;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
+import com.yifulu.market.api.dto.common.ApiCommandErrorResponseDTO;
+import com.yifulu.market.api.dto.common.ApiErrorResponseDTO;
+import com.yifulu.market.api.dto.identity.LogoutResponseDTO;
+import com.yifulu.market.api.dto.common.PageResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupCodeResponseDTO;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -25,7 +25,7 @@ public class SampleTypedTestController {
 
     @CommandEndpoint("order.place")
     @PostMapping("/test/cmd")
-    public PickupCodeResponseDTO commandWrite(@RequestBody ScalarRequests.OrderId req, HttpServletRequest servlet) {
+    public PickupCodeResponseDTO commandWrite(@RequestBody OrderIdRequestDTO req, HttpServletRequest servlet) {
         return new PickupCodeResponseDTO("CODE-" + req.orderId());
     }
 
@@ -40,7 +40,7 @@ public class SampleTypedTestController {
     }
 
     @GetMapping("/test/categories")
-    public List<CommandResponses.Category> categoryList() {
+    public List<CategoryResponseDTO> categoryList() {
         return List.of();
     }
 

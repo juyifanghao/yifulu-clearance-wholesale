@@ -1,6 +1,13 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceIssueRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceMarkRedFlushedRequestDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.nio.charset.StandardCharsets;
@@ -29,29 +36,30 @@ class InvoiceRoundHistoryTest {
                 return null;
             });
             reject("ACCOUNT_HAS_ACTIVE_OBLIGATIONS",
-                    () -> fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDelete("DELETE")));
+                    () -> fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDeleteRequestDTO("DELETE")));
             var verified = old.markRedFlushed("red", "", 2100L, FINANCE.userId(), now);
             fixture.db.transact(tx -> {
                 tx.save(verified, old.version());
                 return null;
             });
-            assertFalse(fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDelete("DELETE")).enabled());
+            assertFalse(fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDeleteRequestDTO("DELETE"))
+                    .enabled());
         }
     }
 
     private static String document(MarketTestWorld fixture, String number) {
         String body = new String(Base64.getDecoder().decode(PDF), StandardCharsets.US_ASCII)
                 .replace("%%EOF", "% " + number + "\n%%EOF");
-        return fixture.evidenceCases.upload(FINANCE, fixture.key(), new EvidenceUpload("application/pdf",
+        return fixture.evidenceCases.upload(FINANCE, fixture.key(), new EvidenceUploadRequestDTO("application/pdf",
                 Base64.getEncoder().encodeToString(body.getBytes(StandardCharsets.US_ASCII)), "INVOICE")).id();
     }
 
     private static long refundOne(MarketTestWorld fixture, TradeOrder order, String channelReference) {
         var application = fixture.refund(order, 1);
-        fixture.after.review(SELLER, fixture.key(), new AfterSalesReview(application.id(), true, "确认退一件"));
-        var refund = fixture.after.requestRefund(SELLER, fixture.key(), new AfterSalesId(application.id()));
+        fixture.after.review(SELLER, fixture.key(), new AfterSalesReviewRequestDTO(application.id(), true, "确认退一件"));
+        var refund = fixture.after.requestRefund(SELLER, fixture.key(), new AfterSalesIdRequestDTO(application.id()));
         fixture.after.confirmRefund(FINANCE, fixture.key(),
-                new RefundConfirm(refund.id(), channelReference, refund.amountCents()));
+                new RefundConfirmRequestDTO(refund.id(), channelReference, refund.amountCents()));
         return refund.amountCents();
     }
 
@@ -61,7 +69,7 @@ class InvoiceRoundHistoryTest {
             fixture.makeSelfOperated();
             var order = fixture.order(fixture.offer(1, 1, 10).id(), 3);
             fixture.paid(order);
-            var request = new InvoiceRequestCreate(order.id(), null, "NORMAL", "PERSONAL", "买家",
+            var request = new InvoiceRequestCreateRequestDTO(order.id(), null, "NORMAL", "PERSONAL", "买家",
                     "", "", "", "", "", "");
             long netCents = order.totalCents();
             var documents = new ArrayList<String>();
@@ -70,19 +78,21 @@ class InvoiceRoundHistoryTest {
                 assertEquals(netCents, invoice.amountCents());
                 String blue = "BLUE-" + round;
                 var blueFile = document(fixture, blue);
-                fixture.invoices.issue(FINANCE, fixture.key(), new InvoiceIssue(invoice.id(), blue, blueFile));
+                fixture.invoices.issue(FINANCE, fixture.key(),
+                        new InvoiceIssueRequestDTO(invoice.id(), blue, blueFile));
                 documents.add(blueFile);
                 netCents -= refundOne(fixture, order, "REFUND-" + round);
                 String red = "RED-" + round;
                 var redFile = document(fixture, red);
-                var legacyRequest = new InvoiceMarkRedFlushed(invoice.id(), red, redFile);
+                var legacyRequest = new InvoiceMarkRedFlushedRequestDTO(invoice.id(), red, redFile);
                 var registrationKey = fixture.key();
                 var registered = fixture.invoices.markRedFlushed(FINANCE, registrationKey, legacyRequest);
                 assertEquals("RED_FLUSH_PENDING_VERIFICATION", registered.state());
                 reject("INVOICE_ALREADY_EXISTS", () -> fixture.invoices.request(BUYER, fixture.key(), request));
                 reject("RED_FLUSH_AMOUNT_MISMATCH", () -> fixture.invoices.markRedFlushed(FINANCE,
-                        fixture.key(), new InvoiceMarkRedFlushed(invoice.id(), red, null, invoice.amountCents() - 1)));
-                var confirmation = new InvoiceMarkRedFlushed(invoice.id(), red, null, invoice.amountCents());
+                        fixture.key(),
+                        new InvoiceMarkRedFlushedRequestDTO(invoice.id(), red, null, invoice.amountCents() - 1)));
+                var confirmation = new InvoiceMarkRedFlushedRequestDTO(invoice.id(), red, null, invoice.amountCents());
                 reject("IDEMPOTENCY_CONFLICT",
                         () -> fixture.invoices.markRedFlushed(FINANCE, registrationKey, confirmation));
                 var flushed = fixture.invoices.markRedFlushed(FINANCE, fixture.key(), confirmation);

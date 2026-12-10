@@ -1,5 +1,10 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
 import static com.yifulu.market.verification.MarketTestWorld.BUYER;
 import static com.yifulu.market.verification.MarketTestWorld.REVIEWER;
 import static com.yifulu.market.verification.MarketTestWorld.SELLER;
@@ -7,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.shared.Repository;
@@ -80,9 +84,9 @@ public class SupplierReconciliationCharacterizationTest {
             var api = MockMvcApiDriver.of(f);
             var staff = f.identity.register("rec_char_staff", "SafePass#1234");
             f.merchantCases.member(SELLER, f.key(),
-                    new ScalarRequests.MemberChange(f.merchant.id(), staff.userId(), Set.of("FULFILLMENT")));
+                    new MemberChangeRequestDTO(f.merchant.id(), staff.userId(), Set.of("FULFILLMENT")));
 
-            var supplier = f.suppliers.create(SELLER, f.key(), new ScalarRequests.SupplierCreate(
+            var supplier = f.suppliers.create(SELLER, f.key(), new SupplierCreateRequestDTO(
                     f.merchant.id(), "NoCost Supplier", "Bob", "13900001111", "note"));
             var offer = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
                     f.merchant.id(),
@@ -110,14 +114,14 @@ public class SupplierReconciliationCharacterizationTest {
                     .findFirst()
                     .orElseThrow();
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(listing.id(), listing.contentVersion(), true, "ok"));
+                    new ListingReviewRequestDTO(listing.id(), listing.contentVersion(), true, "ok"));
 
             var order = f.order(listing.id(), 3);
             f.paid(order);
-            var shipment = f.fulfill.ship(SELLER, f.key(), new ScalarRequests.Ship(
+            var shipment = f.fulfill.ship(SELLER, f.key(), new ShipRequestDTO(
                     order.id(), Map.of(order.lines().get(0).lineId(), 2), "SF", "SF-NULL-1", "", null, "SF"));
             f.fulfill.receive(BUYER, f.key(),
-                    new ScalarRequests.Receive(shipment.id(), Map.of(order.lines().get(0).lineId(), 1)));
+                    new ReceiveRequestDTO(shipment.id(), Map.of(order.lines().get(0).lineId(), 1)));
 
             var serviceReport = f.query.supplierReconciliation(SELLER, f.merchant.id(), supplier.id(), null, null);
 

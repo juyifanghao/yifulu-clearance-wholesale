@@ -1,5 +1,13 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.fulfillment.AttributeHistoricalRefundRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.CorrectTrackingRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.DispatchShipRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ExtendPickupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.SupplierApiShipRequestDTO;
 import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
@@ -7,7 +15,6 @@ import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.fulfillment.adapter.repository.ShipmentRecordingRepository;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
@@ -59,7 +66,7 @@ public final class FulfillmentCases {
                 this.commandKernel, this.authorization, this.eventJournal, this.runtime);
     }
 
-    public Shipment ship(Actor merchantOperator, String key, ScalarRequests.Ship command) {
+    public Shipment ship(Actor merchantOperator, String key, ShipRequestDTO command) {
         return commandKernel.write(merchantOperator, CommandId.SHIPMENT_CREATE, key, command, Shipment.class,
                 tx -> authorization.merchant(tx, merchantOperator,
                         tx.get(TradeOrder.class, command.orderId()).merchantId(),
@@ -70,7 +77,7 @@ public final class FulfillmentCases {
     }
 
     /** 供应商门户账号对自己名下代发单录入单号。 */
-    public Shipment dispatchShip(Actor supplierOperator, String key, ScalarRequests.DispatchShip command) {
+    public Shipment dispatchShip(Actor supplierOperator, String key, DispatchShipRequestDTO command) {
         return supplierDropshipFlow.dispatchShip(supplierOperator, key, command, this);
     }
 
@@ -82,12 +89,12 @@ public final class FulfillmentCases {
      * 供应商外部 ERP / 打单系统通过 API 密钥回传物流单号。
      * 按 (supplierId, externalShipmentNo) 幂等；不依赖人员登录态。
      */
-    public Shipment supplierApiShip(String supplierId, String rawApiKey, ScalarRequests.SupplierApiShip command) {
+    public Shipment supplierApiShip(String supplierId, String rawApiKey, SupplierApiShipRequestDTO command) {
         return supplierDropshipFlow.supplierApiShip(supplierId, rawApiKey, command, this);
     }
 
     /** 买家签收前允许运营或对应代发供应商更正一次单号，并写审计与 Outbox 事件。 */
-    public Shipment correctTracking(Actor trackingOperator, String key, ScalarRequests.CorrectTracking command) {
+    public Shipment correctTracking(Actor trackingOperator, String key, CorrectTrackingRequestDTO command) {
         return commandKernel.write(trackingOperator, CommandId.SHIPMENT_CORRECT_TRACKING, key, command, Shipment.class,
                 tx -> {
                     Shipment shipment = tx.get(Shipment.class, command.shipmentId());
@@ -226,7 +233,7 @@ public final class FulfillmentCases {
         return new ShipmentDeliveryDetails(rawCarrier, carrierCode, rawTrackingNo, pickupLocation, pickupCodeHash);
     }
 
-    public Shipment receive(Actor buyer, String key, ScalarRequests.Receive command) {
+    public Shipment receive(Actor buyer, String key, ReceiveRequestDTO command) {
         return commandKernel.write(buyer, CommandId.SHIPMENT_RECEIVE, key, command, Shipment.class,
                 tx -> authorization.owner(buyer, tx.get(Shipment.class, command.shipmentId())),
                 tx -> {
@@ -247,7 +254,7 @@ public final class FulfillmentCases {
 
     /** 已退役的历史多包裹在途退款归属命令：保留独立仲裁鉴权与入参校验，业务层一律明确拒绝。 */
     public Shipment attributeHistoricalRefund(
-            Actor operator, String key, ScalarRequests.AttributeHistoricalRefund command) {
+            Actor operator, String key, AttributeHistoricalRefundRequestDTO command) {
         return commandKernel.write(operator, CommandId.SHIPMENT_ATTRIBUTE_HISTORICAL_REFUND, key,
                 command.fingerprintFields(),
                 Shipment.class, tx -> {
@@ -270,7 +277,7 @@ public final class FulfillmentCases {
         return pickupHandoverFlow.pickupCode(buyer, shipmentId);
     }
 
-    public Shipment extendPickup(Actor operator, String key, ScalarRequests.ExtendPickup command) {
+    public Shipment extendPickup(Actor operator, String key, ExtendPickupRequestDTO command) {
         return pickupHandoverFlow.extendPickup(operator, key, command);
     }
 
@@ -304,7 +311,7 @@ public final class FulfillmentCases {
         return pickupHandoverFlow.lookupPickupByCode(pickupOperator, rawMerchantId, rawCode);
     }
 
-    public Shipment pickup(Actor pickupOperator, String key, ScalarRequests.Pickup command) {
+    public Shipment pickup(Actor pickupOperator, String key, PickupRequestDTO command) {
         return pickupHandoverFlow.pickup(pickupOperator, key, command);
     }
 

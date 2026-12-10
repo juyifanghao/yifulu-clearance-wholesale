@@ -1,11 +1,14 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.catalog.ListingResubmitRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
+import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.ListingState;
@@ -59,7 +62,7 @@ public final class ListingLifecycleCases {
         return clearanceFlow.clearance(actor, key, command);
     }
 
-    public MixedBatchPolicy mixed(Actor actor, String key, ScalarRequests.MixedCreate command) {
+    public MixedBatchPolicy mixed(Actor actor, String key, MixedCreateRequestDTO command) {
         return wholesaleFlow.mixed(actor, key, command);
     }
 
@@ -67,7 +70,7 @@ public final class ListingLifecycleCases {
         return wholesaleFlow.wholesale(actor, key, command);
     }
 
-    public Listing reviewListing(Actor actor, String key, ScalarRequests.ListingReview command) {
+    public Listing reviewListing(Actor actor, String key, ListingReviewRequestDTO command) {
         return commandKernel.write(actor, CommandId.LISTING_REVIEW, key, command, Listing.class, tx -> {
             authorization.platformAny(tx, actor,
                     Set.of(PermissionCatalog.PLATFORM_CLEARANCE_REVIEW, PermissionCatalog.PLATFORM_WHOLESALE_REVIEW));
@@ -161,7 +164,7 @@ public final class ListingLifecycleCases {
         }
     }
 
-    public Listing suspendListing(Actor actor, String key, ScalarRequests.ListingSuspend command) {
+    public Listing suspendListing(Actor actor, String key, ListingSuspendRequestDTO command) {
         return commandKernel.write(actor, CommandId.LISTING_SUSPEND, key, command, Listing.class, tx -> {
             Aggregate target = resolveListingTarget(tx, command.listingId());
             String merchantPermission = target instanceof ClearanceLot
@@ -194,7 +197,7 @@ public final class ListingLifecycleCases {
         });
     }
 
-    public Listing resubmitListing(Actor actor, String key, ScalarRequests.ListingResubmit command) {
+    public Listing resubmitListing(Actor actor, String key, ListingResubmitRequestDTO command) {
         return commandKernel.write(actor, CommandId.LISTING_RESUBMIT, key, command, Listing.class, tx -> {
             Aggregate target = resolveListingTarget(tx, command.listingId());
             boolean clearanceScene = target instanceof ClearanceLot;

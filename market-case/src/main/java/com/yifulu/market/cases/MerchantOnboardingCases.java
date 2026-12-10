@@ -1,4 +1,11 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantResubmitRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointUpdateRequestDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
@@ -7,8 +14,6 @@ import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Checks;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
-
 import com.yifulu.market.domain.catalog.model.aggregate.Category;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
@@ -54,7 +59,7 @@ public final class MerchantOnboardingCases {
         this.authorization = Objects.requireNonNull(authorization, "authorization");
     }
 
-    public Merchant apply(Actor actor, String key, ScalarRequests.MerchantApply command) {
+    public Merchant apply(Actor actor, String key, MerchantApplyRequestDTO command) {
         return commandKernel.write(
                 actor,
                 CommandId.MERCHANT_APPLY,
@@ -183,7 +188,7 @@ public final class MerchantOnboardingCases {
         });
     }
 
-    public Merchant resubmitMerchant(Actor actor, String key, ScalarRequests.MerchantResubmit command) {
+    public Merchant resubmitMerchant(Actor actor, String key, MerchantResubmitRequestDTO command) {
         return commandKernel.write(actor, CommandId.MERCHANT_RESUBMIT, key, command, Merchant.class, tx -> {
             actorAuthorization.owner(actor, tx.get(Merchant.class, command.merchantId()));
             if (runtime.settings().allowedSellerTypes().equals(Set.of(SellerType.SELF_OPERATED))
@@ -216,7 +221,7 @@ public final class MerchantOnboardingCases {
         });
     }
 
-    public Merchant suspendMerchant(Actor actor, String key, ScalarRequests.MerchantStatusReason command) {
+    public Merchant suspendMerchant(Actor actor, String key, MerchantStatusReasonRequestDTO command) {
         return commandKernel.write(actor, CommandId.MERCHANT_SUSPEND, key, command, Merchant.class, tx -> {
             actorAuthorization.platform(tx, actor, PermissionCatalog.PLATFORM_MERCHANT_REVIEW);
             var merchant = tx.get(Merchant.class, command.merchantId());
@@ -241,7 +246,7 @@ public final class MerchantOnboardingCases {
         });
     }
 
-    public Merchant restoreMerchant(Actor actor, String key, ScalarRequests.MerchantStatusReason command) {
+    public Merchant restoreMerchant(Actor actor, String key, MerchantStatusReasonRequestDTO command) {
         return commandKernel.write(actor, CommandId.MERCHANT_RESTORE, key, command, Merchant.class, tx -> {
             actorAuthorization.platform(tx, actor, PermissionCatalog.PLATFORM_MERCHANT_REVIEW);
             var merchant = tx.get(Merchant.class, command.merchantId());
@@ -268,7 +273,7 @@ public final class MerchantOnboardingCases {
         });
     }
 
-    public Storefront saveStorefront(Actor actor, String key, ScalarRequests.StorefrontSave command) {
+    public Storefront saveStorefront(Actor actor, String key, StorefrontSaveRequestDTO command) {
         return commandKernel.write(
                 actor,
                 CommandId.MERCHANT_STOREFRONT,
@@ -311,7 +316,7 @@ public final class MerchantOnboardingCases {
                 });
     }
 
-    public PickupPoint createPickupPoint(Actor actor, String key, ScalarRequests.PickupPointCreate command) {
+    public PickupPoint createPickupPoint(Actor actor, String key, PickupPointCreateRequestDTO command) {
         return commandKernel.write(
                 actor,
                 CommandId.MERCHANT_PICKUP_POINT_CREATE,
@@ -342,7 +347,7 @@ public final class MerchantOnboardingCases {
                 });
     }
 
-    public PickupPoint updatePickupPoint(Actor actor, String key, ScalarRequests.PickupPointUpdate command) {
+    public PickupPoint updatePickupPoint(Actor actor, String key, PickupPointUpdateRequestDTO command) {
         return commandKernel.write(
                 actor,
                 CommandId.MERCHANT_PICKUP_POINT_UPDATE,
@@ -430,7 +435,7 @@ public final class MerchantOnboardingCases {
                 });
     }
 
-    public Merchant member(Actor actor, String key, ScalarRequests.MemberChange command) {
+    public Merchant member(Actor actor, String key, MemberChangeRequestDTO command) {
         return commandKernel.write(
                 actor,
                 CommandId.MERCHANT_MEMBER,

@@ -1,6 +1,12 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
 import com.yifulu.market.cases.AfterSalesCases;
 import com.yifulu.market.cases.AppointmentCases;
 import com.yifulu.market.cases.AuthorizationCases;
@@ -251,7 +257,7 @@ public final class MarketTestWorld implements AutoCloseable {
         if (existing.isEmpty()) {
             var e = proof(SELLER, "QUALIFICATION");
             merchant = merchantCases.apply(SELLER, key(),
-                    new ScalarRequests.MerchantApply("测试清仓商家", e.id(),
+                    new MerchantApplyRequestDTO("测试清仓商家", e.id(),
                             Set.of("GENERAL", "EQUIPMENT", "PACKAGING")));
             merchant = merchantCases.reviewMerchant(REVIEWER, key(),
                     new Commands.MerchantReview(merchant.id(), true, "人工审核测试资料", "test-payee"));
@@ -265,11 +271,11 @@ public final class MarketTestWorld implements AutoCloseable {
     }
 
     public Evidence proof(Actor a, String purpose) {
-        return evidenceCases.upload(a, key(), new ScalarRequests.EvidenceUpload("image/png", PNG, purpose));
+        return evidenceCases.upload(a, key(), new EvidenceUploadRequestDTO("image/png", PNG, purpose));
     }
 
     public Evidence invoicePdf(Actor a) {
-        return evidenceCases.upload(a, key(), new ScalarRequests.EvidenceUpload("application/pdf", PDF, "INVOICE"));
+        return evidenceCases.upload(a, key(), new EvidenceUploadRequestDTO("application/pdf", PDF, "INVOICE"));
     }
 
     public void makeSelfOperated() {
@@ -292,7 +298,7 @@ public final class MarketTestWorld implements AutoCloseable {
                         disclosure, Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP), 500,
                         clock.instant().plusSeconds(86400)));
         listings.reviewListing(REVIEWER, key(),
-                new ScalarRequests.ListingReview(lot.id(), lot.version(), true, "披露审核通过"));
+                new ListingReviewRequestDTO(lot.id(), lot.version(), true, "披露审核通过"));
         return get(ClearanceLot.class, lot.id());
     }
 
@@ -306,7 +312,7 @@ public final class MarketTestWorld implements AutoCloseable {
                 group, Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP), 300, "规格与价规说明", List.of(image.id()),
                 stock));
         listings.reviewListing(REVIEWER, key(),
-                new ScalarRequests.ListingReview(o.id(), o.version(), true, "审核通过"));
+                new ListingReviewRequestDTO(o.id(), o.version(), true, "审核通过"));
         return get(WholesaleOffer.class, o.id());
     }
 
@@ -330,20 +336,20 @@ public final class MarketTestWorld implements AutoCloseable {
 
     public PaymentOrder paid(TradeOrder order) {
         Actor buyer = new Actor(order.ownerId());
-        var p = pay.create(buyer, key(), new ScalarRequests.PaymentCreate(order.id(), "TEST"));
+        var p = pay.create(buyer, key(), new PaymentCreateRequestDTO(order.id(), "TEST"));
         return pay.testConfirm(FINANCE, key(),
-                new ScalarRequests.TestPayment(p.id(), p.amountCents(), p.payeeRef(), "test-txn-" + key()));
+                new TestPaymentRequestDTO(p.id(), p.amountCents(), p.payeeRef(), "test-txn-" + key()));
     }
 
     public Shipment ship(TradeOrder order, int qty) {
         return fulfill.ship(SELLER, key(),
-                new ScalarRequests.Ship(order.id(), Map.of(order.lines().get(0).lineId(), qty),
+                new ShipRequestDTO(order.id(), Map.of(order.lines().get(0).lineId(), qty),
                         "测试物流", key(), "测试提货点", clock.instant().plusSeconds(3600)));
     }
 
     public AfterSalesCase refund(TradeOrder o, int qty) {
         var e = proof(BUYER, "AFTERSALES");
-        return after.open(BUYER, key(), new ScalarRequests.AfterSalesOpen(o.id(), "REFUND_ONLY",
+        return after.open(BUYER, key(), new AfterSalesOpenRequestDTO(o.id(), "REFUND_ONLY",
                 Map.of(o.lines().get(0).lineId(), qty), false, "测试少货退款", List.of(e.id())));
     }
 

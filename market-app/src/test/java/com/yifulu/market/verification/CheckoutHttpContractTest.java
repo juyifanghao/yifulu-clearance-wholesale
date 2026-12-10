@@ -1,5 +1,4 @@
 package com.yifulu.market.verification;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.util.*;

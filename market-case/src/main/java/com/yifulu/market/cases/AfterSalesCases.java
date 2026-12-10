@@ -1,5 +1,15 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.aftersales.AfterSalesDisputeRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AttributeRefundSourceRequestDTO;
+import com.yifulu.market.api.dto.aftersales.ReturnGoodsRequestDTO;
+import com.yifulu.market.api.dto.aftersales.ReturnInspectRequestDTO;
+import com.yifulu.market.api.dto.payment.LatePaymentRefundRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundCancelRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
 import com.yifulu.market.domain.payment.model.valobj.PaymentOrderState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesActorRole;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
@@ -9,7 +19,6 @@ import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
@@ -90,7 +99,7 @@ public final class AfterSalesCases {
                 this.returnFlow);
     }
 
-    public AfterSalesCase open(Actor buyer, String key, ScalarRequests.AfterSalesOpen command) {
+    public AfterSalesCase open(Actor buyer, String key, AfterSalesOpenRequestDTO command) {
         return commandKernel.write(buyer, CommandId.AFTERSALES_OPEN, key, command.fingerprintFields(),
                 AfterSalesCase.class,
                 tx -> authorization.owner(buyer, tx.get(TradeOrder.class, command.orderId())), tx -> {
@@ -155,7 +164,7 @@ public final class AfterSalesCases {
                 });
     }
 
-    public AfterSalesCase review(Actor reviewer, String key, ScalarRequests.AfterSalesReview command) {
+    public AfterSalesCase review(Actor reviewer, String key, AfterSalesReviewRequestDTO command) {
         return commandKernel.write(reviewer, CommandId.AFTERSALES_REVIEW, key, command.fingerprintFields(),
                 AfterSalesCase.class,
                 tx -> {
@@ -238,7 +247,7 @@ public final class AfterSalesCases {
                 AfterSalesActorRole.isPlatform(decisionEntry.actorRole()));
     }
 
-    public AfterSalesCase dispute(Actor buyer, String key, ScalarRequests.AfterSalesDispute command) {
+    public AfterSalesCase dispute(Actor buyer, String key, AfterSalesDisputeRequestDTO command) {
         return commandKernel.write(buyer, CommandId.AFTERSALES_DISPUTE, key, command, AfterSalesCase.class,
                 tx -> authorization.owner(buyer, tx.get(AfterSalesCase.class, command.afterSalesId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
@@ -255,7 +264,7 @@ public final class AfterSalesCases {
                 });
     }
 
-    public AfterSalesCase withdraw(Actor buyer, String key, ScalarRequests.AfterSalesId command) {
+    public AfterSalesCase withdraw(Actor buyer, String key, AfterSalesIdRequestDTO command) {
         return commandKernel.write(buyer, CommandId.AFTERSALES_WITHDRAW, key, command, AfterSalesCase.class,
                 tx -> authorization.owner(buyer, tx.get(AfterSalesCase.class, command.afterSalesId())), tx -> {
                     authorization.lockActiveUser(tx, buyer);
@@ -274,15 +283,15 @@ public final class AfterSalesCases {
                 });
     }
 
-    public AfterSalesCase returnGoods(Actor buyer, String key, ScalarRequests.ReturnGoods command) {
+    public AfterSalesCase returnGoods(Actor buyer, String key, ReturnGoodsRequestDTO command) {
         return returnFlow.returnGoods(buyer, key, command);
     }
 
-    public AfterSalesCase inspect(Actor returnInspector, String key, ScalarRequests.ReturnInspect command) {
+    public AfterSalesCase inspect(Actor returnInspector, String key, ReturnInspectRequestDTO command) {
         return returnFlow.inspect(returnInspector, key, command);
     }
 
-    public RefundOrder requestRefund(Actor refundRequester, String key, ScalarRequests.AfterSalesId command) {
+    public RefundOrder requestRefund(Actor refundRequester, String key, AfterSalesIdRequestDTO command) {
         return commandKernel.write(refundRequester, CommandId.REFUND_REQUEST, key, command, RefundOrder.class, tx -> {
             var after = tx.get(AfterSalesCase.class, command.afterSalesId());
             if (authorization.hasMerchantPermission(tx, refundRequester, after.merchantId(),
@@ -331,7 +340,7 @@ public final class AfterSalesCases {
         });
     }
 
-    public RefundOrder resolveLatePayment(Actor financeOperator, String key, ScalarRequests.LatePaymentRefund command) {
+    public RefundOrder resolveLatePayment(Actor financeOperator, String key, LatePaymentRefundRequestDTO command) {
         return commandKernel.write(financeOperator, CommandId.PAYMENT_REVERSE_LATE, key, command, RefundOrder.class,
                 tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     Checks.text(command.reason(), "REASON", 1000);
@@ -368,16 +377,16 @@ public final class AfterSalesCases {
                 });
     }
 
-    public RefundOrder confirmRefund(Actor refundApprover, String key, ScalarRequests.RefundConfirm command) {
+    public RefundOrder confirmRefund(Actor refundApprover, String key, RefundConfirmRequestDTO command) {
         return refundFlow.confirmRefund(refundApprover, key, command);
     }
 
-    public RefundOrder cancelRefund(Actor financeOperator, String key, ScalarRequests.RefundCancel command) {
+    public RefundOrder cancelRefund(Actor financeOperator, String key, RefundCancelRequestDTO command) {
         return refundFlow.cancelRefund(financeOperator, key, command);
     }
 
     public AfterSalesCase attributeRefundSource(
-            Actor operator, String key, ScalarRequests.AttributeRefundSource command) {
+            Actor operator, String key, AttributeRefundSourceRequestDTO command) {
         return returnFlow.attributeRefundSource(operator, key, command);
     }
 

@@ -1,6 +1,10 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingSuspendRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteIdRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteIssueRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
@@ -23,18 +27,18 @@ class ClearanceQuoteExpiryProjectionTest {
     void expiredIssuedAndAcceptedQuotesExposeExpiredProjectionWhileConsumedStaysConsumed() {
         try (var f = new MarketTestWorld()) {
             var lot = f.lot("PIECE", 10);
-            var q2 = f.quotations.requestQuote(BUYER, f.key(), new ScalarRequests.QuoteRequest(lot.id(), 2, "Q2"));
-            var q4 = f.quotations.requestQuote(BUYER, f.key(), new ScalarRequests.QuoteRequest(lot.id(), 2, "Q4"));
+            var q2 = f.quotations.requestQuote(BUYER, f.key(), new QuoteRequestDTO(lot.id(), 2, "Q2"));
+            var q4 = f.quotations.requestQuote(BUYER, f.key(), new QuoteRequestDTO(lot.id(), 2, "Q4"));
             var qConsumed = f.quotations.requestQuote(BUYER, f.key(),
-                    new ScalarRequests.QuoteRequest(lot.id(), 1, "Q-consumed"));
+                    new QuoteRequestDTO(lot.id(), 1, "Q-consumed"));
 
             Instant quoteDeadline = f.time.instant().plusSeconds(5);
-            q2 = f.quotations.issueQuote(SELLER, f.key(), new ScalarRequests.QuoteIssue(q2.id(), 82000, quoteDeadline));
-            q4 = f.quotations.issueQuote(SELLER, f.key(), new ScalarRequests.QuoteIssue(q4.id(), 86000, quoteDeadline));
-            q4 = f.quotations.acceptQuote(BUYER, f.key(), new ScalarRequests.QuoteId(q4.id()));
+            q2 = f.quotations.issueQuote(SELLER, f.key(), new QuoteIssueRequestDTO(q2.id(), 82000, quoteDeadline));
+            q4 = f.quotations.issueQuote(SELLER, f.key(), new QuoteIssueRequestDTO(q4.id(), 86000, quoteDeadline));
+            q4 = f.quotations.acceptQuote(BUYER, f.key(), new QuoteIdRequestDTO(q4.id()));
             qConsumed = f.quotations.issueQuote(SELLER, f.key(),
-                    new ScalarRequests.QuoteIssue(qConsumed.id(), 45000, quoteDeadline));
-            qConsumed = f.quotations.acceptQuote(BUYER, f.key(), new ScalarRequests.QuoteId(qConsumed.id()));
+                    new QuoteIssueRequestDTO(qConsumed.id(), 45000, quoteDeadline));
+            qConsumed = f.quotations.acceptQuote(BUYER, f.key(), new QuoteIdRequestDTO(qConsumed.id()));
             var preview = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 1, qConsumed.id())),
                             new Delivery(DeliveryMethod.SHIP, "Buyer", "13800000000", "Warehouse"), null, false));
@@ -95,19 +99,19 @@ class ClearanceQuoteExpiryProjectionTest {
         try (var f = new MarketTestWorld()) {
             var lot = f.lot("PIECE", 6);
             var qReq = f.quotations.requestQuote(BUYER, f.key(),
-                    new ScalarRequests.QuoteRequest(lot.id(), 2, "request"));
+                    new QuoteRequestDTO(lot.id(), 2, "request"));
             var qAcc = f.quotations.requestQuote(BUYER, f.key(),
-                    new ScalarRequests.QuoteRequest(lot.id(), 2, "accepted"));
+                    new QuoteRequestDTO(lot.id(), 2, "accepted"));
             qAcc = f.quotations.issueQuote(SELLER, f.key(),
-                    new ScalarRequests.QuoteIssue(qAcc.id(), 80000, f.time.instant().plusSeconds(86400)));
-            qAcc = f.quotations.acceptQuote(BUYER, f.key(), new ScalarRequests.QuoteId(qAcc.id()));
+                    new QuoteIssueRequestDTO(qAcc.id(), 80000, f.time.instant().plusSeconds(86400)));
+            qAcc = f.quotations.acceptQuote(BUYER, f.key(), new QuoteIdRequestDTO(qAcc.id()));
 
             assertEquals(1L, f.query.dashboard(SELLER, "merchant", lot.merchantId(), "7d").get("pendingQuotes"));
 
             var api = MockMvcApiDriver.of(f);
 
             // Suspend lot without revising yet -> LOT_UNAVAILABLE
-            f.listings.suspendListing(SELLER, f.key(), new ScalarRequests.ListingSuspend(lot.id(), "adjust"));
+            f.listings.suspendListing(SELLER, f.key(), new ListingSuspendRequestDTO(lot.id(), "adjust"));
             for (var actor : List.of(BUYER, SELLER)) {
                 var rows = queryEnrichedById(f, api, actor, "quotes",
                         actor.equals(BUYER) ? "buyer" : "merchant", lot.merchantId());
@@ -127,7 +131,7 @@ class ClearanceQuoteExpiryProjectionTest {
                     lot.negotiable(), lot.disclosure(), lot.deliveryMethods(), lot.deliveryFeeCents(),
                     f.time.instant().plusSeconds(14 * 86400)));
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(lot.id(), revised.version(), true, "re-approved"));
+                    new ListingReviewRequestDTO(lot.id(), revised.version(), true, "re-approved"));
 
             for (var actor : List.of(BUYER, SELLER)) {
                 var rows = queryEnrichedById(f, api, actor, "quotes",
@@ -159,9 +163,9 @@ class ClearanceQuoteExpiryProjectionTest {
                             "现场点交", "现状交接", "v1"),
                     Set.of(DeliveryMethod.SHIP), 0, f.time.instant().plusSeconds(7)));
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(lot.id(), lot.version(), true, "ok"));
+                    new ListingReviewRequestDTO(lot.id(), lot.version(), true, "ok"));
             var qReq = f.quotations.requestQuote(BUYER, f.key(),
-                    new ScalarRequests.QuoteRequest(lot.id(), 1, "before lot expires"));
+                    new QuoteRequestDTO(lot.id(), 1, "before lot expires"));
 
             var api = MockMvcApiDriver.of(f);
 

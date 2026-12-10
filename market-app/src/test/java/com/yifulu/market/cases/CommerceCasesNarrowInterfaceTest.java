@@ -1,6 +1,8 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
+import com.yifulu.market.api.dto.inventory.StockAdjustRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
@@ -110,7 +112,7 @@ class CommerceCasesNarrowInterfaceTest {
             var created = supplierCases.create(
                     new Actor("seller-1"),
                     "idem-sup-1",
-                    new ScalarRequests.SupplierCreate("merchant-1", "华南合作厂", "张厂长", "13800138000", "主供童装"));
+                    new SupplierCreateRequestDTO("merchant-1", "华南合作厂", "张厂长", "13800138000", "主供童装"));
 
             assertEquals("sup_stub_1", created.id());
             assertEquals("merchant-1", created.merchantId());
@@ -127,7 +129,7 @@ class CommerceCasesNarrowInterfaceTest {
                     () -> supplierCases.create(
                             new Actor("intruder-1"),
                             "idem-sup-2",
-                            new ScalarRequests.SupplierCreate("merchant-1", "越权厂", "李某", "13900139000", "")));
+                            new SupplierCreateRequestDTO("merchant-1", "越权厂", "李某", "13900139000", "")));
             assertEquals("FORBIDDEN", forbidden.code());
             assertEquals(beforeActions, kernel.actionExecutions);
             assertEquals(1, journal.emittedEvents.size());
@@ -175,7 +177,7 @@ class CommerceCasesNarrowInterfaceTest {
             var adjusted = inventoryCases.stock(
                     new Actor("seller-1"),
                     "idem-inv-1",
-                    new ScalarRequests.StockAdjust("stock-wh", 0, 20, "补货入库"));
+                    new StockAdjustRequestDTO("stock-wh", 0, 20, "补货入库"));
             assertEquals(70, adjusted.onHand());
             assertEquals(1L, adjusted.version());
             assertEquals(1, journal.emittedEvents.size());
@@ -187,7 +189,7 @@ class CommerceCasesNarrowInterfaceTest {
                     () -> inventoryCases.stock(
                             new Actor("seller-1"),
                             "idem-inv-2",
-                            new ScalarRequests.StockAdjust("lot-take-all", 0, -1, "非法减扣")));
+                            new StockAdjustRequestDTO("lot-take-all", 0, -1, "非法减扣")));
             assertEquals("TAKE_ALL_CANNOT_REDUCE_STOCK", rejected.code());
             assertEquals(1, uow.readOnly(tx -> tx.get(InventoryItem.class, "lot-take-all")).onHand());
             assertEquals(1, journal.emittedEvents.size());
@@ -216,7 +218,7 @@ class CommerceCasesNarrowInterfaceTest {
             MixedBatchPolicy policy = listingCases.mixed(
                     new Actor("seller-1"),
                     "idem-mix-1",
-                    new ScalarRequests.MixedCreate("merchant-1", "AMOUNT", 50_000L, true, "件"));
+                    new MixedCreateRequestDTO("merchant-1", "AMOUNT", 50_000L, true, "件"));
             assertEquals("mix_stub_1", policy.id());
             assertEquals(policy, uow.readOnly(tx -> tx.get(MixedBatchPolicy.class, policy.id())));
 

@@ -1,6 +1,14 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.cart.CartChangeRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointUpdateRequestDTO;
+import com.yifulu.market.api.dto.merchant.StorefrontSaveRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteIdRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteIssueRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
 import com.yifulu.market.cases.CheckoutCases;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
@@ -40,20 +48,20 @@ class CheckoutCasesComplexityBehaviorTest {
     void mixedBatchPreviewSortsDeterministicallyAndPlaceLocksInventoryInAscendingStockIdOrder() {
         try (var f = new MarketTestWorld()) {
             var policy = f.listings.mixed(SELLER, f.key(),
-                    new ScalarRequests.MixedCreate(f.merchant.id(), "QUANTITY", 10, true, "件"));
+                    new MixedCreateRequestDTO(f.merchant.id(), "QUANTITY", 10, true, "件"));
             String img = f.proof(SELLER, "PRODUCT").id();
             var offerA = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
                     f.merchant.id(), "spu-lock-a", "SKU-LOCK-A", "混批商品A", "GENERAL", "件",
                     8, 1, List.of(new WholesaleOffer.Tier(1, 1200)), policy.id(),
                     Set.of(DeliveryMethod.SHIP), 800, "说明A", List.of(img), 30));
             Listing listingA = f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(offerA.id(), offerA.version(), true, "通过"));
+                    new ListingReviewRequestDTO(offerA.id(), offerA.version(), true, "通过"));
             var offerB = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
                     f.merchant.id(), "spu-lock-b", "SKU-LOCK-B", "混批商品B", "GENERAL", "件",
                     8, 1, List.of(new WholesaleOffer.Tier(1, 2000)), policy.id(),
                     Set.of(DeliveryMethod.SHIP), 1500, "说明B", List.of(img), 30));
             Listing listingB = f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(offerB.id(), offerB.version(), true, "通过"));
+                    new ListingReviewRequestDTO(offerB.id(), offerB.version(), true, "通过"));
 
             // 故意按 listingId 降序传入，验证 preview 排序及单 SKU 不得豁免起订量
             List<Listing> descending = List.of(listingA, listingB).stream()
@@ -146,9 +154,9 @@ class CheckoutCasesComplexityBehaviorTest {
         try (var f = new MarketTestWorld()) {
             var offer = f.offer(1, 1, 20);
             f.merchantCases.saveStorefront(SELLER, f.key(),
-                    new ScalarRequests.StorefrontSave(f.merchant.id(), "自提测试店", "", "", "400-100-2000", "总仓自提地址"));
+                    new StorefrontSaveRequestDTO(f.merchant.id(), "自提测试店", "", "", "400-100-2000", "总仓自提地址"));
             var point = f.merchantCases.createPickupPoint(SELLER, f.key(),
-                    new ScalarRequests.PickupPointCreate(
+                    new PickupPointCreateRequestDTO(
                             f.merchant.id(), "城北自提点", "杭州市拱墅区测试路10号", "0571-88880001", "09:00-18:00"));
 
             // 存在启用自提点但未指定 pickupPointId -> preview 拒绝
@@ -165,7 +173,7 @@ class CheckoutCasesComplexityBehaviorTest {
             assertEquals(point.id(), pointQuote.delivery().pickupPointId());
             assertEquals(0L, pointQuote.freightCents());
 
-            f.merchantCases.updatePickupPoint(SELLER, f.key(), new ScalarRequests.PickupPointUpdate(
+            f.merchantCases.updatePickupPoint(SELLER, f.key(), new PickupPointUpdateRequestDTO(
                     point.id(), point.name(), point.address(), point.contactPhone(), point.businessHours(), false));
             BusinessException disabledAtPlace = assertThrows(BusinessException.class,
                     () -> f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(pointQuote)));
@@ -182,7 +190,7 @@ class CheckoutCasesComplexityBehaviorTest {
 
             // 下单前修改门店地址 -> 单事务比价下单以最新权威门店地址为准落单（不采信过期客户端地址）
             f.merchantCases.saveStorefront(SELLER, f.key(),
-                    new ScalarRequests.StorefrontSave(f.merchant.id(), "自提测试店", "", "", "400-100-2000", "新自提地址"));
+                    new StorefrontSaveRequestDTO(f.merchant.id(), "自提测试店", "", "", "400-100-2000", "新自提地址"));
             TradeOrder fallbackOrder = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(fallbackQuote));
             assertEquals("新自提地址", fallbackOrder.delivery().address());
             assertEquals(fallbackQuote.totalCents(), fallbackOrder.totalCents());
@@ -195,7 +203,7 @@ class CheckoutCasesComplexityBehaviorTest {
             ClearanceLot lot = f.lot("PIECE", 6);
             var wholesale = f.offer(1, 1, 10);
             // 先把合法批发项放入进货车，再试图用 fromCart=true 结算清仓批次
-            f.cart.cart(BUYER, f.key(), new ScalarRequests.CartChange(wholesale.id(), 1, -1));
+            f.cart.cart(BUYER, f.key(), new CartChangeRequestDTO(wholesale.id(), 1, -1));
             BusinessException clearanceFromCart = assertThrows(BusinessException.class, () -> f.checkout.preview(
                     BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 1, "")),
@@ -203,11 +211,11 @@ class CheckoutCasesComplexityBehaviorTest {
             assertEquals("CART_CHANGED_REPREVIEW", clearanceFromCart.code());
 
             var req = f.quotations.requestQuote(BUYER, f.key(),
-                    new ScalarRequests.QuoteRequest(lot.id(), 2, "急需两台"));
+                    new QuoteRequestDTO(lot.id(), 2, "急需两台"));
             Instant tighterDeadline = f.time.instant().plusSeconds(60);
             var issued = f.quotations.issueQuote(SELLER, f.key(),
-                    new ScalarRequests.QuoteIssue(req.id(), 78000L, tighterDeadline));
-            f.quotations.acceptQuote(BUYER, f.key(), new ScalarRequests.QuoteId(issued.id()));
+                    new QuoteIssueRequestDTO(req.id(), 78000L, tighterDeadline));
+            f.quotations.acceptQuote(BUYER, f.key(), new QuoteIdRequestDTO(issued.id()));
 
             CheckoutQuote quote1 = f.checkout.preview(BUYER, f.key(),
                     new Commands.Preview(List.of(new Commands.Selection(lot.id(), 2, issued.id())),

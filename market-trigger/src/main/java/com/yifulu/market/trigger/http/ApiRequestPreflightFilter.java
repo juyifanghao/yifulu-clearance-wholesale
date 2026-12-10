@@ -1,8 +1,8 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.ApiCommandErrorResponseDTO;
-import com.yifulu.market.api.dto.ApiErrorResponseDTO;
-import com.yifulu.market.api.dto.HttpData;
+import com.yifulu.market.api.dto.common.ApiCommandErrorResponseDTO;
+import com.yifulu.market.api.dto.common.ApiErrorResponseDTO;
+import com.yifulu.market.api.dto.common.HttpData;
 import com.yifulu.market.cases.DefaultCommandKernel;
 import com.yifulu.market.cases.IdentityCases;
 import com.yifulu.market.cases.ReadOnlyCaseRuntime;

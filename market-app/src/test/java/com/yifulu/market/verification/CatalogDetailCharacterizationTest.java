@@ -1,5 +1,9 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.PickupPointUpdateRequestDTO;
 import static com.yifulu.market.verification.MarketTestWorld.REVIEWER;
 import static com.yifulu.market.verification.MarketTestWorld.SELLER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -8,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
@@ -68,19 +71,19 @@ class CatalogDetailCharacterizationTest {
         try (var f = new MarketTestWorld()) {
             var router = MockMvcApiDriver.of(f);
             var enabledPoint = f.merchantCases.createPickupPoint(SELLER, f.key(),
-                    new ScalarRequests.PickupPointCreate(
+                    new PickupPointCreateRequestDTO(
                             f.merchant.id(), "主自提仓", "杭州萧山1号", "13800001111", "09:00-18:00"));
             var disabledPoint = f.merchantCases.createPickupPoint(SELLER, f.key(),
-                    new ScalarRequests.PickupPointCreate(
+                    new PickupPointCreateRequestDTO(
                             f.merchant.id(), "停用自提仓", "杭州萧山2号", "13800002222", "09:00-18:00"));
-            f.merchantCases.updatePickupPoint(SELLER, f.key(), new ScalarRequests.PickupPointUpdate(
+            f.merchantCases.updatePickupPoint(SELLER, f.key(), new PickupPointUpdateRequestDTO(
                     disabledPoint.id(), disabledPoint.name(), disabledPoint.address(),
                     disabledPoint.contactPhone(), disabledPoint.businessHours(), false));
 
             var lot = f.lot("PIECE", 5);
             var plainOffer = f.offer(2, 1, 20);
             var mixPolicy = f.listings.mixed(SELLER, f.key(),
-                    new ScalarRequests.MixedCreate(f.merchant.id(), "QUANTITY", 10, true, "件"));
+                    new MixedCreateRequestDTO(f.merchant.id(), "QUANTITY", 10, true, "件"));
             var imgId = f.proof(SELLER, "PRODUCT").id();
             var mixedOffer1 = f.listings.wholesale(SELLER, f.key(), new Commands.WholesaleCreate(
                     f.merchant.id(), "spu-golden-mix", "SKU-MIX-A", "混批黄金款A", "GENERAL", "件",
@@ -93,9 +96,9 @@ class CatalogDetailCharacterizationTest {
                     Set.of(DeliveryMethod.SHIP, DeliveryMethod.PICKUP), 300, "说明B", List.of(imgId),
                     15, Map.of("color", "白")));
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(mixedOffer1.id(), mixedOffer1.version(), true, "通过"));
+                    new ListingReviewRequestDTO(mixedOffer1.id(), mixedOffer1.version(), true, "通过"));
             f.listings.reviewListing(REVIEWER, f.key(),
-                    new ScalarRequests.ListingReview(mixedOffer2.id(), mixedOffer2.version(), true, "通过"));
+                    new ListingReviewRequestDTO(mixedOffer2.id(), mixedOffer2.version(), true, "通过"));
 
             // 1) Clearance list item: exact 20 keys; pickupPoints and all wholesale-only keys physically absent
             var clearanceListPage = f.query.catalog("CLEARANCE", null, f.merchant.id(), null);

@@ -1,10 +1,10 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.AccountDelete;
-import com.yifulu.market.api.dto.ScalarRequests.AfterSalesId;
-import com.yifulu.market.api.dto.ScalarRequests.AfterSalesReview;
-import com.yifulu.market.api.dto.ScalarRequests.Receive;
-import com.yifulu.market.api.dto.ScalarRequests.RefundCancel;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundCancelRequestDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
@@ -44,28 +44,29 @@ class AccountDeletionRefundObligationTest {
             fixture.paid(order);
             var shipment = fixture.ship(order, 2);
             fixture.fulfill.receive(BUYER, fixture.key(),
-                    new Receive(shipment.id(), Map.of(order.lines().get(0).lineId(), 2)));
+                    new ReceiveRequestDTO(shipment.id(), Map.of(order.lines().get(0).lineId(), 2)));
 
             var afterSales = fixture.refund(order, 1);
-            fixture.after.review(SELLER, fixture.key(), new AfterSalesReview(afterSales.id(), true, "同意售后"));
-            var refund = fixture.after.requestRefund(SELLER, fixture.key(), new AfterSalesId(afterSales.id()));
+            fixture.after.review(SELLER, fixture.key(), new AfterSalesReviewRequestDTO(afterSales.id(), true, "同意售后"));
+            var refund = fixture.after.requestRefund(SELLER, fixture.key(),
+                    new AfterSalesIdRequestDTO(afterSales.id()));
             assertSame(RefundOrderState.REQUESTED, refund.stateEnum());
 
             // 退款单仍处于 REQUESTED（进行中）时，必须拒绝注销
             BusinessException blocked = assertThrows(BusinessException.class,
-                    () -> fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDelete("DELETE")));
+                    () -> fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDeleteRequestDTO("DELETE")));
             assertSame(IdentityErrorCode.ACCOUNT_HAS_ACTIVE_OBLIGATIONS, blocked.errorCode().orElseThrow());
 
             // 财务取消退款单：退款单进入终态 CANCELLED，售后单同步进入终态 CLOSED，订单为终态 COMPLETED
             var cancelledRefund = fixture.after.cancelRefund(FINANCE, fixture.key(),
-                    new RefundCancel(refund.id(), "人工取消误发退款意图"));
+                    new RefundCancelRequestDTO(refund.id(), "人工取消误发退款意图"));
             assertTrue(cancelledRefund.isCancelled());
             assertTrue(cancelledRefund.isTerminal());
             assertTrue(fixture.get(TradeOrder.class, order.id()).stateEnum().isTerminal());
             assertTrue(fixture.get(AfterSalesCase.class, afterSales.id()).isTerminal());
 
             // 所有业务义务均已终结，买家必须可以正常自助注销
-            var deleted = fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDelete("DELETE"));
+            var deleted = fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDeleteRequestDTO("DELETE"));
             assertFalse(deleted.enabled());
             assertTrue(deleted.isAnonymizedDeleted());
         }
@@ -84,13 +85,15 @@ class AccountDeletionRefundObligationTest {
 
                 if (state.isActive()) {
                     BusinessException ex = assertThrows(BusinessException.class,
-                            () -> fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDelete("DELETE")),
+                            () -> fixture.identity.deleteAccount(BUYER, fixture.key(),
+                                    new AccountDeleteRequestDTO("DELETE")),
                             "Active refund state " + state + " must block account deletion");
                     assertEquals(IdentityErrorCode.ACCOUNT_HAS_ACTIVE_OBLIGATIONS.code(), ex.code(),
                             "Expected ACCOUNT_HAS_ACTIVE_OBLIGATIONS for state " + state);
                 } else {
                     assertTrue(state.isTerminal(), "Non-active RefundOrderState must be terminal: " + state);
-                    var deleted = fixture.identity.deleteAccount(BUYER, fixture.key(), new AccountDelete("DELETE"));
+                    var deleted = fixture.identity.deleteAccount(BUYER, fixture.key(),
+                            new AccountDeleteRequestDTO("DELETE"));
                     assertFalse(deleted.enabled(), "Terminal refund state " + state + " must allow deletion");
                     assertTrue(deleted.isAnonymizedDeleted(),
                             "Terminal refund state " + state + " must anonymize account");

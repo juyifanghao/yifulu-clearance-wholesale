@@ -1,11 +1,12 @@
 package com.yifulu.market.cases;
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleUpdateRequestDTO;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
-
 import com.yifulu.market.domain.identity.model.aggregate.RoleBinding;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
@@ -46,7 +47,7 @@ public final class AuthorizationCases {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
-    public RoleDefinition create(Actor actor, String key, ScalarRequests.RoleCreate command) {
+    public RoleDefinition create(Actor actor, String key, RoleCreateRequestDTO command) {
         return commandKernel.write(actor, CommandId.ROLE_CREATE, key, command, RoleDefinition.class,
                 tx -> {
                     RoleScopeType scope = authorizeScope(tx, actor, command.scopeType(), command.scopeId(), true);
@@ -99,7 +100,7 @@ public final class AuthorizationCases {
                 });
     }
 
-    public RoleDefinition update(Actor actor, String key, ScalarRequests.RoleUpdate command) {
+    public RoleDefinition update(Actor actor, String key, RoleUpdateRequestDTO command) {
         return commandKernel.write(
                 actor,
                 CommandId.ROLE_UPDATE,
@@ -148,7 +149,7 @@ public final class AuthorizationCases {
 
     private record VerifiedBindingTarget(RoleScopeType scope, String scopeId, RoleDefinition role) {}
 
-    public RoleBinding bind(Actor actor, String key, ScalarRequests.RoleBindingChange command) {
+    public RoleBinding bind(Actor actor, String key, RoleBindingChangeRequestDTO command) {
         return commandKernel.write(actor, CommandId.ROLE_BINDING, key, command, RoleBinding.class,
                 tx -> authorizeBindingCommand(tx, actor, command),
                 tx -> {
@@ -165,7 +166,7 @@ public final class AuthorizationCases {
                 (tx, binding) -> authorizeBindingReplay(tx, actor, binding));
     }
 
-    private void authorizeBindingCommand(ReadRepository tx, Actor actor, ScalarRequests.RoleBindingChange command) {
+    private void authorizeBindingCommand(ReadRepository tx, Actor actor, RoleBindingChangeRequestDTO command) {
         RoleScopeType scope = authorizeScope(tx, actor, command.scopeType(), command.scopeId(), command.enabled());
         if (!scope.isMerchant()) {
             return;
@@ -180,7 +181,7 @@ public final class AuthorizationCases {
     }
 
     private VerifiedBindingTarget lockAndValidateBindingTarget(
-            Repository tx, Actor actor, ScalarRequests.RoleBindingChange command) {
+            Repository tx, Actor actor, RoleBindingChangeRequestDTO command) {
         RoleScopeType scope = RoleScopeType.parse(command.scopeType());
         var lockedUser = tx.getForUpdate(UserAccount.class, command.userId());
         if (command.enabled()) {
@@ -205,7 +206,7 @@ public final class AuthorizationCases {
             Repository tx,
             Actor actor,
             String scopeId,
-            ScalarRequests.RoleBindingChange command,
+            RoleBindingChangeRequestDTO command,
             RoleDefinition role) {
         var merchant = tx.get(Merchant.class, scopeId);
         if (merchant.ownerId().equals(actor.userId())) {
@@ -237,7 +238,7 @@ public final class AuthorizationCases {
 
     private RoleBinding persistDeduplicatedRoleBinding(
             Repository tx,
-            ScalarRequests.RoleBindingChange command,
+            RoleBindingChangeRequestDTO command,
             VerifiedBindingTarget target,
             List<RoleBinding> matching) {
         RoleScopeType scope = target.scope();

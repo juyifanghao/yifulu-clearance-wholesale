@@ -1,6 +1,7 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.VoucherSubmitRequestDTO;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
@@ -52,14 +53,14 @@ class ReliabilityJobsExpiryComplexityBehaviorTest {
             TradeOrder wechatOrder = f.order(offer.id(), 2);
 
             f.pay.create(MarketTestWorld.BUYER, f.key(),
-                    new ScalarRequests.PaymentCreate(testPayOrder.id(), "TEST"));
+                    new PaymentCreateRequestDTO(testPayOrder.id(), "TEST"));
             f.pay.create(MarketTestWorld.BUYER, f.key(),
-                    new ScalarRequests.PaymentCreate(bankNoVoucherOrder.id(), "BANK"));
+                    new PaymentCreateRequestDTO(bankNoVoucherOrder.id(), "BANK"));
             PaymentOrder bankPayWithVoucher = f.pay.create(MarketTestWorld.BUYER, f.key(),
-                    new ScalarRequests.PaymentCreate(bankWithVoucherOrder.id(), "BANK"));
+                    new PaymentCreateRequestDTO(bankWithVoucherOrder.id(), "BANK"));
             var voucherProof = f.proof(MarketTestWorld.BUYER, "PAYMENT");
             f.pay.voucher(MarketTestWorld.BUYER, f.key(),
-                    new ScalarRequests.VoucherSubmit(bankPayWithVoucher.id(), List.of(voucherProof.id()), "已转账回单"));
+                    new VoucherSubmitRequestDTO(bankPayWithVoucher.id(), List.of(voucherProof.id()), "已转账回单"));
             f.db.transact(tx -> {
                 tx.save(new PaymentOrder("pay_" + wechatOrder.id(), 0, MarketTestWorld.BUYER.userId(),
                         wechatOrder.merchantId(), wechatOrder.id(), "WECHAT", wechatOrder.payeeRef(),

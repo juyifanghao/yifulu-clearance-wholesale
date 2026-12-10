@@ -1,6 +1,12 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.*;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.CorrectTrackingRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.WechatShippingRetryRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
@@ -58,12 +64,13 @@ class WechatShippingAcknowledgementTest {
     }
 
     static void refundOne(MarketTestWorld f, TradeOrder order) {
-        var after = f.after.open(BUYER, f.key(), new AfterSalesOpen(order.id(), "REFUND_ONLY",
+        var after = f.after.open(BUYER, f.key(), new AfterSalesOpenRequestDTO(order.id(), "REFUND_ONLY",
                 Map.of(order.lines().get(0).lineId(), 1), false, "退未交付余量",
                 List.of(f.proof(BUYER, "AFTERSALES").id()), "PRE_RECEIPT", null));
-        f.after.review(SELLER, f.key(), new AfterSalesReview(after.id(), true, "ok"));
-        var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesId(after.id()));
-        f.after.confirmRefund(FINANCE, f.key(), new RefundConfirm(refund.id(), f.key(), refund.amountCents()));
+        f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(after.id(), true, "ok"));
+        var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesIdRequestDTO(after.id()));
+        f.after.confirmRefund(FINANCE, f.key(),
+                new RefundConfirmRequestDTO(refund.id(), f.key(), refund.amountCents()));
     }
 
     @ParameterizedTest
@@ -84,7 +91,7 @@ class WechatShippingAcknowledgementTest {
                 assertTrue(old.splitDelivery());
                 assertEquals(parcel.trackingNo(), old.trackingNo());
                 f.fulfill.correctTracking(SELLER, f.key(),
-                        new CorrectTracking(parcel.id(), "顺丰", "SF", "SF-NEW", "换单"));
+                        new CorrectTrackingRequestDTO(parcel.id(), "顺丰", "SF", "SF-NEW", "换单"));
                 refundOne(f, order);
                 assertEquals(1, newer.sweep().get("synced"));
                 assertEquals("ack-2", f.get(WechatShippingSync.class, sync.id()).providerTraceId());
@@ -131,9 +138,9 @@ class WechatShippingAcknowledgementTest {
             provider.duringFirst = old -> {
                 if (correctTracking) {
                     f.fulfill.correctTracking(SELLER, f.key(),
-                            new CorrectTracking(parcel.id(), "顺丰", "SF", latest, "换单"));
+                            new CorrectTrackingRequestDTO(parcel.id(), "顺丰", "SF", latest, "换单"));
                 } else {
-                    var retry = new WechatShippingRetry(sync.id());
+                    var retry = new WechatShippingRetryRequestDTO(sync.id());
                     f.time.add(299);
                     assertEquals(0, newer.sweep().get("synced"));
                     assertTrue(f.get(WechatShippingSync.class, sync.id()).uploadInProgress());
@@ -214,7 +221,7 @@ class WechatShippingAcknowledgementTest {
             assertEquals("", unknown.providerTraceId());
             assertTrue(unknown.reportedSplitDelivery());
             f.fulfill.correctTracking(SELLER, f.key(),
-                    new CorrectTracking(parcel.id(), "顺丰", "SF", "SF-REVIEWED", "核实新单号"));
+                    new CorrectTrackingRequestDTO(parcel.id(), "顺丰", "SF", "SF-REVIEWED", "核实新单号"));
             assertTrue(port.uploads.isEmpty());
             var queued = f.get(WechatShippingSync.class, row.id());
             assertEquals("PENDING", queued.state());
@@ -274,10 +281,10 @@ class WechatShippingAcknowledgementTest {
                     f.time.add(300);
                     newer.sweep();
                     assertEquals("DEAD", f.get(WechatShippingSync.class, sync.id()).state());
-                    newer.retry(FINANCE, f.key(), new WechatShippingRetry(sync.id()));
+                    newer.retry(FINANCE, f.key(), new WechatShippingRetryRequestDTO(sync.id()));
                 }
                 f.fulfill.correctTracking(SELLER, f.key(),
-                        new CorrectTracking(parcel.id(), "顺丰", "SF", "SF-NEW", "更正"));
+                        new CorrectTrackingRequestDTO(parcel.id(), "顺丰", "SF", "SF-NEW", "更正"));
                 var second = pool.submit(newer::sweep);
                 assertTrue(secondStarted.await(8, TimeUnit.SECONDS));
                 releaseFirst.countDown();
@@ -348,7 +355,7 @@ class WechatShippingAcknowledgementTest {
                 refundOne(f, order);
             else
                 f.fulfill.correctTracking(SELLER, f.key(),
-                        new CorrectTracking(parcel.id(), "承运商显示名称", courier, tracking, "核实面单"));
+                        new CorrectTrackingRequestDTO(parcel.id(), "承运商显示名称", courier, tracking, "核实面单"));
             assertEquals(different ? 1 : 0, second.sweep().get("synced"));
             assertEquals(different ? "ack-2" : "", f.get(WechatShippingSync.class, row.id()).providerTraceId());
         };
@@ -443,7 +450,7 @@ class WechatShippingAcknowledgementTest {
                 assertEquals("DEAD", f.get(WechatShippingSync.class, first.id()).state());
                 if (previouslyFinal)
                     f.fulfill.correctTracking(SELLER, f.key(),
-                            new CorrectTracking(sibling.shipmentId(), "换单", "SF", "SF-SIBLING", "更正"));
+                            new CorrectTrackingRequestDTO(sibling.shipmentId(), "换单", "SF", "SF-SIBLING", "更正"));
                 else
                     insert(f, sibling);
                 assertEquals(1, worker.sweep().get("synced"));
@@ -554,7 +561,7 @@ class WechatShippingAcknowledgementTest {
             assertEquals(1, worker.sweep().get("synced"));
             var accepted = f.get(WechatShippingSync.class, sync.id());
             var corrected = f.fulfill.correctTracking(SELLER, f.key(),
-                    new CorrectTracking(parcel.id(), "顺丰速运", "SF", parcel.trackingNo(), "核实承运商显示名称"));
+                    new CorrectTrackingRequestDTO(parcel.id(), "顺丰速运", "SF", parcel.trackingNo(), "核实承运商显示名称"));
             assertEquals("顺丰速运", corrected.carrier());
             f.jobs.dispatch();
             assertEquals(0, worker.sweep().get("synced"));
@@ -638,7 +645,8 @@ class WechatShippingAcknowledgementTest {
             f.paid(order);
             var handed = f.ship(order, 1);
             var ready = f.ship(order, 1);
-            f.fulfill.pickup(SELLER, f.key(), new Pickup(handed.id(), f.fulfill.pickupCode(BUYER, handed.id())));
+            f.fulfill.pickup(SELLER, f.key(),
+                    new PickupRequestDTO(handed.id(), f.fulfill.pickupCode(BUYER, handed.id())));
             var sync = entry(f, handed);
             insert(f, sync);
             var provider = new Provider();

@@ -1,6 +1,10 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.CommandResponses;
+import com.yifulu.market.api.dto.payment.InvoiceProfileResponseDTO;
+import com.yifulu.market.api.dto.payment.InvoiceRequestResponseDTO;
+import com.yifulu.market.api.dto.payment.PaymentOrderResponseDTO;
+import com.yifulu.market.api.dto.payment.PaymentVoucherResponseDTO;
+import com.yifulu.market.api.dto.payment.RefundOrderResponseDTO;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
 import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
@@ -12,10 +16,10 @@ final class PaymentAndInvoiceResponseMapper {
     private PaymentAndInvoiceResponseMapper() {
     }
 
-    static CommandResponses.InvoiceProfile from(InvoiceProfile value) {
+    static InvoiceProfileResponseDTO from(InvoiceProfile value) {
         if (value == null)
             return null;
-        return new CommandResponses.InvoiceProfile(
+        return new InvoiceProfileResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -32,10 +36,10 @@ final class PaymentAndInvoiceResponseMapper {
                 value.updatedAt());
     }
 
-    static CommandResponses.InvoiceRequest from(InvoiceRequest value) {
+    static InvoiceRequestResponseDTO from(InvoiceRequest value) {
         if (value == null)
             return null;
-        return new CommandResponses.InvoiceRequest(
+        return new InvoiceRequestResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -66,10 +70,10 @@ final class PaymentAndInvoiceResponseMapper {
                 value.updatedAt());
     }
 
-    static CommandResponses.PaymentOrder from(PaymentOrder value) {
+    static PaymentOrderResponseDTO from(PaymentOrder value) {
         if (value == null)
             return null;
-        return new CommandResponses.PaymentOrder(
+        return new PaymentOrderResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -87,10 +91,10 @@ final class PaymentAndInvoiceResponseMapper {
                 value.prepayRequestedAt());
     }
 
-    static CommandResponses.PaymentVoucher from(PaymentVoucher value) {
+    static PaymentVoucherResponseDTO from(PaymentVoucher value) {
         if (value == null)
             return null;
-        return new CommandResponses.PaymentVoucher(
+        return new PaymentVoucherResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -104,10 +108,10 @@ final class PaymentAndInvoiceResponseMapper {
                 value.submittedAt());
     }
 
-    static CommandResponses.RefundOrder from(RefundOrder value) {
+    static RefundOrderResponseDTO from(RefundOrder value) {
         if (value == null)
             return null;
-        return new CommandResponses.RefundOrder(
+        return new RefundOrderResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),

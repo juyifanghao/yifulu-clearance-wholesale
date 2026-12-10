@@ -1,6 +1,6 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import com.yifulu.market.cases.CheckoutCases;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
@@ -55,7 +55,7 @@ class CheckoutSharedStockIdReservationTest {
             assertEquals(5, afterPlace.reserved());
             assertEquals(5, afterPlace.available());
 
-            f.pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(order.id()));
+            f.pay.cancel(BUYER, f.key(), new OrderIdRequestDTO(order.id()));
             InventoryItem afterCancel = f.get(InventoryItem.class, shared.stockId());
             assertEquals(10, afterCancel.onHand());
             assertEquals(0, afterCancel.reserved());

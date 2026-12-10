@@ -1,10 +1,11 @@
 package com.yifulu.market;
 
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.cases.ActorAuthorization;
@@ -111,7 +112,7 @@ class MerchantPayeeBackfillMySqlIT {
                 h.merchantCases().suspendMerchant(
                         reviewer,
                         "idem_sql_sus_" + UUID.randomUUID(),
-                        new ScalarRequests.MerchantStatusReason(first.id(), "整改暂停"));
+                        new MerchantStatusReasonRequestDTO(first.id(), "整改暂停"));
 
                 Merchant intruder = applyNewMerchant(uow, h, appSecond, "MySQL撞击收款户商行");
                 BusinessException conflict = assertThrows(
@@ -288,7 +289,7 @@ class MerchantPayeeBackfillMySqlIT {
         return h.merchantCases().apply(
                 applicant,
                 "apply_sql_" + UUID.randomUUID(),
-                new ScalarRequests.MerchantApply(legalName, evidenceId, Set.of("GENERAL")));
+                new MerchantApplyRequestDTO(legalName, evidenceId, Set.of("GENERAL")));
     }
 
     private static String payeeKey(SecurityAdapter security, String payeeRef) {

@@ -1,7 +1,7 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
@@ -38,7 +38,7 @@ class CommandRequestContractTest {
             if (spec.type() != spec.publishedType()) {
                 mapped.add(spec.name());
             }
-            assertEquals("com.yifulu.market.api.dto", spec.type().getPackageName(), spec.name());
+            assertTrue(spec.type().getPackageName().startsWith("com.yifulu.market.api.dto."), spec.name());
             assertWireShape(spec.publishedType(), spec.type());
         }
         assertEquals(Set.of("merchant.review", "merchant.sellerType", "category.save", "clearance.create",
@@ -82,7 +82,7 @@ class CommandRequestContractTest {
     void allNineHttpRequestsReuseReceiptsWrittenWithTheOriginalCaseCommands() {
         try (var f = new MarketTestWorld()) {
             var http = new Http(f);
-            var pending = f.merchantCases.apply(OTHER, f.key(), new ScalarRequests.MerchantApply("申请方",
+            var pending = f.merchantCases.apply(OTHER, f.key(), new MerchantApplyRequestDTO("申请方",
                     f.proof(OTHER, "QUALIFICATION").id(), Set.of("GENERAL")));
             http.replay("merchant.review", REVIEWER, new Commands.MerchantReview(pending.id(), true, "通过", "payee"),
                     f.merchantCases::reviewMerchant);

@@ -1,7 +1,16 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.fulfillment.AttributeHistoricalRefundRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.CorrectTrackingRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.DispatchShipRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ExtendPickupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipmentResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.WechatShippingRetryRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.WechatShippingSyncResponseDTO;
+import jakarta.validation.Valid;
 import com.yifulu.market.cases.FulfillmentCases;
 import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -36,37 +45,37 @@ public class FulfillmentCommandController {
 
     @CommandEndpoint("shipment.create")
     @PostMapping("/shipment.create")
-    public CommandResponses.Shipment createShipment(
+    public ShipmentResponseDTO createShipment(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.Ship request) {
+            @Valid @RequestBody ShipRequestDTO request) {
         return CommandResponseMapper.from(fulfillment.ship(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("shipment.receive")
     @PostMapping("/shipment.receive")
-    public CommandResponses.Shipment receiveShipment(
+    public ShipmentResponseDTO receiveShipment(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.Receive request) {
+            @Valid @RequestBody ReceiveRequestDTO request) {
         return CommandResponseMapper.from(fulfillment.receive(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("shipment.attributeHistoricalRefund")
     @PostMapping("/shipment.attributeHistoricalRefund")
-    public CommandResponses.Shipment attributeHistoricalRefund(
+    public ShipmentResponseDTO attributeHistoricalRefund(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.AttributeHistoricalRefund request) {
+            @Valid @RequestBody AttributeHistoricalRefundRequestDTO request) {
         return CommandResponseMapper.from(fulfillment.attributeHistoricalRefund(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("shipment.pickup")
     @PostMapping("/shipment.pickup")
-    public CommandResponses.Shipment verifyPickup(
+    public ShipmentResponseDTO verifyPickup(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.Pickup request,
+            @Valid @RequestBody PickupRequestDTO request,
             HttpServletRequest servletRequest) {
         String merchantId = fulfillment.verifyPickupAccessForShipment(actor, request.shipmentId());
         var shipment = rateLimiters.executePickupProtected(
@@ -79,37 +88,37 @@ public class FulfillmentCommandController {
 
     @CommandEndpoint("shipment.extendPickup")
     @PostMapping("/shipment.extendPickup")
-    public CommandResponses.Shipment extendPickup(
+    public ShipmentResponseDTO extendPickup(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.ExtendPickup request) {
+            @Valid @RequestBody ExtendPickupRequestDTO request) {
         return CommandResponseMapper.from(fulfillment.extendPickup(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("shipment.correctTracking")
     @PostMapping("/shipment.correctTracking")
-    public CommandResponses.Shipment correctTracking(
+    public ShipmentResponseDTO correctTracking(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.CorrectTracking request) {
+            @Valid @RequestBody CorrectTrackingRequestDTO request) {
         return CommandResponseMapper.from(fulfillment.correctTracking(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("dispatch.ship")
     @PostMapping("/dispatch.ship")
-    public CommandResponses.Shipment dispatchShip(
+    public ShipmentResponseDTO dispatchShip(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.DispatchShip request) {
+            @Valid @RequestBody DispatchShipRequestDTO request) {
         return CommandResponseMapper.from(fulfillment.dispatchShip(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("wechatShipping.retry")
     @PostMapping("/wechatShipping.retry")
-    public CommandResponses.WechatShippingSync retryWechatShipping(
+    public WechatShippingSyncResponseDTO retryWechatShipping(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.WechatShippingRetry request) {
+            @Valid @RequestBody WechatShippingRetryRequestDTO request) {
         return CommandResponseMapper.from(wechatShipping.retry(actor, idempotencyKey, request));
     }
 }

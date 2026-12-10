@@ -1,6 +1,6 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
@@ -101,34 +101,34 @@ class AuthorizationAndReadPolicyComplexityBehaviorTest {
             lockOrder.clear();
             BusinessException lastAdmin = assertThrows(BusinessException.class, () -> auth.bind(
                     admin1, "key-last-admin",
-                    new ScalarRequests.RoleBindingChange(admin1.userId(), "role-admin", "PLATFORM", "", false)));
+                    new RoleBindingChangeRequestDTO(admin1.userId(), "role-admin", "PLATFORM", "", false)));
             assertEquals("LAST_ADMIN_CANNOT_BE_REMOVED", lastAdmin.code());
             assertEquals(List.of("UserAccount:admin-1", "RoleDefinition:role-admin"), lockOrder);
 
             // 1b) 新增第二位平台管理员后可安全解绑原管理员
             RoleBinding admin2Bound = auth.bind(admin1, "key-add-admin2",
-                    new ScalarRequests.RoleBindingChange(admin2.userId(), "role-admin", "PLATFORM", "", true));
+                    new RoleBindingChangeRequestDTO(admin2.userId(), "role-admin", "PLATFORM", "", true));
             assertTrue(admin2Bound.enabled());
             RoleBinding admin1Unbound = auth.bind(admin2, "key-remove-admin1",
-                    new ScalarRequests.RoleBindingChange(admin1.userId(), "role-admin", "PLATFORM", "", false));
+                    new RoleBindingChangeRequestDTO(admin1.userId(), "role-admin", "PLATFORM", "", false));
             assertFalse(admin1Unbound.enabled());
 
             // 2) 非店主员工管理员禁止给自己绑权；且禁止授予超出自身子集的发货角色
             BusinessException selfBind = assertThrows(BusinessException.class, () -> auth.bind(
                     staffMgr, "key-self-bind",
-                    new ScalarRequests.RoleBindingChange(
+                    new RoleBindingChangeRequestDTO(
                             staffMgr.userId(), "role-mch-read", "MERCHANT", merchantId, true)));
             assertEquals("SELF_ROLE_BINDING_FORBIDDEN", selfBind.code());
 
             BusinessException supersetBind = assertThrows(BusinessException.class, () -> auth.bind(
                     staffMgr, "key-superset",
-                    new ScalarRequests.RoleBindingChange(
+                    new RoleBindingChangeRequestDTO(
                             targetUser.userId(), "role-mch-ship", "MERCHANT", merchantId, true)));
             assertEquals("PRIVILEGE_ESCALATION_FORBIDDEN", supersetBind.code());
 
             // 3) 合法绑定合并重复记录：主记录保持启用，重复记录被禁用，且递增权限版本号
             RoleBinding merged = auth.bind(staffMgr, "key-dedup",
-                    new ScalarRequests.RoleBindingChange(
+                    new RoleBindingChangeRequestDTO(
                             targetUser.userId(), "role-mch-read", "MERCHANT", merchantId, true));
             assertTrue(merged.enabled());
             assertFalse(memory.readOnly(tx -> tx.get(RoleBinding.class, "rb-dup-2")).enabled());
@@ -138,7 +138,7 @@ class AuthorizationAndReadPolicyComplexityBehaviorTest {
 
             // 4) 对不存在的绑定执行 enabled=false：返回 disabled 视图且不写库、不升版本号
             RoleBinding noopUnbind = auth.bind(owner, "key-noop-unbind",
-                    new ScalarRequests.RoleBindingChange(
+                    new RoleBindingChangeRequestDTO(
                             targetUser.userId(), "role-mch-ship", "MERCHANT", merchantId, false));
             assertFalse(noopUnbind.enabled());
             assertTrue(memory.readOnly(tx -> tx.find(RoleBinding.class, noopUnbind.id())).isEmpty());

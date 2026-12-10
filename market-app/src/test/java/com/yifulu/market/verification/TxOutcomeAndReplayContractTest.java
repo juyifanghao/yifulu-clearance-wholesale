@@ -1,6 +1,14 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.cart.CartBatchChangeRequestDTO;
+import com.yifulu.market.api.dto.cart.CartItemMutationRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantStatusReasonRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.trade.AppointmentCreateRequestDTO;
+import com.yifulu.market.api.dto.trade.AppointmentReplyRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
@@ -100,17 +108,17 @@ class TxOutcomeAndReplayContractTest {
         try (var f = new MarketTestWorld()) {
             var account = f.identity.register("tx02_finance", "TxContractPass#1234");
             f.identity.grant(MarketTestWorld.ADMIN, f.key(),
-                    new ScalarRequests.RoleChange(account.userId(), Set.of("FINANCE")));
+                    new RoleChangeRequestDTO(account.userId(), Set.of("FINANCE")));
             var router = driverOf(f);
             String key = f.key();
-            var payload = new ScalarRequests.EvidenceUpload("application/pdf", MarketTestWorld.PDF, "INVOICE");
+            var payload = new EvidenceUploadRequestDTO("application/pdf", MarketTestWorld.PDF, "INVOICE");
 
             var first = postCommand(f, router, account.token(), "evidence.upload", key, payload, 200);
             assertEquals("COMMITTED", first.get("txOutcome"));
 
             // Admin revokes FINANCE role
             f.identity.grant(MarketTestWorld.ADMIN, f.key(),
-                    new ScalarRequests.RoleChange(account.userId(), Set.of()));
+                    new RoleChangeRequestDTO(account.userId(), Set.of()));
 
             // Revoked staff MUST still receive 403 FORBIDDEN with txOutcome=UNKNOWN (zero privilege bypass & zero oracle)
             var denied = postCommand(f, router, account.token(), "evidence.upload", key, payload, 403);
@@ -129,8 +137,8 @@ class TxOutcomeAndReplayContractTest {
             var router = driverOf(f);
 
             // Seed cart with 3 units
-            f.cart.batchCart(buyerActor, f.key(), new ScalarRequests.CartBatchChange(
-                    List.of(new ScalarRequests.CartItemMutation(offer.id(), 3, null, true)), null));
+            f.cart.batchCart(buyerActor, f.key(), new CartBatchChangeRequestDTO(
+                    List.of(new CartItemMutationRequestDTO(offer.id(), 3, null, true)), null));
 
             // Simulate dual-tab repreview producing deterministic stateless previews for the exact same 3 cart units
             var cartPreview = new Commands.Preview(List.of(new Commands.Selection(offer.id(), 3, "")),
@@ -232,31 +240,31 @@ class TxOutcomeAndReplayContractTest {
             var buyer = f.identity.register("tx05_buyer", "TxContractPass#1234");
             var sellerStaff = f.identity.register("tx05_seller_staff", "TxContractPass#1234");
             f.merchantCases.member(MarketTestWorld.SELLER, f.key(),
-                    new ScalarRequests.MemberChange(f.merchant.id(), sellerStaff.userId(),
+                    new MemberChangeRequestDTO(f.merchant.id(), sellerStaff.userId(),
                             Set.of("CATALOG")));
             var lot = f.lot("PIECE", 10);
             var router = driverOf(f);
 
             String qReqKey = f.key();
-            var qReqPayload = new ScalarRequests.QuoteRequest(lot.id(), 2, "议价测试");
+            var qReqPayload = new QuoteRequestDTO(lot.id(), 2, "议价测试");
             var q1 = postCommand(f, router, buyer.token(), "quotation.request", qReqKey, qReqPayload, 200);
             assertEquals("COMMITTED", q1.get("txOutcome"));
 
             String aptKey = f.key();
-            var aptPayload = new ScalarRequests.AppointmentCreate(lot.id(), f.time.instant().plus(Duration.ofHours(4)),
+            var aptPayload = new AppointmentCreateRequestDTO(lot.id(), f.time.instant().plus(Duration.ofHours(4)),
                     "约看测试");
             var a1 = postCommand(f, router, buyer.token(), "appointment.request", aptKey, aptPayload, 200);
             @SuppressWarnings("unchecked")
             String aptId = (String) ((Map<String, Object>) a1.get("data")).get("id");
 
             String replyKey = f.key();
-            var replyPayload = new ScalarRequests.AppointmentReply(aptId, "欢迎来看货", true);
+            var replyPayload = new AppointmentReplyRequestDTO(aptId, "欢迎来看货", true);
             var r1 = postCommand(f, router, sellerStaff.token(), "appointment.reply", replyKey, replyPayload, 200);
             assertEquals("COMMITTED", r1.get("txOutcome"));
 
             // Suspend merchant AND disable CLEARANCE scene
             f.merchantCases.suspendMerchant(MarketTestWorld.REVIEWER, f.key(),
-                    new ScalarRequests.MerchantStatusReason(f.merchant.id(), "抽检暂停"));
+                    new MerchantStatusReasonRequestDTO(f.merchant.id(), "抽检暂停"));
             var modeASettings = new Settings(false, Set.of("GENERAL", "EQUIPMENT", "PACKAGING"), true, true,
                     "LOCAL_TEST_ONLY", "LOCAL_TEST_ONLY", Duration.ofMinutes(30), Duration.ofMinutes(5),
                     Duration.ofDays(7), Duration.ofHours(72),
@@ -282,7 +290,7 @@ class TxOutcomeAndReplayContractTest {
 
             // Revoke merchant staff -> replay MUST immediately return 403 FORBIDDEN + txOutcome=UNKNOWN!
             f.merchantCases.member(MarketTestWorld.SELLER, f.key(),
-                    new ScalarRequests.MemberChange(f.merchant.id(), sellerStaff.userId(), Set.of()));
+                    new MemberChangeRequestDTO(f.merchant.id(), sellerStaff.userId(), Set.of()));
             var rRevoked = postCommand(modeAFixture, modeARouter, sellerStaff.token(), "appointment.reply", replyKey,
                     replyPayload, 403);
             assertEquals("FORBIDDEN", rRevoked.get("code"));

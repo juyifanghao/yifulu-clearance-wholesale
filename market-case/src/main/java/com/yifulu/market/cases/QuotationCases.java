@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.trade.QuoteIdRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteIssueRequestDTO;
+import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
@@ -11,7 +14,6 @@ import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.quotation.model.valobj.QuotationErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
 import com.yifulu.market.types.ErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
@@ -45,7 +47,7 @@ public final class QuotationCases {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
-    public Quotation requestQuote(Actor buyer, String key, ScalarRequests.QuoteRequest command) {
+    public Quotation requestQuote(Actor buyer, String key, QuoteRequestDTO command) {
         return commandKernel.write(
                 buyer,
                 CommandId.QUOTATION_REQUEST,
@@ -91,7 +93,7 @@ public final class QuotationCases {
                 (tx, committed) -> authorization.owner(buyer, committed));
     }
 
-    public Quotation issueQuote(Actor merchantOperator, String key, ScalarRequests.QuoteIssue command) {
+    public Quotation issueQuote(Actor merchantOperator, String key, QuoteIssueRequestDTO command) {
         return commandKernel.write(
                 merchantOperator,
                 CommandId.QUOTATION_ISSUE,
@@ -142,7 +144,7 @@ public final class QuotationCases {
                 });
     }
 
-    public Quotation acceptQuote(Actor buyer, String key, ScalarRequests.QuoteId command) {
+    public Quotation acceptQuote(Actor buyer, String key, QuoteIdRequestDTO command) {
         return commandKernel.write(
                 buyer,
                 CommandId.QUOTATION_ACCEPT,
@@ -178,7 +180,7 @@ public final class QuotationCases {
                 (tx, committed) -> authorization.owner(buyer, committed));
     }
 
-    public Quotation withdrawQuote(Actor actor, String key, ScalarRequests.QuoteId command) {
+    public Quotation withdrawQuote(Actor actor, String key, QuoteIdRequestDTO command) {
         return commandKernel.write(
                 actor,
                 CommandId.QUOTATION_WITHDRAW,

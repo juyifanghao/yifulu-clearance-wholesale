@@ -1,5 +1,9 @@
 package com.yifulu.market.verification;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
+import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
 import com.yifulu.market.cases.*;
 import com.yifulu.market.cases.IdentityCases.LoginResult;
 import com.yifulu.market.domain.identity.model.aggregate.RoleDefinition;
@@ -32,7 +36,7 @@ class ReadViewIdentityContractTest {
     @BeforeAll
     void setUp() {
         var secondSeller = new Actor(f.identity.register("view_second_seller", "ContractPass#1234").userId());
-        var other = f.merchantCases.apply(secondSeller, f.key(), new ScalarRequests.MerchantApply("Other merchant",
+        var other = f.merchantCases.apply(secondSeller, f.key(), new MerchantApplyRequestDTO("Other merchant",
                 f.proof(secondSeller, "QUALIFICATION").id(), Set.of("GENERAL", "EQUIPMENT")));
         f.merchantCases.reviewMerchant(REVIEWER, f.key(),
                 new Commands.MerchantReview(other.id(), true, "approved", "other-payee"));
@@ -45,7 +49,7 @@ class ReadViewIdentityContractTest {
             t.rows.put("categories", new ReadTenantFixture.Row(category.id(), "name", category.name()));
         }
         outsider = f.identity.register("view_outsider", "ContractPass#1234");
-        var roleManager = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate("PLATFORM", "",
+        var roleManager = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO("PLATFORM", "",
                 "VIEW_ROLE_MANAGER", "Role manager", Set.of("platform.role.manage")));
         platformBinding(outsider, roleManager.id(), true);
         adminRole = f.query.list(ADMIN, "roles", "platform", null, null, null).items().stream()
@@ -93,7 +97,7 @@ class ReadViewIdentityContractTest {
             denyDetail(a.staff, view, b.rows.get(view));
         }
         f.authorization.bind(a.seller, f.key(),
-                new ScalarRequests.RoleBindingChange(a.staff.userId(), a.readerRole, "MERCHANT", a.merchant, false));
+                new RoleBindingChangeRequestDTO(a.staff.userId(), a.readerRole, "MERCHANT", a.merchant, false));
         live(a.staff);
         for (var view : MERCHANT_VIEWS) {
             deny(a.staff, merchant(view, a), 403);
@@ -104,7 +108,7 @@ class ReadViewIdentityContractTest {
     @Test
     void platformViewsSpanBothMerchantsOnlyWhileAuthorized() {
         var reader = f.identity.register("view_platform", "ContractPass#1234");
-        var role = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate("PLATFORM", "", "VIEW_PLATFORM",
+        var role = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO("PLATFORM", "", "VIEW_PLATFORM",
                 "Read platform rows",
                 Set.of("platform.catalog.manage", "platform.merchant.review", "platform.payment.verify",
                         "platform.reconciliation.read", "platform.audit.read")));
@@ -210,7 +214,7 @@ class ReadViewIdentityContractTest {
     void supplierListAndDetailFollowCurrentMembershipAndMaskDispatchCost() {
         var member = f.identity.register("view_supplier", "ContractPass#1234");
         f.suppliers.setMembers(a.seller, f.key(),
-                new ScalarRequests.SupplierMembersSet(a.supplier, Set.of(member.userId())));
+                new SupplierMembersSetRequestDTO(a.supplier, Set.of(member.userId())));
         for (var view : List.of("shipments", "dispatches")) {
             var query = Map.of("view", view, "scope", "supplier", "supplierId", a.supplier);
             var expected = a.rows.get(view);
@@ -226,7 +230,7 @@ class ReadViewIdentityContractTest {
             denyDetail(member, view, b.rows.get(view));
             deny(outsider, query, 403);
         }
-        f.suppliers.setMembers(a.seller, f.key(), new ScalarRequests.SupplierMembersSet(a.supplier, Set.of()));
+        f.suppliers.setMembers(a.seller, f.key(), new SupplierMembersSetRequestDTO(a.supplier, Set.of()));
         live(member);
         for (var view : List.of("dispatches", "shipments")) {
             deny(member, Map.of("view", view, "scope", "supplier", "supplierId", a.supplier), 403);
@@ -244,7 +248,7 @@ class ReadViewIdentityContractTest {
         // 1. Exhaustive platform single-permission equivalence (all 29 views, list vs detail, scene/scope hooks, revocation)
         for (String perm : platformPerms) {
             var user = f.identity.register("eq_plat_" + perm.replace('.', '_'), "ContractPass#1234");
-            var role = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate(
+            var role = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
                     "PLATFORM", "", "EQ_P_" + perm.replace('.', '_').toUpperCase(Locale.ROOT), perm, Set.of(perm)));
             platformBinding(user, role.id(), true);
 
@@ -335,11 +339,11 @@ class ReadViewIdentityContractTest {
         // 2. Exhaustive merchant single-permission equivalence (all 29 views, list vs detail, cross-merchant b denial, revocation)
         for (String perm : merchantPerms) {
             var user = f.identity.register("eq_mer_" + perm.replace('.', '_'), "ContractPass#1234");
-            var role = f.authorization.create(a.seller, f.key(), new ScalarRequests.RoleCreate(
+            var role = f.authorization.create(a.seller, f.key(), new RoleCreateRequestDTO(
                     "MERCHANT", a.merchant, "EQ_M_" + perm.replace('.', '_').toUpperCase(Locale.ROOT), perm,
                     Set.of(perm)));
             f.authorization.bind(a.seller, f.key(),
-                    new ScalarRequests.RoleBindingChange(user.userId(), role.id(), "MERCHANT", a.merchant, true));
+                    new RoleBindingChangeRequestDTO(user.userId(), role.id(), "MERCHANT", a.merchant, true));
 
             for (var viewEnum : ReadView.values()) {
                 String view = viewEnum.view();
@@ -387,7 +391,7 @@ class ReadViewIdentityContractTest {
             }
 
             f.authorization.bind(a.seller, f.key(),
-                    new ScalarRequests.RoleBindingChange(user.userId(), role.id(), "MERCHANT", a.merchant, false));
+                    new RoleBindingChangeRequestDTO(user.userId(), role.id(), "MERCHANT", a.merchant, false));
             live(user);
             for (var viewEnum : ReadView.values()) {
                 String view = viewEnum.view();
@@ -403,12 +407,12 @@ class ReadViewIdentityContractTest {
     void sensitiveFinancialResourcesEnforceOwnerFastPathBlockCostMaskingAndEvidenceIsolation() {
         // 1. Reconciliation author (ownerId == actor.userId()) MUST NOT bypass revocation via owner fast-path
         var finAuthor = f.identity.register("eq_fin_author", "ContractPass#1234");
-        var finRole = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate(
+        var finRole = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
                 "PLATFORM", "", "EQ_FIN_RECON", "Finance recon",
                 Set.of("platform.payment.verify", "platform.reconciliation.read")));
         platformBinding(finAuthor, finRole.id(), true);
         var authoredRecon = f.reconciliation.reconcile(new Actor(finAuthor.userId()), f.key(),
-                new ScalarRequests.Reconcile(a.merchant, "author-owned-statement", List.of()));
+                new ReconcileRequestDTO(a.merchant, "author-owned-statement", List.of()));
         assertEquals(finAuthor.userId(), authoredRecon.ownerId());
         var reconRow = new ReadTenantFixture.Row(authoredRecon.id(), "sourceReference", "author-owned-statement");
         checkDetail(finAuthor, "reconciliation", reconRow);
@@ -433,7 +437,7 @@ class ReadViewIdentityContractTest {
 
         // 3. Supplier cost masking on orders & dispatches: platform.order.read masks cost; platform.reconciliation.read exposes cost
         var orderReader = f.identity.register("eq_order_only", "ContractPass#1234");
-        var orderReadRole = f.authorization.create(ADMIN, f.key(), new ScalarRequests.RoleCreate(
+        var orderReadRole = f.authorization.create(ADMIN, f.key(), new RoleCreateRequestDTO(
                 "PLATFORM", "", "EQ_ORDER_ONLY", "Order read only", Set.of("platform.order.read")));
         platformBinding(orderReader, orderReadRole.id(), true);
         var orderDetailWithoutRecon = checkDetail(orderReader, "orders", a.rows.get("orders"));
@@ -553,7 +557,7 @@ class ReadViewIdentityContractTest {
     }
     private void platformBinding(LoginResult reader, String role, boolean enabled) {
         f.authorization.bind(ADMIN, f.key(),
-                new ScalarRequests.RoleBindingChange(reader.userId(), role, "PLATFORM", "", enabled));
+                new RoleBindingChangeRequestDTO(reader.userId(), role, "PLATFORM", "", enabled));
     }
     private void live(LoginResult user) {
         envelope(user, "/api/me", Map.of(), 200);

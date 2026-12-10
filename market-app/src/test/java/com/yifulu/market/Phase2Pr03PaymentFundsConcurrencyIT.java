@@ -1,9 +1,20 @@
 package com.yifulu.market;
 
-import com.yifulu.market.api.dto.CheckoutPreviewResponseDTO;
-import com.yifulu.market.api.dto.DedicatedRequests;
-import com.yifulu.market.api.dto.ScalarRequests;
-import com.yifulu.market.api.dto.TradeOrderResponseDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
+import com.yifulu.market.api.dto.operations.EvidenceUploadRequestDTO;
+import com.yifulu.market.api.dto.payment.AbnormalRefundResolutionRequestDTO;
+import com.yifulu.market.api.dto.payment.BankClaimRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
+import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
+import com.yifulu.market.api.dto.trade.CheckoutPreviewResponseDTO;
+import com.yifulu.market.api.dto.trade.TradeOrderResponseDTO;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.verification.MockMvcApiDriver;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
@@ -94,11 +105,11 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
                     var buyerAuth = rt.identity.register("pr03_buyer_" + suffix, USER_PASS);
 
                     invokeOk(rt, adminAuth.token(), "platform.roles",
-                            new ScalarRequests.RoleChange(reviewerAuth.userId(), Set.of("REVIEWER")));
+                            new RoleChangeRequestDTO(reviewerAuth.userId(), Set.of("REVIEWER")));
                     invokeOk(rt, adminAuth.token(), "platform.roles",
-                            new ScalarRequests.RoleChange(finMakerAuth.userId(), Set.of("FINANCE")));
+                            new RoleChangeRequestDTO(finMakerAuth.userId(), Set.of("FINANCE")));
                     invokeOk(rt, adminAuth.token(), "platform.roles",
-                            new ScalarRequests.RoleChange(finCheckerAuth.userId(), Set.of("FINANCE")));
+                            new RoleChangeRequestDTO(finCheckerAuth.userId(), Set.of("FINANCE")));
 
                     // Link WeChat openId onto buyerAuth for real WeChat simulator flow
                     rt.support.uow.transact(tx -> {
@@ -116,16 +127,16 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
                         var mOwnerA = rt.identity.register("pr03_m_a_" + idx + "_" + suffix, USER_PASS);
                         var mOwnerB = rt.identity.register("pr03_m_b_" + idx + "_" + suffix, USER_PASS);
                         Evidence qA = invokeAs(rt, mOwnerA.token(), "evidence.upload",
-                                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"),
+                                new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "QUALIFICATION"),
                                 Evidence.class);
                         Evidence qB = invokeAs(rt, mOwnerB.token(), "evidence.upload",
-                                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"),
+                                new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "QUALIFICATION"),
                                 Evidence.class);
                         Merchant merA = invokeAs(rt, mOwnerA.token(), "merchant.apply",
-                                new ScalarRequests.MerchantApply("并发商行A" + idx, qA.id(), Set.of("GENERAL")),
+                                new MerchantApplyRequestDTO("并发商行A" + idx, qA.id(), Set.of("GENERAL")),
                                 Merchant.class);
                         Merchant merB = invokeAs(rt, mOwnerB.token(), "merchant.apply",
-                                new ScalarRequests.MerchantApply("并发商行B" + idx, qB.id(), Set.of("GENERAL")),
+                                new MerchantApplyRequestDTO("并发商行B" + idx, qB.id(), Set.of("GENERAL")),
                                 Merchant.class);
 
                         CyclicBarrier payeeBarrier = new CyclicBarrier(2);
@@ -150,16 +161,16 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
 
                     // Setup SELF_OPERATED merchant and product
                     Evidence sellerQual = invokeAs(rt, sellerAuth.token(), "evidence.upload",
-                            new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"),
+                            new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "QUALIFICATION"),
                             Evidence.class);
                     Merchant selfMer = invokeAs(rt, sellerAuth.token(), "merchant.apply",
-                            new ScalarRequests.MerchantApply("PR03自营总仓", sellerQual.id(), Set.of("GENERAL")),
+                            new MerchantApplyRequestDTO("PR03自营总仓", sellerQual.id(), Set.of("GENERAL")),
                             Merchant.class);
                     invokeOk(rt, reviewerAuth.token(), "merchant.review",
                             new Commands.MerchantReview(selfMer.id(), true, "自营通过", "self-payee-pr03",
                                     "SELF_OPERATED"));
                     Evidence prodImg = invokeAs(rt, sellerAuth.token(), "evidence.upload",
-                            new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "PRODUCT"), Evidence.class);
+                            new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "PRODUCT"), Evidence.class);
                     WholesaleOffer offer = invokeAs(rt, sellerAuth.token(), "wholesale.create",
                             new Commands.WholesaleCreate(
                                     selfMer.id(), "spu-pr03", "sku-pr03", "自营并发测试品", "GENERAL", "件", 1, 1,
@@ -167,7 +178,7 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
                                     "desc", List.of(prodImg.id()), 100),
                             WholesaleOffer.class);
                     invokeOk(rt, reviewerAuth.token(), "listing.review",
-                            new ScalarRequests.ListingReview(offer.id(), offer.version(), true, "通过"));
+                            new ListingReviewRequestDTO(offer.id(), offer.version(), true, "通过"));
 
                     // 2. Concurrent case-variant bank payment claim across distinct orders
                     for (int round = 0; round < 6; round++) {
@@ -180,13 +191,13 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
                         Future<HttpOutcome> cA = executor.submit(() -> {
                             bankPayBarrier.await(10, TimeUnit.SECONDS);
                             return invokeCmdRaw(rt, finMakerAuth.token(), "payment.claimBank",
-                                    new ScalarRequests.BankClaim(ordA.id(), "  cmb-pay-conc-" + idx + "  ",
+                                    new BankClaimRequestDTO(ordA.id(), "  cmb-pay-conc-" + idx + "  ",
                                             ordA.totalCents(), ordA.payeeRef(), now, "并发认领A"));
                         });
                         Future<HttpOutcome> cB = executor.submit(() -> {
                             bankPayBarrier.await(10, TimeUnit.SECONDS);
                             return invokeCmdRaw(rt, finCheckerAuth.token(), "payment.claimBank",
-                                    new ScalarRequests.BankClaim(ordB.id(), "CMB-PAY-CONC-" + idx,
+                                    new BankClaimRequestDTO(ordB.id(), "CMB-PAY-CONC-" + idx,
                                             ordB.totalCents(), ordB.payeeRef(), now, "并发认领B"));
                         });
                         HttpOutcome rA = cA.get(20, TimeUnit.SECONDS);
@@ -203,26 +214,26 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
                         // Create paid BANK order + REQUESTED refund
                         TradeOrderResponseDTO bankOrd = placeOrder(rt, buyerAuth.token(), offer.id(), 1);
                         invokeOk(rt, finMakerAuth.token(), "payment.claimBank",
-                                new ScalarRequests.BankClaim(bankOrd.id(), "BNK-RF-BASE-" + idx,
+                                new BankClaimRequestDTO(bankOrd.id(), "BNK-RF-BASE-" + idx,
                                         bankOrd.totalCents(), bankOrd.payeeRef(), rt.support.now(), "入账"));
                         Evidence asImg1 = invokeAs(rt, buyerAuth.token(), "evidence.upload",
-                                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "AFTERSALES"),
+                                new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "AFTERSALES"),
                                 Evidence.class);
                         var asBank = invokeOkMap(rt, buyerAuth.token(), "aftersales.open",
-                                new ScalarRequests.AfterSalesOpen(bankOrd.id(), "REFUND_ONLY",
+                                new AfterSalesOpenRequestDTO(bankOrd.id(), "REFUND_ONLY",
                                         Map.of(bankOrd.lines().get(0).lineId(), 1), false, "退货款",
                                         List.of(asImg1.id())));
                         invokeOk(rt, sellerAuth.token(), "aftersales.review",
-                                new ScalarRequests.AfterSalesReview((String) asBank.get("id"), true, "同意"));
+                                new AfterSalesReviewRequestDTO((String) asBank.get("id"), true, "同意"));
                         var refBank = invokeOkMap(rt, finMakerAuth.token(), "refund.request",
-                                new ScalarRequests.AfterSalesId((String) asBank.get("id")));
+                                new AfterSalesIdRequestDTO((String) asBank.get("id")));
                         String refBankId = (String) refBank.get("id");
                         long amt = ((Number) refBank.get("amountCents")).longValue();
 
                         // Create paid WECHAT order (via simulator) + ABNORMAL refund
                         TradeOrderResponseDTO wxOrd = placeOrder(rt, buyerAuth.token(), offer.id(), 1);
                         var payWx = invokeOkMap(rt, buyerAuth.token(), "payment.create",
-                                new ScalarRequests.PaymentCreate(wxOrd.id(), "WECHAT"));
+                                new PaymentCreateRequestDTO(wxOrd.id(), "WECHAT"));
                         String payWxId = (String) payWx.get("id");
                         invokeHttpRaw(rt, "POST", "/api/wechat/prepay", buyerAuth.token(), null,
                                 Map.of("paymentId", payWxId));
@@ -230,16 +241,16 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
                                 Map.of("paymentId", payWxId, "outcome", "SUCCESS"));
 
                         Evidence asImg2 = invokeAs(rt, buyerAuth.token(), "evidence.upload",
-                                new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "AFTERSALES"),
+                                new EvidenceUploadRequestDTO("image/png", PNG_BASE64, "AFTERSALES"),
                                 Evidence.class);
                         var asWx = invokeOkMap(rt, buyerAuth.token(), "aftersales.open",
-                                new ScalarRequests.AfterSalesOpen(wxOrd.id(), "REFUND_ONLY",
+                                new AfterSalesOpenRequestDTO(wxOrd.id(), "REFUND_ONLY",
                                         Map.of(wxOrd.lines().get(0).lineId(), 1), false, "微信退",
                                         List.of(asImg2.id())));
                         invokeOk(rt, sellerAuth.token(), "aftersales.review",
-                                new ScalarRequests.AfterSalesReview((String) asWx.get("id"), true, "同意"));
+                                new AfterSalesReviewRequestDTO((String) asWx.get("id"), true, "同意"));
                         var refWx = invokeOkMap(rt, finMakerAuth.token(), "refund.request",
-                                new ScalarRequests.AfterSalesId((String) asWx.get("id")));
+                                new AfterSalesIdRequestDTO((String) asWx.get("id")));
                         String refWxId = (String) refWx.get("id");
 
                         // Mark refWx as ABNORMAL via domain state transition to simulate WeChat bank-card failure
@@ -258,13 +269,13 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
                             rfBarrier.await(10, TimeUnit.SECONDS);
                             return invokeHttpRaw(rt, "POST", "/api/wechat/refund-abnormal-resolve",
                                     finCheckerAuth.token(), "idem_" + UUID.randomUUID(),
-                                    new DedicatedRequests.AbnormalRefundResolution(
+                                    new AbnormalRefundResolutionRequestDTO(
                                             refWxId, "  cmb-rf-conc-" + idx + "  ", amt, refNow));
                         });
                         Future<HttpOutcome> bankConfirm = executor.submit(() -> {
                             rfBarrier.await(10, TimeUnit.SECONDS);
                             return invokeCmdRaw(rt, finCheckerAuth.token(), "refund.confirm",
-                                    new ScalarRequests.RefundConfirm(refBankId, "CMB-RF-CONC-" + idx, amt, refNow));
+                                    new RefundConfirmRequestDTO(refBankId, "CMB-RF-CONC-" + idx, amt, refNow));
                         });
                         HttpOutcome outWx = wxAbnResolve.get(20, TimeUnit.SECONDS);
                         HttpOutcome outBnk = bankConfirm.get(20, TimeUnit.SECONDS);
@@ -281,8 +292,8 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
                             .readOnly(tx -> tx.get(InventoryItem.class, offer.id()).available());
                     TradeOrderResponseDTO lateOrd = placeOrder(rt, buyerAuth.token(), offer.id(), 3);
                     var latePay = invokeAs(rt, buyerAuth.token(), "payment.create",
-                            new ScalarRequests.PaymentCreate(lateOrd.id(), "TEST"), PaymentOrder.class);
-                    invokeOk(rt, buyerAuth.token(), "order.cancel", new ScalarRequests.OrderId(lateOrd.id()));
+                            new PaymentCreateRequestDTO(lateOrd.id(), "TEST"), PaymentOrder.class);
+                    invokeOk(rt, buyerAuth.token(), "order.cancel", new OrderIdRequestDTO(lateOrd.id()));
                     // Backdate expiresAt in DB so testConfirm triggers late PAYMENT_EXCEPTION while hold is still RESERVED
                     rt.support.uow.transact(tx -> {
                         var cur = tx.getForUpdate(TradeOrder.class, lateOrd.id());
@@ -294,7 +305,7 @@ class Phase2Pr03PaymentFundsConcurrencyIT {
                         return null;
                     });
                     invokeOk(rt, finMakerAuth.token(), "payment.testConfirm",
-                            new ScalarRequests.TestPayment(latePay.id(), latePay.amountCents(), latePay.payeeRef(),
+                            new TestPaymentRequestDTO(latePay.id(), latePay.amountCents(), latePay.payeeRef(),
                                     "TX-MYSQL-LATE-REL"));
                     assertEquals("PAYMENT_EXCEPTION",
                             rt.support.uow.readOnly(tx -> tx.get(TradeOrder.class, lateOrd.id()).state()));

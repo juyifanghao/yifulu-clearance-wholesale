@@ -1,5 +1,7 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.payment.RefundCancelRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
 import com.yifulu.market.domain.payment.model.valobj.RefundOrderState;
 import com.yifulu.market.domain.payment.model.valobj.PaymentChannel;
 import com.yifulu.market.domain.invoice.model.valobj.InvoiceRequestState;
@@ -11,7 +13,6 @@ import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.SharedDomainErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesTimelineAction;
@@ -61,9 +62,9 @@ final class AfterSalesRefundFlow {
         this.returnFlow = Objects.requireNonNull(returnFlow, "returnFlow");
     }
 
-    RefundOrder confirmRefund(Actor refundApprover, String key, ScalarRequests.RefundConfirm command) {
-        ScalarRequests.RefundConfirm normalized = command != null && command.externalReference() != null
-                ? new ScalarRequests.RefundConfirm(command.refundId(), command.externalReference().trim(),
+    RefundOrder confirmRefund(Actor refundApprover, String key, RefundConfirmRequestDTO command) {
+        RefundConfirmRequestDTO normalized = command != null && command.externalReference() != null
+                ? new RefundConfirmRequestDTO(command.refundId(), command.externalReference().trim(),
                         command.amountCents(),
                         command.refundedAt())
                 : command;
@@ -100,7 +101,7 @@ final class AfterSalesRefundFlow {
                 });
     }
 
-    RefundOrder cancelRefund(Actor financeOperator, String key, ScalarRequests.RefundCancel command) {
+    RefundOrder cancelRefund(Actor financeOperator, String key, RefundCancelRequestDTO command) {
         return commandKernel.write(financeOperator, CommandId.REFUND_CANCEL, key, command, RefundOrder.class,
                 tx -> authorization.platform(tx, financeOperator, PermissionCatalog.PLATFORM_PAYMENT_VERIFY), tx -> {
                     Checks.notNull(command, "REFUND_CANCEL");

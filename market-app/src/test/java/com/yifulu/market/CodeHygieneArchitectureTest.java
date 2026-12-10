@@ -206,17 +206,21 @@ class CodeHygieneArchitectureTest {
         return new DescribedPredicate<>("be an HTTP request DTO under com.yifulu.market.api.dto") {
             @Override
             public boolean test(JavaClass javaClass) {
-                if (javaClass.getModifiers().contains(JavaModifier.SYNTHETIC) || javaClass.isInterface()) {
+                if (javaClass.getModifiers().contains(JavaModifier.SYNTHETIC)
+                        || javaClass.isInterface()
+                        || javaClass.isEnum()) {
                     return false;
                 }
                 if (!javaClass.getPackageName().startsWith("com.yifulu.market.api.dto")) {
                     return false;
                 }
-                String name = javaClass.getName();
-                if (name.equals("com.yifulu.market.api.dto.HttpData")
-                        || name.startsWith("com.yifulu.market.api.dto.CommandResponses")
-                        || name.startsWith("com.yifulu.market.api.dto.ReadResponses")
-                        || javaClass.getSimpleName().endsWith("ResponseDTO")) {
+                String simpleName = javaClass.getSimpleName();
+                if (simpleName.equals("HttpData") || simpleName.endsWith("ResponseDTO")) {
+                    return false;
+                }
+                if (javaClass.getEnclosingClass()
+                        .map(enclosing -> enclosing.getSimpleName().endsWith("ResponseDTO"))
+                        .orElse(false)) {
                     return false;
                 }
                 return true;

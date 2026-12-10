@@ -1,7 +1,12 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierIdRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierMembersSetRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierResponseDTO;
+import com.yifulu.market.api.dto.merchant.SupplierStateChangeRequestDTO;
+import com.yifulu.market.api.dto.merchant.SupplierUpdateRequestDTO;
+import jakarta.validation.Valid;
 import com.yifulu.market.cases.SupplierCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.CommandResponseMapper;
@@ -26,46 +31,46 @@ public class SupplierCommandController {
 
     @CommandEndpoint("supplier.create")
     @PostMapping("/supplier.create")
-    public CommandResponses.Supplier create(
+    public SupplierResponseDTO create(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.SupplierCreate request) {
+            @Valid @RequestBody SupplierCreateRequestDTO request) {
         return CommandResponseMapper.from(suppliers.create(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("supplier.update")
     @PostMapping("/supplier.update")
-    public CommandResponses.Supplier update(
+    public SupplierResponseDTO update(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.SupplierUpdate request) {
+            @Valid @RequestBody SupplierUpdateRequestDTO request) {
         return CommandResponseMapper.from(suppliers.update(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("supplier.setState")
     @PostMapping("/supplier.setState")
-    public CommandResponses.Supplier setState(
+    public SupplierResponseDTO setState(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.SupplierStateChange request) {
+            @Valid @RequestBody SupplierStateChangeRequestDTO request) {
         return CommandResponseMapper.from(suppliers.setState(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("supplier.setMembers")
     @PostMapping("/supplier.setMembers")
-    public CommandResponses.Supplier setMembers(
+    public SupplierResponseDTO setMembers(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.SupplierMembersSet request) {
+            @Valid @RequestBody SupplierMembersSetRequestDTO request) {
         return CommandResponseMapper.from(suppliers.setMembers(actor, idempotencyKey, request));
     }
 
     @CommandEndpoint("supplier.revokeApiKey")
     @PostMapping("/supplier.revokeApiKey")
-    public CommandResponses.Supplier revokeApiKey(
+    public SupplierResponseDTO revokeApiKey(
             Actor actor,
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
-            @RequestBody ScalarRequests.SupplierId request) {
+            @Valid @RequestBody SupplierIdRequestDTO request) {
         return CommandResponseMapper.from(suppliers.revokeApiKey(actor, idempotencyKey, request));
     }
 }

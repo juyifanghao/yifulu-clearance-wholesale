@@ -1,5 +1,7 @@
 package com.yifulu.market.verification;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
 import com.yifulu.market.cases.ReadView;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -23,12 +25,12 @@ class PlatformReadContractTest {
             var router = router(fixture);
             var reviewer = fixture.identity.register("ledger_reader", "LedgerReader#12345");
             var other = fixture.identity.register("ledger_buyer", "LedgerBuyer#12345");
-            fixture.reconciliation.reconcile(FINANCE, fixture.key(), new ScalarRequests.Reconcile(fixture.merchant.id(),
+            fixture.reconciliation.reconcile(FINANCE, fixture.key(), new ReconcileRequestDTO(fixture.merchant.id(),
                     "read-contract", List.of()));
-            var role = fixture.authorization.create(ADMIN, fixture.key(), new ScalarRequests.RoleCreate("PLATFORM", "",
+            var role = fixture.authorization.create(ADMIN, fixture.key(), new RoleCreateRequestDTO("PLATFORM", "",
                     "STATEMENT_AUDITOR", "Statement auditor",
                     Set.of("platform.audit.read", "platform.reconciliation.read")));
-            fixture.authorization.bind(ADMIN, fixture.key(), new ScalarRequests.RoleBindingChange(reviewer.userId(),
+            fixture.authorization.bind(ADMIN, fixture.key(), new RoleBindingChangeRequestDTO(reviewer.userId(),
                     role.id(), "PLATFORM", "", true));
             var ids = new LinkedHashMap<String, String>();
             for (var view : Map.of("audit", AUDIT_FIELDS, "reconciliation", RECONCILIATION_FIELDS).entrySet()) {
@@ -39,7 +41,7 @@ class PlatformReadContractTest {
                 denied(fixture, router, page(other.token(), view.getKey()), 403, "FORBIDDEN");
                 denied(fixture, router, detail(other.token(), view.getKey(), id), 404, "NOT_FOUND");
             }
-            fixture.authorization.bind(ADMIN, fixture.key(), new ScalarRequests.RoleBindingChange(reviewer.userId(),
+            fixture.authorization.bind(ADMIN, fixture.key(), new RoleBindingChangeRequestDTO(reviewer.userId(),
                     role.id(), "PLATFORM", "", false));
             for (var view : ids.entrySet()) {
                 denied(fixture, router, page(reviewer.token(), view.getKey()), 403, "FORBIDDEN");

@@ -1,0 +1,26 @@
+package com.yifulu.market.api.dto.merchant;
+
+import com.yifulu.market.api.dto.common.HttpData;
+import java.util.List;
+import java.util.Set;
+
+/** 公开商家店铺信息响应（对应 {@code GET /api/shops/{merchantId}}）。 */
+public record ShopResponseDTO(
+        String merchantId,
+        String sellerType,
+        String legalName,
+        String shopName,
+        String logoRef,
+        String intro,
+        String servicePhone,
+        String pickupAddress,
+        Set<String> categories,
+        List<PickupPointDTO> pickupPoints) implements HttpData {
+    public record PickupPointDTO(
+            String id,
+            String merchantId,
+            String name,
+            String address,
+            String contactPhone,
+            String businessHours) implements HttpData {}
+}

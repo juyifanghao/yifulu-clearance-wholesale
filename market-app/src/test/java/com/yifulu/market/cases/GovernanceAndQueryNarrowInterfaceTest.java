@@ -1,6 +1,7 @@
 package com.yifulu.market.cases;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
+import com.yifulu.market.api.dto.payment.StatementRowRequestDTO;
 import com.yifulu.market.domain.identity.model.aggregate.PermissionRevision;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.identity.model.valobj.AccessContext;
@@ -280,10 +281,10 @@ class GovernanceAndQueryNarrowInterfaceTest {
             var runtime = new StubCaseRuntime(uow, codec, security, clock, Settings.local());
             var cases = new ReconciliationCases(kernel, auth, journal, runtime);
 
-            var command = new ScalarRequests.Reconcile(
+            var command = new ReconcileRequestDTO(
                     "m-recon",
                     "bank-stmt-20260615",
-                    List.of(new ScalarRequests.StatementRow("BANK-TX-001", 12000L, 0L)));
+                    List.of(new StatementRowRequestDTO("BANK-TX-001", 12000L, 0L)));
             var result = cases.reconcile(new Actor("finance-1"), "idem-recon-1", command);
 
             assertEquals("recon_stub_1", result.id());

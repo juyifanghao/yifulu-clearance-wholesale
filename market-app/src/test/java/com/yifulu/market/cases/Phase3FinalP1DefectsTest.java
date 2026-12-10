@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.fulfillment.WaybillIssueRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -7,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesState;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesType;
@@ -187,7 +189,7 @@ class Phase3FinalP1DefectsTest {
             var confirmed = afterSales.confirmRefund(
                     new Actor("finance-checker"),
                     "idem-ds-refund-confirm",
-                    new ScalarRequests.RefundConfirm("refund_as-ds-1", "BANK-REF-01", 32000L, FIXED_NOW));
+                    new RefundConfirmRequestDTO("refund_as-ds-1", "BANK-REF-01", 32000L, FIXED_NOW));
             assertEquals("SUCCEEDED", confirmed.state());
 
             String dispatchId = uow.readOnly(tx -> tx.claimOwner("orderSupplierDispatch", "ord-ds-1:sup-1"))
@@ -287,7 +289,7 @@ class Phase3FinalP1DefectsTest {
                 "WECHAT_PAY_NOT_CONFIGURED")) {
             BusinessException ex = assertThrows(
                     BusinessException.class,
-                    () -> codec.decode("{\"" + sneakyField + "\":1}", ScalarRequests.OrderId.class));
+                    () -> codec.decode("{\"" + sneakyField + "\":1}", OrderIdRequestDTO.class));
             assertTrue(ex.code().startsWith("UNKNOWN_FIELD_"));
             assertEquals(422, HttpStatusMapper.httpStatus(ex.code()),
                     "Unknown client JSON field '" + sneakyField + "' must map to HTTP 422, never spoof "
@@ -297,7 +299,7 @@ class Phase3FinalP1DefectsTest {
         String hugeDirtyKey = "bad field\nwith spaces/" + "X".repeat(200) + "_NOT_CONFIGURED";
         BusinessException dirtyEx = assertThrows(
                 BusinessException.class,
-                () -> codec.decode("{\"" + hugeDirtyKey.replace("\n", "\\n") + "\":1}", ScalarRequests.OrderId.class));
+                () -> codec.decode("{\"" + hugeDirtyKey.replace("\n", "\\n") + "\":1}", OrderIdRequestDTO.class));
         assertEquals("UNKNOWN_FIELD", dirtyEx.code());
         assertEquals(422, HttpStatusMapper.httpStatus(dirtyEx.code()));
     }
@@ -420,7 +422,7 @@ class Phase3FinalP1DefectsTest {
                     () -> logistics.issueWaybill(
                             new Actor("seller-wb"),
                             "idem-wb-fail-1",
-                            new ScalarRequests.WaybillIssue("merchant-wb", "ord-wb-1", "", "", "SF")));
+                            new WaybillIssueRequestDTO("merchant-wb", "ord-wb-1", "", "", "SF")));
             assertEquals("WAYBILL_OUTCOME_UNKNOWN", ex.code());
             assertEquals(1, ex.getSuppressed().length, "Root gateway exception must be preserved as suppressed");
             assertSame(rootFailure, ex.getSuppressed()[0]);

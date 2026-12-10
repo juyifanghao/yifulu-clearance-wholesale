@@ -1,5 +1,6 @@
 package com.yifulu.market.trigger;
 
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -12,13 +13,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.yifulu.market.api.dto.ApiCommandErrorResponseDTO;
-import com.yifulu.market.api.dto.ApiCommandResponseDTO;
-import com.yifulu.market.api.dto.ApiDataResponseDTO;
-import com.yifulu.market.api.dto.ApiErrorResponseDTO;
-import com.yifulu.market.api.dto.LogoutResponseDTO;
-import com.yifulu.market.api.dto.PickupCodeResponseDTO;
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.common.ApiCommandErrorResponseDTO;
+import com.yifulu.market.api.dto.common.ApiCommandResponseDTO;
+import com.yifulu.market.api.dto.common.ApiDataResponseDTO;
+import com.yifulu.market.api.dto.common.ApiErrorResponseDTO;
+import com.yifulu.market.api.dto.identity.LogoutResponseDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupCodeResponseDTO;
 import com.yifulu.market.app.spring.CommandOutcomeResponseBodyAdvice;
 import com.yifulu.market.cases.CommandExecutionOutcome;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
@@ -55,7 +55,7 @@ class CommandOutcomeResponseBodyAdviceTest {
     @Test
     void supportsOnlyCommandEndpointsAndHttpDataReturnsWhileSkippingLegacyBytesVoidStringAndRawMap()
             throws Exception {
-        assertTrue(advice.supports(returnParam("commandWrite", ScalarRequests.OrderId.class, HttpServletRequest.class),
+        assertTrue(advice.supports(returnParam("commandWrite", OrderIdRequestDTO.class, HttpServletRequest.class),
                 StrictRecordJsonHttpMessageConverter.class));
         assertTrue(advice.supports(returnParam("standardRead"), StrictRecordJsonHttpMessageConverter.class));
         assertTrue(advice.supports(returnParam("pageRead"), StrictRecordJsonHttpMessageConverter.class));
@@ -74,7 +74,7 @@ class CommandOutcomeResponseBodyAdviceTest {
 
     @Test
     void wrapsCommandEndpointWithTxOutcomeAndReplayFlagAndSetsSecurityHeaders() throws Exception {
-        MethodParameter cmdParam = returnParam("commandWrite", ScalarRequests.OrderId.class, HttpServletRequest.class);
+        MethodParameter cmdParam = returnParam("commandWrite", OrderIdRequestDTO.class, HttpServletRequest.class);
 
         // 首次提交（无显式 outcome 属性时默认 COMMITTED + replayed=false）
         MockHttpServletRequest req1 = new MockHttpServletRequest("POST", "/test/cmd");

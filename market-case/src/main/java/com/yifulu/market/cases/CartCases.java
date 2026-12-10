@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.cart.CartBatchChangeRequestDTO;
+import com.yifulu.market.api.dto.cart.CartChangeRequestDTO;
+import com.yifulu.market.api.dto.cart.CartItemMutationRequestDTO;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.cart.model.valobj.CartErrorCode;
@@ -8,7 +11,6 @@ import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
@@ -48,7 +50,7 @@ public final class CartCases {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
-    public Cart cart(Actor buyer, String key, ScalarRequests.CartChange command) {
+    public Cart cart(Actor buyer, String key, CartChangeRequestDTO command) {
         return commandKernel.write(buyer, CommandId.CART_CHANGE, key, command, Cart.class, tx -> {
         }, tx -> {
             authorization.lockActiveUser(tx, buyer);
@@ -109,7 +111,7 @@ public final class CartCases {
             Cart currentCart,
             long version,
             String listingId,
-            ScalarRequests.CartChange command,
+            CartChangeRequestDTO command,
             Boolean resolvedSelected) {
         CommandValidation validation = runtime.validation();
         if (tx.find(ClearanceLot.class, listingId).isPresent()) {
@@ -141,7 +143,7 @@ public final class CartCases {
         return next;
     }
 
-    public Cart batchCart(Actor buyer, String key, ScalarRequests.CartBatchChange command) {
+    public Cart batchCart(Actor buyer, String key, CartBatchChangeRequestDTO command) {
         return commandKernel.write(buyer, CommandId.CART_BATCH_CHANGE, key, command, Cart.class, tx -> {
         }, tx -> {
             authorization.lockActiveUser(tx, buyer);
@@ -158,7 +160,7 @@ public final class CartCases {
                     working.put(existing.listingId(), existing);
                 }
             }
-            for (ScalarRequests.CartItemMutation mutation : command.items()) {
+            for (CartItemMutationRequestDTO mutation : command.items()) {
                 applyBatchItemMutation(tx, working, mutation);
             }
             Cart next = new Cart(
@@ -175,7 +177,7 @@ public final class CartCases {
     private void applyBatchItemMutation(
             Repository tx,
             LinkedHashMap<String, Cart.Item> working,
-            ScalarRequests.CartItemMutation mutation) {
+            CartItemMutationRequestDTO mutation) {
         Checks.notNull(mutation, "CART_ITEM");
         String listingId = Checks.text(mutation.listingId(), "LISTING", 80);
         require((mutation.quantity() != null) ^ (mutation.delta() != null),
@@ -211,7 +213,7 @@ public final class CartCases {
     }
 
     private static int resolveBatchNextQuantity(
-            ScalarRequests.CartItemMutation mutation, Cart.Item currentItem) {
+            CartItemMutationRequestDTO mutation, Cart.Item currentItem) {
         if (mutation.delta() != null) {
             Checks.qty(mutation.delta());
             int base = currentItem == null ? 0 : currentItem.quantity();

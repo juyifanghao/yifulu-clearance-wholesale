@@ -1,6 +1,11 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.api.dto.CommandResponses;
+import com.yifulu.market.api.dto.aftersales.AfterSalesCaseResponseDTO;
+import com.yifulu.market.api.dto.aftersales.AllocationResponseDTO;
+import com.yifulu.market.api.dto.aftersales.TimelineEntryResponseDTO;
+import com.yifulu.market.api.dto.cart.CartItemResponseDTO;
+import com.yifulu.market.api.dto.cart.CartResponseDTO;
+import com.yifulu.market.api.dto.trade.QuotationResponseDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase.TimelineEntry;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
@@ -14,10 +19,10 @@ final class CommerceResponseMapper {
     private CommerceResponseMapper() {
     }
 
-    static CommandResponses.AfterSalesCase from(AfterSalesCase value) {
+    static AfterSalesCaseResponseDTO from(AfterSalesCase value) {
         if (value == null)
             return null;
-        return new CommandResponses.AfterSalesCase(
+        return new AfterSalesCaseResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -38,10 +43,10 @@ final class CommerceResponseMapper {
                         : value.timeline().stream().map(CommerceResponseMapper::from).toList());
     }
 
-    static CommandResponses.TimelineEntry from(TimelineEntry value) {
+    static TimelineEntryResponseDTO from(TimelineEntry value) {
         if (value == null)
             return null;
-        return new CommandResponses.TimelineEntry(
+        return new TimelineEntryResponseDTO(
                 value.occurredAt(),
                 value.actorId(),
                 value.actorRole(),
@@ -50,19 +55,19 @@ final class CommerceResponseMapper {
                 value.note());
     }
 
-    static CommandResponses.Allocation from(Allocation value) {
+    static AllocationResponseDTO from(Allocation value) {
         if (value == null)
             return null;
-        return new CommandResponses.Allocation(
+        return new AllocationResponseDTO(
                 value.quantities(),
                 value.cents(),
                 value.freightCents());
     }
 
-    static CommandResponses.Cart from(Cart value) {
+    static CartResponseDTO from(Cart value) {
         if (value == null)
             return null;
-        return new CommandResponses.Cart(
+        return new CartResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),
@@ -71,10 +76,10 @@ final class CommerceResponseMapper {
                         : value.items().stream().map(CommerceResponseMapper::from).toList());
     }
 
-    static CommandResponses.Item from(Item value) {
+    static CartItemResponseDTO from(Item value) {
         if (value == null)
             return null;
-        return new CommandResponses.Item(
+        return new CartItemResponseDTO(
                 value.listingId(),
                 value.merchantId(),
                 value.quantity(),
@@ -82,10 +87,10 @@ final class CommerceResponseMapper {
                 value.selected());
     }
 
-    static CommandResponses.Quotation from(Quotation value) {
+    static QuotationResponseDTO from(Quotation value) {
         if (value == null)
             return null;
-        return new CommandResponses.Quotation(
+        return new QuotationResponseDTO(
                 value.id(),
                 value.version(),
                 value.ownerId(),

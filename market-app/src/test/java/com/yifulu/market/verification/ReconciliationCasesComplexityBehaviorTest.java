@@ -1,6 +1,14 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
+import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
+import com.yifulu.market.api.dto.payment.LatePaymentRefundRequestDTO;
+import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
+import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
+import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
+import com.yifulu.market.api.dto.payment.StatementRowRequestDTO;
+import com.yifulu.market.api.dto.payment.TestPaymentRequestDTO;
 import com.yifulu.market.cases.CaseSupport;
 import com.yifulu.market.cases.ReconciliationCases;
 import com.yifulu.market.domain.operations.model.aggregate.Reconciliation;
@@ -43,27 +51,27 @@ class ReconciliationCasesComplexityBehaviorTest {
 
             var offer = f.offer(1, 1, 10);
             var order = f.order(offer.id(), 2);
-            var payment = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(order.id(), "TEST"));
+            var payment = f.pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(order.id(), "TEST"));
             var paid = f.pay.testConfirm(FINANCE, f.key(),
-                    new ScalarRequests.TestPayment(
+                    new TestPaymentRequestDTO(
                             payment.id(), payment.amountCents(), payment.payeeRef(), "trade-p1-001"));
 
             // 进入第 2 个窗口后发起仅退款并确认（跨期退款需通过 findAll 补查第 1 期的父支付单）
             f.time.add(4000);
             String lineId = order.lines().get(0).lineId();
-            var afterSales = f.after.open(BUYER, f.key(), new ScalarRequests.AfterSalesOpen(
+            var afterSales = f.after.open(BUYER, f.key(), new AfterSalesOpenRequestDTO(
                     order.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "少发退款",
                     List.of(f.proof(BUYER, "AFTERSALES").id())));
-            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(afterSales.id(), true, "同意"));
-            var refund = f.after.requestRefund(SELLER, f.key(), new ScalarRequests.AfterSalesId(afterSales.id()));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(afterSales.id(), true, "同意"));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesIdRequestDTO(afterSales.id()));
             var confirmedRefund = f.after.confirmRefund(FINANCE_CHECKER, f.key(),
-                    new ScalarRequests.RefundConfirm(refund.id(), "refund-p2-001", refund.amountCents()));
+                    new RefundConfirmRequestDTO(refund.id(), "refund-p2-001", refund.amountCents()));
 
             // 1. 跨期第 2 窗口：仅 1 条 REFUND（或 SUMMARY 仅退款行）命中，comparedPayments=0, comparedRefunds=1
-            var refundOnlySummary = new ScalarRequests.Reconcile(
+            var refundOnlySummary = new ReconcileRequestDTO(
                     order.merchantId(),
                     "stmt-p2-summary-refund",
-                    List.of(new ScalarRequests.StatementRow(
+                    List.of(new StatementRowRequestDTO(
                             paid.providerTradeNo(), 0, confirmedRefund.amountCents(), "SUMMARY",
                             "TEST", paid.payeeRef(), confirmedRefund.providerRefundNo(),
                             confirmedRefund.confirmedAt())),
@@ -75,10 +83,10 @@ class ReconciliationCasesComplexityBehaviorTest {
             assertEquals(1, p2Result.comparedRefunds());
 
             // 2. 全覆盖双期窗口：SUMMARY 同时包含收款与退款行 -> 双边全部核对通过
-            var combinedSummary = new ScalarRequests.Reconcile(
+            var combinedSummary = new ReconcileRequestDTO(
                     order.merchantId(),
                     "stmt-combined-summary",
-                    List.of(new ScalarRequests.StatementRow(
+                    List.of(new StatementRowRequestDTO(
                             paid.providerTradeNo(), paid.amountCents(), confirmedRefund.amountCents(), "SUMMARY",
                             "TEST", paid.payeeRef(), confirmedRefund.providerRefundNo(), paid.paidAt())),
                     period1Start, period2End, "TEST", paid.payeeRef());
@@ -89,26 +97,26 @@ class ReconciliationCasesComplexityBehaviorTest {
 
             // 3. 金额与窗口排他右边界校验
             BusinessException badPaymentRow = assertThrows(BusinessException.class, () -> f.reconciliation.reconcile(
-                    FINANCE, f.key(), new ScalarRequests.Reconcile(
+                    FINANCE, f.key(), new ReconcileRequestDTO(
                             order.merchantId(), "bad-pay",
-                            List.of(new ScalarRequests.StatementRow("t1", 100, 10, "PAYMENT", "TEST",
+                            List.of(new StatementRowRequestDTO("t1", 100, 10, "PAYMENT", "TEST",
                                     paid.payeeRef(), null, period1Start)),
                             period1Start, period1End, "TEST", paid.payeeRef())));
             assertEquals("STATEMENT_AMOUNT_INVALID", badPaymentRow.code());
 
             BusinessException badRefundRow = assertThrows(BusinessException.class, () -> f.reconciliation.reconcile(
-                    FINANCE, f.key(), new ScalarRequests.Reconcile(
+                    FINANCE, f.key(), new ReconcileRequestDTO(
                             order.merchantId(), "bad-ref",
-                            List.of(new ScalarRequests.StatementRow("t1", 10, 100, "REFUND", "TEST",
+                            List.of(new StatementRowRequestDTO("t1", 10, 100, "REFUND", "TEST",
                                     paid.payeeRef(), "r1", period1Start)),
                             period1Start, period1End, "TEST", paid.payeeRef())));
             assertEquals("STATEMENT_AMOUNT_INVALID", badRefundRow.code());
 
             BusinessException rightBoundaryExcluded = assertThrows(BusinessException.class,
                     () -> f.reconciliation.reconcile(
-                            FINANCE, f.key(), new ScalarRequests.Reconcile(
+                            FINANCE, f.key(), new ReconcileRequestDTO(
                                     order.merchantId(), "right-boundary",
-                                    List.of(new ScalarRequests.StatementRow("t1", 100, 0, "PAYMENT", "TEST",
+                                    List.of(new StatementRowRequestDTO("t1", 100, 0, "PAYMENT", "TEST",
                                             paid.payeeRef(), null, period1End)),
                                     period1Start, period1End, "TEST", paid.payeeRef())));
             assertEquals("STATEMENT_ROW_OUT_OF_WINDOW", rightBoundaryExcluded.code());
@@ -124,44 +132,44 @@ class ReconciliationCasesComplexityBehaviorTest {
             var offer = f.offer(1, 1, 10);
             var orderResolved = f.order(offer.id(), 1);
             var payResolved = f.pay.create(BUYER, f.key(),
-                    new ScalarRequests.PaymentCreate(orderResolved.id(), "TEST"));
+                    new PaymentCreateRequestDTO(orderResolved.id(), "TEST"));
             var orderBoundary = f.order(offer.id(), 1);
             var payBoundary = f.pay.create(BUYER, f.key(),
-                    new ScalarRequests.PaymentCreate(orderBoundary.id(), "TEST"));
+                    new PaymentCreateRequestDTO(orderBoundary.id(), "TEST"));
 
             f.time.add(1801);
             f.jobs.expire();
             var paidResolved = f.pay.testConfirm(FINANCE, f.key(),
-                    new ScalarRequests.TestPayment(
+                    new TestPaymentRequestDTO(
                             payResolved.id(), payResolved.amountCents(), payResolved.payeeRef(), "late-resolved-1"));
             var paidBoundary = f.pay.testConfirm(FINANCE, f.key(),
-                    new ScalarRequests.TestPayment(
+                    new TestPaymentRequestDTO(
                             payBoundary.id(), payBoundary.amountCents(), payBoundary.payeeRef(), "late-boundary-2"));
 
             // 第一笔在窗口内（严格早于 end）完成冲正
             var ref1 = f.after.resolveLatePayment(FINANCE, f.key(),
-                    new ScalarRequests.LatePaymentRefund(orderResolved.id(), "当期冲正"));
+                    new LatePaymentRefundRequestDTO(orderResolved.id(), "当期冲正"));
             var confirmedRef1 = f.after.confirmRefund(FINANCE_CHECKER, f.key(),
-                    new ScalarRequests.RefundConfirm(ref1.id(), "late-ref-in-window", ref1.amountCents()));
+                    new RefundConfirmRequestDTO(ref1.id(), "late-ref-in-window", ref1.amountCents()));
 
             // 第二笔恰好在 end 时刻完成冲正（右开区间，不归属本窗口）
             long deltaToEnd = end.getEpochSecond() - f.time.instant().getEpochSecond();
             f.time.add(deltaToEnd);
             assertEquals(end, f.time.instant());
             var ref2 = f.after.resolveLatePayment(FINANCE, f.key(),
-                    new ScalarRequests.LatePaymentRefund(orderBoundary.id(), "边界时刻冲正"));
+                    new LatePaymentRefundRequestDTO(orderBoundary.id(), "边界时刻冲正"));
             f.after.confirmRefund(FINANCE_CHECKER, f.key(),
-                    new ScalarRequests.RefundConfirm(ref2.id(), "late-ref-at-end", ref2.amountCents()));
+                    new RefundConfirmRequestDTO(ref2.id(), "late-ref-at-end", ref2.amountCents()));
 
-            Reconciliation result = f.reconciliation.reconcile(FINANCE, f.key(), new ScalarRequests.Reconcile(
+            Reconciliation result = f.reconciliation.reconcile(FINANCE, f.key(), new ReconcileRequestDTO(
                     f.merchant.id(),
                     "late-boundary-check",
                     List.of(
-                            new ScalarRequests.StatementRow(paidResolved.providerTradeNo(), paidResolved.amountCents(),
+                            new StatementRowRequestDTO(paidResolved.providerTradeNo(), paidResolved.amountCents(),
                                     0, "PAYMENT", "TEST", paidResolved.payeeRef(), null, paidResolved.paidAt()),
-                            new ScalarRequests.StatementRow(paidBoundary.providerTradeNo(), paidBoundary.amountCents(),
+                            new StatementRowRequestDTO(paidBoundary.providerTradeNo(), paidBoundary.amountCents(),
                                     0, "PAYMENT", "TEST", paidBoundary.payeeRef(), null, paidBoundary.paidAt()),
-                            new ScalarRequests.StatementRow(paidResolved.providerTradeNo(), 0,
+                            new StatementRowRequestDTO(paidResolved.providerTradeNo(), 0,
                                     confirmedRef1.amountCents(), "REFUND", "TEST", paidResolved.payeeRef(),
                                     confirmedRef1.providerRefundNo(), confirmedRef1.confirmedAt())),
                     start, end, "TEST", paidResolved.payeeRef()));
@@ -183,30 +191,30 @@ class ReconciliationCasesComplexityBehaviorTest {
 
             var offer = f.offer(1, 1, 10);
             var order = f.order(offer.id(), 2);
-            var payment = f.pay.create(BUYER, f.key(), new ScalarRequests.PaymentCreate(order.id(), "TEST"));
+            var payment = f.pay.create(BUYER, f.key(), new PaymentCreateRequestDTO(order.id(), "TEST"));
             var paid = f.pay.testConfirm(FINANCE, f.key(),
-                    new ScalarRequests.TestPayment(
+                    new TestPaymentRequestDTO(
                             payment.id(), payment.amountCents(), payment.payeeRef(), "query-count-pay-1"));
 
             f.time.add(4000);
             String lineId = order.lines().get(0).lineId();
-            var afterSales = f.after.open(BUYER, f.key(), new ScalarRequests.AfterSalesOpen(
+            var afterSales = f.after.open(BUYER, f.key(), new AfterSalesOpenRequestDTO(
                     order.id(), "REFUND_ONLY", Map.of(lineId, 1), false, "查询计数测试",
                     List.of(f.proof(BUYER, "AFTERSALES").id())));
-            f.after.review(SELLER, f.key(), new ScalarRequests.AfterSalesReview(afterSales.id(), true, "同意"));
-            var refund = f.after.requestRefund(SELLER, f.key(), new ScalarRequests.AfterSalesId(afterSales.id()));
+            f.after.review(SELLER, f.key(), new AfterSalesReviewRequestDTO(afterSales.id(), true, "同意"));
+            var refund = f.after.requestRefund(SELLER, f.key(), new AfterSalesIdRequestDTO(afterSales.id()));
             var confirmedRefund = f.after.confirmRefund(FINANCE_CHECKER, f.key(),
-                    new ScalarRequests.RefundConfirm(refund.id(), "query-count-ref-1", refund.amountCents()));
+                    new RefundConfirmRequestDTO(refund.id(), "query-count-ref-1", refund.amountCents()));
 
             var readOnlyCalls = new ConcurrentHashMap<String, AtomicInteger>();
             UnitOfWork countingUow = countingReadOnlyUnitOfWork(f.db, readOnlyCalls);
             var countingSupport = new CaseSupport(countingUow, f.json, f.s.security(), f.time, f.s.settings());
             var countingReconciliation = new ReconciliationCases(countingSupport);
 
-            Reconciliation result = countingReconciliation.reconcile(FINANCE, f.key(), new ScalarRequests.Reconcile(
+            Reconciliation result = countingReconciliation.reconcile(FINANCE, f.key(), new ReconcileRequestDTO(
                     order.merchantId(),
                     "stmt-query-budget",
-                    List.of(new ScalarRequests.StatementRow(
+                    List.of(new StatementRowRequestDTO(
                             paid.providerTradeNo(), 0, confirmedRefund.amountCents(), "REFUND",
                             "TEST", paid.payeeRef(), confirmedRefund.providerRefundNo(),
                             confirmedRefund.confirmedAt())),

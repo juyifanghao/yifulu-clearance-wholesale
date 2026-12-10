@@ -1,12 +1,12 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.api.dto.catalog.MixedCreateRequestDTO;
 import com.yifulu.market.domain.identity.service.PermissionCatalog;
 import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
 import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
 import com.yifulu.market.domain.trade.model.valobj.TradeErrorCode;
 import com.yifulu.market.domain.wholesale.model.valobj.WholesaleErrorCode;
 import com.yifulu.market.types.CommonErrorCode;
-import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
 import com.yifulu.market.domain.shared.ReadRepository;
@@ -37,7 +37,7 @@ final class WholesaleListingFlow {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
 
-    MixedBatchPolicy mixed(Actor actor, String key, ScalarRequests.MixedCreate command) {
+    MixedBatchPolicy mixed(Actor actor, String key, MixedCreateRequestDTO command) {
         return commandKernel.write(
                 actor,
                 CommandId.WHOLESALE_MIXED,

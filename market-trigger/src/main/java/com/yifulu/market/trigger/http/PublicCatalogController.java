@@ -1,10 +1,10 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.api.dto.CatalogItemResponseDTO;
-import com.yifulu.market.api.dto.CommandResponses;
-import com.yifulu.market.api.dto.HealthResponseDTO;
-import com.yifulu.market.api.dto.PageResponseDTO;
-import com.yifulu.market.api.dto.ShopResponseDTO;
+import com.yifulu.market.api.dto.catalog.CategoryResponseDTO;
+import com.yifulu.market.api.dto.catalog.CatalogItemResponseDTO;
+import com.yifulu.market.api.dto.operations.HealthResponseDTO;
+import com.yifulu.market.api.dto.common.PageResponseDTO;
+import com.yifulu.market.api.dto.merchant.ShopResponseDTO;
 import com.yifulu.market.cases.EvidenceCases;
 import com.yifulu.market.cases.IdentityCases;
 import com.yifulu.market.cases.LogisticsQueryCases;
@@ -124,7 +124,7 @@ public class PublicCatalogController {
     }
 
     @GetMapping("/api/categories")
-    public List<CommandResponses.Category> categories(@RequestParam(required = false) String scene) {
+    public List<CategoryResponseDTO> categories(@RequestParam(required = false) String scene) {
         return queries.categories(scene).stream().map(CommandResponseMapper::from).toList();
     }
 

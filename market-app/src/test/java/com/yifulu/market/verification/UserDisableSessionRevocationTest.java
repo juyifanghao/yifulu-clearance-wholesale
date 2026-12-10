@@ -1,7 +1,7 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.AccountDelete;
-import com.yifulu.market.api.dto.ScalarRequests.UserStatusChange;
+import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
+import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.verification.MockMvcApiDriver.ApiResponse;
 import java.util.Map;
@@ -58,7 +58,7 @@ class UserDisableSessionRevocationTest {
 
         // 停用账号：停用期间旧 token 必须返回 403 ACCOUNT_DISABLED
         f.identity.changeStatus(ADMIN, f.key(),
-                new UserStatusChange(session1.userId(), false, "风控停用"));
+                new UserStatusChangeRequestDTO(session1.userId(), false, "风控停用"));
 
         var disabled1 = getMe(session1.token());
         assertEquals(403, disabled1.status());
@@ -76,7 +76,7 @@ class UserDisableSessionRevocationTest {
 
         // 重新启用账号：停用前所有旧 token 必须永久失效（401 UNAUTHORIZED），绝不复活
         f.identity.changeStatus(ADMIN, f.key(),
-                new UserStatusChange(session1.userId(), true, "人工复核解封"));
+                new UserStatusChangeRequestDTO(session1.userId(), true, "人工复核解封"));
 
         var resurrected1 = getMe(session1.token());
         assertEquals(401, resurrected1.status());
@@ -100,7 +100,7 @@ class UserDisableSessionRevocationTest {
         assertEquals("UNAUTHORIZED", json(afterLogout).get("code"));
 
         var toDelete = f.identity.register("delete_target_1", PASSWORD);
-        f.identity.deleteAccount(new Actor(toDelete.userId()), f.key(), new AccountDelete("DELETE"));
+        f.identity.deleteAccount(new Actor(toDelete.userId()), f.key(), new AccountDeleteRequestDTO("DELETE"));
         var afterDelete = getMe(toDelete.token());
         assertEquals(401, afterDelete.status());
         assertEquals("UNAUTHORIZED", json(afterDelete).get("code"));

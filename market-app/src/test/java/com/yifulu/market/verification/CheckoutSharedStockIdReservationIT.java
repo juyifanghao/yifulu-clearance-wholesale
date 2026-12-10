@@ -1,6 +1,6 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests;
+import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;
@@ -43,7 +43,7 @@ class CheckoutSharedStockIdReservationIT {
             TradeOrder oCancel = f.checkout.place(BUYER, f.key(), Commands.PlaceOrder.fromQuote(qCancel));
             assertEquals(Map.of(cancelPair.stockId(), 5), f.get(StockReservation.class, oCancel.id()).quantities());
             assertEquals(5, f.get(InventoryItem.class, cancelPair.stockId()).reserved());
-            f.pay.cancel(BUYER, f.key(), new ScalarRequests.OrderId(oCancel.id()));
+            f.pay.cancel(BUYER, f.key(), new OrderIdRequestDTO(oCancel.id()));
             InventoryItem released = f.get(InventoryItem.class, cancelPair.stockId());
             assertEquals(10, released.onHand());
             assertEquals(0, released.reserved());

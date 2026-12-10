@@ -1,9 +1,9 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.dto.ScalarRequests.MemberChange;
-import com.yifulu.market.api.dto.ScalarRequests.Pickup;
-import com.yifulu.market.api.dto.ScalarRequests.PickupLookup;
-import com.yifulu.market.api.dto.ScalarRequests.Ship;
+import com.yifulu.market.api.dto.fulfillment.PickupLookupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.PickupRequestDTO;
+import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
+import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
 import com.yifulu.market.cases.Commands;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -31,7 +31,7 @@ class PickupLookupAndDispatcherCharacterizationTest {
             var api = MockMvcApiDriver.of(f);
             var clerk = f.identity.register("w312b_pickup_clerk", "StrongPass!12345");
             f.merchantCases.member(SELLER, f.key(),
-                    new MemberChange(f.merchant.id(), clerk.userId(), Set.of("FULFILLMENT")));
+                    new MemberChangeRequestDTO(f.merchant.id(), clerk.userId(), Set.of("FULFILLMENT")));
             var outsider = f.identity.register("w312b_pickup_outsider", "StrongPass!12345");
 
             String offerId = f.offer(1, 1, 10).id();
@@ -41,11 +41,11 @@ class PickupLookupAndDispatcherCharacterizationTest {
             f.paid(order);
 
             // 1) Partial pickup (2 of 5): willCompleteOrder=false
-            var sh1 = f.fulfill.ship(SELLER, f.key(), new Ship(order.id(), Map.of(offerId, 2),
+            var sh1 = f.fulfill.ship(SELLER, f.key(), new ShipRequestDTO(order.id(), Map.of(offerId, 2),
                     "", "", "杭州萧山1号自提台", f.time.instant().plusSeconds(1800)));
             String code1 = f.fulfill.pickupCode(BUYER, sh1.id());
             var resp1 = api.post("/api/pickup-code/lookup", clerk.token(),
-                    f.json.encode(new PickupLookup(f.merchant.id(), code1)));
+                    f.json.encode(new PickupLookupRequestDTO(f.merchant.id(), code1)));
             assertEquals(200, resp1.status());
             var body1 = assertInstanceOf(Map.class, f.json.parse(resp1.bodyText()));
             var data1 = assertInstanceOf(Map.class, body1.get("data"));
@@ -68,21 +68,21 @@ class PickupLookupAndDispatcherCharacterizationTest {
 
             // 2) Cross-merchant forbidden & invalid code rejected
             var forbidden = api.post("/api/pickup-code/lookup", outsider.token(),
-                    f.json.encode(new PickupLookup(f.merchant.id(), code1)));
+                    f.json.encode(new PickupLookupRequestDTO(f.merchant.id(), code1)));
             assertEquals(403, forbidden.status());
             var badCode = api.post("/api/pickup-code/lookup", clerk.token(),
-                    f.json.encode(new PickupLookup(f.merchant.id(), "bad-code")));
+                    f.json.encode(new PickupLookupRequestDTO(f.merchant.id(), "bad-code")));
             assertEquals(422, badCode.status());
             var badCodeBody = assertInstanceOf(Map.class, f.json.parse(badCode.bodyText()));
             assertEquals("INVALID_PICKUP_CODE", badCodeBody.get("code"));
 
             // 3) Hand over first batch, prepare remaining 3 -> willCompleteOrder=true, receivedQty=2
-            f.fulfill.pickup(SELLER, f.key(), new Pickup(sh1.id(), code1));
-            var sh2 = f.fulfill.ship(SELLER, f.key(), new Ship(order.id(), Map.of(offerId, 3),
+            f.fulfill.pickup(SELLER, f.key(), new PickupRequestDTO(sh1.id(), code1));
+            var sh2 = f.fulfill.ship(SELLER, f.key(), new ShipRequestDTO(order.id(), Map.of(offerId, 3),
                     "", "", "杭州萧山1号自提台", f.time.instant().plusSeconds(1800)));
             String code2 = f.fulfill.pickupCode(BUYER, sh2.id());
             var resp2 = api.post("/api/pickup-code/lookup", clerk.token(),
-                    f.json.encode(new PickupLookup(f.merchant.id(), code2)));
+                    f.json.encode(new PickupLookupRequestDTO(f.merchant.id(), code2)));
             assertEquals(200, resp2.status());
             var data2 = assertInstanceOf(Map.class,
                     assertInstanceOf(Map.class, f.json.parse(resp2.bodyText())).get("data"));
@@ -100,7 +100,7 @@ class PickupLookupAndDispatcherCharacterizationTest {
             var api = MockMvcApiDriver.of(f);
             var staff = f.identity.register("w312b_recon_staff", "StrongPass!12345");
             f.merchantCases.member(SELLER, f.key(),
-                    new MemberChange(f.merchant.id(), staff.userId(), Set.of("FULFILLMENT")));
+                    new MemberChangeRequestDTO(f.merchant.id(), staff.userId(), Set.of("FULFILLMENT")));
 
             // 1) JSON report with valid from/to window
             var jsonResp = api.get(
