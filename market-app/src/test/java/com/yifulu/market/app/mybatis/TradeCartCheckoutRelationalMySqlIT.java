@@ -252,18 +252,9 @@ class TradeCartCheckoutRelationalMySqlIT {
         assertFalse(quotationRepo.listByMerchantAndState(refs.merchant1(), null, 10).isEmpty());
         assertFalse(quotationRepo.listByLotAndState(refs.lot1(), QuotationState.CONSUMED, 10).isEmpty());
 
-        // 跨行密文搬运攻击：将 qt_rt_02.message_enc 搬到 qt_rt_01.message_enc，AAD 必须拦截
-        String q2Cipher = readStringColumn(rawPool, "SELECT message_enc FROM quotation WHERE id = ?", "qt_rt_02");
-        String q1CipherBackup = readStringColumn(rawPool, "SELECT message_enc FROM quotation WHERE id = ?", "qt_rt_01");
-        updateStringColumn(rawPool, "UPDATE quotation SET message_enc = ? WHERE id = ?", q2Cipher, "qt_rt_01");
-        try {
-            FieldCryptoException aadEx = assertThrows(
-                    FieldCryptoException.class, () -> quotationRepo.findById("qt_rt_01"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, aadEx.errorCode());
-        } finally {
-            updateStringColumn(rawPool, "UPDATE quotation SET message_enc = ? WHERE id = ?", q1CipherBackup,
-                    "qt_rt_01");
-        }
+        // V1 透明基线：quotation.message 明文落库，核对原样存储
+        assertEquals(maxChineseMsg,
+                readStringColumn(rawPool, "SELECT message FROM quotation WHERE id = ?", "qt_rt_01"));
     }
 
     private static void verifyAppointmentRoundTripCryptoAndIsolation(
@@ -293,17 +284,10 @@ class TradeCartCheckoutRelationalMySqlIT {
         assertFalse(appointmentRepo.listByMerchantAndState(refs.merchant1(), AppointmentState.ACCEPTED, 10).isEmpty());
         assertFalse(appointmentRepo.listByOwnerAndState(refs.buyer1(), null, 10).isEmpty());
 
-        // 跨列密文搬运攻击：把同行的 message_enc 覆盖到 reply_enc，AAD(columnName) 必须拦截
-        String msgEnc = readStringColumn(rawPool, "SELECT message_enc FROM appointment WHERE id = ?", "apt_rt_01");
-        String replyBackup = readStringColumn(rawPool, "SELECT reply_enc FROM appointment WHERE id = ?", "apt_rt_01");
-        updateStringColumn(rawPool, "UPDATE appointment SET reply_enc = ? WHERE id = ?", msgEnc, "apt_rt_01");
-        try {
-            FieldCryptoException colSwapEx = assertThrows(
-                    FieldCryptoException.class, () -> appointmentRepo.findById("apt_rt_01"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, colSwapEx.errorCode());
-        } finally {
-            updateStringColumn(rawPool, "UPDATE appointment SET reply_enc = ? WHERE id = ?", replyBackup, "apt_rt_01");
-        }
+        // V1 透明基线：appointment.message 与 reply 明文落库，核对原样存储
+        assertEquals(longMessage,
+                readStringColumn(rawPool, "SELECT message FROM appointment WHERE id = ?", "apt_rt_01"));
+        assertEquals(longReply, readStringColumn(rawPool, "SELECT reply FROM appointment WHERE id = ?", "apt_rt_01"));
     }
 
     private static void verifyTradeOrderRoundTripLedgerCryptoAndPhoneSearch(
@@ -389,19 +373,29 @@ class TradeCartCheckoutRelationalMySqlIT {
                 "SELECT DATE_FORMAT(paid_at, '%Y-%m-%d %H:%i:%s') FROM trade_order WHERE id = ?", "ord_rt_01");
         assertNotNull(paidAtDb);
 
-        // 跨列 AAD 密文搬运攻击：将 phone_enc 搬运到 pickup_point_phone_enc
+        // V1 透明基线：receiver/address/pickup_point_phone/payee_ref 明文落库，phone_enc 仍保持 AES-GCM+AAD 加密；
+        // 校验 phone_enc 不含明文且跨行搬运被 AAD 拦截
+        assertEquals("周老板", readStringColumn(rawPool, "SELECT receiver FROM trade_order WHERE id = ?", "ord_rt_01"));
+        assertEquals("0579-85556666",
+                readStringColumn(rawPool, "SELECT pickup_point_phone FROM trade_order WHERE id = ?", "ord_rt_01"));
         String phoneEnc = readStringColumn(rawPool, "SELECT phone_enc FROM trade_order WHERE id = ?", "ord_rt_01");
-        String pickupPhoneBackup = readStringColumn(rawPool,
-                "SELECT pickup_point_phone_enc FROM trade_order WHERE id = ?", "ord_rt_01");
-        updateStringColumn(rawPool, "UPDATE trade_order SET pickup_point_phone_enc = ? WHERE id = ?", phoneEnc,
-                "ord_rt_01");
+        assertFalse(phoneEnc.contains("13866667777"));
+
+        TradeOrder probeOrder = TradeMysqlTestSupport.buildSampleOrder(
+                "ord_rt_aad_02", refs.buyer2(), refs.merchant2(),
+                TradeOrderState.PENDING_PAYMENT, OrderPaymentState.UNPAID,
+                10_000L, 500L, "13911112222", refs.baseNow().minus(3, ChronoUnit.HOURS),
+                refs.baseNow().plus(24, ChronoUnit.HOURS));
+        orderRepo.insert(probeOrder);
+        String otherPhoneEnc = readStringColumn(rawPool, "SELECT phone_enc FROM trade_order WHERE id = ?",
+                "ord_rt_aad_02");
+        updateStringColumn(rawPool, "UPDATE trade_order SET phone_enc = ? WHERE id = ?", otherPhoneEnc, "ord_rt_01");
         try {
             FieldCryptoException aadEx = assertThrows(
                     FieldCryptoException.class, () -> orderRepo.findById("ord_rt_01"));
             assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, aadEx.errorCode());
         } finally {
-            updateStringColumn(rawPool, "UPDATE trade_order SET pickup_point_phone_enc = ? WHERE id = ?",
-                    pickupPhoneBackup, "ord_rt_01");
+            updateStringColumn(rawPool, "UPDATE trade_order SET phone_enc = ? WHERE id = ?", phoneEnc, "ord_rt_01");
         }
     }
 
@@ -470,16 +464,16 @@ class TradeCartCheckoutRelationalMySqlIT {
             SQLException badOrderTotal = assertThrows(SQLException.class, () -> {
                 try (PreparedStatement ps = conn.prepareStatement("""
                         INSERT INTO trade_order (
-                            id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+                            id, version, owner_id, merchant_id, scene, seller_type,
                             goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                            delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                            pickup_point_id, pickup_point_name, pickup_point_phone_enc, pickup_point_hours,
-                            payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                            delivery_method, receiver, phone_enc, phone_bidx, address,
+                            pickup_point_id, pickup_point_name, pickup_point_phone, pickup_point_hours,
+                            payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
                         ) VALUES (
-                            'ord_chk_bad1', 0, ?, ?, 'WHOLESALE', 'MERCHANT', NULL,
+                            'ord_chk_bad1', 0, ?, ?, 'WHOLESALE', 'MERCHANT',
                             10000, 500, 99999, 0, 0,
-                            'SHIP', 'v1:k2:a', 'v1:k2:b', ?, 'v1:k2:c',
-                            '', '', NULL, '', 'v1:k2:d',
+                            'SHIP', '收货人', 'v1:k2:b', ?, '杭州市',
+                            '', '', NULL, '', 'PAYEE_CHK',
                             'PENDING_PAYMENT', 'UNPAID', NULL, ?, ?, ?
                         )
                         """)) {

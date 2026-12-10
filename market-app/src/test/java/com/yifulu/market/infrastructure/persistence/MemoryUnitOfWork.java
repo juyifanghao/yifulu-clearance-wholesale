@@ -10,6 +10,7 @@ import com.yifulu.market.domain.identity.adapter.repository.UserRoleStore;
 import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
 import com.yifulu.market.domain.identity.model.valobj.UserRole;
@@ -934,7 +935,7 @@ public class MemoryUnitOfWork implements CatalogUnitOfWork, InfraStoreProvider {
                     if (other.id().equals(u.id()))
                         continue;
                     BusinessException.require(!other.login().strip().toLowerCase(Locale.ROOT).equals(normLogin),
-                            CommonErrorCode.UNIQUE_CLAIM_CONFLICT);
+                            IdentityErrorCode.LOGIN_ALREADY_EXISTS);
                     if (!normOpenId.isEmpty()
                             && normOpenId.equals(other.openId() == null ? "" : other.openId().strip()))
                         throw new BusinessException(CommonErrorCode.UNIQUE_CLAIM_CONFLICT);

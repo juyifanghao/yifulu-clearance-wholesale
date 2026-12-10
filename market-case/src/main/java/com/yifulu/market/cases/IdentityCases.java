@@ -195,7 +195,8 @@ public final class IdentityCases {
             });
         } catch (BusinessException conflict) {
             if (!CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code().equals(conflict.code())
-                    && !CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code().equals(conflict.code())) {
+                    && !CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code().equals(conflict.code())
+                    && !IdentityErrorCode.LOGIN_ALREADY_EXISTS.code().equals(conflict.code())) {
                 throw conflict;
             }
             user = runtime.uow().readOnly(tx -> {

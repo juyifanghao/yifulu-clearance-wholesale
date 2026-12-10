@@ -138,13 +138,20 @@ final class RepositoryContract {
 
         // --- native unique-key lookup & conflict -----------------------------------------------
         String uniqueLogin = (prefix + "_user_login").toLowerCase();
+        String uniqueOpenId = prefix + "_wx_openid";
         db.transact(tx -> {
-            tx.save(new UserAccount(prefix + "-u1", 0, uniqueLogin, "hash", "", Set.of(), true), -1);
+            tx.save(new UserAccount(prefix + "-u1", 0, uniqueLogin, "hash", uniqueOpenId, Set.of(), true), -1);
             return null;
         });
         assertEquals(Optional.of(prefix + "-u1"), db.readOnly(tx -> tx.findUserIdByLogin(uniqueLogin)));
-        assertCode("UNIQUE_CLAIM_CONFLICT", () -> db.transact(tx -> {
+        assertEquals(Optional.of(prefix + "-u1"), db.readOnly(tx -> tx.findUserIdByOpenId(uniqueOpenId)));
+        assertCode("LOGIN_ALREADY_EXISTS", () -> db.transact(tx -> {
             tx.save(new UserAccount(prefix + "-u2", 0, uniqueLogin, "hash", "", Set.of(), true), -1);
+            return null;
+        }));
+        assertCode("UNIQUE_CLAIM_CONFLICT", () -> db.transact(tx -> {
+            tx.save(new UserAccount(prefix + "-u3", 0, uniqueLogin + "_other", "hash", uniqueOpenId, Set.of(), true),
+                    -1);
             return null;
         }));
     }

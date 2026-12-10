@@ -310,7 +310,7 @@ class IdentityRbacRelationalMySqlIT {
         assertTrue(report.requireStatement(rolePrefix + "selectByScope").tablePlans().stream()
                 .anyMatch(p -> "ix_user_role_scope".equals(p.key())));
         assertTrue(report.requireStatement(rolePrefix + "selectOwnedMerchantsByUser").tablePlans().stream()
-                .anyMatch(p -> "ix_merchant_owner_state".equals(p.key())));
+                .anyMatch(p -> "uk_merchant_owner".equals(p.key()) || "ix_merchant_owner_state".equals(p.key())));
         assertTrue(report.requireStatement(rolePrefix + "selectActiveSuppliersByUser").tablePlans().stream()
                 .anyMatch(p -> "ix_supplier_member_user".equals(p.key())));
     }

@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
-import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.zaxxer.hikari.HikariConfig;
@@ -156,13 +155,12 @@ public final class OperationsMysqlTestEnv {
         }
     }
 
-    /** 对本切片覆盖的 8 张表执行 {@code ANALYZE TABLE} 更新统计信息。 */
+    /** 对本切片覆盖的 7 张表执行 {@code ANALYZE TABLE} 更新统计信息。 */
     public static void analyzeOperationsTables(DataSource dataSource) throws SQLException {
         List<String> tables = List.of(
                 "evidence",
                 "review_record",
                 "reconciliation",
-                "reconciliation_mismatch",
                 "command_receipt",
                 "inbox_entry",
                 "audit_log",
@@ -203,35 +201,6 @@ public final class OperationsMysqlTestEnv {
         try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, value);
             ps.setString(2, pkValue);
-            assertEquals(1, ps.executeUpdate());
-        }
-    }
-
-    /** 读取指定对账差异行的原始密文列。 */
-    public static String readMismatchCipher(DataSource dataSource, String reconciliationId, int seqNo)
-            throws SQLException {
-        String sql = "SELECT detail_enc FROM reconciliation_mismatch WHERE reconciliation_id = ? AND seq_no = ?";
-        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, reconciliationId);
-            ps.setInt(2, seqNo);
-            try (var rs = ps.executeQuery()) {
-                assertTrue(rs.next(), "未找到差异行: " + reconciliationId + ":" + seqNo);
-                return rs.getString(1);
-            }
-        }
-    }
-
-    /** 覆写指定对账差异行的原始密文列（用于跨行/跨报告 AAD 搬运测试）。 */
-    public static void updateMismatchCipher(
-            DataSource dataSource,
-            String reconciliationId,
-            int seqNo,
-            String detailEnc) throws SQLException {
-        String sql = "UPDATE reconciliation_mismatch SET detail_enc = ? WHERE reconciliation_id = ? AND seq_no = ?";
-        try (Connection conn = dataSource.getConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, detailEnc);
-            ps.setString(2, reconciliationId);
-            ps.setInt(3, seqNo);
             assertEquals(1, ps.executeUpdate());
         }
     }

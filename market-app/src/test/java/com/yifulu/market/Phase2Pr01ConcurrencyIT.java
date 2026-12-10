@@ -163,10 +163,11 @@ class Phase2Pr01ConcurrencyIT {
                         HttpOutcome placeOut = placeFuture.get(20, TimeUnit.SECONDS);
                         HttpOutcome suspendOut = suspendFuture.get(20, TimeUnit.SECONDS);
                         assertEquals(200, suspendOut.status(), suspendOut.body());
-                        Listing finalListing = rt.support.uow.readOnly(tx -> tx.get(Listing.class, offer.id()));
+                        WholesaleOffer finalOffer = rt.support.uow
+                                .readOnly(tx -> tx.get(WholesaleOffer.class, offer.id()));
                         InventoryItem finalStock = rt.support.uow
                                 .readOnly(tx -> tx.get(InventoryItem.class, offer.id()));
-                        assertEquals("SUSPENDED", finalListing.state());
+                        assertEquals("SUSPENDED", finalOffer.state());
                         if (placeOut.status() == 200) {
                             assertEquals(3, finalStock.reserved());
                             assertEquals(7, finalStock.available());
@@ -338,7 +339,7 @@ class Phase2Pr01ConcurrencyIT {
                         Object out = method.invoke(raw, args);
                         if ("prepareStatement".equals(method.getName())
                                 && args != null && args.length > 0 && args[0] instanceof String sql
-                                && sql.startsWith("INSERT INTO unique_claim")
+                                && sql.contains("INSERT INTO user_account")
                                 && out instanceof PreparedStatement ps) {
                             return wrapClaimStmt(ps, watchThread, barrier);
                         }
@@ -351,19 +352,13 @@ class Phase2Pr01ConcurrencyIT {
 
     private static PreparedStatement wrapClaimStmt(
             PreparedStatement raw, ThreadLocal<Boolean> watchThread, CyclicBarrier barrier) {
-        final String[] namespace = {""};
         return (PreparedStatement) Proxy.newProxyInstance(
                 PreparedStatement.class.getClassLoader(),
                 new Class<?>[]{PreparedStatement.class},
                 (proxy, method, args) -> {
                     try {
-                        if ("setString".equals(method.getName()) && args != null && args.length == 2
-                                && Integer.valueOf(1).equals(args[0]) && args[1] instanceof String ns) {
-                            namespace[0] = ns;
-                        }
                         if ("executeUpdate".equals(method.getName())
-                                && Boolean.TRUE.equals(watchThread.get())
-                                && "wechatOpenId".equals(namespace[0])) {
+                                && Boolean.TRUE.equals(watchThread.get())) {
                             barrier.await(10, TimeUnit.SECONDS);
                         }
                         return method.invoke(raw, args);

@@ -179,7 +179,7 @@ public final class FulfillmentExplainGateSuite {
         registerInvoiceRequestParams(params, cursorTime, seedTaxId, seedDocSha);
 
         MyBatisExplainGate.ExplainReport report = MyBatisExplainGate.verifyAll(sessionFactory, dataSource, params);
-        assertEquals(105, report.statements().size(), "全部 105 条 fulfillment/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
+        assertEquals(101, report.statements().size(), "全部 101 条 fulfillment/ 非 INSERT 语句必须逐一通过 EXPLAIN 门禁");
 
         assertCoreIndexes(report);
     }
@@ -191,6 +191,7 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "selectByIdAndMerchantId", Map.of("id", "disp_exp_001", "merchantId", "mer_001"));
         params.put(p + "selectByIdAndSupplierId", Map.of("id", "disp_exp_001", "supplierId", "sup_m01_01"));
         params.put(p + "selectByOrderIdAndSupplierId", Map.of("orderId", "ord_0021", "supplierId", "sup_m01_01"));
+        params.put(p + "selectIdByOrderIdAndSupplierId", Map.of("orderId", "ord_0021", "supplierId", "sup_m01_01"));
         params.put(p + "selectBySupplierAndStateFirstPage",
                 Map.of("supplierId", "sup_m01_01", "state", FulfillmentDispatchState.PENDING.name(), "limit", 20));
         params.put(p + "selectBySupplierAndStateAfterCursor",
@@ -337,19 +338,13 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "selectLinesByCaseId", Map.of("caseId", "as_exp_001"));
         params.put(p + "selectLinesByCaseIdForUpdate", Map.of("caseId", "as_exp_001"));
         params.put(p + "selectLinesByCaseIds", Map.of("caseIds", List.of("as_exp_001", "as_exp_002")));
-        params.put(p + "selectEvidencesByCaseId", Map.of("caseId", "as_exp_001"));
-        params.put(p + "selectEvidencesByCaseIdForUpdate", Map.of("caseId", "as_exp_001"));
-        params.put(p + "selectEvidencesByCaseIds", Map.of("caseIds", List.of("as_exp_001", "as_exp_002")));
-        params.put(p + "selectTimelineByCaseId", Map.of("caseId", "as_exp_001"));
-        params.put(p + "selectTimelineByCaseIdForUpdate", Map.of("caseId", "as_exp_001"));
-        params.put(p + "selectTimelineByCaseIds", Map.of("caseIds", List.of("as_exp_001", "as_exp_002")));
         params.put(p + "updateCaseOptimistic", Map.of(
-                "id", "as_exp_001", "merchantId", "mer_001", "state", AfterSalesState.APPROVED.name(),
+                "id", "as_exp_001", "merchantId", "mer_001",
+                "evidenceIdsJson", "[\"ev_exp_1\"]", "timelineJson", "[]",
+                "state", AfterSalesState.APPROVED.name(),
                 "decisionReason", "ok", "returnCarrier", "SF", "returnTracking", "SF1",
                 "reviewDeadline", dueTime, "expectedVersion", 0L));
         params.put(p + "deleteLinesByCaseId", Map.of("caseId", "as_exp_001"));
-        params.put(p + "deleteEvidencesByCaseId", Map.of("caseId", "as_exp_001"));
-        params.put(p + "deleteTimelineByCaseId", Map.of("caseId", "as_exp_001"));
     }
 
     private static void registerInvoiceProfileParams(
@@ -388,10 +383,13 @@ public final class FulfillmentExplainGateSuite {
         params.put(p + "selectByIdAndOwnerId", Map.of("id", "inv_exp_001", "ownerId", "u_001"));
         params.put(p + "selectByOrderId", Map.of("orderId", "ord_0021"));
         params.put(p + "selectDocumentByNo", Map.of("documentNo", "BLUE-EXP-001"));
+        params.put(p + "selectRequestIdByDocumentNo", Map.of("documentNo", "BLUE-EXP-001"));
         params.put(p + "selectDocumentByIdForUpdate", Map.of("id", 1L));
         params.put(p + "selectDocumentByNoForUpdate", Map.of("documentNo", "BLUE-EXP-001"));
         params.put(p + "selectDocumentByEvidenceId", Map.of("evidenceId", "ev_inv_exp_1"));
+        params.put(p + "selectRequestIdByDocumentEvidenceId", Map.of("evidenceId", "ev_inv_exp_1"));
         params.put(p + "selectDocumentBySha256", Map.of("fileSha256", seedDocSha));
+        params.put(p + "selectRequestIdByDocumentSha256", Map.of("fileSha256", seedDocSha));
         params.put(p + "selectByMerchantAndStateFirstPage",
                 Map.of("merchantId", "mer_001", "state", InvoiceRequestState.ISSUED.name(), "limit", 20));
         params.put(p + "selectByMerchantAndStateAfterCursor",

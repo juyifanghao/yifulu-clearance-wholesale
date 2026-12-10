@@ -105,8 +105,8 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
                         .locations("classpath:db/migration-v2")
                         .load()
                         .migrate();
-                assertEquals(5, migrateResult.migrationsExecuted);
-                assertEquals("5", migrateResult.targetSchemaVersion);
+                assertEquals(1, migrateResult.migrationsExecuted);
+                assertEquals("1", migrateResult.targetSchemaVersion);
 
                 FieldCipher cipher = FieldCipher.fromKeyringSpec(
                         "k1:" + AES_KEY_1_HEX + ",k2:" + AES_KEY_2_HEX, "k2");
@@ -119,8 +119,7 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
 
                 FulfillmentDispatchRelationalRepository dispatchRepo = new MyBatisFulfillmentDispatchRelationalRepository(
                         sessionFactory, crypto);
-                ShipmentRelationalRepository shipmentRepo = new MyBatisShipmentRelationalRepository(sessionFactory,
-                        crypto);
+                var shipmentRepo = new MyBatisShipmentRelationalRepository(sessionFactory, crypto);
                 WechatShippingSyncRelationalRepository wxSyncRepo = new MyBatisWechatShippingSyncRelationalRepository(
                         sessionFactory, crypto);
                 AfterSalesCaseRelationalRepository afterSalesRepo = new MyBatisAfterSalesCaseRelationalRepository(
@@ -204,30 +203,25 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
         assertEquals(Map.of("ln_a", 8), afterSync.shipped());
         assertEquals(Map.of("ln_b", 10), afterSync.refunded());
 
-        // 验证数据库密文不含明文 + 跨行/跨列 AAD 搬运拒绝
+        // V1 透明基线：fulfillment_dispatch 仅对 phone_enc 加密，address 明文落库；校验密文不含明文与 phone_enc 跨行 AAD 搬运拒绝
         String rawAddr1 = FulfillmentTestDbFixtures.readRawStringColumn(
-                rawPool, "fulfillment_dispatch", "id", "disp_rt_001", "address_enc");
-        assertFalse(rawAddr1.contains("义乌"));
+                rawPool, "fulfillment_dispatch", "id", "disp_rt_001", "address");
+        assertEquals(maxAddress, rawAddr1);
         String rawPhone1 = FulfillmentTestDbFixtures.readRawStringColumn(
                 rawPool, "fulfillment_dispatch", "id", "disp_rt_001", "phone_enc");
-        String rawAddr2 = FulfillmentTestDbFixtures.readRawStringColumn(
-                rawPool, "fulfillment_dispatch", "id", "disp_rt_002", "address_enc");
+        String rawPhone2 = FulfillmentTestDbFixtures.readRawStringColumn(
+                rawPool, "fulfillment_dispatch", "id", "disp_rt_002", "phone_enc");
+        assertFalse(rawPhone1.contains("138-0000"));
 
-        // 跨行搬运
+        // 跨行搬运 phone_enc 必须触发 AAD 解密失败
         FulfillmentTestDbFixtures.updateRawStringColumn(
-                rawPool, "fulfillment_dispatch", "id", "disp_rt_001", "address_enc", rawAddr2);
+                rawPool, "fulfillment_dispatch", "id", "disp_rt_001", "phone_enc", rawPhone2);
         FieldCryptoException crossRowEx = assertThrows(
                 FieldCryptoException.class, () -> dispatchRepo.findById("disp_rt_001"));
         assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, crossRowEx.errorCode());
-        // 跨列搬运
-        FulfillmentTestDbFixtures.updateRawStringColumn(
-                rawPool, "fulfillment_dispatch", "id", "disp_rt_001", "address_enc", rawPhone1);
-        FieldCryptoException crossColEx = assertThrows(
-                FieldCryptoException.class, () -> dispatchRepo.findById("disp_rt_001"));
-        assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, crossColEx.errorCode());
         // 恢复原密文
         FulfillmentTestDbFixtures.updateRawStringColumn(
-                rawPool, "fulfillment_dispatch", "id", "disp_rt_001", "address_enc", rawAddr1);
+                rawPool, "fulfillment_dispatch", "id", "disp_rt_001", "phone_enc", rawPhone1);
         assertEquals(afterSync, dispatchRepo.findById("disp_rt_001").orElseThrow());
 
         // 游标分页验证
@@ -241,7 +235,7 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
     private static void verifyShipmentRoundTripPickupAadIsolationAndKeyset(
             DataSource rawPool,
             FulfillmentSqlCountingDataSource countingDataSource,
-            ShipmentRelationalRepository shipmentRepo)
+            MyBatisShipmentRelationalRepository shipmentRepo)
             throws Exception {
         Shipment express = new Shipment(
                 "ship_rt_001", 0L, "u_001", "mer_001", "ord_0005", DeliveryMethod.SHIP,
@@ -268,35 +262,42 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
         shipmentRepo.updateWithOptimisticLock(inTransitRef, 2L);
         assertEquals(inTransitRef, shipmentRepo.findById("ship_rt_001").orElseThrow());
 
-        // 自提包裹 + pickup_location_enc AAD 加密与删除行更新
+        // 自提包裹 + P0-4 pickup_code_enc AAD 加密与 pickup_code_hash O(1) 核销点查 + 删除行更新
+        String pickupHash1 = FulfillmentTestDbFixtures.fakeSha256("rt_pick_hash_01");
+        String pickupHash2 = FulfillmentTestDbFixtures.fakeSha256("rt_pick_hash_02");
         Shipment pickup1 = new Shipment(
                 "ship_rt_pick_01", 0L, "u_002", "mer_001", "ord_0007", DeliveryMethod.PICKUP,
                 Map.of("ln_1", 3, "ln_2", 2), Map.of(), "", "",
-                "义乌国际商贸城二区北门12号自提仓", BASE.plusSeconds(86400), "sha256_pick_hash_01",
+                "义乌国际商贸城二区北门12号自提仓", BASE.plusSeconds(86400), pickupHash1,
                 ShipmentState.READY.name(), FulfillmentMode.COMPANY_WAREHOUSE, "", "", "OPS_MANUAL",
-                "", "", 0, "", "", Map.of(), Set.of());
+                "", "", 0, "", "", Map.of(), Set.of(), null, "12345678");
         Shipment pickup2 = new Shipment(
                 "ship_rt_pick_02", 0L, "u_003", "mer_002", "ord_0008", DeliveryMethod.PICKUP,
                 Map.of("ln_1", 2), Map.of(), "", "",
-                "杭州市萧山区自提点", BASE.plusSeconds(86400), "sha256_pick_hash_02",
+                "杭州市萧山区自提点", BASE.plusSeconds(86400), pickupHash2,
                 ShipmentState.READY.name(), FulfillmentMode.COMPANY_WAREHOUSE, "", "", "OPS_MANUAL",
-                "", "", 0, "", "", Map.of(), Set.of());
+                "", "", 0, "", "", Map.of(), Set.of(), null, "87654321");
         shipmentRepo.insert(pickup1);
         shipmentRepo.insert(pickup2);
 
-        // 跨行 AAD 搬运拒绝（pickup_location_enc）
-        String rawLoc1 = FulfillmentTestDbFixtures.readRawStringColumn(
-                rawPool, "shipment", "id", "ship_rt_pick_01", "pickup_location_enc");
-        String rawLoc2 = FulfillmentTestDbFixtures.readRawStringColumn(
-                rawPool, "shipment", "id", "ship_rt_pick_02", "pickup_location_enc");
-        assertFalse(rawLoc1.contains("义乌"));
+        assertEquals("ship_rt_pick_01",
+                shipmentRepo.findReadyPickupByCodeHash("mer_001", pickupHash1).orElseThrow().id());
+        assertEquals("义乌国际商贸城二区北门12号自提仓", FulfillmentTestDbFixtures.readRawStringColumn(
+                rawPool, "shipment", "id", "ship_rt_pick_01", "pickup_location"));
+
+        // 跨行 AAD 搬运拒绝（pickup_code_enc）
+        String rawCode1 = FulfillmentTestDbFixtures.readRawStringColumn(
+                rawPool, "shipment", "id", "ship_rt_pick_01", "pickup_code_enc");
+        String rawCode2 = FulfillmentTestDbFixtures.readRawStringColumn(
+                rawPool, "shipment", "id", "ship_rt_pick_02", "pickup_code_enc");
+        assertFalse(rawCode1.contains("12345678"));
         FulfillmentTestDbFixtures.updateRawStringColumn(
-                rawPool, "shipment", "id", "ship_rt_pick_01", "pickup_location_enc", rawLoc2);
+                rawPool, "shipment", "id", "ship_rt_pick_01", "pickup_code_enc", rawCode2);
         FieldCryptoException tamperEx = assertThrows(
                 FieldCryptoException.class, () -> shipmentRepo.findById("ship_rt_pick_01"));
         assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, tamperEx.errorCode());
         FulfillmentTestDbFixtures.updateRawStringColumn(
-                rawPool, "shipment", "id", "ship_rt_pick_01", "pickup_location_enc", rawLoc1);
+                rawPool, "shipment", "id", "ship_rt_pick_01", "pickup_code_enc", rawCode1);
 
         // reduceOrCancelReadyPickup 移除一整行商品明细
         Shipment reducedPickup = pickup1.reduceOrCancelReadyPickup(Map.of("ln_2", 2));
@@ -347,19 +348,10 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
         BusinessException dupEx = assertThrows(BusinessException.class, () -> wxSyncRepo.insert(dupShipment));
         assertEquals(CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code(), dupEx.code());
 
-        // payer_open_id_enc AAD 跨行搬运拒绝
+        // V1 透明基线：wechat_shipping_sync.payer_open_id 明文落库
         String rawOpenId1 = FulfillmentTestDbFixtures.readRawStringColumn(
-                rawPool, "wechat_shipping_sync", "id", syncPendingDue.id(), "payer_open_id_enc");
-        String rawOpenId2 = FulfillmentTestDbFixtures.readRawStringColumn(
-                rawPool, "wechat_shipping_sync", "id", syncFuture.id(), "payer_open_id_enc");
-        assertFalse(rawOpenId1.contains("oUpF8"));
-        FulfillmentTestDbFixtures.updateRawStringColumn(
-                rawPool, "wechat_shipping_sync", "id", syncPendingDue.id(), "payer_open_id_enc", rawOpenId2);
-        FieldCryptoException tamperEx = assertThrows(
-                FieldCryptoException.class, () -> wxSyncRepo.findById(syncPendingDue.id()));
-        assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, tamperEx.errorCode());
-        FulfillmentTestDbFixtures.updateRawStringColumn(
-                rawPool, "wechat_shipping_sync", "id", syncPendingDue.id(), "payer_open_id_enc", rawOpenId1);
+                rawPool, "wechat_shipping_sync", "id", syncPendingDue.id(), "payer_open_id");
+        assertEquals("oUpF8uMuAJO_M2pxb1Q9zNjWeS6o", rawOpenId1);
 
         // 轮询队列：到期返回，未到期不返回；markFailed 后 FAILED 队列可捞出
         List<WechatShippingSync> duePending = wxSyncRepo.listDueForSync(WechatShippingSyncState.PENDING, BASE, 10);
@@ -494,38 +486,27 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
         assertTrue(profileRepo.findByIdAndOwnerId("prof_rt_001", "u_001").isPresent());
         assertTrue(profileRepo.findByIdAndOwnerId("prof_rt_001", "u_002").isEmpty());
 
-        // 7 列密文非明文 + 跨行/跨列 AAD 搬运拒绝
-        for (String col : List.of(
-                "title_enc", "tax_id_enc", "email_enc", "bank_name_enc",
-                "bank_account_enc", "register_address_enc", "register_phone_enc")) {
-            String rawVal1 = FulfillmentTestDbFixtures.readRawStringColumn(rawPool, "invoice_profile", "id",
-                    "prof_rt_001", col);
-            String rawValOther = FulfillmentTestDbFixtures.readRawStringColumn(rawPool, "invoice_profile", "id",
-                    "prof_rt_004", col);
-            assertNotEquals(maxTitle, rawVal1);
-            FulfillmentTestDbFixtures.updateRawStringColumn(rawPool, "invoice_profile", "id", "prof_rt_001", col,
-                    rawValOther);
-            FieldCryptoException ex = assertThrows(FieldCryptoException.class,
-                    () -> profileRepo.findById("prof_rt_001"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, ex.errorCode(),
-                    "invoice_profile." + col + " 跨行搬运必须拒绝");
-            FulfillmentTestDbFixtures.updateRawStringColumn(rawPool, "invoice_profile", "id", "prof_rt_001", col,
-                    rawVal1);
-        }
-        // 跨列搬运（把 bank_name_enc 粘贴到 title_enc）
-        String rawTitle = FulfillmentTestDbFixtures.readRawStringColumn(rawPool, "invoice_profile", "id", "prof_rt_001",
-                "title_enc");
-        String rawBank = FulfillmentTestDbFixtures.readRawStringColumn(rawPool, "invoice_profile", "id", "prof_rt_001",
-                "bank_name_enc");
-        FulfillmentTestDbFixtures.updateRawStringColumn(rawPool, "invoice_profile", "id", "prof_rt_001", "title_enc",
-                rawBank);
-        assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED,
-                assertThrows(FieldCryptoException.class, () -> profileRepo.findById("prof_rt_001")).errorCode());
-        FulfillmentTestDbFixtures.updateRawStringColumn(rawPool, "invoice_profile", "id", "prof_rt_001", "title_enc",
-                rawTitle);
+        // V1 透明基线：invoice_profile 仅加密 bank_account_enc（+ bank_account_bidx），其余列明文落库；
+        // 校验 bank_account_enc 不含明文且跨行 AAD 搬运拒绝
+        assertEquals(maxTitle, FulfillmentTestDbFixtures.readRawStringColumn(
+                rawPool, "invoice_profile", "id", "prof_rt_001", "title"));
+        String rawBankAcc1 = FulfillmentTestDbFixtures.readRawStringColumn(
+                rawPool, "invoice_profile", "id", "prof_rt_001", "bank_account_enc");
+        String rawBankAccOther = FulfillmentTestDbFixtures.readRawStringColumn(
+                rawPool, "invoice_profile", "id", "prof_rt_004", "bank_account_enc");
+        assertNotEquals(maxBankAcc, rawBankAcc1);
+        assertFalse(rawBankAcc1.contains("62220212"));
+        FulfillmentTestDbFixtures.updateRawStringColumn(
+                rawPool, "invoice_profile", "id", "prof_rt_001", "bank_account_enc", rawBankAccOther);
+        FieldCryptoException bankTamperEx = assertThrows(FieldCryptoException.class,
+                () -> profileRepo.findById("prof_rt_001"));
+        assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, bankTamperEx.errorCode(),
+                "invoice_profile.bank_account_enc 跨行搬运必须拒绝");
+        FulfillmentTestDbFixtures.updateRawStringColumn(
+                rawPool, "invoice_profile", "id", "prof_rt_001", "bank_account_enc", rawBankAcc1);
 
-        // 归一化税号盲索引反查（小写 + 连字符也能命中）
-        List<InvoiceProfile> byTax = profileRepo.findByTaxId("9133-0782-ma2spec777", 10);
+        // 明文税号索引反查（ix_invoice_profile_tax_id，utf8mb4_unicode_ci 大小写不敏感）
+        List<InvoiceProfile> byTax = profileRepo.findByTaxId("91330782ma2spec777", 10);
         assertEquals(List.of("prof_rt_001"), byTax.stream().map(InvoiceProfile::id).toList());
 
         // 仅 ACTIVE 游标分页（排除 DELETED）
@@ -573,23 +554,20 @@ class FulfillmentAfterSalesInvoiceRelationalMySqlIT {
                 BASE, BASE, List.of(), false);
         assertThrows(IllegalArgumentException.class, () -> invoiceReqRepo.insert(legacyUntracked));
 
-        // 7 个加密列全部跨行 AAD 搬运拒绝
-        for (String col : List.of(
-                "title_enc", "tax_id_enc", "email_enc", "bank_name_enc",
-                "bank_account_enc", "register_address_enc", "register_phone_enc")) {
-            String rawVal1 = FulfillmentTestDbFixtures.readRawStringColumn(rawPool, "invoice_request", "id",
-                    "inv_rt_001", col);
-            String rawVal2 = FulfillmentTestDbFixtures.readRawStringColumn(rawPool, "invoice_request", "id",
-                    "inv_rt_002", col);
-            FulfillmentTestDbFixtures.updateRawStringColumn(rawPool, "invoice_request", "id", "inv_rt_001", col,
-                    rawVal2);
-            FieldCryptoException ex = assertThrows(FieldCryptoException.class,
-                    () -> invoiceReqRepo.findById("inv_rt_001"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, ex.errorCode(),
-                    "invoice_request." + col + " 跨行搬运必须拒绝");
-            FulfillmentTestDbFixtures.updateRawStringColumn(rawPool, "invoice_request", "id", "inv_rt_001", col,
-                    rawVal1);
-        }
+        // V1 透明基线：invoice_request 仅加密 bank_account_enc，验证跨行 AAD 搬运拒绝
+        String rawReqBank1 = FulfillmentTestDbFixtures.readRawStringColumn(
+                rawPool, "invoice_request", "id", "inv_rt_001", "bank_account_enc");
+        String rawReqBank2 = FulfillmentTestDbFixtures.readRawStringColumn(
+                rawPool, "invoice_request", "id", "inv_rt_002", "bank_account_enc");
+        assertFalse(rawReqBank1.contains("62284800"));
+        FulfillmentTestDbFixtures.updateRawStringColumn(
+                rawPool, "invoice_request", "id", "inv_rt_001", "bank_account_enc", rawReqBank2);
+        FieldCryptoException reqBankEx = assertThrows(FieldCryptoException.class,
+                () -> invoiceReqRepo.findById("inv_rt_001"));
+        assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, reqBankEx.errorCode(),
+                "invoice_request.bank_account_enc 跨行搬运必须拒绝");
+        FulfillmentTestDbFixtures.updateRawStringColumn(
+                rawPool, "invoice_request", "id", "inv_rt_001", "bank_account_enc", rawReqBank1);
 
         // 跨商家/跨买家隔离
         assertTrue(invoiceReqRepo.findByIdAndMerchantId("inv_rt_001", "mer_001").isPresent());

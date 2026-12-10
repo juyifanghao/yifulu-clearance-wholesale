@@ -77,9 +77,13 @@ class WechatSplitDeliveryIT {
     private static void persistSync(MarketTestWorld f, Shipment shipment, String state) {
         f.db.transact(tx -> {
             var now = f.time.instant();
-            tx.save(new WechatShippingSync(WechatShippingSync.idForShipment(shipment.id()), 0, shipment.ownerId(),
+            var id = WechatShippingSync.idForShipment(shipment.id());
+            var existing = tx.find(WechatShippingSync.class, id).orElse(null);
+            long nextVersion = existing == null ? 0 : existing.version() + 1;
+            long expectedVersion = existing == null ? -1 : existing.version();
+            tx.save(new WechatShippingSync(id, nextVersion, shipment.ownerId(),
                     shipment.merchantId(), shipment.orderId(), shipment.id(), "local-payment", "local-transaction",
-                    1, "SF", shipment.trackingNo(), state, 0, "", "", now, null, now, "local-payer"), -1);
+                    1, "SF", shipment.trackingNo(), state, 0, "", "", now, null, now, "local-payer"), expectedVersion);
             return null;
         });
     }

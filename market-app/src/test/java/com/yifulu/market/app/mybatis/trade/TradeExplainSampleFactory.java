@@ -70,7 +70,7 @@ public final class TradeExplainSampleFactory {
         params.put(p + "updateOptimistic", Map.of(
                 "id", anchor.quotationId(),
                 "goodsTotalCents", 12_000L,
-                "messageEnc", "v1:k2:dummy",
+                "message", "报价留言",
                 "state", QuotationState.ISSUED.name(),
                 "expiresAt", nowUtc.plusDays(2),
                 "orderId", "ord_exp_sample",
@@ -79,7 +79,7 @@ public final class TradeExplainSampleFactory {
         params.put(p + "consumeOptimistic", Map.of(
                 "id", anchor.quotationId(),
                 "goodsTotalCents", 12_000L,
-                "messageEnc", "v1:k2:dummy",
+                "message", "报价留言",
                 "state", QuotationState.CONSUMED.name(),
                 "expiresAt", nowUtc.plusDays(2),
                 "orderId", "ord_exp_consume",
@@ -109,9 +109,9 @@ public final class TradeExplainSampleFactory {
         params.put(p + "updateOptimistic", Map.of(
                 "id", anchor.appointmentId(),
                 "requestedAt", nowUtc.plusHours(2),
-                "messageEnc", "v1:k2:dummy",
+                "message", "看货留言",
                 "state", AppointmentState.ACCEPTED.name(),
-                "replyEnc", "v1:k2:reply",
+                "reply", "确认接待",
                 "updatedAt", nowUtc,
                 "expectedVersion", 0L));
         params.put(p + "selectByMerchantAndState", Map.of(
@@ -137,7 +137,6 @@ public final class TradeExplainSampleFactory {
                 "id", anchor.orderId1(), "merchantId", anchor.merchantId()));
         params.put(p + "selectByIdAndOwnerId", Map.of(
                 "id", anchor.orderId1(), "ownerId", anchor.ownerId()));
-        params.put(p + "selectBySourceQuoteId", Map.of("sourceQuoteId", anchor.sourceQuoteId1()));
         params.put(p + "selectByPhoneBidx", Map.of("phoneBidx", phoneBidx, "limit", 20));
         params.put(p + "selectLinesByOrderId", Map.of("orderId", anchor.orderId1()));
         params.put(p + "selectLinesByOrderIds", Map.of(

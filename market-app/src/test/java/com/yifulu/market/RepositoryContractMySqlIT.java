@@ -43,6 +43,7 @@ class RepositoryContractMySqlIT {
             try (var db = RelationalEngineFactory.createUnitOfWork(pool, ENGINE_ENV)) {
                 db.transact(tx -> {
                     seedMerchantParent(tx, prefix + "-owner", prefix + "-merchant");
+                    seedMerchantParent(tx, prefix + "-other-owner", prefix + "-other-merchant");
                     return null;
                 });
                 RepositoryContract.verify(db, prefix);

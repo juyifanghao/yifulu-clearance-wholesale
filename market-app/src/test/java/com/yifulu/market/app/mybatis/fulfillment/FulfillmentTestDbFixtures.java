@@ -123,12 +123,12 @@ public final class FulfillmentTestDbFixtures {
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement ps = conn.prepareStatement("""
                         INSERT INTO trade_order (
-                            id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+                            id, version, owner_id, merchant_id, scene, seller_type,
                             goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                            delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                            payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                            delivery_method, receiver, phone_enc, phone_bidx, address,
+                            payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
                         ) VALUES (
-                            ?, 0, ?, ?, 'WHOLESALE', 'SELF_OPERATED', NULL,
+                            ?, 0, ?, ?, 'WHOLESALE', 'SELF_OPERATED',
                             10000, 500, 10500, 0, 0,
                             'SHIP', ?, ?, ?, ?, ?, 'ACTIVE', 'PAID', ?, ?, ?, ?
                         )
@@ -136,11 +136,11 @@ public final class FulfillmentTestDbFixtures {
             ps.setString(1, orderId);
             ps.setString(2, ownerId);
             ps.setString(3, merchantId);
-            ps.setString(4, crypto.encryptField("trade_order", orderId, "receiver_enc", "收货人"));
+            ps.setString(4, "收货人");
             ps.setString(5, phoneEnc.ciphertext());
             ps.setString(6, phoneEnc.blindIndex());
-            ps.setString(7, crypto.encryptField("trade_order", orderId, "address_enc", "浙江省义乌市国际商贸城一区"));
-            ps.setString(8, crypto.encryptField("trade_order", orderId, "payee_ref_enc", "PAYEE-" + merchantId));
+            ps.setString(7, "浙江省义乌市国际商贸城一区");
+            ps.setString(8, "PAYEE-" + merchantId);
             ps.setObject(9, nowUtc);
             ps.setObject(10, nowUtc);
             ps.setObject(11, expUtc);
@@ -149,7 +149,7 @@ public final class FulfillmentTestDbFixtures {
         }
     }
 
-    /** 刷新本切片全部 12 张关系表的统计信息供 EXPLAIN 门禁使用。 */
+    /** 刷新本切片全部 10 张关系表的统计信息供 EXPLAIN 门禁使用。 */
     public static void analyzeFulfillmentDomainTables(DataSource dataSource) throws SQLException {
         List<String> tables = List.of(
                 "fulfillment_dispatch",
@@ -159,8 +159,6 @@ public final class FulfillmentTestDbFixtures {
                 "wechat_shipping_sync",
                 "after_sales_case",
                 "after_sales_line",
-                "after_sales_evidence",
-                "after_sales_timeline",
                 "invoice_profile",
                 "invoice_request",
                 "invoice_document");
@@ -236,18 +234,15 @@ public final class FulfillmentTestDbFixtures {
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement ps = conn.prepareStatement(
                         """
-                                INSERT INTO user_account (id, version, login_enc, login_bidx, password_hash, enabled, created_at, updated_at)
-                                VALUES (?, 0, ?, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
+                                INSERT INTO user_account (id, version, login, password_hash, enabled, created_at, updated_at)
+                                VALUES (?, 0, ?, 'pbkdf2-sha256$210000$salt$hash', 1, ?, ?)
                                 """)) {
             for (int idx = 1; idx <= count; idx++) {
                 String uid = String.format(Locale.ROOT, "u_%03d", idx);
-                var enc = crypto.encryptWithBlindIndex(
-                        "user_account", uid, "login_enc", BlindIndexScope.LOGIN, "ful_user_" + idx + "@yifulu.cn");
                 ps.setString(1, uid);
-                ps.setString(2, enc.ciphertext());
-                ps.setString(3, enc.blindIndex());
+                ps.setString(2, "ful_user_" + idx + "@yifulu.cn");
+                ps.setObject(3, nowUtc);
                 ps.setObject(4, nowUtc);
-                ps.setObject(5, nowUtc);
                 ps.addBatch();
             }
             ps.executeBatch();
@@ -259,23 +254,20 @@ public final class FulfillmentTestDbFixtures {
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement ps = conn.prepareStatement("""
                         INSERT INTO merchant (
-                            id, version, owner_id, legal_name_enc, qualification_ref_enc, state,
-                            reason, payee_ref_enc, payee_ref_bidx, seller_type, created_at, updated_at
-                        ) VALUES (?, 0, ?, ?, ?, 'ACTIVE', '', ?, ?, 'SELF_OPERATED', ?, ?)
+                            id, version, owner_id, legal_name, qualification_ref, categories_json, state,
+                            reason, payee_ref, seller_type, created_at, updated_at
+                        ) VALUES (?, 0, ?, ?, ?, '["GENERAL"]', 'ACTIVE', '', ?, 'SELF_OPERATED', ?, ?)
                         """)) {
             for (int idx = 1; idx <= count; idx++) {
                 String mid = String.format(Locale.ROOT, "mer_%03d", idx);
                 String uid = String.format(Locale.ROOT, "u_%03d", idx);
-                var payee = crypto.encryptWithBlindIndex(
-                        "merchant", mid, "payee_ref_enc", BlindIndexScope.PAYEE_REF, "PAYEE-" + mid);
                 ps.setString(1, mid);
                 ps.setString(2, uid);
-                ps.setString(3, crypto.encryptField("merchant", mid, "legal_name_enc", "易富路自营商家" + idx));
-                ps.setString(4, crypto.encryptField("merchant", mid, "qualification_ref_enc", "LIC-" + mid));
-                ps.setString(5, payee.ciphertext());
-                ps.setString(6, payee.blindIndex());
+                ps.setString(3, "易富路自营商家" + idx);
+                ps.setString(4, "LIC-" + mid);
+                ps.setString(5, "PAYEE-" + mid);
+                ps.setObject(6, nowUtc);
                 ps.setObject(7, nowUtc);
-                ps.setObject(8, nowUtc);
                 ps.addBatch();
             }
             ps.executeBatch();
@@ -289,9 +281,9 @@ public final class FulfillmentTestDbFixtures {
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement ps = conn.prepareStatement("""
                         INSERT INTO supplier (
-                            id, version, merchant_id, name, contact_name_enc, contact_phone_enc,
-                            state, api_key_hash_enc, api_key_hash_bidx, api_key_prefix, note_enc, created_at, updated_at
-                        ) VALUES (?, 0, ?, ?, ?, ?, 'ACTIVE', NULL, NULL, '', NULL, ?, ?)
+                            id, version, merchant_id, name, contact_name, contact_phone,
+                            state, api_key_hash, api_key_prefix, note, created_at, updated_at
+                        ) VALUES (?, 0, ?, ?, ?, ?, 'ACTIVE', NULL, '', NULL, ?, ?)
                         """)) {
             for (int m = 1; m <= merchantCount; m++) {
                 String mid = String.format(Locale.ROOT, "mer_%03d", m);
@@ -300,8 +292,8 @@ public final class FulfillmentTestDbFixtures {
                     ps.setString(1, sid);
                     ps.setString(2, mid);
                     ps.setString(3, "代发供应商-" + sid);
-                    ps.setString(4, crypto.encryptField("supplier", sid, "contact_name_enc", "联系人" + s));
-                    ps.setString(5, crypto.encryptField("supplier", sid, "contact_phone_enc", "1390000" + m + s));
+                    ps.setString(4, "联系人" + s);
+                    ps.setString(5, "1390000" + m + s);
                     ps.setObject(6, nowUtc);
                     ps.setObject(7, nowUtc);
                     ps.addBatch();
@@ -319,12 +311,12 @@ public final class FulfillmentTestDbFixtures {
         try (Connection conn = dataSource.getConnection();
                 PreparedStatement ps = conn.prepareStatement("""
                         INSERT INTO trade_order (
-                            id, version, owner_id, merchant_id, scene, seller_type, source_quote_id,
+                            id, version, owner_id, merchant_id, scene, seller_type,
                             goods_cents, freight_cents, total_cents, freight_held_cents, freight_paid_cents,
-                            delivery_method, receiver_enc, phone_enc, phone_bidx, address_enc,
-                            payee_ref_enc, state, payment_state, paid_at, created_at, expires_at, updated_at
+                            delivery_method, receiver, phone_enc, phone_bidx, address,
+                            payee_ref, state, payment_state, paid_at, created_at, expires_at, updated_at
                         ) VALUES (
-                            ?, 0, ?, ?, 'WHOLESALE', 'SELF_OPERATED', NULL,
+                            ?, 0, ?, ?, 'WHOLESALE', 'SELF_OPERATED',
                             10000, 500, 10500, 0, 0,
                             'SHIP', ?, ?, ?, ?, ?, 'ACTIVE', 'PAID', ?, ?, ?, ?
                         )
@@ -339,11 +331,11 @@ public final class FulfillmentTestDbFixtures {
                 ps.setString(1, oid);
                 ps.setString(2, uid);
                 ps.setString(3, mid);
-                ps.setString(4, crypto.encryptField("trade_order", oid, "receiver_enc", "买家" + idx));
+                ps.setString(4, "买家" + idx);
                 ps.setString(5, phoneEnc.ciphertext());
                 ps.setString(6, phoneEnc.blindIndex());
-                ps.setString(7, crypto.encryptField("trade_order", oid, "address_enc", "义乌国际商贸城" + idx + "号"));
-                ps.setString(8, crypto.encryptField("trade_order", oid, "payee_ref_enc", "PAYEE-" + mid));
+                ps.setString(7, "义乌国际商贸城" + idx + "号");
+                ps.setString(8, "PAYEE-" + mid);
                 ps.setObject(9, nowUtc);
                 ps.setObject(10, nowUtc.plusSeconds(idx));
                 ps.setObject(11, expUtc);

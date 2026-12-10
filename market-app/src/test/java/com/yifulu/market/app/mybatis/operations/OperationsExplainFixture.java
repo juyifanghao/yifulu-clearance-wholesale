@@ -235,9 +235,6 @@ public final class OperationsExplainFixture {
         params.put(p + "selectByMerchantFirstPage", Map.of("merchantId", "m_ops_05", "limit", 10));
         params.put(p + "selectByMerchantNextPage", Map.of(
                 "merchantId", "m_ops_05", "cursorCreatedAt", cursor, "cursorId", "rec_seed_020", "limit", 10));
-        params.put(p + "selectMismatchesByReconciliationId", Map.of("reconciliationId", "rec_seed_004"));
-        params.put(p + "selectMismatchesByReconciliationIds",
-                Map.of("reconciliationIds", List.of("rec_seed_004", "rec_seed_008")));
     }
 
     private static void registerCommandReceiptExplainParams(
@@ -254,7 +251,7 @@ public final class OperationsExplainFixture {
                 "id", "rcpt_seed_001",
                 "ownerId", "u_ops_002",
                 "resultType", "WaybillResult",
-                "resultEnc", "v2:k2:dummy",
+                "resultJson", "{\"ok\":true}",
                 "expectedVersion", 0L));
         params.put(p + "deleteCreatedBefore", Map.of("cutoff", cutoff, "limit", 10));
     }

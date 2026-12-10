@@ -25,9 +25,6 @@ import com.yifulu.market.domain.operations.model.aggregate.ReviewRecord;
 import com.yifulu.market.domain.operations.model.aggregate.SchedulerLease;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
 import com.yifulu.market.domain.operations.model.valobj.ReconciliationStatus;
-import com.yifulu.market.infrastructure.crypto.BlindIndexScope;
-import com.yifulu.market.infrastructure.crypto.FieldCryptoErrorCode;
-import com.yifulu.market.infrastructure.crypto.FieldCryptoException;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.MyBatisExplainGate;
@@ -140,8 +137,8 @@ class OperationsReconciliationRelationalMySqlIT {
                 OperationsMysqlTestEnv.analyzeOperationsTables(rawPool);
                 MyBatisExplainGate.ExplainReport explainReport = OperationsExplainFixture
                         .verifyFullExplainGate(sessionFactory, rawPool);
-                assertTrue(explainReport.statements().size() >= 28,
-                        "EXPLAIN 门禁必须覆盖 operations/ 全部非 INSERT 语句，实际覆盖: "
+                assertEquals(26, explainReport.statements().size(),
+                        "EXPLAIN 门禁必须覆盖 operations/ 全部 26 条非 INSERT 语句，实际覆盖: "
                                 + explainReport.statements().size());
             } finally {
                 OperationsMysqlTestEnv.dropTempDatabaseQuietly(admin, tempDb);
@@ -209,21 +206,10 @@ class OperationsReconciliationRelationalMySqlIT {
                 null, "APPROVED", null, null, 10);
         assertEquals(List.of("rev_001"), approvedOnly.items().stream().map(ReviewRecord::id).toList());
 
-        // 跨行密文搬运攻击：把 rev_001 的 snapshot_enc 搬运到 rev_002 必须触发 AAD 解密失败
-        String origRev2Cipher = OperationsMysqlTestEnv.readRawStringColumn(
-                rawPool, "review_record", "id", "rev_002", "snapshot_enc");
-        String rev1Cipher = OperationsMysqlTestEnv.readRawStringColumn(
-                rawPool, "review_record", "id", "rev_001", "snapshot_enc");
-        OperationsMysqlTestEnv.updateRawStringColumn(
-                rawPool, "review_record", "id", "rev_002", "snapshot_enc", rev1Cipher);
-        try {
-            FieldCryptoException tamperEx = assertThrows(FieldCryptoException.class,
-                    () -> reviewStore.findById("rev_002"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, tamperEx.errorCode());
-        } finally {
-            OperationsMysqlTestEnv.updateRawStringColumn(
-                    rawPool, "review_record", "id", "rev_002", "snapshot_enc", origRev2Cipher);
-        }
+        // V1 透明基线：review_record.snapshot_json 直接明文落库，校验大体积中文 JSON 原样存储
+        String rawSnapshotJson = OperationsMysqlTestEnv.readRawStringColumn(
+                rawPool, "review_record", "id", "rev_001", "snapshot_json");
+        assertEquals(longChineseSnapshot, rawSnapshotJson);
     }
 
     private static void verifyReconciliationRoundTripMismatchesIsolationAndRowAadTamper(
@@ -266,12 +252,11 @@ class OperationsReconciliationRelationalMySqlIT {
         assertEquals(recon3, loaded3);
         assertNull(loaded3.payeeRef());
         assertEquals(
-                crypto.blindIndex(BlindIndexScope.PAYEE_REF, longPayeeRef),
-                OperationsMysqlTestEnv.readRawStringColumn(rawPool, "reconciliation", "id", "rec_001",
-                        "payee_ref_bidx"),
-                "reconciliation.payee_ref_bidx 必须与 BlindIndexScope.PAYEE_REF 盲索引一致");
+                longPayeeRef,
+                OperationsMysqlTestEnv.readRawStringColumn(rawPool, "reconciliation", "id", "rec_001", "payee_ref"),
+                "V1 透明基线 reconciliation.payee_ref 必须直接落库明文");
         assertNull(OperationsMysqlTestEnv.readRawStringColumn(
-                rawPool, "reconciliation", "id", "rec_003", "payee_ref_bidx"));
+                rawPool, "reconciliation", "id", "rec_003", "payee_ref"));
 
         // 跨商家隔离与大小写严格校验
         assertTrue(reconciliationRepo.findById("REC_001").isEmpty());
@@ -297,44 +282,10 @@ class OperationsReconciliationRelationalMySqlIT {
                 null, 10);
         assertEquals(List.of("rec_003", "rec_001"), byMerchant.items().stream().map(Reconciliation::id).toList());
 
-        // 1) 主表 payee_ref_enc 跨行搬运攻击必须被 AAD 拒绝
-        String origPayee2 = OperationsMysqlTestEnv.readRawStringColumn(
-                rawPool, "reconciliation", "id", "rec_002", "payee_ref_enc");
-        String payee1 = OperationsMysqlTestEnv.readRawStringColumn(
-                rawPool, "reconciliation", "id", "rec_001", "payee_ref_enc");
-        OperationsMysqlTestEnv.updateRawStringColumn(
-                rawPool, "reconciliation", "id", "rec_002", "payee_ref_enc", payee1);
-        try {
-            FieldCryptoException ex = assertThrows(FieldCryptoException.class,
-                    () -> reconciliationRepo.findById("rec_002"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, ex.errorCode());
-        } finally {
-            OperationsMysqlTestEnv.updateRawStringColumn(
-                    rawPool, "reconciliation", "id", "rec_002", "payee_ref_enc", origPayee2);
-        }
-
-        // 2) 同报告差异子表跨序号（seq_no=0 <-> seq_no=1）搬运必须被行级 AAD 拒绝
-        String origSeq0 = OperationsMysqlTestEnv.readMismatchCipher(rawPool, "rec_001", 0);
-        String origSeq1 = OperationsMysqlTestEnv.readMismatchCipher(rawPool, "rec_001", 1);
-        OperationsMysqlTestEnv.updateMismatchCipher(rawPool, "rec_001", 0, origSeq1);
-        try {
-            FieldCryptoException ex = assertThrows(FieldCryptoException.class,
-                    () -> reconciliationRepo.findById("rec_001"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, ex.errorCode());
-        } finally {
-            OperationsMysqlTestEnv.updateMismatchCipher(rawPool, "rec_001", 0, origSeq0);
-        }
-
-        // 3) 跨报告同序号（rec_001:0 -> rec_002:0）搬运必须被行级 AAD 拒绝
-        String origRec2Seq0 = OperationsMysqlTestEnv.readMismatchCipher(rawPool, "rec_002", 0);
-        OperationsMysqlTestEnv.updateMismatchCipher(rawPool, "rec_002", 0, origSeq0);
-        try {
-            FieldCryptoException ex = assertThrows(FieldCryptoException.class,
-                    () -> reconciliationRepo.findById("rec_002"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, ex.errorCode());
-        } finally {
-            OperationsMysqlTestEnv.updateMismatchCipher(rawPool, "rec_002", 0, origRec2Seq0);
-        }
+        // V1 透明基线：mismatches_json 直接以 JSON 数组落库，校验包含全部差异明细
+        String rawMismatchesJson = OperationsMysqlTestEnv.readRawStringColumn(
+                rawPool, "reconciliation", "id", "rec_001", "mismatches_json");
+        assertTrue(rawMismatchesJson.contains("WX-1001") && rawMismatchesJson.contains("BN-3003"));
     }
 
     private static void verifyCommandReceiptRoundTripIsolationOptimisticCleanupAndAadTamper(
@@ -390,20 +341,10 @@ class OperationsReconciliationRelationalMySqlIT {
         assertEquals(List.of("rcpt_001"), p2.items().stream().map(CommandReceipt::id).toList());
         assertFalse(p2.hasMore());
 
-        // 跨行 result_enc AAD 篡改校验
-        String origEnc2 = OperationsMysqlTestEnv.readRawStringColumn(
-                rawPool, "command_receipt", "id", "rcpt_002", "result_enc");
-        String enc1 = OperationsMysqlTestEnv.readRawStringColumn(
-                rawPool, "command_receipt", "id", "rcpt_001", "result_enc");
-        OperationsMysqlTestEnv.updateRawStringColumn(
-                rawPool, "command_receipt", "id", "rcpt_002", "result_enc", enc1);
-        try {
-            FieldCryptoException ex = assertThrows(FieldCryptoException.class, () -> receiptRepo.findById("rcpt_002"));
-            assertEquals(FieldCryptoErrorCode.DECRYPTION_FAILED, ex.errorCode());
-        } finally {
-            OperationsMysqlTestEnv.updateRawStringColumn(
-                    rawPool, "command_receipt", "id", "rcpt_002", "result_enc", origEnc2);
-        }
+        // V1 透明基线：command_receipt.result_json 直接明文落库
+        String rawResultJson = OperationsMysqlTestEnv.readRawStringColumn(
+                rawPool, "command_receipt", "id", "rcpt_001", "result_json");
+        assertEquals(longResultJson, rawResultJson);
 
         // 定期清理过期回执（仅删除 cutoff 之前的 rcpt_001，保留 rcpt_002）
         int deleted = receiptRepo.deleteCreatedBefore(BASE_TIME.minusSeconds(100), 10);
