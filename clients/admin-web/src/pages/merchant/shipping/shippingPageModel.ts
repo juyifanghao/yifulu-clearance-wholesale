@@ -5,12 +5,11 @@ import {
   isOrderShippedOrInTransit,
   isOrderToShip,
 } from "../../../domain/orderModel";
-import type { Order } from "../../../types";
-import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
 import type {
   MerchantShipment,
   PickupCodeLookupPreview,
-} from "../api/merchantShippingApi";
+} from "../../../queries/merchantQueries";
+import type { Order, WechatShippingSyncItem } from "../../../types";
 import {
   tabForOrder,
   warehouseLines,
@@ -29,15 +28,6 @@ export interface ShippingDrawerState {
   selectedId: string | null;
   mode: DrawerMode;
   editorKey: number;
-}
-
-export interface ShippingDataState {
-  shipments: MerchantShipment[];
-  shipmentsNextCursor: string | null;
-  pagedOrders: Order[];
-  ordersNextCursor: string | null;
-  loadingMore: boolean;
-  loadError: QueryErrorInfo | null;
 }
 
 export interface PickupStationState {
@@ -75,15 +65,6 @@ export const INITIAL_DRAWER_STATE: ShippingDrawerState = {
   editorKey: 0,
 };
 
-export const INITIAL_DATA_STATE: ShippingDataState = {
-  shipments: [],
-  shipmentsNextCursor: null,
-  pagedOrders: [],
-  ordersNextCursor: null,
-  loadingMore: false,
-  loadError: null,
-};
-
 export const INITIAL_STATION_STATE: PickupStationState = {
   code: "",
   lookupBusy: false,
@@ -99,8 +80,8 @@ export const INITIAL_QUICK_STATE: ShippingQuickState = {
 };
 
 export function mergeActiveWarehouseOrders(
-  orders: Order[],
-  pagedOrders: Order[],
+  orders: ReadonlyArray<Order>,
+  pagedOrders: ReadonlyArray<Order>,
 ): Order[] {
   const byId = new Map<string, Order>();
   for (const ord of orders) {
@@ -115,7 +96,7 @@ export function mergeActiveWarehouseOrders(
 }
 
 export function buildShipmentsByOrderMap(
-  shipments: MerchantShipment[],
+  shipments: ReadonlyArray<MerchantShipment>,
 ): Map<string, MerchantShipment[]> {
   const map = new Map<string, MerchantShipment[]>();
   for (const s of shipments) {
@@ -126,14 +107,36 @@ export function buildShipmentsByOrderMap(
   return map;
 }
 
+export function buildWechatSyncMaps(
+  items: ReadonlyArray<WechatShippingSyncItem>,
+): {
+  byOrder: Map<string, WechatShippingSyncItem[]>;
+  byShipment: Map<string, WechatShippingSyncItem>;
+} {
+  const byOrder = new Map<string, WechatShippingSyncItem[]>();
+  const byShipment = new Map<string, WechatShippingSyncItem>();
+  for (const item of items) {
+    if (item.shipmentId) {
+      byShipment.set(item.shipmentId, item);
+    }
+    if (item.orderId) {
+      const list = byOrder.get(item.orderId) ?? [];
+      list.push(item);
+      byOrder.set(item.orderId, list);
+    }
+  }
+  return { byOrder, byShipment };
+}
+
 export function computeShippingCounts(
-  mergedOrders: Order[],
+  mergedOrders: ReadonlyArray<Order>,
   readyPickupOrOrderIds: number | Set<string>,
 ): ShippingCounts {
   const pickupWaitCount =
     typeof readyPickupOrOrderIds === "number"
       ? readyPickupOrOrderIds
-      : mergedOrders.filter((order) => readyPickupOrOrderIds.has(order.id)).length;
+      : mergedOrders.filter((order) => readyPickupOrOrderIds.has(order.id))
+          .length;
   return {
     WAIT: mergedOrders.filter(isOrderToShip).length,
     PARTIAL: mergedOrders.filter(isOrderPartiallyShipped).length,
@@ -144,7 +147,7 @@ export function computeShippingCounts(
 }
 
 export function filterShippingOrders(
-  mergedOrders: Order[],
+  mergedOrders: ReadonlyArray<Order>,
   filters: ShippingFilterState,
   readyPickupOrderIds: Set<string>,
 ): Order[] {
@@ -175,87 +178,9 @@ export function filterShippingOrders(
   });
 }
 
-export function mergeOrdersPage(prev: Order[], incoming: Order[]): Order[] {
-  const map = new Map(prev.map((o) => [o.id, o]));
-  for (const item of incoming) {
-    if (isOrderPaidActive(item)) map.set(item.id, item);
-  }
-  return Array.from(map.values());
-}
-
-export function mergeShipmentsPage(
-  prev: MerchantShipment[],
-  incoming: MerchantShipment[],
-): MerchantShipment[] {
-  const seen = new Set(prev.map((s) => s.id));
-  return [...prev, ...incoming.filter((s) => !seen.has(s.id))];
-}
-
 export function resolveQuickPickupFallbackLocation(order: Order): string {
   if (order.deliveryInfo?.pickupPointId) return "";
   return order.deliveryInfo?.address && order.deliveryInfo.address !== "—"
     ? order.deliveryInfo.address
     : "门店自提处";
-}
-
-export interface ShippingOpGuard {
-  isCurrent: () => boolean;
-  finish: (onClear: () => void) => void;
-}
-
-export interface ShippingWriteGate {
-  activate: () => void;
-  dispose: () => void;
-  resetMerchant: (merchantId: string) => void;
-  isCurrentMerchant: (merchantId: string) => boolean;
-  beginQuickShip: (merchantId: string) => ShippingOpGuard | null;
-  beginStationOp: (merchantId: string) => ShippingOpGuard | null;
-}
-
-export function createShippingWriteGate(): ShippingWriteGate {
-  let mounted = true;
-  let activeMerchantId = "";
-  let quickGen = 0;
-  let quickBusy = false;
-  let stationGen = 0;
-  let stationBusy = false;
-
-  return {
-    activate: () => { mounted = true; },
-    dispose: () => { mounted = false; },
-    resetMerchant: (merchantId) => {
-      activeMerchantId = merchantId;
-      quickGen += 1;
-      quickBusy = false;
-      stationGen += 1;
-      stationBusy = false;
-    },
-    isCurrentMerchant: (merchantId) => mounted && activeMerchantId === merchantId,
-    beginQuickShip: (merchantId) => {
-      if (quickBusy) return null;
-      const gen = ++quickGen;
-      quickBusy = true;
-      return {
-        isCurrent: () => mounted && quickGen === gen && activeMerchantId === merchantId,
-        finish: (onClear) => {
-          if (quickGen !== gen) return;
-          quickBusy = false;
-          if (mounted) onClear();
-        },
-      };
-    },
-    beginStationOp: (merchantId) => {
-      if (stationBusy) return null;
-      const gen = ++stationGen;
-      stationBusy = true;
-      return {
-        isCurrent: () => mounted && stationGen === gen && activeMerchantId === merchantId,
-        finish: (onClear) => {
-          if (stationGen !== gen) return;
-          stationBusy = false;
-          if (mounted) onClear();
-        },
-      };
-    },
-  };
 }

@@ -2,7 +2,7 @@ import type { FormEvent } from "react";
 import { Alert, Button, Input, Modal, Space } from "antd";
 import { shortCode } from "../../components/ui";
 import type { FulfillmentDispatchItem, HealthStatus } from "../../types";
-import { WaybillPreviewCard } from "../merchant/shared";
+import { WaybillPreviewCard } from "../../components/console/WaybillPreviewCard";
 import { CARRIER_PRESETS, type ShipModalState } from "./supplierPortalModel";
 
 export function SupplierShipModal({

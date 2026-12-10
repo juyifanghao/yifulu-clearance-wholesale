@@ -1,8 +1,8 @@
 /* ==========================================================================
    易富路 B2B 前端现代样式底座（Tailwind CSS v4 无 Preflight 平滑桥接模式）
    设计原则：
-     1. 本波（Wave F1）仅加载 theme 与 utilities 层，严禁开启全局 preflight 重置，
-        确保尚未迁移的存量页面（styles.css / merchant.css / storefront.css）零崩塌。
+     1. 仅加载 theme、最小 base 与 utilities 层，严禁开启全局 preflight 重置，
+        确保 PC 买家批发商城（storefront.css + 00-design-tokens.css）零样式干扰。
      2. 100% 保留三端角色视觉识别与品牌色资产（提炼自 00-design-tokens.css）：
         - 平台管理端：飞书蓝（#2563eb）
         - 商家与代发供应商工作台：千牛橙（#ff5000）
@@ -12,6 +12,18 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme" layer(theme);
 @import "tailwindcss/utilities" layer(utilities);
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas-console);
+    color: var(--color-ink-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+}
 
 @theme {
   /* 字体栈（对齐后台与商城中文 B2B 高密度排版） */

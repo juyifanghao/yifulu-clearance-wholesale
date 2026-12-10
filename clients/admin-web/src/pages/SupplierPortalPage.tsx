@@ -19,8 +19,8 @@ import type {
   Workspace,
 } from "../types";
 import { classifyQueryError } from "../utils/useRequestEpoch";
-import { resolveCarrierCode } from "./merchant/merchantApi";
-import { copyTextToClipboard } from "./merchant/shared";
+import { resolveCarrierCode } from "../constants/trackingSources";
+import { copyTextToClipboard } from "../utils/clipboard";
 import { SupplierCorrectTrackingModal } from "./supplier/SupplierCorrectTrackingModal";
 import { SupplierPortalContentCard } from "./supplier/SupplierPortalTables";
 import { SupplierPortalHeader, SupplierPortalToolbar } from "./supplier/SupplierPortalToolbar";
@@ -272,7 +272,10 @@ export function SupplierPortalPage({
         selectedSupplierId={selectedSupplierId}
         availableWorkspaces={availableWorkspaces}
         marketLink={
-          <a href="#market" className="storefront-jump-link is-merchant">
+          <a
+            href="#market"
+            className="storefront-jump-link is-merchant inline-flex items-center gap-1.5 rounded-md border border-brand-merchant-border bg-brand-merchant-soft px-3 py-1 text-dense font-medium text-brand-merchant no-underline transition hover:bg-brand-merchant hover:text-white"
+          >
             <Icon name="cart" size={15} />
             <span>逛采购商城</span>
           </a>

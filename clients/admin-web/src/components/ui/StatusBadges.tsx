@@ -30,13 +30,13 @@ export function SellerTypeBadge({
   }
   const cls =
     sellerType === "SELF_OPERATED"
-      ? "seller-self"
+      ? "seller-self border-brand-merchant-border bg-brand-merchant-soft text-brand-merchant"
       : sellerType === "FACTORY"
-        ? "seller-factory"
-        : "seller-merchant";
+        ? "seller-factory border-brand-platform-border bg-brand-platform-soft text-brand-platform"
+        : "seller-merchant border-line bg-status-success-soft text-status-success-ink";
   return (
     <span
-      className={`seller-badge ${cls}`}
+      className={`seller-badge inline-flex items-center rounded border px-1.5 py-0.5 text-2xs font-medium leading-tight ${cls}`}
       title={sellerTypeFullLabel[sellerType]}
     >
       {sellerTypeLabel[sellerType]}
@@ -120,6 +120,14 @@ export function inferStatusBadgeTone(
   return "gray";
 }
 
+const BADGE_TONE_CLASSES: Readonly<Record<BadgeTone, string>> = {
+  blue: "bg-status-info-soft text-status-info",
+  green: "bg-status-success-soft text-status-success-ink",
+  orange: "bg-status-warning-soft text-status-warning-ink",
+  red: "bg-status-danger-soft text-status-danger",
+  gray: "bg-canvas-muted text-ink-secondary",
+};
+
 /** 通用状态徽标组件 */
 export function StatusBadge({
   status,
@@ -131,8 +139,10 @@ export function StatusBadge({
   const inferred = inferStatusBadgeTone(status, tone);
   const text = productStatusLabel[status as ProductStatus] || status;
   return (
-    <span className={`status status-${inferred}`}>
-      <i />
+    <span
+      className={`status status-${inferred} inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium ${BADGE_TONE_CLASSES[inferred]}`}
+    >
+      <i className="h-1.5 w-1.5 rounded-full bg-current" />
       {text}
     </span>
   );
@@ -146,19 +156,37 @@ export function Avatar({
   text: string;
   className?: string;
 }) {
-  return <span className={`avatar ${className}`}>{text.slice(0, 1)}</span>;
+  return (
+    <span
+      className={`avatar inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-platform-soft text-dense font-semibold text-brand-platform ${className}`.trim()}
+    >
+      {text.slice(0, 1)}
+    </span>
+  );
 }
 
-/** 全局轻提示消息堆叠容器 */
+/** 全局轻提示消息堆叠容器（零 Antd 依赖，供买家商城与后台通用） */
 export function Toasts({ messages }: { messages: ToastMessage[] }) {
+  if (messages.length === 0) return null;
   return (
-    <div className="toast-stack">
-      {messages.map((message) => (
-        <div key={message.id} className={`toast toast-${message.tone}`}>
-          <span className="toast-dot" />
-          {message.text}
-        </div>
-      ))}
+    <div className="toast-stack pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col gap-2">
+      {messages.map((message) => {
+        const dotCls =
+          message.tone === "success"
+            ? "bg-status-success"
+            : message.tone === "warning"
+              ? "bg-status-warning"
+              : "bg-brand-platform";
+        return (
+          <div
+            key={message.id}
+            className={`toast toast-${message.tone} pointer-events-auto flex items-center gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-dense font-medium text-ink-primary shadow-modal`}
+          >
+            <span className={`toast-dot h-2 w-2 shrink-0 rounded-full ${dotCls}`} />
+            {message.text}
+          </div>
+        );
+      })}
     </div>
   );
 }

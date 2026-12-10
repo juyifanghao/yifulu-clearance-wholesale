@@ -1,34 +1,34 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
-import { CopyId, EmptyState } from "../../../components/ui";
-import { api } from "../../../services/api";
+import { useState } from "react";
+import { Button, Empty, Space, Table, Tag, type TableProps } from "antd";
+import { CopyId } from "../../../components/primitives";
+import {
+  formatMerchantClientError,
+  useRevokeMerchantSupplierApiKeyMutation,
+  useRotateMerchantSupplierApiKeyMutation,
+} from "../../../queries/merchantQueries";
 import type { SupplierItem, ToastMessage } from "../../../types";
-import { formatMerchantError } from "../merchantApi";
 import type { IssuedSupplierKeyInfo } from "./SupplierApiKeyModal";
 import { formatSupplierOperators } from "./supplierHelpers";
 
 export interface SupplierDirectoryTabProps {
+  liveUserId?: string;
   effectiveMerchantId: string;
-  keyOpBusy: boolean;
-  keyOpBusyRef: MutableRefObject<boolean>;
-  onKeyOpBusyChange: (busy: boolean) => void;
-  isPageActive: (merchantId: string) => boolean;
-  suppliers: SupplierItem[];
+  suppliers: ReadonlyArray<SupplierItem>;
+  loading?: boolean;
   canManageSuppliers: boolean;
   onEdit: (item: SupplierItem) => void;
   onManageMembers: (item: SupplierItem) => void;
   onToggleState: (item: SupplierItem) => void;
   onKeyIssued: (info: IssuedSupplierKeyInfo) => void;
-  onLiveMutated: () => Promise<void>;
+  onLiveMutated?: () => Promise<void> | void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
 export function SupplierDirectoryTab({
+  liveUserId,
   effectiveMerchantId,
-  keyOpBusy: busy,
-  keyOpBusyRef,
-  onKeyOpBusyChange: setBusy,
-  isPageActive,
   suppliers,
+  loading = false,
   canManageSuppliers,
   onEdit,
   onManageMembers,
@@ -38,179 +38,242 @@ export function SupplierDirectoryTab({
   onNotify,
 }: SupplierDirectoryTabProps) {
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
-  const mountedRef = useRef(true);
+  const [activeKeyId, setActiveKeyId] = useState<string | null>(null);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const rotateKeyMutation = useRotateMerchantSupplierApiKeyMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
+  const revokeKeyMutation = useRevokeMerchantSupplierApiKeyMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
+
+  const busy = rotateKeyMutation.isPending || revokeKeyMutation.isPending;
 
   const handleRotateKey = async (item: SupplierItem) => {
-    if (keyOpBusyRef.current) return;
-    const activeMerchant = effectiveMerchantId;
-    keyOpBusyRef.current = true;
-    setBusy(true);
+    if (busy) return;
+    setActiveKeyId(item.id);
     try {
-      const issued = await api.rotateSupplierApiKey(item.id);
-      if (!isPageActive(activeMerchant)) return;
+      const outcome = await rotateKeyMutation.submitAsync({
+        supplierId: item.id,
+      });
+      if (!outcome.executed) return;
+      const issued = outcome.data;
       onKeyIssued({
         supplierName: item.name,
         supplierId: issued.supplierId,
         apiKey: issued.apiKey,
         apiKeyPrefix: issued.apiKeyPrefix,
       });
-      await onLiveMutated();
-      if (isPageActive(activeMerchant)) {
-        onNotify("已签发新的打单回调密钥，请立即复制保存", "success");
-      }
+      await onLiveMutated?.();
+      onNotify("已签发新的打单回调密钥，请立即复制保存", "success");
     } catch (cause) {
-      if (isPageActive(activeMerchant)) {
-        onNotify(formatMerchantError(cause, "签发回调密钥失败"), "warning");
-      }
+      onNotify(
+        formatMerchantClientError(cause, "签发回调密钥失败"),
+        "warning",
+      );
     } finally {
-      if (isPageActive(activeMerchant)) {
-        keyOpBusyRef.current = false;
-        setBusy(false);
-      }
+      setActiveKeyId(null);
     }
   };
 
   const handleRevokeKey = async (item: SupplierItem) => {
-    if (keyOpBusyRef.current) return;
-    const activeMerchant = effectiveMerchantId;
-    keyOpBusyRef.current = true;
-    setBusy(true);
+    if (busy) return;
+    setActiveKeyId(item.id);
     try {
-      await api.runCommand("supplier.revokeApiKey", { supplierId: item.id });
-      if (!isPageActive(activeMerchant)) return;
-      await onLiveMutated();
-      if (mountedRef.current) setConfirmRevokeId(null);
-      if (isPageActive(activeMerchant)) {
-        onNotify("已吊销该供应商的打单回调密钥", "info");
-      }
+      const outcome = await revokeKeyMutation.submitAsync({
+        supplierId: item.id,
+      });
+      if (!outcome.executed) return;
+      setConfirmRevokeId(null);
+      await onLiveMutated?.();
+      onNotify("已吊销该供应商的打单回调密钥", "info");
     } catch (cause) {
-      if (isPageActive(activeMerchant)) {
-        onNotify(formatMerchantError(cause, "吊销回调密钥失败"), "warning");
-      }
+      onNotify(
+        formatMerchantClientError(cause, "吊销回调密钥失败"),
+        "warning",
+      );
     } finally {
-      if (isPageActive(activeMerchant)) {
-        keyOpBusyRef.current = false;
-        setBusy(false);
-      }
+      setActiveKeyId(null);
     }
   };
 
-  return (
-    <div className="supplier-table suppliers-manage-table">
-      <div className="supplier-table-head">
-        <span>供应商名称与备注</span>
-        <span>联系人</span>
-        <span>授权门户账号</span>
-        <span>打单接口密钥</span>
-        <span>合作状态</span>
-        <span>操作</span>
-      </div>
-      {suppliers.map((item) => {
+  const columns: TableProps<SupplierItem>["columns"] = [
+    {
+      title: "供应商名称与备注",
+      key: "name",
+      render: (_, item) => (
+        <div className="space-y-0.5">
+          <strong className="text-console font-semibold text-ink-primary">
+            {item.name}
+          </strong>
+          <div className="flex flex-wrap items-center gap-1.5 text-caption text-ink-muted">
+            <CopyId id={item.id} />
+            {item.note && <span>· {item.note}</span>}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "联系人",
+      key: "contact",
+      render: (_, item) => (
+        <div className="space-y-0.5">
+          <div className="text-dense font-medium text-ink-primary">
+            {item.contactName || "未填联系人"}
+          </div>
+          <div className="text-caption text-ink-muted">
+            {item.contactPhone || "未留电话"}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "授权门户账号",
+      key: "members",
+      render: (_, item) => {
         const operators = formatSupplierOperators(item.memberUserIds);
         return (
-          <div className="supplier-table-row" key={item.id}>
-            <span>
-              <b>{item.name}</b>
-              <small className="offer-meta-line">
-                <CopyId id={item.id} />
-                {item.note && <span>· {item.note}</span>}
-              </small>
-            </span>
-            <span>
-              <b>{item.contactName || "未填联系人"}</b>
-              <small>{item.contactPhone || "未留电话"}</small>
-            </span>
-            <span>
-              <b>{item.memberUserIds?.length ?? 0} 个操作员</b>
-              <small title={operators.title}>{operators.text}</small>
-            </span>
-          <span>
-            <b>{item.apiKeyPrefix ? `${item.apiKeyPrefix}••••` : "未签发"}</b>
-          </span>
-          <span>
-            <i
-              className={`supplier-status-pill ${
-                item.state === "ACTIVE" ? "tone-green" : "tone-gray"
-              }`}
+          <div className="space-y-0.5">
+            <div className="text-dense font-medium text-ink-primary">
+              {item.memberUserIds?.length ?? 0} 个操作员
+            </div>
+            <div
+              className="text-caption text-ink-muted"
+              title={operators.title}
             >
-              {item.state === "ACTIVE" ? "正常合作" : "已停用"}
-            </i>
-          </span>
-          <span className="offer-actions" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              disabled={!canManageSuppliers || busy}
-              onClick={() => onEdit(item)}
-            >
-              编辑
-            </button>
-            <button
-              type="button"
-              disabled={!canManageSuppliers || busy}
-              onClick={() => onManageMembers(item)}
-            >
-              绑定账号
-            </button>
-            <button
-              type="button"
-              disabled={!canManageSuppliers || busy || item.state !== "ACTIVE"}
-              onClick={() => void handleRotateKey(item)}
-            >
-              {item.apiKeyPrefix ? "轮换密钥" : "签发密钥"}
-            </button>
-            {item.apiKeyPrefix &&
-              (confirmRevokeId === item.id ? (
-                <span className="inline-revoke-confirm">
-                  <button
-                    type="button"
-                    className="is-danger"
-                    disabled={busy}
-                    onClick={() => void handleRevokeKey(item)}
-                  >
-                    确认吊销
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmRevokeId(null)}
-                  >
-                    取消
-                  </button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="is-danger"
-                  disabled={!canManageSuppliers || busy}
-                  onClick={() => setConfirmRevokeId(item.id)}
-                >
-                  吊销
-                </button>
-              ))}
-            <button
-              type="button"
-              className={item.state === "ACTIVE" ? "is-danger" : ""}
-              disabled={!canManageSuppliers || busy}
-              onClick={() => onToggleState(item)}
-            >
-              {item.state === "ACTIVE" ? "停用" : "启用"}
-            </button>
-          </span>
+              {operators.text}
+            </div>
           </div>
         );
-      })}
-      {suppliers.length === 0 && (
-        <EmptyState
-          title="暂无代发供应商"
-          desc="新增供应商后，可在商品发布或编辑页开启厂家一件代发"
-        />
-      )}
-    </div>
+      },
+    },
+    {
+      title: "打单接口密钥",
+      key: "apiKey",
+      render: (_, item) =>
+        item.apiKeyPrefix ? (
+          <Tag color="blue" className="m-0 font-mono">
+            {item.apiKeyPrefix}••••
+          </Tag>
+        ) : (
+          <span className="text-caption text-ink-muted">未签发</span>
+        ),
+    },
+    {
+      title: "合作状态",
+      key: "state",
+      render: (_, item) => (
+        <Tag
+          color={item.state === "ACTIVE" ? "success" : "default"}
+          className="m-0"
+        >
+          {item.state === "ACTIVE" ? "正常合作" : "已停用"}
+        </Tag>
+      ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      fixed: "right",
+      render: (_, item) => (
+        <Space size={6} wrap onClick={(e) => e.stopPropagation()}>
+          <Button
+            size="small"
+            disabled={!canManageSuppliers || busy}
+            onClick={() => onEdit(item)}
+          >
+            编辑
+          </Button>
+          <Button
+            size="small"
+            disabled={!canManageSuppliers || busy}
+            onClick={() => onManageMembers(item)}
+          >
+            绑定账号
+          </Button>
+          <Button
+            size="small"
+            type="primary"
+            ghost
+            loading={rotateKeyMutation.isPending && activeKeyId === item.id}
+            disabled={!canManageSuppliers || busy || item.state !== "ACTIVE"}
+            onClick={() => void handleRotateKey(item)}
+          >
+            {item.apiKeyPrefix ? "轮换密钥" : "签发密钥"}
+          </Button>
+          {item.apiKeyPrefix &&
+            (confirmRevokeId === item.id ? (
+              <Space size={4}>
+                <Button
+                  size="small"
+                  danger
+                  type="primary"
+                  loading={
+                    revokeKeyMutation.isPending && activeKeyId === item.id
+                  }
+                  disabled={busy}
+                  onClick={() => void handleRevokeKey(item)}
+                >
+                  确认吊销
+                </Button>
+                <Button
+                  size="small"
+                  disabled={busy}
+                  onClick={() => setConfirmRevokeId(null)}
+                >
+                  取消
+                </Button>
+              </Space>
+            ) : (
+              <Button
+                size="small"
+                danger
+                disabled={!canManageSuppliers || busy}
+                onClick={() => setConfirmRevokeId(item.id)}
+              >
+                吊销
+              </Button>
+            ))}
+          <Button
+            size="small"
+            danger={item.state === "ACTIVE"}
+            disabled={!canManageSuppliers || busy}
+            onClick={() => onToggleState(item)}
+          >
+            {item.state === "ACTIVE" ? "停用" : "启用"}
+          </Button>
+        </Space>
+      ),
+    },
+  ];
+
+  return (
+    <Table<SupplierItem>
+      columns={columns}
+      dataSource={[...suppliers]}
+      rowKey="id"
+      loading={loading}
+      pagination={false}
+      scroll={{ x: "max-content" }}
+      locale={{
+        emptyText: (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={
+              <div className="space-y-1 py-2">
+                <div className="text-console font-medium text-ink-secondary">
+                  暂无代发供应商
+                </div>
+                <div className="text-dense text-ink-muted">
+                  新增供应商后，可在商品发布或编辑页开启厂家一件代发
+                </div>
+              </div>
+            }
+          />
+        ),
+      }}
+    />
   );
 }

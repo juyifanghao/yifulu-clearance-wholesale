@@ -20,7 +20,7 @@ import { formatShanghaiDateTime } from "../../domain/dateTime";
 import type { ReadResponsesTrackingResult } from "../../generated/contracts";
 import type { FulfillmentDispatchItem, SupplierShipmentItem } from "../../types";
 import type { QueryErrorInfo } from "../../utils/useRequestEpoch";
-import { dispatchQuantity } from "../merchant/api/merchantSupplierApi";
+import { dispatchQuantity } from "../../constants/trackingSources";
 import type { DispatchFilter, PortalTab, PortalViewState } from "./supplierPortalModel";
 
 const DISPATCH_FILTER_OPTIONS: Array<{ label: string; value: DispatchFilter }> = [

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { useOverlayLayer } from "../../../components/Overlays";
+import { CopyOutlined, KeyOutlined } from "@ant-design/icons";
+import { Alert, Button, Modal, Space } from "antd";
 import type { ToastMessage } from "../../../types";
-import { copyTextToClipboard } from "../shared";
+import { copyTextToClipboard } from "../../../utils/clipboard";
 
 export interface IssuedSupplierKeyInfo {
   supplierName: string;
@@ -21,7 +22,6 @@ export function SupplierApiKeyModal({
   onNotify,
   onClose,
 }: SupplierApiKeyModalProps) {
-  const modalRef = useRef<HTMLDivElement | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -36,12 +36,6 @@ export function SupplierApiKeyModal({
       }
     };
   }, []);
-
-  useOverlayLayer(true, {
-    onEscape: onClose,
-    containerRef: modalRef,
-    trapFocus: true,
-  });
 
   const handleCopyKeyField = async (field: string, value: string) => {
     const ok = await copyTextToClipboard(value);
@@ -62,62 +56,21 @@ export function SupplierApiKeyModal({
   };
 
   return (
-    <div
-      className="qianniu-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="打单接口密钥已签发"
-    >
-      <div
-        ref={modalRef}
-        tabIndex={-1}
-        className="qianniu-modal-card"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="qianniu-modal-head">
-          <div>
-            <h2>打单回调密钥已签发 · {issuedKey.supplierName}</h2>
-            <p>为保障安全，明文密钥仅本次弹窗展示一次，关闭后无法再次查看</p>
-          </div>
-        </div>
-        <div className="qianniu-modal-body">
-          <div className="api-key-card">
-            <div className="api-key-row">
-              <div>
-                <span>请求头 X-Supplier-Id</span>
-                <code>{issuedKey.supplierId}</code>
-              </div>
-              <button
-                type="button"
-                className="copy-action-btn"
-                onClick={() =>
-                  void handleCopyKeyField("id", issuedKey.supplierId)
-                }
-              >
-                {copiedField === "id" ? "已复制" : "复制 ID"}
-              </button>
-            </div>
-            <div className="api-key-row">
-              <div>
-                <span>请求头 X-Supplier-Key</span>
-                <code>{issuedKey.apiKey}</code>
-              </div>
-              <button
-                type="button"
-                className="copy-action-btn"
-                onClick={() =>
-                  void handleCopyKeyField("key", issuedKey.apiKey)
-                }
-              >
-                {copiedField === "key" ? "已复制" : "复制密钥"}
-              </button>
-            </div>
-          </div>
-        </div>
-        <div className="qianniu-modal-foot">
-          <button
-            type="button"
-            className="supplier-outline-button"
+    <Modal
+      open
+      width={600}
+      destroyOnHidden
+      onCancel={onClose}
+      title={
+        <Space size={8}>
+          <KeyOutlined className="text-brand-merchant" />
+          <span>打单回调密钥已签发 · {issuedKey.supplierName}</span>
+        </Space>
+      }
+      footer={
+        <Space>
+          <Button
+            icon={<CopyOutlined />}
             onClick={() =>
               void handleCopyKeyField(
                 "headers",
@@ -128,16 +81,58 @@ export function SupplierApiKeyModal({
             {copiedField === "headers"
               ? "已复制完整请求头"
               : "一键复制完整请求头"}
-          </button>
-          <button
-            type="button"
-            className="supplier-primary-button"
-            onClick={onClose}
-          >
+          </Button>
+          <Button type="primary" onClick={onClose}>
             我已妥善保存，关闭窗口
-          </button>
+          </Button>
+        </Space>
+      }
+    >
+      <div className="space-y-3.5 pt-1">
+        <Alert
+          type="warning"
+          showIcon
+          title="为保障安全，明文密钥仅本次弹窗展示一次，关闭后无法再次查看，请立即复制保存。"
+        />
+
+        <div className="space-y-2.5 rounded-lg border border-line bg-canvas-subtle p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2.5">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="text-caption text-ink-muted">
+                请求头 X-Supplier-Id
+              </div>
+              <code className="block break-all font-mono text-dense font-semibold text-ink-primary">
+                {issuedKey.supplierId}
+              </code>
+            </div>
+            <Button
+              size="small"
+              icon={<CopyOutlined />}
+              onClick={() => void handleCopyKeyField("id", issuedKey.supplierId)}
+            >
+              {copiedField === "id" ? "已复制" : "复制 ID"}
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2.5">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="text-caption text-ink-muted">
+                请求头 X-Supplier-Key
+              </div>
+              <code className="block break-all font-mono text-dense font-semibold text-brand-merchant">
+                {issuedKey.apiKey}
+              </code>
+            </div>
+            <Button
+              size="small"
+              icon={<CopyOutlined />}
+              onClick={() => void handleCopyKeyField("key", issuedKey.apiKey)}
+            >
+              {copiedField === "key" ? "已复制" : "复制密钥"}
+            </Button>
+          </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

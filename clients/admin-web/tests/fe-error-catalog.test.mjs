@@ -240,7 +240,7 @@ test("the merchant dictionary exposes only catalog keys", async t => {
     globalThis.sessionStorage = { getItem: () => null };
     t.after(() => { delete globalThis.sessionStorage; });
   }
-  const merchant = new URL("../pages/merchant/merchantApi.ts", source);
+  const merchant = new URL("../queries/merchantOpsQueries.ts", source);
   const { module: { MERCHANT_ERROR_MESSAGES } } = await runnerImport(fileURLToPath(merchant), { configFile: false });
   assert.equal(Object.getPrototypeOf(MERCHANT_ERROR_MESSAGES), null);
   assert.equal(MERCHANT_ERROR_MESSAGES["constructor"], undefined);

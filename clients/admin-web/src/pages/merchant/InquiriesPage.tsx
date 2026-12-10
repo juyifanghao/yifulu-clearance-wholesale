@@ -1,23 +1,31 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { nextExpiryDelayMs, resolveQuoteValidity } from "../../domain/clearanceValidity";
+import { useEffect, useMemo, useState } from "react";
+import { DownloadOutlined, ReloadOutlined } from "@ant-design/icons";
+import { Button, Space, Tabs, Tag } from "antd";
 import {
-  type AccessContext,
   ANONYMOUS_ACCESS,
+  canReadWorkspaceResource,
   hasAnyPermission,
   hasPermission,
+  type AccessContext,
 } from "../../domain/accessControl";
-import { Icon } from "../../components/ui";
-import type { Product, Quote, ToastMessage } from "../../types";
-import { classifyQueryError, useRequestEpoch, type QueryErrorInfo } from "../../utils/useRequestEpoch";
-import { formatMerchantError, isAbortError, resolveCurrentMerchantId } from "./merchantApi";
-import { loadMerchantAppointments, type MerchantAppointmentItem } from "./api/merchantClearanceApi";
-import { SupplierPageHeading } from "./shared";
+import {
+  nextExpiryDelayMs,
+  resolveQuoteValidity,
+} from "../../domain/clearanceValidity";
+import {
+  flattenInfinitePages,
+  flattenMerchantClearancePages,
+  useMerchantAppointmentsQuery,
+  useMerchantClearanceLotsQuery,
+  useMerchantQuotesQuery,
+  type MerchantAppointmentItem,
+} from "../../queries/merchantQueries";
+import type { LiveUser, Product, Quote, ToastMessage } from "../../types";
+import { classifyQueryError } from "../../utils/useRequestEpoch";
+import { lotVisualProduct } from "./clearance/clearanceHelpers";
 import { QuoteInquiriesPanel } from "./inquiries/QuoteInquiriesPanel";
 import { ViewingAppointmentsPanel } from "./inquiries/ViewingAppointmentsPanel";
 import {
-  type AppointmentTab,
-  type InquiryScene,
-  type InquiryTab,
   computeAppointmentCounts,
   computeQuoteCounts,
   countExpiringSoonQuotes,
@@ -26,15 +34,11 @@ import {
   filterAppointments,
   filterQuotes,
   quoteVisualProduct,
+  type AppointmentTab,
+  type InquiryScene,
+  type InquiryTab,
 } from "./inquiries/inquiryHelpers";
-
-interface AppointmentsFeedState {
-  items: MerchantAppointmentItem[];
-  nextCursor: string | null;
-  loading: boolean;
-  loadingMore: boolean;
-  error: QueryErrorInfo | null;
-}
+import { httpClient } from "../../services/httpClient";
 
 type SelectedInquiryDrawer =
   | { kind: "quote"; id: string }
@@ -67,48 +71,63 @@ const liveQuoteStatus = (quote: Quote, nowMs: number): Quote["status"] => {
   return quote.status;
 };
 
-export function InquiriesPage({
-  quotes,
-  products,
-  merchantId,
-  access = ANONYMOUS_ACCESS,
-  merchantName,
-  loading = false,
-  onQuoteChange,
-  onNotify,
-}: {
-  quotes: Quote[];
-  products: Product[];
+export interface InquiriesPageProps {
+  liveUserId?: string;
+  quotes?: Quote[];
+  products?: Product[];
   merchantId?: string;
   access?: AccessContext;
   merchantName?: string;
   loading?: boolean;
-  onQuoteChange: (quote: Quote) => void;
+  onQuoteChange?: (quote: Quote) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
-}) {
+}
+
+export function InquiriesPage({
+  liveUserId,
+  quotes: propQuotes,
+  products: propProducts,
+  merchantId,
+  access = ANONYMOUS_ACCESS,
+  merchantName,
+  loading: propLoading = false,
+  onQuoteChange,
+  onNotify,
+}: InquiriesPageProps) {
   const [scene, setScene] = useState<InquiryScene>("quotes");
   const [tab, setTab] = useState<InquiryTab>("WAIT");
   const [aptTab, setAptTab] = useState<AppointmentTab>("ALL");
   const [query, setQuery] = useState("");
-  const [selectedDrawer, setSelectedDrawer] = useState<SelectedInquiryDrawer>(null);
+  const [selectedDrawer, setSelectedDrawer] =
+    useState<SelectedInquiryDrawer>(null);
   const [resolvedMerchantId, setResolvedMerchantId] = useState("");
-  const propMerchantId = merchantId || quotes[0]?.merchantId || products[0]?.merchantId || "";
+  const [localQuotes, setLocalQuotes] = useState<Record<string, Quote>>({});
+  const [localAppointments, setLocalAppointments] = useState<
+    Record<string, MerchantAppointmentItem>
+  >({});
+
+  const propMerchantId =
+    merchantId ||
+    propQuotes?.[0]?.merchantId ||
+    propProducts?.[0]?.merchantId ||
+    "";
   const effectiveMerchantId = propMerchantId || resolvedMerchantId;
-  const [appointmentsFeed, setAppointmentsFeed] = useState<AppointmentsFeedState>(() => ({
-    items: [],
-    nextCursor: null,
-    loading: true,
-    loadingMore: false,
-    error: null,
-  }));
 
   useEffect(() => {
     if (propMerchantId) return;
     const controller = new AbortController();
     let cancelled = false;
-    resolveCurrentMerchantId(controller.signal)
-      .then((id) => {
-        if (!cancelled && id) setResolvedMerchantId(id);
+    httpClient
+      .request<LiveUser>(
+        "/api/me",
+        { signal: controller.signal },
+        { surface: "merchant" },
+      )
+      .then((user) => {
+        const firstId = user?.merchants?.[0]?.id
+          ? String(user.merchants[0].id)
+          : "";
+        if (!cancelled && firstId) setResolvedMerchantId(firstId);
       })
       .catch(() => undefined);
     return () => {
@@ -116,6 +135,51 @@ export function InquiriesPage({
       controller.abort();
     };
   }, [propMerchantId]);
+
+  useEffect(() => {
+    setSelectedDrawer(null);
+    setLocalQuotes({});
+    setLocalAppointments({});
+  }, [effectiveMerchantId]);
+
+  const canReadQuotes = canReadWorkspaceResource(access, "quotes");
+  const canReadProducts = canReadWorkspaceResource(access, "products");
+  const canReply = hasPermission(access, "merchant.quote.reply");
+  const canReplyAppointment = hasAnyPermission(access, [
+    "merchant.quote.reply",
+    "merchant.clearance.edit",
+  ]);
+
+  const quotesQuery = useMerchantQuotesQuery(
+    liveUserId,
+    effectiveMerchantId,
+    Boolean(effectiveMerchantId && propQuotes === undefined && canReadQuotes),
+  );
+
+  const clearanceLotsQuery = useMerchantClearanceLotsQuery(
+    liveUserId,
+    effectiveMerchantId,
+    {
+      canReadInventory: false,
+      enabled: Boolean(
+        effectiveMerchantId && propProducts === undefined && canReadProducts,
+      ),
+    },
+  );
+
+  const products = useMemo(() => {
+    if (propProducts !== undefined) return propProducts;
+    return flattenMerchantClearancePages(clearanceLotsQuery.data?.pages).map(
+      (lot) => lotVisualProduct(lot),
+    );
+  }, [propProducts, clearanceLotsQuery.data?.pages]);
+
+  const quotes = useMemo(() => {
+    const base =
+      propQuotes ?? flattenInfinitePages(quotesQuery.data?.pages);
+    if (Object.keys(localQuotes).length === 0) return base;
+    return base.map((item) => localQuotes[item.id] ?? item);
+  }, [propQuotes, quotesQuery.data?.pages, localQuotes]);
 
   const lotTitleMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -129,116 +193,29 @@ export function InquiriesPage({
     return map;
   }, [products, quotes]);
 
-  const { nextEpoch, isCurrent } = useRequestEpoch(effectiveMerchantId);
-  const loadingMoreRef = useRef(false);
+  const appointmentsQuery = useMerchantAppointmentsQuery(
+    liveUserId,
+    effectiveMerchantId,
+    lotTitleMap,
+    Boolean(effectiveMerchantId),
+  );
 
-  useEffect(() => {
-    loadingMoreRef.current = false;
-    setSelectedDrawer(null);
-    setAppointmentsFeed({
-      items: [],
-      nextCursor: null,
-      loading: Boolean(effectiveMerchantId),
-      loadingMore: false,
-      error: null,
-    });
-  }, [effectiveMerchantId]);
+  const appointments = useMemo(() => {
+    const base = flattenInfinitePages(appointmentsQuery.data?.pages);
+    if (Object.keys(localAppointments).length === 0) return base;
+    return base.map((item) => localAppointments[item.id] ?? item);
+  }, [appointmentsQuery.data?.pages, localAppointments]);
 
-  const reloadAppointments = useCallback(async () => {
-    if (!effectiveMerchantId) {
-      return;
-    }
-    const { epoch, signal } = nextEpoch();
-    loadingMoreRef.current = false;
-    setAppointmentsFeed((prev) => ({
-      ...prev,
-      loading: true,
-      loadingMore: false,
-      error: null,
-    }));
-    try {
-      const page = await loadMerchantAppointments(effectiveMerchantId, {
-        lotTitleMap,
-        signal,
-      });
-      if (!isCurrent(epoch)) return;
-      setAppointmentsFeed((prev) => ({
-        ...prev,
-        items: page.items,
-        nextCursor: page.nextCursor,
-        error: null,
-      }));
-    } catch (cause) {
-      if (isAbortError(cause) || !isCurrent(epoch)) return;
-      setAppointmentsFeed((prev) => ({
-        ...prev,
-        items: [],
-        nextCursor: null,
-        error: classifyQueryError(
-          cause,
-          "读取实地看货预约记录失败，请稍后重试",
-        ),
-      }));
-    } finally {
-      if (isCurrent(epoch)) {
-        setAppointmentsFeed((prev) => ({ ...prev, loading: false }));
-      }
-    }
-  }, [effectiveMerchantId, lotTitleMap, nextEpoch, isCurrent]);
-
-  useEffect(() => {
-    void reloadAppointments();
-  }, [reloadAppointments]);
-
-  const handleLoadMoreAppointments = async () => {
-    if (
-      loadingMoreRef.current ||
-      appointmentsFeed.loading ||
-      !appointmentsFeed.nextCursor ||
-      appointmentsFeed.loadingMore ||
-      !effectiveMerchantId
-    ) {
-      return;
-    }
-    const activeMerchant = effectiveMerchantId;
-    const cursor = appointmentsFeed.nextCursor;
-    const { epoch, signal } = nextEpoch();
-    loadingMoreRef.current = true;
-    setAppointmentsFeed((prev) => ({ ...prev, loadingMore: true }));
-    try {
-      const more = await loadMerchantAppointments(activeMerchant, {
-        cursor,
-        lotTitleMap,
-        signal,
-      });
-      if (!isCurrent(epoch)) return;
-      setAppointmentsFeed((prev) => {
-        const seen = new Set(prev.items.map((item) => item.id));
-        return {
-          ...prev,
-          items: [
-            ...prev.items,
-            ...more.items.filter((item) => !seen.has(item.id)),
-          ],
-          nextCursor: more.nextCursor,
-        };
-      });
-    } catch (cause) {
-      if (isAbortError(cause) || !isCurrent(epoch)) return;
-      onNotify(formatMerchantError(cause, "加载更多看货预约失败"), "warning");
-    } finally {
-      if (isCurrent(epoch)) {
-        loadingMoreRef.current = false;
-        setAppointmentsFeed((prev) => ({ ...prev, loadingMore: false }));
-      }
-    }
-  };
-
-  const canReply = hasPermission(access, "merchant.quote.reply");
-  const canReplyAppointment = hasAnyPermission(access, [
-    "merchant.quote.reply",
-    "merchant.clearance.edit",
-  ]);
+  const appointmentsError = useMemo(
+    () =>
+      appointmentsQuery.error
+        ? classifyQueryError(
+            appointmentsQuery.error,
+            "读取实地看货预约记录失败，请稍后重试",
+          )
+        : null,
+    [appointmentsQuery.error],
+  );
 
   const [quoteNowMs, setQuoteNowMs] = useState(() => Date.now());
 
@@ -270,118 +247,156 @@ export function InquiriesPage({
     [quotes, quoteNowMs],
   );
 
-  const counts = computeQuoteCounts(resolvedQuotes);
-  const aptCounts = useMemo(
-    () => computeAppointmentCounts(appointmentsFeed.items),
-    [appointmentsFeed.items],
+  const counts = useMemo(
+    () => computeQuoteCounts(resolvedQuotes),
+    [resolvedQuotes],
   );
-  const filtered = filterQuotes(resolvedQuotes, tab, query);
-  const filteredAppointments = filterAppointments(appointmentsFeed.items, aptTab, query);
+  const aptCounts = useMemo(
+    () => computeAppointmentCounts(appointments),
+    [appointments],
+  );
+  const filtered = useMemo(
+    () => filterQuotes(resolvedQuotes, tab, query),
+    [resolvedQuotes, tab, query],
+  );
+  const filteredAppointments = useMemo(
+    () => filterAppointments(appointments, aptTab, query),
+    [appointments, aptTab, query],
+  );
+
   const selectedQuote =
     selectedDrawer?.kind === "quote"
       ? (resolvedQuotes.find((q) => q.id === selectedDrawer.id) ?? null)
       : null;
   const quoteProduct = useMemo(
-    () => (selectedQuote ? quoteVisualProduct(selectedQuote, products, merchantName) : null),
+    () =>
+      selectedQuote
+        ? quoteVisualProduct(selectedQuote, products, merchantName)
+        : null,
     [selectedQuote, products, merchantName],
   );
   const selectedAppointment =
     selectedDrawer?.kind === "appointment"
-      ? (appointmentsFeed.items.find((i) => i.id === selectedDrawer.id) ?? null)
+      ? (appointments.find((i) => i.id === selectedDrawer.id) ?? null)
       : null;
-  const expiringSoon = countExpiringSoonQuotes(resolvedQuotes, quoteNowMs);
+
+  const expiringSoon = useMemo(
+    () => countExpiringSoonQuotes(resolvedQuotes, quoteNowMs),
+    [resolvedQuotes, quoteNowMs],
+  );
+
+  const quotesLoading =
+    propLoading || (propQuotes === undefined && quotesQuery.isLoading);
+  const appointmentsLoading =
+    appointmentsQuery.isLoading && appointments.length === 0;
+
   const csvDisabled =
     scene === "quotes"
-      ? loading || filtered.length === 0
-      : appointmentsFeed.loading ||
-        Boolean(appointmentsFeed.error) ||
+      ? quotesLoading || filtered.length === 0
+      : appointmentsLoading ||
+        Boolean(appointmentsError) ||
         filteredAppointments.length === 0;
 
   return (
-    <div className="supplier-list-page inquiries-page">
-      <SupplierPageHeading
-        title="客户询盘与看货预约"
-        action={
-          <>
-            {scene === "appointments" && (
-              <button
-                type="button"
-                className="supplier-outline-button"
-                disabled={appointmentsFeed.loading}
-                onClick={() => void reloadAppointments()}
-              >
-                <Icon name="refresh" size={15} />
-                刷新预约
-              </button>
-            )}
-            <button
-              type="button"
-              className="supplier-outline-button"
-              disabled={csvDisabled}
-              onClick={() =>
-                scene === "quotes"
-                  ? exportQuotesCsv(filtered)
-                  : exportAppointmentsCsv(filteredAppointments)
-              }
-            >
-              <Icon name="download" size={15} />
-              {scene === "quotes" ? "导出议价单 CSV" : "导出预约单 CSV"}
-            </button>
-          </>
-        }
-      />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="m-0 text-xl font-semibold text-ink-primary">
+            客户询盘与看货预约
+          </h1>
+          <p className="mt-0.5 mb-0 text-dense text-ink-muted">
+            处理采购商清仓批量议价单与现场实物看货预约，支持快捷折扣报价与接待排期回复
+          </p>
+        </div>
 
-      <div
-        className="inquiries-scene-switch"
-        role="tablist"
-        aria-label="询盘业务切换"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={scene === "quotes"}
-          className={scene === "quotes" ? "is-active" : ""}
-          onClick={() => {
-            setScene("quotes");
-            setSelectedDrawer((prev) =>
-              prev?.kind === "appointment" ? null : prev,
-            );
-          }}
-        >
-          <Icon name="inquiry" size={16} />
-          <span>清仓议价单 ({quotes.length})</span>
-          {counts.WAIT > 0 && (
-            <em className="scene-pending-badge">{counts.WAIT} 待报价</em>
-          )}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={scene === "appointments"}
-          className={scene === "appointments" ? "is-active" : ""}
-          onClick={() => {
-            setScene("appointments");
-            setSelectedDrawer((prev) => (prev?.kind === "quote" ? null : prev));
-          }}
-        >
-          <Icon name="warehouse" size={16} />
-          <span>
-            实地看货预约 (
-            {appointmentsFeed.error ? "—" : appointmentsFeed.items.length})
-          </span>
-          {!appointmentsFeed.error && aptCounts.REQUESTED > 0 && (
-            <em className="scene-pending-badge">
-              {aptCounts.REQUESTED} 待确认
-            </em>
-          )}
-        </button>
+        <Space wrap>
+          <Button
+            icon={<ReloadOutlined />}
+            loading={
+              scene === "quotes"
+                ? quotesQuery.isFetching
+                : appointmentsQuery.isFetching
+            }
+            onClick={() => {
+              if (scene === "quotes") {
+                void quotesQuery.refetch();
+              } else {
+                void appointmentsQuery.refetch();
+              }
+            }}
+          >
+            {scene === "quotes" ? "刷新询盘" : "刷新预约"}
+          </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            disabled={csvDisabled}
+            onClick={() =>
+              scene === "quotes"
+                ? exportQuotesCsv(filtered)
+                : exportAppointmentsCsv(filteredAppointments)
+            }
+          >
+            {scene === "quotes" ? "导出议价单 CSV" : "导出预约单 CSV"}
+          </Button>
+        </Space>
       </div>
+
+      <Tabs
+        activeKey={scene}
+        onChange={(nextKey) => {
+          const nextScene = nextKey as InquiryScene;
+          setScene(nextScene);
+          setSelectedDrawer((prev) =>
+            nextScene === "quotes"
+              ? prev?.kind === "appointment"
+                ? null
+                : prev
+              : prev?.kind === "quote"
+                ? null
+                : prev,
+          );
+        }}
+        items={[
+          {
+            key: "quotes",
+            label: (
+              <Space size={6}>
+                <span>清仓议价单 ({quotes.length})</span>
+                {counts.WAIT > 0 && (
+                  <Tag color="orange" variant="filled" className="m-0 text-2xs">
+                    {counts.WAIT} 待报价
+                  </Tag>
+                )}
+              </Space>
+            ),
+          },
+          {
+            key: "appointments",
+            label: (
+              <Space size={6}>
+                <span>
+                  实地看货预约 ({appointmentsError ? "—" : appointments.length})
+                </span>
+                {!appointmentsError && aptCounts.REQUESTED > 0 && (
+                  <Tag color="orange" variant="filled" className="m-0 text-2xs">
+                    {aptCounts.REQUESTED} 待确认
+                  </Tag>
+                )}
+              </Space>
+            ),
+          },
+        ]}
+      />
 
       {scene === "quotes" ? (
         <QuoteInquiriesPanel
+          liveUserId={liveUserId}
+          merchantId={effectiveMerchantId}
           tab={tab}
           query={query}
-          loading={loading}
+          loading={quotesLoading}
+          hasMore={Boolean(propQuotes === undefined && quotesQuery.hasNextPage)}
+          loadingMore={quotesQuery.isFetchingNextPage}
           counts={counts}
           expiringSoon={expiringSoon}
           filtered={filtered}
@@ -393,20 +408,26 @@ export function InquiriesPage({
           onSelectQuote={(id) =>
             setSelectedDrawer(id ? { kind: "quote", id } : null)
           }
-          onQuoteChange={onQuoteChange}
+          onQuoteChange={(updated) => {
+            setLocalQuotes((prev) => ({ ...prev, [updated.id]: updated }));
+            onQuoteChange?.(updated);
+          }}
+          onLoadMore={() => void quotesQuery.fetchNextPage()}
           onNotify={onNotify}
         />
       ) : (
         <ViewingAppointmentsPanel
+          liveUserId={liveUserId}
+          merchantId={effectiveMerchantId}
           aptTab={aptTab}
           query={query}
-          appointments={appointmentsFeed.items}
+          appointments={appointments}
           filteredAppointments={filteredAppointments}
           aptCounts={aptCounts}
-          nextCursor={appointmentsFeed.nextCursor}
-          loading={appointmentsFeed.loading}
-          loadingMore={appointmentsFeed.loadingMore}
-          error={appointmentsFeed.error}
+          hasMore={Boolean(appointmentsQuery.hasNextPage)}
+          loading={appointmentsLoading}
+          loadingMore={appointmentsQuery.isFetchingNextPage}
+          error={appointmentsError}
           selectedAppointment={selectedAppointment}
           canReply={canReplyAppointment}
           lotTitleMap={lotTitleMap}
@@ -415,14 +436,14 @@ export function InquiriesPage({
           onSelectAppointment={(id) =>
             setSelectedDrawer(id ? { kind: "appointment", id } : null)
           }
-          onReload={reloadAppointments}
-          onLoadMore={handleLoadMoreAppointments}
+          onReload={() => appointmentsQuery.refetch().then(() => undefined)}
+          onLoadMore={() =>
+            appointmentsQuery.fetchNextPage().then(() => undefined)
+          }
           onReplied={(updated) => {
-            setAppointmentsFeed((prev) => ({
+            setLocalAppointments((prev) => ({
               ...prev,
-              items: prev.items.map((item) =>
-                item.id === updated.id ? updated : item,
-              ),
+              [updated.id]: updated,
             }));
           }}
           onNotify={onNotify}

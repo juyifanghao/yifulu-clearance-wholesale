@@ -1,8 +1,9 @@
-import { formatShanghaiDate, formatShanghaiDateTime } from "../../../domain/dateTime";
 import { parseIsoTimestampMs } from "../../../domain/clearanceValidity";
+import { formatShanghaiDate, formatShanghaiDateTime } from "../../../domain/dateTime";
+import { centsToYuanInput, parseYuanToCents } from "../../../domain/money";
+import type { MerchantAppointmentItem } from "../../../queries/merchantQueries";
 import type { Product, Quote } from "../../../types";
 import { downloadCsvFile } from "../../../utils/csv";
-import type { MerchantAppointmentItem } from "../api/merchantClearanceApi";
 
 export type InquiryScene = "quotes" | "appointments";
 export type InquiryTab = "WAIT" | "QUOTED" | "DEAL" | "CLOSED";
@@ -57,7 +58,7 @@ export const quoteStatusTone = (status: Quote["status"]) => {
 
 export const quoteVisualProduct = (
   quote: Quote,
-  products: Product[],
+  products: ReadonlyArray<Product>,
   merchantName?: string,
 ): Product => {
   const matched = products.find(
@@ -87,12 +88,20 @@ export const quoteVisualProduct = (
 export const formatAppointmentTime = (iso: string): string =>
   formatShanghaiDateTime(iso) || "—";
 
-export function computeQuoteCounts(resolvedQuotes: ReadonlyArray<Quote>): Record<InquiryTab, number> {
+export function computeQuoteCounts(
+  resolvedQuotes: ReadonlyArray<Quote>,
+): Record<InquiryTab, number> {
   return {
-    WAIT: resolvedQuotes.filter((q) => tabForQuoteStatus(q.status) === "WAIT").length,
-    QUOTED: resolvedQuotes.filter((q) => tabForQuoteStatus(q.status) === "QUOTED").length,
-    DEAL: resolvedQuotes.filter((q) => tabForQuoteStatus(q.status) === "DEAL").length,
-    CLOSED: resolvedQuotes.filter((q) => tabForQuoteStatus(q.status) === "CLOSED").length,
+    WAIT: resolvedQuotes.filter((q) => tabForQuoteStatus(q.status) === "WAIT")
+      .length,
+    QUOTED: resolvedQuotes.filter(
+      (q) => tabForQuoteStatus(q.status) === "QUOTED",
+    ).length,
+    DEAL: resolvedQuotes.filter((q) => tabForQuoteStatus(q.status) === "DEAL")
+      .length,
+    CLOSED: resolvedQuotes.filter(
+      (q) => tabForQuoteStatus(q.status) === "CLOSED",
+    ).length,
   };
 }
 
@@ -106,7 +115,8 @@ export function computeAppointmentCounts(
     DECLINED: 0,
   };
   for (const apt of appointments) {
-    const meta = APPOINTMENT_STATE_META[apt.state] ?? APPOINTMENT_STATE_META.REQUESTED;
+    const meta =
+      APPOINTMENT_STATE_META[apt.state] ?? APPOINTMENT_STATE_META.REQUESTED;
     res[meta.tab] += 1;
   }
   return res;
@@ -139,7 +149,8 @@ export function filterAppointments(
 ): MerchantAppointmentItem[] {
   const trimmed = query.trim().toLowerCase();
   return appointments.filter((apt) => {
-    const meta = APPOINTMENT_STATE_META[apt.state] ?? APPOINTMENT_STATE_META.REQUESTED;
+    const meta =
+      APPOINTMENT_STATE_META[apt.state] ?? APPOINTMENT_STATE_META.REQUESTED;
     if (aptTab !== "ALL" && meta.tab !== aptTab) return false;
     if (query) {
       const hay = `${apt.id}${apt.lotId}${apt.lotTitle}${apt.buyerDisplay}${apt.message}${apt.reply}`;
@@ -177,7 +188,9 @@ export const exportQuotesCsv = (quotes: ReadonlyArray<Quote>) => {
     quote.buyer,
     quote.product,
     quote.quantity,
-    quote.target > 0 ? quote.target.toFixed(2) : "待议价",
+    quote.target > 0
+      ? centsToYuanInput(parseYuanToCents(quote.target) ?? 0)
+      : "待议价",
     quote.status,
     quote.expires,
   ]);
@@ -198,7 +211,8 @@ export const exportAppointmentsCsv = (
     "商家回复",
   ];
   const rows = items.map((item) => {
-    const meta = APPOINTMENT_STATE_META[item.state] ?? APPOINTMENT_STATE_META.REQUESTED;
+    const meta =
+      APPOINTMENT_STATE_META[item.state] ?? APPOINTMENT_STATE_META.REQUESTED;
     return [
       item.id,
       item.lotId,

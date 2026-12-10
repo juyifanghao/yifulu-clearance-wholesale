@@ -1,12 +1,21 @@
-import { CopyId, EmptyState, Icon, QueryErrorBanner } from "../../../components/ui";
+import { SearchOutlined } from "@ant-design/icons";
+import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  Input,
+  Row,
+  Statistic,
+  Tabs,
+  Tag,
+  type TableProps,
+} from "antd";
+import { ConsoleTableCard } from "../../../components/console/ConsoleTableCard";
+import { CopyId } from "../../../components/primitives";
+import type { MerchantAppointmentItem } from "../../../queries/merchantQueries";
 import type { ToastMessage } from "../../../types";
 import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
-import type { MerchantAppointmentItem } from "../api/merchantClearanceApi";
-import {
-  SupplierKpiStrip,
-  SupplierTableSkeleton,
-  SupplierTabs,
-} from "../shared";
 import { AppointmentReplyDrawer } from "./AppointmentReplyDrawer";
 import {
   APPOINTMENT_STATE_META,
@@ -14,19 +23,30 @@ import {
   formatAppointmentTime,
 } from "./inquiryHelpers";
 
+const APT_TONE_COLOR: Readonly<
+  Record<string, "warning" | "success" | "error" | "default">
+> = {
+  orange: "warning",
+  green: "success",
+  red: "error",
+  gray: "default",
+};
+
 export interface ViewingAppointmentsPanelProps {
+  liveUserId?: string;
+  merchantId?: string;
   aptTab: AppointmentTab;
   query: string;
-  appointments: MerchantAppointmentItem[];
-  filteredAppointments: MerchantAppointmentItem[];
+  appointments: ReadonlyArray<MerchantAppointmentItem>;
+  filteredAppointments: ReadonlyArray<MerchantAppointmentItem>;
   aptCounts: Record<AppointmentTab, number>;
-  nextCursor: string | null;
+  hasMore: boolean;
   loading: boolean;
   loadingMore: boolean;
   error: QueryErrorInfo | null;
   selectedAppointment: MerchantAppointmentItem | null;
   canReply: boolean;
-  lotTitleMap: Map<string, string>;
+  lotTitleMap: ReadonlyMap<string, string>;
   onTabChange: (tab: AppointmentTab) => void;
   onQueryChange: (query: string) => void;
   onSelectAppointment: (id: string | null) => void;
@@ -37,12 +57,14 @@ export interface ViewingAppointmentsPanelProps {
 }
 
 export function ViewingAppointmentsPanel({
+  liveUserId,
+  merchantId,
   aptTab,
   query,
   appointments,
   filteredAppointments,
   aptCounts,
-  nextCursor,
+  hasMore,
   loading,
   loadingMore,
   error,
@@ -57,187 +79,234 @@ export function ViewingAppointmentsPanel({
   onReplied,
   onNotify,
 }: ViewingAppointmentsPanelProps) {
+  const columns: TableProps<MerchantAppointmentItem>["columns"] = [
+    {
+      title: "预约单 / 批次",
+      key: "id",
+      render: (_, apt) => (
+        <div className="space-y-0.5">
+          <CopyId id={apt.id} />
+          <div className="text-caption text-ink-muted">
+            批次 <CopyId id={apt.lotId} />
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "预约清仓商品与备注",
+      key: "lot",
+      render: (_, apt) => (
+        <div className="max-w-xs space-y-0.5">
+          <div className="truncate text-dense font-semibold text-ink-primary">
+            {apt.lotTitle}
+          </div>
+          <div className="truncate text-caption text-ink-muted">
+            {apt.message || "申请现场查验清仓实物"}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "预约客户与电话",
+      dataIndex: "buyerDisplay",
+      key: "buyer",
+      render: (buyer: string) => (
+        <span className="text-dense font-medium text-ink-primary">{buyer}</span>
+      ),
+    },
+    {
+      title: "期望到场时间",
+      key: "requestedAt",
+      render: (_, apt) => (
+        <strong className="text-dense text-ink-primary">
+          {formatAppointmentTime(apt.requestedAt)}
+        </strong>
+      ),
+    },
+    {
+      title: "接待状态",
+      key: "state",
+      render: (_, apt) => {
+        const meta =
+          APPOINTMENT_STATE_META[apt.state] ?? APPOINTMENT_STATE_META.REQUESTED;
+        return (
+          <Tag color={APT_TONE_COLOR[meta.tone] ?? "default"} className="m-0">
+            {meta.label}
+          </Tag>
+        );
+      },
+    },
+    {
+      title: "商家接待回复",
+      key: "reply",
+      render: (_, apt) => (
+        <span className="text-caption text-ink-secondary">
+          {apt.reply || "等待商家确认回复"}
+        </span>
+      ),
+    },
+    {
+      title: "操作",
+      key: "action",
+      fixed: "right",
+      render: (_, apt) => (
+        <Button
+          size="small"
+          type={apt.state === "REQUESTED" ? "primary" : "default"}
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelectAppointment(apt.id);
+          }}
+        >
+          {apt.state === "REQUESTED" ? "回复接待" : "查看详情"}
+        </Button>
+      ),
+    },
+  ];
+
+  const kpis: Array<{
+    key: AppointmentTab;
+    label: string;
+    value: string | number;
+    highlight?: boolean;
+  }> = [
+    {
+      key: "ALL",
+      label: "全部看货预约",
+      value: error ? "—" : aptCounts.ALL,
+    },
+    {
+      key: "REQUESTED",
+      label: "待确认接待",
+      value: error ? "—" : aptCounts.REQUESTED,
+      highlight: !error && aptCounts.REQUESTED > 0,
+    },
+    {
+      key: "CONFIRMED",
+      label: "已确认接待",
+      value: error ? "—" : aptCounts.CONFIRMED,
+    },
+    {
+      key: "DECLINED",
+      label: "已婉拒 / 已改期",
+      value: error ? "—" : aptCounts.DECLINED,
+    },
+  ];
+
   return (
-    <>
-      <SupplierKpiStrip
-        className="inquiry-kpis"
-        items={[
-          {
-            label: "全部看货预约",
-            value: error ? "—" : aptCounts.ALL,
-            active: aptTab === "ALL",
-            onClick: () => onTabChange("ALL"),
-          },
-          {
-            label: "待确认接待",
-            value: error ? "—" : aptCounts.REQUESTED,
-            dot: !error && aptCounts.REQUESTED > 0 ? "orange" : "gray",
-            active: aptTab === "REQUESTED",
-            onClick: () => onTabChange("REQUESTED"),
-          },
-          {
-            label: "已确认接待",
-            value: error ? "—" : aptCounts.CONFIRMED,
-            dot: "green",
-            active: aptTab === "CONFIRMED",
-            onClick: () => onTabChange("CONFIRMED"),
-          },
-          {
-            label: "已婉拒 / 已改期",
-            value: error ? "—" : aptCounts.DECLINED,
-            dot: "gray",
-            active: aptTab === "DECLINED",
-            onClick: () => onTabChange("DECLINED"),
-          },
-        ]}
-      />
-      <div className="inquiry-workspace">
-        <section className="supplier-table-card inquiry-table-card">
-          <SupplierTabs
-            value={aptTab}
-            onChange={onTabChange}
+    <div className="space-y-4">
+      <Row gutter={[12, 12]}>
+        {kpis.map((item) => (
+          <Col xs={12} sm={6} key={item.key}>
+            <Card
+              size="small"
+              hoverable
+              onClick={() => onTabChange(item.key)}
+              className={
+                aptTab === item.key
+                  ? "border-brand-merchant bg-brand-merchant-soft shadow-card"
+                  : "border-line bg-surface shadow-card"
+              }
+            >
+              <Statistic
+                title={
+                  <span className="text-caption text-ink-secondary">
+                    {item.label}
+                  </span>
+                }
+                value={item.value}
+                styles={{
+                  content: {
+                    color: item.highlight ? "#ff5000" : undefined,
+                    fontSize: 22,
+                    fontWeight: 700,
+                  },
+                }}
+              />
+            </Card>
+          </Col>
+        ))}
+      </Row>
+
+      <ConsoleTableCard<MerchantAppointmentItem>
+        header={
+          <Tabs
+            activeKey={aptTab}
+            onChange={(key) => onTabChange(key as AppointmentTab)}
+            className="mb-0"
             items={[
-              { value: "ALL", label: "全部", count: aptCounts.ALL },
-              { value: "REQUESTED", label: "待确认接待", count: aptCounts.REQUESTED },
-              { value: "CONFIRMED", label: "已确认接待", count: aptCounts.CONFIRMED },
-              { value: "DECLINED", label: "已婉拒改期", count: aptCounts.DECLINED },
+              { key: "ALL", label: `全部 (${aptCounts.ALL})` },
+              {
+                key: "REQUESTED",
+                label: `待确认接待 (${aptCounts.REQUESTED})`,
+              },
+              {
+                key: "CONFIRMED",
+                label: `已确认接待 (${aptCounts.CONFIRMED})`,
+              },
+              { key: "DECLINED", label: `已婉拒改期 (${aptCounts.DECLINED})` },
             ]}
           />
-          <div className="inquiry-filter-row">
-            <label className="supplier-search">
-              <Icon name="search" size={17} />
-              <input
-                value={query}
-                onChange={(event) => onQueryChange(event.target.value)}
-                placeholder="搜索清仓物资名称 / 批次号 / 预约客户 / 联系电话 / 备注"
-                aria-label="搜索实地看货预约"
-              />
-            </label>
+        }
+        toolbar={
+          <>
+            <Input
+              allowClear
+              prefix={<SearchOutlined className="text-ink-placeholder" />}
+              value={query}
+              onChange={(event) => onQueryChange(event.target.value)}
+              placeholder="搜索清仓物资名称 / 批次号 / 预约客户 / 联系电话 / 备注"
+              aria-label="搜索实地看货预约"
+              className="w-80"
+            />
             {query && (
-              <button
-                type="button"
-                className="supplier-outline-button"
-                onClick={() => onQueryChange("")}
-              >
+              <Button size="small" onClick={() => onQueryChange("")}>
                 清空搜索
-              </button>
+              </Button>
             )}
-          </div>
-          {error && (
-            <div className="supplier-card-error-pad">
-              <QueryErrorBanner error={error} onRetry={() => void onReload()} />
-            </div>
-          )}
-          {loading ? (
-            <SupplierTableSkeleton rows={5} />
-          ) : error ? null : (
-            <>
-              <div className="supplier-table appointments-table">
-                <div className="supplier-table-head">
-                  <span>预约单 / 批次</span>
-                  <span>预约清仓商品与备注</span>
-                  <span>预约客户与电话</span>
-                  <span>期望到场时间</span>
-                  <span>接待状态</span>
-                  <span>商家接待回复</span>
-                  <span>操作</span>
-                </div>
-                {filteredAppointments.map((apt) => {
-                  const meta =
-                    APPOINTMENT_STATE_META[apt.state] ??
-                    APPOINTMENT_STATE_META.REQUESTED;
-                  return (
-                    <div
-                      className={`supplier-table-row ${
-                        selectedAppointment?.id === apt.id ? "is-selected" : ""
-                      }`}
-                      key={apt.id}
-                      onClick={() => onSelectAppointment(apt.id)}
-                    >
-                      <span>
-                        <CopyId id={apt.id} />
-                        <small>
-                          批次 <CopyId id={apt.lotId} />
-                        </small>
-                      </span>
-                      <span className="inquiry-product">
-                        <b>{apt.lotTitle}</b>
-                        <small>{apt.message || "申请现场查验清仓实物"}</small>
-                      </span>
-                      <span>
-                        <b>{apt.buyerDisplay}</b>
-                      </span>
-                      <span>
-                        <b>{formatAppointmentTime(apt.requestedAt)}</b>
-                      </span>
-                      <span>
-                        <i className={`supplier-status-pill tone-${meta.tone}`}>
-                          {meta.label}
-                        </i>
-                      </span>
-                      <span>
-                        <small>{apt.reply || "等待商家确认回复"}</small>
-                      </span>
-                      <span className="inquiry-row-action">
-                        <button
-                          type="button"
-                          className={
-                            apt.state === "REQUESTED" ? "is-primary" : ""
-                          }
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onSelectAppointment(apt.id);
-                          }}
-                        >
-                          {apt.state === "REQUESTED" ? "回复接待" : "查看详情"}
-                        </button>
-                      </span>
-                    </div>
-                  );
-                })}
-                {filteredAppointments.length === 0 && (
-                  <EmptyState
-                    title="当前没有匹配的实地看货预约"
-                    desc="采购商在清仓商品详情页发起现场看货预约后，将实时同步至此处"
-                  />
-                )}
-              </div>
-              {(appointments.length > 0 || nextCursor) && (
-                <div className="supplier-table-footer">
-                  <div>
-                    <span>已加载 {appointments.length} 条预约记录</span>
-                  </div>
-                  <div className="supplier-pagination">
-                    <span>当前筛选 {filteredAppointments.length} 条</span>
-                    {nextCursor && (
-                      <button
-                        type="button"
-                        className="supplier-outline-button"
-                        disabled={loadingMore}
-                        onClick={() => void onLoadMore()}
-                      >
-                        {loadingMore ? "加载中…" : "加载更多"}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </section>
+          </>
+        }
+        banner={
+          error ? (
+            <Alert
+              type="error"
+              showIcon
+              title="读取实地看货预约记录失败"
+              description={error.message}
+              action={
+                <Button size="small" onClick={() => void onReload()}>
+                  重试
+                </Button>
+              }
+            />
+          ) : undefined
+        }
+        columns={columns}
+        dataSource={error ? [] : filteredAppointments}
+        rowKey="id"
+        loading={loading}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={() => void onLoadMore()}
+        loadedSummary={`已加载 ${appointments.length} 条预约记录（当前筛选 ${filteredAppointments.length} 条）`}
+        loadMoreText="加载更多"
+        emptyTitle="当前没有匹配的实地看货预约"
+        emptyDescription="采购商在清仓商品详情页发起现场看货预约后，将实时同步至此处"
+      />
 
-        {selectedAppointment && (
-          <AppointmentReplyDrawer
-            key={`${selectedAppointment.id}-${selectedAppointment.state}-${selectedAppointment.version}`}
-            appointment={selectedAppointment}
-            canReply={canReply}
-            lotTitleMap={lotTitleMap}
-            onReplied={onReplied}
-            onNotify={onNotify}
-            onClose={() => onSelectAppointment(null)}
-          />
-        )}
-      </div>
-    </>
+      {selectedAppointment && (
+        <AppointmentReplyDrawer
+          key={`${selectedAppointment.id}-${selectedAppointment.state}-${selectedAppointment.version}`}
+          liveUserId={liveUserId}
+          merchantId={merchantId}
+          appointment={selectedAppointment}
+          canReply={canReply}
+          lotTitleMap={lotTitleMap}
+          onReplied={onReplied}
+          onNotify={onNotify}
+          onClose={() => onSelectAppointment(null)}
+        />
+      )}
+    </div>
   );
 }

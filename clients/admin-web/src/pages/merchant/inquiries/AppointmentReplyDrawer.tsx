@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { CopyId, Icon, shortCode } from "../../../components/ui";
-import type { ToastMessage } from "../../../types";
-import { formatMerchantError } from "../merchantApi";
+import { Alert, Button, Descriptions, Drawer, Form, Input, Space, Tag } from "antd";
+import { CopyId } from "../../../components/primitives";
 import {
-  replyMerchantAppointment,
+  formatMerchantClientError,
+  useReplyMerchantAppointmentMutation,
   type MerchantAppointmentItem,
-} from "../api/merchantClearanceApi";
-import { SupplierDrawer } from "../shared";
+} from "../../../queries/merchantQueries";
+import type { ToastMessage } from "../../../types";
+import { shortCode } from "../../../utils/format";
 import {
   APPOINTMENT_ACCEPT_PRESETS,
   APPOINTMENT_DECLINE_PRESETS,
@@ -14,16 +15,29 @@ import {
   formatAppointmentTime,
 } from "./inquiryHelpers";
 
+const APT_TONE_COLOR: Readonly<
+  Record<string, "warning" | "success" | "error" | "default">
+> = {
+  orange: "warning",
+  green: "success",
+  red: "error",
+  gray: "default",
+};
+
 export interface AppointmentReplyDrawerProps {
+  liveUserId?: string;
+  merchantId?: string;
   appointment: MerchantAppointmentItem;
   canReply: boolean;
-  lotTitleMap: Map<string, string>;
+  lotTitleMap: ReadonlyMap<string, string>;
   onReplied: (updated: MerchantAppointmentItem) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
   onClose: () => void;
 }
 
 export function AppointmentReplyDrawer({
+  liveUserId,
+  merchantId,
   appointment,
   canReply,
   lotTitleMap,
@@ -34,9 +48,15 @@ export function AppointmentReplyDrawer({
   const isRequested = appointment.state === "REQUESTED";
   const [replyText, setReplyText] = useState(() => appointment.reply || "");
   const [busyMode, setBusyMode] = useState<"accept" | "decline" | null>(null);
+  const [dirtyConfirmOpen, setDirtyConfirmOpen] = useState(false);
   const [error, setError] = useState("");
-  const submittingRef = useRef(false);
   const mountedRef = useRef(true);
+
+  const effectiveMerchantId = merchantId || appointment.merchantId || "";
+  const replyMutation = useReplyMerchantAppointmentMutation(
+    liveUserId,
+    effectiveMerchantId,
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -49,9 +69,20 @@ export function AppointmentReplyDrawer({
     APPOINTMENT_STATE_META[appointment.state] ??
     APPOINTMENT_STATE_META.REQUESTED;
   const dirty = Boolean(isRequested && replyText.trim().length > 0);
+  const busy = busyMode !== null || replyMutation.isPending;
+
+  const requestClose = () => {
+    if (busy) return;
+    if (dirty && !dirtyConfirmOpen) {
+      setDirtyConfirmOpen(true);
+      return;
+    }
+    setDirtyConfirmOpen(false);
+    onClose();
+  };
 
   const submitReply = async (accept: boolean) => {
-    if (submittingRef.current) return;
+    if (replyMutation.isPending) return;
     if (!canReply) {
       setError("当前岗位无看货预约接待回复权限");
       return;
@@ -62,20 +93,19 @@ export function AppointmentReplyDrawer({
       setError("婉拒或协商改期时请点选或填写说明原因，以便采购商调整行程");
       return;
     }
-    submittingRef.current = true;
     setError("");
     setBusyMode(accept ? "accept" : "decline");
     try {
-      const updated = await replyMerchantAppointment(
-        {
+      const outcome = await replyMutation.submitAsync({
+        payload: {
           appointmentId: appointment.id,
           accept,
           reply: effectiveReply,
         },
         lotTitleMap,
-      );
-      if (!mountedRef.current) return;
-      onReplied(updated);
+      });
+      if (!outcome.executed || !mountedRef.current) return;
+      onReplied(outcome.data);
       onNotify(
         accept ? "已确认接待该场实地看货预约" : "已回复采购商婉拒并建议改期",
         "success",
@@ -83,114 +113,188 @@ export function AppointmentReplyDrawer({
       onClose();
     } catch (cause) {
       if (mountedRef.current) {
-        setError(formatMerchantError(cause, "提交看货预约回复失败"));
+        setError(formatMerchantClientError(cause, "提交看货预约回复失败"));
       }
     } finally {
-      submittingRef.current = false;
       if (mountedRef.current) setBusyMode(null);
     }
   };
 
   return (
-    <SupplierDrawer
-      title={isRequested ? "处理实地看货预约" : "看货预约详情"}
-      subtitle={`#${shortCode(appointment.id)} · ${meta.label}`}
-      dirty={dirty}
-      busy={busyMode !== null}
-      onClose={onClose}
-      className="inquiry-reply-drawer appointment-reply-drawer"
+    <Drawer
+      open
+      size="default"
+      destroyOnHidden
+      onClose={requestClose}
+      title={
+        <div>
+          <div className="text-base font-semibold text-ink-primary">
+            {isRequested ? "处理实地看货预约" : "看货预约详情"}
+          </div>
+          <div className="text-caption font-normal text-ink-muted">
+            #{shortCode(appointment.id)} · {meta.label}
+          </div>
+        </div>
+      }
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <Button disabled={busy} onClick={requestClose}>
+            关闭
+          </Button>
+          {isRequested && (
+            <Space>
+              <Button
+                danger
+                loading={busyMode === "decline"}
+                disabled={!canReply || busy}
+                onClick={() => void submitReply(false)}
+              >
+                {busyMode === "decline" ? "提交中…" : "婉拒改期"}
+              </Button>
+              <Button
+                type="primary"
+                loading={busyMode === "accept"}
+                disabled={!canReply || busy}
+                onClick={() => void submitReply(true)}
+              >
+                {busyMode === "accept" ? "确认中…" : "确认接待"}
+              </Button>
+            </Space>
+          )}
+        </div>
+      }
     >
-      <div className="inquiry-reply-scroll">
-        <dl className="order-info-list">
-          <div>
-            <dt>清仓物资</dt>
-            <dd>
-              <b>{appointment.lotTitle}</b>
-            </dd>
-          </div>
-          <div>
-            <dt>清仓批次号</dt>
-            <dd>
-              <CopyId id={appointment.lotId} />
-            </dd>
-          </div>
-          <div>
-            <dt>预约客户</dt>
-            <dd>{appointment.buyerDisplay}</dd>
-          </div>
-          <div>
-            <dt>期望到场时间</dt>
-            <dd>
-              <b>{formatAppointmentTime(appointment.requestedAt)}</b>
-            </dd>
-          </div>
-          <div>
-            <dt>当前状态</dt>
-            <dd>
-              <i className={`supplier-status-pill tone-${meta.tone}`}>
-                {meta.label}
-              </i>
-            </dd>
-          </div>
-        </dl>
+      <div className="space-y-4">
+        {dirty && dirtyConfirmOpen && (
+          <Alert
+            type="warning"
+            showIcon
+            title="当前填写的预约回复内容尚未提交，确认放弃吗？"
+            action={
+              <Space size={6}>
+                <Button size="small" onClick={() => setDirtyConfirmOpen(false)}>
+                  继续编辑
+                </Button>
+                <Button
+                  size="small"
+                  danger
+                  onClick={() => {
+                    setDirtyConfirmOpen(false);
+                    onClose();
+                  }}
+                >
+                  放弃修改
+                </Button>
+              </Space>
+            }
+          />
+        )}
 
-        <div className="order-section-title">采购商预约留言与联系方式</div>
-        <div className="merchant-reason-box">
-          <p>{appointment.message || "客户申请现场查验清仓实物"}</p>
+        <Descriptions
+          size="small"
+          bordered
+          column={1}
+          items={[
+            {
+              key: "lotTitle",
+              label: "清仓物资",
+              children: <strong>{appointment.lotTitle}</strong>,
+            },
+            {
+              key: "lotId",
+              label: "清仓批次号",
+              children: <CopyId id={appointment.lotId} />,
+            },
+            {
+              key: "buyer",
+              label: "预约客户",
+              children: appointment.buyerDisplay,
+            },
+            {
+              key: "requestedAt",
+              label: "期望到场时间",
+              children: (
+                <strong>{formatAppointmentTime(appointment.requestedAt)}</strong>
+              ),
+            },
+            {
+              key: "state",
+              label: "当前状态",
+              children: (
+                <Tag
+                  color={APT_TONE_COLOR[meta.tone] ?? "default"}
+                  className="m-0"
+                >
+                  {meta.label}
+                </Tag>
+              ),
+            },
+          ]}
+        />
+
+        <div className="space-y-1.5">
+          <div className="text-dense font-semibold text-ink-primary">
+            采购商预约留言与联系方式
+          </div>
+          <div className="rounded-lg border border-line bg-canvas-subtle p-3 text-dense text-ink-secondary">
+            {appointment.message || "客户申请现场查验清仓实物"}
+          </div>
         </div>
 
         {isRequested ? (
-          <div className="inquiry-form-section">
-            <h3>安排现场接待或协商改期</h3>
+          <Form layout="vertical" component="div" className="space-y-3">
+            <div className="text-console font-semibold text-ink-primary">
+              安排现场接待或协商改期
+            </div>
 
-            <div className="preset-chip-section">
-              <small>确认接待常用回复：</small>
-              <div className="quick-pill-bar">
+            <div className="space-y-1.5">
+              <div className="text-caption text-ink-muted">
+                确认接待常用回复：
+              </div>
+              <Space size={[6, 6]} wrap>
                 {APPOINTMENT_ACCEPT_PRESETS.map((preset) => (
-                  <button
-                    type="button"
+                  <Tag
                     key={preset}
-                    className={`quick-pill ${
-                      replyText === preset ? "is-active" : ""
-                    }`}
+                    color={replyText === preset ? "orange" : "default"}
+                    className="m-0 cursor-pointer select-none whitespace-normal py-0.5"
                     onClick={() => {
                       setError("");
                       setReplyText(preset);
                     }}
                   >
                     {preset}
-                  </button>
+                  </Tag>
                 ))}
-              </div>
+              </Space>
             </div>
 
-            <div className="preset-chip-section">
-              <small>婉拒 / 建议改期说明：</small>
-              <div className="quick-pill-bar">
+            <div className="space-y-1.5">
+              <div className="text-caption text-ink-muted">
+                婉拒 / 建议改期说明：
+              </div>
+              <Space size={[6, 6]} wrap>
                 {APPOINTMENT_DECLINE_PRESETS.map((preset) => (
-                  <button
-                    type="button"
+                  <Tag
                     key={preset}
-                    className={`quick-pill is-reject-pill ${
-                      replyText === preset ? "is-active" : ""
-                    }`}
+                    color={replyText === preset ? "error" : "default"}
+                    className="m-0 cursor-pointer select-none whitespace-normal py-0.5"
                     onClick={() => {
                       setError("");
                       setReplyText(preset);
                     }}
                   >
                     {preset}
-                  </button>
+                  </Tag>
                 ))}
-              </div>
+              </Space>
             </div>
 
-            <label className="supplier-form-field">
-              <span>
-                接待指引 / 改期说明（采购商可见） <em>*</em>
-              </span>
-              <textarea
-                className="merchant-textarea"
+            <Form.Item
+              label="接待指引 / 改期说明（采购商可见）"
+              required
+              className="mb-0"
+            >
+              <Input.TextArea
                 rows={3}
                 value={replyText}
                 onChange={(event) => {
@@ -200,55 +304,21 @@ export function AppointmentReplyDrawer({
                 placeholder="点选上方快捷回复，或填写仓库门岗指引、接待人电话及改期建议"
                 aria-label="看货预约回复内容"
               />
-            </label>
-          </div>
+            </Form.Item>
+          </Form>
         ) : (
-          <>
-            <div className="order-section-title">商家回复记录</div>
-            <div className="merchant-reason-box">
-              <p>{appointment.reply || "—"}</p>
+          <div className="space-y-1.5">
+            <div className="text-dense font-semibold text-ink-primary">
+              商家回复记录
             </div>
-          </>
-        )}
-
-        {error && (
-          <div className="supplier-inline-error">
-            <Icon name="alert" size={15} />
-            {error}
+            <div className="rounded-lg border border-line bg-canvas-subtle p-3 text-dense text-ink-secondary">
+              {appointment.reply || "—"}
+            </div>
           </div>
         )}
-      </div>
 
-      <div className="supplier-drawer-footer inquiry-footer">
-        <button
-          type="button"
-          className="supplier-outline-button"
-          disabled={busyMode !== null}
-          onClick={onClose}
-        >
-          关闭
-        </button>
-        {isRequested && (
-          <>
-            <button
-              type="button"
-              className="supplier-outline-button is-danger-outline"
-              disabled={!canReply || busyMode !== null}
-              onClick={() => void submitReply(false)}
-            >
-              {busyMode === "decline" ? "提交中…" : "婉拒改期"}
-            </button>
-            <button
-              type="button"
-              className="supplier-primary-button"
-              disabled={!canReply || busyMode !== null}
-              onClick={() => void submitReply(true)}
-            >
-              {busyMode === "accept" ? "确认中…" : "确认接待"}
-            </button>
-          </>
-        )}
+        {error && <Alert type="error" showIcon title={error} />}
       </div>
-    </SupplierDrawer>
+    </Drawer>
   );
 }

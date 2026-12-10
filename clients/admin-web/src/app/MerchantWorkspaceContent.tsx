@@ -9,31 +9,29 @@ import {
   type AccessContext,
 } from "../domain/accessControl";
 import { pickPreferredMerchant } from "../domain/merchantEntry";
-import { isOrderPaidActive } from "../domain/orderModel";
-import type { PagedResourceKey } from "../hooks/useWorkspaceDatasets";
 import {
   MERCHANT_SELLER_TYPE_META,
+  flattenInfinitePages,
+  flattenMerchantWholesalePages,
   normalizeMerchantSellerType,
   useMerchantDashboardSummaryQuery,
+  useMerchantOrdersQuery,
   useMerchantQualificationQuery,
+  useMerchantStorefrontQuery,
+  useMerchantWholesaleCatalogQuery,
 } from "../queries/merchantQueries";
 import type {
-  AfterSalesItem,
-  DashboardSummary,
   LiveUser,
-  Merchant,
-  Order,
   PlatformSection,
-  Product,
-  ProductStatus,
-  Quote,
   SearchSeed,
   ShopInfo,
   ToastMessage,
   Workspace,
 } from "../types";
-import type { QueryErrorInfo } from "../utils/useRequestEpoch";
-import { createQuickSearchSeed } from "./AppWorkspaceHelpers";
+import {
+  createQuickSearchSeed,
+  resolveWorkspaceIdentity,
+} from "./AppWorkspaceHelpers";
 import {
   ClearanceLotsPage,
   InquiriesPage,
@@ -70,109 +68,94 @@ export interface MerchantWorkspaceContentProps {
   access: AccessContext;
   liveUser: LiveUser | null;
   currentMerchant: LiveUser["merchants"][number] | undefined;
-  merchantId: string;
-  merchantName: string;
-  userName: string;
-  userRoleLabel: string;
-  memberMerchantIds: string[];
-  pendingOrderCount?: number;
-  dashboardWindow: "7d" | "30d";
-  products: Product[];
-  merchantProducts: Product[];
-  enrichedMerchants: Merchant[];
-  orderList: Order[];
-  quoteList: Quote[];
-  afterSalesList: AfterSalesItem[];
-  dashboardSummary: DashboardSummary | null;
-  shopInfo: ShopInfo | null;
-  searchSeed: SearchSeed | null;
-  nextCursors: Partial<Record<PagedResourceKey, string | null>>;
-  loadingMoreKey: PagedResourceKey | null;
-  workspaceLoadError: QueryErrorInfo | null;
   availableWorkspaces: Workspace[];
-  renderDashboardPage?: (
-    onNavigate: (next: PlatformSection) => void,
-  ) => ReactNode;
   onSelectMerchant: (nextMerchantId: string) => void;
   onMerchantResubmitted?: (updatedUser: LiveUser) => void;
   onWorkspaceChange: (next: Workspace) => void;
   onSectionChange: (next: PlatformSection) => void;
-  onDashboardWindowChange: (next: "7d" | "30d") => void;
   onLogout?: () => void;
-  onRetryLoad: () => void;
-  onLoadMoreResource: (key: PagedResourceKey) => void;
-  onRefreshMerchantProducts: () => Promise<void>;
-  onRefreshMerchantAfterSales: () => Promise<void>;
-  onUpdateStatus: (product: Product, status: ProductStatus) => Promise<boolean>;
-  onUpdateQuote: (quote: Quote) => void;
-  onUpdateOrder: (order: Order) => void;
-  onUpdateMerchant: (merchant: Merchant) => void;
-  onUpdateProduct: (product: Product) => void;
-  onReplaceMerchantProducts: (merchantId: string, next: Product[]) => void;
-  onShopSaved: (shop: ShopInfo | null) => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
 /**
  * 商家店铺工作台视图装配与模块权限守卫组件（ConsoleLayout 千牛橙 #ff5000 主题）：
- * - 统一承载多店铺切换器、卖家主体标签、入驻驳回重新提审横幅与轻量 `dashboardSummary` 待办角标；
- * - 核心商品与设置页走 `merchantQueries` TanStack Query 缓存，存量运营页保持 100% 兼容渲染。
+ * - 彻底告别原 `useWorkspaceDatasets` 34+ props 巨石钻取，全部模块通过 `merchantQueries.ts` 按 `(userId, merchantId)` 自主订阅；
+ * - 统一承载多店铺切换器、卖家主体标签、入驻驳回重新提审横幅与轻量 `dashboardSummary` 待办角标。
  */
-export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
-  const {
-    workspaceScopeKey,
-    section,
-    access,
-    liveUser,
-    currentMerchant,
-    merchantId,
-    merchantName,
-    userName,
-    userRoleLabel,
-    memberMerchantIds,
-    dashboardWindow,
-    products,
-    merchantProducts,
-    enrichedMerchants,
-    orderList,
-    quoteList,
-    afterSalesList,
-    dashboardSummary,
-    shopInfo,
-    searchSeed: externalSearchSeed,
-    nextCursors,
-    loadingMoreKey,
-    workspaceLoadError,
-    availableWorkspaces,
-    renderDashboardPage,
-    onSelectMerchant,
-    onMerchantResubmitted,
-    onWorkspaceChange,
-    onSectionChange,
-    onDashboardWindowChange,
-    onLogout,
-    onRetryLoad,
-    onLoadMoreResource,
-    onRefreshMerchantProducts,
-    onRefreshMerchantAfterSales,
-    onUpdateStatus,
-    onUpdateQuote,
-    onUpdateOrder,
-    onUpdateMerchant,
-    onUpdateProduct,
-    onReplaceMerchantProducts,
-    onShopSaved,
-    onNotify,
-  } = props;
-
+export function MerchantWorkspaceContent({
+  workspaceScopeKey,
+  section,
+  access,
+  liveUser,
+  currentMerchant,
+  availableWorkspaces,
+  onSelectMerchant,
+  onMerchantResubmitted,
+  onWorkspaceChange,
+  onSectionChange,
+  onLogout,
+  onNotify,
+}: MerchantWorkspaceContentProps) {
+  const [dashboardWindow, setDashboardWindow] = useState<"7d" | "30d">("7d");
   const [resubmitOpen, setResubmitOpen] = useState(false);
-  const [quickSearchSeed, setQuickSearchSeed] = useState<SearchSeed | null>(null);
-  const searchSeed = quickSearchSeed ?? externalSearchSeed;
+  const [searchSeed, setSearchSeed] = useState<SearchSeed | null>(null);
+  const [quickSearchActivated, setQuickSearchActivated] = useState(false);
+  const [savedShopOverride, setSavedShopOverride] = useState<ShopInfo | null>(
+    null,
+  );
+
+  const merchantId = currentMerchant?.id ?? "m-001";
+  const merchantState = currentMerchant?.state;
+  const merchantOwner = Boolean(currentMerchant?.owner);
+  const isRejected = merchantState === "REJECTED";
+
+  const storefrontQuery = useMerchantStorefrontQuery(
+    liveUser?.id,
+    currentMerchant?.id,
+    {
+      fallbackSellerType: currentMerchant?.sellerType,
+      fallbackName: currentMerchant?.name,
+      merchantState,
+      enabled: Boolean(currentMerchant?.id),
+    },
+  );
+
+  const effectiveShopInfo: ShopInfo | null = useMemo(() => {
+    if (savedShopOverride && savedShopOverride.merchantId === merchantId) {
+      return savedShopOverride;
+    }
+    if (!storefrontQuery.data) return null;
+    return {
+      merchantId: storefrontQuery.data.merchantId,
+      sellerType: storefrontQuery.data.sellerType,
+      shopName: storefrontQuery.data.shopName,
+      logoRef: storefrontQuery.data.logoRef,
+      intro: storefrontQuery.data.intro,
+      servicePhone: storefrontQuery.data.servicePhone,
+      pickupAddress: storefrontQuery.data.pickupAddress,
+      categories: storefrontQuery.data.categories,
+    };
+  }, [merchantId, savedShopOverride, storefrontQuery.data]);
+
+  const identity = useMemo(
+    () =>
+      resolveWorkspaceIdentity({
+        isPlatform: false,
+        liveUser,
+        currentMerchant,
+        shopInfo: effectiveShopInfo,
+      }),
+    [liveUser, currentMerchant, effectiveShopInfo],
+  );
 
   const effectiveSection: PlatformSection =
     section === "finance" ? "dashboard" : section;
 
   const canReadDashboard = canReadWorkspaceResource(access, "dashboard");
+  const canReadProducts = canReadWorkspaceResource(access, "products");
+  const canReadInventory = canReadWorkspaceResource(access, "inventory");
+  const canReadOrders = canReadWorkspaceResource(access, "orders");
+
   const summaryQuery = useMerchantDashboardSummaryQuery(
     liveUser?.id,
     merchantId,
@@ -180,25 +163,13 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
     canReadDashboard,
   );
 
-  const resolvedSummary = useMemo(() => {
-    if (
-      summaryQuery.data?.scope === "merchant" &&
-      (!summaryQuery.data.merchantId || summaryQuery.data.merchantId === merchantId)
-    ) {
-      return summaryQuery.data;
-    }
-    if (
-      dashboardSummary?.scope === "merchant" &&
-      dashboardSummary.merchantId === merchantId
-    ) {
-      return dashboardSummary;
-    }
-    return null;
-  }, [dashboardSummary, merchantId, summaryQuery.data]);
+  const resolvedSummary =
+    summaryQuery.data?.scope === "merchant" &&
+    (!summaryQuery.data.merchantId ||
+      summaryQuery.data.merchantId === merchantId)
+      ? summaryQuery.data
+      : null;
 
-  const merchantState = currentMerchant?.state;
-  const merchantOwner = Boolean(currentMerchant?.owner);
-  const isRejected = merchantState === "REJECTED";
   const qualificationQuery = useMerchantQualificationQuery(
     liveUser?.id,
     currentMerchant?.id,
@@ -206,9 +177,40 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
   );
   const rejectionReason = qualificationQuery.data?.reason ?? "";
 
+  // 仅在用户聚焦顶栏快捷搜索框时按需拉取单页商品与订单数据
+  const quickSearchProductsQuery = useMerchantWholesaleCatalogQuery(
+    liveUser?.id,
+    currentMerchant?.id,
+    {
+      canReadInventory,
+      fallbackMerchantName: identity.merchantName,
+      enabled: Boolean(
+        quickSearchActivated && currentMerchant?.id && canReadProducts,
+      ),
+    },
+  );
+  const quickSearchOrdersQuery = useMerchantOrdersQuery(
+    liveUser?.id,
+    currentMerchant?.id,
+    {
+      merchantName: identity.merchantName,
+      enabled: Boolean(quickSearchActivated && currentMerchant?.id && canReadOrders),
+    },
+  );
+
+  const quickSearchProducts = useMemo(
+    () =>
+      flattenMerchantWholesalePages(quickSearchProductsQuery.data?.pages).items,
+    [quickSearchProductsQuery.data?.pages],
+  );
+  const quickSearchOrders = useMemo(
+    () => flattenInfinitePages(quickSearchOrdersQuery.data?.pages),
+    [quickSearchOrdersQuery.data?.pages],
+  );
+
   const handleQuickSearchSelect = useCallback(
     (target: PlatformSection, keyword: string) => {
-      setQuickSearchSeed(createQuickSearchSeed(target, keyword));
+      setSearchSeed(createQuickSearchSeed(target, keyword));
     },
     [],
   );
@@ -246,41 +248,26 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
       </Card>
     );
   } else if (effectiveSection === "dashboard") {
-    page = renderDashboardPage ? (
-      renderDashboardPage(onNavigate)
-    ) : (
+    page = (
       <MerchantDashboardPage
         liveUserId={liveUser?.id}
         merchantId={merchantId}
-        products={merchantProducts}
-        orders={orderList}
-        quotes={quoteList}
-        afterSales={afterSalesList}
         summary={resolvedSummary}
         access={access}
-        userName={userName}
-        merchantName={merchantName}
-        hasMoreProducts={Boolean(nextCursors.products)}
-        loadingMoreProducts={loadingMoreKey === "products"}
-        onLoadMoreProducts={() => onLoadMoreResource("products")}
+        userName={identity.userName}
+        merchantName={identity.merchantName}
         windowValue={dashboardWindow}
-        onWindowChange={onDashboardWindowChange}
-        onRefresh={onRetryLoad}
+        onWindowChange={setDashboardWindow}
         onNavigate={onNavigate}
       />
     );
   } else if (effectiveSection === "merchants") {
     page = (
       <MerchantsPage
-        merchants={enrichedMerchants}
         access={access}
         liveUserId={liveUser?.id}
-        memberMerchantIds={memberMerchantIds}
+        memberMerchantIds={identity.memberMerchantIds}
         searchSeed={searchSeed}
-        hasMoreMerchants={Boolean(nextCursors.merchants)}
-        loadingMoreMerchants={loadingMoreKey === "merchants"}
-        onLoadMoreMerchants={() => onLoadMoreResource("merchants")}
-        onMerchantUpdated={onUpdateMerchant}
         onNotify={onNotify}
       />
     );
@@ -290,65 +277,58 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
         merchantState={currentMerchant?.state}
-        products={merchantProducts}
         access={access}
-        onRefreshProducts={onRefreshMerchantProducts}
         onNotify={onNotify}
       />
     );
-  } else if (effectiveSection === "wholesale" || effectiveSection === "products") {
+  } else if (
+    effectiveSection === "wholesale" ||
+    effectiveSection === "products"
+  ) {
     page = (
       <OffersPage
         liveUserId={liveUser?.id}
-        products={merchantProducts}
         merchantId={currentMerchant?.id}
-        merchantName={merchantName}
+        merchantName={identity.merchantName}
         merchantState={currentMerchant?.state}
         access={access}
-        onProductsChange={(next) => onReplaceMerchantProducts(merchantId, next)}
-        onRefreshProducts={onRefreshMerchantProducts}
-        onStatus={onUpdateStatus}
         onNotify={onNotify}
       />
     );
   } else if (effectiveSection === "orders") {
     page = (
       <ShippingPage
-        orders={orderList.filter(isOrderPaidActive)}
-        products={products}
+        liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
+        merchantName={identity.merchantName}
+        searchSeed={searchSeed}
         access={access}
-        onOrderChange={onUpdateOrder}
         onNotify={onNotify}
       />
     );
   } else if (effectiveSection === "quotes") {
     page = (
       <InquiriesPage
-        quotes={quoteList}
-        products={products}
+        liveUserId={liveUser?.id}
+        merchantId={currentMerchant?.id}
         access={access}
-        merchantName={merchantName}
-        onQuoteChange={onUpdateQuote}
+        merchantName={identity.merchantName}
         onNotify={onNotify}
       />
     );
   } else if (effectiveSection === "inventory") {
     page = (
       <InventoryPage
-        products={merchantProducts}
+        liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
         access={access}
-        hasMoreProducts={Boolean(nextCursors.products)}
-        loadingMoreProducts={loadingMoreKey === "products"}
-        onLoadMoreProducts={() => onLoadMoreResource("products")}
-        onProductUpdated={onUpdateProduct}
         onNotify={onNotify}
       />
     );
   } else if (effectiveSection === "suppliers") {
     page = (
       <SuppliersPage
+        liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
         access={access}
         onNotify={onNotify}
@@ -357,9 +337,10 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
   } else if (effectiveSection === "aftersales") {
     page = (
       <MerchantAfterSalesPage
+        liveUserId={liveUser?.id}
         merchantId={currentMerchant?.id}
+        merchantState={currentMerchant?.state}
         access={access}
-        onRefreshAfterSales={onRefreshMerchantAfterSales}
         onNotify={onNotify}
       />
     );
@@ -370,7 +351,6 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         isPlatform={false}
         liveUser={liveUser}
         merchantId={currentMerchant?.id}
-        merchants={enrichedMerchants}
         onNotify={onNotify}
       />
     );
@@ -378,12 +358,12 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
     page = (
       <StoreSettingsPage
         merchantId={currentMerchant?.id}
-        merchantName={merchantName}
+        merchantName={identity.merchantName}
         merchantState={currentMerchant?.state}
         liveUser={liveUser}
-        shopInfo={shopInfo}
+        shopInfo={effectiveShopInfo}
         access={access}
-        onShopSaved={onShopSaved}
+        onShopSaved={setSavedShopOverride}
         onNotify={onNotify}
       />
     );
@@ -430,54 +410,38 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
     </Tag>
   ) : undefined;
 
-  const bannerNode =
-    stateNotice || workspaceLoadError ? (
-      <Space orientation="vertical" size={8} className="w-full">
-        {stateNotice && (
-          <Alert
-            type={
-              isRejected || merchantState === "SUSPENDED" ? "error" : "warning"
-            }
-            showIcon
-            title={stateNotice}
-            description={
-              isRejected && (rejectionReason || !merchantOwner) ? (
-                <div className="space-y-1 text-dense">
-                  {rejectionReason && <div>审核意见：{rejectionReason}</div>}
-                  {!merchantOwner && (
-                    <div>请联系店铺主账号修改并重新提交资料</div>
-                  )}
-                </div>
-              ) : undefined
-            }
-            action={
-              isRejected && merchantOwner && currentMerchant?.id ? (
-                <Button
-                  size="small"
-                  danger
-                  onClick={() => setResubmitOpen(true)}
-                >
-                  修改并重新提交资料
-                </Button>
-              ) : undefined
-            }
-          />
-        )}
-        {workspaceLoadError && (
-          <Alert
-            type="warning"
-            showIcon
-            title="店铺工作台数据加载异常"
-            description={workspaceLoadError.message}
-            action={
-              <Button size="small" onClick={onRetryLoad}>
-                重新加载
-              </Button>
-            }
-          />
-        )}
-      </Space>
-    ) : undefined;
+  const bannerNode = stateNotice ? (
+    <Space orientation="vertical" size={8} className="w-full">
+      <Alert
+        type={
+          isRejected || merchantState === "SUSPENDED" ? "error" : "warning"
+        }
+        showIcon
+        title={stateNotice}
+        description={
+          isRejected && (rejectionReason || !merchantOwner) ? (
+            <div className="space-y-1 text-dense">
+              {rejectionReason && <div>审核意见：{rejectionReason}</div>}
+              {!merchantOwner && (
+                <div>请联系店铺主账号修改并重新提交资料</div>
+              )}
+            </div>
+          ) : undefined
+        }
+        action={
+          isRejected && merchantOwner && currentMerchant?.id ? (
+            <Button
+              size="small"
+              danger
+              onClick={() => setResubmitOpen(true)}
+            >
+              修改并重新提交资料
+            </Button>
+          ) : undefined
+        }
+      />
+    </Space>
+  ) : undefined;
 
   return (
     <>
@@ -485,18 +449,19 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         surface="merchant"
         section={effectiveSection}
         access={access}
-        merchantName={merchantName}
-        userName={merchantName || userName}
-        userRoleLabel={userRoleLabel}
+        merchantName={identity.merchantName}
+        userName={identity.merchantName || identity.userName}
+        userRoleLabel={identity.userRoleLabel}
         dashboardSummary={resolvedSummary}
-        products={merchantProducts}
-        orders={orderList}
+        products={quickSearchProducts}
+        orders={quickSearchOrders}
         availableWorkspaces={availableWorkspaces}
         onWorkspaceChange={onWorkspaceChange}
         onSectionChange={(next) => {
           if (next !== "finance") onSectionChange(next);
         }}
         onQuickSearchSelect={handleQuickSearchSelect}
+        onQuickSearchFocus={() => setQuickSearchActivated(true)}
         onLogout={onLogout}
         siderExtra={siderExtra}
         headerExtra={headerExtra}
@@ -511,7 +476,7 @@ export function MerchantWorkspaceContent(props: MerchantWorkspaceContentProps) {
         <MerchantResubmitModal
           open={resubmitOpen}
           merchantId={currentMerchant.id}
-          merchantName={merchantName}
+          merchantName={identity.merchantName}
           onClose={() => setResubmitOpen(false)}
           onApplied={(updatedUser) => {
             setResubmitOpen(false);

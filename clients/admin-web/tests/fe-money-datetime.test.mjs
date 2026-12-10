@@ -182,9 +182,9 @@ test("Issue #134: merchant wholesale catalog and merchant joinedAt map UTC times
   });
 
   const apiSource = new URL("../src/services/api.ts", import.meta.url);
-  const merchantApiSource = new URL("../src/pages/merchant/api/merchantWholesaleApi.ts", import.meta.url);
+  const merchantQueriesSource = new URL("../src/queries/merchantQueries.ts", import.meta.url);
   const { api } = (await runnerImport(fileURLToPath(apiSource), { configFile: false })).module;
-  const { loadMerchantWholesaleCatalog } = (await runnerImport(fileURLToPath(merchantApiSource), { configFile: false })).module;
+  const { fetchMerchantWholesaleCatalogPage } = (await runnerImport(fileURLToPath(merchantQueriesSource), { configFile: false })).module;
 
   const fetchMock = t.mock.method(globalThis, "fetch", async url => {
     const href = String(url);
@@ -270,7 +270,7 @@ test("Issue #134: merchant wholesale catalog and merchant joinedAt map UTC times
   assert.equal(merchantsPage.items.length, 1);
   assert.equal(merchantsPage.items[0].joinedAt, "2026-12-02");
 
-  const catalogPage = await loadMerchantWholesaleCatalog("mer_tz_1");
+  const catalogPage = await fetchMerchantWholesaleCatalogPage({ merchantId: "mer_tz_1" });
   assert.equal(catalogPage.items.length, 2);
   assert.equal(catalogPage.items[0].updatedAt, "2026-12-02 15:00");
   assert.equal(catalogPage.items[1].updatedAt, "2026-12-02 02:00");

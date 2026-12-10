@@ -14,11 +14,6 @@ export const ConsoleLayout = lazy(() =>
 export const PlatformDashboard = lazy(() =>
   import("../pages/Dashboards").then((m) => ({ default: m.PlatformDashboard })),
 );
-export const SupplierShell = lazy(() =>
-  import("../components/SupplierShell").then((m) => ({
-    default: m.SupplierShell,
-  })),
-);
 export const MerchantDashboardPage = lazy(() =>
   import("../pages/merchant/MerchantDashboardPage").then((m) => ({
     default: m.MerchantDashboardPage,
@@ -114,12 +109,18 @@ export const LiveOnboarding = lazy(() =>
   import("../pages/Buyer").then((m) => ({ default: m.LiveOnboarding })),
 );
 
-/** 工作台懒加载占位骨架，保持与原 DOM 结构及类名 100% 一致 */
+/** 工作台懒加载占位骨架（零 Antd 运行时依赖，Tailwind 原语内联样式） */
 export function WorkspaceLoadingFallback() {
   return createElement(
     "div",
-    { className: "live-loading" },
-    createElement("div", { className: "loading-spinner" }),
+    {
+      className:
+        "live-loading flex min-h-screen flex-col items-center justify-center gap-3 bg-canvas-console text-console text-ink-muted",
+    },
+    createElement("div", {
+      className:
+        "loading-spinner h-7 w-7 animate-spin rounded-full border-2 border-line border-t-brand-merchant",
+    }),
     createElement("span", null, "加载中…"),
   );
 }

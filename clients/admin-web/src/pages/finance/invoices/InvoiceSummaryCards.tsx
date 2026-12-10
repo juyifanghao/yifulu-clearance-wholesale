@@ -1,12 +1,66 @@
-import { Descriptions, Space, Tag } from "antd";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { Button, Descriptions, Space, Tag } from "antd";
 import { InvoiceHistory } from "../../../components/InvoiceHistory";
-import { CopyTextButton } from "../../../components/Overlays";
 import { CopyId } from "../../../components/ui";
 import { formatShanghaiDateTime } from "../../../constants/domainLabels";
 import { describeInvoiceSummary } from "../../../domain/invoicePresentation";
 import { formatMoneyFromCents } from "../../../domain/money";
 import { fetchFinanceResource } from "../../../queries/financeQueries";
 import type { PlatformInvoiceItem } from "../../../types";
+import { copyTextToClipboard } from "../../../utils/clipboard";
+
+function CopyTextButton({
+  value,
+  label = "复制",
+}: {
+  value?: string | null;
+  label?: string;
+}) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  if (!value || !value.trim()) return null;
+  const target = value.trim();
+
+  const handleCopy = async (event: MouseEvent<HTMLElement>) => {
+    event.stopPropagation();
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    const ok = await copyTextToClipboard(target);
+    if (!mountedRef.current) return;
+    setState(ok ? "copied" : "failed");
+    timerRef.current = window.setTimeout(
+      () => {
+        if (mountedRef.current) setState("idle");
+        timerRef.current = null;
+      },
+      ok ? 1600 : 2600,
+    );
+  };
+
+  return (
+    <Button
+      size="small"
+      type="link"
+      className="h-auto p-0 text-caption"
+      onClick={(e) => void handleCopy(e)}
+    >
+      {state === "copied"
+        ? "已复制 ✓"
+        : state === "failed"
+          ? "复制受限，请选中复制"
+          : label}
+    </Button>
+  );
+}
 
 export function InvoiceSummaryCards({
   item,

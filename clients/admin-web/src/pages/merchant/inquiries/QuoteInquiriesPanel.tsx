@@ -1,21 +1,42 @@
-import { CopyId, EmptyState, Icon } from "../../../components/ui";
-import type { Product, Quote, ToastMessage } from "../../../types";
+import { SearchOutlined } from "@ant-design/icons";
 import {
-  SupplierKpiStrip,
-  SupplierTableSkeleton,
-  SupplierTabs,
-  price,
-} from "../shared";
+  Button,
+  Card,
+  Col,
+  Input,
+  Row,
+  Statistic,
+  Tabs,
+  Tag,
+  type TableProps,
+} from "antd";
+import { ConsoleTableCard } from "../../../components/console/ConsoleTableCard";
+import { CopyId } from "../../../components/primitives";
+import { formatMoneyYuan } from "../../../domain/money";
+import type { Product, Quote, ToastMessage } from "../../../types";
 import { InquiryReplyDrawer } from "./InquiryReplyDrawer";
 import { type InquiryTab, quoteStatusTone } from "./inquiryHelpers";
 
+const QUOTE_TONE_COLOR: Readonly<
+  Record<string, "warning" | "success" | "processing" | "default">
+> = {
+  orange: "warning",
+  green: "success",
+  blue: "processing",
+  gray: "default",
+};
+
 export interface QuoteInquiriesPanelProps {
+  liveUserId?: string;
+  merchantId?: string;
   tab: InquiryTab;
   query: string;
   loading: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
   counts: Record<InquiryTab, number>;
   expiringSoon: number;
-  filtered: Quote[];
+  filtered: ReadonlyArray<Quote>;
   selected: Quote | null;
   quoteProduct: Product | null;
   canReply: boolean;
@@ -23,13 +44,18 @@ export interface QuoteInquiriesPanelProps {
   onQueryChange: (query: string) => void;
   onSelectQuote: (id: string | null) => void;
   onQuoteChange: (quote: Quote) => void;
+  onLoadMore?: () => void;
   onNotify: (text: string, tone?: ToastMessage["tone"]) => void;
 }
 
 export function QuoteInquiriesPanel({
+  liveUserId,
+  merchantId,
   tab,
   query,
   loading,
+  hasMore = false,
+  loadingMore = false,
   counts,
   expiringSoon,
   filtered,
@@ -40,169 +66,241 @@ export function QuoteInquiriesPanel({
   onQueryChange,
   onSelectQuote,
   onQuoteChange,
+  onLoadMore,
   onNotify,
 }: QuoteInquiriesPanelProps) {
-  return (
-    <>
-      <SupplierKpiStrip
-        className="inquiry-kpis"
-        items={[
-          {
-            label: "待报价询盘",
-            value: counts.WAIT,
-            dot: counts.WAIT > 0 ? "orange" : "gray",
-            active: tab === "WAIT",
-            onClick: () => onTabChange("WAIT"),
-          },
-          {
-            label: "已报价待确认",
-            value: counts.QUOTED,
-            dot: "green",
-            active: tab === "QUOTED",
-            onClick: () => onTabChange("QUOTED"),
-          },
-          {
-            label: "议价已成交",
-            value: counts.DEAL,
-            dot: "blue",
-            active: tab === "DEAL",
-            onClick: () => onTabChange("DEAL"),
-          },
-          {
-            label: "48小时内临期",
-            value: expiringSoon,
-            dot: expiringSoon > 0 ? "red" : "gray",
-            onClick: () => onTabChange(counts.WAIT > 0 ? "WAIT" : "QUOTED"),
-          },
-        ]}
-      />
-      <div className="inquiry-workspace">
-        <section className="supplier-table-card inquiry-table-card">
-          <SupplierTabs
-            value={tab}
-            onChange={onTabChange}
-            items={[
-              { value: "WAIT", label: "待报价", count: counts.WAIT },
-              { value: "QUOTED", label: "已报价", count: counts.QUOTED },
-              { value: "DEAL", label: "已成交", count: counts.DEAL },
-              { value: "CLOSED", label: "已关闭", count: counts.CLOSED },
-            ]}
-          />
-          <div className="inquiry-filter-row">
-            <label className="supplier-search">
-              <Icon name="search" size={17} />
-              <input
-                value={query}
-                onChange={(event) => onQueryChange(event.target.value)}
-                placeholder="实时搜索询价单号 / 采购客户 / 商品 / 议价留言"
-                aria-label="搜索询价"
-              />
-            </label>
-            {query && (
-              <button
-                type="button"
-                className="supplier-outline-button"
-                onClick={() => onQueryChange("")}
-              >
-                清空搜索
-              </button>
-            )}
+  const columns: TableProps<Quote>["columns"] = [
+    {
+      title: "询价编号",
+      key: "id",
+      render: (_, quote) => <CopyId id={quote.id} />,
+    },
+    {
+      title: "采购客户",
+      dataIndex: "buyer",
+      key: "buyer",
+      render: (buyer: string) => (
+        <span className="text-dense font-medium text-ink-primary">{buyer}</span>
+      ),
+    },
+    {
+      title: "商品与议价留言",
+      key: "product",
+      render: (_, quote) => (
+        <div className="max-w-xs space-y-0.5">
+          <div className="truncate text-dense font-semibold text-ink-primary">
+            {quote.product}
           </div>
-          {loading ? (
-            <SupplierTableSkeleton rows={6} />
-          ) : (
-            <div className="supplier-table inquiry-table">
-              <div className="supplier-table-head">
-                <span>询价编号</span>
-                <span>采购客户</span>
-                <span>商品与议价留言</span>
-                <span>采购数量</span>
-                <span>{tab === "WAIT" ? "期望单价" : "报价单价"}</span>
-                <span>状态</span>
-                <span>时间 / 截止</span>
-                <span>操作</span>
-              </div>
-              {filtered.map((quote) => (
-                <div
-                  className={`supplier-table-row ${
-                    selected?.id === quote.id ? "is-selected" : ""
-                  }`}
-                  key={quote.id}
-                  onClick={() => onSelectQuote(quote.id)}
-                >
-                  <span className="inquiry-id">
-                    <CopyId id={quote.id} />
-                  </span>
-                  <span className="inquiry-buyer">{quote.buyer}</span>
-                  <span className="inquiry-product">
-                    <b>{quote.product}</b>
-                    <small>{quote.message || "客户申请批量专享价"}</small>
-                  </span>
-                  <span>
-                    <b>
-                      {quote.quantity.toLocaleString()} {quote.unit ?? "件"}
-                    </b>
-                  </span>
-                  <span className="inquiry-price-col">
-                    <b>{quote.target > 0 ? price(quote.target) : "待议价"}</b>
-                    {quote.target > 0 && (
-                      <small>合计 {price(quote.target * quote.quantity)}</small>
-                    )}
-                  </span>
-                  <span>
-                    <i
-                      className={`supplier-status-pill tone-${quoteStatusTone(
-                        quote.status,
-                      )}`}
-                    >
-                      {quote.status}
-                    </i>
-                  </span>
-                  <span>
-                    <b>{quote.createdAt ?? "近期提交"}</b>
-                    {quote.expires && quote.expires !== "—" && (
-                      <small>截止 {quote.expires}</small>
-                    )}
-                  </span>
-                  <span className="inquiry-row-action">
-                    <button
-                      type="button"
-                      className={quote.status === "待回复" ? "is-primary" : ""}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onSelectQuote(quote.id);
-                      }}
-                    >
-                      {quote.status === "待回复" ? "去报价" : "查看报价"}
-                    </button>
-                  </span>
-                </div>
-              ))}
-              {filtered.length === 0 && (
-                <EmptyState
-                  title="当前没有匹配的询盘"
-                  desc="切换状态标签或修改搜索词查看历史询盘"
-                />
-              )}
+          <div className="truncate text-caption text-ink-muted">
+            {quote.message || "客户申请批量专享价"}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "采购数量",
+      key: "quantity",
+      render: (_, quote) => (
+        <strong className="text-dense text-ink-primary">
+          {quote.quantity.toLocaleString()} {quote.unit ?? "件"}
+        </strong>
+      ),
+    },
+    {
+      title: tab === "WAIT" ? "期望单价" : "报价单价",
+      key: "target",
+      render: (_, quote) => (
+        <div className="space-y-0.5">
+          <strong className="text-console font-semibold text-ink-primary">
+            {quote.target > 0 ? formatMoneyYuan(quote.target) : "待议价"}
+          </strong>
+          {quote.target > 0 && (
+            <div className="text-caption text-ink-muted">
+              合计 {formatMoneyYuan(quote.target * quote.quantity)}
             </div>
           )}
-        </section>
+        </div>
+      ),
+    },
+    {
+      title: "状态",
+      key: "status",
+      render: (_, quote) => {
+        const tone = quoteStatusTone(quote.status);
+        return (
+          <Tag color={QUOTE_TONE_COLOR[tone] ?? "default"} className="m-0">
+            {quote.status}
+          </Tag>
+        );
+      },
+    },
+    {
+      title: "时间 / 截止",
+      key: "time",
+      render: (_, quote) => (
+        <div className="space-y-0.5 text-caption">
+          <div className="text-ink-secondary">
+            {quote.createdAt ?? "近期提交"}
+          </div>
+          {quote.expires && quote.expires !== "—" && (
+            <div className="text-ink-muted">截止 {quote.expires}</div>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "操作",
+      key: "action",
+      fixed: "right",
+      render: (_, quote) => (
+        <Button
+          size="small"
+          type={quote.status === "待回复" ? "primary" : "default"}
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelectQuote(quote.id);
+          }}
+        >
+          {quote.status === "待回复" ? "去报价" : "查看报价"}
+        </Button>
+      ),
+    },
+  ];
 
-        {selected && quoteProduct && (
-          <InquiryReplyDrawer
-            key={`${selected.id}-${selected.status}`}
-            quote={selected}
-            product={quoteProduct}
-            canReply={canReply}
-            onChange={(quote) => {
-              onQuoteChange(quote);
-              if (quote.status === "已报价") onTabChange("QUOTED");
-            }}
-            onNotify={onNotify}
-            onClose={() => onSelectQuote(null)}
+  const kpis: Array<{
+    key: string;
+    label: string;
+    value: number;
+    active: boolean;
+    highlight?: boolean;
+    onClick: () => void;
+  }> = [
+    {
+      key: "WAIT",
+      label: "待报价询盘",
+      value: counts.WAIT,
+      active: tab === "WAIT",
+      highlight: counts.WAIT > 0,
+      onClick: () => onTabChange("WAIT"),
+    },
+    {
+      key: "QUOTED",
+      label: "已报价待确认",
+      value: counts.QUOTED,
+      active: tab === "QUOTED",
+      onClick: () => onTabChange("QUOTED"),
+    },
+    {
+      key: "DEAL",
+      label: "议价已成交",
+      value: counts.DEAL,
+      active: tab === "DEAL",
+      onClick: () => onTabChange("DEAL"),
+    },
+    {
+      key: "EXPIRING",
+      label: "48小时内临期",
+      value: expiringSoon,
+      active: false,
+      highlight: expiringSoon > 0,
+      onClick: () => onTabChange(counts.WAIT > 0 ? "WAIT" : "QUOTED"),
+    },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <Row gutter={[12, 12]}>
+        {kpis.map((item) => (
+          <Col xs={12} sm={6} key={item.key}>
+            <Card
+              size="small"
+              hoverable
+              onClick={item.onClick}
+              className={
+                item.active
+                  ? "border-brand-merchant bg-brand-merchant-soft shadow-card"
+                  : "border-line bg-surface shadow-card"
+              }
+            >
+              <Statistic
+                title={
+                  <span className="text-caption text-ink-secondary">
+                    {item.label}
+                  </span>
+                }
+                value={item.value}
+                styles={{
+                  content: {
+                    color: item.highlight ? "#ff5000" : undefined,
+                    fontSize: 22,
+                    fontWeight: 700,
+                  },
+                }}
+              />
+            </Card>
+          </Col>
+        ))}
+      </Row>
+
+      <ConsoleTableCard<Quote>
+        header={
+          <Tabs
+            activeKey={tab}
+            onChange={(key) => onTabChange(key as InquiryTab)}
+            className="mb-0"
+            items={[
+              { key: "WAIT", label: `待报价 (${counts.WAIT})` },
+              { key: "QUOTED", label: `已报价 (${counts.QUOTED})` },
+              { key: "DEAL", label: `已成交 (${counts.DEAL})` },
+              { key: "CLOSED", label: `已关闭 (${counts.CLOSED})` },
+            ]}
           />
-        )}
-      </div>
-    </>
+        }
+        toolbar={
+          <>
+            <Input
+              allowClear
+              prefix={<SearchOutlined className="text-ink-placeholder" />}
+              value={query}
+              onChange={(event) => onQueryChange(event.target.value)}
+              placeholder="实时搜索询价单号 / 采购客户 / 商品 / 议价留言"
+              aria-label="搜索询价"
+              className="w-80"
+            />
+            {query && (
+              <Button size="small" onClick={() => onQueryChange("")}>
+                清空搜索
+              </Button>
+            )}
+          </>
+        }
+        columns={columns}
+        dataSource={filtered}
+        rowKey="id"
+        loading={loading}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={onLoadMore}
+        emptyTitle="当前没有匹配的询盘"
+        emptyDescription="切换状态标签或修改搜索词查看历史询盘"
+      />
+
+      {selected && quoteProduct && (
+        <InquiryReplyDrawer
+          key={`${selected.id}-${selected.status}`}
+          liveUserId={liveUserId}
+          merchantId={merchantId}
+          quote={selected}
+          product={quoteProduct}
+          canReply={canReply}
+          onChange={(quote) => {
+            onQuoteChange(quote);
+            if (quote.status === "已报价") onTabChange("QUOTED");
+          }}
+          onNotify={onNotify}
+          onClose={() => onSelectQuote(null)}
+        />
+      )}
+    </div>
   );
 }
