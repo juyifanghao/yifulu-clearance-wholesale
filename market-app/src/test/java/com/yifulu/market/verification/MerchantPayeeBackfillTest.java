@@ -5,8 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.cases.ActorAuthorization;
@@ -464,7 +462,7 @@ class MerchantPayeeBackfillTest {
                             tx -> tx.claimOwner("merchantPayee", payeeKey(security, "demo-payee-huanan-merchant"))));
         }
 
-        // 重启后验证：通过真实 HTTP ApiRouter 提交新商家申请并尝试绑定 demo-payee-yifulu-self -> 409 UNIQUE_CLAIM_CONFLICT
+        // 重启后验证：通过原生 Spring MVC（MockMvcApiDriver）提交新商家申请并尝试绑定 demo-payee-yifulu-self -> 409 UNIQUE_CLAIM_CONFLICT
         try (var restarted = new RuntimeWiring(Map.of(
                 "STORE_BACKEND", "mysql-v2",
                 "DATA_DIR", legacyDir.toString(),
@@ -473,12 +471,12 @@ class MerchantPayeeBackfillTest {
             var reviewerReg = restarted.identity.register("rev_http_176", "Reviewer#176Pass!");
             var applicantReg = restarted.identity.register("app_http_176", "Applicant#176Pass!");
 
-            Response grantRes = postCmd(
+            MockMvcApiDriver.ApiResponse grantRes = postCmd(
                     restarted, adminLogin.token(), "platform.roles",
                     new ScalarRequests.RoleChange(reviewerReg.userId(), Set.of("REVIEWER")));
             assertEquals(200, grantRes.status(), bodyText(grantRes));
 
-            Response evRes = postCmd(
+            MockMvcApiDriver.ApiResponse evRes = postCmd(
                     restarted, applicantReg.token(), "evidence.upload",
                     new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"));
             assertEquals(200, evRes.status(), bodyText(evRes));
@@ -487,7 +485,7 @@ class MerchantPayeeBackfillTest {
             @SuppressWarnings("unchecked")
             String qualId = ((Map<String, Object>) evBody.get("data")).get("id").toString();
 
-            Response applyRes = postCmd(
+            MockMvcApiDriver.ApiResponse applyRes = postCmd(
                     restarted, applicantReg.token(), "merchant.apply",
                     new ScalarRequests.MerchantApply("三方冒名收款商行", qualId, Set.of("GENERAL")));
             assertEquals(200, applyRes.status(), bodyText(applyRes));
@@ -496,7 +494,7 @@ class MerchantPayeeBackfillTest {
             @SuppressWarnings("unchecked")
             String newMerchantId = ((Map<String, Object>) applyBody.get("data")).get("id").toString();
 
-            Response reviewConflict = postCmd(
+            MockMvcApiDriver.ApiResponse reviewConflict = postCmd(
                     restarted, reviewerReg.token(), "merchant.review",
                     new Commands.MerchantReview(newMerchantId, true, "通过", "  DEMO-PAYEE-YIFULU-SELF  ", "MERCHANT"));
             assertEquals(409, reviewConflict.status(), bodyText(reviewConflict));
@@ -556,12 +554,12 @@ class MerchantPayeeBackfillTest {
                     new ScalarRequests.RoleChange(reviewerReg.userId(), Set.of("REVIEWER"))).status());
 
             String m1Id = applyViaHttp(rt, codec, app1Reg.token(), "独立合规商行");
-            Response okRes = postCmd(rt, reviewerReg.token(), "merchant.review",
+            MockMvcApiDriver.ApiResponse okRes = postCmd(rt, reviewerReg.token(), "merchant.review",
                     new Commands.MerchantReview(m1Id, true, "通过", "independent-payee-176", "MERCHANT"));
             assertEquals(200, okRes.status(), bodyText(okRes));
 
             String m2Id = applyViaHttp(rt, codec, app2Reg.token(), "冒充冲突收款户商行");
-            Response conflictRes = postCmd(rt, reviewerReg.token(), "merchant.review",
+            MockMvcApiDriver.ApiResponse conflictRes = postCmd(rt, reviewerReg.token(), "merchant.review",
                     new Commands.MerchantReview(m2Id, true, "通过", "demo-payee-yifulu-self", "MERCHANT"));
             assertEquals(409, conflictRes.status(), bodyText(conflictRes));
             assertTrue(bodyText(conflictRes).contains("\"code\":\"UNIQUE_CLAIM_CONFLICT\""), bodyText(conflictRes));
@@ -911,7 +909,7 @@ class MerchantPayeeBackfillTest {
     }
 
     private static String applyViaHttp(RuntimeWiring rt, RecordJsonCodec codec, String token, String legalName) {
-        Response evRes = postCmd(
+        MockMvcApiDriver.ApiResponse evRes = postCmd(
                 rt, token, "evidence.upload",
                 new ScalarRequests.EvidenceUpload("image/png", PNG_BASE64, "QUALIFICATION"));
         assertEquals(200, evRes.status(), bodyText(evRes));
@@ -920,7 +918,7 @@ class MerchantPayeeBackfillTest {
         @SuppressWarnings("unchecked")
         String qualId = ((Map<String, Object>) evBody.get("data")).get("id").toString();
 
-        Response applyRes = postCmd(
+        MockMvcApiDriver.ApiResponse applyRes = postCmd(
                 rt, token, "merchant.apply",
                 new ScalarRequests.MerchantApply(legalName, qualId, Set.of("GENERAL")));
         assertEquals(200, applyRes.status(), bodyText(applyRes));
@@ -1020,20 +1018,12 @@ class MerchantPayeeBackfillTest {
         }
     }
 
-    private static String bodyText(Response response) {
-        return new String(response.body(), StandardCharsets.UTF_8);
+    private static String bodyText(MockMvcApiDriver.ApiResponse response) {
+        return response.bodyText();
     }
 
-    private static Response postCmd(RuntimeWiring rt, String token, String command, Object payload) {
-        var codec = new RecordJsonCodec();
-        return rt.router.handle(new Request(
-                "POST",
-                "/api/commands/" + command,
-                Map.of(),
-                Map.of(
-                        "authorization", "Bearer " + token,
-                        "idempotency-key", "idem-" + UUID.randomUUID()),
-                codec.encode(payload),
-                "127.0.0.1"));
+    private static MockMvcApiDriver.ApiResponse postCmd(RuntimeWiring rt, String token, String command,
+            Object payload) {
+        return MockMvcApiDriver.forRuntime(rt).command(command, token, "idem-" + UUID.randomUUID(), payload);
     }
 }

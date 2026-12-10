@@ -1,10 +1,6 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.ScalarRequests;
-
-import com.yifulu.market.api.Transport.Request;
 import com.yifulu.market.cases.ReadView;
-import com.yifulu.market.trigger.ApiRouter;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static com.yifulu.market.verification.MarketTestWorld.*;
@@ -84,38 +80,37 @@ class PlatformReadContractTest {
         }
     }
 
-    private static ApiRouter router(MarketTestWorld fixture) {
-        return new ApiRouter(fixture.s, fixture.identity, fixture.fulfill, fixture.suppliers, fixture.evidenceCases,
-                fixture.query, fixture.jobs, fixture.commands);
+    private static MockMvcApiDriver router(MarketTestWorld fixture) {
+        return MockMvcApiDriver.of(fixture);
     }
-    private static Request page(String token, String view) {
-        return new Request("GET", "/api/query", Map.of("view", view, "scope", "platform"),
-                Map.of("authorization", "Bearer " + token), "", "local");
+    private record ReadCall(String path, Map<String, String> query, String token) {}
+    private static ReadCall page(String token, String view) {
+        return new ReadCall("/api/query", Map.of("view", view, "scope", "platform"), token);
     }
-    private static Request detail(String token, String view, String id) {
-        return new Request("GET", "/api/resources/" + view + "/" + id, Map.of(),
-                Map.of("authorization", "Bearer " + token), "", "local");
+    private static ReadCall detail(String token, String view, String id) {
+        return new ReadCall("/api/resources/" + view + "/" + id, Map.of(), token);
     }
-    private static Map<?, ?> firstRow(MarketTestWorld fixture, ApiRouter router, String token, String view,
+    private static Map<?, ?> firstRow(MarketTestWorld fixture, MockMvcApiDriver api, String token, String view,
             Set<String> fields) {
-        var result = ok(fixture, router, page(token, view));
+        var result = ok(fixture, api, page(token, view));
         var items = assertInstanceOf(List.class, result.get("items"));
         assertFalse(items.isEmpty(), view);
         for (Object item : items)
             assertEquals(fields, assertInstanceOf(Map.class, item).keySet(), view);
         return (Map<?, ?>) items.get(0);
     }
-    private static Map<?, ?> ok(MarketTestWorld fixture, ApiRouter router, Request request) {
-        return assertInstanceOf(Map.class, envelope(fixture, router, request, 200).get("data"));
+    private static Map<?, ?> ok(MarketTestWorld fixture, MockMvcApiDriver api, ReadCall request) {
+        return assertInstanceOf(Map.class, envelope(fixture, api, request, 200).get("data"));
     }
-    private static void denied(MarketTestWorld fixture, ApiRouter router, Request request, int status, String code) {
-        var response = envelope(fixture, router, request, status);
+    private static void denied(MarketTestWorld fixture, MockMvcApiDriver api, ReadCall request, int status,
+            String code) {
+        var response = envelope(fixture, api, request, status);
         assertEquals(code, response.get("code"), request.path());
         assertFalse(response.containsKey("data"), request.path());
     }
-    private static Map<?, ?> envelope(MarketTestWorld fixture, ApiRouter router, Request request, int status) {
-        var response = router.handle(request);
+    private static Map<?, ?> envelope(MarketTestWorld fixture, MockMvcApiDriver api, ReadCall request, int status) {
+        var response = api.get(request.path(), request.query(), request.token());
         assertEquals(status, response.status(), request.path() + " " + request.query());
-        return assertInstanceOf(Map.class, fixture.json.parse(new String(response.body(), StandardCharsets.UTF_8)));
+        return assertInstanceOf(Map.class, fixture.json.parse(response.bodyText()));
     }
 }

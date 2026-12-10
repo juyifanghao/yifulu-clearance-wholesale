@@ -41,7 +41,6 @@ FULL_TRIGGER_PREFIXES = (
 
 JAVA_PREFIXES = (
     "market-",
-    "verification/java/",
     "docs/api/",
     "tools/generate_client_contracts.py",
 )

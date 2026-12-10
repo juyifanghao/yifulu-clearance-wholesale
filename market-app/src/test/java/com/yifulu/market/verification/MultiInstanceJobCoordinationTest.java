@@ -303,7 +303,7 @@ class MultiInstanceJobCoordinationTest {
     }
 
     private static WechatPayPort idleWechatPort() {
-        return new WechatVerification.FakePort();
+        return new FakeWechatPayPort();
     }
 
     @Test

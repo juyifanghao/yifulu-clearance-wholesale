@@ -117,7 +117,7 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
         p = normalize_path(raw)
         if not p:
             continue
-        if p.startswith("market-") or p == "pom.xml" or p.startswith("verification/java/"):
+        if p.startswith("market-") or p == "pom.xml":
             java = True
             for mod in MAVEN_MODULES:
                 if p == mod or p.startswith(f"{mod}/"):
@@ -125,7 +125,6 @@ def classify_changes(paths: Sequence[str]) -> ChangeScope:
         if (
             p.startswith("market-api/")
             or p.startswith("market-trigger/")
-            or p.startswith("verification/java/")
             or p.startswith("docs/api/")
             or p == "tools/generate_client_contracts.py"
         ):

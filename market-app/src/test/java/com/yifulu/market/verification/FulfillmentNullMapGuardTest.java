@@ -1,7 +1,5 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.api.Transport.Request;
-import com.yifulu.market.api.Transport.Response;
 import com.yifulu.market.api.dto.ScalarRequests;
 import com.yifulu.market.cases.Commands;
 import com.yifulu.market.domain.aftersales.service.RefundTargetPolicy;
@@ -12,9 +10,7 @@ import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.domain.wholesale.model.aggregate.WholesaleOffer;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.types.BusinessException;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -43,29 +39,27 @@ class FulfillmentNullMapGuardTest {
         return token;
     }
 
-    private static Map<?, ?> parseJson(MarketTestWorld f, Response response) {
-        return (Map<?, ?>) f.json.parse(new String(response.body(), StandardCharsets.UTF_8));
+    private static Map<?, ?> parseJson(MarketTestWorld f, MockMvcApiDriver.ApiResponse response) {
+        return (Map<?, ?>) f.json.parse(response.bodyText());
     }
 
-    private static Response postRawCommand(ApiRouter router, String command, String key, String token, String rawJson) {
-        var headers = new LinkedHashMap<String, String>();
-        headers.put("authorization", "Bearer " + token);
-        headers.put("idempotency-key", key);
-        return router.handle(new Request("POST", "/api/commands/" + command, Map.of(), headers, rawJson, "local"));
+    private static MockMvcApiDriver.ApiResponse postRawCommand(MockMvcApiDriver api, String command, String key,
+            String token, String rawJson) {
+        return api.command(command, token, key, rawJson);
     }
 
-    private static void assertRejected422(MarketTestWorld f, Response response, String expectedCode) {
-        String bodyText = new String(response.body(), StandardCharsets.UTF_8);
+    private static void assertRejected422(MarketTestWorld f, MockMvcApiDriver.ApiResponse response,
+            String expectedCode) {
+        String bodyText = response.bodyText();
         assertEquals(422, response.status(), () -> "Expected 422 " + expectedCode + ", got: " + bodyText);
         var envelope = parseJson(f, response);
         assertEquals(expectedCode, envelope.get("code"), () -> "Unexpected error code in: " + bodyText);
         assertEquals("REJECTED", envelope.get("txOutcome"), () -> "Expected txOutcome=REJECTED in: " + bodyText);
     }
 
-    private static void assertNoReceipt(MarketTestWorld f, ApiRouter router, String token, String command, String key) {
-        var receiptResp = router.handle(new Request("GET", "/api/command-receipts",
-                Map.of("command", command, "key", key),
-                Map.of("authorization", "Bearer " + token), "", "local"));
+    private static void assertNoReceipt(MarketTestWorld f, MockMvcApiDriver api, String token, String command,
+            String key) {
+        var receiptResp = api.get("/api/command-receipts", Map.of("command", command, "key", key), token);
         assertEquals(200, receiptResp.status());
         var data = (Map<?, ?>) parseJson(f, receiptResp).get("data");
         assertEquals("NOT_FOUND", data.get("status"));
@@ -156,8 +150,7 @@ class FulfillmentNullMapGuardTest {
     @Test
     void httpShipmentReceiveRejectsOmittedNullEmptyAndNullValueMapsWith422AndRejectedOutcome() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             String buyerToken = issueToken(f, BUYER);
 
             var offer = f.offer(1, 1, 20);
@@ -224,8 +217,7 @@ class FulfillmentNullMapGuardTest {
     @Test
     void httpShipmentCreateRejectsOmittedNullEmptyAndNullValueMapsWith422AndRejectedOutcome() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             String sellerToken = issueToken(f, SELLER);
 
             var offer = f.offer(1, 1, 20);
@@ -308,8 +300,7 @@ class FulfillmentNullMapGuardTest {
     @Test
     void siblingDropshipAndAfterSalesCommandsRejectNullEmptyAndNullValueMapsCleanly() {
         try (var f = new MarketTestWorld()) {
-            var router = new ApiRouter(f.s, f.identity, f.fulfill, f.suppliers, f.evidenceCases, f.query, f.jobs,
-                    f.commands);
+            var router = MockMvcApiDriver.of(f);
             String buyerToken = issueToken(f, BUYER);
 
             // Set up supplier dropship order
@@ -362,16 +353,14 @@ class FulfillmentNullMapGuardTest {
                             + "\",\"externalShipmentNo\":\"EXT-2\",\"quantities\":null,\"carrier\":\"顺丰\",\"trackingNo\":\"SF4002\"}",
                     "{\"dispatchId\":\"" + dispatch.id()
                             + "\",\"externalShipmentNo\":\"EXT-3\",\"quantities\":{},\"carrier\":\"顺丰\",\"trackingNo\":\"SF4003\"}")) {
-                var resp = router.handle(new Request("POST", "/api/supplier-api/shipments", Map.of(), apiHeaders,
-                        body, "local"));
+                var resp = router.post("/api/supplier-api/shipments", apiHeaders, body);
                 assertEquals(422, resp.status());
                 assertEquals("EMPTY_SHIPMENT", parseJson(f, resp).get("code"));
             }
-            var apiNullValResp = router.handle(new Request("POST", "/api/supplier-api/shipments", Map.of(), apiHeaders,
+            var apiNullValResp = router.post("/api/supplier-api/shipments", apiHeaders,
                     "{\"dispatchId\":\"" + dispatch.id()
                             + "\",\"externalShipmentNo\":\"EXT-4\",\"quantities\":{\"" + lineId
-                            + "\":null},\"carrier\":\"顺丰\",\"trackingNo\":\"SF4004\"}",
-                    "local"));
+                            + "\":null},\"carrier\":\"顺丰\",\"trackingNo\":\"SF4004\"}");
             assertEquals(422, apiNullValResp.status());
             assertEquals("INVALID_QUANTITY", parseJson(f, apiNullValResp).get("code"));
 

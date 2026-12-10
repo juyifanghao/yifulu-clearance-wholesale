@@ -37,7 +37,7 @@ import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentR
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
-import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.types.BusinessException;
 import java.time.Clock;
 import java.time.Instant;
@@ -289,9 +289,9 @@ class Phase3FinalP1DefectsTest {
                     BusinessException.class,
                     () -> codec.decode("{\"" + sneakyField + "\":1}", ScalarRequests.OrderId.class));
             assertTrue(ex.code().startsWith("UNKNOWN_FIELD_"));
-            assertEquals(422, ApiRouter.httpStatus(ex.code()),
+            assertEquals(422, HttpStatusMapper.httpStatus(ex.code()),
                     "Unknown client JSON field '" + sneakyField + "' must map to HTTP 422, never spoof "
-                            + ApiRouter.httpStatus(ex.code()));
+                            + HttpStatusMapper.httpStatus(ex.code()));
         }
 
         String hugeDirtyKey = "bad field\nwith spaces/" + "X".repeat(200) + "_NOT_CONFIGURED";
@@ -299,7 +299,7 @@ class Phase3FinalP1DefectsTest {
                 BusinessException.class,
                 () -> codec.decode("{\"" + hugeDirtyKey.replace("\n", "\\n") + "\":1}", ScalarRequests.OrderId.class));
         assertEquals("UNKNOWN_FIELD", dirtyEx.code());
-        assertEquals(422, ApiRouter.httpStatus(dirtyEx.code()));
+        assertEquals(422, HttpStatusMapper.httpStatus(dirtyEx.code()));
     }
 
     @Test
