@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -44,19 +45,27 @@ final class WechatCompensationJob {
     Map<String, Integer> sweep() {
         if (!sweepLock.tryLock())
             return Map.of("checked", 0, "failures", 0, "abnormalRefunds", 0);
+        var checked = new AtomicInteger();
+        var failures = new AtomicInteger();
         try {
             return leaseCoordinator.tryRunWithLease(
                     LEASE_WECHAT_SWEEP,
                     leaseTtl,
-                    this::reconcileDue,
+                    () -> reconcileDue(checked, failures),
                     () -> Map.of("checked", 0, "failures", 0, "abnormalRefunds", 0));
+        } catch (LeaseLostException lost) {
+            runtime.log().warn("job.wechat_reconcile.lease_lost", Map.of(
+                    "lease", lost.leaseName(),
+                    "holder", lost.holderToken(),
+                    "checkedBeforeLoss", checked.get(),
+                    "failuresBeforeLoss", failures.get()));
+            return Map.of("checked", checked.get(), "failures", failures.get(), "abnormalRefunds", 0);
         } finally {
             sweepLock.unlock();
         }
     }
 
-    private Map<String, Integer> reconcileDue() {
-        int checked = 0, failures = 0;
+    private Map<String, Integer> reconcileDue(AtomicInteger checked, AtomicInteger failures) {
         var payments = JobScan.due(runtime.uow(), PaymentOrder.class, PaymentOrderState.PENDING.name(), runtime.now(),
                 ignored -> java.time.Instant.EPOCH, 20, 20);
         for (var payment : payments) {
@@ -65,8 +74,10 @@ final class WechatCompensationJob {
                 if (payment.channelEnum() == PaymentChannel.WECHAT
                         && port.configured(payment.merchantId(), payment.payeeRef())) {
                     reconcilePayment.accept(payment);
-                    checked++;
+                    checked.incrementAndGet();
                 }
+            } catch (LeaseLostException lost) {
+                throw lost;
             } catch (RuntimeException error) {
                 runtime.log().error(
                         "job.wechat_reconcile.payment_failed",
@@ -75,7 +86,7 @@ final class WechatCompensationJob {
                                 "orderId", payment.orderId(),
                                 "merchantId", payment.merchantId()),
                         error);
-                failures++;
+                failures.incrementAndGet();
             }
         }
         for (RefundOrderState state : List.of(RefundOrderState.EXECUTING, RefundOrderState.UNKNOWN)) {
@@ -89,7 +100,9 @@ final class WechatCompensationJob {
                             || !port.configured(payment.merchantId(), payment.payeeRef()))
                         continue;
                     reconcileRefund.accept(refund, payment);
-                    checked++;
+                    checked.incrementAndGet();
+                } catch (LeaseLostException lost) {
+                    throw lost;
                 } catch (RuntimeException error) {
                     runtime.log().error(
                             "job.wechat_reconcile.refund_failed",
@@ -99,14 +112,14 @@ final class WechatCompensationJob {
                                     "paymentId", refund.paymentId(),
                                     "merchantId", refund.merchantId()),
                             error);
-                    failures++;
+                    failures.incrementAndGet();
                 }
             }
         }
         int abnormalRefunds = countAbnormal();
         if (abnormalRefunds > 0)
             runtime.log().warn("wechat.refund.abnormal_pending", Map.of("abnormalRefunds", abnormalRefunds));
-        return Map.of("checked", checked, "failures", failures, "abnormalRefunds", abnormalRefunds);
+        return Map.of("checked", checked.get(), "failures", failures.get(), "abnormalRefunds", abnormalRefunds);
     }
     private int countAbnormal() {
         return runtime.uow().readOnly(tx -> {

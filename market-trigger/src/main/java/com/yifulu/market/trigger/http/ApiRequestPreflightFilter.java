@@ -30,7 +30,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * {@code /api/**} 原生请求预检与命令事务作用域过滤器：
  * <ol>
- *   <li>在任何请求体字节读取前执行 {@code Content-Length} 三档上限校验（默认 256KB、对账 2MB、上传 4MB）、
+ *   <li>在任何请求体字节读取前执行公开入口（{@code /api/auth/**}、{@code /api/supplier-api/**}）可信 IP 前置限流、
+ *       {@code Content-Length} 三档上限校验（默认 256KB、对账 2MB、上传 4MB）、
  *       上传/对账前置 Bearer 鉴权/RBAC/限流与查询参数重复键校验；任一预检拒绝均返回 {@code Connection: close} 且零字节触碰流。</li>
  *   <li>将通过预检的有界请求体封装为 {@link BoundedHttpServletRequestWrapper} 传递给 {@code DispatcherServlet}，
  *       并写入 {@link RequestContext}（{@code requestId}/{@code clientIp}/{@code actor}/{@code preflightVerified}）。</li>
@@ -80,6 +81,18 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
         RequestContext.setClientIp(request, clientIp);
         RequestContext.setStartNanos(request, startNanos);
         RequestContext.setCommandEndpoint(request, commandWrite);
+
+        if (HttpStatusMapper.isAuthRoute(path)) {
+            if (!preflightAuthRateLimit(request, response, method, path, clientIp, requestId, commandWrite,
+                    startNanos)) {
+                return;
+            }
+        } else if (HttpStatusMapper.isSupplierApiRoute(path)) {
+            if (!preflightSupplierApiRateLimit(request, response, method, path, headers, clientIp, requestId,
+                    commandWrite, startNanos)) {
+                return;
+            }
+        }
 
         int maxBytes = HttpStatusMapper.maxBodyBytes(method, path);
         if (!validateDeclaredContentLength(request, response, method, path, headers, requestId, commandWrite,
@@ -170,6 +183,59 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
             return false;
         }
         return true;
+    }
+
+    private boolean preflightAuthRateLimit(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            String method,
+            String path,
+            String clientIp,
+            String requestId,
+            boolean commandWrite,
+            long startNanos) throws IOException {
+        try {
+            rateLimiters.acquireAuthIp(clientIp);
+            RequestContext.setPreflightVerified(request, true);
+            return true;
+        } catch (BusinessException failure) {
+            logBusinessRejection(failure, method, path, requestId, "anonymous", startNanos);
+            writeRejected(response, HttpStatusMapper.httpStatus(failure), failure.code(), requestId, commandWrite);
+            return false;
+        } catch (RuntimeException unexpected) {
+            String code = TransportErrorCode.INTERNAL_ERROR.code();
+            runtime.log().error("http.internal_error",
+                    requestFields(requestId, method, path, "anonymous", 500, code, startNanos), unexpected);
+            writeRejected(response, 500, code, requestId, commandWrite);
+            return false;
+        }
+    }
+
+    private boolean preflightSupplierApiRateLimit(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            String method,
+            String path,
+            Map<String, String> headers,
+            String clientIp,
+            String requestId,
+            boolean commandWrite,
+            long startNanos) throws IOException {
+        try {
+            rateLimiters.acquireSupplierShipIngress(clientIp, headers.get("x-supplier-id"));
+            RequestContext.setPreflightVerified(request, true);
+            return true;
+        } catch (BusinessException failure) {
+            logBusinessRejection(failure, method, path, requestId, "anonymous", startNanos);
+            writeRejected(response, HttpStatusMapper.httpStatus(failure), failure.code(), requestId, commandWrite);
+            return false;
+        } catch (RuntimeException unexpected) {
+            String code = TransportErrorCode.INTERNAL_ERROR.code();
+            runtime.log().error("http.internal_error",
+                    requestFields(requestId, method, path, "anonymous", 500, code, startNanos), unexpected);
+            writeRejected(response, 500, code, requestId, commandWrite);
+            return false;
+        }
     }
 
     private boolean preflightUpload(

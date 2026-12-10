@@ -36,7 +36,7 @@ public class AuthController {
             @RequestBody DedicatedRequests.Credentials credentials,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             HttpServletRequest request) {
-        String ipKey = rateLimiters.acquireAuthIp(RequestContext.resolveClientIp(request));
+        String ipKey = acquireOrNormalizeAuthIp(request);
         if (!runtime.settings().pcStorefrontEnabled()) {
             String bearer = authorization != null && authorization.startsWith("Bearer ")
                     ? authorization.substring(7).strip()
@@ -51,7 +51,7 @@ public class AuthController {
     @PostMapping("/login")
     public ReadResponses.LoginResult login(
             @RequestBody DedicatedRequests.Credentials credentials, HttpServletRequest request) {
-        String ipKey = rateLimiters.acquireAuthIp(RequestContext.resolveClientIp(request));
+        String ipKey = acquireOrNormalizeAuthIp(request);
         String normalizedLogin = ApiRateLimiters.normalizeLoginKey(credentials.login());
         rateLimiters.acquireAuthAccount(ipKey, normalizedLogin);
         var result = rateLimiters.executeAuthLoginProtected(
@@ -62,14 +62,21 @@ public class AuthController {
     @PostMapping("/wechat")
     public ReadResponses.LoginResult wechatLogin(
             @RequestBody DedicatedRequests.WechatCode wechatCode, HttpServletRequest request) {
-        rateLimiters.acquireAuthIp(RequestContext.resolveClientIp(request));
+        acquireOrNormalizeAuthIp(request);
         return ReadModelMapper.from(identity.wechat(wechatCode.code()));
     }
 
     @PostMapping("/logout")
     public LogoutResponseDTO logout(HttpServletRequest request) {
-        rateLimiters.acquireAuthIp(RequestContext.resolveClientIp(request));
+        acquireOrNormalizeAuthIp(request);
         identity.logout(RequestContext.extractBearerToken(request));
         return new LogoutResponseDTO(true);
+    }
+
+    private String acquireOrNormalizeAuthIp(HttpServletRequest request) {
+        String clientIp = RequestContext.resolveClientIp(request);
+        return RequestContext.isPreflightVerified(request)
+                ? ApiRateLimiters.normalizeIpKey(clientIp)
+                : rateLimiters.acquireAuthIp(clientIp);
     }
 }

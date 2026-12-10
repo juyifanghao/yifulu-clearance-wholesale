@@ -75,7 +75,9 @@ public final class JobLeaseCoordinator {
             return JobProgress.call(action, () -> renewIfDue(
                     leaseName, holderToken, ttl, renewInterval, nextRenewAt, leaseLost));
         } finally {
-            releaseIfOwned(leaseName, holderToken);
+            if (!leaseLost.get()) {
+                releaseIfOwned(leaseName, holderToken);
+            }
         }
     }
 
@@ -170,20 +172,25 @@ public final class JobLeaseCoordinator {
             AtomicReference<Instant> nextRenewAt,
             AtomicBoolean leaseLost) {
         if (leaseLost.get()) {
-            return;
+            throw new LeaseLostException(leaseName, holderToken);
         }
         Instant now = runtime.now();
         if (now.isBefore(nextRenewAt.get())) {
             return;
         }
+        boolean renewed;
         try {
-            if (renewIfOwned(leaseName, holderToken, ttl)) {
-                nextRenewAt.set(runtime.now().plus(renewInterval));
-            } else {
-                leaseLost.set(true);
-            }
+            renewed = renewIfOwned(leaseName, holderToken, ttl);
         } catch (RuntimeException renewFailure) {
             runtime.log().warn("job.lease.renew_failed", Map.of("lease", leaseName), renewFailure);
+            return;
+        }
+        if (renewed) {
+            nextRenewAt.set(runtime.now().plus(renewInterval));
+        } else {
+            leaseLost.set(true);
+            runtime.log().warn("job.lease.lost", Map.of("lease", leaseName, "holder", holderToken));
+            throw new LeaseLostException(leaseName, holderToken);
         }
     }
 

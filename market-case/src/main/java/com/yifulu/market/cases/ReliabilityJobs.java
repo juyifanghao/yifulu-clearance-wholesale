@@ -25,6 +25,7 @@ import com.yifulu.market.domain.trade.model.valobj.TradeOrderState;
 import com.yifulu.market.types.BusinessException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 /** 可信调度器入口，不接受客户端操作者伪造。持久化本地通知，不冒充已集成 MQ。 */
 public final class ReliabilityJobs {
@@ -104,10 +105,20 @@ public final class ReliabilityJobs {
     }
 
     public synchronized int dispatch() {
-        return leaseCoordinator.tryRunWithLease(LEASE_DISPATCH, leaseTtl, this::dispatchUnderLease, () -> 0);
+        var delivered = new AtomicInteger();
+        try {
+            return leaseCoordinator.tryRunWithLease(
+                    LEASE_DISPATCH, leaseTtl, () -> dispatchUnderLease(delivered), () -> 0);
+        } catch (LeaseLostException lost) {
+            runtime.log().warn("job.dispatch.lease_lost", Map.of(
+                    "lease", lost.leaseName(),
+                    "holder", lost.holderToken(),
+                    "deliveredBeforeLoss", delivered.get()));
+            return delivered.get();
+        }
     }
 
-    private int dispatchUnderLease() {
+    private int dispatchUnderLease(AtomicInteger delivered) {
         var now = runtime.now();
         var ids = new ArrayList<String>();
         for (OutboxEventState state : List.of(OutboxEventState.NEW, OutboxEventState.DEAD)) {
@@ -116,7 +127,6 @@ public final class ReliabilityJobs {
                     state.isNew() ? 100 : 10, 500);
             rows.forEach(row -> ids.add(row.id()));
         }
-        int delivered = 0;
         for (String id : ids) {
             JobProgress.advanced();
             try {
@@ -145,7 +155,9 @@ public final class ReliabilityJobs {
                     return true;
                 });
                 if (sent)
-                    delivered++;
+                    delivered.incrementAndGet();
+            } catch (LeaseLostException lost) {
+                throw lost;
             } catch (RuntimeException error) {
                 if (error instanceof BusinessException conflict && JobLeaseCoordinator.isLeaseContention(conflict)) {
                     runtime.log().warn("job.outbox.delivery_contended", Map.of("outboxEventId", id), conflict);
@@ -164,24 +176,32 @@ public final class ReliabilityJobs {
                 }
             }
         }
-        return delivered;
+        return delivered.get();
     }
 
     public synchronized int expire() {
-        return leaseCoordinator.tryRunWithLease(LEASE_EXPIRE, leaseTtl, this::expireUnderLease, () -> 0);
-    }
-
-    private int expireUnderLease() {
-        int changed = 0;
-        for (TradeOrderState targetState : List.of(TradeOrderState.PENDING_PAYMENT, TradeOrderState.CLOSING)) {
-            changed += expireOrdersInState(targetState);
+        var changed = new AtomicInteger();
+        try {
+            return leaseCoordinator.tryRunWithLease(
+                    LEASE_EXPIRE, leaseTtl, () -> expireUnderLease(changed), () -> 0);
+        } catch (LeaseLostException lost) {
+            runtime.log().warn("job.expire.lease_lost", Map.of(
+                    "lease", lost.leaseName(),
+                    "holder", lost.holderToken(),
+                    "changedBeforeLoss", changed.get()));
+            return changed.get();
         }
-        expireOperationalTimeouts(changed);
-        return changed;
     }
 
-    private int expireOrdersInState(TradeOrderState targetState) {
-        int changed = 0;
+    private int expireUnderLease(AtomicInteger changed) {
+        for (TradeOrderState targetState : List.of(TradeOrderState.PENDING_PAYMENT, TradeOrderState.CLOSING)) {
+            expireOrdersInState(targetState, changed);
+        }
+        expireOperationalTimeouts(changed.get());
+        return changed.get();
+    }
+
+    private void expireOrdersInState(TradeOrderState targetState, AtomicInteger changed) {
         String cursor = null;
         do {
             final String after = cursor;
@@ -193,17 +213,18 @@ public final class ReliabilityJobs {
             for (String id : ids) {
                 JobProgress.advanced();
                 if (tryExpireOrder(id, targetState)) {
-                    changed++;
+                    changed.incrementAndGet();
                 }
             }
             cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
         } while (cursor != null);
-        return changed;
     }
 
     private boolean tryExpireOrder(String orderId, TradeOrderState targetState) {
         try {
             return runtime.uow().transact(tx -> expireOrderInTransaction(tx, orderId, targetState));
+        } catch (LeaseLostException lost) {
+            throw lost;
         } catch (RuntimeException error) {
             runtime.log().error("job.expire.order_failed", Map.of("orderId", orderId), error);
             return false;
@@ -271,6 +292,8 @@ public final class ReliabilityJobs {
     private boolean tryExpireAfterSales(String afterSalesId, AfterSalesState targetState) {
         try {
             return runtime.uow().transact(tx -> expireAfterSalesInTransaction(tx, afterSalesId, targetState));
+        } catch (LeaseLostException lost) {
+            throw lost;
         } catch (RuntimeException error) {
             runtime.log().error("job.expire.aftersales_failed", Map.of("afterSalesId", afterSalesId), error);
             return false;
@@ -346,6 +369,8 @@ public final class ReliabilityJobs {
     private boolean tryAutoConfirmExpressShipment(String shipmentId, ShipmentState targetState) {
         try {
             return runtime.uow().transact(tx -> autoConfirmExpressShipmentInTransaction(tx, shipmentId, targetState));
+        } catch (LeaseLostException lost) {
+            throw lost;
         } catch (RuntimeException error) {
             runtime.log().error("job.expire.shipment_autoconfirm_failed", Map.of("shipmentId", shipmentId), error);
             return false;
@@ -402,6 +427,8 @@ public final class ReliabilityJobs {
     private boolean tryExpireReadyPickup(String shipmentId) {
         try {
             return runtime.uow().transact(tx -> expireReadyPickupInTransaction(tx, shipmentId));
+        } catch (LeaseLostException lost) {
+            throw lost;
         } catch (RuntimeException error) {
             runtime.log().error("job.expire.pickup_failed", Map.of("shipmentId", shipmentId), error);
             return false;

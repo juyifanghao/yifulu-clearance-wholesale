@@ -141,7 +141,10 @@ public class WechatLogisticsController {
             @RequestHeader(value = "X-Supplier-Key", required = false) String supplierKey,
             @RequestBody ScalarRequests.SupplierApiShip payload,
             HttpServletRequest request) {
-        String ipKey = rateLimiters.acquireSupplierShipIngress(RequestContext.resolveClientIp(request), supplierId);
+        String clientIp = RequestContext.resolveClientIp(request);
+        String ipKey = RequestContext.isPreflightVerified(request)
+                ? ApiRateLimiters.normalizeIpKey(clientIp)
+                : rateLimiters.acquireSupplierShipIngress(clientIp, supplierId);
         String verifiedSupplierId = rateLimiters.executeSupplierAuthProtected(
                 ipKey, supplierId, () -> fulfillment.authenticateSupplierApi(supplierId, supplierKey));
         RequestContext.setActorIdOverride(request, "supplier:" + verifiedSupplierId);

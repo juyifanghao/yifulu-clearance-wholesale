@@ -1,6 +1,7 @@
 package com.yifulu.market.app.spring;
 
 import com.yifulu.market.cases.JobProgress;
+import com.yifulu.market.cases.LeaseLostException;
 import com.yifulu.market.cases.ReliabilityJobs;
 import com.yifulu.market.cases.WechatPaymentCases;
 import com.yifulu.market.cases.WechatShippingSyncCases;
@@ -190,6 +191,11 @@ public class MarketConfiguration {
         private void runIsolated(String jobName, Runnable task) {
             try {
                 JobProgress.run(task, () -> lastHeartbeatMs.set(System.currentTimeMillis()));
+            } catch (LeaseLostException lost) {
+                log.warn("job.scheduled_lease_lost", Map.of(
+                        "job", jobName,
+                        "lease", lost.leaseName(),
+                        "holder", lost.holderToken()));
             } catch (RuntimeException error) {
                 log.error("job.scheduled_failed", Map.of("job", jobName), error);
             } finally {
