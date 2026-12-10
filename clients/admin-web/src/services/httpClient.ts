@@ -110,6 +110,11 @@ export interface UnifiedHttpClient {
     payload: CommandPayloads[N],
     options?: ExecuteCommandOptions,
   ) => Promise<T>;
+  uploadEvidence: (
+    file: File,
+    purpose: string,
+    options?: ExecuteCommandOptions,
+  ) => Promise<{ id: string; publicUrl?: string | null }>;
   queryCommandReceipt: (
     commandName: string,
     idempotencyKey: string,
@@ -334,11 +339,67 @@ export function createUnifiedHttpClient(
     });
   }
 
+  async function uploadEvidence(
+    file: File,
+    purpose: string,
+    options: ExecuteCommandOptions = {},
+  ): Promise<{ id: string; publicUrl?: string | null }> {
+    const surface = options.surface ?? "platform";
+    const fingerprint = `${surface}:evidence.upload:${purpose}:${file.name}:${file.size}:${file.lastModified}`;
+    const { key: idempotencyKey, managed } = idempotencyPool.resolve(
+      fingerprint,
+      options.idempotencyKey?.trim(),
+    );
+    const formData = new FormData();
+    formData.append("file", file, file.name);
+    formData.append("purpose", purpose);
+
+    try {
+      const result = await request<{ id: string; publicUrl?: string | null }>(
+        "/api/evidence/upload",
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": idempotencyKey },
+          body: formData,
+          signal: options.signal,
+        },
+        {
+          surface,
+          strictCommandEnvelope: true,
+          baseUrl: options.baseUrl,
+        },
+      );
+      if (managed) {
+        idempotencyPool.drop(fingerprint, idempotencyKey);
+      }
+      return result;
+    } catch (cause) {
+      const outcome = classifyCommandOutcome(cause);
+      if (outcome === "REJECTED" && managed) {
+        idempotencyPool.drop(fingerprint, idempotencyKey);
+      }
+      if (surface === "buyer") {
+        const original = cause as ApiClientError | undefined;
+        const translated: ApiClientError = new Error(
+          formatClientError(cause, "buyer"),
+        );
+        translated.code = original?.code;
+        translated.status = original?.status;
+        translated.txOutcome = original?.txOutcome ?? "UNKNOWN";
+        translated.replayed = original?.replayed;
+        translated.requestId = original?.requestId;
+        throw translated;
+      }
+      throw cause;
+    }
+  }
+
   return {
     idempotencyPool,
     request,
     queryPage,
     command,
+    uploadEvidence,
     queryCommandReceipt,
     reconcileCheckoutHandle,
   };

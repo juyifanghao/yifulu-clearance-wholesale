@@ -24,6 +24,9 @@ import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -101,9 +104,31 @@ public class GlobalApiExceptionHandler {
         return buildErrorResponse(request, requestId, status, code, TxOutcome.UNKNOWN);
     }
 
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<HttpData> handleMaxUploadSizeExceeded(
+            MaxUploadSizeExceededException ex, HttpServletRequest request) throws Exception {
+        if (!RequestContext.isApiPath(request.getRequestURI())) {
+            throw ex;
+        }
+        String requestId = RequestContext.resolveOrAssignRequestId(request);
+        String code = TransportErrorCode.REQUEST_TOO_LARGE.code();
+        runtime.log().warn("http.payload_too_large", ApiRequestPreflightFilter.requestFields(
+                requestId,
+                request.getMethod(),
+                request.getRequestURI(),
+                RequestContext.resolveActorId(request),
+                413,
+                code,
+                RequestContext.getStartNanos(request)));
+        RequestContext.markAccessLogHandled(request);
+        return buildErrorResponse(request, requestId, 413, code, TxOutcome.UNKNOWN);
+    }
+
     @ExceptionHandler({
             IllegalArgumentException.class,
             MissingServletRequestParameterException.class,
+            MissingServletRequestPartException.class,
+            MultipartException.class,
             MethodArgumentTypeMismatchException.class,
             ServletRequestBindingException.class,
             HttpMediaTypeNotSupportedException.class

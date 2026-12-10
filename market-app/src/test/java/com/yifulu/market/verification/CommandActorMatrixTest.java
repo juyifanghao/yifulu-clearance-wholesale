@@ -723,8 +723,11 @@ class CommandActorMatrixTest {
             var meta = s.write(FINANCE, "evidence.upload", new EvidenceUpload("application/pdf", PDF, "INVOICE"),
                     Map.of("mediaType", "application/pdf", "purpose", "INVOICE", "ownerId", FINANCE.userId()),
                     "FORBIDDEN");
-            assertEquals(Set.of("id", "version", "ownerId", "mediaType", "purpose", "sizeBytes", "sha256", "createdAt"),
+            assertEquals(
+                    Set.of("id", "version", "ownerId", "mediaType", "purpose", "sizeBytes", "sha256", "createdAt",
+                            "publicUrl"),
                     meta.keySet());
+            assertNull(meta.get("publicUrl"));
             assertEquals(f.s.security.hashBytes(Base64.getDecoder().decode(PDF)), meta.get("sha256"));
             s.fields(FINANCE, "evidence.upload", "exact-file-metadata|sha256");
             s.revokeAndCheck();

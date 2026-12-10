@@ -35,7 +35,7 @@ import com.yifulu.market.domain.catalog.model.valobj.CatalogErrorCode;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;
 import com.yifulu.market.domain.merchant.model.aggregate.Storefront;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
@@ -250,7 +250,7 @@ class StorefrontAndQuotationBugfixTest {
             // 卖家类型不在允许列表时 -> 404
             var restrictedSupport = new CaseSupport(f.db, f.json, f.s.security, f.time,
                     customSettings(EnumSet.allOf(MarketScene.class), EnumSet.of(SellerType.SELF_OPERATED)));
-            var restrictedEvidence = new EvidenceCases(restrictedSupport, readOnlyBlobPort(f));
+            var restrictedEvidence = new EvidenceCases(restrictedSupport, readOnlyObjectStorage(f));
             assertThrows(BusinessException.class, () -> restrictedEvidence.publicShopLogoEvidence(shopA));
 
             // 非 PRODUCT 用途凭证（如 QUALIFICATION）写入 logoRef -> 404
@@ -318,18 +318,42 @@ class StorefrontAndQuotationBugfixTest {
         assertSame(expected, ex.errorCode().orElseThrow());
     }
 
-    private static BlobPort readOnlyBlobPort(MarketTestWorld f) {
-        return new BlobPort() {
-            public String store(String id, byte[] b) {
+    private static ObjectStorageAccessPort readOnlyObjectStorage(MarketTestWorld f) {
+        return new ObjectStorageAccessPort() {
+            @Override
+            public String putObject(StorageVisibility visibility, String logicalKey, byte[] b, String contentType) {
                 throw new UnsupportedOperationException();
             }
 
-            public byte[] read(String key) {
+            @Override
+            public byte[] getObject(StorageVisibility visibility, String key) {
                 return f.files.get(key).clone();
             }
 
-            public void deleteIfExists(String key) {
+            @Override
+            public void deleteObjectIfExists(StorageVisibility visibility, String key) {
                 throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public PresignedDownloadUrl presignDownload(
+                    StorageVisibility visibility, String objectKey, Duration ttl) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public PublicMediaUrl buildPublicMediaUrl(StorageVisibility visibility, String objectKey, boolean webp) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public boolean supportsExternalUrlDelivery() {
+                return false;
+            }
+
+            @Override
+            public boolean healthy() {
+                return true;
             }
         };
     }

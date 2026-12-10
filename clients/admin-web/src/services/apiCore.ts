@@ -39,6 +39,12 @@ const pendingCommandKeys = createBoundedIdempotencyPool(
   generateIdemKey,
 );
 
+const revokeIfBlobUrl = (url?: string) => {
+  if (url && url.startsWith("blob:")) {
+    URL.revokeObjectURL(url);
+  }
+};
+
 const putBoundedBlobCache = (
   cache: Map<string, string>,
   key: string,
@@ -46,7 +52,7 @@ const putBoundedBlobCache = (
 ) => {
   const existing = cache.get(key);
   if (existing && existing !== objectUrl) {
-    URL.revokeObjectURL(existing);
+    revokeIfBlobUrl(existing);
   }
   cache.delete(key);
   cache.set(key, objectUrl);
@@ -55,7 +61,7 @@ const putBoundedBlobCache = (
     if (oldestKey === undefined) break;
     const oldestUrl = cache.get(oldestKey);
     cache.delete(oldestKey);
-    if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+    revokeIfBlobUrl(oldestUrl);
   }
 };
 
@@ -80,11 +86,11 @@ const clearSessionCaches = () => {
   }
   orderMediaInflight.clear();
   for (const url of evidenceUrlCache.values()) {
-    URL.revokeObjectURL(url);
+    revokeIfBlobUrl(url);
   }
   evidenceUrlCache.clear();
   for (const url of orderMediaCache.values()) {
-    URL.revokeObjectURL(url);
+    revokeIfBlobUrl(url);
   }
   orderMediaCache.clear();
 };
@@ -386,29 +392,44 @@ export const apiCoreMethods = {
   async uploadEvidence(
     file: File,
     purpose = "PRODUCT",
-  ): Promise<{ id: string }> {
+  ): Promise<{ id: string; publicUrl?: string | null }> {
     if (file.size > 2 * 1024 * 1024) {
       throw new Error("文件大小超过 2MB 限制，请压缩后重新上传");
     }
     const reqEpoch = sessionEpoch;
     const reqToken = token;
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let binary = "";
-    for (const byte of bytes) binary += String.fromCharCode(byte);
+    const fingerprint = `evidence.upload:${purpose}:${file.name}:${file.size}:${file.lastModified}`;
+    const { key: idempotencyKey, managed } =
+      pendingCommandKeys.resolve(fingerprint);
+    const formData = new FormData();
+    formData.append("file", file, file.name);
+    formData.append("purpose", purpose);
+    let uploaded: { id: string; publicUrl?: string | null };
+    try {
+      uploaded = await request<{ id: string; publicUrl?: string | null }>(
+        "/api/evidence/upload",
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": idempotencyKey },
+          body: formData,
+        },
+        true,
+      );
+      if (managed) {
+        pendingCommandKeys.drop(fingerprint, idempotencyKey);
+      }
+    } catch (err) {
+      if (managed && classifyCommandOutcome(err) === "REJECTED") {
+        pendingCommandKeys.drop(fingerprint, idempotencyKey);
+      }
+      throw err;
+    }
     const mediaType =
       file.type ||
       (["INVOICE", "WAREHOUSE_RECEIPT"].includes(purpose) &&
       file.name.toLowerCase().endsWith(".pdf")
         ? "application/pdf"
         : file.type);
-    const uploaded = await command<"evidence.upload", { id: string }>(
-      "evidence.upload",
-      {
-        mediaType,
-        base64: btoa(binary),
-        purpose,
-      },
-    );
     if (
       purpose === "PRODUCT" &&
       mediaType.startsWith("image/") &&
@@ -419,7 +440,7 @@ export const apiCoreMethods = {
       putBoundedBlobCache(
         evidenceUrlCache,
         uploaded.id,
-        URL.createObjectURL(file),
+        uploaded.publicUrl || URL.createObjectURL(file),
       );
     }
     return uploaded;

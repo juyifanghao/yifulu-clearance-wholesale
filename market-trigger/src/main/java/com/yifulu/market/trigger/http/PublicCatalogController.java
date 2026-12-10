@@ -25,8 +25,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -136,16 +134,15 @@ public class PublicCatalogController {
     }
 
     @GetMapping("/api/shops/{merchantId}/logo")
-    public ResponseEntity<byte[]> shopLogo(@PathVariable String merchantId) {
+    public ResponseEntity<byte[]> shopLogo(@PathVariable String merchantId, HttpServletRequest request) {
         if (merchantId == null || merchantId.isBlank() || merchantId.contains("/")) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         var evidence = evidenceCases.publicShopLogoEvidence(merchantId);
-        return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(evidence.mediaType()))
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .header("X-Content-Type-Options", "nosniff")
-                .body(evidenceCases.readBlob(evidence));
+        return EvidenceResponseRenderer.render(
+                evidenceCases.resolveAccess(evidence, EvidenceResponseRenderer.acceptsWebp(request)),
+                "no-store",
+                false);
     }
 
     @GetMapping("/api/catalog")
@@ -168,16 +165,15 @@ public class PublicCatalogController {
 
     @GetMapping("/api/media/{listingId}/{evidenceId}")
     public ResponseEntity<byte[]> publicMedia(
-            @PathVariable String listingId, @PathVariable String evidenceId) {
+            @PathVariable String listingId, @PathVariable String evidenceId, HttpServletRequest request) {
         if (listingId == null || listingId.isEmpty() || evidenceId == null || evidenceId.isEmpty()) {
             throw new BusinessException(CommonErrorCode.NOT_FOUND);
         }
         var evidence = evidenceCases.publicProductEvidence(listingId, evidenceId);
-        return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(evidence.mediaType()))
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .header("X-Content-Type-Options", "nosniff")
-                .body(evidenceCases.readBlob(evidence));
+        return EvidenceResponseRenderer.render(
+                evidenceCases.resolveAccess(evidence, EvidenceResponseRenderer.acceptsWebp(request)),
+                "no-store",
+                false);
     }
 
     private static boolean safeCheck(BooleanSupplier supplier) {

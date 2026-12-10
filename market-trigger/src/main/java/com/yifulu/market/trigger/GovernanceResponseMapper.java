@@ -121,6 +121,10 @@ final class GovernanceResponseMapper {
     }
 
     static CommandResponses.Evidence from(Evidence value) {
+        return from(value, null);
+    }
+
+    static CommandResponses.Evidence from(Evidence value, String publicUrl) {
         if (value == null)
             return null;
         return new CommandResponses.Evidence(
@@ -131,7 +135,8 @@ final class GovernanceResponseMapper {
                 value.sha256(),
                 value.sizeBytes(),
                 value.purpose(),
-                value.createdAt());
+                value.createdAt(),
+                publicUrl);
     }
 
     static CommandResponses.Appointment from(Appointment value) {

@@ -447,6 +447,7 @@ export interface CommandResponsesEvidence {
   id: string;
   mediaType: string;
   ownerId: string;
+  publicUrl: string | null;
   purpose: string;
   sha256: string;
   sizeBytes: number;

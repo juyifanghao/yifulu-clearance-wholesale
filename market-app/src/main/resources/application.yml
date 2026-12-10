@@ -15,7 +15,10 @@ spring:
         enabled: false
   servlet:
     multipart:
-      enabled: false
+      enabled: true
+      resolve-lazily: true
+      max-file-size: 3MB
+      max-request-size: 4MB
   jackson:
     deserialization:
       fail-on-unknown-properties: true

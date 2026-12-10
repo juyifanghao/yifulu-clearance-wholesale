@@ -48,7 +48,7 @@ import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
 import com.yifulu.market.infrastructure.mybatis.engine.MyBatisRelationalUnitOfWork;
@@ -145,7 +145,7 @@ class SpringDiAssemblyTest {
                     EvidenceStore.class,
                     ReviewRecordStore.class,
                     UserSessionStore.class,
-                    BlobPort.class,
+                    ObjectStorageAccessPort.class,
                     WechatPayPort.class,
                     WechatShippingPort.class,
                     LogisticsTrackingPort.class,

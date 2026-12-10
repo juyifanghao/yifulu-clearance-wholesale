@@ -17,8 +17,8 @@ import com.yifulu.market.domain.merchant.model.aggregate.PickupPoint;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork.PiiEncryptionStatus;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.mybatis.MyBatisConfigurationGuard;
@@ -72,7 +72,7 @@ import org.junit.jupiter.api.io.TempDir;
  *   <li>经 {@link RelationalEngineFactory} + {@link RuntimeWiring} 跑通完整真实 HTTP 业务闭环（账号/商家/
  *       门店/自提点/批发与清仓发布审核/目录检索/进货车结算下单/支付/发货签收/开票红冲/售后退款/对账与看板）；</li>
  *   <li>验证乐观锁冲突、非法版本拒绝、唯一占位防重与释放、游标分页及在线 PII 密钥轮换（k1 -> k2）；</li>
- *   <li>验证 {@link RelationalEngineFactory#resolveBlobPort} 装配 P5-1 {@link S3ObjectStorageAdapter}；</li>
+ *   <li>验证 {@link RelationalEngineFactory#resolveObjectStorage} 装配 P5-1 {@link S3ObjectStorageAdapter}；</li>
  *   <li>执行真实 MySQL {@link MyBatisExplainGate#verifyAll} 校验引擎全部新增索引查询语句（0 ALL、0 index）。</li>
  * </ol>
  */
@@ -137,8 +137,8 @@ class RelationalEngineCutoverMySqlIT {
 
     @Test
     void factoryWiresS3StorageAdapterAndUtcJdbcUrl() {
-        assertNull(RelationalEngineFactory.resolveBlobPort(Map.of(), false));
-        assertNull(RelationalEngineFactory.resolveBlobPort(Map.of("STORAGE_BACKEND", "local"), false));
+        assertNull(RelationalEngineFactory.resolveObjectStorage(Map.of(), false));
+        assertNull(RelationalEngineFactory.resolveObjectStorage(Map.of("STORAGE_BACKEND", "local"), false));
 
         Map<String, String> s3Env = Map.of(
                 "STORAGE_BACKEND", "s3",
@@ -148,13 +148,13 @@ class RelationalEngineCutoverMySqlIT {
                 "S3_SECRET_ACCESS_KEY", "sk-cutover-test-secret-value",
                 "S3_PUBLIC_BUCKET", "yifulu-public-media",
                 "S3_PRIVATE_BUCKET", "yifulu-private-evidence");
-        BlobPort blobPort = RelationalEngineFactory.resolveBlobPort(s3Env, true);
-        assertTrue(blobPort instanceof S3ObjectStorageAdapter);
+        ObjectStorageAccessPort storagePort = RelationalEngineFactory.resolveObjectStorage(s3Env, true);
+        assertTrue(storagePort instanceof S3ObjectStorageAdapter);
 
         Map<String, String> insecureLiveS3 = new LinkedHashMap<>(s3Env);
         insecureLiveS3.put("S3_ENDPOINT", "http://127.0.0.1:9000");
         assertThrows(IllegalArgumentException.class,
-                () -> RelationalEngineFactory.resolveBlobPort(insecureLiveS3, true));
+                () -> RelationalEngineFactory.resolveObjectStorage(insecureLiveS3, true));
 
         assertEquals(
                 "jdbc:mysql://127.0.0.1:3306/demo?serverTimezone=UTC",

@@ -1,17 +1,23 @@
 package com.yifulu.market.infrastructure.storage;
 
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
+import com.yifulu.market.infrastructure.storage.s3.S3ObjectKeyGuard;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.CommonErrorCode;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Objects;
@@ -29,7 +35,7 @@ import java.util.logging.Logger;
  * LUKS 加密磁盘 + UID {@code 10001:10001} 与 {@code 0700}/{@code 0600} 权限隔离 +
  * {@code backup_market.py} AES-256-GCM 离机加密归档（S03），不在应用层重复构建单文件加密系统。
  */
-public final class LocalBlobStore implements BlobPort {
+public final class LocalBlobStore implements ObjectStorageAccessPort {
     private static final Logger LOGGER = Logger.getLogger(LocalBlobStore.class.getName());
     public static final long DEFAULT_MIN_FREE_BYTES = 16L * 1024 * 1024;
     public static final Set<PosixFilePermission> DIR_POSIX_PERMS = Collections.unmodifiableSet(EnumSet.of(
@@ -143,7 +149,123 @@ public final class LocalBlobStore implements BlobPort {
         return p;
     }
 
+    private Path resolveObjectPath(String objectKey, boolean createParents) throws IOException {
+        if (Files.isSymbolicLink(root)) {
+            throw new IllegalArgumentException("Symlink root rejected");
+        }
+        Path current = root;
+        String[] segments = objectKey.split("/", -1);
+        for (int i = 0; i < segments.length - 1; i++) {
+            current = current.resolve(segments[i]);
+            if (Files.isSymbolicLink(current)) {
+                throw new IllegalArgumentException("Symlink rejected");
+            }
+            if (createParents && !Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                try {
+                    Files.createDirectory(current);
+                } catch (FileAlreadyExistsException ignored) {
+                    if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                        throw ignored;
+                    }
+                }
+                if (Files.isSymbolicLink(current)) {
+                    throw new IllegalArgumentException("Symlink rejected");
+                }
+                if (posixSupported) {
+                    setPosixPermissionsNoFollow(current, DIR_POSIX_PERMS);
+                }
+            }
+        }
+        Path target = current.resolve(segments[segments.length - 1]);
+        if (Files.isSymbolicLink(target)) {
+            throw new IllegalArgumentException("Symlink rejected");
+        }
+        return target;
+    }
+
+    private Path resolveReadableObjectPath(StorageVisibility visibility, String objectKey) throws IOException {
+        Objects.requireNonNull(visibility, "visibility");
+        if (visibility == StorageVisibility.PRIVATE_SENSITIVE
+                && objectKey != null
+                && objectKey.matches("file_[a-f0-9]{32}\\.bin")) {
+            return path(objectKey);
+        }
+        String validatedKey = S3ObjectKeyGuard.resolveAccessKey(visibility, objectKey);
+        return resolveObjectPath(validatedKey, false);
+    }
+
     @Override
+    public String putObject(StorageVisibility visibility, String logicalKey, byte[] bytes, String contentType) {
+        if (readOnlyVerification) {
+            throw new UnsupportedOperationException("Read-only verification LocalBlobStore forbids putObject()");
+        }
+        Objects.requireNonNull(visibility, "visibility");
+        Objects.requireNonNull(bytes, "bytes");
+        String objectKey = S3ObjectKeyGuard.resolveWriteKey(visibility, logicalKey);
+        try {
+            Path target = resolveObjectPath(objectKey, true);
+            publish(target, target.resolveSibling(target.getFileName().toString() + ".part"), bytes);
+            return objectKey;
+        } catch (IllegalArgumentException | BusinessException e) {
+            throw e;
+        } catch (Exception failure) {
+            throw new IllegalStateException("Evidence storage failed", failure);
+        }
+    }
+
+    @Override
+    public byte[] getObject(StorageVisibility visibility, String objectKey) {
+        try {
+            Path target = resolveReadableObjectPath(visibility, objectKey);
+            try (var input = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)) {
+                return input.readAllBytes();
+            }
+        } catch (IllegalArgumentException | BusinessException e) {
+            throw e;
+        } catch (NoSuchFileException e) {
+            throw new BusinessException(CommonErrorCode.NOT_FOUND);
+        } catch (Exception e) {
+            throw new IllegalStateException("Evidence missing", e);
+        }
+    }
+
+    @Override
+    public void deleteObjectIfExists(StorageVisibility visibility, String objectKey) {
+        if (readOnlyVerification) {
+            throw new UnsupportedOperationException(
+                    "Read-only verification LocalBlobStore forbids deleteObjectIfExists()");
+        }
+        try {
+            Path target = resolveReadableObjectPath(visibility, objectKey);
+            files.deleteIfExists(target);
+        } catch (IllegalArgumentException | BusinessException e) {
+            throw e;
+        } catch (Exception failure) {
+            throw new IllegalStateException("Evidence deletion failed", failure);
+        }
+    }
+
+    @Override
+    public PresignedDownloadUrl presignDownload(StorageVisibility visibility, String objectKey, Duration ttl) {
+        Objects.requireNonNull(visibility, "visibility");
+        ObjectStorageAccessPort.validatePresignTtl(ttl);
+        S3ObjectKeyGuard.resolveAccessKey(visibility, objectKey);
+        throw new UnsupportedOperationException("LocalBlobStore does not support external presigned download URLs");
+    }
+
+    @Override
+    public PublicMediaUrl buildPublicMediaUrl(StorageVisibility visibility, String objectKey, boolean webp) {
+        Objects.requireNonNull(visibility, "visibility");
+        BusinessException.require(visibility == StorageVisibility.PUBLIC_MEDIA, CommonErrorCode.FORBIDDEN);
+        S3ObjectKeyGuard.resolveAccessKey(StorageVisibility.PUBLIC_MEDIA, objectKey);
+        throw new UnsupportedOperationException("LocalBlobStore does not expose external public CDN URLs");
+    }
+
+    @Override
+    public boolean supportsExternalUrlDelivery() {
+        return false;
+    }
+
     public String store(String id, byte[] bytes) {
         if (readOnlyVerification)
             throw new UnsupportedOperationException("Read-only verification LocalBlobStore forbids store()");
@@ -197,7 +319,6 @@ public final class LocalBlobStore implements BlobPort {
         }
     }
 
-    @Override
     public byte[] read(String key) {
         try (var input = Files.newInputStream(path(key), LinkOption.NOFOLLOW_LINKS)) {
             return input.readAllBytes();
@@ -206,7 +327,6 @@ public final class LocalBlobStore implements BlobPort {
         }
     }
 
-    @Override
     public void deleteIfExists(String key) {
         if (readOnlyVerification)
             throw new UnsupportedOperationException("Read-only verification LocalBlobStore forbids deleteIfExists()");

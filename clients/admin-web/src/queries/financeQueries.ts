@@ -57,16 +57,7 @@ export async function uploadInvoicePdfEvidence(file: File): Promise<{ id: string
   if (file.size > 2 * 1024 * 1024) {
     throw new Error("文件大小超过 2MB 限制，请压缩后重新上传");
   }
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = "";
-  for (const b of bytes) binary += String.fromCharCode(b);
-  const mediaType =
-    file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : file.type);
-  return httpClient.command<"evidence.upload", { id: string }>(
-    "evidence.upload",
-    { mediaType, base64: btoa(binary), purpose: "INVOICE" },
-    { surface: "platform" },
-  );
+  return httpClient.uploadEvidence(file, "INVOICE", { surface: "platform" });
 }
 
 function useFinanceInfiniteView<T>(

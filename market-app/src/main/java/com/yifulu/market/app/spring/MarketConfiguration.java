@@ -6,8 +6,8 @@ import com.yifulu.market.cases.ReliabilityJobs;
 import com.yifulu.market.cases.WechatPaymentCases;
 import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -41,6 +41,7 @@ public class MarketConfiguration {
             "FLYWAY_ENABLED", "FLYWAY_LOCATIONS",
             "S3_ENDPOINT", "S3_REGION", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY",
             "S3_PUBLIC_BUCKET", "S3_PRIVATE_BUCKET", "S3_PUBLIC_CDN_BASE_URL",
+            "S3_PUBLIC_BASE_URL", "CDN_PUBLIC_ORIGIN",
             "S3_WEBP_TRANSFORM_QUERY", "S3_PATH_STYLE_ACCESS",
             "S3_MAX_PRESIGN_TTL_SECONDS", "S3_MAX_OBJECT_BYTES",
             "ALLOWED_CATEGORIES", "ENABLED_SCENES", "ALLOWED_SELLER_TYPES", "PC_STOREFRONT_ENABLED",
@@ -57,8 +58,8 @@ public class MarketConfiguration {
             "WAYBILL_PROVIDER", "WAYBILL_ENDPOINT", "WAYBILL_API_KEY", "TRUSTED_PROXY_CIDRS");
 
     @Bean(destroyMethod = "close")
-    MarketHealthMonitor marketHealthMonitor(CatalogUnitOfWork uow, BlobPort blobStore) {
-        return new MarketHealthMonitor(uow, blobStore);
+    MarketHealthMonitor marketHealthMonitor(CatalogUnitOfWork uow, ObjectStorageAccessPort objectStorage) {
+        return new MarketHealthMonitor(uow, objectStorage);
     }
 
     /**

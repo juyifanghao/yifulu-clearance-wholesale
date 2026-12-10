@@ -24,7 +24,12 @@ public final class HttpStatusMapper {
     }
 
     public static boolean isUploadRoute(String method, String path) {
-        return "POST".equalsIgnoreCase(method) && "/api/commands/evidence.upload".equals(path);
+        return "POST".equalsIgnoreCase(method)
+                && ("/api/commands/evidence.upload".equals(path) || "/api/evidence/upload".equals(path));
+    }
+
+    public static boolean isMultipartEvidenceUploadRoute(String method, String path) {
+        return "POST".equalsIgnoreCase(method) && "/api/evidence/upload".equals(path);
     }
 
     public static boolean isReconcileRoute(String method, String path) {
@@ -51,6 +56,7 @@ public final class HttpStatusMapper {
 
     public static boolean isCommandWriteRoute(String method, String path) {
         return "POST".equals(method) && path != null && (path.startsWith("/api/commands/")
+                || "/api/evidence/upload".equals(path)
                 || "/api/wechat/refund-abnormal-resolve".equals(path)
                 || "/api/waybills/issue".equals(path));
     }

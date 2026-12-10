@@ -16,8 +16,8 @@ import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -177,7 +177,7 @@ class CaseSupportNarrowInterfaceTest {
         var codec = new RecordJsonCodec();
         var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
         var storedBytes = "sample-evidence-bytes".getBytes(StandardCharsets.UTF_8);
-        var blobStore = new StubBlobPort();
+        var blobStore = new StubObjectStoragePort();
         blobStore.put("blob/file-1", storedBytes);
 
         try (var uow = new MemoryUnitOfWork()) {
@@ -627,7 +627,7 @@ class CaseSupportNarrowInterfaceTest {
         }
     }
 
-    private static final class StubBlobPort implements BlobPort {
+    private static final class StubObjectStoragePort implements ObjectStorageAccessPort {
         private final Map<String, byte[]> files = new HashMap<>();
 
         void put(String key, byte[] content) {
@@ -635,20 +635,41 @@ class CaseSupportNarrowInterfaceTest {
         }
 
         @Override
-        public String store(String id, byte[] content) {
-            String key = "blob/" + id;
+        public String putObject(StorageVisibility visibility, String logicalKey, byte[] content, String contentType) {
+            String key = (visibility.isPublic() ? "public/media/" : "private/sensitive/") + logicalKey;
             files.put(key, content);
             return key;
         }
 
         @Override
-        public byte[] read(String key) {
-            return files.get(key);
+        public byte[] getObject(StorageVisibility visibility, String objectKey) {
+            return files.get(objectKey);
         }
 
         @Override
-        public void deleteIfExists(String key) {
-            files.remove(key);
+        public void deleteObjectIfExists(StorageVisibility visibility, String objectKey) {
+            files.remove(objectKey);
+        }
+
+        @Override
+        public PresignedDownloadUrl presignDownload(
+                StorageVisibility visibility, String objectKey, java.time.Duration ttl) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public PublicMediaUrl buildPublicMediaUrl(StorageVisibility visibility, String objectKey, boolean webp) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean supportsExternalUrlDelivery() {
+            return false;
+        }
+
+        @Override
+        public boolean healthy() {
+            return true;
         }
     }
 }

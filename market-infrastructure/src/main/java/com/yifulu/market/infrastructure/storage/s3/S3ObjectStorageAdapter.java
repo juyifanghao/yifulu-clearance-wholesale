@@ -2,7 +2,6 @@ package com.yifulu.market.infrastructure.storage.s3;
 
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
@@ -44,10 +43,9 @@ import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequ
 /**
  * 基于官方 AWS SDK v2（{@link S3Client} + {@link S3Presigner}）的云无关 S3 兼容对象存储适配器（兼容阿里云 OSS S3 协议端点与 MinIO）。
  *
- * <p>同时实现 {@link ObjectStorageAccessPort}（公私分桶物理隔离 + 60 秒预签名 URL + 公有 CDN/WebP URL）
- * 与存量 {@link BlobPort}（默认强制落入私有敏感桶，确保不破坏任何存量调用方且不泄漏敏感文件）。
+ * <p>实现 {@link ObjectStorageAccessPort}，提供公私分桶物理隔离、不超过 60 秒的私有预签名下载 URL 与公有 CDN/WebP URL。
  */
-public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, BlobPort, AutoCloseable {
+public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, AutoCloseable {
 
     private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
@@ -292,24 +290,6 @@ public final class S3ObjectStorageAdapter implements ObjectStorageAccessPort, Bl
     @Override
     public boolean healthy() {
         return probeBucket(StorageVisibility.PUBLIC_MEDIA) && probeBucket(StorageVisibility.PRIVATE_SENSITIVE);
-    }
-
-    @Override
-    public String store(String id, byte[] bytes) {
-        String key = S3ObjectKeyGuard.resolveLegacyBlobWriteKey(id);
-        return putObject(StorageVisibility.PRIVATE_SENSITIVE, key, bytes, DEFAULT_CONTENT_TYPE);
-    }
-
-    @Override
-    public byte[] read(String key) {
-        String normalized = S3ObjectKeyGuard.resolveLegacyBlobAccessKey(key);
-        return getObject(StorageVisibility.PRIVATE_SENSITIVE, normalized);
-    }
-
-    @Override
-    public void deleteIfExists(String key) {
-        String normalized = S3ObjectKeyGuard.resolveLegacyBlobAccessKey(key);
-        deleteObjectIfExists(StorageVisibility.PRIVATE_SENSITIVE, normalized);
     }
 
     @Override

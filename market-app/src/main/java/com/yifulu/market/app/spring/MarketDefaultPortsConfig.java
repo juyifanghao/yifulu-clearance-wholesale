@@ -9,8 +9,8 @@ import com.yifulu.market.domain.operations.adapter.repository.EvidenceStore;
 import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatShippingAdapter;
 import com.yifulu.market.infrastructure.mybatis.engine.RelationalEngineMappers;
 import com.yifulu.market.infrastructure.mybatis.identity.MyBatisUserSessionStore;
@@ -199,10 +199,11 @@ class MarketDefaultPortsConfig {
     }
 
     @Bean
-    @ConditionalOnMissingBean(BlobPort.class)
-    BlobPort defaultBlobPort(MarketEnvironment marketEnv) {
-        BlobPort s3Port = RelationalEngineFactory.resolveBlobPort(marketEnv.env(), marketEnv.live());
-        return MarketRuntimeConfig.resolveBlobStore(marketEnv.env(), marketEnv.dataDir(), s3Port);
+    @ConditionalOnMissingBean(ObjectStorageAccessPort.class)
+    ObjectStorageAccessPort defaultObjectStorageAccessPort(MarketEnvironment marketEnv) {
+        ObjectStorageAccessPort s3Port = RelationalEngineFactory.resolveObjectStorage(
+                marketEnv.env(), marketEnv.live());
+        return MarketRuntimeConfig.resolveObjectStorage(marketEnv.env(), marketEnv.dataDir(), s3Port);
     }
 
     @Bean

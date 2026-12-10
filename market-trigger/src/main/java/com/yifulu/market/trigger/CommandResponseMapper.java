@@ -133,6 +133,9 @@ public final class CommandResponseMapper {
     public static CommandResponses.Evidence from(Evidence value) {
         return GovernanceResponseMapper.from(value);
     }
+    public static CommandResponses.Evidence from(Evidence value, String publicUrl) {
+        return GovernanceResponseMapper.from(value, publicUrl);
+    }
     public static CommandResponses.Appointment from(Appointment value) {
         return GovernanceResponseMapper.from(value);
     }

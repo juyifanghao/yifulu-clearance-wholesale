@@ -103,6 +103,7 @@ class MarketSpringMvcControllersTest {
             "/api/resources/{view}/{id}",
             "/api/orders/{orderId}/aftersales-pools",
             "/api/order-media/{orderId}/{evidenceId}",
+            "/api/evidence/upload",
             "/api/evidence/{id}",
             "/api/wechat/notify/{accountKey}",
             "/api/wechat/simulator/pay",
@@ -240,18 +241,18 @@ class MarketSpringMvcControllersTest {
                 .collect(Collectors.toSet());
         assertEquals(77, expectedCommandPatterns.size(),
                 "Native command controllers must contain exactly 77 commands");
-        assertEquals(37, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 37");
+        assertEquals(38, DEDICATED_API_PATTERNS.size(), "Dedicated routes must be exactly 38");
         assertFalse(appContext.containsBean("apiRouter"), "Legacy ApiRouter bean must not exist");
         assertFalse(appContext.containsBean("commandCatalog"), "Legacy CommandCatalog bean must not exist");
         assertFalse(appContext.containsBean("runtime"), "Legacy RuntimeWiring bean must not exist");
 
-        Set<String> expectedAll114 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
-        expectedAll114.addAll(expectedCommandPatterns);
-        assertEquals(114, expectedAll114.size(), "Total expected explicit /api/* endpoints must be 114");
-        assertEquals(expectedAll114, allApiPatterns,
-                "Registered Spring MVC /api/* patterns must exactly match the 114 explicit endpoints");
+        Set<String> expectedAll115 = new LinkedHashSet<>(DEDICATED_API_PATTERNS);
+        expectedAll115.addAll(expectedCommandPatterns);
+        assertEquals(115, expectedAll115.size(), "Total expected explicit /api/* endpoints must be 115");
+        assertEquals(expectedAll115, allApiPatterns,
+                "Registered Spring MVC /api/* patterns must exactly match the 115 explicit endpoints");
 
-        // 3. 验证 14 个领域控制器全部注册且全部 79 条写命令端点标注 @CommandEndpoint
+        // 3. 验证 14 个领域控制器全部注册且全部 80 条写命令端点标注 @CommandEndpoint
         Set<Class<?>> apiControllerClasses = mappings.entrySet().stream()
                 .filter(e -> e.getKey().getPatternValues().stream()
                         .anyMatch(p -> p.equals("/api") || p.startsWith("/api/")))
@@ -265,6 +266,7 @@ class MarketSpringMvcControllersTest {
             HandlerMethod hm = entry.getValue();
             for (String pattern : entry.getKey().getPatternValues()) {
                 if (pattern.startsWith("/api/commands/")
+                        || "/api/evidence/upload".equals(pattern)
                         || "/api/wechat/refund-abnormal-resolve".equals(pattern)
                         || "/api/waybills/issue".equals(pattern)) {
                     assertTrue(hm.hasMethodAnnotation(CommandEndpoint.class),
@@ -273,8 +275,8 @@ class MarketSpringMvcControllersTest {
                 }
             }
         }
-        assertEquals(79, commandAnnotatedPatterns.size(),
-                "All 79 command write endpoints (77 /api/commands/* + 2 dedicated) must carry @CommandEndpoint");
+        assertEquals(80, commandAnnotatedPatterns.size(),
+                "All 80 command write endpoints (77 /api/commands/* + 3 dedicated) must carry @CommandEndpoint");
     }
 
     @Test

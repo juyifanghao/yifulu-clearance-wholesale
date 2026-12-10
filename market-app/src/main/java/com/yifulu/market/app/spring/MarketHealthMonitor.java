@@ -1,7 +1,7 @@
 package com.yifulu.market.app.spring;
 
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.trigger.HealthProbe;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -11,7 +11,7 @@ public final class MarketHealthMonitor implements HealthProbe, AutoCloseable {
     private static final long HEALTH_PROBE_CACHE_NANOS = 1_000_000_000L;
 
     private final CatalogUnitOfWork uow;
-    private final BlobPort blobStore;
+    private final ObjectStorageAccessPort objectStorage;
     private final Object healthCacheLock = new Object();
     private volatile long healthCachedAtNanos = 0L;
     private volatile boolean cachedStorageHealthy = true;
@@ -19,9 +19,9 @@ public final class MarketHealthMonitor implements HealthProbe, AutoCloseable {
     private volatile boolean closed = false;
     private volatile BooleanSupplier schedulerHealthSupplier = () -> true;
 
-    public MarketHealthMonitor(CatalogUnitOfWork uow, BlobPort blobStore) {
+    public MarketHealthMonitor(CatalogUnitOfWork uow, ObjectStorageAccessPort objectStorage) {
         this.uow = Objects.requireNonNull(uow, "uow");
-        this.blobStore = Objects.requireNonNull(blobStore, "blobStore");
+        this.objectStorage = Objects.requireNonNull(objectStorage, "objectStorage");
     }
 
     @Override
@@ -63,7 +63,7 @@ public final class MarketHealthMonitor implements HealthProbe, AutoCloseable {
                 return;
             }
             cachedStorageHealthy = !closed && uow.healthy();
-            cachedDiskHealthy = !closed && blobStore.healthy();
+            cachedDiskHealthy = !closed && objectStorage.healthy();
             healthCachedAtNanos = System.nanoTime();
         }
     }

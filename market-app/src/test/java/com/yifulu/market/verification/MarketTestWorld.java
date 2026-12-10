@@ -41,7 +41,7 @@ import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.shared.Aggregate;
 import com.yifulu.market.domain.shared.Repository;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.CheckoutQuote;
@@ -184,21 +184,43 @@ public final class MarketTestWorld implements AutoCloseable {
         fulfill = new FulfillmentCases(s, TransactionalShipmentRecordingRepository::new);
         after = new AfterSalesCases(s, TransactionalPaymentReservationRepository::new);
         reconciliation = new ReconciliationCases(s);
-        evidenceCases = new EvidenceCases(s, new BlobPort() {
+        evidenceCases = new EvidenceCases(s, new ObjectStorageAccessPort() {
             @Override
-            public String store(String id, byte[] b) {
-                files.put(id, b.clone());
-                return id;
+            public String putObject(StorageVisibility visibility, String logicalKey, byte[] b, String contentType) {
+                String key = (visibility.isPublic() ? "public/media/" : "private/sensitive/") + logicalKey;
+                files.put(key, b.clone());
+                return key;
             }
 
             @Override
-            public byte[] read(String key) {
+            public byte[] getObject(StorageVisibility visibility, String key) {
                 return files.get(key).clone();
             }
 
             @Override
-            public void deleteIfExists(String key) {
+            public void deleteObjectIfExists(StorageVisibility visibility, String key) {
                 files.remove(key);
+            }
+
+            @Override
+            public PresignedDownloadUrl presignDownload(
+                    StorageVisibility visibility, String objectKey, java.time.Duration ttl) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public PublicMediaUrl buildPublicMediaUrl(StorageVisibility visibility, String objectKey, boolean webp) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public boolean supportsExternalUrlDelivery() {
+                return false;
+            }
+
+            @Override
+            public boolean healthy() {
+                return true;
             }
         });
         invoices = new InvoiceCases(s);

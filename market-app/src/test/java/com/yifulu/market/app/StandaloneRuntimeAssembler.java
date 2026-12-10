@@ -26,8 +26,8 @@ import com.yifulu.market.domain.operations.adapter.repository.InboxStore;
 import com.yifulu.market.domain.operations.adapter.repository.ReviewRecordStore;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.infrastructure.adapter.port.logistics.LogisticsAdapterFactory;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatIdentityAdapter;
 import com.yifulu.market.infrastructure.adapter.port.wechat.WechatPaySimulator;
@@ -51,7 +51,7 @@ final class StandaloneRuntimeAssembler {
             EventJournal journal,
             CommandKernel kernel,
             CatalogUnitOfWork uow,
-            BlobPort blobStore,
+            ObjectStorageAccessPort objectStorage,
             WechatPayPort wechatPayPort,
             IdentityCases identity,
             TrustedProxyResolver proxyResolver,
@@ -69,7 +69,7 @@ final class StandaloneRuntimeAssembler {
             WechatShippingPort shippingPortOverride,
             DiagnosticLogPort logOverride,
             CatalogUnitOfWork uowOverride,
-            BlobPort blobStoreOverride) {
+            ObjectStorageAccessPort objectStorageOverride) {
         MarketRuntimeConfig.validateCoreEnvironment(env);
         boolean live = MarketRuntimeConfig.isLive(env);
         boolean wechatSimulator = MarketRuntimeConfig.wechatPaySimulatorEnabled(env, live);
@@ -116,7 +116,8 @@ final class StandaloneRuntimeAssembler {
             WechatPayPort gateway = wechatSimulator
                     ? new WechatPaySimulator(dataDir.resolve("wechat-pay-simulator.json"), codec, clock)
                     : WechatV3Gateway.fromEnvironment(env, codec, clock);
-            BlobPort blobStore = MarketRuntimeConfig.resolveBlobStore(env, dataDir, blobStoreOverride);
+            ObjectStorageAccessPort objectStorage = MarketRuntimeConfig.resolveObjectStorage(
+                    env, dataDir, objectStorageOverride);
             WechatShippingPort shippingPort = shippingPortOverride != null
                     ? shippingPortOverride
                     : WechatShippingAdapter.fromEnvironment(env, live, codec, clock);
@@ -139,7 +140,7 @@ final class StandaloneRuntimeAssembler {
                     : null;
 
             return new Components(
-                    runtime, actorAuth, journal, kernel, uow, blobStore, gateway, identity,
+                    runtime, actorAuth, journal, kernel, uow, objectStorage, gateway, identity,
                     proxyResolver, jobs, wechat, wechatShipping, logistics, log);
         } catch (RuntimeException | Error ex) {
             try {

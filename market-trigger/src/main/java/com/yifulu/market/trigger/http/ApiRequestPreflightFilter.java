@@ -118,27 +118,38 @@ public final class ApiRequestPreflightFilter extends OncePerRequestFilter {
             return;
         }
 
-        byte[] body = request.getInputStream().readNBytes(maxBytes + 1);
-        if (body.length > maxBytes) {
-            logAndReject(response, method, path, requestId, RequestContext.resolveActorId(request), commandWrite,
-                    413, TransportErrorCode.REQUEST_TOO_LARGE.code(), "http.payload_too_large", startNanos);
-            return;
+        HttpServletRequest downstreamRequest;
+        if (HttpStatusMapper.isMultipartEvidenceUploadRoute(method, path)
+                && isMultipartContentType(request.getContentType())) {
+            downstreamRequest = request;
+        } else {
+            byte[] body = request.getInputStream().readNBytes(maxBytes + 1);
+            if (body.length > maxBytes) {
+                logAndReject(response, method, path, requestId, RequestContext.resolveActorId(request), commandWrite,
+                        413, TransportErrorCode.REQUEST_TOO_LARGE.code(), "http.payload_too_large", startNanos);
+                return;
+            }
+            downstreamRequest = new BoundedHttpServletRequestWrapper(request, body);
         }
 
-        var wrappedRequest = new BoundedHttpServletRequestWrapper(request, body);
         response.setHeader("X-Request-Id", requestId);
         try (var txScope = DefaultCommandKernel.openCommandOutcomeScope()) {
-            RequestContext.setCommandOutcomeSupplier(wrappedRequest, txScope::outcome);
-            filterChain.doFilter(wrappedRequest, response);
-            if (!RequestContext.isAccessLogHandled(wrappedRequest)
-                    && !RequestContext.isAccessLogSkipped(wrappedRequest)) {
+            RequestContext.setCommandOutcomeSupplier(downstreamRequest, txScope::outcome);
+            filterChain.doFilter(downstreamRequest, response);
+            if (!RequestContext.isAccessLogHandled(downstreamRequest)
+                    && !RequestContext.isAccessLogSkipped(downstreamRequest)) {
                 int status = response.getStatus();
                 String code = status >= 400 ? "HTTP_" + status : "OK";
                 runtime.log().info("http.request", requestFields(
-                        requestId, method, path, RequestContext.resolveActorId(wrappedRequest), status, code,
+                        requestId, method, path, RequestContext.resolveActorId(downstreamRequest), status, code,
                         startNanos));
             }
         }
+    }
+
+    private static boolean isMultipartContentType(String contentType) {
+        return contentType != null
+                && contentType.strip().regionMatches(true, 0, "multipart/", 0, "multipart/".length());
     }
 
     private boolean validateDeclaredContentLength(
