@@ -1,0 +1,1123 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { ADMIN_WEB_DIR, PNG_1X1_BUFFER, REPO_ROOT } from "./e2eDriver.mjs";
+
+const PLATFORM_ROLE_PERMS = {
+  ADMIN: [
+    "platform.merchant.review",
+    "platform.clearance.review",
+    "platform.wholesale.review",
+    "platform.catalog.manage",
+    "platform.order.read",
+    "platform.aftersales.decide",
+    "platform.payment.verify",
+    "platform.reconciliation.read",
+    "platform.role.manage",
+    "platform.audit.read",
+  ],
+  REVIEWER: [
+    "platform.merchant.review",
+    "platform.clearance.review",
+    "platform.wholesale.review",
+    "platform.catalog.manage",
+  ],
+  FINANCE: [
+    "platform.order.read",
+    "platform.payment.verify",
+    "platform.reconciliation.read",
+  ],
+  SUPPORT: ["platform.order.read", "platform.aftersales.decide"],
+};
+
+const MERCHANT_OWNER_PERMS = [
+  "merchant.clearance.create",
+  "merchant.clearance.edit",
+  "merchant.wholesale.create",
+  "merchant.wholesale.edit",
+  "merchant.inventory.read",
+  "merchant.inventory.adjust",
+  "merchant.quote.read",
+  "merchant.quote.reply",
+  "merchant.order.read",
+  "merchant.order.ship",
+  "merchant.pickup.verify",
+  "merchant.aftersales.read",
+  "merchant.aftersales.review",
+  "merchant.refund.request",
+  "merchant.staff.manage",
+  "merchant.shop.edit",
+];
+
+const STATIC_ROLES = [
+  {
+    id: "ADMIN",
+    code: "ADMIN",
+    name: "平台系统管理员",
+    scopeType: "PLATFORM",
+    scopeId: "",
+    permissions: PLATFORM_ROLE_PERMS.ADMIN,
+    enabled: true,
+    version: 1,
+  },
+  {
+    id: "REVIEWER",
+    code: "REVIEWER",
+    name: "平台审核员",
+    scopeType: "PLATFORM",
+    scopeId: "",
+    permissions: PLATFORM_ROLE_PERMS.REVIEWER,
+    enabled: true,
+    version: 1,
+  },
+  {
+    id: "FINANCE",
+    code: "FINANCE",
+    name: "平台财务专员",
+    scopeType: "PLATFORM",
+    scopeId: "",
+    permissions: PLATFORM_ROLE_PERMS.FINANCE,
+    enabled: true,
+    version: 1,
+  },
+];
+
+const MIME_BY_EXT = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2",
+};
+
+function resolveBuiltSpaDir() {
+  const candidates = [
+    path.join(REPO_ROOT, "market-app/src/main/resources/static/console"),
+    path.join(ADMIN_WEB_DIR, "dist"),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, "index.html"))) return dir;
+  }
+  throw new Error(
+    "Built SPA index.html not found; run `npm --prefix clients/admin-web run build` or `python tools/build_console.py --skip-install` first",
+  );
+}
+
+export async function startSimulatedContractServer() {
+  const spaDir = resolveBuiltSpaDir();
+  const adminLogin = "e2e_sim_admin";
+  const adminPassword = `SimAdm_${crypto.randomBytes(8).toString("hex")}!9`;
+
+  let seq = 100;
+  const nextId = (prefix) => `${prefix}_${++seq}`;
+
+  const usersById = new Map();
+  const usersByLogin = new Map();
+  const sessions = new Map();
+  const categories = new Map();
+  const evidences = new Map();
+  const merchants = new Map();
+  const shops = new Map();
+  const pickupPoints = new Map();
+  const offers = new Map();
+  const lots = new Map();
+  const listings = new Map();
+  const inventories = new Map();
+  const mixedPolicies = new Map();
+  const orders = new Map();
+  const payments = new Map();
+  const shipments = new Map();
+  const pickupCodeByShipment = new Map();
+  const shipmentByPickupCode = new Map();
+  const afterSales = new Map();
+  const refunds = new Map();
+  const reconciliations = new Map();
+  const roleBindings = new Map();
+
+  const adminUser = {
+    id: "usr_admin_01",
+    login: adminLogin,
+    password: adminPassword,
+    status: "ACTIVE",
+    platformRoles: ["ADMIN"],
+  };
+  usersById.set(adminUser.id, adminUser);
+  usersByLogin.set(adminLogin, adminUser);
+
+  const authUser = (req) => {
+    const header = String(req.headers.authorization ?? "");
+    const tok = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+    return tok ? sessions.get(tok) ?? null : null;
+  };
+
+  const buildMe = (user) => {
+    const permSet = new Set();
+    for (const r of user.platformRoles) {
+      for (const p of PLATFORM_ROLE_PERMS[r] ?? []) permSet.add(p);
+    }
+    for (const rb of roleBindings.values()) {
+      if (rb.enabled && rb.ownerId === user.id && rb.scopeType === "PLATFORM") {
+        for (const p of PLATFORM_ROLE_PERMS[rb.roleId] ?? []) permSet.add(p);
+      }
+    }
+    const ownedMerchants = [...merchants.values()]
+      .filter((m) => m.ownerId === user.id)
+      .map((m) => ({
+        id: m.id,
+        name: shops.get(m.id)?.shopName || m.legalName,
+        owner: true,
+        permissions: MERCHANT_OWNER_PERMS,
+        revision: m.version,
+        roles: ["OWNER"],
+        sellerType: m.sellerType,
+        state: m.state,
+      }));
+    const workspaces = ["buyer"];
+    if (permSet.size > 0 || user.platformRoles.length > 0) workspaces.push("platform");
+    if (ownedMerchants.length > 0) workspaces.push("merchant");
+    return {
+      id: user.id,
+      login: user.login,
+      merchants: ownedMerchants,
+      permissions: [...permSet],
+      platformRevision: 1,
+      platformRoles: [...user.platformRoles],
+      suppliers: [],
+      workspaces,
+    };
+  };
+
+  const computeTierUnitPrice = (offer, qty) => {
+    let price = offer.tiers[0]?.unitPriceCents ?? 0;
+    for (const t of offer.tiers) {
+      if (qty >= t.threshold) price = t.unitPriceCents;
+    }
+    return price;
+  };
+
+  const buildCatalogItem = (lst) => {
+    const mer = merchants.get(lst.merchantId);
+    const shop = shops.get(lst.merchantId);
+    const inv = inventories.get(lst.stockId);
+    const pts = [...pickupPoints.values()].filter((p) => p.merchantId === lst.merchantId && p.enabled);
+    if (lst.scene === "WHOLESALE") {
+      const off = offers.get(lst.targetId);
+      const siblings = [...listings.values()]
+        .filter((x) => x.scene === "WHOLESALE" && x.state === "PUBLISHED" && offers.get(x.targetId)?.spuId === off.spuId)
+        .map((x) => {
+          const sOff = offers.get(x.targetId);
+          const sInv = inventories.get(x.stockId);
+          return {
+            availability: "AVAILABLE",
+            available: Math.max(0, (sInv?.onHand ?? 0) - (sInv?.reserved ?? 0)),
+            deliveryFeeCents: sOff.deliveryFeeCents,
+            fulfillmentMode: sOff.fulfillmentMode,
+            listingId: x.id,
+            minOrderQty: sOff.minOrderQty,
+            mixedGroupId: sOff.mixedGroupId,
+            offerId: sOff.id,
+            priceCents: sOff.tiers[0]?.unitPriceCents ?? 0,
+            purchaseStep: sOff.purchaseStep,
+            skuCode: sOff.skuCode,
+            specs: sOff.specs ?? {},
+            tiers: sOff.tiers,
+            title: sOff.title,
+            unit: sOff.unit,
+          };
+        });
+      return {
+        id: lst.id,
+        targetId: off.id,
+        scene: "WHOLESALE",
+        category: off.category,
+        title: off.title,
+        description: off.description,
+        skuCode: off.skuCode,
+        spuId: off.spuId,
+        specs: off.specs ?? {},
+        unit: off.unit,
+        minOrderQty: off.minOrderQty,
+        purchaseStep: off.purchaseStep,
+        tiers: off.tiers,
+        priceCents: off.tiers[0]?.unitPriceCents ?? 0,
+        available: Math.max(0, (inv?.onHand ?? 0) - (inv?.reserved ?? 0)),
+        availability: "AVAILABLE",
+        deliveryMethods: off.deliveryMethods,
+        deliveryFeeCents: off.deliveryFeeCents,
+        fulfillmentMode: off.fulfillmentMode,
+        images: off.images,
+        listingVersion: lst.version,
+        merchantId: lst.merchantId,
+        merchantName: shop?.shopName || mer?.legalName || lst.merchantId,
+        sellerType: mer?.sellerType || "MERCHANT",
+        mixedGroupId: off.mixedGroupId || "",
+        mixedPolicy: null,
+        negotiable: false,
+        pickupPoints: pts,
+        saleMode: "",
+        siblingSkus: siblings,
+        expiresAt: "",
+      };
+    }
+    const lot = lots.get(lst.targetId);
+    return {
+      id: lst.id,
+      targetId: lot.id,
+      scene: "CLEARANCE",
+      category: lot.category,
+      title: lot.title,
+      description: lot.disclosure?.defects ?? "",
+      skuCode: "",
+      spuId: "",
+      specs: null,
+      unit: lot.assets?.[0]?.unit || "批",
+      minOrderQty: 1,
+      purchaseStep: 1,
+      tiers: [],
+      priceCents: lot.unitOrLotPriceCents,
+      available: Math.max(0, (inv?.onHand ?? 1) - (inv?.reserved ?? 0)),
+      availability: "AVAILABLE",
+      deliveryMethods: lot.deliveryMethods,
+      deliveryFeeCents: lot.deliveryFeeCents,
+      fulfillmentMode: lot.fulfillmentMode,
+      images: lot.disclosure?.images ?? [],
+      disclosure: lot.disclosure,
+      assets: lot.assets,
+      listingVersion: lst.version,
+      merchantId: lst.merchantId,
+      merchantName: shop?.shopName || mer?.legalName || lst.merchantId,
+      sellerType: mer?.sellerType || "MERCHANT",
+      mixedGroupId: "",
+      mixedPolicy: null,
+      negotiable: lot.negotiable,
+      pickupPoints: pts,
+      saleMode: lot.saleMode,
+      siblingSkus: [],
+      expiresAt: lot.expiresAt,
+    };
+  };
+
+  const sendJson = (res, status, data, envelope = false) => {
+    const payload = JSON.stringify(envelope ? { ok: status < 400, txOutcome: status < 400 ? "COMMITTED" : "REJECTED", data } : data);
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(payload);
+  };
+
+  const readBody = (req) =>
+    new Promise((resolve) => {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        try {
+          resolve(raw ? JSON.parse(raw) : {});
+        } catch {
+          resolve({});
+        }
+      });
+    });
+
+  const server = http.createServer(async (req, res) => {
+    const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+    const pathname = parsedUrl.pathname;
+    const method = req.method ?? "GET";
+
+    if (!pathname.startsWith("/api/") && !pathname.startsWith("/actuator/")) {
+      let relPath = pathname.startsWith("/console/")
+        ? pathname.slice("/console/".length)
+        : pathname === "/console"
+          ? "index.html"
+          : pathname.replace(/^\/+/, "");
+      if (!relPath || relPath.endsWith("/")) relPath += "index.html";
+      const targetFile = path.resolve(spaDir, relPath);
+      if (targetFile.startsWith(spaDir) && fs.existsSync(targetFile) && fs.statSync(targetFile).isFile()) {
+        const ext = path.extname(targetFile).toLowerCase();
+        res.writeHead(200, { "Content-Type": MIME_BY_EXT[ext] ?? "application/octet-stream" });
+        res.end(fs.readFileSync(targetFile));
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not Found");
+      return;
+    }
+
+    if (method === "GET" && (pathname === "/api/health" || pathname === "/actuator/health/readiness")) {
+      sendJson(res, 200, {
+        status: "UP",
+        storageStatus: "UP",
+        liveMode: false,
+        pcStorefrontEnabled: true,
+        testPayments: true,
+        wechatPaySimulator: true,
+        wechatPayMode: "SIMULATOR",
+        waybillConfigured: true,
+        waybillProvider: "SIMULATOR",
+        enabledScenes: ["WHOLESALE", "CLEARANCE"],
+        allowedSellerTypes: ["SELF_OPERATED", "FACTORY", "MERCHANT"],
+      });
+      return;
+    }
+
+    if (method === "GET" && (pathname.startsWith("/api/media/") || pathname.startsWith("/api/evidence/"))) {
+      res.writeHead(200, { "Content-Type": "image/png" });
+      res.end(PNG_1X1_BUFFER);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/evidence/upload") {
+      // Drain multipart body before responding
+      await new Promise((resolve) => {
+        req.on("data", () => {});
+        req.on("end", resolve);
+      });
+      const actorForUpload = authUser(req);
+      const ev = {
+        id: nextId("ev"),
+        purpose: "UPLOAD",
+        mediaType: "image/png",
+        ownerId: actorForUpload?.id ?? "",
+      };
+      evidences.set(ev.id, ev);
+      sendJson(res, 200, ev, true);
+      return;
+    }
+
+    const body = method === "POST" ? await readBody(req) : {};
+    const actor = authUser(req);
+
+    if (method === "POST" && pathname === "/api/auth/login") {
+      const login = String(body.login ?? "").trim().toLowerCase();
+      const u = usersByLogin.get(login);
+      if (!u || u.password !== body.password) {
+        sendJson(res, 401, { code: "INVALID_CREDENTIALS", message: "账号或密码错误" });
+        return;
+      }
+      const token = `tok_${crypto.randomUUID()}`;
+      sessions.set(token, u);
+      sendJson(res, 200, { userId: u.id, token, platformRoles: u.platformRoles });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/auth/register") {
+      const login = String(body.login ?? "").trim().toLowerCase();
+      const u = { id: nextId("usr"), login, password: String(body.password ?? ""), status: "ACTIVE", platformRoles: [] };
+      usersById.set(u.id, u);
+      usersByLogin.set(login, u);
+      const token = `tok_${crypto.randomUUID()}`;
+      sessions.set(token, u);
+      sendJson(res, 200, { userId: u.id, token, platformRoles: [] });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/auth/logout") {
+      sendJson(res, 200, { loggedOut: true });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/me") {
+      if (!actor) {
+        sendJson(res, 401, { code: "UNAUTHORIZED", message: "未登录" });
+        return;
+      }
+      sendJson(res, 200, buildMe(actor));
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/categories") {
+      sendJson(res, 200, [...categories.values()]);
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/cart") {
+      sendJson(res, 200, { id: "cart_01", version: 1, ownerId: actor?.id ?? "", items: [], merchantGroups: [] });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/catalog") {
+      const sceneFilter = parsedUrl.searchParams.get("scene");
+      const items = [...listings.values()]
+        .filter((l) => l.state === "PUBLISHED" && (!sceneFilter || l.scene === sceneFilter))
+        .map(buildCatalogItem);
+      sendJson(res, 200, { items, nextCursor: null });
+      return;
+    }
+
+    if (method === "GET" && pathname.startsWith("/api/catalog/")) {
+      const id = decodeURIComponent(pathname.slice("/api/catalog/".length));
+      const lst = listings.get(id);
+      if (!lst) {
+        sendJson(res, 404, { code: "NOT_FOUND", message: "商品不存在" });
+        return;
+      }
+      sendJson(res, 200, buildCatalogItem(lst));
+      return;
+    }
+
+    if (method === "GET" && pathname.startsWith("/api/shops/")) {
+      const mid = decodeURIComponent(pathname.slice("/api/shops/".length));
+      const mer = merchants.get(mid);
+      const shop = shops.get(mid);
+      const pts = [...pickupPoints.values()].filter((p) => p.merchantId === mid && p.enabled);
+      sendJson(res, 200, {
+        merchantId: mid,
+        legalName: mer?.legalName ?? "",
+        shopName: shop?.shopName || mer?.legalName || mid,
+        logoRef: shop?.logoRef ?? "",
+        intro: shop?.intro ?? "",
+        servicePhone: shop?.servicePhone ?? "",
+        pickupAddress: shop?.pickupAddress ?? "",
+        sellerType: mer?.sellerType ?? "MERCHANT",
+        categories: mer?.categories ?? [],
+        pickupPoints: pts,
+      });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/dashboard") {
+      const scope = parsedUrl.searchParams.get("scope") ?? "platform";
+      const win = parsedUrl.searchParams.get("window") ?? "7d";
+      const paidList = [...orders.values()].filter((o) => o.paymentState === "PAID");
+      const gmv = paidList.reduce((s, o) => s + o.totalCents, 0);
+      sendJson(res, 200, {
+        scope,
+        window: win,
+        paidGmvCents: gmv,
+        paidOrders: paidList.length,
+        activeMerchants: [...merchants.values()].filter((m) => m.state === "ACTIVE").length,
+        pendingMerchantReviews: [...merchants.values()].filter((m) => m.state === "APPLIED").length,
+        publishedClearanceListings: [...listings.values()].filter((l) => l.scene === "CLEARANCE" && l.state === "PUBLISHED").length,
+        publishedWholesaleListings: [...listings.values()].filter((l) => l.scene === "WHOLESALE" && l.state === "PUBLISHED").length,
+        pendingClearanceReviews: 0,
+        pendingWholesaleReviews: 0,
+        pendingShipments: paidList.filter((o) => o.state === "ACTIVE").length,
+        disputedAfterSales: 0,
+        dailySales: [{ date: "2026-12-10", amountCents: gmv, orderCount: paidList.length }],
+      });
+      return;
+    }
+
+    if (method === "GET" && pathname.startsWith("/api/orders/") && pathname.endsWith("/aftersales-pools")) {
+      const orderId = decodeURIComponent(pathname.slice("/api/orders/".length, -"/aftersales-pools".length));
+      const ord = orders.get(orderId);
+      const linesMap = {};
+      for (const ln of ord?.lines ?? []) {
+        const shippedQty = ord.shipped?.[ln.lineId] ?? 0;
+        const receivedQty = ord.received?.[ln.lineId] ?? 0;
+        const unshippedQty = Math.max(0, ln.quantity - shippedQty);
+        const inTransitQty = Math.max(0, shippedQty - receivedQty);
+        linesMap[ln.lineId] = {
+          lineId: ln.lineId,
+          ordered: ln.quantity,
+          shipped: shippedQty,
+          received: receivedQty,
+          wholeRemaining: unshippedQty + inTransitQty + receivedQty,
+          unshippedAvailable: unshippedQty,
+          preReceiptAutoAvailable: unshippedQty + inTransitQty,
+          postReceiptAvailable: receivedQty,
+          postReceiptOccupied: 0,
+          requiresPoolSelection: false,
+          requiresShipmentSelection: false,
+          blockedCode: "",
+          shipments: {},
+        };
+      }
+      sendJson(res, 200, { orderId, lines: linesMap });
+      return;
+    }
+
+    if (method === "GET" && pathname.startsWith("/api/pickup-code/")) {
+      const shpId = decodeURIComponent(pathname.slice("/api/pickup-code/".length));
+      sendJson(res, 200, { code: pickupCodeByShipment.get(shpId) ?? "" });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/pickup-code/lookup") {
+      const shpId = shipmentByPickupCode.get(String(body.code ?? "").trim());
+      const shp = shpId ? shipments.get(shpId) : null;
+      if (!shp) {
+        sendJson(res, 404, { code: "PICKUP_CODE_INVALID", message: "提货码无效或已核销" });
+        return;
+      }
+      const ord = orders.get(shp.orderId);
+      sendJson(res, 200, {
+        shipmentId: shp.id,
+        orderId: ord.id,
+        merchantId: shp.merchantId,
+        receiver: ord.delivery.receiver,
+        phone: ord.delivery.phone,
+        pickupLocation: shp.pickupLocation || "杭州萧山一号自提网点",
+        pickupExpiresAt: shp.pickupExpiresAt,
+        willCompleteOrder: true,
+        lines: ord.lines.map((l) => ({
+          lineId: l.lineId,
+          title: l.title,
+          orderedQty: l.quantity,
+          shipmentQty: shp.quantities[l.lineId] ?? l.quantity,
+          receivedQty: shp.received[l.lineId] ?? 0,
+        })),
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/waybills/issue") {
+      const trackingNo = `SF${String(Date.now()).slice(-10)}`;
+      sendJson(res, 200, {
+        waybillId: nextId("wb"),
+        orderId: body.orderId,
+        carrierCode: body.carrierCode || "SF",
+        carrierName: "顺丰速运",
+        trackingNo,
+        provider: "SIMULATOR",
+        routingCode: "571-HZ-01",
+        issuedAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/wechat/prepay") {
+      sendJson(res, 200, { nonceStr: "n", packageValue: "p", paySign: "s", signType: "RSA", timeStamp: "1" });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/wechat/simulator/pay") {
+      const pay = payments.get(body.paymentId);
+      pay.state = "SUCCEEDED";
+      pay.paidAt = new Date().toISOString();
+      pay.providerTradeNo = `WX_SIM_${pay.id}`;
+      const ord = orders.get(pay.orderId);
+      ord.paymentState = "PAID";
+      ord.state = "ACTIVE";
+      ord.version += 1;
+      sendJson(res, 200, pay);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/wechat/refund") {
+      const ref = refunds.get(body.refundId);
+      if (ref.requestedBy && actor?.id === ref.requestedBy) {
+        sendJson(res, 403, { code: "MAKER_CHECKER_VIOLATION", message: "本人发起的退款需另一位财务复核" });
+        return;
+      }
+      ref.state = "SUCCEEDED";
+      ref.providerStatus = "SUCCESS";
+      ref.providerRefundNo = `WX_REF_${ref.id}`;
+      ref.authorizedBy = actor?.id ?? "";
+      ref.confirmedAt = new Date().toISOString();
+      ref.providerRefundedAt = ref.confirmedAt;
+      const pay = payments.get(ref.paymentId);
+      if (pay) pay.refundedCents = (pay.refundedCents ?? 0) + ref.amountCents;
+      const asCase = ref.afterSalesId ? afterSales.get(ref.afterSalesId) : null;
+      if (asCase) asCase.state = "REFUNDED";
+      sendJson(res, 200, ref);
+      return;
+    }
+
+    if (method === "GET" && pathname.startsWith("/api/resources/orders/")) {
+      const oid = decodeURIComponent(pathname.slice("/api/resources/orders/".length));
+      sendJson(res, 200, orders.get(oid) ?? {});
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/query") {
+      const view = parsedUrl.searchParams.get("view") ?? "";
+      const scope = parsedUrl.searchParams.get("scope") ?? "";
+      const merchantId = parsedUrl.searchParams.get("merchantId") ?? "";
+      if (view === "listings") {
+        const items = [...listings.values()]
+          .filter((l) => !merchantId || l.merchantId === merchantId)
+          .map((l) => ({
+            ...l,
+            _merchantActive: merchants.get(l.merchantId)?.state === "ACTIVE",
+            _sellerType: merchants.get(l.merchantId)?.sellerType ?? "MERCHANT",
+            _inventory: inventories.get(l.stockId),
+            _detail: l.scene === "WHOLESALE" ? offers.get(l.targetId) : lots.get(l.targetId),
+          }));
+        sendJson(res, 200, { items, nextCursor: null });
+        return;
+      }
+      if (view === "mixed") {
+        const items = [...mixedPolicies.values()].filter((m) => !merchantId || m.merchantId === merchantId);
+        sendJson(res, 200, { items, nextCursor: null });
+        return;
+      }
+      if (view === "orders") {
+        const items = [...orders.values()].filter((o) =>
+          scope === "buyer" ? o.ownerId === actor?.id : !merchantId || o.merchantId === merchantId,
+        );
+        sendJson(res, 200, { items, nextCursor: null });
+        return;
+      }
+      if (view === "shipments") {
+        const items = [...shipments.values()].filter((s) =>
+          scope === "buyer" ? s.ownerId === actor?.id : !merchantId || s.merchantId === merchantId,
+        );
+        sendJson(res, 200, { items, nextCursor: null });
+        return;
+      }
+      if (view === "aftersales") {
+        const items = [...afterSales.values()]
+          .filter((a) => (scope === "buyer" ? a.ownerId === actor?.id : !merchantId || a.merchantId === merchantId))
+          .map((a) => ({ ...a, _order: orders.get(a.orderId) }));
+        sendJson(res, 200, { items, nextCursor: null });
+        return;
+      }
+      if (view === "payments") {
+        sendJson(res, 200, { items: [...payments.values()], nextCursor: null });
+        return;
+      }
+      if (view === "refunds") {
+        sendJson(res, 200, { items: [...refunds.values()], nextCursor: null });
+        return;
+      }
+      if (view === "reconciliation" || view === "reconciliations") {
+        sendJson(res, 200, { items: [...reconciliations.values()], nextCursor: null });
+        return;
+      }
+      if (view === "merchants") {
+        sendJson(res, 200, { items: [...merchants.values()], nextCursor: null });
+        return;
+      }
+      if (view === "roles") {
+        sendJson(res, 200, { items: STATIC_ROLES, nextCursor: null });
+        return;
+      }
+      if (view === "roleBindings") {
+        const items = [...roleBindings.values()].map((rb) => ({
+          ...rb,
+          _ownerLogin: usersById.get(rb.ownerId)?.login ?? rb.ownerId,
+          _ownerStatus: "ACTIVE",
+        }));
+        sendJson(res, 200, { items, nextCursor: null });
+        return;
+      }
+      if (view === "pickupPoints") {
+        const items = [...pickupPoints.values()].filter((p) => !merchantId || p.merchantId === merchantId);
+        sendJson(res, 200, { items, nextCursor: null });
+        return;
+      }
+      sendJson(res, 200, { items: [], nextCursor: null });
+      return;
+    }
+
+    if (method === "POST" && pathname.startsWith("/api/commands/")) {
+      const cmd = pathname.slice("/api/commands/".length);
+      if (cmd === "category.save") {
+        const cat = { id: body.code, version: 1, ...body };
+        categories.set(cat.code, cat);
+        sendJson(res, 200, cat, true);
+        return;
+      }
+      if (cmd === "platform.roles") {
+        const u = usersById.get(body.userId);
+        u.platformRoles = [...(body.roles ?? [])];
+        sendJson(res, 200, { id: u.id, login: u.login, platformRoles: u.platformRoles, status: "ACTIVE" }, true);
+        return;
+      }
+      if (cmd === "evidence.upload") {
+        const ev = { id: nextId("ev"), purpose: body.purpose, mediaType: body.mediaType, ownerId: actor?.id ?? "" };
+        evidences.set(ev.id, ev);
+        sendJson(res, 200, ev, true);
+        return;
+      }
+      if (cmd === "merchant.apply") {
+        const mer = {
+          id: nextId("mer"),
+          version: 1,
+          ownerId: actor.id,
+          legalName: body.legalName,
+          qualificationRef: body.qualificationRef,
+          categories: body.categories ?? [],
+          state: "APPLIED",
+          sellerType: "MERCHANT",
+          selfOperated: false,
+          payeeRef: "",
+          reason: "",
+          members: {},
+          createdAt: new Date().toISOString(),
+        };
+        merchants.set(mer.id, mer);
+        sendJson(res, 200, mer, true);
+        return;
+      }
+      if (cmd === "merchant.review") {
+        const mer = merchants.get(body.merchantId);
+        mer.state = body.approve ? "ACTIVE" : "REJECTED";
+        if (body.sellerType) mer.sellerType = body.sellerType;
+        mer.selfOperated = mer.sellerType === "SELF_OPERATED";
+        mer.payeeRef = body.payeeRef || `payee_${mer.id}`;
+        mer.reason = body.reason ?? "";
+        mer.version += 1;
+        sendJson(res, 200, mer, true);
+        return;
+      }
+      if (cmd === "merchant.storefront") {
+        const shop = { ...body };
+        shops.set(body.merchantId, shop);
+        sendJson(res, 200, shop, true);
+        return;
+      }
+      if (cmd === "merchant.pickupPointCreate") {
+        const pp = { id: nextId("pp"), version: 1, enabled: true, updatedAt: new Date().toISOString(), ...body };
+        pickupPoints.set(pp.id, pp);
+        sendJson(res, 200, pp, true);
+        return;
+      }
+      if (cmd === "wholesale.create") {
+        const id = nextId("off");
+        const stockId = nextId("stk");
+        const off = { ...body, id, stockId, state: "PENDING_REVIEW", reviewReason: "", publishedAt: null, version: 1 };
+        offers.set(id, off);
+        inventories.set(stockId, { id: stockId, merchantId: body.merchantId, onHand: body.stock ?? 100, reserved: 0, sold: 0, replenishable: true, refundRestockQuota: 0, version: 1 });
+        listings.set(id, { id, targetId: id, stockId, merchantId: body.merchantId, scene: "WHOLESALE", state: "PENDING_REVIEW", contentVersion: 1, reviewReason: "", publishedAt: null, version: 1 });
+        sendJson(res, 200, off, true);
+        return;
+      }
+      if (cmd === "wholesale.mixed") {
+        const mp = { id: nextId("mbp"), version: 1, enabled: true, ...body };
+        mixedPolicies.set(mp.id, mp);
+        sendJson(res, 200, mp, true);
+        return;
+      }
+      if (cmd === "wholesale.reprice") {
+        const off = offers.get(body.offerId);
+        off.tiers = body.tiers;
+        off.minOrderQty = body.minOrderQty;
+        off.purchaseStep = body.purchaseStep;
+        off.version += 1;
+        const lst = listings.get(off.id);
+        if (lst) {
+          lst.state = "PENDING_REVIEW";
+          lst.contentVersion = off.version;
+          lst.version += 1;
+        }
+        sendJson(res, 200, off, true);
+        return;
+      }
+      if (cmd === "clearance.create") {
+        const id = nextId("lot");
+        const stockId = nextId("stk");
+        const qty = body.saleMode === "TAKE_ALL" ? 1 : (body.assets?.[0]?.quantity ?? 1);
+        const lot = { ...body, id, stockId, unitOrLotPriceCents: body.priceCents, state: "PENDING_REVIEW", reviewReason: "", publishedAt: null, version: 1 };
+        lots.set(id, lot);
+        inventories.set(stockId, { id: stockId, merchantId: body.merchantId, onHand: qty, reserved: 0, sold: 0, replenishable: false, refundRestockQuota: 0, version: 1 });
+        listings.set(id, { id, targetId: id, stockId, merchantId: body.merchantId, scene: "CLEARANCE", state: "PENDING_REVIEW", contentVersion: 1, reviewReason: "", publishedAt: null, version: 1 });
+        sendJson(res, 200, lot, true);
+        return;
+      }
+      if (cmd === "listing.review") {
+        const lst = listings.get(body.listingId);
+        lst.state = body.approve ? "PUBLISHED" : "REJECTED";
+        lst.publishedAt = new Date().toISOString();
+        lst.version += 1;
+        const target = lst.scene === "WHOLESALE" ? offers.get(lst.targetId) : lots.get(lst.targetId);
+        if (target) target.state = lst.state;
+        sendJson(res, 200, lst, true);
+        return;
+      }
+      if (cmd === "checkout.preview" || cmd === "order.place") {
+        const firstSel = body.selections?.[0];
+        const lst = listings.get(firstSel.listingId);
+        const mer = merchants.get(lst.merchantId);
+        let goodsCents = 0;
+        let freightCents = 0;
+        const lines = [];
+        const breakdown = [];
+        for (const [idx, sel] of (body.selections ?? []).entries()) {
+          const itemLst = listings.get(sel.listingId);
+          const off = offers.get(itemLst.targetId);
+          const unitPrice = computeTierUnitPrice(off, sel.quantity);
+          const lineCents = unitPrice * sel.quantity;
+          goodsCents += lineCents;
+          if (body.delivery?.method !== "PICKUP") {
+            freightCents = Math.max(freightCents, off.deliveryFeeCents ?? 0);
+          }
+          const lineId = `ln_${idx + 1}`;
+          lines.push({
+            lineId,
+            listingId: itemLst.id,
+            title: off.title,
+            quantity: sel.quantity,
+            goodsCents: lineCents,
+            unitPriceCents: unitPrice,
+            fulfillmentMode: off.fulfillmentMode,
+          });
+          breakdown.push({
+            lineId,
+            listingId: itemLst.id,
+            quantity: sel.quantity,
+            unitPriceCents: unitPrice,
+            goodsCents: lineCents,
+            matchedTierThreshold: 1,
+            minOrderQty: off.minOrderQty,
+            purchaseStep: off.purchaseStep,
+            mixedGroupId: off.mixedGroupId || "",
+            ruleCode: "TIER",
+            explanation: "阶梯计价",
+            scene: "WHOLESALE",
+            waiveSkuMinimum: false,
+          });
+        }
+        const pp = body.pickupPointId ? pickupPoints.get(body.pickupPointId) : null;
+        const delivery = {
+          method: body.delivery?.method || "SHIP",
+          receiver: body.delivery?.receiver || "",
+          phone: body.delivery?.phone || "",
+          address: body.delivery?.method === "PICKUP" ? (pp?.address || "自提点") : (body.delivery?.address || ""),
+          pickupPointId: pp?.id ?? null,
+          pickupPointName: pp?.name ?? null,
+          pickupPointPhone: pp?.contactPhone ?? null,
+          pickupPointHours: pp?.businessHours ?? null,
+        };
+        const totalCents = goodsCents + freightCents;
+        if (cmd === "checkout.preview") {
+          sendJson(
+            res,
+            200,
+            {
+              id: nextId("chk"),
+              version: 1,
+              ownerId: actor.id,
+              merchantId: lst.merchantId,
+              payeeRef: mer.payeeRef,
+              scene: lst.scene,
+              goodsCents,
+              freightCents,
+              totalCents,
+              fromCart: Boolean(body.fromCart),
+              expiresAt: new Date(Date.now() + 900_000).toISOString(),
+              boundVersions: {},
+              delivery,
+              lines,
+              pricingBreakdown: breakdown,
+            },
+            true,
+          );
+          return;
+        }
+        if (Number(body.expectedTotalCents) !== totalCents) {
+          sendJson(res, 409, { txOutcome: "REJECTED", code: "PRICE_CHANGED", message: "价格已变更" });
+          return;
+        }
+        const ord = {
+          id: nextId("ord"),
+          version: 1,
+          ownerId: actor.id,
+          merchantId: lst.merchantId,
+          sellerType: mer.sellerType,
+          scene: lst.scene,
+          state: "PENDING_PAYMENT",
+          paymentState: "UNPAID",
+          goodsCents,
+          freightCents,
+          totalCents,
+          createdAt: new Date().toISOString(),
+          delivery,
+          lines,
+          shipped: {},
+          received: {},
+        };
+        orders.set(ord.id, ord);
+        sendJson(res, 200, ord, true);
+        return;
+      }
+      if (cmd === "payment.create") {
+        const ord = orders.get(body.orderId);
+        const mer = merchants.get(ord.merchantId);
+        const pay = {
+          id: nextId("pay"),
+          version: 1,
+          orderId: ord.id,
+          ownerId: actor.id,
+          merchantId: ord.merchantId,
+          payeeRef: mer.payeeRef,
+          channel: body.channel || "WECHAT",
+          amountCents: ord.totalCents,
+          refundedCents: 0,
+          state: "PENDING",
+          paidAt: null,
+          providerTradeNo: null,
+        };
+        payments.set(pay.id, pay);
+        sendJson(res, 200, pay, true);
+        return;
+      }
+      if (cmd === "shipment.create") {
+        const ord = orders.get(body.orderId);
+        const isPickup = ord.delivery.method === "PICKUP";
+        const shp = {
+          id: nextId("shp"),
+          version: 1,
+          orderId: ord.id,
+          ownerId: ord.ownerId,
+          merchantId: ord.merchantId,
+          method: ord.delivery.method,
+          carrier: body.carrier || "",
+          carrierCode: body.carrierCode || "",
+          trackingNo: body.trackingNo || "",
+          pickupLocation: body.pickupLocation || ord.delivery.address || "杭州萧山一号自提网点",
+          pickupExpiresAt: body.pickupExpiresAt || new Date(Date.now() + 7 * 86_400_000).toISOString(),
+          quantities: body.quantities,
+          received: {},
+          state: isPickup ? "READY" : "SHIPPED",
+          fulfillmentMode: "COMPANY_WAREHOUSE",
+        };
+        shipments.set(shp.id, shp);
+        for (const [lid, q] of Object.entries(body.quantities ?? {})) {
+          ord.shipped[lid] = (ord.shipped[lid] ?? 0) + Number(q);
+        }
+        ord.state = "SHIPPED";
+        ord.version += 1;
+        if (isPickup) {
+          const code = String(crypto.randomInt(10_000_000, 99_999_999));
+          pickupCodeByShipment.set(shp.id, code);
+          shipmentByPickupCode.set(code, shp.id);
+        }
+        sendJson(res, 200, shp, true);
+        return;
+      }
+      if (cmd === "shipment.pickup") {
+        const shp = shipments.get(body.shipmentId);
+        const expectedCode = pickupCodeByShipment.get(shp.id);
+        if (!shp || String(body.code ?? "").trim() !== expectedCode) {
+          sendJson(res, 400, { code: "PICKUP_CODE_INVALID", message: "核销码错误" });
+          return;
+        }
+        shp.state = "RECEIVED";
+        shp.received = { ...shp.quantities };
+        shipmentByPickupCode.delete(expectedCode);
+        const ord = orders.get(shp.orderId);
+        ord.received = { ...shp.quantities };
+        ord.state = "COMPLETED";
+        ord.version += 1;
+        sendJson(res, 200, shp, true);
+        return;
+      }
+      if (cmd === "aftersales.open") {
+        const ord = orders.get(body.orderId);
+        const cents = {};
+        for (const [lid, qty] of Object.entries(body.quantities ?? {})) {
+          const ln = ord.lines.find((x) => x.lineId === lid);
+          const unit = Math.round(ln.goodsCents / ln.quantity);
+          cents[lid] = unit * Number(qty);
+        }
+        const asCase = {
+          id: nextId("as"),
+          version: 1,
+          ownerId: actor.id,
+          merchantId: ord.merchantId,
+          orderId: ord.id,
+          type: body.type || "REFUND_ONLY",
+          reason: body.reason,
+          evidenceIds: body.evidenceIds ?? [],
+          allocation: { quantities: body.quantities, cents, freightCents: body.includeFreight ? ord.freightCents : 0 },
+          state: "APPLIED",
+          createdAt: new Date().toISOString(),
+          timeline: [{ occurredAt: new Date().toISOString(), actorId: actor.id, actorRole: "BUYER", action: "APPLY", targetState: "APPLIED", note: body.reason }],
+        };
+        afterSales.set(asCase.id, asCase);
+        sendJson(res, 200, asCase, true);
+        return;
+      }
+      if (cmd === "aftersales.review") {
+        const asCase = afterSales.get(body.afterSalesId);
+        asCase.state = body.approve ? "APPROVED" : "REJECTED";
+        asCase.version += 1;
+        sendJson(res, 200, asCase, true);
+        return;
+      }
+      if (cmd === "refund.request") {
+        const asCase = afterSales.get(body.afterSalesId);
+        const pay = [...payments.values()].find((p) => p.orderId === asCase.orderId);
+        const amountCents = Object.values(asCase.allocation.cents).reduce((s, n) => s + Number(n), 0) + (asCase.allocation.freightCents ?? 0);
+        const ref = {
+          id: nextId("ref"),
+          version: 1,
+          afterSalesId: asCase.id,
+          orderId: asCase.orderId,
+          ownerId: asCase.ownerId,
+          merchantId: asCase.merchantId,
+          paymentId: pay.id,
+          amountCents,
+          settlementChannel: pay.channel,
+          state: "REQUESTED",
+          providerStatus: "PENDING",
+          providerRefundNo: null,
+          providerRefundedAt: null,
+          requestedBy: actor.id,
+          authorizedBy: null,
+          confirmedAt: null,
+        };
+        asCase.state = "REFUNDING";
+        refunds.set(ref.id, ref);
+        sendJson(res, 200, ref, true);
+        return;
+      }
+      if (cmd === "finance.reconcile") {
+        const rec = {
+          id: nextId("rec"),
+          version: 1,
+          ownerId: actor.id,
+          merchantId: body.merchantId,
+          sourceReference: body.sourceReference,
+          channel: body.channel ?? null,
+          payeeRef: body.payeeRef ?? null,
+          periodStart: body.periodStart ?? null,
+          periodEnd: body.periodEnd ?? null,
+          comparedRows: (body.rows ?? []).length,
+          comparedPayments: (body.rows ?? []).filter((r) => (r.paidCents ?? 0) > 0).length,
+          comparedRefunds: (body.rows ?? []).filter((r) => (r.refundedCents ?? 0) > 0).length,
+          mismatches: [],
+          status: "MATCHED",
+          createdAt: new Date().toISOString(),
+        };
+        reconciliations.set(rec.id, rec);
+        sendJson(res, 200, rec, true);
+        return;
+      }
+      if (cmd === "role.binding") {
+        const key = `${body.userId}:${body.roleId}:${body.scopeType}:${body.scopeId ?? ""}`;
+        const existing = roleBindings.get(key);
+        const rb = existing
+          ? { ...existing, enabled: Boolean(body.enabled), version: existing.version + 1 }
+          : {
+              id: nextId("rb"),
+              version: 1,
+              ownerId: body.userId,
+              roleId: body.roleId,
+              scopeType: body.scopeType,
+              scopeId: body.scopeId ?? "",
+              enabled: Boolean(body.enabled),
+            };
+        roleBindings.set(key, rb);
+        sendJson(res, 200, rb, true);
+        return;
+      }
+      sendJson(res, 400, { code: "UNSUPPORTED_SIM_COMMAND", message: cmd });
+      return;
+    }
+
+    sendJson(res, 404, { code: "NOT_FOUND", message: `${method} ${pathname}` });
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    port,
+    adminLogin,
+    adminPassword,
+    async close() {
+      await new Promise((resolve) => server.close(() => resolve()));
+    },
+  };
+}

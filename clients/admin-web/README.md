@@ -41,10 +41,10 @@ python tools/build_console.py
 
 `dist/`、`static/console/` 与 `src/generated/contracts.ts` 均为生成物（`contracts.ts` 由 `python tools/verify.py` / `tools/generate_client_contracts.py` 从 OpenAPI 导出，切勿手改）。
 
-运行针对四角色真实界面的无头 Chrome Playwright 行为 E2E（在仓库根目录执行）：
+运行针对多角色核心主链路的无头浏览器 Playwright 黄金冒烟套件（指向已启动的 `BASE_URL` 实盘服务或使用 `--simulate` 契约沙箱）：
 
 ```bash
-node verification/js/live-behavioral-e2e.cjs --spawn
+BASE_URL=http://127.0.0.1:8080 npm --prefix clients/admin-web run test:e2e
 ```
 
 ## 与后端连接与设计约束
