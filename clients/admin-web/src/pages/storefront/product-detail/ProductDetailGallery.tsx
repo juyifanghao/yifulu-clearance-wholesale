@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ProductPhoto } from "../StorefrontIcons";
+import { ProductPhoto } from "../StorefrontPrimitives";
 
 interface ProductDetailGalleryProps {
   listingId: string;
@@ -23,22 +23,26 @@ export function ProductDetailGallery({
   }, [resetSeq]);
 
   return (
-    <div className="sf-detail-gallery">
+    <div className="space-y-2.5">
       <ProductPhoto
         listingId={listingId}
         imageId={images[activeImageIdx] ?? images[0]}
         category={category}
         title={title}
-        className="sf-detail-main-photo"
+        className="aspect-square w-full rounded-xl border border-line"
         eager
       />
       {images.length > 1 && (
-        <div className="sf-detail-thumbs">
+        <div className="flex flex-wrap gap-2">
           {images.map((imgId, idx) => (
             <button
               key={imgId}
               type="button"
-              className={`sf-detail-thumb-btn ${idx === activeImageIdx ? "is-active" : ""}`}
+              className={`h-15 w-15 overflow-hidden rounded-lg border-2 transition-colors ${
+                idx === activeImageIdx
+                  ? "border-brand-storefront"
+                  : "border-line hover:border-brand-storefront/50"
+              }`}
               onClick={() => setActiveImageIdx(idx)}
               aria-label={`查看第 ${idx + 1} 张实物图`}
             >
@@ -47,7 +51,7 @@ export function ProductDetailGallery({
                 imageId={imgId}
                 category={category}
                 title={title}
-                className="sf-detail-thumb-photo"
+                className="h-full w-full"
                 eager
               />
             </button>

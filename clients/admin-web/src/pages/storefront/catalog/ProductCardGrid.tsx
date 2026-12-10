@@ -1,22 +1,17 @@
 import { useMemo, useState } from "react";
-import type { CatalogItem } from "../storefrontTypes";
+import { Plus, Store } from "lucide-react";
+import { PriceDisplay, ProductPhoto, SellerBadge } from "../StorefrontPrimitives";
 import {
   conditionLabelOf,
   formatYuan,
   saleModeLabelOf,
 } from "../storefrontFormat";
-import {
-  PriceDisplay,
-  ProductPhoto,
-  SellerBadge,
-  SfIcon,
-} from "../StorefrontIcons";
+import type { CatalogItem } from "../storefrontTypes";
 import {
   buildMultiSkuSpuSet,
   buildProductCardDisplayState,
 } from "./catalogGridModel";
 
-/** 商品卡片网格：供商城首页目录与店铺主页复用，完整保留阶梯价、徽标与快捷加车锁态。 */
 export function ProductCardGrid({
   items,
   multiSkuKeys,
@@ -38,7 +33,7 @@ export function ProductCardGrid({
   );
 
   return (
-    <div className="sf-product-grid">
+    <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {items.map((item) => {
         const {
           imageId,
@@ -53,39 +48,52 @@ export function ProductCardGrid({
           isMultiSku,
         } = buildProductCardDisplayState(item, resolvedMultiSet);
 
+        const rawFallbackId = isClearance
+          ? item.disclosure?.images?.[0]
+          : item.images?.[0];
+
         return (
           <article
             key={item.id}
-            className={`sf-product-card ${soldOut ? "is-soldout" : ""}`}
+            className={`group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card transition-all hover:-translate-y-0.5 hover:border-brand-storefront-border hover:shadow-brand-hover ${
+              soldOut ? "opacity-80" : ""
+            }`}
             onClick={() => onSelectProduct(item)}
           >
-            <div className="sf-card-media">
+            <div className="relative aspect-square w-full overflow-hidden bg-canvas-subtle">
               <ProductPhoto
                 listingId={item.id}
                 imageId={imageId}
+                publicUrl={item.publicUrl}
+                fallbackImageId={rawFallbackId}
                 category={item.category}
                 title={item.title}
-                className="sf-card-photo"
+                className="h-full w-full transition-transform duration-300 group-hover:scale-[1.03]"
               />
               <span
-                className={`sf-card-scene-ribbon ${isClearance ? "is-clearance" : "is-wholesale"}`}
+                className={`absolute top-2 left-2 rounded-md px-2 py-0.5 text-2xs font-bold text-white shadow-2xs ${
+                  isClearance ? "bg-status-crimson" : "bg-brand-storefront"
+                }`}
               >
                 {isClearance ? saleModeLabelOf(item.saleMode) : "源头批发"}
               </span>
+
               {soldOut && (
                 <span
-                  className={`sf-card-soldout-mask${insufficientForMoq ? " is-insufficient-moq" : ""}`}
+                  className={`absolute inset-x-3 bottom-3 rounded-lg px-2.5 py-1.5 text-center text-caption font-bold text-white backdrop-blur-[2px] ${
+                    insufficientForMoq ? "bg-amber-700/85" : "bg-slate-900/75"
+                  }`}
                 >
                   {badgeLabel}
                 </span>
               )}
 
               {!soldOut && (
-                <div className="sf-card-quick-overlay">
+                <div className="absolute right-2 bottom-2 opacity-95 transition-opacity group-hover:opacity-100">
                   {isClearance ? (
                     <button
                       type="button"
-                      className="sf-card-quick-btn is-clearance"
+                      className="inline-flex items-center gap-1 rounded-full bg-status-crimson px-3 py-1 text-caption font-bold text-white shadow-md hover:bg-rose-700"
                       onClick={(event) => {
                         event.stopPropagation();
                         onSelectProduct(
@@ -99,7 +107,7 @@ export function ProductCardGrid({
                   ) : isMultiSku || !onQuickAddToCart ? (
                     <button
                       type="button"
-                      className="sf-card-quick-btn"
+                      className="inline-flex items-center gap-1 rounded-full bg-brand-storefront px-3 py-1 text-caption font-bold text-white shadow-md hover:bg-brand-storefront-hover"
                       onClick={(event) => {
                         event.stopPropagation();
                         onSelectProduct(item);
@@ -110,8 +118,8 @@ export function ProductCardGrid({
                   ) : (
                     <button
                       type="button"
-                      className="sf-card-quick-btn"
                       disabled={addingId === item.id}
+                      className="inline-flex items-center gap-1 rounded-full bg-brand-storefront px-3 py-1 text-caption font-bold text-white shadow-md hover:bg-brand-storefront-hover disabled:opacity-60"
                       onClick={(event) => {
                         event.stopPropagation();
                         setAddingId(item.id);
@@ -120,7 +128,7 @@ export function ProductCardGrid({
                         );
                       }}
                     >
-                      <SfIcon name="plus" size={13} />
+                      <Plus size={12} strokeWidth={2.5} />
                       <span>
                         {addingId === item.id ? "加入中…" : "进货单"}
                       </span>
@@ -130,111 +138,128 @@ export function ProductCardGrid({
               )}
             </div>
 
-            <div className="sf-card-body">
-              <h3 className="sf-card-title" title={item.title}>
-                <SellerBadge sellerType={item.sellerType} short />
-                <span>{item.title}</span>
-              </h3>
+            <div className="flex flex-1 flex-col justify-between gap-2 p-3">
+              <div className="space-y-2">
+                <h3
+                  className="line-clamp-2 min-h-[36px] text-console leading-[18px] font-medium text-ink-storefront"
+                  title={item.title}
+                >
+                  <span className="mr-1 inline-block align-middle">
+                    <SellerBadge sellerType={item.sellerType} short />
+                  </span>
+                  <span className="align-middle">{item.title}</span>
+                </h3>
 
-              {isClearance ? (
-                <div className="sf-card-price-block">
-                  <div className="sf-card-price-main">
-                    <PriceDisplay
-                      cents={item.priceCents}
-                      suffix={isTakeAll ? "整批一口价" : `/${unit}`}
-                      size="md"
-                    />
-                    {item.negotiable && (
-                      <span className="sf-tag-negotiable">可议价</span>
-                    )}
-                  </div>
-                  <div className="sf-card-moq-line">
-                    <span>{conditionLabelOf(item.disclosure?.condition)}</span>
-                    {Array.isArray(item.assets) && item.assets.length > 1 ? (
-                      <span>共 {item.assets.length} 项打包</span>
-                    ) : (
-                      <span>
-                        现货 {item.available} {unit}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div className="sf-card-price-block">
-                  {displayTiers.length >= 2 ? (
-                    <div className="sf-card-tier-strip">
-                      <div className="sf-card-tier-col">
-                        <b className="sf-card-tier-subprice">
-                          ¥{formatYuan(displayTiers[0].priceCents)}
-                        </b>
-                        <small>{displayTiers[0].rangeLabel}</small>
-                      </div>
-                      <div className="sf-card-tier-col is-bulk">
-                        <PriceDisplay
-                          cents={displayTiers[displayTiers.length - 1].priceCents}
-                          size="md"
-                        />
-                        <small>
-                          {displayTiers[displayTiers.length - 1].rangeLabel}
-                        </small>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="sf-card-price-main">
+                {isClearance ? (
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
                       <PriceDisplay
                         cents={item.priceCents}
-                        suffix={`/${unit}`}
+                        suffix={isTakeAll ? "整批一口价" : `/${unit}`}
                         size="md"
                       />
-                      <span className="sf-card-moq-inline">
-                        {item.minOrderQty || 1}
-                        {unit}起批
-                      </span>
+                      {item.negotiable && (
+                        <span className="rounded border border-rose-200 bg-status-crimson-soft px-1.5 py-0.5 text-2xs font-bold text-status-crimson">
+                          可议价
+                        </span>
+                      )}
                     </div>
-                  )}
-                </div>
-              )}
-
-              <div className="sf-card-tags">
-                {hasPickup && (
-                  <span className="sf-tag sf-tag-pickup">免费自提</span>
-                )}
-                {!isClearance && Boolean(item.mixedGroupId) && (
-                  <span className="sf-tag sf-tag-mixed">同店混批</span>
-                )}
-                {!isClearance && isMultiSku && (
-                  <span className="sf-tag sf-tag-neutral">多规格可选</span>
-                )}
-                {!isClearance &&
-                  !isMultiSku &&
-                  displayTiers.length >= 2 &&
-                  (item.minOrderQty ?? 0) > 0 && (
-                    <span className="sf-tag sf-tag-neutral">
-                      {item.minOrderQty}
+                    <div className="flex items-center justify-between text-caption text-ink-muted">
+                      <span>{conditionLabelOf(item.disclosure?.condition)}</span>
+                      {Array.isArray(item.assets) && item.assets.length > 1 ? (
+                        <span>共 {item.assets.length} 项打包</span>
+                      ) : (
+                        <span>
+                          现货 {item.available} {unit}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : displayTiers.length >= 2 ? (
+                  <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-brand-storefront-soft/70 px-2 py-1.5">
+                    <div className="flex flex-col">
+                      <b className="text-dense font-bold text-ink-secondary tabular-nums">
+                        ¥{formatYuan(displayTiers[0].priceCents)}
+                      </b>
+                      <small className="text-2xs text-ink-muted">
+                        {displayTiers[0].rangeLabel}
+                      </small>
+                    </div>
+                    <div className="flex flex-col border-l border-brand-storefront-border/60 pl-1.5">
+                      <PriceDisplay
+                        cents={displayTiers[displayTiers.length - 1].priceCents}
+                        size="sm"
+                      />
+                      <small className="text-2xs font-medium text-brand-storefront">
+                        {displayTiers[displayTiers.length - 1].rangeLabel}
+                      </small>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-baseline justify-between gap-1">
+                    <PriceDisplay
+                      cents={item.priceCents}
+                      suffix={`/${unit}`}
+                      size="md"
+                    />
+                    <span className="text-caption text-ink-muted">
+                      {item.minOrderQty || 1}
                       {unit}起批
                     </span>
-                  )}
-                {isClearance && isTakeAll && (
-                  <span className="sf-tag sf-tag-clearance">整批买断</span>
+                  </div>
                 )}
+
+                <div className="flex flex-wrap gap-1">
+                  {hasPickup && (
+                    <span className="rounded bg-status-success-soft px-1.5 py-0.5 text-2xs font-semibold text-status-success-emerald">
+                      免费自提
+                    </span>
+                  )}
+                  {!isClearance && Boolean(item.mixedGroupId) && (
+                    <span className="rounded bg-brand-storefront-soft px-1.5 py-0.5 text-2xs font-semibold text-brand-storefront">
+                      同店混批
+                    </span>
+                  )}
+                  {!isClearance && isMultiSku && (
+                    <span className="rounded bg-canvas-muted px-1.5 py-0.5 text-2xs font-medium text-ink-secondary">
+                      多规格可选
+                    </span>
+                  )}
+                  {!isClearance &&
+                    !isMultiSku &&
+                    displayTiers.length >= 2 &&
+                    (item.minOrderQty ?? 0) > 0 && (
+                      <span className="rounded bg-canvas-muted px-1.5 py-0.5 text-2xs font-medium text-ink-secondary">
+                        {item.minOrderQty}
+                        {unit}起批
+                      </span>
+                    )}
+                  {isClearance && isTakeAll && (
+                    <span className="rounded bg-status-crimson-soft px-1.5 py-0.5 text-2xs font-semibold text-status-crimson">
+                      整批买断
+                    </span>
+                  )}
+                </div>
               </div>
 
-              <div className="sf-card-footer">
+              <div className="border-t border-line/80 pt-2">
                 {onOpenShop ? (
                   <button
                     type="button"
-                    className="sf-card-shop-btn"
+                    className="flex w-full items-center justify-between gap-1.5 text-caption text-ink-muted transition-colors hover:text-brand-storefront"
                     onClick={(event) => {
                       event.stopPropagation();
                       onOpenShop(item.merchantId);
                     }}
                   >
-                    <SfIcon name="shop" size={13} />
-                    <span className="sf-card-shop-name">{item.merchantName}</span>
-                    <span className="sf-card-shop-enter">进店 &gt;</span>
+                    <span className="flex min-w-0 items-center gap-1">
+                      <Store size={12} className="shrink-0" />
+                      <span className="truncate">{item.merchantName}</span>
+                    </span>
+                    <span className="shrink-0 font-medium">进店 &gt;</span>
                   </button>
                 ) : (
-                  <div className="sf-card-shop-static">
+                  <div className="flex items-center justify-between text-caption text-ink-muted">
                     <span>
                       现货 {item.available} {unit}
                     </span>

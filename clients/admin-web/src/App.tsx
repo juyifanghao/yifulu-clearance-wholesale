@@ -1,7 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { HashRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { AppAuthGate, needsBackofficeOnboarding } from "./app/AppAuthGate";
+import { HashRouter, useLocation, useNavigate } from "react-router-dom";
 import {
   buildWorkspaceSectionPath,
   createHashRouterWindow,
@@ -12,13 +11,7 @@ import {
   resolveWorkspaceSwitchDecision,
 } from "./app/AppWorkspaceHelpers";
 import { useRuntimeHealth } from "./app/useRuntimeHealth";
-import {
-  ConsoleThemeProvider,
-  SupplierPortalPage,
-  WorkspaceLoadingFallback,
-} from "./app/workspaceLazyPages";
-import { Toasts } from "./components/ui";
-import { backofficeWorkspacesForUser, resolveAccessContext } from "./domain/accessControl";
+import { backofficeWorkspacesForUser } from "./domain/accessControl";
 import { pickPreferredMerchant } from "./domain/merchantEntry";
 import { resolveSyncedHash, sectionFromHash, workspaceFromHash } from "./domain/navigation";
 import {
@@ -36,23 +29,23 @@ import { queryKeys } from "./queries/queryKeys";
 import { shouldNotifySessionExpired } from "./services/sessionGuard";
 import type { LiveUser, PlatformSection, Workspace } from "./types";
 
-const PlatformWorkspaceContent = lazy(() =>
-  import("./app/PlatformWorkspaceContent").then((m) => ({
-    default: m.PlatformWorkspaceContent,
-  })),
+const StorefrontHost = lazy(() =>
+  import("./app/StorefrontHost").then((m) => ({ default: m.StorefrontHost })),
 );
-const MerchantWorkspaceContent = lazy(() =>
-  import("./app/MerchantWorkspaceContent").then((m) => ({
-    default: m.MerchantWorkspaceContent,
-  })),
-);
-const StorefrontApp = lazy(() =>
-  import("./pages/storefront/StorefrontApp").then((m) => ({
-    default: m.StorefrontApp,
-  })),
+const ConsoleHost = lazy(() =>
+  import("./app/ConsoleHost").then((m) => ({ default: m.ConsoleHost })),
 );
 
-function AppConsoleShell() {
+function TopLevelBootFallback() {
+  return (
+    <div className="live-loading flex min-h-screen flex-col items-center justify-center gap-3 bg-canvas-console text-console text-ink-muted">
+      <div className="loading-spinner h-7 w-7 animate-spin rounded-full border-2 border-line border-t-brand-merchant" />
+      <span>加载中…</span>
+    </div>
+  );
+}
+
+function DualHostRouterDispatcher() {
   const queryClient = useAppQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
@@ -61,7 +54,6 @@ function AppConsoleShell() {
   const section: PlatformSection = sectionFromHash(routeHash) ?? "dashboard";
 
   const [pcStorefrontEnabled, setPcStorefrontEnabled] = useState<boolean>(false);
-
   const { healthChecking, allowedSellerTypes } =
     useRuntimeHealth(setPcStorefrontEnabled);
   const { toastMessages, notify } = useConsoleToasts();
@@ -75,21 +67,6 @@ function AppConsoleShell() {
     logout,
     resetSession,
   } = useConsoleSession(pcStorefrontEnabled);
-
-  const access = useMemo(
-    () =>
-      resolveAccessContext({
-        sessionChecking,
-        workspace,
-        liveUser,
-        currentMerchant,
-      }),
-    [sessionChecking, workspace, liveUser, currentMerchant],
-  );
-
-  const workspaceScopeKey = `${liveUser?.id ?? "guest"}:${workspace}:${
-    workspace === "merchant" ? (currentMerchant?.id ?? "none") : "global"
-  }`;
 
   const resetBackofficeQueryCache = useCallback(() => {
     void queryClient.cancelQueries({ queryKey: queryKeys.platform.all() });
@@ -276,116 +253,48 @@ function AppConsoleShell() {
     ],
   );
 
-  if (workspace === "buyer" && healthChecking) {
-    return <WorkspaceLoadingFallback />;
-  }
-  if (workspace === "buyer" && pcStorefrontEnabled) {
+  if (workspace === "buyer") {
+    if (healthChecking || !pcStorefrontEnabled) {
+      return <TopLevelBootFallback />;
+    }
     return (
-      <>
-        <Suspense fallback={<WorkspaceLoadingFallback />}>
-          <StorefrontApp
-            user={liveUser}
-            sessionChecking={sessionChecking}
-            onUserChange={setLiveUser}
-            onSwitchWorkspace={changeWorkspace}
-            onLogout={handleLogout}
-            onNotify={notify}
-          />
-        </Suspense>
-        <Toasts messages={toastMessages} />
-      </>
+      <Suspense fallback={<TopLevelBootFallback />}>
+        <StorefrontHost
+          user={liveUser}
+          sessionChecking={sessionChecking}
+          toastMessages={toastMessages}
+          onUserChange={setLiveUser}
+          onSwitchWorkspace={changeWorkspace}
+          onLogout={handleLogout}
+          onNotify={notify}
+        />
+      </Suspense>
     );
   }
-  if (workspace === "buyer" || sessionChecking) {
-    return <WorkspaceLoadingFallback />;
-  }
-  if (!liveUser || needsBackofficeOnboarding(liveUser)) {
-    return (
-      <AppAuthGate
-        mode={liveUser ? "onboarding" : "login"}
+
+  return (
+    <Suspense fallback={<TopLevelBootFallback />}>
+      <ConsoleHost
+        workspace={workspace}
+        section={section}
         liveUser={liveUser}
+        currentMerchant={currentMerchant}
+        sessionChecking={sessionChecking}
         pcStorefrontEnabled={pcStorefrontEnabled}
         allowedSellerTypes={allowedSellerTypes}
+        availableWorkspaces={availableWorkspaces}
         toastMessages={toastMessages}
         onGoStorefront={() => changeWorkspace("buyer")}
         onLoggedIn={handleLoggedIn}
-        onRefreshUser={handleRefreshOnboardingUser}
-        onLogout={() => void handleLogout()}
+        onRefreshOnboardingUser={handleRefreshOnboardingUser}
+        onSelectMerchant={handleSelectMerchant}
+        onMerchantResubmitted={handleMerchantResubmitted}
+        onWorkspaceChange={changeWorkspace}
+        onSectionChange={handleSectionChange}
+        onLogout={handleLogout}
         onNotify={notify}
       />
-    );
-  }
-
-  const liveLogout = () => void handleLogout();
-
-  const consoleThemeSurface =
-    workspace === "platform"
-      ? "platform"
-      : workspace === "supplier"
-        ? "supplier"
-        : "merchant";
-
-  return (
-    <>
-      <div className="app-root" key={workspaceScopeKey}>
-        <Suspense fallback={<WorkspaceLoadingFallback />}>
-          <ConsoleThemeProvider surface={consoleThemeSurface}>
-            <Routes>
-              <Route
-                path="/supplier/*"
-                element={
-                  <SupplierPortalPage
-                    key={workspaceScopeKey}
-                    liveUser={liveUser}
-                    availableWorkspaces={availableWorkspaces}
-                    onWorkspaceChange={changeWorkspace}
-                    onLogout={liveLogout}
-                    onNotify={notify}
-                  />
-                }
-              />
-              <Route
-                path="/platform/*"
-                element={
-                  <PlatformWorkspaceContent
-                    workspaceScopeKey={workspaceScopeKey}
-                    section={section}
-                    access={access}
-                    liveUser={liveUser}
-                    availableWorkspaces={availableWorkspaces}
-                    onWorkspaceChange={changeWorkspace}
-                    onSectionChange={handleSectionChange}
-                    onLogout={liveLogout}
-                    onNotify={notify}
-                  />
-                }
-              />
-              <Route
-                path="/merchant/*"
-                element={
-                  <MerchantWorkspaceContent
-                    workspaceScopeKey={workspaceScopeKey}
-                    section={section}
-                    access={access}
-                    liveUser={liveUser}
-                    currentMerchant={currentMerchant}
-                    availableWorkspaces={availableWorkspaces}
-                    onSelectMerchant={handleSelectMerchant}
-                    onMerchantResubmitted={handleMerchantResubmitted}
-                    onWorkspaceChange={changeWorkspace}
-                    onSectionChange={handleSectionChange}
-                    onLogout={liveLogout}
-                    onNotify={notify}
-                  />
-                }
-              />
-              <Route path="*" element={<WorkspaceLoadingFallback />} />
-            </Routes>
-          </ConsoleThemeProvider>
-        </Suspense>
-      </div>
-      <Toasts messages={toastMessages} />
-    </>
+    </Suspense>
   );
 }
 
@@ -404,7 +313,7 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <HashRouter useTransitions={false} window={routerWindow}>
-        <AppConsoleShell />
+        <DualHostRouterDispatcher />
       </HashRouter>
     </QueryClientProvider>
   );

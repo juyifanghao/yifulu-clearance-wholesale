@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { QueryErrorInfo } from "../../utils/useRequestEpoch";
+import type { QueryErrorInfo } from "../../utils/queryError";
 import { Icon } from "../primitives";
 
 /** 页面顶部标题栏与操作区（Tailwind 样式自完备，零旧 CSS 依赖） */

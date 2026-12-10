@@ -1,11 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import type {
-  CatalogDetail,
-  CatalogItem,
-  CheckoutSelection,
-  PickupPointItem,
-  SiblingSkuItem,
-} from "../storefrontTypes";
 import {
   computeNextTierHint,
   formatClearanceDeadline,
@@ -14,6 +7,20 @@ import {
   snapQuantity,
   stepQuantityByDelta,
 } from "../storefrontFormat";
+import type {
+  CatalogDetail,
+  CatalogItem,
+  CheckoutSelection,
+  PickupPointItem,
+  SiblingSkuItem,
+} from "../storefrontTypes";
+import { ProductDetailActionBar } from "./ProductDetailActionBar";
+import {
+  ProductDetailDeliveryRow,
+  ProductDetailPriceBanner,
+} from "./ProductDetailPriceBanner";
+import { ProductSingleQtyPanel } from "./ProductSingleQtyPanel";
+import { ProductSkuMatrixPanel } from "./ProductSkuMatrixPanel";
 import {
   computeProductDetailMatrix,
   computeSnappedMatrixQty,
@@ -27,13 +34,6 @@ import {
   snapSingleSkuQty,
 } from "./productDetailMatrix";
 import { useProductDetailCartAction } from "./useProductDetailCartAction";
-import {
-  ProductDetailDeliveryRow,
-  ProductDetailPriceBanner,
-} from "./ProductDetailPriceBanner";
-import { ProductSkuMatrixPanel } from "./ProductSkuMatrixPanel";
-import { ProductSingleQtyPanel } from "./ProductSingleQtyPanel";
-import { ProductDetailActionBar } from "./ProductDetailActionBar";
 
 interface ProductDetailTradePanelProps {
   initialItem: Pick<
@@ -139,11 +139,17 @@ export function ProductDetailTradePanel({
     if (loadError) onClearLoadError();
   };
 
-  const siblings = useMemo(() => detail.siblingSkus ?? [], [detail.siblingSkus]);
+  const siblings = useMemo(
+    () => detail.siblingSkus ?? [],
+    [detail.siblingSkus],
+  );
   const isMultiSku = !isClearance && siblings.length >= 2;
 
   useEffect(() => {
-    if (loadedSeq === 0 && (!delistedSiblingIds || delistedSiblingIds.size === 0)) {
+    if (
+      loadedSeq === 0 &&
+      (!delistedSiblingIds || delistedSiblingIds.size === 0)
+    ) {
       return;
     }
     setSkuDrafts((prev) =>
@@ -192,7 +198,15 @@ export function ProductDetailTradePanel({
             detail.available,
           )
         : null,
-    [detail.available, detail.tiers, isClearance, isMultiSku, minQty, safeQty, stepQty],
+    [
+      detail.available,
+      detail.tiers,
+      isClearance,
+      isMultiSku,
+      minQty,
+      safeQty,
+      stepQty,
+    ],
   );
   const matrixSummary = useMemo(
     () =>
@@ -204,7 +218,14 @@ export function ProductDetailTradePanel({
         unit,
         delistedSiblingIds,
       }),
-    [delistedSiblingIds, detail.mixedPolicy, isMultiSku, siblings, skuDrafts, unit],
+    [
+      delistedSiblingIds,
+      detail.mixedPolicy,
+      isMultiSku,
+      siblings,
+      skuDrafts,
+      unit,
+    ],
   );
 
   const handleSelectTierThreshold = (targetQty: number) => {
@@ -213,7 +234,11 @@ export function ProductDetailTradePanel({
         siblings.find((s) => s.listingId === activeId) ?? siblings[0];
       if (
         targetSku &&
-        isWholesaleSkuPurchasable(targetSku, detail.mixedPolicy, delistedSiblingIds)
+        isWholesaleSkuPurchasable(
+          targetSku,
+          detail.mixedPolicy,
+          delistedSiblingIds,
+        )
       ) {
         const snapped = snapQuantity(
           Math.max(targetSku.minOrderQty || 1, targetQty),
@@ -221,7 +246,10 @@ export function ProductDetailTradePanel({
           targetSku.purchaseStep || 1,
           targetSku.available,
         );
-        setSkuDrafts((prev) => ({ ...prev, [targetSku.listingId]: String(snapped) }));
+        setSkuDrafts((prev) => ({
+          ...prev,
+          [targetSku.listingId]: String(snapped),
+        }));
       }
     } else if (detail.available > 0) {
       const snapped = snapQuantity(
@@ -238,7 +266,8 @@ export function ProductDetailTradePanel({
   const stepSingleQty = (delta: number) => {
     if (isTakeAll) return;
     const floor = singleQtyEval.cartMinQty;
-    const current = parsedQty || (singleQtyEval.singleWaiveMin ? floor : minQty);
+    const current =
+      parsedQty || (singleQtyEval.singleWaiveMin ? floor : minQty);
     onQtyTextChange(
       String(
         stepQuantityByDelta(current, delta, floor, stepQty, detail.available),
@@ -330,60 +359,65 @@ export function ProductDetailTradePanel({
   });
 
   return (
-    <div className="sf-detail-trade">
-      <ProductDetailPriceBanner
-        detail={detail}
-        isClearance={isClearance}
-        isTakeAll={isTakeAll}
-        isMultiSku={isMultiSku}
-        loading={loading}
-        unit={unit}
-        tierCols={tierCols}
-        matchedTier={matchedTier}
-        mixedBanner={mixedBanner}
-        deadlineInfo={deadlineInfo}
-        onSelectTierThreshold={handleSelectTierThreshold}
-      />
+    <div className="flex flex-col justify-between gap-4">
+      <div className="space-y-4">
+        <ProductDetailPriceBanner
+          detail={detail}
+          isClearance={isClearance}
+          isTakeAll={isTakeAll}
+          isMultiSku={isMultiSku}
+          loading={loading}
+          unit={unit}
+          tierCols={tierCols}
+          matchedTier={matchedTier}
+          mixedBanner={mixedBanner}
+          deadlineInfo={deadlineInfo}
+          onSelectTierThreshold={handleSelectTierThreshold}
+        />
 
-      <div className="sf-detail-meta-rows">
-        <ProductDetailDeliveryRow detail={detail} pickupStores={pickupStores} />
+        <div className="space-y-3">
+          <ProductDetailDeliveryRow
+            detail={detail}
+            pickupStores={pickupStores}
+          />
 
-        {isMultiSku ? (
-          <ProductSkuMatrixPanel
-            activeId={activeId}
-            detail={detail}
-            siblings={siblings}
-            skuDrafts={skuDrafts}
-            delistedSiblingIds={delistedSiblingIds}
-            siblingNotice={siblingNotice}
-            onSelectActiveSku={onSelectActiveSku}
-            onChangeSkuDraft={(listingId, value) => {
-              setSkuDrafts((prev) => ({ ...prev, [listingId]: value }));
-              clearErrors();
-            }}
-            onStepSku={stepMatrixSku}
-            onBlurSku={snapMatrixSkuBlur}
-          />
-        ) : (
-          <ProductSingleQtyPanel
-            detail={detail}
-            isClearance={isClearance}
-            isTakeAll={isTakeAll}
-            qtyText={qtyText}
-            safeQty={safeQty}
-            minQty={minQty}
-            inputMinQty={singleQtyEval.cartMinQty}
-            stepQty={stepQty}
-            unit={unit}
-            nextTierHint={nextTierHint}
-            onChangeQtyText={(value) => {
-              onQtyTextChange(value);
-              clearErrors();
-            }}
-            onStepQty={stepSingleQty}
-            onBlurQty={handleSingleBlur}
-          />
-        )}
+          {isMultiSku ? (
+            <ProductSkuMatrixPanel
+              activeId={activeId}
+              detail={detail}
+              siblings={siblings}
+              skuDrafts={skuDrafts}
+              delistedSiblingIds={delistedSiblingIds}
+              siblingNotice={siblingNotice}
+              onSelectActiveSku={onSelectActiveSku}
+              onChangeSkuDraft={(listingId, value) => {
+                setSkuDrafts((prev) => ({ ...prev, [listingId]: value }));
+                clearErrors();
+              }}
+              onStepSku={stepMatrixSku}
+              onBlurSku={snapMatrixSkuBlur}
+            />
+          ) : (
+            <ProductSingleQtyPanel
+              detail={detail}
+              isClearance={isClearance}
+              isTakeAll={isTakeAll}
+              qtyText={qtyText}
+              safeQty={safeQty}
+              minQty={minQty}
+              inputMinQty={singleQtyEval.cartMinQty}
+              stepQty={stepQty}
+              unit={unit}
+              nextTierHint={nextTierHint}
+              onChangeQtyText={(value) => {
+                onQtyTextChange(value);
+                clearErrors();
+              }}
+              onStepQty={stepSingleQty}
+              onBlurQty={handleSingleBlur}
+            />
+          )}
+        </div>
       </div>
 
       <ProductDetailActionBar

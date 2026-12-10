@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useStorefrontListingImagesQuery } from "../../../queries/storefrontQueries";
+import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import type {
   CartLineView,
   CartMerchantGroup,
   CartView,
   CheckoutSelection,
 } from "../storefrontTypes";
-import { storefrontApi, translateStorefrontError } from "../storefrontApi";
 import {
   buildClearInvalidPatch,
   buildGroupCheckoutSelections,
@@ -23,13 +24,13 @@ export interface UseCartDrawerActionsOptions {
   cart: CartView | null;
   onCartUpdated: (next: CartView) => void;
   onReloadCart: () => Promise<void>;
-  onCheckoutGroup: (merchantId: string, selections: CheckoutSelection[]) => void;
+  onCheckoutGroup: (
+    merchantId: string,
+    selections: CheckoutSelection[],
+  ) => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }
 
-/**
- * 封装进货单抽屉的数量防抖步进、批量勾选/移除、失效清理与乐观锁版本冲突自动同步逻辑。
- */
 export function useCartDrawerActions({
   open,
   cart,
@@ -40,7 +41,6 @@ export function useCartDrawerActions({
 }: UseCartDrawerActionsOptions) {
   const [busyListingId, setBusyListingId] = useState("");
   const [batchBusy, setBatchBusy] = useState(false);
-  const [imageMap, setImageMap] = useState<Record<string, string>>({});
   const [drawerError, setDrawerError] = useState("");
   const [draftQtys, setDraftQtys] = useState<Record<string, string>>({});
   const stepTimersRef = useRef<Record<string, number>>({});
@@ -60,23 +60,18 @@ export function useCartDrawerActions({
     };
   }, []);
 
-  useEffect(() => {
-    if (!open || !cart) return;
-    const ids = cart.merchantGroups.flatMap((g) =>
-      g.lines.map((l) => l.listingId),
-    );
-    if (ids.length === 0) return;
-    let cancelled = false;
-    storefrontApi
-      .ensureListingImages(ids)
-      .then((map) => {
-        if (!cancelled) setImageMap(map);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [open, cart]);
+  const cartListingIds = useMemo(
+    () =>
+      cart
+        ? cart.merchantGroups.flatMap((g) => g.lines.map((l) => l.listingId))
+        : [],
+    [cart],
+  );
+  const imagesQuery = useStorefrontListingImagesQuery(
+    cartListingIds,
+    Boolean(open && cartListingIds.length > 0),
+  );
+  const imageMap = imagesQuery.data ?? {};
 
   const invalidLines = useMemo(() => collectInvalidCartLines(cart), [cart]);
 

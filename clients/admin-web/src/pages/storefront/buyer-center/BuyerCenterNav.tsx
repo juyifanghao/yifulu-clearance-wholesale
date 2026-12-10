@@ -1,5 +1,5 @@
+import { FileText, Gavel, MapPin, ShieldCheck, Truck } from "lucide-react";
 import type { BuyerCenterTab } from "../storefrontTypes";
-import { SfIcon } from "../StorefrontIcons";
 
 interface BuyerCenterNavProps {
   activeTab: BuyerCenterTab;
@@ -16,53 +16,76 @@ export function BuyerCenterNav({
   pendingInquiriesCount,
   onTabChange,
 }: BuyerCenterNavProps) {
+  const navBtnClass = (active: boolean) =>
+    `flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-console font-semibold transition-colors ${
+      active
+        ? "bg-brand-storefront-soft text-brand-storefront shadow-2xs"
+        : "text-ink-secondary hover:bg-canvas-storefront hover:text-ink-storefront"
+    }`;
+
   return (
-    <aside className="sf-center-nav">
-      <h3>买家采购中心</h3>
-      <button
-        type="button"
-        className={activeTab === "orders" ? "is-active" : ""}
-        onClick={() => onTabChange("orders")}
-      >
-        <SfIcon name="truck" size={17} />
-        <span>我的订单</span>
-        {pendingOrdersCount > 0 && <em>{pendingOrdersCount}</em>}
-      </button>
-      {clearanceEnabled && (
+    <aside className="rounded-2xl border border-line bg-surface p-3 shadow-card">
+      <h3 className="mb-2 px-2 text-caption font-bold tracking-wider text-ink-muted uppercase">
+        买家采购中心
+      </h3>
+      <div className="flex flex-row gap-1 overflow-x-auto lg:flex-col">
         <button
           type="button"
-          className={activeTab === "quotes" ? "is-active" : ""}
-          onClick={() => onTabChange("quotes")}
+          className={navBtnClass(activeTab === "orders")}
+          onClick={() => onTabChange("orders")}
         >
-          <SfIcon name="gavel" size={17} />
-          <span>议价与看货</span>
-          {pendingInquiriesCount > 0 && <em>{pendingInquiriesCount}</em>}
+          <Truck size={17} className="shrink-0" />
+          <span className="flex-1 whitespace-nowrap">我的订单</span>
+          {pendingOrdersCount > 0 && (
+            <em className="inline-flex min-w-5 items-center justify-center rounded-full bg-brand-storefront px-1.5 py-0.5 text-2xs font-bold text-white not-italic">
+              {pendingOrdersCount}
+            </em>
+          )}
         </button>
-      )}
-      <button
-        type="button"
-        className={activeTab === "aftersales" ? "is-active" : ""}
-        onClick={() => onTabChange("aftersales")}
-      >
-        <SfIcon name="shield" size={17} />
-        <span>售后与退款</span>
-      </button>
-      <button
-        type="button"
-        className={activeTab === "invoices" ? "is-active" : ""}
-        onClick={() => onTabChange("invoices")}
-      >
-        <SfIcon name="invoice" size={17} />
-        <span>我的发票</span>
-      </button>
-      <button
-        type="button"
-        className={activeTab === "addresses" ? "is-active" : ""}
-        onClick={() => onTabChange("addresses")}
-      >
-        <SfIcon name="location" size={17} />
-        <span>收货地址</span>
-      </button>
+
+        {clearanceEnabled && (
+          <button
+            type="button"
+            className={navBtnClass(activeTab === "quotes")}
+            onClick={() => onTabChange("quotes")}
+          >
+            <Gavel size={17} className="shrink-0" />
+            <span className="flex-1 whitespace-nowrap">议价与看货</span>
+            {pendingInquiriesCount > 0 && (
+              <em className="inline-flex min-w-5 items-center justify-center rounded-full bg-brand-storefront px-1.5 py-0.5 text-2xs font-bold text-white not-italic">
+                {pendingInquiriesCount}
+              </em>
+            )}
+          </button>
+        )}
+
+        <button
+          type="button"
+          className={navBtnClass(activeTab === "aftersales")}
+          onClick={() => onTabChange("aftersales")}
+        >
+          <ShieldCheck size={17} className="shrink-0" />
+          <span className="flex-1 whitespace-nowrap">售后与退款</span>
+        </button>
+
+        <button
+          type="button"
+          className={navBtnClass(activeTab === "invoices")}
+          onClick={() => onTabChange("invoices")}
+        >
+          <FileText size={17} className="shrink-0" />
+          <span className="flex-1 whitespace-nowrap">我的发票</span>
+        </button>
+
+        <button
+          type="button"
+          className={navBtnClass(activeTab === "addresses")}
+          onClick={() => onTabChange("addresses")}
+        >
+          <MapPin size={17} className="shrink-0" />
+          <span className="flex-1 whitespace-nowrap">收货地址</span>
+        </button>
+      </div>
     </aside>
   );
 }

@@ -1,14 +1,22 @@
-import { hasSupplierWorkspace, hasPlatformWorkspace } from "../../domain/accessControl";
-import { resolveMerchantEntry } from "../../domain/merchantEntry";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Tabs } from "@base-ui/react/tabs";
+import {
+  History,
+  Search,
+  ShieldCheck,
+  ShoppingCart,
+  Store,
+  Truck,
+  User,
+  X,
+} from "lucide-react";
+import {
+  hasPlatformWorkspace,
+  hasSupplierWorkspace,
+} from "../../domain/accessControl";
+import { resolveMerchantEntry } from "../../domain/merchantEntry";
 import type { LiveUser, Workspace } from "../../types";
-import type {
-  BuyerCenterTab,
-  StorefrontPageView,
-  StorefrontScene,
-} from "./storefrontTypes";
-import { SfIcon } from "./StorefrontIcons";
-import { useStorefrontHeaderHeight } from "./app/useStorefrontHeaderHeight";
+import { SF_CONTAINER } from "./StorefrontPrimitives";
 import {
   DEFAULT_STOREFRONT_CAPABILITIES,
   SEARCH_KEYWORD_MAX_LENGTH,
@@ -19,6 +27,12 @@ import {
   searchHistoryStorageKey,
   type StorefrontCapabilities,
 } from "./app/storefrontCatalogRules";
+import { useStorefrontHeaderHeight } from "./app/useStorefrontHeaderHeight";
+import type {
+  BuyerCenterTab,
+  StorefrontPageView,
+  StorefrontScene,
+} from "./storefrontTypes";
 
 export {
   SEARCH_KEYWORD_MAX_LENGTH,
@@ -74,7 +88,10 @@ export function StorefrontHeader({
   onOpenBuyerCenter: (tab: BuyerCenterTab) => void;
   onOpenAuth: (mode: "login" | "register") => void;
   onOpenShopApply: () => void;
-  onSwitchWorkspace: (workspace: Workspace, userOverride?: LiveUser | null) => void;
+  onSwitchWorkspace: (
+    workspace: Workspace,
+    userOverride?: LiveUser | null,
+  ) => void;
   onLogout: () => void;
 }) {
   const historyScopeId = userId !== undefined ? userId : (user?.id ?? null);
@@ -142,38 +159,46 @@ export function StorefrontHeader({
   };
 
   return (
-    <header ref={headerRef} className="sf-header-wrap">
-      <div className="sf-util-bar">
-        <div className="sf-container sf-util-inner">
-          <div className="sf-util-left">
-            <span className="sf-util-welcome">欢迎来到易富路</span>
+    <header
+      ref={headerRef}
+      className="sticky top-0 z-40 border-b border-line bg-surface shadow-xs"
+    >
+      <div className="border-b border-line bg-canvas-subtle text-dense text-ink-muted">
+        <div
+          className={`${SF_CONTAINER} flex min-h-8 flex-wrap items-center justify-between gap-2 py-1`}
+        >
+          <div className="flex items-center gap-3">
+            <span>欢迎来到易富路</span>
             {user ? (
-              <div className="sf-util-account">
-                <span className="sf-util-user">
-                  <SfIcon name="user" size={14} />
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 font-semibold text-ink-storefront">
+                  <User size={13} className="text-brand-storefront" />
                   <b>{user.login}</b>
                 </span>
                 <button
                   type="button"
-                  className="sf-util-link sf-util-logout"
-                  onClick={() => { setHistoryOpen(false); onLogout(); }}
+                  className="text-ink-muted hover:text-brand-storefront"
+                  onClick={() => {
+                    setHistoryOpen(false);
+                    onLogout();
+                  }}
                 >
                   退出
                 </button>
               </div>
             ) : (
-              <div className="sf-util-auth">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  className="sf-util-link sf-util-highlight"
+                  className="font-semibold text-brand-storefront hover:underline"
                   onClick={() => onOpenAuth("login")}
                 >
                   请登录
                 </button>
-                <span className="sf-util-sep">|</span>
+                <span className="text-line-strong">|</span>
                 <button
                   type="button"
-                  className="sf-util-link"
+                  className="hover:text-brand-storefront"
                   onClick={() => onOpenAuth("register")}
                 >
                   免费注册
@@ -182,52 +207,97 @@ export function StorefrontHeader({
             )}
           </div>
 
-          <nav className="sf-util-right" aria-label="买家快捷导航">
-            <button type="button" className={`sf-util-link ${pageView === "market" ? "sf-util-highlight" : ""}`} onClick={onGoHome}>商城首页</button>
-            <span className="sf-util-sep">|</span>
-            <button type="button" className="sf-util-link" onClick={() => onOpenBuyerCenter("orders")}>我的订单</button>
+          <nav
+            className="flex flex-wrap items-center gap-2.5"
+            aria-label="买家快捷导航"
+          >
+            <button
+              type="button"
+              className={
+                pageView === "market"
+                  ? "font-semibold text-brand-storefront"
+                  : "hover:text-brand-storefront"
+              }
+              onClick={onGoHome}
+            >
+              商城首页
+            </button>
+            <span className="text-line-strong">|</span>
+            <button
+              type="button"
+              className="hover:text-brand-storefront"
+              onClick={() => onOpenBuyerCenter("orders")}
+            >
+              我的订单
+            </button>
             {capabilities.clearanceEnabled && (
               <>
-                <span className="sf-util-sep">|</span>
-                <button type="button" className="sf-util-link" onClick={() => onOpenBuyerCenter("quotes")}>议价与看货</button>
+                <span className="text-line-strong">|</span>
+                <button
+                  type="button"
+                  className="hover:text-brand-storefront"
+                  onClick={() => onOpenBuyerCenter("quotes")}
+                >
+                  议价与看货
+                </button>
               </>
             )}
-            <span className="sf-util-sep">|</span>
-            <button type="button" className="sf-util-link" onClick={() => onOpenBuyerCenter("invoices")}>我的发票</button>
-            {hasTrailingUtilityAction && <span className="sf-util-sep">|</span>}
+            <span className="text-line-strong">|</span>
+            <button
+              type="button"
+              className="hover:text-brand-storefront"
+              onClick={() => onOpenBuyerCenter("invoices")}
+            >
+              我的发票
+            </button>
+            {hasTrailingUtilityAction && (
+              <span className="text-line-strong">|</span>
+            )}
             {merchantEntry.hasMerchantCenter && (
               <button
                 type="button"
-                className="sf-workspace-pill sf-workspace-merchant"
+                className="inline-flex items-center gap-1 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-0.5 text-caption font-semibold text-brand-storefront hover:bg-[#ffe8dc]"
                 onClick={() => onSwitchWorkspace("merchant")}
               >
-                <SfIcon name="shop" size={13} />
+                <Store size={12} />
                 {merchantEntry.merchantCenterLabel}
               </button>
             )}
             {merchantEntry.ownerRejectedMerchant && (
-              <button type="button" className="sf-util-link sf-util-highlight" onClick={onOpenShopApply}>入驻已驳回 · 重新提交</button>
+              <button
+                type="button"
+                className="font-semibold text-brand-storefront hover:underline"
+                onClick={onOpenShopApply}
+              >
+                入驻已驳回 · 重新提交
+              </button>
             )}
             {showOpenShopLink && (
-              <button type="button" className="sf-util-link sf-util-highlight" onClick={onOpenShopApply}>免费开店</button>
+              <button
+                type="button"
+                className="font-semibold text-brand-storefront hover:underline"
+                onClick={onOpenShopApply}
+              >
+                免费开店
+              </button>
             )}
             {hasSupplier && (
               <button
                 type="button"
-                className="sf-workspace-pill sf-workspace-supplier"
+                className="inline-flex items-center gap-1 rounded-full border border-brand-merchant-border bg-brand-merchant-soft px-2.5 py-0.5 text-caption font-semibold text-brand-merchant hover:bg-[#ffe8dc]"
                 onClick={() => onSwitchWorkspace("supplier")}
               >
-                <SfIcon name="truck" size={13} />
+                <Truck size={12} />
                 代发门户
               </button>
             )}
             {hasPlatform && (
               <button
                 type="button"
-                className="sf-workspace-pill sf-workspace-platform"
+                className="inline-flex items-center gap-1 rounded-full border border-brand-platform-border bg-brand-platform-soft px-2.5 py-0.5 text-caption font-semibold text-brand-platform hover:bg-blue-100"
                 onClick={() => onSwitchWorkspace("platform")}
               >
-                <SfIcon name="shield" size={13} />
+                <ShieldCheck size={12} />
                 平台后台
               </button>
             )}
@@ -235,18 +305,24 @@ export function StorefrontHeader({
         </div>
       </div>
 
-      <div className="sf-main-header">
-        <div className="sf-container sf-main-header-inner">
+      <div className="py-3.5">
+        <div
+          className={`${SF_CONTAINER} flex flex-wrap items-center justify-between gap-4`}
+        >
           <button
             type="button"
-            className="sf-brand"
+            className="flex shrink-0 items-center gap-2.5 text-left"
             onClick={onGoHome}
             aria-label="返回易富路商城首页"
           >
-            <span className="sf-brand-mark">易</span>
-            <span className="sf-brand-copy">
-              <strong>易富路</strong>
-              <small>
+            <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-[#ff6a00] to-brand-storefront text-xl font-black text-white shadow-sm">
+              易
+            </span>
+            <span className="flex flex-col">
+              <strong className="text-xl leading-tight font-black tracking-tight text-ink-storefront">
+                易富路
+              </strong>
+              <small className="text-caption font-medium text-brand-storefront">
                 {capabilities.wholesaleEnabled && capabilities.clearanceEnabled
                   ? "源头批发 & 企业清仓"
                   : capabilities.clearanceEnabled
@@ -256,44 +332,77 @@ export function StorefrontHeader({
             </span>
           </button>
 
-          <div className="sf-search-zone" ref={searchWrapRef}>
-            <div className="sf-search-tabs" role="tablist" aria-label="搜索频道">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={scene === "ALL"}
-                className={scene === "ALL" ? "is-active" : ""}
-                onClick={() => onSceneChange("ALL")}
+          <div
+            className="min-w-[280px] flex-1 max-w-2xl"
+            ref={searchWrapRef}
+          >
+            <Tabs.Root
+              value={scene}
+              onValueChange={(val) => {
+                if (
+                  val === "ALL" ||
+                  val === "WHOLESALE" ||
+                  val === "CLEARANCE"
+                ) {
+                  onSceneChange(val);
+                }
+              }}
+            >
+              <Tabs.List
+                aria-label="搜索频道"
+                className="mb-1 flex items-center gap-1"
               >
-                全部货源
-              </button>
-              {capabilities.wholesaleEnabled && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={scene === "WHOLESALE"}
-                  className={scene === "WHOLESALE" ? "is-active" : ""}
-                  onClick={() => onSceneChange("WHOLESALE")}
+                <Tabs.Tab
+                  value="ALL"
+                  className={`rounded-t-lg px-3 py-1 text-dense font-semibold transition-colors ${
+                    scene === "ALL"
+                      ? "bg-brand-storefront text-white"
+                      : "text-ink-secondary hover:text-brand-storefront"
+                  }`}
                 >
-                  源头批发
-                </button>
-              )}
-              {capabilities.clearanceEnabled && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={scene === "CLEARANCE"}
-                  className={scene === "CLEARANCE" ? "is-active" : ""}
-                  onClick={() => onSceneChange("CLEARANCE")}
-                >
-                  清仓捡漏
-                </button>
-              )}
-            </div>
+                  全部货源
+                </Tabs.Tab>
+                {capabilities.wholesaleEnabled && (
+                  <Tabs.Tab
+                    value="WHOLESALE"
+                    className={`rounded-t-lg px-3 py-1 text-dense font-semibold transition-colors ${
+                      scene === "WHOLESALE"
+                        ? "bg-brand-storefront text-white"
+                        : "text-ink-secondary hover:text-brand-storefront"
+                    }`}
+                  >
+                    源头批发
+                  </Tabs.Tab>
+                )}
+                {capabilities.clearanceEnabled && (
+                  <Tabs.Tab
+                    value="CLEARANCE"
+                    className={`rounded-t-lg px-3 py-1 text-dense font-semibold transition-colors ${
+                      scene === "CLEARANCE"
+                        ? "bg-status-crimson text-white"
+                        : "text-ink-secondary hover:text-status-crimson"
+                    }`}
+                  >
+                    清仓捡漏
+                  </Tabs.Tab>
+                )}
+              </Tabs.List>
+            </Tabs.Root>
 
-            <div className="sf-search-box-rel">
-              <form className="sf-search-box" onSubmit={handleSubmit}>
-                <SfIcon name="search" size={18} className="sf-search-icon" />
+            <div className="relative">
+              <form
+                className={`flex h-10 items-center overflow-hidden rounded-full border-2 bg-surface pl-3.5 transition-colors ${
+                  scene === "CLEARANCE"
+                    ? "border-status-crimson"
+                    : "border-brand-storefront"
+                }`}
+                onSubmit={handleSubmit}
+              >
+                <Search
+                  size={17}
+                  className="shrink-0 text-ink-placeholder"
+                  aria-hidden="true"
+                />
                 <input
                   type="text"
                   maxLength={SEARCH_KEYWORD_MAX_LENGTH}
@@ -307,9 +416,11 @@ export function StorefrontHeader({
                       e.target.value.slice(0, SEARCH_KEYWORD_MAX_LENGTH),
                     )
                   }
+                  className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-console text-ink-storefront outline-none placeholder:text-ink-placeholder"
                   placeholder={
                     scene === "CLEARANCE" ||
-                    (!capabilities.wholesaleEnabled && capabilities.clearanceEnabled)
+                    (!capabilities.wholesaleEnabled &&
+                      capabilities.clearanceEnabled)
                       ? "搜撤场货架、不锈钢设备、断码尾货…"
                       : scene === "WHOLESALE" || !capabilities.clearanceEnabled
                         ? "搜奶茶杯、胶带、五金工具、办公耗材…"
@@ -320,33 +431,38 @@ export function StorefrontHeader({
                 {keyword && (
                   <button
                     type="button"
-                    className="sf-search-clear"
-                    onClick={() => {
-                      onClearKeyword();
-                    }}
+                    className="mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-ink-muted hover:bg-canvas-storefront hover:text-ink-storefront"
+                    onClick={onClearKeyword}
                     aria-label="清空搜索词"
                   >
-                    <SfIcon name="close" size={15} />
+                    <X size={14} />
                   </button>
                 )}
-                <button type="submit" className="sf-search-btn">
+                <button
+                  type="submit"
+                  className={`h-full shrink-0 px-6 text-sm font-bold text-white transition-colors ${
+                    scene === "CLEARANCE"
+                      ? "bg-status-crimson hover:bg-rose-700"
+                      : "bg-brand-storefront hover:bg-brand-storefront-hover"
+                  }`}
+                >
                   搜索
                 </button>
               </form>
 
               {historyOpen && historyItems.length > 0 && (
                 <div
-                  className="sf-search-history-pop"
+                  className="absolute inset-x-0 top-full z-50 mt-1.5 rounded-xl border border-line bg-surface p-3 shadow-lg"
                   role="listbox"
                   aria-label="最近搜索历史"
                 >
-                  <div className="sf-search-history-head">
-                    <span>
-                      <SfIcon name="history" size={13} /> 最近搜索
+                  <div className="mb-2 flex items-center justify-between text-caption text-ink-muted">
+                    <span className="inline-flex items-center gap-1 font-medium">
+                      <History size={13} /> 最近搜索
                     </span>
                     <button
                       type="button"
-                      className="sf-history-clear-all"
+                      className="hover:text-brand-storefront"
                       onClick={() => {
                         clearSearchHistoryAll(historyScopeId);
                         setHistoryItems([]);
@@ -356,12 +472,15 @@ export function StorefrontHeader({
                       清空历史
                     </button>
                   </div>
-                  <div className="sf-search-history-list">
+                  <div className="flex flex-wrap gap-1.5">
                     {historyItems.map((term) => (
-                      <div key={term} className="sf-search-history-chip">
+                      <div
+                        key={term}
+                        className="inline-flex items-center rounded-full border border-line bg-canvas-subtle text-caption text-ink-secondary"
+                      >
                         <button
                           type="button"
-                          className="sf-history-term-btn"
+                          className="max-w-[160px] truncate px-2.5 py-1 hover:text-brand-storefront"
                           title={term}
                           onClick={() => handlePickKeyword(term)}
                         >
@@ -369,7 +488,7 @@ export function StorefrontHeader({
                         </button>
                         <button
                           type="button"
-                          className="sf-history-del-btn"
+                          className="pr-2 pl-0.5 text-ink-muted hover:text-status-danger"
                           aria-label={`删除历史词 ${term}`}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -380,7 +499,7 @@ export function StorefrontHeader({
                             setHistoryItems(next);
                           }}
                         >
-                          <SfIcon name="close" size={12} />
+                          <X size={11} />
                         </button>
                       </div>
                     ))}
@@ -389,13 +508,17 @@ export function StorefrontHeader({
               )}
             </div>
 
-            <div className="sf-hot-pills">
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-caption text-ink-muted">
               <span>热搜：</span>
               {HOT_KEYWORDS.map((kw) => (
                 <button
                   key={kw}
                   type="button"
-                  className={keyword === kw ? "is-active" : ""}
+                  className={
+                    keyword === kw
+                      ? "font-semibold text-brand-storefront"
+                      : "hover:text-brand-storefront"
+                  }
                   onClick={() => handlePickKeyword(kw)}
                 >
                   {kw}
@@ -404,15 +527,19 @@ export function StorefrontHeader({
             </div>
           </div>
 
-          <div className="sf-header-actions">
+          <div className="shrink-0">
             <button
               type="button"
-              className="sf-cart-trigger"
+              className="relative inline-flex h-10 items-center gap-2 rounded-full border border-brand-storefront-border bg-brand-storefront-soft px-4 text-console font-bold text-brand-storefront transition-colors hover:bg-[#ffe8dc]"
               onClick={onOpenCart}
             >
-              <SfIcon name="cart" size={20} />
+              <ShoppingCart size={18} />
               <span>进货单</span>
-              {cartCount > 0 && <em className="sf-cart-badge">{cartCount}</em>}
+              {cartCount > 0 && (
+                <em className="inline-flex min-w-5 items-center justify-center rounded-full bg-brand-storefront px-1.5 py-0.5 text-caption font-bold not-italic text-white">
+                  {cartCount}
+                </em>
+              )}
             </button>
           </div>
         </div>

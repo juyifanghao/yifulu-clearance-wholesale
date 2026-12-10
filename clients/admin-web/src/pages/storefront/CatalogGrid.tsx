@@ -1,5 +1,20 @@
 import { useMemo } from "react";
 import type { CategoryOption, LiveUser } from "../../types";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  computeSceneCounts,
+  type StorefrontCapabilities,
+} from "./app/storefrontCatalogRules";
+import { CatalogFilterBar } from "./catalog/CatalogFilterBar";
+import { CatalogHeroSection } from "./catalog/CatalogHeroSection";
+import { CatalogResultsSection } from "./catalog/CatalogResultsSection";
+import { ProductCardGrid } from "./catalog/ProductCardGrid";
+import {
+  buildCatalogSummary,
+  buildMultiSkuSpuSet,
+  resolveCatalogFilterFlags,
+  type CatalogSellerFilter,
+} from "./catalog/catalogGridModel";
 import type {
   BuyerCenterTab,
   BuyerInquirySubTab,
@@ -9,26 +24,9 @@ import type {
   StorefrontScene,
   StorefrontSort,
 } from "./storefrontTypes";
-import {
-  buildCatalogSummary,
-  buildMultiSkuSpuSet,
-  resolveCatalogFilterFlags,
-  type CatalogSellerFilter,
-} from "./catalog/catalogGridModel";
-import {
-  DEFAULT_STOREFRONT_CAPABILITIES,
-  computeSceneCounts,
-  type StorefrontCapabilities,
-} from "./app/storefrontCatalogRules";
-import { ProductCardGrid } from "./catalog/ProductCardGrid";
-import { CatalogHeroSection } from "./catalog/CatalogHeroSection";
-import { CatalogFilterBar } from "./catalog/CatalogFilterBar";
-import { CatalogResultsSection } from "./catalog/CatalogResultsSection";
 
-// 保持原有公共导出签名，确保 ShopView 等上游引用方零改动
 export { buildMultiSkuSpuSet, ProductCardGrid };
 
-/** PC 商城首页目录瘦入口协调组件：装配首屏导览、筛选工具栏与货源结果网格。 */
 export function CatalogGrid({
   user,
   capabilities = DEFAULT_STOREFRONT_CAPABILITIES,
@@ -116,7 +114,7 @@ export function CatalogGrid({
   });
 
   return (
-    <div className="sf-market-body">
+    <div className="space-y-4 pt-4">
       {!heroCollapsed && (
         <CatalogHeroSection
           user={user}

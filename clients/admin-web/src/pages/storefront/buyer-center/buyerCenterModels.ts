@@ -1,6 +1,6 @@
 import { resolveQuoteValidity } from "../../../domain/clearanceValidity";
 import { shouldPreferVoucher } from "../../../domain/voucherSelection";
-import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
+import type { QueryErrorInfo } from "../../../utils/queryError";
 import { formatYuan, orderStatusInfo } from "../storefrontFormat";
 import type {
   BuyerAfterSales,
@@ -89,6 +89,24 @@ export const INITIAL_STANDALONE_INVOICE_DRAFT: StandaloneInvoiceDraft = {
   registerPhone: "",
 };
 
+export function storefrontToneBadgeClass(tone?: string | null): string {
+  const base =
+    "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-caption font-semibold leading-tight";
+  switch (tone) {
+    case "green":
+      return `${base} border-emerald-200 bg-status-success-soft text-status-success-ink`;
+    case "blue":
+      return `${base} border-sky-200 bg-status-info-soft text-status-info`;
+    case "red":
+    case "crimson":
+      return `${base} border-red-200 bg-status-danger-soft text-status-danger`;
+    case "orange":
+      return `${base} border-amber-200 bg-status-warning-soft text-status-warning-ink`;
+    default:
+      return `${base} border-line bg-canvas-muted text-ink-muted`;
+  }
+}
+
 export function formatSpacedCode(code: string): string {
   const clean = code.trim();
   if (clean.length === 8) {
@@ -161,10 +179,6 @@ export function computeOrderBucketCounts(
   return counts;
 }
 
-/**
- * 统一买家首页与买家中心侧栏「议价与看货」待处理计数（Issue #336）：
- * 计入全部可处理议价单（REQUESTED / ISSUED / ACCEPTED）与待处理预约（REQUESTED / ACCEPTED）。
- */
 export function summarizeBuyerInquiryStats(
   quotes: BuyerQuote[],
   appointments: BuyerAppointment[],

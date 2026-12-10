@@ -1,11 +1,17 @@
-import type { CartLineView, CartMerchantGroup } from "../storefrontTypes";
-import { PriceDisplay, SellerBadge, SfIcon } from "../StorefrontIcons";
+import { Sparkles } from "lucide-react";
+import {
+  PriceDisplay,
+  SF_BTN_PRIMARY,
+  SellerBadge,
+  StorefrontCheckbox,
+} from "../StorefrontPrimitives";
 import { InlinePopconfirm } from "../StorefrontWidgets";
+import type { CartLineView, CartMerchantGroup } from "../storefrontTypes";
+import { CartLineRow } from "./CartLineRow";
 import {
   computeGroupSelectionSummary,
   formatMixProgressText,
 } from "./cartDrawerModel";
-import { CartLineRow } from "./CartLineRow";
 
 export interface CartMerchantGroupCardProps {
   group: CartMerchantGroup;
@@ -34,9 +40,6 @@ export interface CartMerchantGroupCardProps {
   onCheckoutGroup: (group: CartMerchantGroup) => void;
 }
 
-/**
- * 进货单商家分组卡片（含店铺全选、混批进度条、商品行列表与分店结算脚）。
- */
 export function CartMerchantGroupCard({
   group,
   busyListingId,
@@ -59,32 +62,38 @@ export function CartMerchantGroupCard({
     computeGroupSelectionSummary(group);
 
   return (
-    <section className="sf-cart-group-card">
-      <div className="sf-cart-group-head sf-cart-group-head-row">
-        <label className="sf-cart-shop-select">
-          <input
-            type="checkbox"
-            checked={allGroupSelected}
-            disabled={batchBusy || selectableLines.length === 0}
-            onChange={(e) => onToggleShopAll(group, e.target.checked)}
-            aria-label={`全选 ${group.merchantName} 商品`}
-          />
-          <span>全选</span>
-        </label>
-        <button
-          type="button"
-          className="sf-cart-shop-link"
-          onClick={() => onOpenShop(group.merchantId)}
-        >
-          <SellerBadge sellerType={group.sellerType} short />
-          <b>{group.merchantName}</b>
-          <span>进店 &gt;</span>
-        </button>
+    <section className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+      <div className="flex items-center justify-between gap-2 border-b border-line bg-canvas-subtle px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-caption font-medium text-ink-secondary select-none">
+            <StorefrontCheckbox
+              checked={allGroupSelected}
+              disabled={batchBusy || selectableLines.length === 0}
+              onCheckedChange={(checked) => onToggleShopAll(group, checked)}
+              ariaLabel={`全选 ${group.merchantName} 商品`}
+            />
+            <span>全选</span>
+          </label>
+          <button
+            type="button"
+            className="flex min-w-0 items-center gap-1.5 text-dense hover:text-brand-storefront"
+            onClick={() => onOpenShop(group.merchantId)}
+          >
+            <SellerBadge sellerType={group.sellerType} short />
+            <b className="truncate font-bold text-ink-storefront">
+              {group.merchantName}
+            </b>
+            <span className="shrink-0 text-caption text-ink-muted">
+              进店 &gt;
+            </span>
+          </button>
+        </div>
+
         {group.selectedCount > 1 && (
           <InlinePopconfirm
             prompt={`移除已选 ${group.selectedCount} 款？`}
             disabled={batchBusy}
-            triggerClassName="sf-cart-del-btn"
+            triggerClassName="shrink-0 text-caption font-medium text-ink-muted hover:text-status-danger disabled:opacity-50"
             onConfirm={() => onRemoveSelectedInShop(group)}
           >
             批量移除
@@ -92,21 +101,35 @@ export function CartMerchantGroupCard({
         )}
       </div>
 
-      {group.mixedProgress.map((prog) => (
-        <div key={prog.mixedGroupId} className="sf-mix-bar-box">
-          <div className="sf-mix-bar-text">
-            <SfIcon name="spark" size={14} />
-            <span>{formatMixProgressText(prog)}</span>
+      {group.mixedProgress.map((prog) => {
+        const pct = Math.min(
+          100,
+          Math.round((prog.current / Math.max(1, prog.minimum)) * 100),
+        );
+        return (
+          <div
+            key={prog.mixedGroupId}
+            className="space-y-1.5 border-b border-line bg-brand-storefront-soft/55 px-3.5 py-2"
+          >
+            <div className="flex items-center gap-1.5 text-caption font-semibold text-brand-storefront">
+              <Sparkles size={13} />
+              <span>{formatMixProgressText(prog)}</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-brand-storefront-border/40">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  prog.satisfied
+                    ? "bg-status-success"
+                    : "bg-brand-storefront"
+                }`}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
           </div>
-          <progress
-            className={`sf-mix-progress ${prog.satisfied ? "is-done" : ""}`}
-            value={Math.min(prog.current, Math.max(1, prog.minimum))}
-            max={Math.max(1, prog.minimum)}
-          />
-        </div>
-      ))}
+        );
+      })}
 
-      <div className="sf-cart-lines">
+      <div className="divide-y divide-line">
         {group.lines.map((line) => (
           <CartLineRow
             key={line.listingId}
@@ -126,17 +149,21 @@ export function CartMerchantGroupCard({
         ))}
       </div>
 
-      <div className="sf-cart-group-foot">
-        <div className="sf-cart-subtotal">
-          <span>已选 {group.selectedCount} 款 · 货款小计：</span>
-          <PriceDisplay cents={group.selectedGoodsCents} size="md" />
-          {!canCheckout && (
-            <small className="sf-cart-foot-hint">{blockedHint}</small>
+      <div className="flex items-center justify-between gap-3 border-t border-line bg-canvas-subtle/70 px-3.5 py-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-1 text-dense text-ink-secondary">
+            <span>已选 {group.selectedCount} 款 · 货款小计：</span>
+            <PriceDisplay cents={group.selectedGoodsCents} size="md" />
+          </div>
+          {!canCheckout && blockedHint && (
+            <small className="mt-0.5 block text-caption font-medium text-status-warning-orange">
+              {blockedHint}
+            </small>
           )}
         </div>
         <button
           type="button"
-          className="sf-btn sf-btn-primary"
+          className={`${SF_BTN_PRIMARY} shrink-0`}
           disabled={!canCheckout}
           title={!canCheckout ? blockedHint : "单独结算本店商品"}
           onClick={() => onCheckoutGroup(group)}

@@ -5,13 +5,10 @@ import {
   useRef,
   type MutableRefObject,
 } from "react";
+import { useAppQueryClient } from "../../../hooks/useAppQueryClient";
+import { queryKeys } from "../../../queries/queryKeys";
+import { seedListingSnapshotsInCache } from "../../../queries/storefrontQueries";
 import type { LiveUser, ToastMessage } from "../../../types";
-import type {
-  BuyerCenterTab,
-  BuyerInquirySubTab,
-  BuyerOrderBucket,
-  CatalogItem,
-} from "../storefrontTypes";
 import { storefrontApi } from "../storefrontApi";
 import {
   buildBuyerHash,
@@ -19,7 +16,12 @@ import {
   replaceStorefrontHash,
   type ParsedStorefrontRoute,
 } from "../storefrontRouting";
-import { useRequestEpoch } from "../../../utils/useRequestEpoch";
+import type {
+  BuyerCenterTab,
+  BuyerInquirySubTab,
+  BuyerOrderBucket,
+  CatalogItem,
+} from "../storefrontTypes";
 import {
   createInitialStorefrontRouteState,
   storefrontRouteReducer,
@@ -47,6 +49,7 @@ export function useStorefrontNavigation({
   onCloseCart,
   onNotify,
 }: UseStorefrontNavigationParams) {
+  const queryClient = useAppQueryClient();
   const [route, dispatchRoute] = useReducer(
     storefrontRouteReducer,
     undefined,
@@ -55,13 +58,21 @@ export function useStorefrontNavigation({
 
   const savedScrollYRef = useRef(0);
   const savedShopScrollYRef = useRef(0);
-  const productOpenEpoch = useRequestEpoch("product-open");
+  const productOpenSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      productOpenSeqRef.current += 1;
+    };
+  }, []);
 
   const applyParsedRoute = useCallback((parsed: ParsedStorefrontRoute) => {
     dispatchRoute({ type: "APPLY_PARSED_ROUTE", parsed });
   }, []);
 
-  // Cold-load & refresh (F5) hydration for #market/product/<listingId>
   useEffect(() => {
     if (!route.coldProductId) return;
     if (route.detailItem && route.detailItem.id === route.coldProductId) {
@@ -74,9 +85,19 @@ export function useStorefrontNavigation({
       return;
     }
     let cancelled = false;
+    const targetId = route.coldProductId;
     dispatchRoute({ type: "COLD_PRODUCT_START" });
-    storefrontApi
-      .loadCatalogDetail(route.coldProductId)
+    queryClient
+      .fetchQuery({
+        queryKey: queryKeys.buyer.resource(null, "catalog-detail", {
+          listingId: targetId,
+        }),
+        queryFn: async ({ signal }) => {
+          const loaded = await storefrontApi.loadCatalogDetail(targetId, signal);
+          seedListingSnapshotsInCache(queryClient, [loaded]);
+          return loaded;
+        },
+      })
       .then((loaded) => {
         if (!cancelled) {
           dispatchRoute({ type: "COLD_PRODUCT_LOADED", item: loaded });
@@ -91,7 +112,7 @@ export function useStorefrontNavigation({
     return () => {
       cancelled = true;
     };
-  }, [allItems, onNotify, route.coldProductId, route.detailItem]);
+  }, [allItems, onNotify, queryClient, route.coldProductId, route.detailItem]);
 
   const navigateToMarketHome = useCallback(() => {
     suppressMountResetRef.current = false;
@@ -150,7 +171,9 @@ export function useStorefrontNavigation({
     let targetY = savedScrollYRef.current;
     if (route.productReturnView === "shop" && route.activeShopId) {
       dispatchRoute({ type: "SET_PAGE_VIEW", pageView: "shop" });
-      pushStorefrontHash(`#market/shop/${encodeURIComponent(route.activeShopId)}`);
+      pushStorefrontHash(
+        `#market/shop/${encodeURIComponent(route.activeShopId)}`,
+      );
       targetY = savedShopScrollYRef.current;
     } else if (route.productReturnView === "buyer-center" && user) {
       dispatchRoute({ type: "SET_PAGE_VIEW", pageView: "buyer-center" });
@@ -174,13 +197,23 @@ export function useStorefrontNavigation({
       orderBucket: BuyerOrderBucket = "ALL",
       inquirySub: BuyerInquirySubTab = "quotes",
     ) => {
-      requireLogin(() => {
-        suppressMountResetRef.current = false;
-        onCloseCart();
-        dispatchRoute({ type: "OPEN_BUYER_CENTER", tab, orderBucket, inquirySub });
-        pushStorefrontHash(buildBuyerHash(tab));
-        window.scrollTo(0, 0);
-      }, clearanceEnabled ? "请登录后查看订单、议价看货与发票记录" : "请登录后查看订单与发票记录");
+      requireLogin(
+        () => {
+          suppressMountResetRef.current = false;
+          onCloseCart();
+          dispatchRoute({
+            type: "OPEN_BUYER_CENTER",
+            tab,
+            orderBucket,
+            inquirySub,
+          });
+          pushStorefrontHash(buildBuyerHash(tab));
+          window.scrollTo(0, 0);
+        },
+        clearanceEnabled
+          ? "请登录后查看订单、议价看货与发票记录"
+          : "请登录后查看订单与发票记录",
+      );
     },
     [clearanceEnabled, onCloseCart, requireLogin, suppressMountResetRef],
   );
@@ -196,22 +229,36 @@ export function useStorefrontNavigation({
 
   const handleOpenProductById = useCallback(
     async (listingId: string) => {
-      const { epoch } = productOpenEpoch.nextEpoch();
+      const seq = ++productOpenSeqRef.current;
       const hit = allItems.find((item) => item.id === listingId);
       if (hit) {
         openProductDetailPage(hit);
         return;
       }
       try {
-        const loaded = await storefrontApi.loadCatalogDetail(listingId);
-        if (productOpenEpoch.isCurrent(epoch)) openProductDetailPage(loaded);
+        const loaded = await queryClient.fetchQuery({
+          queryKey: queryKeys.buyer.resource(null, "catalog-detail", {
+            listingId,
+          }),
+          queryFn: async ({ signal }) => {
+            const detail = await storefrontApi.loadCatalogDetail(
+              listingId,
+              signal,
+            );
+            seedListingSnapshotsInCache(queryClient, [detail]);
+            return detail;
+          },
+        });
+        if (mountedRef.current && productOpenSeqRef.current === seq) {
+          openProductDetailPage(loaded);
+        }
       } catch {
-        if (productOpenEpoch.isCurrent(epoch)) {
+        if (mountedRef.current && productOpenSeqRef.current === seq) {
           onNotify("该商品已下架或不存在", "warning");
         }
       }
     },
-    [allItems, onNotify, openProductDetailPage, productOpenEpoch],
+    [allItems, onNotify, openProductDetailPage, queryClient],
   );
 
   const openOrderInBuyerCenter = useCallback((orderId: string) => {

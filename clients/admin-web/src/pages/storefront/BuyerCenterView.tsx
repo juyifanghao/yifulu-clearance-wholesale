@@ -1,6 +1,47 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronLeft, RefreshCw } from "lucide-react";
+import {
+  nextExpiryDelayMs,
+  resolveQuoteValidity,
+} from "../../domain/clearanceValidity";
+import { isActivePickupCodeCandidate } from "../../domain/pickupCodeValidity";
+import { useAppQueryClient } from "../../hooks/useAppQueryClient";
+import { queryKeys } from "../../queries/queryKeys";
+import { useStorefrontBuyerCenterQuery } from "../../queries/storefrontQueries";
 import { copyTextToClipboard } from "../../utils/clipboard";
-import { useRequestEpoch } from "../../utils/useRequestEpoch";
+import { AfterSalesOpenModal } from "./AfterSalesOpenModal";
+import {
+  DEFAULT_STOREFRONT_CAPABILITIES,
+  type StorefrontCapabilities,
+} from "./app/storefrontCatalogRules";
+import { BuyerAddressBookPanel } from "./BuyerAddressBookPanel";
+import { BuyerAfterSalesTab } from "./buyer-center/BuyerAfterSalesTab";
+import { BuyerCenterNav } from "./buyer-center/BuyerCenterNav";
+import { createKeyedActionGate } from "./buyer-center/buyerCenterGuards";
+import {
+  INITIAL_QUERY_ERRORS,
+  buildLatestVoucherByOrderMap,
+  buildPaymentByOrderMap,
+  computeOrderBucketCounts,
+  summarizeBuyerInquiryStats,
+  type InvoiceModalTarget,
+} from "./buyer-center/buyerCenterModels";
+import { BuyerInquiriesTab } from "./buyer-center/BuyerInquiriesTab";
+import { BuyerInvoicesTab } from "./buyer-center/BuyerInvoicesTab";
+import { BuyerOrdersTab } from "./buyer-center/BuyerOrdersTab";
+import {
+  InvoiceRequestModal,
+  TrackingDetailModal,
+} from "./BuyerCenterModals";
+import {
+  SF_ALERT_ERROR,
+  SF_BTN_GHOST_SM,
+  SF_CONTAINER,
+  SF_SPINNER,
+  SF_STATE_BOX,
+} from "./StorefrontPrimitives";
+import { storefrontApi, translateStorefrontError } from "./storefrontApi";
 import type {
   BuyerCenterTab,
   BuyerInquirySubTab,
@@ -10,41 +51,6 @@ import type {
   CheckoutSelection,
   TrackingResultView,
 } from "./storefrontTypes";
-import {
-  nextExpiryDelayMs,
-  resolveQuoteValidity,
-} from "../../domain/clearanceValidity";
-import { isActivePickupCodeCandidate } from "../../domain/pickupCodeValidity";
-import { storefrontApi, translateStorefrontError } from "./storefrontApi";
-import { SfIcon } from "./StorefrontIcons";
-import {
-  InvoiceRequestModal,
-  TrackingDetailModal,
-} from "./BuyerCenterModals";
-import { AfterSalesOpenModal } from "./AfterSalesOpenModal";
-import { BuyerAddressBookPanel } from "./BuyerAddressBookPanel";
-import {
-  createKeyedActionGate,
-  createLatestRequestGate,
-} from "./buyer-center/buyerCenterGuards";
-import { loadBuyerCenterSnapshot } from "./buyer-center/buyerCenterLoader";
-import {
-  buildLatestVoucherByOrderMap,
-  buildPaymentByOrderMap,
-  computeOrderBucketCounts,
-  summarizeBuyerInquiryStats,
-  INITIAL_DATASETS,
-  INITIAL_QUERY_ERRORS,
-  type BuyerCenterDatasets,
-  type BuyerCenterQueryErrors,
-  type InvoiceModalTarget,
-} from "./buyer-center/buyerCenterModels";
-import { DEFAULT_STOREFRONT_CAPABILITIES, type StorefrontCapabilities } from "./app/storefrontCatalogRules";
-import { BuyerOrdersTab } from "./buyer-center/BuyerOrdersTab";
-import { BuyerInquiriesTab } from "./buyer-center/BuyerInquiriesTab";
-import { BuyerAfterSalesTab } from "./buyer-center/BuyerAfterSalesTab";
-import { BuyerInvoicesTab } from "./buyer-center/BuyerInvoicesTab";
-import { BuyerCenterNav } from "./buyer-center/BuyerCenterNav";
 
 export function BuyerCenterView({
   userId,
@@ -75,45 +81,105 @@ export function BuyerCenterView({
   onOpenProductById: (listingId: string) => void;
   onPayOrder: (order: BuyerOrder) => void;
   onCheckoutWithQuote: (selections: CheckoutSelection[]) => void;
-  onReorder: (entries: Array<{ listingId: string; quantity: number }>) => Promise<void>;
+  onReorder: (
+    entries: Array<{ listingId: string; quantity: number }>,
+  ) => Promise<void>;
   onDataChanged?: () => void;
   onNotify: (text: string, tone?: "success" | "info" | "warning") => void;
 }) {
+  const queryClient = useAppQueryClient();
   const tabInstanceKey = userId ?? "buyer-center";
-  const { nextEpoch, isCurrent } = useRequestEpoch(tabInstanceKey);
-  const [loadStatus, setLoadStatus] = useState({ loading: true, error: "", loadedKey: "" });
-  const [datasets, setDatasets] = useState<BuyerCenterDatasets>(INITIAL_DATASETS);
-  const [queryErrors, setQueryErrors] = useState<BuyerCenterQueryErrors>(INITIAL_QUERY_ERRORS);
-  const [pickupCodes, setPickupCodes] = useState<Record<string, string>>({});
+  const buyerCenterQuery = useStorefrontBuyerCenterQuery(tabInstanceKey);
+
+  const [actionError, setActionError] = useState("");
+  const [localPickupCodes, setLocalPickupCodes] = useState<
+    Record<string, string>
+  >({});
   const [quoteNowMs, setQuoteNowMs] = useState(() => Date.now());
-  const [trackingModal, setTrackingModal] = useState<{
-    target: BuyerShipment | null;
-    loading: boolean;
-    data: TrackingResultView | null;
-    notice: string;
-  }>({ target: null, loading: false, data: null, notice: "" });
+  const [trackingTarget, setTrackingTarget] = useState<BuyerShipment | null>(
+    null,
+  );
   const [modalTargets, setModalTargets] = useState<{
     invoice: InvoiceModalTarget | null;
     afOrder: BuyerOrder | null;
   }>({ invoice: null, afOrder: null });
 
-  const { loading, error } = loadStatus;
-  const {
-    orders,
-    shipments,
-    payments,
-    vouchers,
-    quotes,
-    appointments,
-    afterSales,
-    profiles,
-    invoices,
-    shopsById,
-  } = datasets;
+  const snapshot = buyerCenterQuery.data;
+  const orders = useMemo(() => snapshot?.orders ?? [], [snapshot?.orders]);
+  const shipments = useMemo(
+    () => snapshot?.shipments ?? [],
+    [snapshot?.shipments],
+  );
+  const payments = useMemo(
+    () => snapshot?.payments ?? [],
+    [snapshot?.payments],
+  );
+  const vouchers = useMemo(
+    () => snapshot?.vouchers ?? [],
+    [snapshot?.vouchers],
+  );
+  const quotes = useMemo(() => snapshot?.quotes ?? [], [snapshot?.quotes]);
+  const appointments = useMemo(
+    () => snapshot?.appointments ?? [],
+    [snapshot?.appointments],
+  );
+  const afterSales = useMemo(
+    () => snapshot?.afterSales ?? [],
+    [snapshot?.afterSales],
+  );
+  const profiles = useMemo(
+    () => snapshot?.profiles ?? [],
+    [snapshot?.profiles],
+  );
+  const invoices = useMemo(
+    () => snapshot?.invoices ?? [],
+    [snapshot?.invoices],
+  );
+  const shopsById = useMemo(
+    () => snapshot?.shopsById ?? {},
+    [snapshot?.shopsById],
+  );
+  const listingImages = useMemo(
+    () => snapshot?.listingImages ?? {},
+    [snapshot?.listingImages],
+  );
+  const listingMeta = useMemo(
+    () => snapshot?.listingMeta ?? {},
+    [snapshot?.listingMeta],
+  );
+  const queryErrors = snapshot?.errors ?? INITIAL_QUERY_ERRORS;
 
-  const setError = useCallback((nextError: string) => {
-    setLoadStatus((prev) => ({ ...prev, error: nextError }));
-  }, []);
+  const pickupCodes = useMemo(
+    () => ({ ...(snapshot?.pickupCodes ?? {}), ...localPickupCodes }),
+    [localPickupCodes, snapshot?.pickupCodes],
+  );
+
+  const loading = buyerCenterQuery.isPending;
+  const topError =
+    actionError ||
+    (buyerCenterQuery.error
+      ? translateStorefrontError(buyerCenterQuery.error, "采购单据加载失败")
+      : "");
+
+  const trackingQuery = useQuery<TrackingResultView>(
+    {
+      queryKey: queryKeys.buyer.resource(userId ?? null, "shipment-tracking", {
+        shipmentId: trackingTarget?.id ?? "",
+      }),
+      enabled: Boolean(trackingTarget?.id),
+      queryFn: () => storefrontApi.loadTracking(trackingTarget?.id ?? ""),
+      retry: false,
+    },
+    queryClient,
+  );
+
+  const trackingNotice = trackingQuery.error
+    ? translateStorefrontError(
+        trackingQuery.error,
+        "包裹已由承运商揽收发出，可凭上方运单号查询实时物流动态",
+      )
+    : "";
+
   const setInvoiceModalTarget = useCallback(
     (invoice: InvoiceModalTarget | null) => {
       setModalTargets((prev) => ({ ...prev, invoice }));
@@ -125,32 +191,29 @@ export function BuyerCenterView({
   }, []);
   const handlePickupCodeLoaded = useCallback(
     (shipmentId: string, code: string) => {
-      setPickupCodes((prev) => ({ ...prev, [shipmentId]: code }));
+      setLocalPickupCodes((prev) => ({ ...prev, [shipmentId]: code }));
     },
     [],
   );
 
-  const trackingGateRef = useRef(createLatestRequestGate());
   const actionGateRef = useRef(createKeyedActionGate());
 
   useEffect(() => {
-    const trackingGate = trackingGateRef.current;
     const actionGate = actionGateRef.current;
-    trackingGate.activate();
     actionGate.activate();
     return () => {
-      trackingGate.dispose();
       actionGate.dispose();
     };
   }, []);
 
   useEffect(() => {
     actionGateRef.current.resetSession();
+    setLocalPickupCodes({});
+    setActionError("");
   }, [userId]);
 
   const closeTrackingModal = useCallback(() => {
-    trackingGateRef.current.invalidate();
-    setTrackingModal({ target: null, loading: false, data: null, notice: "" });
+    setTrackingTarget(null);
   }, []);
 
   useEffect(() => {
@@ -159,40 +222,9 @@ export function BuyerCenterView({
   }, [activeTab, userId, closeTrackingModal]);
 
   const loadAll = useCallback(async () => {
-    const { epoch } = nextEpoch();
-    setLoadStatus({ loading: true, error: "", loadedKey: "" });
-    setPickupCodes({});
-    try {
-      await loadBuyerCenterSnapshot({
-        isCurrent: () => isCurrent(epoch),
-        onCoreLoaded: (updateDatasets, errors) => {
-          setDatasets(updateDatasets);
-          setQueryErrors(errors);
-        },
-        onShopsLoaded: (shops) => {
-          setDatasets((prev) => ({
-            ...prev,
-            shopsById: { ...prev.shopsById, ...shops },
-          }));
-        },
-        onPickupCodesLoaded: setPickupCodes,
-      });
-    } catch (cause) {
-      if (!isCurrent(epoch)) return;
-      setLoadStatus((prev) => ({
-        ...prev,
-        error: translateStorefrontError(cause, "采购单据加载失败"),
-      }));
-    } finally {
-      if (isCurrent(epoch)) {
-        setLoadStatus((prev) => ({ ...prev, loading: false, loadedKey: tabInstanceKey }));
-      }
-    }
-  }, [isCurrent, nextEpoch, tabInstanceKey]);
-
-  useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    setActionError("");
+    await buyerCenterQuery.refetch();
+  }, [buyerCenterQuery]);
 
   const copyText = useCallback(
     (value: string, label: string) => {
@@ -208,37 +240,26 @@ export function BuyerCenterView({
     [onNotify],
   );
 
-  const openTrackingModal = useCallback(async (shipment: BuyerShipment) => {
-    const seq = trackingGateRef.current.begin();
-    setTrackingModal({
-      target: shipment,
-      loading: true,
-      data: null,
-      notice: "",
-    });
-    try {
-      const result = await storefrontApi.loadTracking(shipment.id);
-      if (!trackingGateRef.current.isCurrent(seq)) return;
-      setTrackingModal((prev) => ({ ...prev, data: result }));
-    } catch (cause) {
-      if (!trackingGateRef.current.isCurrent(seq)) return;
-      const notice = translateStorefrontError(
-        cause,
-        "包裹已由承运商揽收发出，可凭上方运单号查询实时物流动态",
-      );
-      setTrackingModal((prev) => ({ ...prev, notice }));
-    } finally {
-      if (trackingGateRef.current.isCurrent(seq)) {
-        setTrackingModal((prev) => ({ ...prev, loading: false }));
-      }
-    }
-  }, []);
-
-  const paymentByOrderId = useMemo(() => buildPaymentByOrderMap(payments), [payments]);
-  const latestVoucherByOrderId = useMemo(() => buildLatestVoucherByOrderMap(payments, vouchers), [payments, vouchers]);
-  const bucketCounts = useMemo(() => computeOrderBucketCounts(orders, paymentByOrderId), [orders, paymentByOrderId]);
-  const ordersById = useMemo(() => new Map(orders.map((order) => [order.id, order])), [orders]);
-  const invoicesByOrder = useMemo(() => new Map(invoices.map((inv) => [inv.orderId, inv])), [invoices]);
+  const paymentByOrderId = useMemo(
+    () => buildPaymentByOrderMap(payments),
+    [payments],
+  );
+  const latestVoucherByOrderId = useMemo(
+    () => buildLatestVoucherByOrderMap(payments, vouchers),
+    [payments, vouchers],
+  );
+  const bucketCounts = useMemo(
+    () => computeOrderBucketCounts(orders, paymentByOrderId),
+    [orders, paymentByOrderId],
+  );
+  const ordersById = useMemo(
+    () => new Map(orders.map((order) => [order.id, order])),
+    [orders],
+  );
+  const invoicesByOrder = useMemo(
+    () => new Map(invoices.map((inv) => [inv.orderId, inv])),
+    [invoices],
+  );
 
   useEffect(() => {
     setQuoteNowMs(Date.now());
@@ -268,38 +289,59 @@ export function BuyerCenterView({
     quoteNowMs,
   );
   const hasHistoricalInquiries = quotes.length > 0 || appointments.length > 0;
-  const readyForCurrentUser = !loading && loadStatus.loadedKey === tabInstanceKey;
+  const readyForCurrentUser = Boolean(!loading && buyerCenterQuery.isSuccess);
+
   useEffect(() => {
-    if (!capabilities.clearanceEnabled && readyForCurrentUser && activeTab === "quotes" && !hasHistoricalInquiries) {
+    if (
+      !capabilities.clearanceEnabled &&
+      readyForCurrentUser &&
+      activeTab === "quotes" &&
+      !hasHistoricalInquiries
+    ) {
       onTabChange("orders");
     }
-  }, [activeTab, capabilities.clearanceEnabled, hasHistoricalInquiries, onTabChange, readyForCurrentUser]);
+  }, [
+    activeTab,
+    capabilities.clearanceEnabled,
+    hasHistoricalInquiries,
+    onTabChange,
+    readyForCurrentUser,
+  ]);
 
   return (
-    <div className="sf-buyer-center sf-container">
-      <div className="sf-subpage-nav">
+    <div className={`${SF_CONTAINER} space-y-4 pt-3 pb-10`}>
+      <div
+        className="sticky z-20 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface/95 px-4 py-2.5 backdrop-blur-xs"
+        style={{ top: "var(--sf-header-height, 0px)" }}
+      >
         <button
           type="button"
-          className="sf-back-btn"
+          className="inline-flex items-center gap-1 text-console font-semibold text-ink-storefront hover:text-brand-storefront"
           onClick={onBackToMarket}
         >
-          <SfIcon name="chevronLeft" size={18} />
+          <ChevronLeft size={18} />
           返回采购商城
         </button>
         <button
           type="button"
-          className="sf-btn sf-btn-ghost sf-btn-sm"
+          className={SF_BTN_GHOST_SM}
+          disabled={buyerCenterQuery.isFetching}
           onClick={() => void loadAll()}
         >
-          <SfIcon name="refresh" size={15} />
+          <RefreshCw
+            size={14}
+            className={buyerCenterQuery.isFetching ? "animate-spin" : ""}
+          />
           刷新状态
         </button>
       </div>
 
-      <div className="sf-center-layout">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
         <BuyerCenterNav
           activeTab={activeTab}
-          clearanceEnabled={capabilities.clearanceEnabled || hasHistoricalInquiries}
+          clearanceEnabled={
+            capabilities.clearanceEnabled || hasHistoricalInquiries
+          }
           pendingOrdersCount={
             bucketCounts.PENDING_PAY +
             bucketCounts.PENDING_RECEIVE +
@@ -310,13 +352,15 @@ export function BuyerCenterView({
           onTabChange={onTabChange}
         />
 
-        <div className="sf-center-main">
-          {error && <div className="sf-inline-alert">{error}</div>}
+        <div className="min-w-0 space-y-4">
+          {topError && <div className={SF_ALERT_ERROR}>{topError}</div>}
 
           {loading && (
-            <div className="sf-state-box">
-              <div className="sf-spinner" />
-              <p>正在同步订单与单据…</p>
+            <div className={SF_STATE_BOX}>
+              <div className={SF_SPINNER} />
+              <p className="text-console text-ink-muted">
+                正在同步订单与单据…
+              </p>
             </div>
           )}
 
@@ -344,8 +388,8 @@ export function BuyerCenterView({
                 onOpenProductById={onOpenProductById}
                 onCopyText={copyText}
                 onPickupCodeLoaded={handlePickupCodeLoaded}
-                onPickupCodeError={setError}
-                onOpenTracking={(sh) => void openTrackingModal(sh)}
+                onPickupCodeError={setActionError}
+                onOpenTracking={setTrackingTarget}
                 onPayOrder={onPayOrder}
                 onReorder={onReorder}
                 onOpenInvoiceModal={setInvoiceModalTarget}
@@ -362,6 +406,8 @@ export function BuyerCenterView({
                 quotes={quotes}
                 appointments={appointments}
                 shopsById={shopsById}
+                listingImages={listingImages}
+                listingMeta={listingMeta}
                 quoteNowMs={quoteNowMs}
                 quotesError={queryErrors.quotes}
                 appointmentsError={queryErrors.appointments}
@@ -408,10 +454,10 @@ export function BuyerCenterView({
       </div>
 
       <TrackingDetailModal
-        shipment={trackingModal.target}
-        loading={trackingModal.loading}
-        data={trackingModal.data}
-        notice={trackingModal.notice}
+        shipment={trackingTarget}
+        loading={trackingQuery.isPending && Boolean(trackingTarget)}
+        data={trackingQuery.data ?? null}
+        notice={trackingNotice}
         onCopy={copyText}
         onClose={closeTrackingModal}
       />
@@ -426,6 +472,7 @@ export function BuyerCenterView({
       />
 
       <AfterSalesOpenModal
+        userId={userId}
         order={modalTargets.afOrder}
         shipments={shipments}
         onClose={() => setAfOrder(null)}

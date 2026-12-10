@@ -1,8 +1,14 @@
+import { Tabs } from "@base-ui/react/tabs";
+import { Check, MapPin, Truck } from "lucide-react";
+import {
+  SF_ALERT_ERROR,
+  SF_BTN_PRIMARY,
+  SF_INPUT,
+} from "../StorefrontPrimitives";
 import type {
   PickupPointItem,
   SavedBuyerAddress,
 } from "../storefrontTypes";
-import { SfIcon } from "../StorefrontIcons";
 
 export interface CheckoutDeliverySectionProps {
   canShip: boolean;
@@ -62,96 +68,142 @@ export function CheckoutDeliverySection({
       "所选商品配送方式冲突（仅支持快递寄送与仅支持门店自提的商品不可合单结算），请返回进货单分批勾选结算";
     return (
       <div
-        className="sf-inline-alert"
+        className={`${SF_ALERT_ERROR} space-y-2.5 p-4`}
         role="alert"
         data-testid="checkout-delivery-conflict"
       >
+        <strong className="block text-console font-bold text-status-danger">
+          配送方式冲突，无法合单结算
+        </strong>
+        <p className="text-dense text-status-danger">{conflictMessage}</p>
         <div>
-          <strong>配送方式冲突，无法合单结算</strong>
-          <p>{conflictMessage}</p>
-          <div className="sf-foot-btn-pair">
-            <button
-              type="button"
-              className="sf-btn sf-btn-primary"
-              onClick={() =>
-                onReturnToCart ? onReturnToCart(conflictMessage) : onClose?.()
-              }
-            >
-              返回进货单拆分结算
-            </button>
-          </div>
+          <button
+            type="button"
+            className={SF_BTN_PRIMARY}
+            onClick={() =>
+              onReturnToCart ? onReturnToCart(conflictMessage) : onClose?.()
+            }
+          >
+            返回进货单拆分结算
+          </button>
         </div>
       </div>
     );
   }
 
   return (
-    <>
-      <div className="sf-delivery-toggle-wrap">
-        <span className="sf-section-label">配送方式</span>
-        <div className="sf-delivery-toggle" role="tablist">
-          {canShip && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={method === "SHIP"}
-              className={`sf-delivery-tab ${method === "SHIP" ? "is-active" : ""}`}
-              onClick={() => onMethodChange("SHIP")}
-            >
-              <SfIcon name="truck" size={18} />
-              <div>
-                <b>快递寄送</b>
-                <small>送货上门 · 物流可查</small>
-              </div>
-            </button>
-          )}
-          {canPickup && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={method === "PICKUP"}
-              className={`sf-delivery-tab ${method === "PICKUP" ? "is-active" : ""}`}
-              onClick={() => onMethodChange("PICKUP")}
-            >
-              <SfIcon name="location" size={18} />
-              <div>
-                <b>门店自提</b>
-                <small>凭提货码到店取货</small>
-              </div>
-              <em className="sf-free-badge">免运费</em>
-            </button>
-          )}
-        </div>
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <span className="block text-dense font-bold text-ink-storefront">
+          配送方式
+        </span>
+        <Tabs.Root
+          value={method}
+          onValueChange={(val) => {
+            if (val === "SHIP" || val === "PICKUP") onMethodChange(val);
+          }}
+        >
+          <Tabs.List
+            aria-label="配送方式"
+            className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+          >
+            {canShip && (
+              <Tabs.Tab
+                value="SHIP"
+                className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-colors ${
+                  method === "SHIP"
+                    ? "border-brand-storefront bg-brand-storefront-soft text-ink-storefront shadow-xs"
+                    : "border-line bg-surface text-ink-secondary hover:border-brand-storefront-border"
+                }`}
+              >
+                <span
+                  className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                    method === "SHIP"
+                      ? "bg-brand-storefront text-white"
+                      : "bg-canvas-storefront text-ink-muted"
+                  }`}
+                >
+                  <Truck size={18} />
+                </span>
+                <div>
+                  <b className="block text-console font-bold">快递寄送</b>
+                  <small className="text-caption text-ink-muted">
+                    送货上门 · 物流可查
+                  </small>
+                </div>
+              </Tabs.Tab>
+            )}
+            {canPickup && (
+              <Tabs.Tab
+                value="PICKUP"
+                className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-colors ${
+                  method === "PICKUP"
+                    ? "border-brand-storefront bg-brand-storefront-soft text-ink-storefront shadow-xs"
+                    : "border-line bg-surface text-ink-secondary hover:border-brand-storefront-border"
+                }`}
+              >
+                <span
+                  className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                    method === "PICKUP"
+                      ? "bg-brand-storefront text-white"
+                      : "bg-canvas-storefront text-ink-muted"
+                  }`}
+                >
+                  <MapPin size={18} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <b className="block text-console font-bold">门店自提</b>
+                  <small className="text-caption text-ink-muted">
+                    凭提货码到店取货
+                  </small>
+                </div>
+                <em className="shrink-0 rounded-md bg-status-success-soft px-2 py-0.5 text-2xs font-bold text-status-success-ink not-italic">
+                  免运费
+                </em>
+              </Tabs.Tab>
+            )}
+          </Tabs.List>
+        </Tabs.Root>
       </div>
 
       {method === "PICKUP" ? (
-        <div className="sf-pickup-selector">
+        <div className="space-y-3 rounded-xl border border-line bg-canvas-subtle p-4">
           {pickupPoints.length > 0 ? (
-            <>
-              <span className="sf-section-label">
+            <div className="space-y-2">
+              <span className="block text-dense font-bold text-ink-storefront">
                 选择自提门店（{pickupPoints.length} 家）
               </span>
-              <div className="sf-store-cards">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {pickupPoints.map((pt) => {
                   const selected = pickupPointId === pt.id;
                   return (
                     <button
                       key={pt.id}
                       type="button"
-                      className={`sf-store-card ${selected ? "is-selected" : ""}`}
+                      className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors ${
+                        selected
+                          ? "border-brand-storefront bg-brand-storefront-soft shadow-xs"
+                          : "border-line bg-surface hover:border-brand-storefront-border"
+                      }`}
                       onClick={() => onPickupPointChange(pt.id)}
                     >
-                      <div className="sf-store-card-top">
-                        <span className="sf-store-idx">自提点</span>
-                        <b>{pt.name}</b>
+                      <div className="flex w-full items-center gap-2">
+                        <span className="rounded bg-brand-storefront/15 px-1.5 py-0.5 text-2xs font-bold text-brand-storefront">
+                          自提点
+                        </span>
+                        <b className="min-w-0 flex-1 truncate text-console font-bold text-ink-storefront">
+                          {pt.name}
+                        </b>
                         {selected && (
-                          <span className="sf-store-check">
-                            <SfIcon name="check" size={14} />
+                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-storefront text-white">
+                            <Check size={12} strokeWidth={3} />
                           </span>
                         )}
                       </div>
-                      <p>{pt.address}</p>
-                      <small>
+                      <p className="text-dense text-ink-secondary">
+                        {pt.address}
+                      </p>
+                      <small className="text-caption text-ink-muted">
                         {pt.businessHours
                           ? `营业 ${pt.businessHours}`
                           : "支持预约自提"}
@@ -161,10 +213,10 @@ export function CheckoutDeliverySection({
                   );
                 })}
               </div>
-            </>
+            </div>
           ) : (
-            <div className="sf-legacy-pickup-note">
-              <SfIcon name="location" size={16} />
+            <div className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2.5 text-dense text-ink-secondary">
+              <MapPin size={16} className="shrink-0 text-brand-storefront" />
               <span>
                 自提地址：
                 {shopPickupAddress || "下单后凭提货码前往店铺仓库提货"}
@@ -172,12 +224,14 @@ export function CheckoutDeliverySection({
             </div>
           )}
 
-          <div className="sf-address-section-head">
-            <span className="sf-section-label">提货联系人</span>
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="text-dense font-bold text-ink-storefront">
+              提货联系人
+            </span>
             {!receiver && !phone && isDemoEnv && (
               <button
                 type="button"
-                className="sf-demo-fill-chip"
+                className="rounded-md border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-1 text-caption font-semibold text-brand-storefront hover:bg-[#ffe8dc]"
                 onClick={onFillDemoAddress}
               >
                 填入示例提货人
@@ -185,40 +239,48 @@ export function CheckoutDeliverySection({
             )}
           </div>
 
-          <div className="sf-contact-inline">
-            <label>
-              <span>提货人姓名 *</span>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-dense font-medium text-ink-secondary">
+                提货人姓名 *
+              </span>
               <input
                 type="text"
                 maxLength={80}
                 value={receiver}
                 onChange={(e) => onReceiverChange(e.target.value)}
                 onBlur={onBlurPreview}
+                className={SF_INPUT}
                 placeholder="请输入提货人姓名"
               />
             </label>
-            <label>
-              <span>联系手机 *</span>
+            <label className="block space-y-1">
+              <span className="text-dense font-medium text-ink-secondary">
+                联系手机 *
+              </span>
               <input
                 type="tel"
                 maxLength={40}
                 value={phone}
                 onChange={(e) => onPhoneChange(e.target.value)}
                 onBlur={onBlurPreview}
+                className={SF_INPUT}
                 placeholder="用于接收备货通知"
               />
             </label>
           </div>
         </div>
       ) : (
-        <div className="sf-ship-address-box">
-          <div className="sf-address-section-head">
-            <span className="sf-section-label">收货地址</span>
-            <div className="sf-address-head-actions">
+        <div className="space-y-3 rounded-xl border border-line bg-canvas-subtle p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-dense font-bold text-ink-storefront">
+              收货地址
+            </span>
+            <div className="flex items-center gap-2">
               {addressBook.length > 0 && selectedAddressId !== "NEW" && (
                 <button
                   type="button"
-                  className="sf-link-btn"
+                  className="text-dense font-semibold text-brand-storefront hover:underline"
                   onClick={onResetNewAddress}
                 >
                   + 使用新地址
@@ -227,7 +289,7 @@ export function CheckoutDeliverySection({
               {addressBook.length === 0 && isDemoEnv && (
                 <button
                   type="button"
-                  className="sf-demo-fill-chip"
+                  className="rounded-md border border-brand-storefront-border bg-brand-storefront-soft px-2.5 py-1 text-caption font-semibold text-brand-storefront hover:bg-[#ffe8dc]"
                   onClick={onFillDemoAddress}
                 >
                   填入示例收货地址
@@ -237,22 +299,36 @@ export function CheckoutDeliverySection({
           </div>
 
           {addressBook.length > 0 && (
-            <div className="sf-saved-addr-grid">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {addressBook.map((item) => {
                 const active = selectedAddressId === item.id;
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    className={`sf-saved-addr-card ${active ? "is-selected" : ""}`}
+                    className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors ${
+                      active
+                        ? "border-brand-storefront bg-brand-storefront-soft shadow-xs"
+                        : "border-line bg-surface hover:border-brand-storefront-border"
+                    }`}
                     onClick={() => onSelectSavedAddress(item)}
                   >
-                    <div className="sf-saved-addr-top">
-                      <b>{item.receiver}</b>
-                      <span>{item.phone}</span>
-                      {item.isDefault && <em>默认</em>}
+                    <div className="flex w-full flex-wrap items-center gap-2">
+                      <b className="text-console font-bold text-ink-storefront">
+                        {item.receiver}
+                      </b>
+                      <span className="text-dense text-ink-muted tabular-nums">
+                        {item.phone}
+                      </span>
+                      {item.isDefault && (
+                        <em className="rounded bg-brand-storefront px-1.5 py-0.5 text-2xs font-bold text-white not-italic">
+                          默认
+                        </em>
+                      )}
                     </div>
-                    <p>{item.address}</p>
+                    <p className="line-clamp-2 text-dense text-ink-secondary">
+                      {item.address}
+                    </p>
                   </button>
                 );
               })}
@@ -260,39 +336,48 @@ export function CheckoutDeliverySection({
           )}
 
           {(addressBook.length === 0 || selectedAddressId === "NEW") && (
-            <div className="sf-new-addr-fields">
-              <div className="sf-contact-inline">
-                <label>
-                  <span>收货人姓名 *</span>
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block space-y-1">
+                  <span className="text-dense font-medium text-ink-secondary">
+                    收货人姓名 *
+                  </span>
                   <input
                     type="text"
                     maxLength={80}
                     value={receiver}
                     onChange={(e) => onReceiverChange(e.target.value)}
                     onBlur={onBlurPreview}
+                    className={SF_INPUT}
                     placeholder="请输入收货人姓名"
                   />
                 </label>
-                <label>
-                  <span>联系电话 *</span>
+                <label className="block space-y-1">
+                  <span className="text-dense font-medium text-ink-secondary">
+                    联系电话 *
+                  </span>
                   <input
                     type="tel"
                     maxLength={40}
                     value={phone}
                     onChange={(e) => onPhoneChange(e.target.value)}
                     onBlur={onBlurPreview}
+                    className={SF_INPUT}
                     placeholder="请输入手机或固话号码"
                   />
                 </label>
               </div>
-              <label className="sf-address-full">
-                <span>详细收货地址 *</span>
+              <label className="block space-y-1">
+                <span className="text-dense font-medium text-ink-secondary">
+                  详细收货地址 *
+                </span>
                 <input
                   type="text"
                   maxLength={500}
                   value={address}
                   onChange={(e) => onAddressChange(e.target.value)}
                   onBlur={onBlurPreview}
+                  className={SF_INPUT}
                   placeholder="省 / 市 / 区 / 街道门牌号"
                 />
               </label>
@@ -300,6 +385,6 @@ export function CheckoutDeliverySection({
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }

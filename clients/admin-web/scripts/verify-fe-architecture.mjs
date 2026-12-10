@@ -329,12 +329,7 @@ const dateTimeDeclarations = new Set(["toLocalDateTimeInputValue", "formatDateTi
 const roundingCandidates = [];
 const MONEY_TOFIXED_NAME_RE =
   /(?:price|amount|yuan|target|cost|fee|total|subtotal|freight|refund|pay|paid|balance|money|cents)$/i;
-const LEGACY_MONEY_TOFIXED_LIMITS = new Map([
-  ["pages/merchant/inquiries/InquiryReplyDrawer.tsx", 5],
-  ["pages/merchant/inquiries/inquiryHelpers.ts", 1],
-  ["pages/merchant/offers/wholesaleCreateFormReducer.ts", 2],
-  ["pages/products/ProductEditor.tsx", 1],
-]);
+const LEGACY_MONEY_TOFIXED_LIMITS = new Map();
 const moneyToFixedHits = new Map();
 
 function hasMoneyIdentifier(node, kind, walk) {

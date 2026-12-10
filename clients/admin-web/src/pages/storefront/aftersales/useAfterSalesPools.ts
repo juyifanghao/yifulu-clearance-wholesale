@@ -1,54 +1,46 @@
-import { useEffect, useState, type Dispatch } from "react";
-import type { BuyerOrder, BuyerShipment } from "../storefrontTypes";
-import { storefrontApi, translateStorefrontError } from "../storefrontApi";
+import { useEffect, useRef, type Dispatch } from "react";
 import {
   listSelectableInTransitShipments,
   summarizeOrderAfterSalesPools,
-  type AfterSalesPoolsSnapshot,
   type AfterSalesType,
 } from "../../../domain/afterSalesPoolCap";
+import { useStorefrontAfterSalesPoolsQuery } from "../../../queries/storefrontQueries";
+import { translateStorefrontError } from "../storefrontApi";
+import type { BuyerOrder, BuyerShipment } from "../storefrontTypes";
 import {
   computeOrderLineCaps,
   type AfterSalesDraftAction,
 } from "./afterSalesOpenModel";
 
 export function useAfterSalesPools(
+  userId: string | null | undefined,
   order: BuyerOrder | null,
   shipments: BuyerShipment[],
   dispatchDraft: Dispatch<AfterSalesDraftAction>,
 ) {
-  const [pools, setPools] = useState<AfterSalesPoolsSnapshot | null>(null);
-  const [poolsLoading, setPoolsLoading] = useState(false);
-  const [poolsError, setPoolsError] = useState("");
-  const [poolsReloadTick, setPoolsReloadTick] = useState(0);
+  const poolsQuery = useStorefrontAfterSalesPoolsQuery(userId, order?.id);
+  const appliedOrderKeyRef = useRef("");
 
   useEffect(() => {
-    if (!order) return;
-    let cancelled = false;
-    setPools(null);
-    setPoolsError("");
-    setPoolsLoading(true);
-    storefrontApi
-      .loadAfterSalesPools(order.id)
-      .then((snapshot) => {
-        if (cancelled) return;
-        setPools(snapshot);
-        setPoolsLoading(false);
-        dispatchDraft({ type: "APPLY_INITIAL_POOLS", order, snapshot });
-      })
-      .catch((cause) => {
-        if (cancelled) return;
-        setPoolsError(
-          translateStorefrontError(cause, "获取各来源池可退上限失败，请重试"),
-        );
-        setPoolsLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [order, poolsReloadTick, dispatchDraft]);
+    if (!order) {
+      appliedOrderKeyRef.current = "";
+      return;
+    }
+    if (!poolsQuery.data) return;
+    const key = `${order.id}:${poolsQuery.dataUpdatedAt}`;
+    if (appliedOrderKeyRef.current === key) return;
+    appliedOrderKeyRef.current = key;
+    dispatchDraft({
+      type: "APPLY_INITIAL_POOLS",
+      order,
+      snapshot: poolsQuery.data,
+    });
+  }, [dispatchDraft, order, poolsQuery.data, poolsQuery.dataUpdatedAt]);
 
-  const reloadPools = () => setPoolsReloadTick((n) => n + 1);
+  const reloadPools = () => {
+    appliedOrderKeyRef.current = "";
+    void poolsQuery.refetch();
+  };
 
   const refreshPoolsAfterError = async (
     currentType: AfterSalesType,
@@ -56,8 +48,10 @@ export function useAfterSalesPools(
   ) => {
     if (!order) return;
     try {
-      const fresh = await storefrontApi.loadAfterSalesPools(order.id);
-      setPools(fresh);
+      const refetched = await poolsQuery.refetch();
+      const fresh = refetched.data;
+      if (!fresh) return;
+      appliedOrderKeyRef.current = `${order.id}:${refetched.dataUpdatedAt}`;
       const freshSummary = summarizeOrderAfterSalesPools(fresh);
       let nextType: AfterSalesType = currentType;
       if (
@@ -102,6 +96,16 @@ export function useAfterSalesPools(
       // Keep original submission error visible; user can still retry manually.
     }
   };
+
+  const pools = order ? (poolsQuery.data ?? null) : null;
+  const poolsLoading = Boolean(order && poolsQuery.isPending);
+  const poolsError =
+    order && poolsQuery.error
+      ? translateStorefrontError(
+          poolsQuery.error,
+          "获取各来源池可退上限失败，请重试",
+        )
+      : "";
 
   return {
     pools,

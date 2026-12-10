@@ -1,46 +1,19 @@
-import { useEffect, useState } from "react";
-import { storefrontApi } from "../storefrontApi";
+import { useStorefrontShopQuery } from "../../../queries/storefrontQueries";
 
 /**
- * Loads the merchant's uploaded logoRef for product detail shop card rendering,
- * guarding against stale responses when switching between merchants.
+ * 基于 TanStack Query 缓存读取商家的店铺 logoRef / logoUrl，
+ * 自动防并发重复请求并在切换商家时隔离数据。
  */
 export function useShopLogoRef(merchantId: string): string {
-  const [logoState, setLogoState] = useState<{
-    merchantId: string;
-    logoRef: string;
-  }>({ merchantId: "", logoRef: "" });
-
-  const targetMerchantId = merchantId.trim();
-
-  useEffect(() => {
-    if (!targetMerchantId || typeof storefrontApi.loadShop !== "function") {
-      return;
-    }
-    let cancelled = false;
-    storefrontApi
-      .loadShop(targetMerchantId)
-      .then((shop) => {
-        if (cancelled) return;
-        const resolvedMerchantId =
-          typeof shop?.merchantId === "string" && shop.merchantId.trim()
-            ? shop.merchantId.trim()
-            : targetMerchantId;
-        if (resolvedMerchantId !== targetMerchantId) return;
-        setLogoState({
-          merchantId: targetMerchantId,
-          logoRef: typeof shop?.logoRef === "string" ? shop.logoRef.trim() : "",
-        });
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLogoState({ merchantId: targetMerchantId, logoRef: "" });
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [targetMerchantId]);
-
-  return logoState.merchantId === targetMerchantId ? logoState.logoRef : "";
+  const targetId = merchantId.trim();
+  const shopQuery = useStorefrontShopQuery(targetId, Boolean(targetId));
+  const shop = shopQuery.data;
+  if (!shop) return "";
+  if (shop.merchantId && shop.merchantId.trim() !== targetId) return "";
+  return (
+    shop.logoUrl?.trim() ||
+    shop.publicUrl?.trim() ||
+    shop.logoRef?.trim() ||
+    ""
+  );
 }

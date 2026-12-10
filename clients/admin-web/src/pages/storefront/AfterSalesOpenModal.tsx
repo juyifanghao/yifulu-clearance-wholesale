@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useReducer, useState, type FormEvent } from "react";
-import type { BuyerOrder, BuyerShipment } from "./storefrontTypes";
-import { shortDocNo } from "./storefrontFormat";
-import { storefrontApi, translateStorefrontError } from "./storefrontApi";
-import { SfIcon } from "./StorefrontIcons";
-import { MultiImageUploadGrid } from "./StorefrontWidgets";
+import {
+  useEffect,
+  useMemo,
+  useReducer,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   summarizeOrderAfterSalesPools,
   type AfterSalesType,
@@ -20,16 +21,29 @@ import {
   validateAfterSalesLines,
 } from "./aftersales/afterSalesOpenModel";
 import { useAfterSalesPools } from "./aftersales/useAfterSalesPools";
+import {
+  SF_ALERT_ERROR,
+  SF_BTN_GHOST,
+  SF_BTN_PRIMARY,
+  SF_TEXTAREA,
+  StorefrontDialog,
+} from "./StorefrontPrimitives";
+import { MultiImageUploadGrid } from "./StorefrontWidgets";
+import { storefrontApi, translateStorefrontError } from "./storefrontApi";
+import { shortDocNo } from "./storefrontFormat";
+import type { BuyerOrder, BuyerShipment } from "./storefrontTypes";
 
 export { lineBudgetRemainingQty };
 
 export function AfterSalesOpenModal({
+  userId,
   order,
   shipments,
   onClose,
   onSubmitted,
   onNotify,
 }: {
+  userId?: string | null;
   order: BuyerOrder | null;
   shipments: BuyerShipment[];
   onClose: () => void;
@@ -49,7 +63,7 @@ export function AfterSalesOpenModal({
     poolsError,
     reloadPools,
     refreshPoolsAfterError,
-  } = useAfterSalesPools(order, shipments, dispatchDraft);
+  } = useAfterSalesPools(userId, order, shipments, dispatchDraft);
 
   const totalReceivedQty = useMemo(() => {
     if (!order) return 0;
@@ -82,15 +96,6 @@ export function AfterSalesOpenModal({
     setModalError("");
     dispatchDraft({ type: "RESET_ORDER", order });
   }, [order]);
-
-  useEffect(() => {
-    if (!order) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [order, onClose]);
 
   const poolSummary = useMemo(
     () => summarizeOrderAfterSalesPools(pools),
@@ -239,99 +244,99 @@ export function AfterSalesOpenModal({
   };
 
   return (
-    <div className="sf-modal-backdrop" onClick={onClose}>
-      <div
-        className="sf-compact-modal sf-af-open-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="申请售后服务"
-        onClick={(e) => e.stopPropagation()}
+    <StorefrontDialog
+      open
+      onClose={onClose}
+      ariaLabel="申请售后服务"
+      title={`申请售后服务（订单 ${shortDocNo(order.id)}）`}
+      closeLabel="关闭售后窗口"
+      maxWidthClass="max-w-xl"
+      disableDismiss={submitting}
+    >
+      <form
+        className="space-y-4 overflow-y-auto p-5"
+        onSubmit={(e) => void handleSubmit(e)}
       >
-        <div className="sf-compact-modal-head">
-          <h3>申请售后服务（订单 {shortDocNo(order.id)}）</h3>
+        <AfterSalesPoolsSection
+          order={order}
+          afType={draft.afType}
+          refundTarget={draft.refundTarget}
+          afQtys={draft.afQtys}
+          afIncludeFreight={draft.afIncludeFreight}
+          pools={pools}
+          poolsLoading={poolsLoading}
+          poolsError={poolsError}
+          poolSummary={poolSummary}
+          selectableParcels={selectableParcels}
+          lineCaps={lineCaps}
+          totalReceivedQty={totalReceivedQty}
+          totalShippedQty={totalShippedQty}
+          canReturnRefund={canReturnRefund}
+          canIncludeFreight={canIncludeFreight}
+          refundableFreightCents={refundableFreightCents}
+          onSwitchType={switchAfType}
+          onSwitchTarget={switchRefundTarget}
+          onReloadPools={reloadPools}
+          onLineQtyChange={(lineId, value) =>
+            dispatchDraft({ type: "SET_LINE_QTY", lineId, value })
+          }
+          onIncludeFreightChange={(value) =>
+            dispatchDraft({ type: "SET_INCLUDE_FREIGHT", value })
+          }
+        />
+
+        <label className="block space-y-1">
+          <span className="text-dense font-bold text-ink-storefront">
+            售后原因说明 *
+          </span>
+          <textarea
+            rows={2}
+            value={draft.afReason}
+            onChange={(e) =>
+              dispatchDraft({ type: "SET_REASON", value: e.target.value })
+            }
+            className={SF_TEXTAREA}
+            placeholder="请说明商品问题或退款协商情况，便于卖家快速处理"
+            required
+          />
+        </label>
+
+        <div className="space-y-1.5">
+          <span className="block text-dense font-bold text-ink-storefront">
+            现场问题实拍图 *（必传，最多 8 张）
+          </span>
+          <MultiImageUploadGrid
+            files={draft.afFiles}
+            maxCount={8}
+            onFilesChange={(next) => {
+              dispatchDraft({ type: "SET_FILES", files: next });
+              setModalError("");
+            }}
+          />
+        </div>
+
+        {modalError && <div className={SF_ALERT_ERROR}>{modalError}</div>}
+
+        <div className="flex justify-end gap-2.5 border-t border-line pt-3.5">
           <button
             type="button"
-            className="sf-modal-close"
+            className={SF_BTN_GHOST}
+            disabled={submitting}
             onClick={onClose}
-            aria-label="关闭售后窗口"
           >
-            <SfIcon name="close" size={18} />
+            取消
+          </button>
+          <button
+            type="submit"
+            className={SF_BTN_PRIMARY}
+            disabled={
+              submitting || poolsLoading || Boolean(poolsError) || !pools
+            }
+          >
+            {submitting ? "正在上传并提交…" : "提交售后申请"}
           </button>
         </div>
-        <form className="sf-compact-modal-body" onSubmit={handleSubmit}>
-          <AfterSalesPoolsSection
-            order={order}
-            afType={draft.afType}
-            refundTarget={draft.refundTarget}
-            afQtys={draft.afQtys}
-            afIncludeFreight={draft.afIncludeFreight}
-            pools={pools}
-            poolsLoading={poolsLoading}
-            poolsError={poolsError}
-            poolSummary={poolSummary}
-            selectableParcels={selectableParcels}
-            lineCaps={lineCaps}
-            totalReceivedQty={totalReceivedQty}
-            totalShippedQty={totalShippedQty}
-            canReturnRefund={canReturnRefund}
-            canIncludeFreight={canIncludeFreight}
-            refundableFreightCents={refundableFreightCents}
-            onSwitchType={switchAfType}
-            onSwitchTarget={switchRefundTarget}
-            onReloadPools={reloadPools}
-            onLineQtyChange={(lineId, value) =>
-              dispatchDraft({ type: "SET_LINE_QTY", lineId, value })
-            }
-            onIncludeFreightChange={(value) =>
-              dispatchDraft({ type: "SET_INCLUDE_FREIGHT", value })
-            }
-          />
-
-          <label className="sf-block-field">
-            <span>售后原因说明 *</span>
-            <textarea
-              rows={2}
-              value={draft.afReason}
-              onChange={(e) =>
-                dispatchDraft({ type: "SET_REASON", value: e.target.value })
-              }
-              placeholder="请说明商品问题或退款协商情况，便于卖家快速处理"
-              required
-            />
-          </label>
-
-          <div className="sf-block-field">
-            <span>现场问题实拍图 *（必传，最多 8 张）</span>
-            <MultiImageUploadGrid
-              files={draft.afFiles}
-              maxCount={8}
-              onFilesChange={(next) => {
-                dispatchDraft({ type: "SET_FILES", files: next });
-                setModalError("");
-              }}
-            />
-          </div>
-
-          {modalError && <div className="sf-inline-alert">{modalError}</div>}
-
-          <div className="sf-compact-modal-foot">
-            <button
-              type="button"
-              className="sf-btn sf-btn-ghost"
-              onClick={onClose}
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              className="sf-btn sf-btn-primary"
-              disabled={submitting || poolsLoading || Boolean(poolsError) || !pools}
-            >
-              {submitting ? "正在上传并提交…" : "提交售后申请"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+      </form>
+    </StorefrontDialog>
   );
 }

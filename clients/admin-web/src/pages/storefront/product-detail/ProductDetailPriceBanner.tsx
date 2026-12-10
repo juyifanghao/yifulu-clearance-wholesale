@@ -1,8 +1,5 @@
-import type {
-  CatalogDetail,
-  PickupPointItem,
-  WholesaleTierItem,
-} from "../storefrontTypes";
+import { Clock, Sparkles } from "lucide-react";
+import { PriceDisplay, SellerBadge } from "../StorefrontPrimitives";
 import {
   availabilityLabelOf,
   conditionLabelOf,
@@ -14,7 +11,11 @@ import {
   supportsPickup,
   supportsShipping,
 } from "../storefrontFormat";
-import { PriceDisplay, SellerBadge, SfIcon } from "../StorefrontIcons";
+import type {
+  CatalogDetail,
+  PickupPointItem,
+  WholesaleTierItem,
+} from "../storefrontTypes";
 
 interface ProductDetailPriceBannerProps {
   detail: CatalogDetail;
@@ -43,19 +44,23 @@ export function ProductDetailPriceBanner({
   deadlineInfo,
   onSelectTierThreshold,
 }: ProductDetailPriceBannerProps) {
-  const stockPillMod =
+  const stockBadgeTone =
     detail.availability === "SOLD_OUT"
-      ? " is-sold-out"
+      ? "bg-status-danger-soft text-status-danger"
       : detail.availability === "RESERVED"
-        ? " is-reserved"
-        : "";
+        ? "bg-status-warning-soft text-status-warning-ink"
+        : "bg-status-success-soft text-status-success-ink";
 
   return (
-    <>
-      <div className="sf-detail-badges">
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-1.5">
         <SellerBadge sellerType={detail.sellerType} />
         <span
-          className={`sf-scene-pill ${isClearance ? "is-clearance" : "is-wholesale"}`}
+          className={`rounded px-2 py-0.5 text-2xs font-bold ${
+            isClearance
+              ? "bg-status-crimson-soft text-status-crimson"
+              : "bg-brand-storefront-soft text-brand-storefront"
+          }`}
         >
           {isClearance
             ? saleModeLabelOf(detail.saleMode)
@@ -63,19 +68,27 @@ export function ProductDetailPriceBanner({
               ? "多规格源头批发"
               : "源头阶梯批发"}
         </span>
-        <span className={`sf-stock-pill${stockPillMod}`}>
+        <span
+          className={`rounded px-2 py-0.5 text-2xs font-semibold ${stockBadgeTone}`}
+        >
           {availabilityLabelOf(detail.availability)}
         </span>
-        {loading && <span className="sf-syncing-pill">同步库存中…</span>}
+        {loading && (
+          <span className="rounded bg-canvas-muted px-2 py-0.5 text-2xs text-ink-muted">
+            同步库存中…
+          </span>
+        )}
       </div>
 
-      <h1 className="sf-detail-title">{detail.title}</h1>
+      <h1 className="text-lg leading-snug font-bold text-ink-storefront sm:text-xl">
+        {detail.title}
+      </h1>
 
       {isClearance ? (
-        <div className="sf-tier-banner sf-tier-banner-clearance">
-          <div className="sf-clearance-price-row">
+        <div className="space-y-2.5 rounded-xl border border-rose-200 bg-gradient-to-r from-status-crimson-soft to-rose-50/50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="sf-tier-label">
+              <span className="block text-caption font-semibold text-status-crimson">
                 {isTakeAll ? "整批打包一口价" : "尾货清仓单价"}
               </span>
               <PriceDisplay
@@ -85,10 +98,12 @@ export function ProductDetailPriceBanner({
               />
             </div>
             {detail.negotiable && (
-              <span className="sf-clearance-neg-badge">支持在线议价</span>
+              <span className="rounded-full border border-rose-300 bg-white px-3 py-1 text-caption font-bold text-status-crimson">
+                支持在线议价
+              </span>
             )}
           </div>
-          <div className="sf-clearance-meta-strip">
+          <div className="flex flex-wrap items-center gap-3 border-t border-rose-200/70 pt-2 text-caption text-ink-secondary">
             <span>成色：{conditionLabelOf(detail.disclosure?.condition)}</span>
             {detail.disclosure?.manufactureYear ? (
               <span>年份：{detail.disclosure.manufactureYear}年</span>
@@ -98,9 +113,13 @@ export function ProductDetailPriceBanner({
             ) : null}
             {deadlineInfo && (
               <span
-                className={`sf-deadline-chip ${deadlineInfo.urgent ? "is-urgent" : ""}`}
+                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold ${
+                  deadlineInfo.urgent
+                    ? "bg-status-danger-soft text-status-danger"
+                    : "bg-white/80 text-ink-secondary"
+                }`}
               >
-                <SfIcon name="clock" size={13} />
+                <Clock size={12} />
                 截止日期：{deadlineInfo.dateText}
                 {deadlineInfo.remainText
                   ? `（${deadlineInfo.remainText}）`
@@ -110,8 +129,8 @@ export function ProductDetailPriceBanner({
           </div>
         </div>
       ) : (
-        <div className="sf-tier-banner">
-          <div className="sf-tier-columns">
+        <div className="space-y-2 rounded-xl border border-brand-storefront-border bg-gradient-to-r from-brand-storefront-soft to-[#fff9f5] p-3.5">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {tierCols.map((col) => {
               const active =
                 !isMultiSku && matchedTier?.threshold === col.threshold;
@@ -119,11 +138,15 @@ export function ProductDetailPriceBanner({
                 <button
                   key={col.threshold}
                   type="button"
-                  className={`sf-tier-col sf-tier-col-btn ${active ? "is-active" : ""}`}
+                  className={`flex flex-col items-start rounded-lg border px-3 py-2 text-left transition-colors ${
+                    active
+                      ? "border-brand-storefront bg-surface shadow-xs"
+                      : "border-transparent bg-surface/70 hover:border-brand-storefront-border hover:bg-surface"
+                  }`}
                   onClick={() => onSelectTierThreshold(col.clickQty)}
                 >
                   <PriceDisplay cents={col.priceCents} size="lg" />
-                  <span>
+                  <span className="mt-0.5 text-caption text-ink-muted">
                     {col.rangeLabel}
                     {!isMultiSku ? " · 点击选用" : ""}
                   </span>
@@ -132,14 +155,14 @@ export function ProductDetailPriceBanner({
             })}
           </div>
           {mixedBanner && (
-            <div className="sf-mixed-banner">
-              <SfIcon name="spark" size={14} />
+            <div className="flex items-center gap-1.5 border-t border-brand-storefront-border/60 pt-2 text-caption font-semibold text-brand-storefront">
+              <Sparkles size={13} />
               <span>{mixedBanner}</span>
             </div>
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -151,12 +174,16 @@ export function ProductDetailDeliveryRow({
   pickupStores: PickupPointItem[];
 }) {
   return (
-    <div className="sf-meta-row">
-      <span className="sf-meta-label">配送方式</span>
-      <div className="sf-meta-val">
+    <div className="flex flex-wrap items-center gap-3 text-dense">
+      <span className="w-16 shrink-0 font-medium text-ink-muted">配送方式</span>
+      <div className="flex flex-wrap items-center gap-2 text-ink-secondary">
         {supportsShipping(detail) && (
           <span
-            className={`sf-fulfill-pill ${detail.fulfillmentMode === "SUPPLIER_DROPSHIP" ? "is-dropship" : "is-warehouse"}`}
+            className={`rounded px-2 py-0.5 text-2xs font-bold ${
+              detail.fulfillmentMode === "SUPPLIER_DROPSHIP"
+                ? "bg-purple-50 text-status-purple"
+                : "bg-status-info-soft text-status-info"
+            }`}
           >
             {fulfillmentModeInfo(detail.fulfillmentMode).badge}
           </span>
@@ -171,7 +198,7 @@ export function ProductDetailDeliveryRow({
           </span>
         )}
         {supportsPickup(detail) && (
-          <span className="sf-pickup-highlight">
+          <span className="rounded bg-status-success-soft px-2 py-0.5 text-caption font-semibold text-status-success-emerald">
             {pickupStores.length > 0
               ? `${pickupStores.length} 家自提门店免运费`
               : "支持门店免费自提"}

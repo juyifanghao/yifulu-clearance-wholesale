@@ -48,7 +48,7 @@ import {
   type MerchantShipment,
 } from "../../queries/merchantQueries";
 import type { Order, Product, SearchSeed, ToastMessage } from "../../types";
-import { classifyQueryError } from "../../utils/useRequestEpoch";
+import { classifyQueryError } from "../../utils/queryError";
 import { OrderDrawer } from "./shipping/OrderDrawer";
 import { PickupVerificationStation } from "./shipping/PickupVerificationStation";
 import { WechatShippingSyncModal } from "./shipping/WechatShippingSyncModal";

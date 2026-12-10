@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
-import type { LiveUser, ToastMessage } from "../../../types";
-import type { BuyerOrder } from "../storefrontTypes";
-import { storefrontApi, translateStorefrontError } from "../storefrontApi";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
 import {
   readPendingCheckoutHandle,
   reconcilePendingCheckoutHandle,
@@ -9,6 +12,14 @@ import {
   subscribeTxHandles,
   type TxRecoveryHandle,
 } from "../../../services/txRecoveryStore";
+import type { LiveUser, ToastMessage } from "../../../types";
+import {
+  SF_BTN_GHOST_SM,
+  SF_BTN_PRIMARY_SM,
+  SF_CONTAINER,
+} from "../StorefrontPrimitives";
+import { storefrontApi, translateStorefrontError } from "../storefrontApi";
+import type { BuyerOrder } from "../storefrontTypes";
 
 export interface StorefrontRecoveryBannerProps {
   user: LiveUser | null;
@@ -28,7 +39,9 @@ export function StorefrontRecoveryBanner({
   onNotify,
 }: StorefrontRecoveryBannerProps) {
   const [pendingCheckoutHandle, setPendingCheckoutHandle] =
-    useState<TxRecoveryHandle | null>(() => readPendingCheckoutHandle(user?.id));
+    useState<TxRecoveryHandle | null>(() =>
+      readPendingCheckoutHandle(user?.id),
+    );
   const [recoveryCollapsed, setRecoveryCollapsed] = useState(false);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [canReplayPendingBanner, setCanReplayPendingBanner] = useState(false);
@@ -71,27 +84,43 @@ export function StorefrontRecoveryBanner({
           loadOrderDetail: storefrontApi.loadOrderDetail,
         },
       );
-      if (recoverySeqRef.current !== seq || activeUserIdRef.current !== expectedUserId) return;
+      if (
+        recoverySeqRef.current !== seq ||
+        activeUserIdRef.current !== expectedUserId
+      )
+        return;
       if (result.outcome === "COMMITTED") {
         setPendingCheckoutHandle(null);
         setCanReplayPendingBanner(false);
         onOrderCommitted(result.order);
-        onNotify("已通过只读回执核对确认：订单已创建成功，已为您打开收银台", "success");
+        onNotify(
+          "已通过只读回执核对确认：订单已创建成功，已为您打开收银台",
+          "success",
+        );
       } else if (result.outcome === "EXPIRED_UNCLAIMED") {
         setPendingCheckoutHandle(null);
         setCanReplayPendingBanner(false);
-        onNotify("服务端已确认原结算单过期且未生成订单，已安全解除锁定", "info");
+        onNotify(
+          "服务端已确认原结算单过期且未生成订单，已安全解除锁定",
+          "info",
+        );
       } else if (result.outcome === "CLAIMED_OTHER") {
         setPendingCheckoutHandle(null);
         setCanReplayPendingBanner(false);
         onNotify("原结算单已生成订单，请前往订单中心核对", "warning");
       } else if (result.outcome === "ACTIVE_UNCOMMITTED") {
         setCanReplayPendingBanner(true);
-        onNotify("服务端暂未查到成交记录且原结算单仍有效，可按原结算单重试或稍后再核对", "info");
+        onNotify(
+          "服务端暂未查到成交记录且原结算单仍有效，可按原结算单重试或稍后再核对",
+          "info",
+        );
       } else {
         onNotify(
           result.error
-            ? translateStorefrontError(result.error, "核对结果失败，请稍后重试")
+            ? translateStorefrontError(
+                result.error,
+                "核对结果失败，请稍后重试",
+              )
             : "暂无法确认订单状态，请稍后再次核对",
           "warning",
         );
@@ -102,7 +131,13 @@ export function StorefrontRecoveryBanner({
         setRecoveryBusy(false);
       }
     }
-  }, [activeUserIdRef, onNotify, onOrderCommitted, pendingCheckoutHandle, user?.id]);
+  }, [
+    activeUserIdRef,
+    onNotify,
+    onOrderCommitted,
+    pendingCheckoutHandle,
+    user?.id,
+  ]);
 
   const handleReplayBannerPending = useCallback(() => {
     if (!user?.id || !pendingCheckoutHandle || recoveryBusyRef.current) return;
@@ -115,11 +150,11 @@ export function StorefrontRecoveryBanner({
   if (!user || !pendingCheckoutHandle || hidden) return null;
 
   return (
-    <div className="sf-container">
+    <div className={`${SF_CONTAINER} pt-3`}>
       {recoveryCollapsed ? (
         <button
           type="button"
-          className="sf-tx-recovery-pill"
+          className="inline-flex items-center gap-2 rounded-full border border-amber-300 bg-status-warning-soft px-4 py-1.5 text-dense font-semibold text-status-warning-ink shadow-xs hover:bg-amber-100"
           data-testid="storefront-tx-recovery-pill"
           onClick={() => setRecoveryCollapsed(false)}
         >
@@ -127,20 +162,24 @@ export function StorefrontRecoveryBanner({
         </button>
       ) : (
         <div
-          className="sf-tx-recovery-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-status-warning-soft px-4 py-3 text-dense text-status-warning-ink shadow-xs"
           data-testid="storefront-tx-recovery-banner"
         >
-          <div className="sf-tx-recovery-copy">
-            <strong>检测到未确认结果的订单提交（已暂停重复下单）</strong>
-            <span>
-              {pendingCheckoutHandle.summary ? `${pendingCheckoutHandle.summary} · ` : ""}
+          <div className="space-y-0.5">
+            <strong className="block text-console font-bold text-ink-storefront">
+              检测到未确认结果的订单提交（已暂停重复下单）
+            </strong>
+            <span className="block text-dense text-status-warning-ink">
+              {pendingCheckoutHandle.summary
+                ? `${pendingCheckoutHandle.summary} · `
+                : ""}
               请通过服务端只读回执核对是否已下单成功，避免重复锁库存。
             </span>
           </div>
-          <div className="sf-tx-recovery-actions">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              className="sf-btn sf-btn-buy-now"
+              className={SF_BTN_PRIMARY_SM}
               data-testid="storefront-tx-verify-btn"
               disabled={recoveryBusy}
               onClick={() => void handleVerifyBannerPending()}
@@ -150,7 +189,7 @@ export function StorefrontRecoveryBanner({
             {canReplayPendingBanner && pendingCheckoutHandle.quoteId && (
               <button
                 type="button"
-                className="sf-btn sf-btn-ghost"
+                className={SF_BTN_GHOST_SM}
                 data-testid="storefront-tx-replay-btn"
                 disabled={recoveryBusy}
                 onClick={() => void handleReplayBannerPending()}
@@ -160,7 +199,7 @@ export function StorefrontRecoveryBanner({
             )}
             <button
               type="button"
-              className="sf-btn sf-btn-ghost"
+              className={SF_BTN_GHOST_SM}
               data-testid="storefront-tx-collapse-btn"
               onClick={() => setRecoveryCollapsed(true)}
             >

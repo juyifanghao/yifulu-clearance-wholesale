@@ -7,7 +7,7 @@ import { Alert, Button, Input, Select, Space, Tag } from "antd";
 import { PageTitle } from "../../components/ui";
 import { formatMoneyFromCents } from "../../domain/money";
 import type { HealthStatus } from "../../types";
-import type { QueryErrorInfo } from "../../utils/useRequestEpoch";
+import type { QueryErrorInfo } from "../../utils/queryError";
 import type { FinanceTotalsSummary } from "./financePageModel";
 
 const CHANNEL_FILTER_OPTIONS = [

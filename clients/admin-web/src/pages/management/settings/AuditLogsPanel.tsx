@@ -19,7 +19,7 @@ import {
   humanizeAuditTarget,
 } from "../../../constants/domainLabels";
 import type { AuditLogItem } from "../../../types";
-import type { QueryErrorInfo } from "../../../utils/useRequestEpoch";
+import type { QueryErrorInfo } from "../../../utils/queryError";
 import { ALL_AUDIT_GROUPS } from "./settingsModel";
 
 /** 平台操作日志筛选与分页表格面板（ConsoleTableCard + Ant Design v6） */

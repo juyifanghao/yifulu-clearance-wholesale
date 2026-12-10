@@ -28,7 +28,7 @@ import {
 import { flattenInfinitePages } from "../queries/supplierQueries";
 import type { Merchant, Order, ToastMessage } from "../types";
 import { mergeById } from "../utils/mergeById";
-import { classifyQueryError } from "../utils/useRequestEpoch";
+import { classifyQueryError } from "../utils/queryError";
 import { FinanceOverviewHeader } from "./finance/FinanceOverviewHeader";
 import {
   buildLateRefundByOrderId,

@@ -1,8 +1,10 @@
 import { useEffect, useId, useState, type DragEvent, type ReactNode } from "react";
-import { SfIcon } from "./StorefrontIcons";
+import { Popover } from "@base-ui/react/popover";
+import { Plus, Upload, X } from "lucide-react";
+import { SF_BTN_GHOST_SM, SF_BTN_OUTLINE_SM } from "./StorefrontPrimitives";
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-const ALLOWED_MIME = new Set(["image/jpeg", "image/png"]);
+const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 function formatFileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) {
@@ -28,65 +30,50 @@ export function InlinePopconfirm({
   onConfirm: () => void;
   children: ReactNode;
 }) {
-  const [confirming, setConfirming] = useState(false);
-
-  useEffect(() => {
-    if (!confirming) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        e.stopPropagation();
-        setConfirming(false);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [confirming]);
-
-  if (!confirming) {
-    return (
-      <button
-        type="button"
-        className={triggerClassName}
-        disabled={disabled}
-        onClick={() => setConfirming(true)}
-      >
-        {children}
-      </button>
-    );
-  }
+  const [open, setOpen] = useState(false);
 
   return (
-    <span className="sf-popconfirm" role="group" aria-label={prompt}>
-      <span className="sf-popconfirm-text">{prompt}</span>
-      <button
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger
         type="button"
-        className="sf-popconfirm-ok"
         disabled={disabled}
-        onClick={() => {
-          setConfirming(false);
-          onConfirm();
-        }}
+        className={triggerClassName}
       >
-        {confirmText}
-      </button>
-      <button
-        type="button"
-        className="sf-popconfirm-cancel"
-        onClick={() => setConfirming(false)}
-      >
-        {cancelText}
-      </button>
-    </span>
+        {children}
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner sideOffset={6} className="z-50">
+          <Popover.Popup
+            aria-label={prompt}
+            className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-dense text-ink-storefront shadow-lg outline-none"
+          >
+            <span className="font-medium text-ink-storefront">{prompt}</span>
+            <button
+              type="button"
+              disabled={disabled}
+              className="rounded-md bg-brand-storefront px-2.5 py-1 text-caption font-semibold text-white hover:bg-brand-storefront-hover disabled:opacity-50"
+              onClick={() => {
+                setOpen(false);
+                onConfirm();
+              }}
+            >
+              {confirmText}
+            </button>
+            <Popover.Close className="rounded-md bg-canvas-storefront px-2.5 py-1 text-caption font-medium text-ink-secondary hover:bg-line">
+              {cancelText}
+            </Popover.Close>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
 export function SingleImageUploadCard({
   file,
   title,
-  hint = "支持拖拽或点击上传 JPG / PNG，单张不超过 2MB",
-  cardClassName = "sf-upload-card",
+  hint = "支持拖拽或点击上传 JPG / PNG / WebP，单张不超过 2MB",
+  cardClassName = "",
   onFileChange,
   onError,
 }: {
@@ -117,7 +104,7 @@ export function SingleImageUploadCard({
   const handleCandidate = (candidate: File | null | undefined) => {
     if (!candidate) return;
     if (candidate.type && !ALLOWED_MIME.has(candidate.type)) {
-      const msg = "仅支持 JPG 或 PNG 格式图片";
+      const msg = "仅支持 JPG、PNG 或 WebP 格式图片";
       setLocalErr(msg);
       onError?.(msg);
       return;
@@ -139,25 +126,36 @@ export function SingleImageUploadCard({
   };
 
   return (
-    <div className="sf-upload-card-wrap">
+    <div className="space-y-1.5">
       {file && previewUrl ? (
-        <div className={`${cardClassName} is-filled`}>
-          <img
-            src={previewUrl}
-            alt={file.name}
-            className="sf-upload-preview-img"
-          />
-          <div className="sf-upload-meta">
-            <b>{file.name}</b>
-            <small>{formatFileSize(file.size)}</small>
+        <div
+          className={`flex items-center justify-between gap-3 rounded-xl border border-brand-storefront-border bg-brand-storefront-soft/60 p-3 ${cardClassName}`}
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <img
+              src={previewUrl}
+              alt={file.name}
+              className="h-14 w-14 shrink-0 rounded-lg border border-line object-cover"
+            />
+            <div className="min-w-0">
+              <b className="block truncate text-dense font-semibold text-ink-storefront">
+                {file.name}
+              </b>
+              <small className="text-caption text-ink-muted">
+                {formatFileSize(file.size)}
+              </small>
+            </div>
           </div>
-          <div className="sf-upload-actions">
-            <label htmlFor={inputId} className="sf-btn sf-btn-outline sf-btn-sm">
+          <div className="flex shrink-0 items-center gap-2">
+            <label
+              htmlFor={inputId}
+              className={`${SF_BTN_OUTLINE_SM} cursor-pointer`}
+            >
               更换图片
             </label>
             <button
               type="button"
-              className="sf-btn sf-btn-ghost sf-btn-sm"
+              className={SF_BTN_GHOST_SM}
               onClick={() => {
                 setLocalErr("");
                 onFileChange(null);
@@ -169,8 +167,8 @@ export function SingleImageUploadCard({
           <input
             id={inputId}
             type="file"
-            className="sf-sr-only"
-            accept="image/png,image/jpeg"
+            className="sr-only"
+            accept="image/png,image/jpeg,image/webp"
             onChange={(e) => {
               handleCandidate(e.target.files?.[0]);
               e.target.value = "";
@@ -180,7 +178,11 @@ export function SingleImageUploadCard({
       ) : (
         <label
           htmlFor={inputId}
-          className={`${cardClassName} ${dragging ? "is-dragging" : ""}`}
+          className={`flex cursor-pointer items-center gap-3 rounded-xl border border-dashed p-3.5 transition-colors ${
+            dragging
+              ? "border-brand-storefront bg-brand-storefront-soft"
+              : "border-line-slate-strong bg-canvas-subtle hover:border-brand-storefront hover:bg-brand-storefront-soft/40"
+          } ${cardClassName}`}
           onDragOver={(e) => {
             e.preventDefault();
             setDragging(true);
@@ -188,18 +190,20 @@ export function SingleImageUploadCard({
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
         >
-          <span className="sf-upload-icon-circle">
-            <SfIcon name="upload" size={20} />
+          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-storefront-soft text-brand-storefront">
+            <Upload size={18} />
           </span>
-          <span className="sf-upload-copy">
-            <b>{title}</b>
-            <small>{hint}</small>
+          <span className="flex flex-col gap-0.5">
+            <b className="text-dense font-semibold text-ink-storefront">
+              {title}
+            </b>
+            <small className="text-caption text-ink-muted">{hint}</small>
           </span>
           <input
             id={inputId}
             type="file"
-            className="sf-sr-only"
-            accept="image/png,image/jpeg"
+            className="sr-only"
+            accept="image/png,image/jpeg,image/webp"
             onChange={(e) => {
               handleCandidate(e.target.files?.[0]);
               e.target.value = "";
@@ -207,7 +211,11 @@ export function SingleImageUploadCard({
           />
         </label>
       )}
-      {localErr && <small className="sf-upload-err">{localErr}</small>}
+      {localErr && (
+        <small className="block text-caption font-medium text-status-danger">
+          {localErr}
+        </small>
+      )}
     </div>
   );
 }
@@ -244,7 +252,7 @@ export function MultiImageUploadGrid({
     let errMsg = "";
     for (const f of Array.from(incoming)) {
       if (f.type && !ALLOWED_MIME.has(f.type)) {
-        errMsg = "仅支持 JPG 或 PNG 格式图片";
+        errMsg = "仅支持 JPG、PNG 或 WebP 格式图片";
         continue;
       }
       if (f.size > MAX_IMAGE_BYTES) {
@@ -265,22 +273,29 @@ export function MultiImageUploadGrid({
   };
 
   return (
-    <div className="sf-multi-upload">
-      <div className="sf-multi-upload-grid">
+    <div className="space-y-1.5">
+      <div className="grid grid-cols-4 gap-2.5 sm:grid-cols-5">
         {files.map((file, idx) => (
-          <div key={`${file.name}-${file.size}-${idx}`} className="sf-multi-thumb-item">
+          <div
+            key={`${file.name}-${file.size}-${idx}`}
+            className="relative aspect-square overflow-hidden rounded-lg border border-line bg-canvas-subtle"
+          >
             {previews[idx] && (
-              <img src={previews[idx]} alt={file.name} className="sf-multi-thumb-img" />
+              <img
+                src={previews[idx]}
+                alt={file.name}
+                className="h-full w-full object-cover"
+              />
             )}
             <button
               type="button"
-              className="sf-multi-thumb-del"
+              className="absolute top-1 right-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/65 text-white hover:bg-status-danger"
               onClick={() =>
                 onFilesChange(files.filter((_, itemIdx) => itemIdx !== idx))
               }
               aria-label={`移除照片 ${file.name}`}
             >
-              <SfIcon name="close" size={13} />
+              <X size={12} />
             </button>
           </div>
         ))}
@@ -288,7 +303,11 @@ export function MultiImageUploadGrid({
         {files.length < maxCount && (
           <label
             htmlFor={inputId}
-            className={`sf-upload-card sf-multi-upload-slot ${dragging ? "is-dragging" : ""}`}
+            className={`flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed p-2 text-center transition-colors ${
+              dragging
+                ? "border-brand-storefront bg-brand-storefront-soft text-brand-storefront"
+                : "border-line-slate-strong bg-canvas-subtle text-ink-muted hover:border-brand-storefront hover:text-brand-storefront"
+            }`}
             onDragOver={(e) => {
               e.preventDefault();
               setDragging(true);
@@ -300,10 +319,10 @@ export function MultiImageUploadGrid({
               appendFiles(e.dataTransfer.files);
             }}
           >
-            <SfIcon name="plus" size={20} />
-            <span>
+            <Plus size={18} />
+            <span className="text-2xs leading-tight font-medium">
               上传实拍图
-              <small>
+              <small className="block text-2xs opacity-80">
                 {files.length}/{maxCount}
               </small>
             </span>
@@ -311,8 +330,8 @@ export function MultiImageUploadGrid({
               id={inputId}
               type="file"
               multiple
-              className="sf-sr-only"
-              accept="image/png,image/jpeg"
+              className="sr-only"
+              accept="image/png,image/jpeg,image/webp"
               onChange={(e) => {
                 appendFiles(e.target.files);
                 e.target.value = "";
@@ -321,28 +340,39 @@ export function MultiImageUploadGrid({
           </label>
         )}
       </div>
-      <small className="sf-multi-upload-hint">
-        支持拖拽或批量选择 JPG/PNG 照片，单张不超过 2MB
+      <small className="block text-caption text-ink-muted">
+        支持拖拽或批量选择 JPG / PNG / WebP 照片，单张不超过 2MB
       </small>
-      {localErr && <small className="sf-upload-err">{localErr}</small>}
+      {localErr && (
+        <small className="block text-caption font-medium text-status-danger">
+          {localErr}
+        </small>
+      )}
     </div>
   );
 }
 
 export function ProductGridSkeleton({ count = 10 }: { count?: number }) {
   return (
-    <div className="sf-product-grid" aria-busy="true" aria-label="商品列表加载中">
+    <div
+      className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+      aria-busy="true"
+      aria-label="商品列表加载中"
+    >
       {Array.from({ length: count }).map((_, idx) => (
-        <div key={idx} className="sf-skeleton-card">
-          <div className="sf-skeleton-media sf-shimmer" />
-          <div className="sf-skeleton-body">
-            <div className="sf-skeleton-line sf-skeleton-w90 sf-shimmer" />
-            <div className="sf-skeleton-line sf-skeleton-w65 sf-shimmer" />
-            <div className="sf-skeleton-price-row">
-              <div className="sf-skeleton-price sf-shimmer" />
-              <div className="sf-skeleton-tag sf-shimmer" />
+        <div
+          key={idx}
+          className="overflow-hidden rounded-xl border border-line bg-surface shadow-card"
+        >
+          <div className="aspect-square w-full animate-pulse bg-canvas-muted" />
+          <div className="space-y-2.5 p-3">
+            <div className="h-3.5 w-11/12 animate-pulse rounded bg-canvas-muted" />
+            <div className="h-3.5 w-2/3 animate-pulse rounded bg-canvas-muted" />
+            <div className="flex items-center justify-between pt-1">
+              <div className="h-5 w-20 animate-pulse rounded bg-canvas-muted" />
+              <div className="h-4 w-12 animate-pulse rounded bg-canvas-muted" />
             </div>
-            <div className="sf-skeleton-foot sf-shimmer" />
+            <div className="h-3 w-full animate-pulse rounded bg-canvas-muted" />
           </div>
         </div>
       ))}
