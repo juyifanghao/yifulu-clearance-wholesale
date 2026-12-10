@@ -1,9 +1,15 @@
 package com.yifulu.market.trigger.http;
 
+import com.yifulu.market.api.dto.ApiCommandResponseDTO;
+import com.yifulu.market.api.dto.ApiDataResponseDTO;
+import com.yifulu.market.api.dto.CartViewResponseDTO;
+import com.yifulu.market.api.dto.CatalogItemResponseDTO;
 import com.yifulu.market.api.dto.CommandRequests;
+import com.yifulu.market.api.dto.DashboardResponseDTO;
+import com.yifulu.market.api.dto.HealthResponseDTO;
 import com.yifulu.market.api.dto.HttpData;
+import com.yifulu.market.api.dto.PageResponseDTO;
 import com.yifulu.market.cases.Commands;
-import com.yifulu.market.trigger.HttpEnvelope;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
 import com.yifulu.market.types.ErrorCodeRegistry;
@@ -11,6 +17,7 @@ import java.io.IOException;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -28,7 +35,7 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>仅匹配平台 API DTO 与响应信封，不干扰 Spring Actuator、{@code byte[]}（媒体/CSV）或原始 {@code String}（微信回调验签）。</li>
  *   <li>反序列化委托 {@link Codec#decode(String, Class)}，完整保留重复键、超深嵌套、数组上限、整数精度、重复 Set、未知字段与空 Body 的确定性业务错误码。</li>
- *   <li>序列化委托 {@link HttpEnvelope}，严格保持字母键序、有序 Set、禁浮点与 UTC ISO-8601 {@code Instant}，并遵守 ArchUnit 唯一编码出口红线。</li>
+ *   <li>序列化通过严格线协议编码出口，严格保持字母键序、有序 Set、禁浮点与 UTC ISO-8601 {@code Instant}，并遵守 ArchUnit 唯一编码出口红线。</li>
  * </ul>
  */
 @Component
@@ -120,10 +127,99 @@ public final class StrictRecordJsonHttpMessageConverter extends AbstractGenericH
     protected void writeInternal(Object value, Type type, HttpOutputMessage outputMessage)
             throws IOException, HttpMessageNotWritableException {
         byte[] encoded = value instanceof HttpData httpData
-                ? HttpEnvelope.encodeHttpData(codec, httpData)
-                : HttpEnvelope.encodeDto(codec, value);
+                ? encodeHttpData(codec, httpData)
+                : encodeDto(codec, value);
         outputMessage.getHeaders().setContentType(UTF8_APPLICATION_JSON);
         outputMessage.getBody().write(encoded);
+    }
+
+    public static byte[] encodeHttpData(Codec codec, HttpData data) {
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(data, "data");
+        return codec.encode(prepareForWire(data)).getBytes(StandardCharsets.UTF_8);
+    }
+
+    public static byte[] encodeDto(Codec codec, Object dto) {
+        Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(dto, "dto");
+        return codec.encode(prepareForWire(dto)).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static Object prepareForWire(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof ApiDataResponseDTO<?> env) {
+            var map = new LinkedHashMap<String, Object>();
+            map.put("requestId", env.requestId());
+            map.put("data", prepareForWire(env.data()));
+            return map;
+        }
+        if (value instanceof ApiCommandResponseDTO<?> env) {
+            var map = new LinkedHashMap<String, Object>();
+            map.put("requestId", env.requestId());
+            map.put("txOutcome", env.txOutcome());
+            map.put("replayed", env.replayed());
+            map.put("data", prepareForWire(env.data()));
+            return map;
+        }
+        if (value instanceof PageResponseDTO<?> page) {
+            var map = new LinkedHashMap<String, Object>();
+            map.put("items", page.items().stream().map(StrictRecordJsonHttpMessageConverter::prepareForWire).toList());
+            map.put("nextCursor", page.nextCursor());
+            return map;
+        }
+        if (value instanceof List<?> list) {
+            return list.stream().map(StrictRecordJsonHttpMessageConverter::prepareForWire).toList();
+        }
+        if (value instanceof HealthResponseDTO
+                || value instanceof DashboardResponseDTO
+                || value instanceof DashboardResponseDTO.MetricDefinitionsDTO
+                || value instanceof CatalogItemResponseDTO
+                || value instanceof CartViewResponseDTO.CartLineDTO) {
+            return omitNullRecordComponents((Record) value);
+        }
+        if (value instanceof CartViewResponseDTO cart) {
+            var map = new LinkedHashMap<String, Object>();
+            map.put("id", cart.id());
+            map.put("version", cart.version());
+            map.put("ownerId", cart.ownerId());
+            map.put("items", cart.items());
+            map.put("merchantGroups", cart.merchantGroups().stream()
+                    .map(StrictRecordJsonHttpMessageConverter::prepareCartMerchantGroup)
+                    .toList());
+            return map;
+        }
+        return value;
+    }
+
+    private static Map<String, Object> prepareCartMerchantGroup(CartViewResponseDTO.CartMerchantGroupDTO group) {
+        var map = new LinkedHashMap<String, Object>();
+        map.put("merchantId", group.merchantId());
+        map.put("merchantName", group.merchantName());
+        map.put("sellerType", group.sellerType());
+        map.put("merchantActive", group.merchantActive());
+        map.put("lines", group.lines().stream().map(StrictRecordJsonHttpMessageConverter::prepareForWire).toList());
+        map.put("mixedProgress", group.mixedProgress());
+        map.put("selectedCount", group.selectedCount());
+        map.put("selectedGoodsCents", group.selectedGoodsCents());
+        map.put("canCheckout", group.canCheckout());
+        return map;
+    }
+
+    private static Map<String, Object> omitNullRecordComponents(Record record) {
+        var map = new LinkedHashMap<String, Object>();
+        try {
+            for (var component : record.getClass().getRecordComponents()) {
+                Object fieldValue = component.getAccessor().invoke(record);
+                if (fieldValue != null) {
+                    map.put(component.getName(), prepareForWire(fieldValue));
+                }
+            }
+        } catch (ReflectiveOperationException ex) {
+            throw new IllegalStateException(ex);
+        }
+        return map;
     }
 
     static boolean isSupportedDtoClass(Class<?> clazz) {

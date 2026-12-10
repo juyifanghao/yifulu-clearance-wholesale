@@ -99,7 +99,7 @@ public final class ReadModelMapper {
                 value.targetVersion(),
                 value.decision(),
                 value.reason(),
-                HttpEnvelope.reviewSnapshot(codec, value.targetType(), value.snapshotJson()),
+                HistoricalSnapshot.encodeReview(codec, value.targetType(), value.snapshotJson()),
                 value.reviewedAt());
     }
 

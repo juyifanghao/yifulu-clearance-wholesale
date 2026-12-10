@@ -1,9 +1,15 @@
 package com.yifulu.market.app.spring;
 
-import com.yifulu.market.app.RuntimeWiring;
+import com.yifulu.market.cases.AuthorizationCases;
+import com.yifulu.market.cases.CaseRuntime;
+import com.yifulu.market.cases.IdentityCases;
+import com.yifulu.market.cases.ReliabilityJobs;
+import com.yifulu.market.cases.WechatShippingSyncCases;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
+import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
+import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.trigger.http.ApiRequestPreflightFilter;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
@@ -98,7 +104,25 @@ class MarketApplicationTests {
     int port;
 
     @Autowired
-    RuntimeWiring runtime;
+    CaseRuntime caseRuntime;
+
+    @Autowired
+    CatalogUnitOfWork uow;
+
+    @Autowired
+    IdentityCases identityCases;
+
+    @Autowired
+    AuthorizationCases authorizationCases;
+
+    @Autowired
+    ReliabilityJobs reliabilityJobs;
+
+    @Autowired
+    WechatShippingSyncCases wechatShippingSyncCases;
+
+    @Autowired
+    DiagnosticLogPort diagnosticLogPort;
 
     @Autowired
     MarketConfiguration.JobRunner jobRunner;
@@ -185,8 +209,8 @@ class MarketApplicationTests {
                 consoleRes.headers().firstValue("Content-Security-Policy").orElse("").contains("default-src 'self'"));
 
         SHIPPING_UPLOADS.set(0);
-        Instant now = runtime.support.now();
-        runtime.support.uow.transact(tx -> {
+        Instant now = caseRuntime.now();
+        uow.transact(tx -> {
             tx.save(new UserAccount("u_spring_buyer", 0, "spring_buyer", "", "wx_spring_openid", Set.of(), true), -1);
             var line = new OrderLine("line_sp_1", "off_sp_1", "off_sp_1", 0, "Spring测试商品", 1, 1000, "TIER", "{}", "");
             var order = new TradeOrder(
@@ -205,13 +229,20 @@ class MarketApplicationTests {
         jobRunner.tick();
 
         assertEquals(1, SHIPPING_UPLOADS.get());
-        var synced = runtime.support.uow.readOnly(tx -> tx.get(WechatShippingSync.class, "wxship_sh_sp_1"));
+        var synced = uow.readOnly(tx -> tx.get(WechatShippingSync.class, "wxship_sh_sp_1"));
         assertEquals("SYNCED", synced.state());
         assertEquals("spring-rid-1", synced.providerTraceId());
         assertTrue(jobRunner.healthy());
 
+        // 验证旧单机装配壳与旧路由 Bean 已彻底退出 Spring 容器
+        assertFalse(appContext.containsBean("apiRouter"));
+        assertFalse(appContext.containsBean("commandCatalog"));
+        assertFalse(appContext.containsBean("runtime"));
+        assertTrue(appContext.getBeansOfType(MarketHealthMonitor.class).size() == 1);
+
         // 校验超大延迟不溢出，且含 ${...} 的高熵密钥不被 Spring 占位符解析器破坏或报错
-        var maxDelayRunner = new MarketConfiguration.JobRunner(runtime, Long.MAX_VALUE);
+        var maxDelayRunner = new MarketConfiguration.JobRunner(
+                reliabilityJobs, null, wechatShippingSyncCases, diagnosticLogPort, Long.MAX_VALUE);
         assertTrue(maxDelayRunner.healthy());
 
         var mockEnv = new org.springframework.mock.env.MockEnvironment()
@@ -356,7 +387,7 @@ class MarketApplicationTests {
         assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called when Content-Length > 256KB");
 
         // 4) 合法会话正常完成 evidence.upload HTTP 调用
-        var validSession = runtime.identity.register("spring_upload_user", "StrongUploadPass!123");
+        var validSession = identityCases.register("spring_upload_user", "StrongUploadPass!123");
         String pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF1kAAAAASUVORK5CYII=";
         String validUploadJson = "{\"mediaType\":\"image/png\",\"base64\":\"" + pngBase64
                 + "\",\"purpose\":\"AFTERSALES\"}";
@@ -405,10 +436,10 @@ class MarketApplicationTests {
         assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called for unauthenticated reconcile");
 
         var oversizeReconReq = zeroReadGuardRequest("POST", "/api/commands/finance.reconcile",
-                com.yifulu.market.trigger.ApiRouter.RECONCILE_MAX_BODY_BYTES + 1L,
+                HttpStatusMapper.RECONCILE_MAX_BODY_BYTES + 1L,
                 "127.0.0.1",
                 Map.of("Content-Length",
-                        Long.toString(com.yifulu.market.trigger.ApiRouter.RECONCILE_MAX_BODY_BYTES + 1L)),
+                        Long.toString(HttpStatusMapper.RECONCILE_MAX_BODY_BYTES + 1L)),
                 streamTouches);
         var directOversize = runPreflightReject(oversizeReconReq);
         assertEquals(413, directOversize.getStatus());
@@ -416,7 +447,7 @@ class MarketApplicationTests {
         assertEquals(0, streamTouches.get(), "getInputStream() must NEVER be called when Content-Length > 2MiB");
 
         // 3) Buyer session (no platform.reconciliation.read): 500 KB HTTP -> 403 FORBIDDEN & 0 body bytes read
-        var buyerSession = runtime.identity.register("spring_recon_buyer_56", "StrongBuyerPass!56");
+        var buyerSession = identityCases.register("spring_recon_buyer_56", "StrongBuyerPass!56");
         var buyerGuardReq = zeroReadGuardRequest("POST", "/api/commands/finance.reconcile", 500_000L,
                 "127.0.0.1",
                 Map.of("Authorization", "Bearer " + buyerSession.token(), "Content-Length", "500000"),
@@ -439,9 +470,9 @@ class MarketApplicationTests {
         assertTrue(buyerHttp.body().contains("\"code\":\"FORBIDDEN\""));
 
         // 4) Authenticated Finance user: real 5,000-row (>600 KB) JSON HTTP POST /api/commands/finance.reconcile -> 200 OK
-        var financeSession = runtime.identity.register("spring_recon_finance_56", "StrongFinancePass!56");
+        var financeSession = identityCases.register("spring_recon_finance_56", "StrongFinancePass!56");
         String merchantId = "mer_spring_pr56_5k";
-        runtime.support.uow.transact(tx -> {
+        uow.transact(tx -> {
             var u = tx.getForUpdate(UserAccount.class, financeSession.userId());
             tx.save(new UserAccount(u.id(), u.version() + 1, u.login(), u.passwordHash(), u.openId(),
                     Set.of("FINANCE"), true), u.version());
@@ -453,7 +484,7 @@ class MarketApplicationTests {
             }
             return null;
         });
-        new com.yifulu.market.cases.AuthorizationCases(runtime.support).migrateLegacyRoles();
+        authorizationCases.migrateLegacyRoles();
 
         var sb = new StringBuilder(900_000);
         sb.append("{\"merchantId\":\"").append(merchantId)
@@ -473,7 +504,7 @@ class MarketApplicationTests {
         sb.append("]}");
         byte[] payload5k = sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         assertTrue(payload5k.length > 600_000, "5,000-row JSON payload must exceed 600 KB; actual=" + payload5k.length);
-        assertTrue(payload5k.length <= com.yifulu.market.trigger.ApiRouter.RECONCILE_MAX_BODY_BYTES);
+        assertTrue(payload5k.length <= HttpStatusMapper.RECONCILE_MAX_BODY_BYTES);
 
         var ok5kRes = client.send(
                 HttpRequest.newBuilder(URI.create(base + "/api/commands/finance.reconcile"))

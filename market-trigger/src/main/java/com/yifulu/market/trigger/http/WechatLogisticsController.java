@@ -75,7 +75,7 @@ public class WechatLogisticsController {
             @RequestBody(required = false) String rawBody,
             HttpServletRequest request) {
         requireWechatConfigured();
-        wechat.notification(accountKey, SpringHttpAdapter.extractHeaders(request), rawBody == null ? "" : rawBody);
+        wechat.notification(accountKey, RequestContext.extractHeaders(request), rawBody == null ? "" : rawBody);
         return ResponseEntity.noContent().build();
     }
 

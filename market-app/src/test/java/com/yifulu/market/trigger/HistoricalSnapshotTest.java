@@ -22,8 +22,8 @@ class HistoricalSnapshotTest {
                 {"assets":[{"quantity":4,"name":"lot","unit":"box","assetRef":"part"}],
                  "disclosure":{"images":["image"],"manufactureYear":null,"condition":"OTHER"}}
                 """);
-        assertEquals(expected, codec.parse(HttpEnvelope.disclosureSnapshot(codec, "CLEARANCE", raw)));
-        var review = (Map<?, ?>) codec.parse(HttpEnvelope.reviewSnapshot(codec, "CLEARANCE_LISTING", raw));
+        assertEquals(expected, codec.parse(HistoricalSnapshot.encodeDisclosure(codec, "CLEARANCE", raw)));
+        var review = (Map<?, ?>) codec.parse(HistoricalSnapshot.encodeReview(codec, "CLEARANCE_LISTING", raw));
         assertEquals(((Map<?, ?>) expected).get("disclosure"), review.get("disclosure"));
         assertEquals(Set.of("assets", "disclosure", "supplierCostCents"), review.keySet());
     }
@@ -32,11 +32,11 @@ class HistoricalSnapshotTest {
     void invalidAndUnrecognizedDocumentsHaveAnEmptyObjectInsideTheString() {
         for (String raw : List.of("", "{", "null", "[]", "true", "17", "\"legacy\"",
                 "{\"title\":{},\"tiers\":false}")) {
-            assertEquals("{}", HttpEnvelope.disclosureSnapshot(codec, "WHOLESALE", raw));
-            assertEquals("{}", HttpEnvelope.reviewSnapshot(codec, "MERCHANT", raw));
+            assertEquals("{}", HistoricalSnapshot.encodeDisclosure(codec, "WHOLESALE", raw));
+            assertEquals("{}", HistoricalSnapshot.encodeReview(codec, "MERCHANT", raw));
         }
-        assertEquals("{}", HttpEnvelope.reviewSnapshot(codec, "NEW_TARGET", "{\"id\":\"valid\"}"));
-        assertEquals("{}", HttpEnvelope.disclosureSnapshot(codec, "NEW_SCENE", "{\"id\":\"valid\"}"));
+        assertEquals("{}", HistoricalSnapshot.encodeReview(codec, "NEW_TARGET", "{\"id\":\"valid\"}"));
+        assertEquals("{}", HistoricalSnapshot.encodeDisclosure(codec, "NEW_SCENE", "{\"id\":\"valid\"}"));
     }
 
     @Test
@@ -60,7 +60,7 @@ class HistoricalSnapshotTest {
     }
 
     private void assertReview(String type, String raw, String expected) {
-        assertEquals(codec.parse(expected), codec.parse(HttpEnvelope.reviewSnapshot(codec, type, raw)));
+        assertEquals(codec.parse(expected), codec.parse(HistoricalSnapshot.encodeReview(codec, type, raw)));
     }
 
     @Test

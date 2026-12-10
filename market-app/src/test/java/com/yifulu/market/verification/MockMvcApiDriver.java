@@ -34,7 +34,7 @@ import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckout
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
 import com.yifulu.market.trigger.ApiRateLimiters;
-import com.yifulu.market.trigger.ApiRouter;
+import com.yifulu.market.trigger.HealthProbe;
 import com.yifulu.market.trigger.TrustedProxyResolver;
 import com.yifulu.market.trigger.http.AfterSalesCommandController;
 import com.yifulu.market.trigger.http.ApiRequestPreflightFilter;
@@ -201,7 +201,7 @@ public final class MockMvcApiDriver {
         private WechatPaymentCases wechat;
         private WechatShippingSyncCases wechatShipping;
         private LogisticsQueryCases logistics;
-        private ApiRouter.HealthProbe healthProbe;
+        private HealthProbe healthProbe;
         private TrustedProxyResolver proxyResolver;
         private ApiRateLimiters rateLimiters;
 
@@ -255,7 +255,7 @@ public final class MockMvcApiDriver {
             return this;
         }
 
-        public Builder withHealthProbe(ApiRouter.HealthProbe healthProbe) {
+        public Builder withHealthProbe(HealthProbe healthProbe) {
             this.healthProbe = healthProbe;
             return this;
         }
@@ -348,7 +348,7 @@ public final class MockMvcApiDriver {
             WechatPaymentCases wechat,
             WechatShippingSyncCases wechatShipping,
             LogisticsQueryCases logistics,
-            ApiRouter.HealthProbe healthProbe,
+            HealthProbe healthProbe,
             TrustedProxyResolver proxyResolver,
             ApiRateLimiters rateLimiters) {
         TrustedProxyResolver resolvedProxy = proxyResolver != null

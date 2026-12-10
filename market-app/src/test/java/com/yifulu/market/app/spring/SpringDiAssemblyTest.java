@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.cases.ActorAuthorization;
 import com.yifulu.market.cases.AfterSalesCases;
 import com.yifulu.market.cases.AppointmentCases;
@@ -59,8 +58,8 @@ import com.yifulu.market.infrastructure.mybatis.operations.MyBatisEvidenceStore;
 import com.yifulu.market.infrastructure.mybatis.operations.MyBatisInboxStore;
 import com.yifulu.market.infrastructure.mybatis.operations.ReviewRecordDao;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
-import com.yifulu.market.trigger.ApiRouter;
-import com.yifulu.market.trigger.CommandCatalog;
+import com.yifulu.market.trigger.ApiRateLimiters;
+import com.yifulu.market.trigger.HealthProbe;
 import com.yifulu.market.types.Codec;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
@@ -172,17 +171,21 @@ class SpringDiAssemblyTest {
                     PlatformMaintenanceCases.class,
                     QueryFacade.class,
                     ReliabilityJobs.class,
-                    CommandCatalog.class,
-                    ApiRouter.class,
-                    RuntimeWiring.class)) {
+                    ApiRateLimiters.class,
+                    MarketHealthMonitor.class,
+                    HealthProbe.class,
+                    MarketConfiguration.JobRunner.class)) {
                 assertNotNull(ctx.getBean(beanType), "Missing Spring bean: " + beanType.getSimpleName());
             }
 
-            RuntimeWiring runtime = ctx.getBean(RuntimeWiring.class);
-            assertEquals(caseRuntime, runtime.support.runtime());
-            assertEquals(actorAuth, runtime.support.authorization());
-            assertEquals(eventJournal, runtime.support.journal());
-            assertEquals(commandKernel, runtime.support.kernel());
+            MarketHealthMonitor healthMonitor = ctx.getBean(MarketHealthMonitor.class);
+            assertSame(healthMonitor, ctx.getBean(HealthProbe.class));
+            assertTrue(healthMonitor.storageHealthy());
+            assertTrue(healthMonitor.diskHealthy());
+            assertTrue(healthMonitor.schedulerHealthy());
+            assertFalse(ctx.containsBean("apiRouter"), "Legacy ApiRouter bean must not exist");
+            assertFalse(ctx.containsBean("commandCatalog"), "Legacy CommandCatalog bean must not exist");
+            assertFalse(ctx.containsBean("runtime"), "Legacy RuntimeWiring bean must not exist");
 
             // 纯内存测试模式下不触发 JDBC / Spring MyBatis Bean 创建，保持零阻断启动
             assertTrue(ctx.getBeansOfType(DataSource.class).isEmpty());

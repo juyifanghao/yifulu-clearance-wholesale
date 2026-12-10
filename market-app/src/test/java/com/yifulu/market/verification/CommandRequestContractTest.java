@@ -31,19 +31,19 @@ import static org.junit.jupiter.api.Assertions.*;
 class CommandRequestContractTest {
     @Test
     void everyRegisteredRequestPreservesItsPublishedWireShapeAndHasNoDomainInputs() {
-        try (var f = new MarketTestWorld()) {
-            var mapped = new TreeSet<String>();
-            for (var spec : f.commands.commands()) {
-                if (spec.type() != spec.publishedType()) {
-                    mapped.add(spec.name());
-                }
-                assertEquals("com.yifulu.market.api.dto", spec.type().getPackageName(), spec.name());
-                assertWireShape(spec.publishedType(), spec.type());
+        var allCommands = CommandEndpointMetadata.allCommands();
+        assertEquals(80, allCommands.size(), "Native command controllers must expose all 80 commands");
+        var mapped = new TreeSet<String>();
+        for (var spec : allCommands) {
+            if (spec.type() != spec.publishedType()) {
+                mapped.add(spec.name());
             }
-            assertEquals(Set.of("merchant.review", "merchant.sellerType", "category.save", "clearance.create",
-                    "clearance.revise", "wholesale.create", "wholesale.revise", "wholesale.reprice",
-                    "checkout.preview"), mapped);
+            assertEquals("com.yifulu.market.api.dto", spec.type().getPackageName(), spec.name());
+            assertWireShape(spec.publishedType(), spec.type());
         }
+        assertEquals(Set.of("merchant.review", "merchant.sellerType", "category.save", "clearance.create",
+                "clearance.revise", "wholesale.create", "wholesale.revise", "wholesale.reprice",
+                "checkout.preview"), mapped);
     }
 
     private static void assertWireShape(Type published, Type input) {
@@ -261,10 +261,11 @@ class CommandRequestContractTest {
             var http = new Http(f);
             long before = f.count(CommandReceipt.class);
             var routes = new HashSet<String>();
+            var allCommands = CommandEndpointMetadata.allCommands();
             for (var row : reader.lines().skip(1).toList()) {
                 var cells = row.split(",");
                 assertTrue(routes.add(cells[0]));
-                var spec = f.commands.commands().stream().filter(value -> value.name().equals(cells[0])).findFirst()
+                var spec = allCommands.stream().filter(value -> value.name().equals(cells[0])).findFirst()
                         .orElseThrow();
                 assertEquals(cells[1], spec.publishedName());
                 var fields = spec.type().getRecordComponents();
@@ -279,8 +280,9 @@ class CommandRequestContractTest {
                 http.rejected(spec.name(), "{\"unknownWireField\":true}", cells[4]);
             }
             assertEquals(71, routes.size());
-            assertEquals(f.commands.commands().stream().filter(spec -> spec.type() == spec.publishedType())
-                    .map(spec -> spec.name()).collect(java.util.stream.Collectors.toSet()), routes);
+            assertEquals(allCommands.stream().filter(spec -> spec.type() == spec.publishedType())
+                    .map(CommandEndpointMetadata.CommandEntry::name).collect(java.util.stream.Collectors.toSet()),
+                    routes);
             assertEquals(before, f.count(CommandReceipt.class));
         }
     }

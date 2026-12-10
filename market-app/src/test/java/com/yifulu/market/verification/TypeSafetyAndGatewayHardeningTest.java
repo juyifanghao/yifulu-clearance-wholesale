@@ -24,7 +24,7 @@ import com.yifulu.market.infrastructure.gateway.dto.GatewayHttpResponse;
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
-import com.yifulu.market.trigger.PaymentCommandRegistry;
+import com.yifulu.market.trigger.http.PaymentCommandController;
 import com.yifulu.market.types.BusinessException;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -351,7 +351,10 @@ class TypeSafetyAndGatewayHardeningTest {
 
         try (var wiring = new RuntimeWiring(env, null, null, null, new MemoryUnitOfWork(), null)) {
             assertNoCaseSupportInstanceField(QueryFacade.class);
-            assertNoCaseSupportInstanceField(PaymentCommandRegistry.class);
+            assertNoCaseSupportInstanceField(PaymentCommandController.class);
+            for (Class<?> controller : CommandEndpointMetadata.COMMAND_CONTROLLERS) {
+                assertNoCaseSupportInstanceField(controller);
+            }
             for (String triggerInternal : List.of(
                     "com.yifulu.market.trigger.TradeResponseMapper",
                     "com.yifulu.market.trigger.http.ApiRequestPreflightFilter",

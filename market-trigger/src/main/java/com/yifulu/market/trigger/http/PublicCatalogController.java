@@ -13,8 +13,8 @@ import com.yifulu.market.cases.ReadOnlyCaseRuntime;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.cases.WechatPaymentCases;
 import com.yifulu.market.cases.WechatShippingSyncCases;
-import com.yifulu.market.trigger.ApiRouter;
 import com.yifulu.market.trigger.CommandResponseMapper;
+import com.yifulu.market.trigger.HealthProbe;
 import com.yifulu.market.trigger.HttpStatusMapper;
 import com.yifulu.market.trigger.SpecialResponseMapper;
 import com.yifulu.market.types.BusinessException;
@@ -40,7 +40,7 @@ public class PublicCatalogController {
     private final IdentityCases identity;
     private final EvidenceCases evidenceCases;
     private final QueryFacade queries;
-    private final ApiRouter.HealthProbe healthProbe;
+    private final HealthProbe healthProbe;
     private final WechatPaymentCases wechat;
     private final WechatShippingSyncCases wechatShipping;
     private final LogisticsQueryCases logistics;
@@ -50,7 +50,7 @@ public class PublicCatalogController {
             IdentityCases identity,
             EvidenceCases evidenceCases,
             QueryFacade queries,
-            Optional<ApiRouter.HealthProbe> healthProbe,
+            Optional<HealthProbe> healthProbe,
             Optional<WechatPaymentCases> wechat,
             Optional<WechatShippingSyncCases> wechatShipping,
             Optional<LogisticsQueryCases> logistics) {
@@ -58,7 +58,7 @@ public class PublicCatalogController {
         this.identity = Objects.requireNonNull(identity, "identity");
         this.evidenceCases = Objects.requireNonNull(evidenceCases, "evidenceCases");
         this.queries = Objects.requireNonNull(queries, "queries");
-        this.healthProbe = healthProbe.orElse(ApiRouter.HealthProbe.ALWAYS_UP);
+        this.healthProbe = healthProbe.orElse(HealthProbe.ALWAYS_UP);
         this.wechat = wechat.orElse(null);
         this.wechatShipping = wechatShipping.orElse(null);
         this.logistics = logistics.orElse(null);

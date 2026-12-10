@@ -8,13 +8,21 @@ import com.yifulu.market.domain.shared.ReadRepository;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.UnitOfWork;
 
+import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
+import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
 import static com.tngtech.archunit.lang.conditions.ArchConditions.callMethod;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
+import java.util.Set;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 @AnalyzeClasses(packages = "com.yifulu.market", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
@@ -41,7 +49,8 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule only_projected_envelopes_encode_trigger_json = noClasses()
             .that().resideInAPackage("com.yifulu.market.trigger..")
-            .and().doNotHaveFullyQualifiedName("com.yifulu.market.trigger.HttpEnvelope")
+            .and().doNotHaveFullyQualifiedName("com.yifulu.market.trigger.http.StrictRecordJsonHttpMessageConverter")
+            .and().doNotHaveFullyQualifiedName("com.yifulu.market.trigger.HistoricalSnapshot")
             .should().callMethod(com.yifulu.market.types.Codec.class, "encode", Object.class);
 
     @ArchTest
@@ -258,4 +267,99 @@ class ArchitectureTest {
             .haveRawType(Float.class)
             .orShould()
             .haveRawType(Double.class);
+
+    /** 永久禁止在生产代码重新引入已拆除的自研 HTTP 路由壳、Transport 壳、旧命令注册表或单机路由装配器。 */
+    @ArchTest
+    static final ArchRule legacy_router_and_command_catalog_shells_are_permanently_removed = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market..")
+            .should().haveSimpleName("ApiRouter")
+            .orShould().haveSimpleName("PublicRouteHandler")
+            .orShould().haveSimpleName("SpecialRouteDispatcher")
+            .orShould().haveSimpleName("SpringHttpAdapter")
+            .orShould().haveSimpleName("HttpEnvelope")
+            .orShould().haveSimpleName("SpecialContract")
+            .orShould().haveSimpleName("SpecialModels")
+            .orShould().haveSimpleName("CommandCatalog")
+            .orShould().haveSimpleName("CommandSpec")
+            .orShould().haveSimpleNameEndingWith("CommandRegistry")
+            .orShould().haveSimpleName("Transport")
+            .orShould().haveSimpleName("StandaloneRuntimeAssembler")
+            .orShould().haveSimpleName("RuntimeWiring");
+
+    private static final Set<String> ALLOWED_BINARY_MEDIA_CONTROLLER_METHODS = Set.of(
+            "com.yifulu.market.trigger.http.PublicCatalogController#shopLogo",
+            "com.yifulu.market.trigger.http.PublicCatalogController#publicMedia",
+            "com.yifulu.market.trigger.http.QueryResourceController#orderMedia",
+            "com.yifulu.market.trigger.http.QueryResourceController#evidence");
+
+    /** 禁止控制器重新引入返回 ResponseEntity<byte[]> 的通配路由壳，或声明 /api/** 与 /api/commands/{...} 通配映射。 */
+    @ArchTest
+    static final ArchRule controllers_forbid_wildcard_routes_and_non_media_byte_array_shells = methods()
+            .that()
+            .areDeclaredInClassesThat().areAnnotatedWith(RestController.class)
+            .should(new ArchCondition<JavaMethod>(
+                    "not return ResponseEntity<byte[]> outside explicit binary media endpoints or declare wildcard /api/** routes") {
+                @Override
+                public void check(JavaMethod method, ConditionEvents events) {
+                    String methodId = method.getOwner().getName() + "#" + method.getName();
+                    boolean returnsByteArrayResponseEntity = method
+                            .getReturnType() instanceof com.tngtech.archunit.core.domain.JavaParameterizedType pt
+                            && pt.toErasure().isEquivalentTo(org.springframework.http.ResponseEntity.class)
+                            && pt.getActualTypeArguments().size() == 1
+                            && pt.getActualTypeArguments().get(0).toErasure().isEquivalentTo(byte[].class);
+                    if (returnsByteArrayResponseEntity
+                            && !ALLOWED_BINARY_MEDIA_CONTROLLER_METHODS.contains(methodId)) {
+                        events.add(SimpleConditionEvent.violated(method,
+                                methodId + " returns ResponseEntity<byte[]> outside allowed binary media endpoints"));
+                    }
+                    method.getAnnotations().forEach(annotation -> {
+                        String rawName = annotation.getRawType().getName();
+                        if (!rawName.startsWith("org.springframework.web.bind.annotation.")
+                                || !rawName.endsWith("Mapping")) {
+                            return;
+                        }
+                        for (String attr : Set.of("value", "path")) {
+                            annotation.tryGetExplicitlyDeclaredProperty(attr).ifPresent(val -> {
+                                if (val instanceof String[] paths) {
+                                    for (String path : paths) {
+                                        if (path.contains("**") || path.contains("/commands/{")) {
+                                            events.add(SimpleConditionEvent.violated(method,
+                                                    methodId + " declares forbidden wildcard route: " + path));
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+
+    @ArchTest
+    static final ArchRule rest_controllers_forbid_class_level_wildcard_mappings = noClasses()
+            .that()
+            .areAnnotatedWith(RestController.class)
+            .and()
+            .areAnnotatedWith(RequestMapping.class)
+            .should(new ArchCondition<com.tngtech.archunit.core.domain.JavaClass>(
+                    "declare wildcard /api/** class-level @RequestMapping") {
+                @Override
+                public void check(com.tngtech.archunit.core.domain.JavaClass clazz, ConditionEvents events) {
+                    RequestMapping mapping = clazz.getAnnotationOfType(RequestMapping.class);
+                    for (String path : mapping.value()) {
+                        if (path.contains("**")) {
+                            events.add(SimpleConditionEvent.violated(clazz,
+                                    clazz.getName() + " declares forbidden class-level wildcard @RequestMapping: "
+                                            + path));
+                        }
+                    }
+                    for (String path : mapping.path()) {
+                        if (path.contains("**")) {
+                            events.add(SimpleConditionEvent.violated(clazz,
+                                    clazz.getName() + " declares forbidden class-level wildcard @RequestMapping: "
+                                            + path));
+                        }
+                    }
+                }
+            });
 }

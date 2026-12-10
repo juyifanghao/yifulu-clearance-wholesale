@@ -57,7 +57,6 @@ import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipment
 import com.yifulu.market.infrastructure.json.RecordJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;
 import com.yifulu.market.infrastructure.security.SecurityAdapter;
-import com.yifulu.market.trigger.CommandCatalog;
 import com.yifulu.market.types.BusinessException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -146,7 +145,6 @@ public final class MarketTestWorld implements AutoCloseable {
     public final LogisticsQueryCases logistics;
     public final QueryFacade query;
     public final ReliabilityJobs jobs;
-    public final CommandCatalog commands;
     public final Map<String, byte[]> files = new HashMap<>();
     public Merchant merchant;
     private int sequence;
@@ -212,9 +210,6 @@ public final class MarketTestWorld implements AutoCloseable {
         query = new QueryFacade(s, db);
         jobs = new ReliabilityJobs(s, pay);
         jobs.attachWechatShipping(wechatShipping);
-        commands = CommandCatalog.standard(s, merchantCases, listings, inventory, cart,
-                quotations, appointments, checkout, pay, fulfill, after, evidenceCases, reconciliation, identity,
-                authorization, suppliers, invoices, wechatShipping);
         db.transact(tx -> {
             for (var a : List.of(SELLER, BUYER, OTHER, REVIEWER, FINANCE, FINANCE_CHECKER, SUPPORT, ADMIN)) {
                 Set<String> roles = a == REVIEWER

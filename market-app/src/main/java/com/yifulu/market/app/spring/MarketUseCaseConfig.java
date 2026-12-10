@@ -43,14 +43,11 @@ import com.yifulu.market.infrastructure.adapter.repository.TransactionalCheckout
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalPaymentReservationRepository;
 import com.yifulu.market.infrastructure.adapter.repository.TransactionalShipmentRecordingRepository;
 import com.yifulu.market.trigger.ApiRateLimiters;
-import com.yifulu.market.trigger.ApiRouter;
-import com.yifulu.market.trigger.CommandCatalog;
 import java.time.Clock;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** 全部业务用例、只读查询门面、后台任务、命令注册表与路由内核的原生 Spring DI 装配配置。 */
+/** 全部业务用例、只读查询门面、后台任务与限流器的原生 Spring DI 装配配置。 */
 @Configuration
 public class MarketUseCaseConfig {
 
@@ -252,63 +249,7 @@ public class MarketUseCaseConfig {
     }
 
     @Bean
-    CommandCatalog commandCatalog(
-            ActorAuthorization actorAuthorization,
-            CaseRuntime caseRuntime,
-            MerchantOnboardingCases merchant,
-            ListingLifecycleCases listings,
-            InventoryCases inventory,
-            CartCases cart,
-            QuotationCases quotations,
-            AppointmentCases appointments,
-            CheckoutCases checkout,
-            PaymentCases payments,
-            FulfillmentCases fulfillment,
-            AfterSalesCases afterSales,
-            EvidenceCases evidence,
-            ReconciliationCases reconciliation,
-            IdentityCases identity,
-            AuthorizationCases authorization,
-            SupplierCases suppliers,
-            InvoiceCases invoices,
-            WechatShippingSyncCases wechatShipping) {
-        return CommandCatalog.standard(
-                actorAuthorization, caseRuntime, merchant, listings, inventory, cart, quotations, appointments,
-                checkout, payments, fulfillment, afterSales, evidence, reconciliation, identity, authorization,
-                suppliers, invoices, wechatShipping);
-    }
-
-    @Bean
     ApiRateLimiters apiRateLimiters(Clock clock) {
         return new ApiRateLimiters(clock);
-    }
-
-    @Bean
-    ApiRouter apiRouter(
-            ActorAuthorization actorAuthorization,
-            CaseRuntime caseRuntime,
-            PlatformMaintenanceCases maintenance,
-            ReconciliationCases reconciliation,
-            IdentityCases identity,
-            FulfillmentCases fulfillment,
-            SupplierCases suppliers,
-            EvidenceCases evidence,
-            QueryFacade queries,
-            ReliabilityJobs jobs,
-            CommandCatalog commandCatalog,
-            ApiRateLimiters rateLimiters,
-            ObjectProvider<WechatPaymentCases> wechatPaymentProvider,
-            WechatShippingSyncCases wechatShipping,
-            LogisticsQueryCases logistics) {
-        var apiRouter = new ApiRouter(
-                actorAuthorization, caseRuntime, maintenance, reconciliation, identity,
-                fulfillment, suppliers, evidence, queries, jobs, commandCatalog, rateLimiters);
-        var wechat = wechatPaymentProvider.getIfAvailable();
-        if (wechat != null) {
-            apiRouter.enableWechat(wechat);
-        }
-        apiRouter.enableWechatShipping(wechatShipping);
-        apiRouter.enableLogistics(logistics);
-        return apiRouter;
     }
 }
