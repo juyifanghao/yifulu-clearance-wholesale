@@ -31,6 +31,14 @@ public final class HttpStatusMapper {
         return "POST".equalsIgnoreCase(method) && "/api/commands/finance.reconcile".equals(path);
     }
 
+    public static boolean isAuthRoute(String path) {
+        return path != null && ("/api/auth".equals(path) || path.startsWith("/api/auth/"));
+    }
+
+    public static boolean isSupplierApiRoute(String path) {
+        return path != null && ("/api/supplier-api".equals(path) || path.startsWith("/api/supplier-api/"));
+    }
+
     public static int maxBodyBytes(String method, String path) {
         if (isUploadRoute(method, path)) {
             return UPLOAD_MAX_BODY_BYTES;

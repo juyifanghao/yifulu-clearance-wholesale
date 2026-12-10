@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
@@ -156,16 +157,32 @@ public final class WechatShippingSyncCases {
     public Map<String, Integer> sweepScheduled() {
         if (!configured())
             return Map.of("synced", 0, "failed", 0, "skipped", 0);
-        return leaseCoordinator.tryRunWithLease(
-                LEASE_WECHAT_SHIPPING_SWEEP,
-                JobLeaseCoordinator.DEFAULT_TTL,
-                this::sweep,
-                () -> Map.of("synced", 0, "failed", 0, "skipped", 0));
+        var synced = new AtomicInteger();
+        var failed = new AtomicInteger();
+        var skipped = new AtomicInteger();
+        try {
+            return leaseCoordinator.tryRunWithLease(
+                    LEASE_WECHAT_SHIPPING_SWEEP,
+                    JobLeaseCoordinator.DEFAULT_TTL,
+                    () -> sweep(synced, failed, skipped),
+                    () -> Map.of("synced", 0, "failed", 0, "skipped", 0));
+        } catch (LeaseLostException lost) {
+            runtime.log().warn("job.wechat_shipping.lease_lost", Map.of(
+                    "lease", lost.leaseName(),
+                    "holder", lost.holderToken(),
+                    "syncedBeforeLoss", synced.get(),
+                    "failedBeforeLoss", failed.get(),
+                    "skippedBeforeLoss", skipped.get()));
+            return Map.of("synced", synced.get(), "failed", failed.get(), "skipped", skipped.get());
+        }
     }
 
     /** Reserve one version in a short transaction before any external upload. */
     public Map<String, Integer> sweep() {
-        int synced = 0, failed = 0, skipped = 0;
+        return sweep(new AtomicInteger(), new AtomicInteger(), new AtomicInteger());
+    }
+
+    private Map<String, Integer> sweep(AtomicInteger synced, AtomicInteger failed, AtomicInteger skipped) {
         if (!configured())
             return Map.of("synced", 0, "failed", 0, "skipped", 0);
         for (WechatShippingSyncState state : List.of(WechatShippingSyncState.PENDING, WechatShippingSyncState.FAILED)) {
@@ -176,6 +193,8 @@ public final class WechatShippingSyncCases {
                 WechatShippingSyncState outcome;
                 try {
                     outcome = deliver(item);
+                } catch (LeaseLostException lost) {
+                    throw lost;
                 } catch (RuntimeException error) {
                     // A failed acknowledgment commit leaves the durable attempt reserved for investigation.
                     runtime.log().error(
@@ -186,19 +205,19 @@ public final class WechatShippingSyncCases {
                                     "shipmentId", item.shipmentId(),
                                     "merchantId", item.merchantId()),
                             error);
-                    failed++;
+                    failed.incrementAndGet();
                     continue;
                 }
                 if (outcome == WechatShippingSyncState.SYNCED) {
-                    synced++;
+                    synced.incrementAndGet();
                 } else if (outcome == WechatShippingSyncState.FAILED || outcome == WechatShippingSyncState.DEAD) {
-                    failed++;
+                    failed.incrementAndGet();
                 } else {
-                    skipped++;
+                    skipped.incrementAndGet();
                 }
             }
         }
-        return Map.of("synced", synced, "failed", failed, "skipped", skipped);
+        return Map.of("synced", synced.get(), "failed", failed.get(), "skipped", skipped.get());
     }
 
     private WechatShippingSyncState deliver(WechatShippingSync candidate) {

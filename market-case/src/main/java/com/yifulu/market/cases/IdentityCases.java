@@ -32,6 +32,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
 import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.MarketScene;
@@ -46,6 +47,7 @@ public final class IdentityCases {
     private final WechatIdentityPort wechat;
     private final AuthorizationCases authorization;
     private final UserSessionStore userSessions;
+    private final String dummyPasswordHash;
 
     public IdentityCases(CaseSupport caseSupport, WechatIdentityPort wechat, AuthorizationCases authorization) {
         this(caseSupport, caseSupport, caseSupport, caseSupport, wechat, authorization,
@@ -78,6 +80,17 @@ public final class IdentityCases {
         this.wechat = wechat;
         this.authorization = authorization;
         this.userSessions = Objects.requireNonNull(userSessions, "userSessions");
+        this.dummyPasswordHash = buildDummyPasswordHash(this.runtime.security());
+    }
+
+    private static String buildDummyPasswordHash(SecurityPort security) {
+        String randomToken = security.token();
+        String seed = "DummyTimingGuard#"
+                + (randomToken == null || randomToken.isBlank() ? "9Kx!vP2qR7mL" : randomToken);
+        if (seed.length() > 120) {
+            seed = seed.substring(0, 120);
+        }
+        return security.hashPassword(seed);
     }
     public boolean wechatLoginConfigured() {
         return wechat != null && wechat.configured();
@@ -146,13 +159,16 @@ public final class IdentityCases {
     public LoginResult login(String login, String password) {
         String normalized = normalize(login);
         Checks.text(password, "PASSWORD", 200);
-        UserAccount user = runtime.uow().readOnly(tx -> {
-            String id = tx.claimOwner("login", normalized)
-                    .orElseThrow(() -> new BusinessException(CommonErrorCode.INVALID_CREDENTIALS));
-            return tx.get(UserAccount.class, id);
-        });
-        require(user.enabled() && runtime.security().matches(password, user.passwordHash()),
-                CommonErrorCode.INVALID_CREDENTIALS);
+        UserAccount user = runtime.uow().readOnly(tx -> tx.claimOwner("login", normalized)
+                .map(id -> tx.get(UserAccount.class, id))
+                .orElse(null));
+        boolean hasStoredPassword = user != null
+                && user.enabled()
+                && user.passwordHash() != null
+                && !user.passwordHash().isBlank();
+        String hashToVerify = hasStoredPassword ? user.passwordHash() : dummyPasswordHash;
+        boolean passwordMatched = runtime.security().verifyPassword(password, hashToVerify);
+        require(hasStoredPassword && passwordMatched, CommonErrorCode.INVALID_CREDENTIALS);
         return session(user);
     }
     public LoginResult wechat(String code) {
