@@ -138,16 +138,9 @@ export async function uploadImageEvidence(
   file: File,
   surface: ClientSurface = "platform",
   purpose = "PRODUCT",
-): Promise<{ id: string }> {
+): Promise<{ id: string; publicUrl?: string | null }> {
   if (file.size > 2 * 1024 * 1024) {
     throw new Error("图片大小不能超过 2MB，请压缩后重新上传");
   }
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = "";
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return httpClient.command<"evidence.upload", { id: string }>(
-    "evidence.upload",
-    { mediaType: file.type || "image/png", base64: btoa(binary), purpose },
-    { surface },
-  );
+  return httpClient.uploadEvidence(file, purpose, { surface });
 }

@@ -3,8 +3,8 @@ package com.yifulu.market.app;
 import com.yifulu.market.cases.IdentityCases;
 import com.yifulu.market.cases.Settings;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.infrastructure.security.AggregateEnvelopeCipher;
 import com.yifulu.market.infrastructure.storage.LocalBlobStore;
 import java.nio.file.Path;
@@ -83,9 +83,10 @@ public final class MarketRuntimeConfig {
                 env.get("BANK_ACCOUNT_NO"));
     }
 
-    public static BlobPort resolveBlobStore(Map<String, String> env, Path dataDir, BlobPort blobStoreOverride) {
-        if (blobStoreOverride != null) {
-            return blobStoreOverride;
+    public static ObjectStorageAccessPort resolveObjectStorage(
+            Map<String, String> env, Path dataDir, ObjectStorageAccessPort objectStorageOverride) {
+        if (objectStorageOverride != null) {
+            return objectStorageOverride;
         }
         long minDiskBytes = Long.parseLong(
                 env.getOrDefault("DISK_MIN_FREE_BYTES", String.valueOf(LocalBlobStore.DEFAULT_MIN_FREE_BYTES)));

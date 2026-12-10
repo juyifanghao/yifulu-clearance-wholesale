@@ -885,8 +885,16 @@ describe("Wave F4a: StoreSettingsPage & MerchantApplyFormCore", () => {
         });
       }
 
-      if (url.endsWith("/api/commands/evidence.upload")) {
-        uploadedEvidences.push(JSON.parse(String(init?.body ?? "{}")));
+      if (url.endsWith("/api/evidence/upload")) {
+        const body = init?.body;
+        if (body instanceof FormData) {
+          const uploadedFile = body.get("file");
+          uploadedEvidences.push({
+            purpose: String(body.get("purpose") ?? ""),
+            mediaType: uploadedFile instanceof File ? uploadedFile.type : "",
+            fileName: uploadedFile instanceof File ? uploadedFile.name : "",
+          });
+        }
         return Response.json({
           txOutcome: "COMMITTED",
           data: { id: "ev_license_901" },

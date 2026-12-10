@@ -14,8 +14,8 @@ import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.payment.adapter.port.WechatPayPort;
 import com.yifulu.market.domain.shared.UnitOfWork;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.trigger.HealthProbe;
 import com.yifulu.market.trigger.TrustedProxyResolver;
 import java.util.Map;
@@ -36,7 +36,7 @@ public final class RuntimeWiring implements AutoCloseable {
     public final DiagnosticLogPort log;
     private final CatalogUnitOfWork uow;
     private final String activePiiKeyId;
-    private final BlobPort blobStore;
+    private final ObjectStorageAccessPort objectStorage;
     private final WechatPayPort wechatPayPort;
     private final Object healthCacheLock = new Object();
     private volatile long healthCachedAtNanos = 0L;
@@ -51,7 +51,7 @@ public final class RuntimeWiring implements AutoCloseable {
             EventJournal eventJournal,
             CommandKernel commandKernel,
             CatalogUnitOfWork uow,
-            BlobPort blobStore,
+            ObjectStorageAccessPort objectStorage,
             WechatPayPort wechatPayPort,
             IdentityCases identity,
             TrustedProxyResolver proxyResolver,
@@ -62,7 +62,7 @@ public final class RuntimeWiring implements AutoCloseable {
             DiagnosticLogPort log) {
         this.uow = uow;
         this.activePiiKeyId = uow.activeEncryptionKeyId();
-        this.blobStore = blobStore;
+        this.objectStorage = objectStorage;
         this.wechatPayPort = wechatPayPort;
         this.support = new CaseSupport(caseRuntime, actorAuthorization, eventJournal, commandKernel);
         this.identity = identity;
@@ -75,7 +75,7 @@ public final class RuntimeWiring implements AutoCloseable {
     }
 
     private RuntimeWiring(StandaloneRuntimeAssembler.Components c) {
-        this(c.runtime(), c.authorization(), c.journal(), c.kernel(), c.uow(), c.blobStore(), c.wechatPayPort(),
+        this(c.runtime(), c.authorization(), c.journal(), c.kernel(), c.uow(), c.objectStorage(), c.wechatPayPort(),
                 c.identity(), c.proxyResolver(), c.jobs(), c.wechat(), c.wechatShipping(), c.logistics(), c.log());
     }
 
@@ -97,17 +97,18 @@ public final class RuntimeWiring implements AutoCloseable {
     }
 
     public RuntimeWiring(Map<String, String> env, DataSource mysqlPool, WechatShippingPort shippingPortOverride,
-            DiagnosticLogPort logOverride, CatalogUnitOfWork uowOverride, BlobPort blobStoreOverride) {
+            DiagnosticLogPort logOverride, CatalogUnitOfWork uowOverride,
+            ObjectStorageAccessPort objectStorageOverride) {
         this(StandaloneRuntimeAssembler.assemble(
-                env, shippingPortOverride, logOverride, uowOverride, blobStoreOverride));
+                env, shippingPortOverride, logOverride, uowOverride, objectStorageOverride));
     }
 
     public CatalogUnitOfWork uow() {
         return uow;
     }
 
-    public BlobPort blobStore() {
-        return blobStore;
+    public ObjectStorageAccessPort objectStorage() {
+        return objectStorage;
     }
 
     public WechatPayPort wechatPayPort() {
@@ -161,7 +162,7 @@ public final class RuntimeWiring implements AutoCloseable {
                 return;
             }
             cachedStorageHealthy = !closed && uow.healthy();
-            cachedDiskHealthy = !closed && blobStore.healthy();
+            cachedDiskHealthy = !closed && objectStorage.healthy();
             healthCachedAtNanos = System.nanoTime();
         }
     }

@@ -1,6 +1,6 @@
 package com.yifulu.market.app.spring;
 
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.infrastructure.crypto.BlindIndexHasher;
 import com.yifulu.market.infrastructure.crypto.FieldCipher;
 import com.yifulu.market.infrastructure.mybatis.FieldCryptoSupport;
@@ -118,7 +118,7 @@ public final class RelationalEngineFactory {
      * 按 {@code STORAGE_BACKEND} 解析对象存储适配器；{@code local}（默认）返回 {@code null} 以沿用本地磁盘存储，
      * {@code s3} 返回 P5-1 云无关 {@link S3ObjectStorageAdapter}。
      */
-    public static BlobPort resolveBlobPort(Map<String, String> env, boolean live) {
+    public static ObjectStorageAccessPort resolveObjectStorage(Map<String, String> env, boolean live) {
         Objects.requireNonNull(env, "env");
         String backend = env.getOrDefault("STORAGE_BACKEND", STORAGE_BACKEND_LOCAL).strip().toLowerCase(Locale.ROOT);
         if (STORAGE_BACKEND_LOCAL.equals(backend) || backend.isEmpty()) {
@@ -136,9 +136,12 @@ public final class RelationalEngineFactory {
                 .privateBucket(required(env, "S3_PRIVATE_BUCKET"))
                 .pathStyleAccess(Boolean.parseBoolean(env.getOrDefault("S3_PATH_STYLE_ACCESS", "false")))
                 .liveMode(live);
-        String cdnBaseUrl = env.get("S3_PUBLIC_CDN_BASE_URL");
-        if (cdnBaseUrl != null && !cdnBaseUrl.isBlank()) {
-            builder.publicCdnBaseUrl(cdnBaseUrl.strip());
+        String cdnBaseUrl = firstNonBlank(
+                env.get("S3_PUBLIC_CDN_BASE_URL"),
+                env.get("S3_PUBLIC_BASE_URL"),
+                env.get("CDN_PUBLIC_ORIGIN"));
+        if (cdnBaseUrl != null) {
+            builder.publicCdnBaseUrl(cdnBaseUrl);
         }
         String webpQuery = env.get("S3_WEBP_TRANSFORM_QUERY");
         if (webpQuery != null && !webpQuery.isBlank()) {
@@ -153,6 +156,15 @@ public final class RelationalEngineFactory {
             builder.maxObjectBytes(Long.parseLong(maxObjectBytes.strip()));
         }
         return new S3ObjectStorageAdapter(builder.build());
+    }
+
+    private static String firstNonBlank(String... candidates) {
+        for (String candidate : candidates) {
+            if (candidate != null && !candidate.isBlank()) {
+                return candidate.strip();
+            }
+        }
+        return null;
     }
 
     /** 确保 MySQL JDBC URL 显式声明 {@code serverTimezone=UTC}，保障关系型 DATETIME(3) 全链路 UTC 一致。 */

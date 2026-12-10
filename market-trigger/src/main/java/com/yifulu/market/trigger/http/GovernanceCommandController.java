@@ -52,7 +52,9 @@ public class GovernanceCommandController {
         if (!RequestContext.isPreflightVerified(servletRequest)) {
             rateLimiters.acquireUpload(actor.userId(), RequestContext.resolveClientIp(servletRequest));
         }
-        return CommandResponseMapper.from(evidence.upload(actor, idempotencyKey, request));
+        var uploaded = evidence.upload(actor, idempotencyKey, request);
+        String publicUrl = evidence.resolvePublicMediaUrl(uploaded, false).orElse(null);
+        return CommandResponseMapper.from(uploaded, publicUrl);
     }
 
     @CommandEndpoint("finance.reconcile")

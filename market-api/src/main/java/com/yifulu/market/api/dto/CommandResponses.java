@@ -294,7 +294,8 @@ public final class CommandResponses {
             String sha256,
             long sizeBytes,
             String purpose,
-            Instant createdAt) implements HttpData {}
+            Instant createdAt,
+            String publicUrl) implements HttpData {}
 
     public record Appointment(
             String id,

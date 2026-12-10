@@ -93,6 +93,7 @@ class OpenApiExportRunnerTest {
             "/api/resources/{view}/{id}",
             "/api/orders/{orderId}/aftersales-pools",
             "/api/order-media/{orderId}/{evidenceId}",
+            "/api/evidence/upload",
             "/api/evidence/{id}",
             "/api/wechat/notify/{accountKey}",
             "/api/wechat/simulator/pay",
@@ -236,15 +237,15 @@ class OpenApiExportRunnerTest {
             expectedCommandPaths.add("/api/commands/" + cmd.name());
         }
         assertEquals(77, expectedCommandPaths.size(), "9 个原生命令控制器必须注册 77 条写命令");
-        assertEquals(37, DEDICATED_API_PATHS.size(), "专用路由基线必须为 37 条");
+        assertEquals(38, DEDICATED_API_PATHS.size(), "专用路由基线必须为 38 条");
 
         Set<String> expectedAllPaths = new LinkedHashSet<>(expectedCommandPaths);
         expectedAllPaths.addAll(DEDICATED_API_PATHS);
-        assertEquals(114, expectedAllPaths.size(), "总路径基线必须为 114 条");
-        assertEquals(expectedAllPaths, actualPaths, "/v3/api-docs 扫描路径必须与 77 命令 + 37 专用 = 114 条路径完全一致");
+        assertEquals(115, expectedAllPaths.size(), "总路径基线必须为 115 条");
+        assertEquals(expectedAllPaths, actualPaths, "/v3/api-docs 扫描路径必须与 77 命令 + 38 专用 = 115 条路径完全一致");
 
         Set<String> commandEndpointPaths = resolveCommandEndpointPaths();
-        assertEquals(79, commandEndpointPaths.size(), "必须识别全部 79 条 @CommandEndpoint 端点");
+        assertEquals(80, commandEndpointPaths.size(), "必须识别全部 80 条 @CommandEndpoint 端点");
         assertTrue(commandEndpointPaths.containsAll(expectedCommandPaths),
                 "Spring MVC RequestMappingHandlerMapping 必须覆盖全部 77 条 /api/commands/* 端点");
 

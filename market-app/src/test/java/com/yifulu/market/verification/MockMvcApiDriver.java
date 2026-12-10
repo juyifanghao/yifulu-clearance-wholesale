@@ -140,7 +140,7 @@ public final class MockMvcApiDriver {
                 kernel, authorization, journal, runtime, TransactionalShipmentRecordingRepository::new);
         var afterSales = new AfterSalesCases(
                 kernel, authorization, journal, runtime, TransactionalPaymentReservationRepository::new);
-        var evidence = new EvidenceCases(kernel, authorization, runtime, rt.blobStore());
+        var evidence = new EvidenceCases(kernel, authorization, runtime, rt.objectStorage());
         var reconciliation = new ReconciliationCases(kernel, authorization, journal, runtime);
         var maintenance = new PlatformMaintenanceCases(authorization, runtime);
         var invoices = new InvoiceCases(kernel, authorization, journal, runtime);
@@ -366,7 +366,7 @@ public final class MockMvcApiDriver {
                         Optional.ofNullable(wechat),
                         Optional.ofNullable(wechatShipping),
                         Optional.ofNullable(logistics)),
-                new QueryResourceController(runtime, evidence, query),
+                new QueryResourceController(runtime, evidence, query, rateLimiters),
                 new WechatLogisticsController(
                         authorization,
                         runtime,

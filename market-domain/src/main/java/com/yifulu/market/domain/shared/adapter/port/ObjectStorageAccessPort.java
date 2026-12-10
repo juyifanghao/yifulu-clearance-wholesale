@@ -239,6 +239,16 @@ public interface ObjectStorageAccessPort {
      */
     PublicMediaUrl buildPublicMediaUrl(StorageVisibility visibility, String objectKey, boolean webp);
 
+    /**
+     * 是否支持直接向浏览器下发外部对象存储 URL（公有桶 CDN 链接 / 私有桶不超过 60 秒的预签名链接）。
+     *
+     * <p>外部 S3/OSS 适配器默认返回 {@code true}，下载端点直接返回公有 CDN URL 或 {@code 302} 预签名重定向而不将文件字节读入 JVM 堆；
+     * 仅未启用外部对象存储的本地单机/测试适配器返回 {@code false}，回退至本地受控字节流下载。
+     */
+    default boolean supportsExternalUrlDelivery() {
+        return true;
+    }
+
     /** 存储健康探活：需同时校验公有桶与私有桶可达。 */
     boolean healthy();
 }

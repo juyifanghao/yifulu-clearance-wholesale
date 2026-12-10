@@ -49,25 +49,6 @@ public final class S3ObjectKeyGuard {
         return requireNonEmptySuffix(objectKey, ownPrefix);
     }
 
-    /** 存量 {@code BlobPort.store(id, bytes)} 写入键规范化（保底强制归属私有敏感桶）。 */
-    public static String resolveLegacyBlobWriteKey(String id) {
-        if (id == null || id.isBlank() || id.length() > MAX_KEY_LENGTH - PRIVATE_PREFIX.length() - 4) {
-            throw new IllegalArgumentException("非法 Blob 标识");
-        }
-        validateSegment(id);
-        return PRIVATE_PREFIX + id + ".bin";
-    }
-
-    /** 存量 {@code BlobPort.read/deleteIfExists(key)} 键规范化（强制限制在私有敏感桶内）。 */
-    public static String resolveLegacyBlobAccessKey(String key) {
-        validateRawKey(key);
-        if (key.startsWith(PUBLIC_PREFIX)) {
-            throw new BusinessException(CommonErrorCode.FORBIDDEN);
-        }
-        String normalized = key.startsWith(PRIVATE_PREFIX) ? key : PRIVATE_PREFIX + key;
-        return requireNonEmptySuffix(normalized, PRIVATE_PREFIX);
-    }
-
     /** 对原始对象键执行字符白名单与路径段安全校验。 */
     public static void validateRawKey(String key) {
         if (key == null || key.isBlank() || key.length() > MAX_KEY_LENGTH) {

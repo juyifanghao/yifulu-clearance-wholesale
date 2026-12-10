@@ -826,6 +826,12 @@ public class ApiInputBoundaryMatrixTest {
                             true,
                             true,
                             DedicatedRequests.ReencryptPiiRequest.class));
+                    case "/api/evidence/upload" -> targets.add(new DedicatedPostTarget(
+                            path,
+                            Map.of("authorization", buyerBearer, "idempotency-key", f.key()),
+                            false,
+                            false,
+                            null));
                     case "/api/wechat/notify/{accountKey}" -> targets.add(new DedicatedPostTarget(
                             "/api/wechat/notify/mch_matrix",
                             Map.of(),

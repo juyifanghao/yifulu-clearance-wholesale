@@ -3,6 +3,7 @@ package com.yifulu.market.trigger.http;
 import com.yifulu.market.api.dto.ApiDataResponseDTO;
 import com.yifulu.market.api.dto.CartViewResponseDTO;
 import com.yifulu.market.api.dto.CommandReceiptResponseDTO;
+import com.yifulu.market.api.dto.CommandResponses;
 import com.yifulu.market.api.dto.DashboardResponseDTO;
 import com.yifulu.market.api.dto.HttpData;
 import com.yifulu.market.api.dto.IdentityMeResponseDTO;
@@ -12,13 +13,17 @@ import com.yifulu.market.cases.EvidenceCases;
 import com.yifulu.market.cases.QueryFacade;
 import com.yifulu.market.cases.ReadOnlyCaseRuntime;
 import com.yifulu.market.cases.ReadView;
+import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.trigger.ApiRateLimiters;
+import com.yifulu.market.trigger.CommandResponseMapper;
 import com.yifulu.market.trigger.ReadContracts;
 import com.yifulu.market.trigger.ReadModelMapper;
 import com.yifulu.market.trigger.SpecialResponseMapper;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
@@ -29,25 +34,35 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
-/** 已认证只读查询、看板、购物车、幂等回执、单资源读取、对账报表与受保护证据媒体下载原生强类型控制器（10 条端点）。 */
+/** 已认证只读查询、看板、购物车、幂等回执、单资源读取、对账报表与受保护证据上传/下载原生强类型控制器（11 条端点）。 */
 @RestController
 public class QueryResourceController {
+    private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
     private static final Set<String> NON_BUYER_SCOPES = Set.of("platform", "merchant", "supplier");
     private static final MediaType CSV_UTF8 = new MediaType("text", "csv", StandardCharsets.UTF_8);
     private static final MediaType JSON_UTF8 = new MediaType(MediaType.APPLICATION_JSON, StandardCharsets.UTF_8);
 
     private final EvidenceCases evidenceCases;
     private final QueryFacade queries;
+    private final ApiRateLimiters rateLimiters;
     private final ReadContracts reads;
 
     public QueryResourceController(
-            ReadOnlyCaseRuntime runtime, EvidenceCases evidenceCases, QueryFacade queries) {
+            ReadOnlyCaseRuntime runtime,
+            EvidenceCases evidenceCases,
+            QueryFacade queries,
+            ApiRateLimiters rateLimiters) {
         Objects.requireNonNull(runtime, "runtime");
         this.evidenceCases = Objects.requireNonNull(evidenceCases, "evidenceCases");
         this.queries = Objects.requireNonNull(queries, "queries");
+        this.rateLimiters = Objects.requireNonNull(rateLimiters, "rateLimiters");
         this.reads = new ReadContracts(runtime.codec());
     }
 
@@ -152,28 +167,46 @@ public class QueryResourceController {
         return ReadModelMapper.from(queries.afterSalesPools(actor, orderId));
     }
 
+    @CommandEndpoint("evidence.upload")
+    @PostMapping(value = "/api/evidence/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public CommandResponses.Evidence uploadEvidenceMultipart(
+            Actor actor,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestPart("file") MultipartFile file,
+            @RequestParam("purpose") String purpose,
+            HttpServletRequest servletRequest) throws IOException {
+        if (!RequestContext.isPreflightVerified(servletRequest)) {
+            rateLimiters.acquireUpload(actor.userId(), RequestContext.resolveClientIp(servletRequest));
+        }
+        if (file == null || file.getSize() <= 8 || file.getSize() > EvidenceCases.MAX_FILE_BYTES) {
+            throw new BusinessException(OperationsErrorCode.FILE_SIZE_LIMIT);
+        }
+        byte[] bytes = file.getBytes();
+        var uploaded = evidenceCases.uploadBinary(actor, idempotencyKey, purpose, file.getContentType(), bytes);
+        String publicUrl = evidenceCases.resolvePublicMediaUrl(uploaded, false).orElse(null);
+        return CommandResponseMapper.from(uploaded, publicUrl);
+    }
+
     @GetMapping("/api/order-media/{orderId}/{evidenceId}")
     public ResponseEntity<byte[]> orderMedia(
-            Actor actor, @PathVariable String orderId, @PathVariable String evidenceId) {
+            Actor actor,
+            @PathVariable String orderId,
+            @PathVariable String evidenceId,
+            HttpServletRequest request) {
         var file = evidenceCases.orderProductEvidence(actor, orderId, evidenceId);
-        return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(file.mediaType()))
-                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
-                .header("X-Content-Type-Options", "nosniff")
-                .body(evidenceCases.readBlob(file));
+        return EvidenceResponseRenderer.render(
+                evidenceCases.resolveAccess(file, EvidenceResponseRenderer.acceptsWebp(request)),
+                "private, no-store",
+                false);
     }
 
     @GetMapping("/api/evidence/{id}")
-    public ResponseEntity<byte[]> evidence(Actor actor, @PathVariable String id) {
+    public ResponseEntity<byte[]> evidence(Actor actor, @PathVariable String id, HttpServletRequest request) {
         var evidence = evidenceCases.authorizedEvidence(actor, id);
-        var builder = ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType(evidence.mediaType()))
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .header("X-Content-Type-Options", "nosniff");
-        if ("application/pdf".equals(evidence.mediaType())) {
-            builder.header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + evidence.id() + ".pdf\"");
-        }
-        return builder.body(evidenceCases.readBlob(evidence));
+        return EvidenceResponseRenderer.render(
+                evidenceCases.resolveAccess(evidence, EvidenceResponseRenderer.acceptsWebp(request)),
+                "no-store",
+                true);
     }
 
     private static Instant parseOptionalInstant(String raw) {

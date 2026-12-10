@@ -12,7 +12,7 @@ import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.operations.model.aggregate.Evidence;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.shared.InfraStoreProvider;
 import com.yifulu.market.domain.shared.Repository;
@@ -303,7 +303,7 @@ class EvidencePublicationIT {
         }
     }
 
-    private final class PublishedFileGate implements BlobPort {
+    private final class PublishedFileGate implements ObjectStorageAccessPort {
         private final LocalBlobStore delegate = new LocalBlobStore(files);
         private final CountDownLatch published = new CountDownLatch(1);
         private final CountDownLatch resume = new CountDownLatch(1);
@@ -319,8 +319,8 @@ class EvidencePublicationIT {
         }
 
         @Override
-        public String store(String id, byte[] bytes) {
-            storageKey = delegate.store(id, bytes);
+        public String putObject(StorageVisibility visibility, String logicalKey, byte[] bytes, String contentType) {
+            storageKey = delegate.putObject(visibility, logicalKey, bytes, contentType);
             published.countDown();
             try {
                 assertTrue(resume.await(30, TimeUnit.SECONDS), "Final upload transaction was never released");
@@ -332,13 +332,34 @@ class EvidencePublicationIT {
         }
 
         @Override
-        public byte[] read(String key) {
-            return delegate.read(key);
+        public byte[] getObject(StorageVisibility visibility, String objectKey) {
+            return delegate.getObject(visibility, objectKey);
         }
 
         @Override
-        public void deleteIfExists(String key) {
-            delegate.deleteIfExists(key);
+        public void deleteObjectIfExists(StorageVisibility visibility, String objectKey) {
+            delegate.deleteObjectIfExists(visibility, objectKey);
+        }
+
+        @Override
+        public PresignedDownloadUrl presignDownload(
+                StorageVisibility visibility, String objectKey, java.time.Duration ttl) {
+            return delegate.presignDownload(visibility, objectKey, ttl);
+        }
+
+        @Override
+        public PublicMediaUrl buildPublicMediaUrl(StorageVisibility visibility, String objectKey, boolean webp) {
+            return delegate.buildPublicMediaUrl(visibility, objectKey, webp);
+        }
+
+        @Override
+        public boolean supportsExternalUrlDelivery() {
+            return false;
+        }
+
+        @Override
+        public boolean healthy() {
+            return delegate.healthy();
         }
     }
 

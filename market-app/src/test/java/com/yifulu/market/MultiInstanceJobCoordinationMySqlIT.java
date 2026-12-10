@@ -37,8 +37,8 @@ import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;
 import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
 import com.yifulu.market.domain.payment.model.valobj.PaymentErrorCode;
 import com.yifulu.market.domain.shared.Repository;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
 import com.yifulu.market.domain.shared.adapter.port.DiagnosticLogPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
@@ -479,21 +479,44 @@ class MultiInstanceJobCoordinationMySqlIT {
         var fulfillment = new FulfillmentCases(support, TransactionalShipmentRecordingRepository::new);
         var afterSales = new AfterSalesCases(support, TransactionalPaymentReservationRepository::new);
         var blobs = new ConcurrentHashMap<String, byte[]>();
-        var evidence = new EvidenceCases(support, new BlobPort() {
+        var evidence = new EvidenceCases(support, new ObjectStorageAccessPort() {
             @Override
-            public String store(String id, byte[] content) {
-                blobs.put(id, content.clone());
-                return id;
+            public String putObject(
+                    StorageVisibility visibility, String logicalKey, byte[] content, String contentType) {
+                String key = (visibility.isPublic() ? "public/media/" : "private/sensitive/") + logicalKey;
+                blobs.put(key, content.clone());
+                return key;
             }
 
             @Override
-            public byte[] read(String key) {
+            public byte[] getObject(StorageVisibility visibility, String key) {
                 return blobs.getOrDefault(key, new byte[0]).clone();
             }
 
             @Override
-            public void deleteIfExists(String key) {
+            public void deleteObjectIfExists(StorageVisibility visibility, String key) {
                 blobs.remove(key);
+            }
+
+            @Override
+            public PresignedDownloadUrl presignDownload(
+                    StorageVisibility visibility, String objectKey, Duration ttl) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public PublicMediaUrl buildPublicMediaUrl(StorageVisibility visibility, String objectKey, boolean webp) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public boolean supportsExternalUrlDelivery() {
+                return false;
+            }
+
+            @Override
+            public boolean healthy() {
+                return true;
             }
         });
         var wechatShipping = new WechatShippingSyncCases(support, shippingPort);

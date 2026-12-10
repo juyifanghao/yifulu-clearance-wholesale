@@ -11,9 +11,10 @@ import com.yifulu.market.app.storage.LocalS3SimulatorServer.MutableClock;
 import com.yifulu.market.app.storage.LocalS3SimulatorServer.StoredObject;
 import com.yifulu.market.domain.operations.model.valobj.EvidencePurpose;
 import com.yifulu.market.domain.operations.model.valobj.OperationsErrorCode;
-import com.yifulu.market.domain.shared.adapter.port.BlobPort;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort.PresignedDownloadUrl;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort.PublicMediaUrl;
+import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort.StorageObjectPurpose;
 import com.yifulu.market.domain.shared.adapter.port.ObjectStorageAccessPort.StorageVisibility;
 import com.yifulu.market.infrastructure.storage.s3.S3ObjectStorageAdapter;
 import com.yifulu.market.infrastructure.storage.s3.S3StorageConfig;
@@ -34,7 +35,7 @@ import org.junit.jupiter.api.Test;
  * 端口 18105 本地真实 HTTP S3 协议仿真服务端端到端集成测试。
  *
  * <p>验证真实 {@link HttpClient} 与独立 SigV4 验签服务端之间的 PUT/GET/DELETE/HEAD 往返、
- * 公私分桶物理隔离、60 秒预签名 URL 真实下载与篡改/过期 403 拒绝、{@link BlobPort} 私有桶保底兼容，
+ * 公私分桶物理隔离、60 秒预签名 URL 真实下载与篡改/过期 403 拒绝、{@link ObjectStorageAccessPort} 按用途路由，
  * 以及公有 CDN + WebP 链接生成。
  */
 class S3ObjectStorageIntegrationTest {
@@ -196,29 +197,33 @@ class S3ObjectStorageIntegrationTest {
     }
 
     @Test
-    void blobPortCompatibilityRoutesAllWritesToPrivateBucket() {
-        BlobPort blobPort = adapter;
-        String blobId = "file_0123456789abcdef0123456789abcdef";
-        byte[] payload = "LEGACY-EVIDENCE-BLOB-CONTENT".getBytes(StandardCharsets.UTF_8);
+    void objectStorageAccessPortRoutesByPurposeAndEnforcesPrefixGuards() {
+        ObjectStorageAccessPort port = adapter;
+        assertTrue(port.supportsExternalUrlDelivery());
+        String blobId = "file_0123456789abcdef0123456789abcdef.png";
+        byte[] payload = "SENSITIVE-EVIDENCE-BLOB-CONTENT".getBytes(StandardCharsets.UTF_8);
 
-        String storedKey = blobPort.store(blobId, payload);
-        assertEquals("private/sensitive/" + blobId + ".bin", storedKey);
+        String storedKey = port.putForPurpose(StorageObjectPurpose.PAYMENT, blobId, payload, "image/png");
+        assertEquals("private/sensitive/" + blobId, storedKey);
         assertTrue(server.containsObject(PRIVATE_BUCKET, storedKey));
         assertFalse(server.containsObject(PUBLIC_BUCKET, storedKey));
-
-        // 同时支持完整前缀键与历史裸键读取
-        assertArrayEquals(payload, blobPort.read(storedKey));
-        assertArrayEquals(payload, blobPort.read(blobId + ".bin"));
+        assertArrayEquals(payload, port.getObject(StorageVisibility.PRIVATE_SENSITIVE, storedKey));
 
         // 幂等删除与删后 404
-        blobPort.deleteIfExists(storedKey);
-        blobPort.deleteIfExists(storedKey);
-        BusinessException afterDelete = assertThrows(BusinessException.class, () -> blobPort.read(storedKey));
+        port.deleteObjectIfExists(StorageVisibility.PRIVATE_SENSITIVE, storedKey);
+        port.deleteObjectIfExists(StorageVisibility.PRIVATE_SENSITIVE, storedKey);
+        BusinessException afterDelete = assertThrows(
+                BusinessException.class,
+                () -> port.getObject(StorageVisibility.PRIVATE_SENSITIVE, storedKey));
         assertEquals(CommonErrorCode.NOT_FOUND.code(), afterDelete.code());
 
-        // 历史 BlobPort 路径同样拦截公有前缀越权与路径穿越
-        assertThrows(BusinessException.class, () -> blobPort.read("public/media/goods/sku-1.jpg"));
-        assertThrows(IllegalArgumentException.class, () -> blobPort.store("../escape", payload));
+        // 拦截跨前缀越权与路径穿越
+        assertThrows(
+                BusinessException.class,
+                () -> port.getObject(StorageVisibility.PRIVATE_SENSITIVE, "public/media/goods/sku-1.jpg"));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> port.putForPurpose(StorageObjectPurpose.PAYMENT, "../escape.png", payload, "image/png"));
     }
 
     @Test
