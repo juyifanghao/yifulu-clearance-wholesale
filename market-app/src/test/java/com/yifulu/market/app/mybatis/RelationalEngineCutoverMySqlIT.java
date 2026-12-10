@@ -547,7 +547,7 @@ class RelationalEngineCutoverMySqlIT {
                     buyerUserId,
                     LocalDateTime.ofInstant(explainNow.minusSeconds(3600), ZoneOffset.UTC),
                     LocalDateTime.ofInstant(explainNow.plusSeconds(3600), ZoneOffset.UTC));
-            assertEquals(57, explainReport.statements().size(), "全部 57 条引擎新增与批量水合/下推语句必须逐一通过 EXPLAIN 门禁");
+            assertEquals(59, explainReport.statements().size(), "全部 59 条引擎新增与批量水合/下推语句必须逐一通过 EXPLAIN 门禁");
             assertPendingShipmentsExplainPlans(explainReport);
         }
     }
