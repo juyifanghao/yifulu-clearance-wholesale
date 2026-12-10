@@ -16,7 +16,7 @@ import com.yifulu.market.app.RuntimeWiring;
 import com.yifulu.market.app.spring.MarketFlywayMigrator;
 import com.yifulu.market.app.spring.RelationalEngineFactory;
 import com.yifulu.market.verification.MockMvcApiDriver;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.merchant.model.aggregate.Merchant;

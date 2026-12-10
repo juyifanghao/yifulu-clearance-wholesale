@@ -2,7 +2,7 @@ package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.fulfillment.CorrectTrackingRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.WechatShippingRetryRequestDTO;
-import com.yifulu.market.cases.WechatShippingSyncCases;
+import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;
 import com.yifulu.market.domain.fulfillment.model.aggregate.WechatShippingSync;
 import java.util.ArrayList;

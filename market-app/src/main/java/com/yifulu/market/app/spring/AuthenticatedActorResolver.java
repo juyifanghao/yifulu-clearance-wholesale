@@ -1,6 +1,6 @@
 package com.yifulu.market.app.spring;
 
-import com.yifulu.market.cases.IdentityCases;
+import com.yifulu.market.cases.identity.IdentityCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.http.RequestContext;
 import jakarta.servlet.http.HttpServletRequest;

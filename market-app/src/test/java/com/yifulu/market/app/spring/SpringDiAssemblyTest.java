@@ -9,35 +9,44 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.cases.ActorAuthorization;
-import com.yifulu.market.cases.AfterSalesCases;
-import com.yifulu.market.cases.AppointmentCases;
-import com.yifulu.market.cases.AuthorizationCases;
-import com.yifulu.market.cases.CartCases;
-import com.yifulu.market.cases.CaseRuntime;
-import com.yifulu.market.cases.CheckoutCases;
-import com.yifulu.market.cases.CommandKernel;
-import com.yifulu.market.cases.DefaultActorAuthorization;
-import com.yifulu.market.cases.DefaultCaseRuntime;
-import com.yifulu.market.cases.DefaultCommandKernel;
-import com.yifulu.market.cases.DefaultEventJournal;
-import com.yifulu.market.cases.EventJournal;
-import com.yifulu.market.cases.EvidenceCases;
-import com.yifulu.market.cases.FulfillmentCases;
-import com.yifulu.market.cases.IdentityCases;
-import com.yifulu.market.cases.InventoryCases;
-import com.yifulu.market.cases.InvoiceCases;
-import com.yifulu.market.cases.ListingLifecycleCases;
-import com.yifulu.market.cases.LogisticsQueryCases;
-import com.yifulu.market.cases.MerchantOnboardingCases;
-import com.yifulu.market.cases.PaymentCases;
-import com.yifulu.market.cases.PlatformMaintenanceCases;
-import com.yifulu.market.cases.QueryFacade;
-import com.yifulu.market.cases.QuotationCases;
-import com.yifulu.market.cases.ReconciliationCases;
-import com.yifulu.market.cases.ReliabilityJobs;
-import com.yifulu.market.cases.SupplierCases;
-import com.yifulu.market.cases.WechatShippingSyncCases;
+import com.yifulu.market.cases.aftersales.AfterSalesCases;
+import com.yifulu.market.cases.cart.CartCases;
+import com.yifulu.market.cases.catalog.CatalogQueryService;
+import com.yifulu.market.cases.catalog.InventoryCases;
+import com.yifulu.market.cases.catalog.ListingLifecycleCases;
+import com.yifulu.market.cases.commerce.AppointmentCases;
+import com.yifulu.market.cases.commerce.CheckoutCases;
+import com.yifulu.market.cases.commerce.QuotationCases;
+import com.yifulu.market.cases.fulfillment.FulfillmentCases;
+import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
+import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
+import com.yifulu.market.cases.identity.AccessPolicy;
+import com.yifulu.market.cases.identity.ActorAuthorization;
+import com.yifulu.market.cases.identity.AuthorizationCases;
+import com.yifulu.market.cases.identity.DefaultActorAuthorization;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.identity.IdentityQueryService;
+import com.yifulu.market.cases.identity.ReadAccessPolicy;
+import com.yifulu.market.cases.invoice.InvoiceCases;
+import com.yifulu.market.cases.merchant.MerchantOnboardingCases;
+import com.yifulu.market.cases.merchant.SupplierCases;
+import com.yifulu.market.cases.merchant.SupplierReconciliationQueryService;
+import com.yifulu.market.cases.operations.CommandReceiptQueryService;
+import com.yifulu.market.cases.operations.DashboardQueryService;
+import com.yifulu.market.cases.operations.EvidenceCases;
+import com.yifulu.market.cases.operations.PlatformMaintenanceCases;
+import com.yifulu.market.cases.operations.QueryFacade;
+import com.yifulu.market.cases.operations.ReliabilityJobs;
+import com.yifulu.market.cases.operations.ResourceQueryService;
+import com.yifulu.market.cases.payment.PaymentCases;
+import com.yifulu.market.cases.payment.ReconciliationCases;
+import com.yifulu.market.cases.payment.WechatPaymentCases;
+import com.yifulu.market.cases.shared.CaseRuntime;
+import com.yifulu.market.cases.shared.CommandKernel;
+import com.yifulu.market.cases.shared.DefaultCaseRuntime;
+import com.yifulu.market.cases.shared.DefaultCommandKernel;
+import com.yifulu.market.cases.shared.DefaultEventJournal;
+import com.yifulu.market.cases.shared.EventJournal;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
@@ -169,14 +178,29 @@ class SpringDiAssemblyTest {
                     WechatShippingSyncCases.class,
                     LogisticsQueryCases.class,
                     PlatformMaintenanceCases.class,
+                    AccessPolicy.class,
+                    ReadAccessPolicy.class,
+                    IdentityQueryService.class,
+                    CatalogQueryService.class,
+                    DashboardQueryService.class,
+                    ResourceQueryService.class,
+                    SupplierReconciliationQueryService.class,
+                    CommandReceiptQueryService.class,
+                    WechatPaymentCases.class,
                     QueryFacade.class,
                     ReliabilityJobs.class,
+                    RetryOnDeadlockAdvisor.class,
+                    IdempotentCommandAdvisor.class,
                     ApiRateLimiters.class,
                     MarketHealthMonitor.class,
                     HealthProbe.class,
                     MarketConfiguration.JobRunner.class)) {
                 assertNotNull(ctx.getBean(beanType), "Missing Spring bean: " + beanType.getSimpleName());
             }
+
+            assertFalse(ctx.getBean(WechatPaymentCases.class).enabled(),
+                    "WechatPaymentCases must report disabled when WECHAT_PAY_ENABLED=false and simulator=false");
+            assertFalse(ctx.containsBean("marketUseCaseConfig"), "Retired MarketUseCaseConfig bean must not exist");
 
             MarketHealthMonitor healthMonitor = ctx.getBean(MarketHealthMonitor.class);
             assertSame(healthMonitor, ctx.getBean(HealthProbe.class));
@@ -282,7 +306,6 @@ class SpringDiAssemblyTest {
                 MarketConfiguration.class,
                 MarketPersistenceConfig.class,
                 MarketExternalPortsConfig.class,
-                MarketUseCaseConfig.class,
                 MemoryUowOverrideConfig.class);
         try {
             ctx.refresh();

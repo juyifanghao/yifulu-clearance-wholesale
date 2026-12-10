@@ -1,4 +1,7 @@
 package com.yifulu.market.verification;
+import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
@@ -31,7 +34,6 @@ import com.yifulu.market.api.dto.payment.RefundConfirmRequestDTO;
 import com.yifulu.market.api.dto.payment.RefundReferenceRequestDTO;
 import com.yifulu.market.api.dto.payment.SimulatedPaymentRequestDTO;
 import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
-import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.fulfillment.model.aggregate.Shipment;
 import com.yifulu.market.domain.payment.model.aggregate.PaymentOrder;

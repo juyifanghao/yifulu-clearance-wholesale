@@ -149,6 +149,10 @@ public final class WechatV3Gateway implements WechatPayPort {
             }
         };
     }
+    @Override
+    public boolean enabled() {
+        return !accounts.isEmpty();
+    }
     public boolean configured(String merchant, String payee) {
         return accounts.values().stream()
                 .anyMatch(x -> x.spec().merchantId().equals(merchant) && x.spec().payeeRef().equals(payee));

@@ -2,7 +2,7 @@ package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.fulfillment.WaybillIssueRequestDTO;
 import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
-import com.yifulu.market.cases.LogisticsQueryCases;
+import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.BusinessException;

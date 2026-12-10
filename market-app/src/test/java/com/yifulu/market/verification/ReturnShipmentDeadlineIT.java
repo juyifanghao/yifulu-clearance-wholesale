@@ -3,7 +3,7 @@ package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.ReceiveRequestDTO;
-import com.yifulu.market.cases.ReliabilityJobs;
+import com.yifulu.market.cases.operations.ReliabilityJobs;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.time.Duration;

@@ -27,10 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.cases.Commands;
-import com.yifulu.market.cases.PaymentCases;
-import com.yifulu.market.cases.ReliabilityJobs;
-import com.yifulu.market.cases.WechatPaymentCases;
+import com.yifulu.market.cases.shared.Commands;
+import com.yifulu.market.cases.payment.PaymentCases;
+import com.yifulu.market.cases.operations.ReliabilityJobs;
+import com.yifulu.market.cases.payment.WechatPaymentCases;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;

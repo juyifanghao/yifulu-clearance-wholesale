@@ -27,9 +27,9 @@ import com.yifulu.market.api.dto.trade.AppointmentCreateRequestDTO;
 import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
 import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
 import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
-import com.yifulu.market.cases.CaseErrorCodeBootstrap;
-import com.yifulu.market.cases.Commands;
-import com.yifulu.market.cases.LogisticsQueryCases;
+import com.yifulu.market.cases.shared.CaseErrorCodeBootstrap;
+import com.yifulu.market.cases.shared.Commands;
+import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
@@ -573,7 +573,7 @@ public class ApiInputBoundaryMatrixTest {
                     lastInternalError = cause;
                 }
             };
-            var routerSupport = new com.yifulu.market.cases.CaseSupport(
+            var routerSupport = new com.yifulu.market.cases.shared.CaseSupport(
                     f.db, f.json, f.s.security, f.time, f.s.settings, capturingLog);
             this.api = MockMvcApiDriver.builder(f)
                     .withCaseSupport(routerSupport)

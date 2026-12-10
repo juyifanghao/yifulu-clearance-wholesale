@@ -1,5 +1,14 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.cases.cart.CartViewProjector;
+import com.yifulu.market.cases.catalog.CatalogDetailHydrator;
+import com.yifulu.market.cases.catalog.CatalogItemView;
+import com.yifulu.market.cases.catalog.CatalogQueryService;
+import com.yifulu.market.cases.identity.ReadAccessPolicy;
+import com.yifulu.market.cases.operations.ResourceMaskingPolicy;
+import com.yifulu.market.cases.operations.ResourceQueryService;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.fulfillment.model.aggregate.FulfillmentDispatch;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;

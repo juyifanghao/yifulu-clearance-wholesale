@@ -1,5 +1,8 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.cases.fulfillment.FulfillmentCases;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.api.dto.fulfillment.AttributeHistoricalRefundRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
 import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;

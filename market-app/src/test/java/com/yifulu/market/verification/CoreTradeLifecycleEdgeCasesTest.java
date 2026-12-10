@@ -43,10 +43,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.cases.CaseSupport;
-import com.yifulu.market.cases.Commands;
-import com.yifulu.market.cases.ReconciliationCases;
-import com.yifulu.market.cases.Settings;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.Commands;
+import com.yifulu.market.cases.payment.ReconciliationCases;
+import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;

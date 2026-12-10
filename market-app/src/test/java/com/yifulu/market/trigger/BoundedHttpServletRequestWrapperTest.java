@@ -7,8 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.cases.CommandExecutionOutcome;
-import com.yifulu.market.cases.TxOutcome;
+import com.yifulu.market.cases.shared.CommandExecutionOutcome;
+import com.yifulu.market.cases.shared.TxOutcome;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.http.BoundedHttpServletRequestWrapper;
 import com.yifulu.market.trigger.http.RequestContext;

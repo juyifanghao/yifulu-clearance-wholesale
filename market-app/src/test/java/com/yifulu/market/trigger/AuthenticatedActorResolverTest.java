@@ -7,10 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yifulu.market.app.spring.AuthenticatedActorResolver;
-import com.yifulu.market.cases.AuthorizationCases;
-import com.yifulu.market.cases.CaseSupport;
-import com.yifulu.market.cases.IdentityCases;
-import com.yifulu.market.cases.Settings;
+import com.yifulu.market.cases.identity.AuthorizationCases;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.infrastructure.json.StrictJacksonJsonCodec;
 import com.yifulu.market.infrastructure.persistence.MemoryUnitOfWork;

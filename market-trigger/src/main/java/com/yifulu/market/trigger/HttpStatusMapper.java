@@ -1,6 +1,6 @@
 package com.yifulu.market.trigger;
 
-import com.yifulu.market.cases.CaseErrorCodeBootstrap;
+import com.yifulu.market.cases.shared.CaseErrorCodeBootstrap;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.ErrorCategory;
 import com.yifulu.market.types.ErrorCode;

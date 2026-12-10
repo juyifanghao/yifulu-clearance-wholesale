@@ -1,5 +1,5 @@
 package com.yifulu.market.verification;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
 import java.util.*;
 import org.junit.jupiter.api.Test;

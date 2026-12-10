@@ -1,7 +1,7 @@
 package com.yifulu.market.verification;
 import com.yifulu.market.api.dto.identity.RoleBindingChangeRequestDTO;
 import com.yifulu.market.api.dto.payment.ReconcileRequestDTO;
-import com.yifulu.market.cases.ReadView;
+import com.yifulu.market.cases.operations.ReadView;
 import com.yifulu.market.domain.identity.model.valobj.Role;
 import java.util.*;
 import org.junit.jupiter.api.Test;

@@ -5,10 +5,10 @@ import jakarta.validation.Valid;
 import com.yifulu.market.api.dto.operations.AdminJobRunResponseDTO;
 import com.yifulu.market.api.dto.operations.PiiEncryptionStatusResponseDTO;
 import com.yifulu.market.api.dto.operations.ReencryptPiiResponseDTO;
-import com.yifulu.market.cases.PlatformMaintenanceCases;
-import com.yifulu.market.cases.ReliabilityJobs;
-import com.yifulu.market.cases.WechatPaymentCases;
-import com.yifulu.market.cases.WechatShippingSyncCases;
+import com.yifulu.market.cases.operations.PlatformMaintenanceCases;
+import com.yifulu.market.cases.operations.ReliabilityJobs;
+import com.yifulu.market.cases.payment.WechatPaymentCases;
+import com.yifulu.market.cases.fulfillment.WechatShippingSyncCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.SpecialResponseMapper;
 import java.util.Map;
@@ -47,7 +47,7 @@ public class PlatformOpsController {
         var result = new PlatformMaintenanceCases.AdminJobRunResult(
                 jobs.expire(),
                 jobs.dispatch(),
-                wechat != null
+                wechat != null && wechat.enabled()
                         ? wechat.sweep()
                         : Map.of("checked", 0, "failures", 0, "abnormalRefunds", 0),
                 wechatShipping != null

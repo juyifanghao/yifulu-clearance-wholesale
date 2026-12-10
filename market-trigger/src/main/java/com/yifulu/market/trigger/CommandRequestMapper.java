@@ -15,7 +15,7 @@ import com.yifulu.market.api.dto.trade.DeliveryRequestDTO;
 import com.yifulu.market.api.dto.trade.PlaceOrderRequestDTO;
 import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
 import com.yifulu.market.api.dto.trade.SelectionRequestDTO;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.catalog.model.valobj.Disclosure;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;

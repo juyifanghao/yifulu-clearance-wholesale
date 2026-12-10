@@ -58,12 +58,13 @@ class BuyerTradeResponseTest {
         assertEquals("fixture-supplier", financeLine.supplierId());
         assertEquals("fixture-sku", financeLine.supplierSkuCode());
         assertEquals(125L, financeLine.supplierCostCents());
-        var afterSales = new com.yifulu.market.cases.ReadPage(List.of(Map.of("_order", restoredOrder)), "next");
-        var shape = reads.row(com.yifulu.market.cases.ReadView.AFTER_SALES, true, true);
+        var afterSales = new com.yifulu.market.cases.operations.ReadPage(List.of(Map.of("_order", restoredOrder)),
+                "next");
+        var shape = reads.row(com.yifulu.market.cases.operations.ReadView.AFTER_SALES, true, true);
         var buyerPage = (Map<?, ?>) ReadContracts.pageWith(shape).apply(afterSales);
         assertEquals("next", buyerPage.get("nextCursor"));
         var terminalPage = (Map<?, ?>) ReadContracts.pageWith(shape)
-                .apply(new com.yifulu.market.cases.ReadPage(List.of(), null));
+                .apply(new com.yifulu.market.cases.operations.ReadPage(List.of(), null));
         assertEquals(Set.of("items", "nextCursor"), terminalPage.keySet());
         assertTrue(terminalPage.containsKey("nextCursor"));
         assertNull(terminalPage.get("nextCursor"));

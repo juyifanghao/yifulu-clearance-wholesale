@@ -1,5 +1,11 @@
 package com.yifulu.market.cases;
 
+import com.yifulu.market.cases.shared.CaseErrorCodeBootstrap;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.CommandExecutionOutcome;
+import com.yifulu.market.cases.shared.DefaultCommandKernel;
+import com.yifulu.market.cases.shared.KernelOutcomeScope;
+import com.yifulu.market.cases.shared.TxOutcome;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;

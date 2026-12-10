@@ -2,7 +2,7 @@ package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.catalog.ListingReviewRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;
 import com.yifulu.market.domain.inventory.model.aggregate.StockReservation;

@@ -4,7 +4,7 @@ import com.yifulu.market.api.dto.fulfillment.PickupLookupRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.PickupRequestDTO;
 import com.yifulu.market.api.dto.fulfillment.ShipRequestDTO;
 import com.yifulu.market.api.dto.merchant.MemberChangeRequestDTO;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;

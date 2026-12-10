@@ -10,7 +10,7 @@ import com.yifulu.market.api.dto.merchant.SupplierStateChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierUpdateRequestDTO;
 import com.yifulu.market.api.dto.payment.InvoiceProfileDeleteRequestDTO;
 import com.yifulu.market.api.dto.payment.InvoiceProfileSaveRequestDTO;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.identity.model.aggregate.Session;
 import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.merchant.model.aggregate.Supplier;

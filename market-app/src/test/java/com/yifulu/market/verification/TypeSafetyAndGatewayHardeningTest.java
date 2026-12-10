@@ -1,12 +1,23 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.cases.aftersales.AfterSalesCases;
+import com.yifulu.market.cases.identity.AuthorizationCases;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.merchant.MerchantOnboardingCases;
+import com.yifulu.market.cases.merchant.SupplierCases;
+import com.yifulu.market.cases.operations.QueryFacade;
+import com.yifulu.market.cases.payment.PaymentCases;
+import com.yifulu.market.cases.payment.WechatPaymentCases;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.Commands;
+import com.yifulu.market.cases.shared.DefaultCaseRuntime;
+import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
 import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.MerchantApplyRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierCreateRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierStateChangeRequestDTO;
 import com.yifulu.market.app.RuntimeWiring;
-import com.yifulu.market.cases.*;
 import com.yifulu.market.domain.fulfillment.adapter.port.LogisticsTrackingPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WaybillPort;
 import com.yifulu.market.domain.fulfillment.adapter.port.WechatShippingPort;

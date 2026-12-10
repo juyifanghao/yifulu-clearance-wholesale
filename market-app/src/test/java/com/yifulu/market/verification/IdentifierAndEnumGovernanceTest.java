@@ -1,8 +1,8 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.cases.CaseSupport;
-import com.yifulu.market.cases.CommandId;
-import com.yifulu.market.cases.JobLeaseCoordinator;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.CommandId;
+import com.yifulu.market.cases.shared.JobLeaseCoordinator;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesErrorCode;
 import com.yifulu.market.domain.aftersales.model.valobj.AfterSalesReturnDisposition;
 import com.yifulu.market.domain.aftersales.model.valobj.RefundSourcePool;
@@ -238,20 +238,21 @@ class IdentifierAndEnumGovernanceTest {
         }
 
         List<String> cleanedRoleFiles = List.of(
-                "market-case/src/main/java/com/yifulu/market/cases/AccessPolicy.java",
-                "market-case/src/main/java/com/yifulu/market/cases/AuthorizationCases.java",
-                "market-case/src/main/java/com/yifulu/market/cases/IdentityCases.java",
-                "market-case/src/main/java/com/yifulu/market/cases/MerchantOnboardingCases.java",
-                "market-case/src/main/java/com/yifulu/market/cases/PlatformMaintenanceCases.java",
-                "market-case/src/main/java/com/yifulu/market/cases/ReadAccessPolicy.java",
-                "market-case/src/main/java/com/yifulu/market/cases/ResourceMaskingPolicy.java");
+                "market-case/src/main/java/com/yifulu/market/cases/identity/AccessPolicy.java",
+                "market-case/src/main/java/com/yifulu/market/cases/identity/AuthorizationCases.java",
+                "market-case/src/main/java/com/yifulu/market/cases/identity/IdentityCases.java",
+                "market-case/src/main/java/com/yifulu/market/cases/merchant/MerchantOnboardingCases.java",
+                "market-case/src/main/java/com/yifulu/market/cases/operations/PlatformMaintenanceCases.java",
+                "market-case/src/main/java/com/yifulu/market/cases/identity/ReadAccessPolicy.java",
+                "market-case/src/main/java/com/yifulu/market/cases/operations/ResourceMaskingPolicy.java");
         for (String relPath : cleanedRoleFiles) {
             String clean = stripComments(Files.readString(repoRoot.resolve(relPath)));
             assertFalse(clean.contains("\"ADMIN\""), relPath + " must use PermissionCatalog.ROLE_ADMIN");
         }
 
         String invoiceBindings = stripComments(Files.readString(
-                repoRoot.resolve("market-case/src/main/java/com/yifulu/market/cases/InvoiceDocumentBindings.java")));
+                repoRoot.resolve(
+                        "market-case/src/main/java/com/yifulu/market/cases/invoice/InvoiceDocumentBindings.java")));
         assertFalse(invoiceBindings.contains("\"IssueInvoice\""),
                 "InvoiceDocumentBindings must use CommandId.INVOICE_ISSUE.receiptAction()");
         assertFalse(invoiceBindings.contains("\"MarkInvoiceRedFlushed\""),

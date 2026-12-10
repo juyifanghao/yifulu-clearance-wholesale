@@ -1,6 +1,6 @@
 package com.yifulu.market.trigger.http;
 
-import com.yifulu.market.cases.CommandExecutionOutcome;
+import com.yifulu.market.cases.shared.CommandExecutionOutcome;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.CommonErrorCode;

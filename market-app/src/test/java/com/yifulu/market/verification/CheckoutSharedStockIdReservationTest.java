@@ -1,8 +1,8 @@
 package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.trade.OrderIdRequestDTO;
-import com.yifulu.market.cases.CheckoutCases;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.commerce.CheckoutCases;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.inventory.adapter.repository.CheckoutStockRepository;
 import com.yifulu.market.domain.inventory.model.aggregate.InventoryItem;

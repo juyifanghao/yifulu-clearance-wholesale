@@ -19,8 +19,8 @@ import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
-import com.yifulu.market.cases.DefaultCommandKernel;
-import com.yifulu.market.cases.LogisticsQueryCases;
+import com.yifulu.market.cases.shared.DefaultCommandKernel;
+import com.yifulu.market.cases.fulfillment.LogisticsQueryCases;
 import com.yifulu.market.domain.cart.model.aggregate.Cart;
 import com.yifulu.market.domain.operations.model.aggregate.CommandReceipt;
 import com.yifulu.market.domain.shared.Aggregate;
@@ -46,14 +46,14 @@ import org.junit.jupiter.api.Test;
 @AnalyzeClasses(packages = "com.yifulu.market", importOptions = ImportOption.DoNotIncludeTests.class)
 class CodeHygieneArchitectureTest {
     /** Single-transaction authoritative CommandKernel implementation allowed to persist CommandReceipt. */
-    private static final String AUTHORITATIVE_RECEIPT_KERNEL_CLASS = "com.yifulu.market.cases.DefaultCommandKernel";
+    private static final String AUTHORITATIVE_RECEIPT_KERNEL_CLASS = "com.yifulu.market.cases.shared.DefaultCommandKernel";
 
     /**
      * Documented two-phase intent->external-carrier->fact receipt protocol (WaybillPending -> WaybillResult).
      * Scoped strictly to LogisticsQueryCases.issueWaybill (and its synthetic lambdas), never arbitrary methods.
      */
     private static final Map<String, String> TWO_PHASE_RECEIPT_METHOD_ALLOWLIST = Map.of(
-            "com.yifulu.market.cases.LogisticsQueryCases", "issueWaybill");
+            "com.yifulu.market.cases.fulfillment.LogisticsQueryCases", "issueWaybill");
 
     /** Forbidden caller-identity field names on HTTP request DTOs (acting identity comes solely from Bearer Session). */
     private static final Set<String> FORBIDDEN_REQUEST_IDENTITY_FIELDS = Set.of(

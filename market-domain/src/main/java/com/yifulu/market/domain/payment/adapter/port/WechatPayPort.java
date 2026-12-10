@@ -3,6 +3,9 @@ import java.time.Instant;
 import java.util.Map;
 /** 微信接入端口。只有经过签名校验和账户匹配的事实能进入用例；密钥不进入领域对象。 */
 public interface WechatPayPort {
+    default boolean enabled() {
+        return true;
+    }
     boolean configured(String merchantId, String payeeRef);
     record PayRequest(String merchantId, String payeeRef, String outTradeNo, long amountCents, String openId,
             String description, Instant expiresAt) {}

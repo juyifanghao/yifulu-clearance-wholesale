@@ -14,7 +14,7 @@ import com.yifulu.market.api.dto.merchant.MerchantSellerTypeChangeRequestDTO;
 import com.yifulu.market.api.dto.operations.DashboardResponseDTO;
 import com.yifulu.market.api.dto.operations.HealthResponseDTO;
 import com.yifulu.market.api.dto.trade.PreviewRequestDTO;
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.types.BusinessException;
 import com.yifulu.market.types.Codec;
 import com.yifulu.market.types.ErrorCodeRegistry;

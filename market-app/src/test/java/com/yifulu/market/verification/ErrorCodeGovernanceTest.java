@@ -1,7 +1,7 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.cases.CaseErrorCodeBootstrap;
-import com.yifulu.market.cases.CaseSupport;
+import com.yifulu.market.cases.shared.CaseErrorCodeBootstrap;
+import com.yifulu.market.cases.shared.CaseSupport;
 import com.yifulu.market.domain.fulfillment.model.valobj.FulfillmentErrorCode;
 import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
 import com.yifulu.market.domain.inventory.model.valobj.InventoryErrorCode;

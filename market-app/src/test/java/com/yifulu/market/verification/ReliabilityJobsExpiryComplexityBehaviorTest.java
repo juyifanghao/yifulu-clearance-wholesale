@@ -2,7 +2,7 @@ package com.yifulu.market.verification;
 
 import com.yifulu.market.api.dto.payment.PaymentCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.VoucherSubmitRequestDTO;
-import com.yifulu.market.cases.Settings;
+import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogReadRepository;
 import com.yifulu.market.domain.catalog.adapter.repository.CatalogUnitOfWork;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 锁定 {@link com.yifulu.market.cases.ReliabilityJobs#expire()} 的全部订单超时分支、锁获取顺序与单单异常隔离：
+ * 锁定 {@link com.yifulu.market.cases.operations.ReliabilityJobs#expire()} 的全部订单超时分支、锁获取顺序与单单异常隔离：
  * 1) 无支付单 / TEST 待支付（非 live）/ 银行转账无回单 → 关支付单并取消释放库存；
  * 2) 银行转账已传回单 / 微信待支付 → 进入 CLOSING 并发 ORDER_CLOSE_REQUESTED，不提前释放库存，二次扫描保持 CLOSING；
  * 3) 锁序严格保持 TradeOrder -> PaymentOrder；单笔异常不影响同批其余超时订单处理。

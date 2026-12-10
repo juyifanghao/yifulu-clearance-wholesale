@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yifulu.market.cases.Commands;
+import com.yifulu.market.cases.shared.Commands;
 import com.yifulu.market.domain.catalog.model.aggregate.Listing;
 import com.yifulu.market.domain.shared.Repository;
 import com.yifulu.market.domain.shared.model.valobj.DeliveryMethod;
@@ -24,7 +24,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
- * {@link com.yifulu.market.cases.SupplierReconciliationQueryService} 行为特征测试：
+ * {@link com.yifulu.market.cases.merchant.SupplierReconciliationQueryService} 行为特征测试：
  * 锁定 JSON 顶层 5 键 / summary 13 键 / row 26 键、缺失成本字段（nullable Long）保留为 null 键、
  * CSV UTF-8 BOM/CRLF/公式注入防转义，以及 HTTP 路由序列化与服务返回值逐字段等价。
  */

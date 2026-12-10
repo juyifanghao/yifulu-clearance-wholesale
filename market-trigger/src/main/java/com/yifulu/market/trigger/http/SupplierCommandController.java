@@ -7,7 +7,7 @@ import com.yifulu.market.api.dto.merchant.SupplierResponseDTO;
 import com.yifulu.market.api.dto.merchant.SupplierStateChangeRequestDTO;
 import com.yifulu.market.api.dto.merchant.SupplierUpdateRequestDTO;
 import jakarta.validation.Valid;
-import com.yifulu.market.cases.SupplierCases;
+import com.yifulu.market.cases.merchant.SupplierCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.CommandResponseMapper;
 import java.util.Objects;

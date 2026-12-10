@@ -1,0 +1,526 @@
+package com.yifulu.market.cases.identity;
+import com.yifulu.market.cases.shared.CaseRuntime;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.CommandId;
+import com.yifulu.market.cases.shared.CommandKernel;
+import com.yifulu.market.cases.shared.EventJournal;
+import com.yifulu.market.cases.shared.IdempotentCommand;
+import com.yifulu.market.cases.shared.RetryOnDeadlock;
+import com.yifulu.market.api.dto.identity.AccountDeleteRequestDTO;
+import com.yifulu.market.api.dto.identity.RoleChangeRequestDTO;
+import com.yifulu.market.api.dto.identity.UserStatusChangeRequestDTO;
+import com.yifulu.market.domain.identity.service.PermissionCatalog;
+import com.yifulu.market.domain.operations.model.valobj.OutboxEventType;
+import com.yifulu.market.domain.identity.model.valobj.IdentityErrorCode;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantErrorCode;
+import com.yifulu.market.types.CommonErrorCode;
+import com.yifulu.market.domain.aftersales.model.aggregate.AfterSalesCase;
+import com.yifulu.market.domain.cart.model.aggregate.Cart;
+import com.yifulu.market.domain.identity.adapter.repository.UserSessionStore;
+import com.yifulu.market.domain.identity.model.aggregate.Session;
+import com.yifulu.market.domain.identity.model.aggregate.UserAccount;
+import com.yifulu.market.domain.identity.model.valobj.RoleScopeType;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceProfile;
+import com.yifulu.market.domain.invoice.model.aggregate.InvoiceRequest;
+import com.yifulu.market.domain.invoice.model.valobj.InvoiceProfileState;
+import com.yifulu.market.domain.merchant.model.aggregate.Merchant;
+import com.yifulu.market.domain.merchant.model.aggregate.Supplier;
+import com.yifulu.market.domain.merchant.model.valobj.MerchantState;
+import com.yifulu.market.domain.operations.model.aggregate.Appointment;
+import com.yifulu.market.domain.payment.model.aggregate.RefundOrder;
+import com.yifulu.market.domain.quotation.model.aggregate.Quotation;
+import com.yifulu.market.domain.shared.ReadRepository;
+import com.yifulu.market.domain.shared.Repository;
+import com.yifulu.market.types.BusinessException;
+import com.yifulu.market.types.Checks;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import com.yifulu.market.domain.shared.adapter.port.SecurityPort;
+import com.yifulu.market.domain.shared.adapter.port.WechatIdentityPort;
+import com.yifulu.market.domain.shared.model.valobj.Actor;
+import com.yifulu.market.domain.shared.model.valobj.MarketScene;
+import com.yifulu.market.domain.trade.model.aggregate.TradeOrder;
+import static com.yifulu.market.types.BusinessException.require;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class IdentityCases {
+    public record LoginResult(String token, String userId, Set<String> platformRoles) {}
+    private final CommandKernel commandKernel;
+    private final ActorAuthorization actorAuthorization;
+    private final EventJournal eventJournal;
+    private final CaseRuntime runtime;
+    private final WechatIdentityPort wechat;
+    private final AuthorizationCases authorization;
+    private final UserSessionStore userSessions;
+    private final String dummyPasswordHash;
+
+    public IdentityCases(CaseSupport caseSupport, WechatIdentityPort wechat, AuthorizationCases authorization) {
+        this(caseSupport, caseSupport, caseSupport, caseSupport, wechat, authorization,
+                Objects.requireNonNull(caseSupport, "caseSupport").userSessionStore());
+    }
+
+    public IdentityCases(
+            CommandKernel commandKernel,
+            ActorAuthorization actorAuthorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            WechatIdentityPort wechat,
+            AuthorizationCases authorization) {
+        this(commandKernel, actorAuthorization, eventJournal, runtime, wechat, authorization,
+                Objects.requireNonNull(runtime, "runtime").userSessionStore());
+    }
+
+    @Autowired
+    public IdentityCases(
+            CommandKernel commandKernel,
+            ActorAuthorization actorAuthorization,
+            EventJournal eventJournal,
+            CaseRuntime runtime,
+            WechatIdentityPort wechat,
+            AuthorizationCases authorization,
+            UserSessionStore userSessions) {
+        this.commandKernel = Objects.requireNonNull(commandKernel, "commandKernel");
+        this.actorAuthorization = Objects.requireNonNull(actorAuthorization, "actorAuthorization");
+        this.eventJournal = Objects.requireNonNull(eventJournal, "eventJournal");
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.wechat = wechat;
+        this.authorization = authorization;
+        this.userSessions = Objects.requireNonNull(userSessions, "userSessions");
+        this.dummyPasswordHash = buildDummyPasswordHash(this.runtime.security());
+    }
+
+    private static String buildDummyPasswordHash(SecurityPort security) {
+        String randomToken = security.token();
+        String seed = "DummyTimingGuard#"
+                + (randomToken == null || randomToken.isBlank() ? "9Kx!vP2qR7mL" : randomToken);
+        if (seed.length() > 120) {
+            seed = seed.substring(0, 120);
+        }
+        return security.hashPassword(seed);
+    }
+    public boolean wechatLoginConfigured() {
+        return wechat != null && wechat.configured();
+    }
+    @RetryOnDeadlock
+    @Transactional
+    public UserAccount bootstrap(String login, String password) {
+        require(login != null && password != null, IdentityErrorCode.BOOTSTRAP_CONFIG_REQUIRED);
+        String normalized = normalize(login);
+        String hash = runtime.security().hashPassword(password);
+        return runtime.uow().transact(tx -> {
+            var old = tx.findUserIdByLogin(normalized);
+            if (old.isPresent()) {
+                var existing = tx.get(UserAccount.class, old.get());
+                boolean alreadyAdmin = actorAuthorization.platformRolesForUser(tx, existing.id())
+                        .contains(PermissionCatalog.ROLE_ADMIN)
+                        || existing.platformRoles().contains(PermissionCatalog.ROLE_ADMIN);
+                boolean passwordMatches = !existing.passwordHash().isBlank()
+                        && runtime.security().verifyPassword(password, existing.passwordHash());
+                if (!alreadyAdmin && !passwordMatches)
+                    throw new IllegalStateException(
+                            "Refusing to grant ADMIN to pre-existing non-admin account with mismatched password: "
+                                    + normalized);
+                authorization.replacePresetRoles(tx, existing.id(), RoleScopeType.PLATFORM, "",
+                        Set.of(PermissionCatalog.ROLE_ADMIN));
+                return existing;
+            }
+            var user = new UserAccount(runtime.id("usr"), 0, normalized, hash, "", Set.of(), true);
+            tx.save(user, -1);
+            authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "",
+                    Set.of(PermissionCatalog.ROLE_ADMIN));
+            return user;
+        });
+    }
+    public void authorizeRegistration(String token) {
+        if (runtime.settings().pcStorefrontEnabled()) {
+            return;
+        }
+        if (token == null || token.isBlank()) {
+            throw new BusinessException(CommonErrorCode.PC_STOREFRONT_DISABLED);
+        }
+        Actor caller = authenticate(token);
+        runtime.uow().readOnly(tx -> {
+            var ctx = actorAuthorization.accessContext(tx, caller);
+            boolean canProvisionStaff = ctx.admin()
+                    || ctx.hasPlatformPermission(PermissionCatalog.PLATFORM_ROLE_MANAGE)
+                    || ctx.merchants().values().stream()
+                            .anyMatch(scope -> scope.permissions().contains(PermissionCatalog.MERCHANT_STAFF_MANAGE));
+            require(canProvisionStaff, CommonErrorCode.PC_STOREFRONT_DISABLED);
+            return null;
+        });
+    }
+    public LoginResult register(String login, String password) {
+        String normalized = normalize(login);
+        if (runtime.settings().liveMode() && isReservedLogin(normalized))
+            throw new BusinessException(IdentityErrorCode.RESERVED_LOGIN);
+        String hash = runtime.security().hashPassword(password);
+        UserAccount user;
+        try {
+            user = runtime.uow().transact(tx -> {
+                require(tx.findUserIdByLogin(normalized).isEmpty(), IdentityErrorCode.LOGIN_ALREADY_EXISTS);
+                var u = new UserAccount(runtime.id("usr"), 0, normalized, hash, "", Set.of(), true);
+                tx.save(u, -1);
+                return u;
+            });
+        } catch (BusinessException conflict) {
+            if (CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code().equals(conflict.code())
+                    || CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code().equals(conflict.code())) {
+                throw new BusinessException(IdentityErrorCode.LOGIN_ALREADY_EXISTS);
+            }
+            throw conflict;
+        }
+        return session(user);
+    }
+    public LoginResult login(String login, String password) {
+        String normalized = normalize(login);
+        Checks.text(password, "PASSWORD", 200);
+        UserAccount user = runtime.uow().readOnly(tx -> tx.findUserIdByLogin(normalized)
+                .map(id -> tx.get(UserAccount.class, id))
+                .orElse(null));
+        boolean hasStoredPassword = user != null
+                && user.enabled()
+                && user.passwordHash() != null
+                && !user.passwordHash().isBlank();
+        String hashToVerify = hasStoredPassword ? user.passwordHash() : dummyPasswordHash;
+        boolean passwordMatched = runtime.security().verifyPassword(password, hashToVerify);
+        require(hasStoredPassword && passwordMatched, CommonErrorCode.INVALID_CREDENTIALS);
+        return session(user);
+    }
+    public LoginResult wechat(String code) {
+        Checks.text(code, "WECHAT_CODE", 200);
+        String openId = wechat.exchangeCode(code);
+        Checks.text(openId, "OPENID", 160);
+        String openIdHash = runtime.security().hash(openId);
+        UserAccount user;
+        try {
+            user = runtime.uow().transact(tx -> {
+                var owner = tx.findUserIdByOpenId(openId);
+                if (owner.isPresent())
+                    return tx.get(UserAccount.class, owner.get());
+                var created = new UserAccount(runtime.id("usr"), 0,
+                        "wx_" + openIdHash.substring(0, 32), "", openId,
+                        Set.of(), true);
+                tx.save(created, -1);
+                return created;
+            });
+        } catch (BusinessException conflict) {
+            if (!CommonErrorCode.UNIQUE_CLAIM_CONFLICT.code().equals(conflict.code())
+                    && !CommonErrorCode.DATABASE_CONSTRAINT_CONFLICT.code().equals(conflict.code())
+                    && !IdentityErrorCode.LOGIN_ALREADY_EXISTS.code().equals(conflict.code())) {
+                throw conflict;
+            }
+            user = runtime.uow().readOnly(tx -> {
+                String winnerId = tx.findUserIdByOpenId(openId)
+                        .orElseThrow(() -> conflict);
+                return tx.get(UserAccount.class, winnerId);
+            });
+        }
+        require(user.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
+        return session(user);
+    }
+    private LoginResult session(UserAccount user) {
+        String token = runtime.security().token();
+        var roles = runtime.uow().transact(tx -> {
+            actorAuthorization.lockActiveUser(tx, new Actor(user.id()));
+            userSessions.insert(new Session(
+                    runtime.security().hash(token), 0, user.id(), runtime.now().plusSeconds(8 * 3600), false));
+            return actorAuthorization.platformRoles(tx, new Actor(user.id()));
+        });
+        return new LoginResult(token, user.id(), roles);
+    }
+    @Transactional(readOnly = true)
+    public Actor authenticate(String token) {
+        require(token != null && token.length() >= 40 && token.length() <= 100, CommonErrorCode.UNAUTHORIZED);
+        return runtime.uow().readOnly(tx -> {
+            var session = userSessions.findById(runtime.security().hash(token))
+                    .orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
+            require(runtime.now().isBefore(session.expiresAt()), CommonErrorCode.UNAUTHORIZED);
+            var actor = new Actor(session.ownerId());
+            if (session.revoked()) {
+                var user = tx.find(UserAccount.class, session.ownerId());
+                if (user.isPresent() && !user.get().enabled() && !user.get().isAnonymizedDeleted()) {
+                    throw new BusinessException(CommonErrorCode.ACCOUNT_DISABLED);
+                }
+                throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
+            }
+            actorAuthorization.user(tx, actor);
+            return actor;
+        });
+    }
+    @RetryOnDeadlock
+    @Transactional
+    public void logout(String token) {
+        Actor actor = authenticate(token);
+        String tokenHash = runtime.security().hash(token);
+        runtime.uow().transact(tx -> {
+            var session = userSessions.findById(tokenHash)
+                    .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+            actorAuthorization.owner(actor, session.ownerId());
+            userSessions.revokeById(tokenHash);
+            return null;
+        });
+    }
+    @RetryOnDeadlock
+    @IdempotentCommand(command = "GrantRoles")
+    public UserAccount grant(Actor actor, String key, RoleChangeRequestDTO cmd) {
+        return commandKernel.write(actor, CommandId.PLATFORM_ROLES, key, cmd, UserAccount.class,
+                tx -> actorAuthorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN), tx -> {
+                    require(cmd.roles() != null
+                            && cmd.roles().stream().allMatch(Objects::nonNull)
+                            && Set.of(PermissionCatalog.ROLE_REVIEWER, PermissionCatalog.ROLE_FINANCE,
+                                    PermissionCatalog.ROLE_SUPPORT).containsAll(cmd.roles()),
+                            IdentityErrorCode.INVALID_PLATFORM_ROLES);
+                    var user = tx.getForUpdate(UserAccount.class, cmd.userId());
+                    if (!cmd.roles().isEmpty()) {
+                        require(user.enabled(), CommonErrorCode.ACCOUNT_DISABLED);
+                    }
+                    require(!actorAuthorization.platformRolesForUser(tx, cmd.userId())
+                            .contains(PermissionCatalog.ROLE_ADMIN),
+                            IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE);
+                    authorization.replacePresetRoles(tx, user.id(), RoleScopeType.PLATFORM, "", cmd.roles());
+                    eventJournal.emit(tx, actor, OutboxEventType.PLATFORM_ROLES_CHANGED, user);
+                    return user;
+                });
+    }
+    @RetryOnDeadlock
+    @IdempotentCommand(command = "ChangeUserStatus")
+    public UserAccount changeStatus(Actor actor, String key, UserStatusChangeRequestDTO cmd) {
+        return commandKernel.write(actor, CommandId.PLATFORM_USER_STATUS, key, cmd, UserAccount.class,
+                tx -> actorAuthorization.role(tx, actor, PermissionCatalog.ROLE_ADMIN), tx -> {
+                    Checks.text(cmd.reason(), "REASON", 500);
+                    require(!actor.userId().equals(cmd.userId()), CommonErrorCode.SELF_DISABLE_FORBIDDEN);
+                    var user = tx.getForUpdate(UserAccount.class, cmd.userId());
+                    require(!user.isAnonymizedDeleted(), CommonErrorCode.ACCOUNT_DISABLED);
+                    require(!actorAuthorization.platformRolesForUser(tx, cmd.userId())
+                            .contains(PermissionCatalog.ROLE_ADMIN),
+                            IdentityErrorCode.ADMIN_CANNOT_BE_CHANGED_HERE);
+                    var updated = user.setEnabled(cmd.enabled());
+                    tx.save(updated, user.version());
+                    if (!cmd.enabled()) {
+                        revokeAllUserSessions(tx, user.id());
+                    }
+                    eventJournal.emit(tx, actor,
+                            cmd.enabled() ? OutboxEventType.USER_ENABLED : OutboxEventType.USER_DISABLED, updated);
+                    return updated;
+                });
+    }
+    @RetryOnDeadlock
+    @IdempotentCommand(command = "DeleteAccount")
+    public UserAccount deleteAccount(Actor actor, String key, AccountDeleteRequestDTO cmd) {
+        return commandKernel.write(actor, CommandId.IDENTITY_DELETE_ACCOUNT, key, cmd, UserAccount.class, tx -> {
+        }, tx -> {
+            // 1. 锁定账号并校验注销前置约束（末位管理员保底、店铺/供应商解绑与买家未完结义务）
+            require(cmd != null && "DELETE".equals(cmd.confirmation()), IdentityErrorCode.INVALID_CONFIRMATION);
+            var user = actorAuthorization.lockActiveUser(tx, actor);
+            if (actorAuthorization.platformRolesForUser(tx, user.id()).contains(PermissionCatalog.ROLE_ADMIN)
+                    || user.platformRoles().contains(PermissionCatalog.ROLE_ADMIN)) {
+                require(authorization.hasOtherActiveAdmin(tx, user.id()),
+                        IdentityErrorCode.LAST_ADMIN_CANNOT_BE_REMOVED);
+            }
+            require(!hasActiveMerchantOrSupplierBinding(tx, user.id()),
+                    MerchantErrorCode.MERCHANT_OR_SUPPLIER_ACCOUNT_CANNOT_SELF_DELETE);
+            require(!hasActiveBuyerObligations(tx, user.id()), IdentityErrorCode.ACCOUNT_HAS_ACTIVE_OBLIGATIONS);
+
+            // 2. 停用角色绑定、吊销会话、软删发票抬头并释放登录名与微信占用
+            disableAllUserRoleBindings(tx, user.id());
+            revokeAllUserSessions(tx, user.id());
+            softDeleteUserInvoiceProfiles(tx, user.id());
+            closeStaleUserQuotationsAndAppointments(tx, user.id());
+            var cartOpt = tx.findForUpdate(Cart.class, user.id());
+            if (cartOpt.isPresent() && !cartOpt.get().items().isEmpty()) {
+                var oldCart = cartOpt.get();
+                tx.save(new Cart(oldCart.id(), oldCart.version() + 1, oldCart.ownerId(), List.of()), oldCart.version());
+            }
+            var deleted = user.anonymizeDeleted();
+            tx.save(deleted, user.version());
+            eventJournal.emit(tx, actor, OutboxEventType.ACCOUNT_DELETED, deleted);
+            return deleted;
+        });
+    }
+    private boolean hasActiveMerchantOrSupplierBinding(Repository tx, String userId) {
+        String cursor = null;
+        do {
+            var page = tx.query(Merchant.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var merchant : page) {
+                if (merchant.stateEnum() != MerchantState.REJECTED)
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        for (var binding : runtime.userRoleStore().findByUser(userId)) {
+            if (binding.scopeTypeEnum().isMerchant()
+                    && tx.find(Merchant.class, binding.scopeId())
+                            .map(merchant -> merchant.stateEnum() != MerchantState.REJECTED)
+                            .orElse(false)) {
+                return true;
+            }
+        }
+        cursor = null;
+        do {
+            var page = tx.query(Supplier.class, new Repository.Query(null, null, null, cursor, 100));
+            for (var sup : page) {
+                if (sup.hasMember(userId))
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        return false;
+    }
+    private boolean hasActiveBuyerObligations(Repository tx, String userId) {
+        var now = runtime.now();
+        String cursor = null;
+        do {
+            var page = tx.query(TradeOrder.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var tradeOrder : page) {
+                if (!tradeOrder.stateEnum().isTerminal())
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        cursor = null;
+        do {
+            var page = tx.query(AfterSalesCase.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var af : page) {
+                if (!af.isTerminal())
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        cursor = null;
+        do {
+            var page = tx.query(RefundOrder.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var refundOrder : page) {
+                if (!refundOrder.isTerminal())
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        cursor = null;
+        do {
+            var page = tx.query(InvoiceRequest.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var invoice : page) {
+                if (invoice.hasPendingObligation())
+                    return true;
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        if (runtime.settings().isSceneEnabled(MarketScene.CLEARANCE.name())) {
+            cursor = null;
+            do {
+                var page = tx.query(Quotation.class, new Repository.Query(userId, null, null, cursor, 100));
+                for (var quotation : page) {
+                    if (isActionableQuotation(tx, quotation, now))
+                        return true;
+                }
+                cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            } while (cursor != null);
+            cursor = null;
+            do {
+                var page = tx.query(Appointment.class, new Repository.Query(userId, null, null, cursor, 100));
+                for (var apt : page) {
+                    if (isActionableAppointment(tx, apt, now))
+                        return true;
+                }
+                cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+            } while (cursor != null);
+        }
+        return false;
+    }
+    private boolean isClearanceLotAndMerchantActive(ReadRepository tx, String lotId, String merchantId,
+            java.time.Instant now) {
+        var lotOpt = tx.find(com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot.class, lotId);
+        if (lotOpt.isEmpty() || !now.isBefore(lotOpt.get().expiresAt())) {
+            return false;
+        }
+        var merOpt = tx.find(Merchant.class, merchantId);
+        return merOpt.isPresent()
+                && merOpt.get().isActive()
+                && runtime.settings().isSellerTypeAllowed(merOpt.get().sellerType());
+    }
+    private boolean isActionableQuotation(ReadRepository tx, Quotation quotation, java.time.Instant now) {
+        if (!quotation.stateEnum().isWithdrawable()) {
+            return false;
+        }
+        if (!isClearanceLotAndMerchantActive(tx, quotation.lotId(), quotation.merchantId(), now)) {
+            return false;
+        }
+        if (quotation.stateEnum().isRequested()) {
+            return true;
+        }
+        return quotation.expiresAt() != null && now.isBefore(quotation.expiresAt());
+    }
+    private boolean isActionableAppointment(ReadRepository tx, Appointment apt, java.time.Instant now) {
+        if (!apt.stateEnum().isCancellable()) {
+            return false;
+        }
+        if (apt.requestedAt() == null || !now.isBefore(apt.requestedAt())) {
+            return false;
+        }
+        return isClearanceLotAndMerchantActive(tx, apt.lotId(), apt.merchantId(), now);
+    }
+    private void closeStaleUserQuotationsAndAppointments(Repository tx, String userId) {
+        String cursor = null;
+        do {
+            var page = tx.query(Quotation.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var quotation : page) {
+                if (quotation.stateEnum().isWithdrawable()) {
+                    var locked = tx.getForUpdate(Quotation.class, quotation.id());
+                    if (locked.stateEnum().isWithdrawable()) {
+                        tx.save(locked.withdraw(), locked.version());
+                    }
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+        cursor = null;
+        do {
+            var page = tx.query(Appointment.class, new Repository.Query(userId, null, null, cursor, 100));
+            for (var apt : page) {
+                if (apt.stateEnum().isCancellable()) {
+                    var locked = tx.getForUpdate(Appointment.class, apt.id());
+                    if (locked.stateEnum().isCancellable()) {
+                        tx.save(locked.cancel(), locked.version());
+                    }
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+    }
+    private void softDeleteUserInvoiceProfiles(Repository tx, String userId) {
+        var now = runtime.now();
+        String cursor = null;
+        do {
+            var page = tx.query(InvoiceProfile.class,
+                    new Repository.Query(userId, null, InvoiceProfileState.ACTIVE.name(), cursor, 100));
+            for (var profile : page) {
+                if (profile.isActive()) {
+                    tx.save(profile.delete(now), profile.version());
+                }
+            }
+            cursor = page.size() == 100 ? page.get(page.size() - 1).id() : null;
+        } while (cursor != null);
+    }
+    private void disableAllUserRoleBindings(Repository tx, String userId) {
+        runtime.userRoleStore().revokeAllByUser(userId);
+    }
+    private void revokeAllUserSessions(Repository tx, String userId) {
+        userSessions.revokeAllByUserId(userId);
+    }
+    private String normalize(String login) {
+        String value = Checks.text(login, "LOGIN", 80).toLowerCase(Locale.ROOT);
+        require(value.matches("[a-z0-9][a-z0-9_.-]{2,79}")
+                && !value.startsWith("wx_")
+                && !value.startsWith("deleted_"), IdentityErrorCode.INVALID_LOGIN);
+        return value;
+    }
+    private static boolean isReservedLogin(String normalized) {
+        return Set.of("admin", "market_admin", "root", "system").contains(normalized)
+                || normalized.startsWith("demo_")
+                || normalized.startsWith("buyer_demo_");
+    }
+}

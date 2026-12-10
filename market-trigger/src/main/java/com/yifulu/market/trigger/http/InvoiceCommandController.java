@@ -9,7 +9,7 @@ import com.yifulu.market.api.dto.payment.InvoiceRejectRequestDTO;
 import com.yifulu.market.api.dto.payment.InvoiceRequestCreateRequestDTO;
 import com.yifulu.market.api.dto.payment.InvoiceRequestResponseDTO;
 import jakarta.validation.Valid;
-import com.yifulu.market.cases.InvoiceCases;
+import com.yifulu.market.cases.invoice.InvoiceCases;
 import com.yifulu.market.domain.shared.model.valobj.Actor;
 import com.yifulu.market.trigger.CommandResponseMapper;
 import java.util.Objects;

@@ -83,24 +83,52 @@ class ArchitectureTest {
                     "com.yifulu.market.infrastructure..",
                     "com.yifulu.market.app..");
 
+    /**
+     * 用例层（{@code market-case}）仅允许使用轻量级 Spring 声明式注解
+     * （{@code @Service} / {@code @Autowired} / {@code @Transactional}），严禁依赖 Web/Servlet、MyBatis、JDBC、
+     * 日志框架或任何外层模块。
+     */
     @ArchTest
     static final ArchRule case_layer_does_not_depend_outward = noClasses()
             .that()
             .resideInAPackage("com.yifulu.market.cases..")
             .should()
-            .dependOnClassesThat()
-            .resideInAnyPackage(
-                    "org.springframework..",
-                    "org.slf4j..",
-                    "ch.qos.logback..",
-                    "org.flywaydb..",
-                    "com.yifulu.market.trigger..",
-                    "com.yifulu.market.infrastructure..",
-                    "com.yifulu.market.app..");
+            .dependOnClassesThat(
+                    resideInAnyPackage(
+                            "org.mybatis..",
+                            "java.sql..",
+                            "javax.sql..",
+                            "jakarta.servlet..",
+                            "org.springframework.web..",
+                            "org.slf4j..",
+                            "ch.qos.logback..",
+                            "org.flywaydb..",
+                            "com.yifulu.market.trigger..",
+                            "com.yifulu.market.infrastructure..",
+                            "com.yifulu.market.app..")
+                            .or(resideInAnyPackage("org.springframework..")
+                                    .and(com.tngtech.archunit.base.DescribedPredicate.not(resideInAnyPackage(
+                                            "org.springframework.stereotype..",
+                                            "org.springframework.beans.factory.annotation..",
+                                            "org.springframework.transaction.annotation..")))));
+
+    /** 用例层根包 {@code com.yifulu.market.cases} 下永久禁止平铺任何业务类，所有类必须归位到明确业务子域或 {@code shared} 包。 */
+    @ArchTest
+    static final ArchRule case_root_package_contains_no_flat_classes = noClasses()
+            .should()
+            .resideInAPackage("com.yifulu.market.cases");
+
+    /** 永久禁止重新引入已物理删空退役的手动用例装配配置 {@code MarketUseCaseConfig}。 */
+    @ArchTest
+    static final ArchRule market_use_case_config_is_permanently_removed = noClasses()
+            .that()
+            .resideInAPackage("com.yifulu.market..")
+            .should()
+            .haveSimpleName("MarketUseCaseConfig");
 
     @ArchTest
     static final ArchRule checkout_reserves_stock_through_its_repository = noClasses()
-            .that().haveFullyQualifiedName("com.yifulu.market.cases.CheckoutCases")
+            .that().haveFullyQualifiedName("com.yifulu.market.cases.commerce.CheckoutCases")
             .should()
             .callMethod(com.yifulu.market.domain.inventory.model.aggregate.InventoryItem.class, "reserve", int.class);
 

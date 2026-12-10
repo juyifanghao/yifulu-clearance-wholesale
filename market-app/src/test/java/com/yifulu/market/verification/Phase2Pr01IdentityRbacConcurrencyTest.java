@@ -1,5 +1,9 @@
 package com.yifulu.market.verification;
 
+import com.yifulu.market.cases.identity.AuthorizationCases;
+import com.yifulu.market.cases.identity.IdentityCases;
+import com.yifulu.market.cases.shared.CaseSupport;
+import com.yifulu.market.cases.shared.Settings;
 import com.yifulu.market.api.dto.aftersales.AfterSalesIdRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesOpenRequestDTO;
 import com.yifulu.market.api.dto.aftersales.AfterSalesReviewRequestDTO;
@@ -27,8 +31,7 @@ import com.yifulu.market.api.dto.trade.AppointmentCreateRequestDTO;
 import com.yifulu.market.api.dto.trade.AppointmentReplyRequestDTO;
 import com.yifulu.market.api.dto.trade.QuoteIssueRequestDTO;
 import com.yifulu.market.api.dto.trade.QuoteRequestDTO;
-import com.yifulu.market.cases.*;
-import com.yifulu.market.cases.Commands.*;
+import com.yifulu.market.cases.shared.Commands.*;
 import com.yifulu.market.domain.catalog.model.aggregate.ClearanceLot;
 import com.yifulu.market.domain.identity.model.valobj.Role;
 import com.yifulu.market.domain.identity.model.aggregate.UserAccount;

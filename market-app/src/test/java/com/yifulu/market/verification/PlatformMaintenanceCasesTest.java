@@ -1,6 +1,6 @@
 package com.yifulu.market.verification;
 
-import com.yifulu.market.cases.PlatformMaintenanceCases;
+import com.yifulu.market.cases.operations.PlatformMaintenanceCases;
 import com.yifulu.market.domain.operations.model.aggregate.AuditEntry;
 import com.yifulu.market.domain.shared.Repository;
 import org.junit.jupiter.api.Test;
